@@ -308,9 +308,15 @@ void AgentLoop::finishCompaction(const QString &summary) {
         failCompaction();
         return;
     }
-    // 摘要覆盖到当前最后一条消息为止：之后的消息仍然原样发送。
+    // 摘要只覆盖**当前这一轮之前**的历史：从最后一条用户消息起原样发送，
+    // 这样本轮（含它后面完整的工具调用组）不会被压进摘要里、也没东西可发。
     m_compaction.summary = text;
-    m_compaction.coveredThroughId = m_history.isEmpty() ? QString() : m_history.constLast().id;
+    qsizetype lastUser = -1;
+    for (qsizetype i = 0; i < m_history.size(); ++i) {
+        if (m_history.at(i).role == Agent::Role::User) lastUser = i;
+    }
+    m_compaction.coveredThroughId =
+        lastUser > 0 ? m_history.at(lastUser - 1).id : QString();
     m_compaction.compactCount += 1;
     m_compaction.summarizedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     emit compacted(text);

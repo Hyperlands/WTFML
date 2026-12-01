@@ -117,10 +117,12 @@ QList<Agent::Message> compactedHistory(const QList<Agent::Message> &history, con
 
     // 从覆盖点之后取原始消息；覆盖点找不到（旧摘要/消息被裁过）就从头取。
     qsizetype start = 0;
-    for (qsizetype i = 0; i < history.size(); ++i) {
-        if (history.at(i).id == state.coveredThroughId) {
-            start = i + 1;
-            break;
+    if (!state.coveredThroughId.isEmpty()) {
+        for (qsizetype i = 0; i < history.size(); ++i) {
+            if (history.at(i).id == state.coveredThroughId) {
+                start = i + 1;
+                break;
+            }
         }
     }
     QList<Agent::Message> tail;

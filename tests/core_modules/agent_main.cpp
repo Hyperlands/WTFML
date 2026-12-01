@@ -24,6 +24,7 @@ void runAgentSessionStoreTests();
 void runAgentSessionCryptoTests();
 void runAgentCredentialStoreTests();
 void runAgentContextTests();
+void runAgentCompactionTests();
 void runAgentLoopTests();
 void runAgentSkillsTests();
 void runAgentWorkspaceStoreTests();
@@ -221,6 +222,7 @@ int main(int argc, char **argv) {
     runAgentSessionCryptoTests();
     runAgentCredentialStoreTests();
     runAgentContextTests();
+    runAgentCompactionTests();
     runAgentLoopTests();
     runAgentSkillsTests();
     runAgentWorkspaceStoreTests();

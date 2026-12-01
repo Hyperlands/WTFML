@@ -40,6 +40,19 @@ public:
     void start(const Agent::ModelRequest &request) override {
         starts += 1;
         requests.append(request);
+        // 摘要压缩请求：不带工具、系统提示是交接摘要那份。它不占对话的行为序列，
+        // 直接回一段摘要，好让"压缩之后再发"这条路能在测试里走通。
+        if (request.tools.isEmpty() && request.systemPrompt.contains(QStringLiteral("hand-off summary"))) {
+            ++compactions;
+            QTimer::singleShot(0, this, [this, request] {
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.content = QStringLiteral("摘要：已采集崩溃快照，计划未提交。");
+                reply.message.status = Agent::MessageStatus::Complete;
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
         const int mode = behaviours.isEmpty() ? 0 : behaviours.takeFirst();
         if (useTools && toolRounds < toolRoundLimit) {
             ++toolRounds;
@@ -88,6 +101,7 @@ public:
     void testConnection(const Agent::ModelRequest &) override {}
 
     int starts = 0;
+    int compactions = 0;
     int toolRounds = 0;
     /// 连续发几轮工具调用（默认 1 = 老行为：只发一次，之后收尾）。
     int toolRoundLimit = 1;
@@ -460,18 +474,27 @@ void runAgentLoopTests() {
         loop.setHistory(history);
         loop.start();
         const auto completed = [&] { return loop.state() == AgentLoop::State::Completed; };
-        check(waitFor(completed) && client.requests.size() == 2,
-              "Loop：裁剪后首字节前失败，自动重试成功");
-        const auto cropped = client.requests.isEmpty() ? QList<Agent::Message>{} :
-                                                        client.requests.constFirst().messages;
-        check(client.requests.size() == 2 && !cropped.isEmpty() &&
-                  AgentContextBuilder::isOmissionMarker(cropped.constFirst()) &&
-                  !client.requests.constLast().messages.isEmpty() &&
-                  client.requests.constLast().messages.constFirst().toJson() == cropped.constFirst().toJson() &&
-                  loop.history().size() == history.size() + 1,
-              "Loop：自动重试沿用省略标记，完整历史仍被保留");
+        // 超预算先压缩一次，压缩完再发正题；正题首字节前失败 → 自动重试一次。
+        check(waitFor(completed) && client.compactions == 1 && client.starts == 3,
+              "Loop：超预算先压缩，压缩后首字节前失败仍能自动重试成功",
+              QStringLiteral("compactions=%1 starts=%2").arg(client.compactions).arg(client.starts));
+        check(loop.history().size() == history.size() + 1,
+              "Loop：压缩只改发给模型的内容，完整历史仍被保留",
+              QString::number(loop.history().size()));
 
-        // 大窗口能容纳完整历史。用相同历史验证边界按显式会话 id 隔离。
+        // 压缩后发给模型的那一份：开头是带摘要前缀的当前用户消息，没有省略标记。
+        const QList<Agent::Message> outgoing = client.requests.constLast().messages;
+        bool sawMarker = false;
+        for (const Agent::Message &message : outgoing) {
+            if (AgentContextBuilder::isOmissionMarker(message)) sawMarker = true;
+        }
+        check(!outgoing.isEmpty() && !sawMarker &&
+                  outgoing.constLast().content.contains(QStringLiteral("已采集崩溃快照")),
+              "Loop：压缩后发送的是摘要前缀 + 当前用户消息，不再发省略标记",
+              outgoing.isEmpty() ? QString() : outgoing.constLast().content.left(60));
+
+        // 压缩过的会话再发一轮：不再重复压缩（摘要已经在手）。
+        const int compactionBefore = client.compactions;
         history = loop.history();
         history.append(user(QStringLiteral("接着问")));
         config.profile.contextWindow = 4096;
@@ -479,19 +502,11 @@ void runAgentLoopTests() {
         loop.setConfig(config);
         loop.setHistory(history);
         loop.start();
-        check(waitFor(completed) && client.requests.constLast().sessionId == config.sessionId &&
-                  client.requests.constLast().messages.size() == history.size(),
-              "Loop：另一会话使用独立边界，即使消息 id 相同");
-
-        config.sessionId = QStringLiteral("session-a");
-        loop.setConfig(config);
-        loop.setHistory(history);
-        loop.start();
-        check(waitFor(completed) && client.requests.constLast().sessionId == config.sessionId &&
-                  client.requests.constLast().messages.size() == cropped.size() + 2 &&
-                  !cropped.isEmpty() &&
-                  client.requests.constLast().messages.constFirst().toJson() == cropped.constFirst().toJson(),
-              "Loop：切回原会话并扩大窗口，仍从已保留的边界追加");
+        check(waitFor(completed) && client.requests.constLast().sessionId == config.sessionId,
+              "Loop：另一会话按自己的会话 id 发送");
+        check(client.compactions == compactionBefore,
+              "Loop：窗口够大时不触发压缩",
+              QStringLiteral("compactions=%1").arg(client.compactions));
     }
     {
         FakeModelClient client;
@@ -525,13 +540,19 @@ void runAgentLoopTests() {
                   "Loop：计入实际随请求发出的工具 schema");
         }
         loop.resolveApproval(true);
-        check(loop.state() == AgentLoop::State::Failed && failure.kind == Agent::ErrorKind::ContextOverflow &&
-                  client.starts == 1 && engine.resolvedCount == 1,
-              "Loop：保留工具结果后超过硬预算，在续发前报告 ContextOverflow");
+        // 工具结果回来又超预算：不再直接报错，先压一次再续发（评审要求的兜底顺序）。
+        check(waitFor([&] { return loop.state() != AgentLoop::State::Requesting; }) &&
+                  client.compactions == 1 && engine.resolvedCount == 1,
+              "Loop：工具结果再次超预算时先压缩再续发",
+              QStringLiteral("starts=%1 compactions=%2 state=%3")
+                  .arg(client.starts).arg(client.compactions)
+                  .arg(AgentLoop::stateName(loop.state())));
         const auto saved = loop.history();
-        check(saved.size() == 4 && saved.at(0).id == current.id && saved.at(1).toolCalls.size() == 1 &&
+        check(saved.size() >= 3 && saved.at(0).id == current.id &&
+                  saved.at(1).toolCalls.size() == 1 &&
                   saved.at(2).toolCallId == saved.at(1).toolCalls.constFirst().id,
-              "Loop：超限时历史仍包含当前用户消息与完整工具组");
+              "Loop：压缩不改历史，当前用户消息与完整工具组都还在",
+              QStringLiteral("size=%1").arg(saved.size()));
     }
     {
         FakeModelClient client;

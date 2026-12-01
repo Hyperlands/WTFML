@@ -243,6 +243,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentSessionCryptoTests.cpp
  core_modules/AgentCredentialStoreTests.cpp
  core_modules/AgentContextTests.cpp
+ core_modules/AgentCompactionTests.cpp
  core_modules/AgentLoopTests.cpp
  core_modules/AgentSkillsTests.cpp
  core_modules/AgentWorkspaceStoreTests.cpp
