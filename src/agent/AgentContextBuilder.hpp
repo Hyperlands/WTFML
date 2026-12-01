@@ -44,9 +44,12 @@ public:
     /// 从完整历史取出发送给模型的消息。超预算时返回必要消息，并置 overBudget。
     /// @param tools 本次请求携带的工具 schema，用于计算剩余历史预算。
     /// @param window 按会话保存的完整历史下标。成功构建后更新，空指针表示单次构建。
+    /// @param keepWholeHistory 不裁剪，原样带上传进来的全部消息。摘要压缩生效后用它：
+    ///        压缩已经把历史收成「摘要 + 最近一组工具调用」，再按轮滑动会让请求开头又变。
     static QList<Agent::Message> build(const QList<Agent::Message> &history,
                                        const QString &systemPrompt, int contextWindow,
                                        int maxOutput, AgentContextReport *report = nullptr,
                                        const QJsonArray &tools = {}, bool echoReasoning = false,
-                                       AgentContextWindow *window = nullptr);
+                                       AgentContextWindow *window = nullptr,
+                                       bool keepWholeHistory = false);
 };

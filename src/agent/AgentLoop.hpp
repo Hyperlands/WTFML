@@ -13,6 +13,7 @@
 #pragma once
 
 #include "AgentContextBuilder.hpp"
+#include "AgentContextCompactor.hpp"
 #include "AgentModelClient.hpp"
 #include "AgentSettings.hpp"
 #include "AgentTool.hpp"
@@ -61,6 +62,9 @@ public:
 
     /// 用完整历史起一轮。历史最后一条必须是 user；不会重复追加。
     void setHistory(const QList<Agent::Message> &history);
+    /// 上一次压缩的摘要（会话里持久化的那份）。重启后由控制器灌回来，不重复压缩。
+    void setCompaction(const AgentContextCompactor::State &state) { m_compaction = state; }
+    AgentContextCompactor::State compaction() const { return m_compaction; }
     QList<Agent::Message> history() const { return m_history; }
 
     void start();
@@ -98,6 +102,10 @@ signals:
     void streamUsageUnsupported(const QString &profileId);
     /// 估算本次请求的输入预算占用，包括系统提示、工具 schema 和保留的历史。
     void contextBudgetUpdated(int usedPercent, int estimatedTokens);
+    /// 发生了一次压缩：@p summary 是交接摘要。控制器据此写进会话并在对话里插一行说明。
+    void compacted(const QString &summary);
+    /// 压缩失败或压缩后仍放不下：本轮停止，控制器提示新建会话。
+    void compactionRequired();
     void messageAdded(const Agent::Message &message);
     void toolCallStarted(const Agent::ToolCall &call);
     void toolCallFinished(const Agent::ToolCall &call, const AgentToolResult &result);
@@ -107,6 +115,12 @@ signals:
 private:
     void setState(State state);
     void beginRequest(bool isRetry);
+    /// 起一次「摘要压缩」请求：不带工具、关掉流式，把此前对话写成交接摘要。
+    void startCompaction();
+    void finishCompaction(const QString &summary);
+    void failCompaction();
+    /// 有摘要时实际发给模型的历史；没有摘要就是完整历史。
+    QList<Agent::Message> outgoingHistory() const;
     QJsonArray requestTools();
     void handleFinished(const QString &requestId, const Agent::ModelReply &reply);
     void handleFailed(const QString &requestId, const Agent::Error &error);
@@ -141,6 +155,10 @@ private:
     Agent::Message m_assistant;
     Agent::Error m_lastError;
     QString m_requestId;
+    /// 摘要压缩：摘要状态、压缩请求 id、本轮是否已压过。
+    AgentContextCompactor::State m_compaction;
+    QString m_compactRequestId;
+    bool m_compactedThisTurn = false;
     State m_state = State::Idle;
     int m_retryAttempt = 0;
     int m_generation = 0;

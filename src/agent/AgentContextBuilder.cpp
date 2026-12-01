@@ -109,7 +109,8 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
                                                  const QString &systemPrompt, int contextWindow,
                                                  int maxOutput, AgentContextReport *report,
                                                  const QJsonArray &tools, bool echoReasoning,
-                                                 AgentContextWindow *window) {
+                                                 AgentContextWindow *window,
+                                                 bool keepWholeHistory) {
     AgentContextReport result;
     result.budgetTokens = budgetFor(contextWindow, maxOutput);
     qint64 fixedTokens = 0;
@@ -121,6 +122,23 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
         fixedTokens += estimateTokens(QString::fromUtf8(schemaJson));
     }
     const qint64 historyBudget = result.budgetTokens - fixedTokens;
+
+    // 摘要压缩生效后不再按轮裁剪：把传进来的历史原样带上，请求开头保持不变。
+    if (keepWholeHistory) {
+        QList<Agent::Message> whole;
+        qint64 used = fixedTokens;
+        for (const Agent::Message &message : history) {
+            if (message.role == Agent::Role::System) continue;
+            whole.append(message);
+            used += messageTokens(message, echoReasoning);
+        }
+        result.messageCount = whole.size();
+        result.estimatedTokens = int(qMin<qint64>(used, std::numeric_limits<int>::max()));
+        result.usedPercent = usedPercent(result.estimatedTokens, contextWindow, maxOutput);
+        result.overBudget = used > result.budgetTokens;
+        if (report != nullptr) *report = result;
+        return whole;
+    }
 
     // 同一 id 再次出现时，结果属于最近一次声明该 id 的调用。
     qsizetype lastUser = -1;
