@@ -2993,6 +2993,26 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>模组兼容性问题</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>兼容性问题：第 %1 条起 %2 条（共 %3 条）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这份问题列表已经过期或不存在（%1）。请重新运行 mods.analyzeCompatibility 再取。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>还没分析过</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组清单可能变了</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>查询模组版本</source>
             <translation type="unfinished"></translation>
         </message>

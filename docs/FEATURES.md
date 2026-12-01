@@ -563,7 +563,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
 - 模式胶囊：自由对话 / 实例诊断 / 崩溃急救 / 版本升级 / 模组维护。模式记在会话里，换会话跟着会话走；换模式作废旧计划、证据保留。每个模式有显式工具白名单：自由对话不含事务、测试启动、模组修复与二分；这些只在崩溃急救/模组维护里放行（且要有已批准计划）。
 - 实例诊断只读：跑启动诊断、完整性体检、模组统计、日志结尾，结论分级并附证据 id；不写盘。
 - 崩溃急救：先调 `diagnostics.crashSnapshot` 拿环境、崩溃阶段、异常链、命中规则与模组嫌疑（规则在 `assets/agent/knowledge/`），按 `matchedRules` 和证据决定下一步；日志可按关键字检索或按行号分页读取，默认每页 50 行。整份报告走 `crash.readFull` 的 artifact。只被提到的模组置信度不超过 0.4，不当根因。修复必须先用结构化计划卡提交，批准后逐步执行（每步单独审批）、跑验证步并提交报告；没有证据不能报完成，某步失败后写工具全部锁住；需要实际启动验证时用隔离测试启动，只动工作区。
-- 模组维护：`mods.list` 看清单，`mods.analyzeCompatibility` 读声明对照实例（加载器不匹配、版本不兼容、缺前置——区分"未安装"与"只有停用文件"、重复、损坏），`mods.verifyFiles` 逐个查 zip 结构/大小/SHA-1。需要平台结论时先确认，只把 SHA-1 发给 Modrinth（不发文件名），严格模式每次确认，`offline=true` / `platform=false` 完全不发；平台只接 Modrinth。
+- 模组维护：`mods.list` 看清单，`mods.analyzeCompatibility` 读声明对照实例（加载器不匹配、版本不兼容、缺前置——区分"未安装"与"只有停用文件"、重复、损坏），`mods.verifyFiles` 逐个查 zip 结构/大小/SHA-1。问题列表按严重度排序去重，同一条只回前 20 条，其余按 `graphRef` 用 `mods.listIssues` 翻页取，结果体量不再随模组数线性膨胀。需要平台结论时先确认，只把 SHA-1 发给 Modrinth（不发文件名），严格模式每次确认，`offline=true` / `platform=false` 完全不发；平台只接 Modrinth。
 - 模组修复：只在事务工作区里做。`mods.installFix` 按 projectId/versionId/expectedSha1 解析地址、下载到暂存目录、校验大小与 SHA-1 后才写进工作区，可补齐必需前置，任一步失败工作区不变；`instance.repairCore` 走 `repairVersionFiles()` 重下客户端 jar、库和资源索引（每次审批、事务活动期间拒绝）。
 - 依赖感知二分（Stage 5.5）：`mods.bisect` 在事务工作区里用依赖感知 delta debugging 反复启停并启动游戏；加载器/API 前置始终启用，嫌疑模组先试，每轮重置 `config/` 与 `options.txt`、清日志；结果按 `single`/`pair`/`set`/`not_found`/`not_reproducible`/`inconclusive` 报，默认 8 次、最多 20 次启动、45 分钟内；结束后恢复工作区基线。只定位不修复，不下载、不改世界、不写原实例。
 - Auto-safe 事务授权（Stage 5.7，D12）：崩溃急救/模组维护里可以先打开。一次批准一个事务：按已批准计划执行写/启动/提交，不再逐步弹审批；开着就一直有效，没有时长与启动次数上限；`java.path`、`args.extraJvm`、`saves/`、恢复备份和核心文件修复始终拒绝；验证失败自动回滚；事务结束写审计到 `agent/transactions/<id>/audit.json`。默认关闭，换模式/换会话即关。

@@ -28,6 +28,7 @@ QStringList readOnlyTools() {
             QStringLiteral("mods.analyzeCompatibility"),
             QStringLiteral("mods.verifyFiles"),
             QStringLiteral("mods.dependencyGraph"),
+            QStringLiteral("mods.listIssues"),
             QStringLiteral("mods.listVersions"),
             QStringLiteral("settings.get"),
             QStringLiteral("java.list"),

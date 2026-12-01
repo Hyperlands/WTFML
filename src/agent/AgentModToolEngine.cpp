@@ -38,7 +38,8 @@ constexpr int kMaxPlatformHashes = 2000;
 constexpr int kMaxInstallFiles = 10;
 constexpr qint64 kMaxInstallBytes = 500ll * 1024 * 1024;
 constexpr qint64 kMaxSingleDownloadBytes = 100ll * 1024 * 1024;
-constexpr int kMaxIssueOutput = 200;
+constexpr int kIssuePageSize = 20;        ///< `issues` 一页多少条（分析结果与 `mods.listIssues` 同）
+constexpr int kIssuePageLimitMax = 50;    ///< `mods.listIssues` 的 limit 上限
 constexpr int kMaxModFiles = 2000;
 
 QJsonObject stringField(const QString &type, int maxLength) {
@@ -108,6 +109,14 @@ QJsonObject issueJson(const AgentModCompat::Issue &issue) {
     return object;
 }
 
+/// 严重度排序权重：problem → warning → info（认不出的排最后，不丢）。
+int severityRank(const QString &severity) {
+    if (severity == QStringLiteral("problem")) return 0;
+    if (severity == QStringLiteral("warning")) return 1;
+    if (severity == QStringLiteral("info")) return 2;
+    return 3;
+}
+
 QJsonObject countsJson(const AgentModCompat::Analysis &analysis) {
     QJsonObject counts{{QStringLiteral("problem"), 0},
                        {QStringLiteral("warning"), 0},
@@ -159,13 +168,68 @@ QStringList normalizeIds(const QStringList &ids, const QString &kind, const QStr
 
 }  // namespace
 
+QJsonArray AgentModToolEngine::mergeIssues(const QList<AgentModCompat::Issue> &issues) {
+    // 稳定排序：同严重度内保持原顺序（扫描顺序 = 文件名顺序，读起来跟盘上一致）。
+    QList<AgentModCompat::Issue> sorted = issues;
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const AgentModCompat::Issue &a, const AgentModCompat::Issue &b) {
+                         return severityRank(a.severity) < severityRank(b.severity);
+                     });
+    struct Merged {
+        QJsonObject object;
+        QStringList fileNames;
+        QStringList evidence;
+        int occurrences = 0;
+    };
+    QList<Merged> merged;
+    QHash<QString, int> index;
+    for (const AgentModCompat::Issue &issue : std::as_const(sorted)) {
+        const QString key = issue.type + QLatin1Char('\x1f') + issue.severity + QLatin1Char('\x1f') +
+                            issue.modId + QLatin1Char('\x1f') + issue.detail;
+        const auto known = index.constFind(key);
+        if (known == index.constEnd()) {
+            Merged entry;
+            entry.object = issueJson(issue);
+            entry.occurrences = 1;
+            if (!issue.fileName.isEmpty()) entry.fileNames.append(issue.fileName);
+            entry.evidence = issue.evidence;
+            index.insert(key, int(merged.size()));
+            merged.append(entry);
+            continue;
+        }
+        Merged &entry = merged[known.value()];
+        ++entry.occurrences;
+        if (!issue.fileName.isEmpty() && !entry.fileNames.contains(issue.fileName)) {
+            entry.fileNames.append(issue.fileName);
+        }
+        for (const QString &basis : issue.evidence) {
+            if (!entry.evidence.contains(basis)) entry.evidence.append(basis);
+        }
+    }
+    QJsonArray out;
+    for (const Merged &entry : std::as_const(merged)) {
+        QJsonObject object = entry.object;
+        if (entry.fileNames.size() > 1) {
+            object.insert(QStringLiteral("fileNames"),
+                          QJsonArray::fromStringList(entry.fileNames.mid(0, 5)));
+            object.insert(QStringLiteral("occurrences"), entry.occurrences);
+        }
+        if (!entry.evidence.isEmpty()) {
+            object.insert(QStringLiteral("evidenceBasis"), QJsonArray::fromStringList(entry.evidence));
+        }
+        out.append(object);
+    }
+    return out;
+}
+
 QList<AgentToolSpec> AgentModToolEngine::specs() {
     QList<AgentToolSpec> list;
     list.append(spec(
         QStringLiteral("mods.analyzeCompatibility"), QCoreApplication::translate("AgentModToolEngine", "模组兼容性分析"),
         QStringLiteral("读每个模组 JAR 的本地声明（加载器/游戏版本/Java/前置），对照实例判断"  // i18n-ignore
                        "加载器不匹配、版本不兼容、缺前置、重复、文件损坏；offline=false 时"  // i18n-ignore
-                       "经确认后把 SHA-1 发给 Modrinth 补平台结论。"),  // i18n-ignore
+                       "经确认后把 SHA-1 发给 Modrinth 补平台结论。"  // i18n-ignore
+                       "issues 只返回前 20 条，其余用 mods.listIssues 按 nextOffset 取。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({}, {{QStringLiteral("offline"), boolField()}})));
     list.append(spec(
@@ -190,6 +254,23 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                                        {QStringLiteral("minimum"), 1},
                                        {QStringLiteral("maximum"), 6}}},
                           {QStringLiteral("graphRef"), stringField(QStringLiteral("string"), 40)}})));
+    list.append(spec(
+        QStringLiteral("mods.listIssues"),
+        QCoreApplication::translate("AgentModToolEngine", "模组兼容性问题"),
+        QStringLiteral("按 graphRef 分页取 mods.analyzeCompatibility 的问题列表"  // i18n-ignore
+                       "（已按严重度排序并去重）。offset 取上一页的 nextOffset；"  // i18n-ignore
+                       "nextOffset 为 null 表示没有下一页。graphRef 绑清单指纹："  // i18n-ignore
+                       "模组变了需重新分析。"),  // i18n-ignore
+        AgentRisk::ReadOnly,
+        objectSchema({QStringLiteral("graphRef")},
+                     {{QStringLiteral("graphRef"), stringField(QStringLiteral("string"), 40)},
+                      {QStringLiteral("offset"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0}}},
+                      {QStringLiteral("limit"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1},
+                                   {QStringLiteral("maximum"), kIssuePageLimitMax}}}})));
     list.append(spec(
         QStringLiteral("mods.listVersions"),
         QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
@@ -516,6 +597,48 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                                                  "（子图：%1）")
                                          .arg(roots.join(QStringLiteral(", "))));
         out.data = data;
+        return out;
+    }
+
+    if (internal == QStringLiteral("mods.listIssues")) {
+        // 分页取分析时缓存的那份问题列表：不读盘、不联网，只认 graphRef。
+        // 缓存与分析结果绑同一个清单指纹（`m_issuesRef` == `refFor(m_graph.hash)`）。
+        const QString wantedRef =
+            call.arguments.value(QStringLiteral("graphRef")).toString().trimmed();
+        const int offset = qMax(0, call.arguments.value(QStringLiteral("offset")).toInt(0));
+        const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(kIssuePageSize),
+                                 kIssuePageLimitMax);
+        if (m_issuesRef.isEmpty() || wantedRef != m_issuesRef) {
+            // 没有缓存（还没分析过）或缓存过期（模组清单变了）：只能重新分析，这里不猜。
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate(
+                                   "AgentModToolEngine",
+                                   "这份问题列表已经过期或不存在（%1）。"
+                                   "请重新运行 mods.analyzeCompatibility 再取。")
+                                   .arg(m_issuesRef.isEmpty()
+                                            ? QCoreApplication::translate("AgentModToolEngine",
+                                                                          "还没分析过")
+                                            : QCoreApplication::translate(
+                                                  "AgentModToolEngine", "模组清单可能变了")));
+        }
+        QJsonArray page;
+        for (int index = offset; index < m_issues.size() && page.size() < limit; ++index) {
+            page.append(m_issues.at(index));
+        }
+        const int nextOffset = offset + page.size();
+        AgentToolResult out;
+        out.status = AgentToolResult::Status::Ok;
+        out.summary =
+            QCoreApplication::translate("AgentModToolEngine", "兼容性问题：第 %1 条起 %2 条（共 %3 条）")
+                .arg(offset)
+                .arg(page.size())
+                .arg(m_issues.size());
+        out.data = QJsonObject{{QStringLiteral("issues"), page},
+                               {QStringLiteral("issueTotal"), m_issues.size()},
+                               {QStringLiteral("nextOffset"),
+                                nextOffset < m_issues.size() ? QJsonValue(nextOffset)
+                                                             : QJsonValue(QJsonValue::Null)},
+                               {QStringLiteral("graphRef"), m_issuesRef}};
         return out;
     }
 
@@ -1164,10 +1287,13 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
         AgentModCompat::applyPlatform(&analysis, scan.files, entries, run.pending.target,
                                       platformComplete);
     }
+    // 按严重度排好、去重后**整份**缓存：输出只放前 20 条，其余走 mods.listIssues 按 nextOffset 取。
+    // 缓存与依赖图绑同一个清单指纹（`refFor(graph.hash)`），模组变了整份作废。
+    const QJsonArray allIssues = mergeIssues(analysis.issues);
     QJsonArray issues;
-    for (const AgentModCompat::Issue &issue : analysis.issues) {
-        if (issues.size() >= kMaxIssueOutput) break;
-        issues.append(issueJson(issue));
+    for (const QJsonValue &value : allIssues) {
+        if (issues.size() >= kIssuePageSize) break;
+        issues.append(value);
     }
     QJsonArray files;
     for (const AgentModCompat::InstalledFile &file : scan.files) {
@@ -1186,8 +1312,15 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
     // 指纹绑这份清单（文件名 + 大小 + 启用状态），改了模组旧图就作废。
     const AgentModGraph::Graph graph = AgentModGraph::build(scan.files, run.pending.target);
     m_graph = graph;
+    // 问题列表与图绑同一个指纹：`mods.listIssues` 拿旧 graphRef 来问时整份作废。
+    m_issues = allIssues;
+    m_issuesRef = AgentModGraph::refFor(graph.hash);
     const QJsonObject data{{QStringLiteral("issues"), issues},
-                           {QStringLiteral("graphRef"), AgentModGraph::refFor(graph.hash)},
+                           {QStringLiteral("issueTotal"), allIssues.size()},
+                           {QStringLiteral("nextOffset"),
+                            allIssues.size() > kIssuePageSize ? QJsonValue(kIssuePageSize)
+                                                              : QJsonValue(QJsonValue::Null)},
+                           {QStringLiteral("graphRef"), m_issuesRef},
                            {QStringLiteral("graphHash"), graph.hash},
                            {QStringLiteral("graphNodes"), graph.nodes.size()},
                            {QStringLiteral("graphEdges"), graph.edges.size()},

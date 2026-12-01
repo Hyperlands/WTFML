@@ -331,7 +331,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>` |
 | `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
-| `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论 |
+| `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取 |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
 | `instance.integrity` | 8 秒预算，超时回部分结果；只给分组计数 |
 | `mods.list` | 默认给启用/停用数；`detail=full` 列文件名并逐次确认，≤2000 |
@@ -354,6 +354,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `mods.resolveProject` | 每次（平台查询） | 把本地模组解析成平台项目号：按 `modId` 或 `fileName` 在 `mods/` 里找到那一个 jar，算 SHA-1，再让 Modrinth 按哈希认领。**不按名字猜**；本地找不到、哈希算不出、平台没认出，分别回 `not_found` / `integrity_failure` / `not_found`，不编项目号。认领成功给 `projectId` / `versionId` / `versionNumber` / `matchedBy=sha1` |
 | `mods.resolveCompatibleSet` | 每次（平台查询） | 兼容版本集求解：`targets[{projectId, modId}]` + `keep[]` + `allowDisable`。逐个目标拉候选版本，再在本地做确定性的回溯求解（`depends` / `breaks` / 嵌套 `provides` / 游戏版本 / 加载器）。候选声明的 `depends` / `breaks` 是 Modrinth **项目号**，已装模组按 mod id 与 `provides` 登记，所以求解前先按 `targets` 与候选自身的 `projectId`/`modId` 把项目号换成 mod id；换不出来的记进 `unknownMapping[]`，按"不认识"处理，**不判缺前置**。返回 `solved` / `changes[]`（keep / enable / disable / upgrade / downgrade / install）/ `selectedVersions` / `disabledMods` / `unsatisfiedConstraints[]` / `unknownMapping[]` / `explanation` / `verificationRequired`。代价按"禁用 100 > 换版本 10 > 新装 1"排，所以先少禁用再少改；无解或搜索被上限截断时如实说，不猜版本号（`errorCode` 分别是 `no_solution` / `timeout`）。只读：不装、不改盘 |
 | `mods.dependencyGraph` | 自动（本地声明） | 按需取依赖图：节点 = 文件提供的 id（自己的 + `provides` + 嵌套 JAR），边带语义（`depends` / `breaks` / `provides` / `nested`）、声明原文的版本区间与本地判定（`yes`/`no`/`unknown`）；可传 `modIds` + `depth` 取子图。`graphRef` 绑清单指纹（文件名 + 大小 + 启用状态），清单变了旧图作废并被拒。`mods.analyzeCompatibility` 只回 `graphRef` / `graphHash` / 节点边数 |
+| `mods.listIssues` | 自动（缓存，不读盘不联网） | 按 `graphRef` 分页取 `mods.analyzeCompatibility` 的问题列表：`offset` 传上一页的 `nextOffset`（默认 0），`limit` 1–50（默认 20）；回 `issues` 那一页、`issueTotal`、`nextOffset`（没有下一页为 `null`）与 `graphRef`。`graphRef` 与当前缓存不符或还没分析过时拒绝，要求重新运行 `mods.analyzeCompatibility`。顺序与去重规则见 §9.4.5 |
 | `mods.bisect` | 在事务工作区里反复启停模组并启动游戏，做依赖感知 delta debugging；默认 8 次启动（最多 20）、45 分钟；结束后恢复 mods/config/options 基线 |
 
 只开页面：`upgrade.openWizard`、`launcher.openPage`（实例设置 / 日志 / 备份 / 完整性）。
@@ -437,6 +438,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `mods.analyzeCompatibility` | 默认询问平台；`offline=true` 只做本地 | 不写 | 本地自动；**首次平台查询**按实例确认一次，严格模式每次 |
 | `mods.verifyFiles` | 只有 `platform=true` 才查 | 不写 | 本地自动；平台查询用同一份确认 |
 | `mods.installFix` | 解析下载地址 + 下载（只接 Modrinth） | 只写事务工作区 | 每次 |
+| `mods.listIssues` | 不查平台，不读盘 | 不写 | 自动 |
 | `instance.repairCore` | 官方源重下 | 写共享 `libraries/`、`assets/`、客户端 jar | 每次 |
 
 平台查询的边界：只把 SHA-1 发给 Modrinth（**不发文件名**），每批 ≤100、每次 ≤2000 个哈希、总时限 180 s；结果按哈希由平台侧的地址与版本元数据解释。严格模式下每次都确认；非严格模式同一实例在同一会话里确认一次。平台只接 Modrinth，CurseForge 不参与；必要前置在 Modrinth 找不到时整批停止，不按名称搜索替代品。
@@ -453,6 +455,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `unknown` | 没有可识别声明、读不到 mod id、范围无法解析、平台没认出哈希（平台查询没问成时**不**逐文件报这个） |
 
 `mods.installFix` 的写入顺序：解析目标 → 下载到 `agent/staging/<事务>-<uuid>/` → 校验大小与 SHA-1 → 复制到工作区 `versions/<id>/mods/` 的临时名 → 再校验一次哈希 → 改名落盘。任何一步失败都清掉这次复制的文件，工作区回到调用前；单文件 ≤100 MB、单事务 ≤500 MB、≤10 个文件。目标文件名、下载地址与哈希全部来自平台记录，不接受任意 URL。
+
+问题列表的顺序与去重：先按严重度稳定排序（problem → warning → info），去重键是 `(type, severity, modId, detail)`。合并后保留第一条的字段，同一个键出现在多个文件里时追加 `fileNames`（去重，最多 5 个）与 `occurrences`（合并条数），`evidenceBasis` 取并集并保持先后顺序。整份去重后的列表与依赖图一起按清单指纹缓存，`mods.analyzeCompatibility` 只交付前 20 条，剩下的由 `mods.listIssues` 按 `graphRef` 分页取；两次调用读的是同一份缓存，不会重复扫盘。
 
 限制：平台只覆盖 Modrinth 上认得出的文件；`repairCore` 不保留旧副本，失败按官方哈希重下恢复。
 

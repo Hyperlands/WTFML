@@ -3024,6 +3024,26 @@ Location: %4
             <translation>Mod dependency graph</translation>
         </message>
         <message>
+            <source>模组兼容性问题</source>
+            <translation>Mod compatibility issues</translation>
+        </message>
+        <message>
+            <source>兼容性问题：第 %1 条起 %2 条（共 %3 条）</source>
+            <translation>Compatibility issues: %2 from offset %1 (%3 total)</translation>
+        </message>
+        <message>
+            <source>这份问题列表已经过期或不存在（%1）。请重新运行 mods.analyzeCompatibility 再取。</source>
+            <translation>This issue list is stale or missing (%1). Run mods.analyzeCompatibility again, then retry.</translation>
+        </message>
+        <message>
+            <source>还没分析过</source>
+            <translation>no analysis yet</translation>
+        </message>
+        <message>
+            <source>模组清单可能变了</source>
+            <translation>the mod list may have changed</translation>
+        </message>
+        <message>
             <source>查询模组版本</source>
             <translation>List mod versions</translation>
         </message>

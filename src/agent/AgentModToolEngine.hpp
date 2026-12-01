@@ -89,6 +89,14 @@ public:
                                     const QString &gameVersion, const QString &loader,
                                     int limit, const QString &cursor, int *totalOut = nullptr);
 
+    /// 问题列表的稳定排序 + 去重（纯函数，给测试单独钉）。
+    ///
+    /// 先按严重度排（problem → warning → info，同档保持原顺序）；去重键是
+    /// (type, severity, modId, detail)。合并后保留第一条的字段，多于一个文件时追加
+    /// `fileNames`（去重，最多 5 个）与 `occurrences`（合并了多少条）；`evidenceBasis` 取并集、
+    /// 保持先后顺序 —— 合并不能丢证据。
+    static QJsonArray mergeIssues(const QList<AgentModCompat::Issue> &issues);
+
 private:
     enum class Job { Analyze, Verify, Install, RepairCore, Bisect, VersionList, Graph, ResolveProject, ResolveSet };
 
@@ -233,6 +241,11 @@ private:
     QElapsedTimer m_analysisClock;
     /// 最近一次 `mods.analyzeCompatibility` 算出的依赖图（按需给 `mods.dependencyGraph`）。
     AgentModGraph::Graph m_graph;
+    /// 同一分析按严重度排好、去重后的**完整**问题列表（`mods.analyzeCompatibility` 只交前 20 条，
+    /// 其余由 `mods.listIssues` 分页取）。`m_issuesRef` 为空 = 还没分析过；非空时恒等于
+    /// `AgentModGraph::refFor(m_graph.hash)`，两份缓存一起写、一起作废。
+    QJsonArray m_issues;
+    QString m_issuesRef;
     ContextProvider m_provider;
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;
