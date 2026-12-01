@@ -125,6 +125,7 @@ void runAgentOpenAiClientTests() {
     // 判据不看错误体：带 stream_options 的 400 一律去掉重试一次，所以这里两次请求、
     // 两条用量记录；重试仍是同一份 400，报的是重试那次的错误。
     check(wireRequests.size() == 2 && records.size() == 2 && failures == 1 &&
+              records.value(0).second.purpose == QStringLiteral("chat") &&
               records.value(0).second.usage.promptTokens == -1 &&
               records.value(0).second.usage.completionTokens == -1 &&
               !payload(wireRequests.value(1)).contains(QStringLiteral("stream_options")),
@@ -155,6 +156,7 @@ void runAgentOpenAiClientTests() {
         R"({"choices":[{"message":{"content":"ready"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1200,"completion_tokens":2,"prompt_cache_hit_tokens":1024,"prompt_cache_miss_tokens":176}})");
     requestBody.clear();
     request.requestId = QStringLiteral("req-cache-json");
+    request.purpose = QStringLiteral("compaction");
     request.stream = false;
     request.reasoningEcho = QStringLiteral("send-back");
     request.messages.first().modelContext = QStringLiteral("Workflow state: collect");
@@ -167,8 +169,10 @@ void runAgentOpenAiClientTests() {
     client.start(request);
     loop.exec();
     check(usage.cachedPromptTokens == 1024 && usage.cacheMissTokens == 176 && usage.promptTokens == 1200 &&
-              !records.isEmpty() && records.constLast().second.usage.cacheMissTokens == 176,
-          "#207 客户端读取 DeepSeek 非流式缓存命中和未命中");
+              !records.isEmpty() && records.constLast().second.usage.cacheMissTokens == 176 &&
+              records.constLast().second.purpose == QStringLiteral("compaction"),
+          "#207 客户端读取 DeepSeek 非流式缓存命中和未命中，压缩请求标为 compaction");
+    request.purpose = QStringLiteral("chat");
     check(Agent::Usage::fromJson(usage.toJson()).cachedPromptTokens == 1024 &&
               Agent::Usage::fromJson({}).cachedPromptTokens == -1,
           "#163 缓存统计可往返保存，旧会话缺省为未知");
@@ -216,6 +220,14 @@ void runAgentOpenAiClientTests() {
         deadline.stop();
         check(failures + successes == 1, "#207 对外仅发送一次终止信号", id);
     };
+
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"This model's maximum context length is 8192 tokens. However, you requested 9000 tokens. Please reduce the length of the messages."}})");
+    runChat(QStringLiteral("req-context-overflow"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::ContextOverflow,
+          "#207 端点报上下文超长时归到 ContextOverflow，Loop 据此压缩重试",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
     const QString streamOptions = QStringLiteral("stream_options");
     const QByteArray readySse =
         "data: {\"choices\":[{\"delta\":{\"content\":\"ready\"},\"finish_reason\":\"stop\"}]}\n\n"

@@ -66,6 +66,7 @@ void runAgentSessionLogTests() {
 
     const Agent::RequestUsage request{QStringLiteral("r1"),
         QStringLiteral("model\nAuthorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345"),
+        QStringLiteral("compaction"),
         QStringLiteral("system-hash"), QStringLiteral("schema-hash"), QStringLiteral("order-hash"),
         3, Agent::Usage{-1, 0, false, 0, -1}, 20};
     AgentSessionLog::appendRequestUsage(sessionId, request);
@@ -84,6 +85,7 @@ void runAgentSessionLogTests() {
               usage.value(QStringLiteral("cacheHitTokens")).toInt(-1) == 0 &&
               usage.value(QStringLiteral("cacheMissTokens")).toInt() == -1 &&
               usage.value(QStringLiteral("durationMs")).toInt() == 20 &&
+              usage.value(QStringLiteral("purpose")).toString() == QStringLiteral("compaction") &&
               !usageLine.contains(QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
           "会话用量：一行 JSON 区分零值和未知，保留哈希并遮挡凭据");
     auto withUrl = request;

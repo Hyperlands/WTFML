@@ -194,9 +194,8 @@ private:
     void onNewSession();
     /// 切到一条没内容的会话（当前这条空着就继续用它）；在飞请求先停、内容保留。
     bool ensureBlankSession();
-    /// 上一段对话的一句话要点（标题 + 最后几条你说的话 + 用到的工具名去重）。
-    /// 不做模型压缩 —— 只把手上已有的结构化信息拼起来（§7.3 里明确先不做 LLM 摘要）。
-    QString carryOverSummary() const;
+    /// 输入框上方的「对话已较长」提示：本会话压缩过，或上一次请求达到预算的 70%。
+    void updateLongConversationHint();
     /// 这次崩的实例：锁成会话实例（不在当前游戏目录就不锁，留给首次实例工具调用）。
     void lockCrashInstance(const QString &instanceId);
     QString crashInstanceLabel(const QString &instanceId) const;
@@ -319,13 +318,11 @@ private:
     bool m_mcpOpenQueued = false;       // 同上，这一发是「MCP 服务器…」
     bool m_shuttingDown = false;
     QString m_autoNoticeShownFor;
-    /// 上一轮发出去的那份上下文用掉几分满（0–100）；≥ `kAutoNewSessionPercent` 时下一次发送自动另起一段。
+    /// 上一轮发出去的那份上下文用掉几分满（0–100）；≥ 70% 时输入框上方提示新建会话。
     int m_lastContextPercent = 0;
     int m_lastContextTokens = 0;
-    /// 下一句要带上的上一段要点（自动另起的那一轮用一次就清）。
-    QString m_pendingCarryOver;
-    /// 顶到这里就另起一段：90% 是常见的"再聊一轮就溢出"的位置。
-    static constexpr int kAutoNewSessionPercent = 90;
+    /// 输入框上方「对话已较长」提示的阈值（§7.3）。
+    static constexpr int kLongConversationPercent = 70;
     /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
     QString m_hudSessionId;
 };

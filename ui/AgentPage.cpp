@@ -144,6 +144,20 @@ protected:
     }
 };
 
+/// 输入框上方的提示条：和输入岛同一种玻璃底，圆角小一号。
+class HintBox final : public QWidget {
+public:
+    using QWidget::QWidget;
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QPainterPath path;
+        path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
+        p.fillPath(path, Theme::tokens().glass);
+    }
+};
+
 /// 就地改名的输入框（顶行标题、会话列表共用）：回车或失焦确认，Esc 取消；空串、没改动都算取消。
 /// 收尾时先回调 @p finished（把原来的字摆回去），真改了名才回调 @p commit，然后自删。
 class InlineRenameEdit final : public QLineEdit {
@@ -700,6 +714,13 @@ AgentPage::AgentPage(QWidget *parent)
         m_noticeText->setTextInteractionFlags(Qt::TextSelectableByMouse);
         m_noticeText->setMaximumWidth(kColumnMax - 2 * 132);
         h->addWidget(m_noticeText);
+        m_noticeAction = new QPushButton(m_notice);
+        m_noticeAction->setObjectName(QStringLiteral("agentNoticeAction"));
+        m_noticeAction->setCursor(Qt::PointingHandCursor);
+        Theme::markButton(m_noticeAction, Theme::ButtonKind::Ghost);
+        m_noticeAction->hide();
+        connect(m_noticeAction, &QPushButton::clicked, this, &AgentPage::newSessionRequested);
+        h->addWidget(m_noticeAction);
         h->addWidget(new HairLine(m_notice), 1, Qt::AlignVCenter);
         h->addStretch(1);
     }
@@ -787,6 +808,36 @@ AgentPage::AgentPage(QWidget *parent)
         skillLine->addWidget(new QWidget(chat), 1);
         chatLayout->addLayout(skillLine);
     }
+
+    // ---------- 输入框上方的「对话已较长」提示 ----------
+    m_longHint = new HintBox(chat);
+    m_longHint->setObjectName(QStringLiteral("agentLongHint"));
+    m_longHint->setMaximumWidth(kColumnMax);
+    {
+        auto *h = new QHBoxLayout(m_longHint);
+        h->setContentsMargins(14, 8, 10, 8);
+        h->setSpacing(8);
+        auto *label = new QLabel(
+            QCoreApplication::translate("AgentPage",
+                                        "对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。"),
+            m_longHint);
+        label->setObjectName(QStringLiteral("agentLongHintText"));
+        label->setWordWrap(true);
+        label->setFont(pxFont(label->font(), 12.5));
+        label->setForegroundRole(QPalette::PlaceholderText);
+        h->addWidget(label, 1);
+        auto *button = new QPushButton(QCoreApplication::translate("AgentPage", "新建会话"), m_longHint);
+        button->setObjectName(QStringLiteral("agentLongHintAction"));
+        button->setCursor(Qt::PointingHandCursor);
+        Theme::markButton(button, Theme::ButtonKind::Ghost);
+        connect(button, &QPushButton::clicked, this, &AgentPage::newSessionRequested);
+        h->addWidget(button);
+    }
+    m_longHint->hide();
+    auto *hintLine = new QHBoxLayout;
+    hintLine->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 4);
+    hintLine->addWidget(m_longHint);
+    chatLayout->addLayout(hintLine);
 
     // ---------- 输入岛 ----------
     auto *composerRow = new ComposerBox(chat);
@@ -1537,13 +1588,20 @@ void AgentPage::setEncryptionChecked(bool checked) {
     m_encryptCheck->setChecked(checked);
 }
 
-void AgentPage::showNotice(const QString &text) {
+void AgentPage::showNotice(const QString &text, const QString &actionText) {
     m_noticeText->setText(text);
     // 折行 QLabel 的 sizeHint 偏窄：短句按一行的宽给，长句（导出路径）到上限再折。
     m_noticeText->setMinimumWidth(qMin(m_noticeText->fontMetrics().horizontalAdvance(text) + 4,
                                        m_noticeText->maximumWidth()));
+    m_noticeAction->setText(actionText);
+    m_noticeAction->setVisible(!actionText.isEmpty());
     m_notice->setVisible(!text.isEmpty());
     if (!text.isEmpty()) scrollToLatestIfSticky();
+}
+
+void AgentPage::setLongConversationHint(bool visible) {
+    if (m_longHint == nullptr) return;
+    m_longHint->setVisible(visible);
 }
 
 void AgentPage::showEmptyState(bool empty) { m_emptyState->setVisible(empty); }
@@ -1552,8 +1610,12 @@ void AgentPage::updateEmptyState() {
     const bool empty = m_views.isEmpty() && m_toolCards.isEmpty() && m_approvalCard == nullptr;
     m_emptyState->setVisible(empty);
     m_emptyTitle->setText(m_configured ? QCoreApplication::translate("AgentPage", "开始对话") : QCoreApplication::translate("AgentPage", "请先配置 API"));
-    m_emptyText->setText(m_configured ? QCoreApplication::translate("AgentPage", "可查看关联实例的文件；写入文件前会先征得确认。")
-                                      : QCoreApplication::translate("AgentPage", "填写服务地址和密钥后即可开始对话。"));
+    m_emptyText->setText(
+        m_configured
+            ? QCoreApplication::translate("AgentPage",
+                                          "可查看关联实例的文件；写入文件前会先征得确认。"
+                                          "\n不同的问题请分别新建会话。")
+            : QCoreApplication::translate("AgentPage", "填写服务地址和密钥后即可开始对话。"));
     if (!m_configured) m_composer->setPlaceholderText(unconfiguredPlaceholder());
     else m_composer->setPlaceholderText(empty ? QCoreApplication::translate("AgentPage", "描述遇到的问题…") : QCoreApplication::translate("AgentPage", "继续追问…"));
 }

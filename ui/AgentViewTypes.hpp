@@ -19,6 +19,8 @@ enum class MessageStatus { Complete, Streaming, Interrupted, Error, ToolPending,
 struct Message {
     QString id;
     bool user = false;
+    /// 本地说明行（压缩提示这类），居中淡字显示，不发给模型。
+    bool system = false;
     QString content;
     QString reasoning;
     MessageStatus status = MessageStatus::Complete;

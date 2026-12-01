@@ -4,7 +4,6 @@
  */
 
 #include "AgentProviderAdapters.hpp"
-#include "AgentContextBuilder.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -117,11 +116,7 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
     for (const Agent::Message &message : messages) {
         switch (message.role) {
         case Agent::Role::System:
-            if (AgentContextBuilder::isOmissionMarker(message)) {
-                result.append(QJsonObject{{QStringLiteral("role"), profile.systemRole},
-                                          {QStringLiteral("content"), message.content}});
-            }
-            break;
+            break;  // 本地 system 说明不发给模型
         case Agent::Role::User: {
             QString content = message.content;
             if (!message.modelContext.isEmpty()) {

@@ -159,7 +159,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
     list.append(make(
         QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "自由对话"),
         QCoreApplication::translate("AgentSkill", "对话及锁定实例内的受控文件与诊断工具，不含修复事务、测试启动与二分定位。"),
-        QStringLiteral("general"), false, generalTools(), false, false, {}, {}, 4));
+        QStringLiteral("general"), false, generalTools(), false, false, {}, {}, 5));
 
     list.append(make(
         QStringLiteral("inspection"), QCoreApplication::translate("AgentSkill", "实例诊断"),
@@ -167,7 +167,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("inspection"), false, readOnlyTools(), true, false,
         {QStringLiteral("diagnostics.startup")},
         QStringLiteral("At least one evidence item; severity-ranked findings and next steps; strictly read-only."),  // i18n-ignore
-        4));
+        5));
 
     list.append(make(
         QStringLiteral("crash-rescue"), QCoreApplication::translate("AgentSkill", "崩溃急救"),
@@ -175,7 +175,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("crash_rescue"), true, QStringList(readOnlyTools() + repairTools()), false,
          true, {QStringLiteral("diagnostics.crash")},
          QStringLiteral("Plan approved; results for every step; at least one evidence item; verification step completed; report states rollback method and unresolved items."),  // i18n-ignore
-         9));
+         10));
 
     list.append(make(
         QStringLiteral("upgrade"), QCoreApplication::translate("AgentSkill", "版本升级 / 移植"),
@@ -184,7 +184,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringList(readOnlyTools() + QStringList{QStringLiteral("backup.create")}), false, true,
         {QStringLiteral("upgrade.inspect")},
         QStringLiteral("Compatibility verdict and risks provided; execution handed off to native wizard; backed by evidence."),  // i18n-ignore
-        4));
+        5));
 
     list.append(make(
         QStringLiteral("mods"), QCoreApplication::translate("AgentSkill", "模组维护"),
@@ -192,7 +192,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("mods"), true, QStringList(readOnlyTools() + repairTools()), false, true,
          {QStringLiteral("mods.list")},
          QStringLiteral("Mod inventory backed by evidence; outcomes for every change; uncertainties explicitly noted."),  // i18n-ignore
-         8));
+         9));
 
     // 启动游戏：只由 HUD 发起，不进模式胶囊（方案 P4）。
     list.append(make(
@@ -200,7 +200,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QCoreApplication::translate("AgentSkill", "查找、安装并启动实例：已有实例直接启动，没有则逐步确认后安装。"),
         QStringLiteral("play"), false, playTools(), false, false, {},
         QStringLiteral("Requested instance launched, or an install approved once and queued for auto-launch."),  // i18n-ignore
-        1));
+        2));
 
     return list;
 }

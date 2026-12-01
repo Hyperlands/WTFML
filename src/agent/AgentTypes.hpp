@@ -181,6 +181,8 @@ struct Usage {
 struct RequestUsage {
     QString requestId;
     QString model;
+    /// `chat`（普通对话）或 `compaction`（摘要压缩请求）。
+    QString purpose = QStringLiteral("chat");
     QString systemPromptHash;
     QString toolsSchemaHash;
     QString toolsOrderHash;
@@ -234,6 +236,8 @@ struct ModelRequest {
     bool streamUsageUnsupported = false;
     /// 系统提示 + 技能提示在消息数组里的字符长度（前缀诊断按区块切分用）。
     qsizetype commonPromptLength = 0;
+    /// 请求用途：`chat`（默认）或 `compaction`。用量记录按它标注。
+    QString purpose = QStringLiteral("chat");
 };
 
 struct ModelReply {

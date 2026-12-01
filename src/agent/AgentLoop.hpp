@@ -13,6 +13,7 @@
 #pragma once
 
 #include "AgentContextBuilder.hpp"
+#include "AgentContextCompactor.hpp"
 #include "AgentModelClient.hpp"
 #include "AgentSettings.hpp"
 #include "AgentTool.hpp"
@@ -31,7 +32,17 @@ class AgentLoop : public QObject {
     Q_OBJECT
 
 public:
-    enum class State { Idle, Preparing, Requesting, AwaitingApproval, ExecutingTool, Completed, Failed, Cancelled };
+    enum class State {
+        Idle,
+        Preparing,
+        Compacting,
+        Requesting,
+        AwaitingApproval,
+        ExecutingTool,
+        Completed,
+        Failed,
+        Cancelled
+    };
     Q_ENUM(State)
 
     struct Config {
@@ -62,6 +73,9 @@ public:
 
     /// 用完整历史起一轮。历史最后一条必须是 user；不会重复追加。
     void setHistory(const QList<Agent::Message> &history);
+    /// 上一次压缩的摘要（会话里持久化的那份）。重启后由控制器灌回来，不重复压缩。
+    void setCompaction(const AgentContextCompactor::State &state) { m_compaction = state; }
+    AgentContextCompactor::State compaction() const { return m_compaction; }
     QList<Agent::Message> history() const { return m_history; }
 
     void start();
@@ -99,6 +113,8 @@ signals:
     void streamUsageUnsupported(const QString &profileId);
     /// 估算本次请求的输入预算占用，包括系统提示、工具 schema 和保留的历史。
     void contextBudgetUpdated(int usedPercent, int estimatedTokens);
+    /// 发生了一次压缩：@p state 是新的摘要与覆盖点。控制器据此写进会话并在对话里插一行说明。
+    void compacted(const AgentContextCompactor::State &state);
     void messageAdded(const Agent::Message &message);
     void toolCallStarted(const Agent::ToolCall &call);
     void toolCallFinished(const Agent::ToolCall &call, const AgentToolResult &result);
@@ -108,6 +124,11 @@ signals:
 private:
     void setState(State state);
     void beginRequest(bool isRetry);
+    /// 起一次「摘要压缩」请求：不带工具，把压缩边界之前的对话写成交接摘要。
+    void startCompaction();
+    void finishCompaction(const QString &replyText);
+    /// 压缩失败或压缩后仍放不下：本轮停止，提示新建会话。
+    void failContextSize();
     QJsonArray requestTools();
     void handleFinished(const QString &requestId, const Agent::ModelReply &reply);
     void handleFailed(const QString &requestId, const Agent::Error &error);
@@ -137,7 +158,10 @@ private:
     AgentToolEngine *m_toolEngine = nullptr;
     Config m_config;
     QList<Agent::Message> m_history;
-    QHash<QString, AgentContextWindow> m_contextWindows;
+    AgentContextCompactor::State m_compaction;
+    QString m_compactRequestId;
+    qsizetype m_compactionStart = 0;
+    int m_overflowCompactions = 0;
     QMap<QStringList, QStringList> m_toolInventories;
     Agent::Message m_assistant;
     Agent::Error m_lastError;

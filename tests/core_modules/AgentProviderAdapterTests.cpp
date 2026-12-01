@@ -118,17 +118,20 @@ void runAgentProviderAdapterTests() {
               QStringLiteral("developer"),
           "adapter：system role 可映射成 developer");
     {
-        Agent::Message old = user;
-        old.content = QString(1800, QLatin1Char('a'));
+        // 本地 system 说明（压缩提示这类）只在界面显示，不进消息数组。
         Agent::Message local;
         local.role = Agent::Role::System;
         local.content = QStringLiteral("local-only");
         const auto retained = AgentContextBuilder::build(
-            {old, assistant, local, user}, QStringLiteral("system prompt"), 1024, 256);
-        const auto sent = AgentProviderAdapters::buildMessages(profile, retained, QStringLiteral("system prompt"));
-        check(sent.size() == 3 && sent.at(1).toObject().value(QStringLiteral("role")) == QLatin1String("developer") &&
-                  sent.at(1).toObject().value(QStringLiteral("content")) == AgentContextBuilder::omissionMarker(2),
-              "adapter：只发送裁剪生成的省略说明，使用配置的系统角色");
+            {user, assistant, local}, QStringLiteral("system prompt"), 1024, 256);
+        const auto sent = AgentProviderAdapters::buildMessages(profile, retained,
+                                                               QStringLiteral("system prompt"));
+        check(sent.size() == 3 &&
+                  sent.at(0).toObject().value(QStringLiteral("role")) == QLatin1String("developer") &&
+                  sent.at(0).toObject().value(QStringLiteral("content")) ==
+                      QStringLiteral("system prompt") &&
+                  sent.at(1).toObject().value(QStringLiteral("role")) == QLatin1String("user"),
+              "adapter：本地 system 说明不进请求，系统提示用配置的系统角色");
     }
     check(messages.at(2).toObject().value(QStringLiteral("reasoning_content")).toString() ==
               QStringLiteral("think"),

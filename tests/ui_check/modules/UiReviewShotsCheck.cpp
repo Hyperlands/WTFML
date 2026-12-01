@@ -2052,6 +2052,21 @@ int runAgentPolish(QApplication &app, const ShotOptions &options) {
             fakeHover(stop, false);
         }
         agent->setStreaming(false);
+
+        // 长会话（#207 摘要压缩）：对话里一行压缩说明 + 输入框上方的提示条。
+        AgentView::Message reply;
+        reply.id = QStringLiteral("m3");
+        reply.content = QStringLiteral("先比对 mixin 配置里的包名，再决定隔离哪一个模组。");
+        AgentView::Message compacted;
+        compacted.id = QStringLiteral("m4");
+        compacted.system = true;
+        compacted.content = QStringLiteral("早先的对话已压缩为摘要。");
+        agent->setMessages({ask, compacted, reply});
+        agent->setLongConversationHint(true);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // 旧行 deleteLater，离屏手动收
+        pump();
+        saveShot(app, window, options.out, prefix + QStringLiteral("long-conversation"), &saved);
+        agent->setLongConversationHint(false);
     }
 
     // API 与模型设置：认证方式「不认证」、没存密钥。

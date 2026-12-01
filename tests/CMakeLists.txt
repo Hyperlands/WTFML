@@ -130,7 +130,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/OpenAiCompatibleClient.cpp
     ${REPO_ROOT}/src/agent/OpenAiCompatibleClient.hpp
     ${REPO_ROOT}/src/agent/AgentContextBuilder.cpp
+    ${REPO_ROOT}/src/agent/AgentContextCompactor.cpp
     ${REPO_ROOT}/src/agent/AgentContextBuilder.hpp
+    ${REPO_ROOT}/src/agent/AgentContextCompactor.hpp
     ${REPO_ROOT}/src/agent/AgentLoop.cpp
     ${REPO_ROOT}/src/agent/AgentLoop.hpp
     ${REPO_ROOT}/src/agent/AgentSkill.cpp

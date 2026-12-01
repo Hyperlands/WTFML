@@ -97,7 +97,10 @@ public:
     void showInstanceMenu(const QList<AgentView::InstanceOption> &instances, const QString &lockedId);
     void setEncryptionChecked(bool checked);
     /// 系统提示：对话流末尾居中一行淡字 + 两侧细线；空串收起。
-    void showNotice(const QString &text);
+    /// @param actionText 非空时右侧多一颗按钮（「新建会话」），点了发 newSessionRequested。
+    void showNotice(const QString &text, const QString &actionText = QString());
+    /// 输入框上方「对话已较长」的提示条（本会话压缩过或上一次请求达到预算的 70%）。
+    void setLongConversationHint(bool visible);
     void showEmptyState(bool empty);
 
     AgentComposer *composer() const { return m_composer; }
@@ -195,6 +198,8 @@ private:
     QPushButton *m_configure = nullptr;
     QWidget *m_notice = nullptr;
     QLabel *m_noticeText = nullptr;
+    QPushButton *m_noticeAction = nullptr;
+    QWidget *m_longHint = nullptr;
     QWidget *m_skillBar = nullptr;
     QHBoxLayout *m_skillLayout = nullptr;
     QLabel *m_workflowStatus = nullptr;

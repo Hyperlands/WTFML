@@ -114,6 +114,7 @@
   "AgentSessionStoreTests.cpp": "agent",
   "AgentSessionCryptoTests.cpp": "agent",
   "AgentCredentialStoreTests.cpp": "agent",
+  "AgentCompactionTests.cpp": "agent",
   "AgentContextTests.cpp": "agent",
   "AgentLoopTests.cpp": "agent",
   "AgentSkillsTests.cpp": "agent",

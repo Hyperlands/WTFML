@@ -100,6 +100,7 @@ void appendRequestUsage(const QString &sessionId, const Agent::RequestUsage &rec
         {QStringLiteral("schema"), 1},
         {QStringLiteral("requestId"), record.requestId},
         {QStringLiteral("model"), model},
+        {QStringLiteral("purpose"), record.purpose},
         {QStringLiteral("systemPromptHash"), record.systemPromptHash},
         {QStringLiteral("toolsSchemaHash"), record.toolsSchemaHash},
         {QStringLiteral("toolsOrderHash"), record.toolsOrderHash},

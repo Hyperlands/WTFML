@@ -1,6 +1,6 @@
 /**
  * @file AgentContextTests.cpp
- * @brief 预算裁剪、CJK 估算、保留最后 user、省略标记。
+ * @brief 预算估算、请求投影（不再裁剪）、界面语言。
  */
 
 #include "Support.hpp"
@@ -42,9 +42,6 @@ void runAgentContextTests() {
     const int ascii = AgentContextBuilder::estimateTokens(QStringLiteral("abcd"));
     check(cjk >= 4 && cjk > ascii, "上下文：CJK 权重高于同长度 ASCII",
           QString("%1 vs %2").arg(cjk).arg(ascii));
-    check(!AgentContextBuilder::omissionMarker(3).isEmpty() &&
-              AgentContextBuilder::omissionMarker(3).contains(QStringLiteral("3")),
-          "上下文：省略标记带条数");
 
     QList<Agent::Message> history;
     for (int i = 0; i < 20; ++i) {
@@ -58,38 +55,25 @@ void runAgentContextTests() {
     AgentContextReport report;
     const QList<Agent::Message> kept = AgentContextBuilder::build(
         history, QStringLiteral("system"), 1200, 200, &report);
-    check(!kept.isEmpty() && kept.constLast().id == QStringLiteral("m19"),
-          "上下文：永远保留最后一条消息");
-    check(report.omittedMessages > 0 && report.truncated, "上下文：超预算时裁剪并标记",
-          QString::number(report.omittedMessages));
-    check(!kept.isEmpty() && AgentContextBuilder::isOmissionMarker(kept.constFirst()) &&
-              kept.constFirst().content == AgentContextBuilder::omissionMarker(report.omittedMessages),
-          "上下文：旧消息位置插入请求专用省略标记");
-    check(!report.overBudget && report.estimatedTokens <= report.budgetTokens,
-          "上下文：裁剪后 (近似) 在预算内",
+    check(kept.size() == history.size() && kept.constLast().id == QStringLiteral("m19"),
+          "上下文：投影保留完整历史，不在这里裁剪");
+    check(report.overBudget && report.usedPercent == 100,
+          "上下文：超预算由报告标出，交给压缩或停止本轮",
           QString("%1/%2").arg(report.estimatedTokens).arg(report.budgetTokens));
 
-    AgentContextReport smallReport;
-    const QList<Agent::Message> one = AgentContextBuilder::build(
-        {history.constLast()}, QStringLiteral("system"), 1200, 200, &smallReport);
-    check(one.size() == 1 && one.constFirst().id == QStringLiteral("m19"),
-          "上下文：不需要裁剪时不插标记");
-    check(!smallReport.truncated, "上下文：未裁剪时 truncated=false");
-
-    QList<Agent::Message> huge;
-    Agent::Message hugeMessage = history.constLast();
-    hugeMessage.role = Agent::Role::User;
-    hugeMessage.content = QString(100000, QLatin1Char('x'));
-    huge.append(hugeMessage);
-    AgentContextReport hugeReport;
-    const QList<Agent::Message> keptHuge = AgentContextBuilder::build(
-        huge, QStringLiteral("system"), 1200, 200, &hugeReport);
-    check(keptHuge.size() == 1 && keptHuge.constLast().content.size() == 100000 &&
-              hugeReport.overBudget && hugeReport.estimatedTokens > hugeReport.budgetTokens,
-          "上下文：最后一条 user 即使超预算也保留，并向 Loop 报告超限");
+    QList<Agent::Message> withLocalNotice = history;
+    Agent::Message notice;
+    notice.id = QStringLiteral("local");
+    notice.role = Agent::Role::System;
+    notice.content = QStringLiteral("早先的对话已压缩为摘要。");
+    withLocalNotice.insert(2, notice);
+    const QList<Agent::Message> projected = AgentContextBuilder::build(
+        withLocalNotice, QStringLiteral("system"), 1200, 200, &report);
+    check(projected.size() == history.size() && report.messageCount == history.size(),
+          "上下文：本地说明不进请求投影，也不计 token");
 
     {
-        // 「顶满模型上限」：128K 窗口下，70k token 量级的历史不该被截掉；预算按真实窗口算。
+        // 128K 窗口下，70k token 量级的历史原样带上（不截断）。
         QList<Agent::Message> big;
         for (int i = 0; i < 40; ++i) {
             Agent::Message message;
@@ -102,19 +86,17 @@ void runAgentContextTests() {
         AgentContextReport window128k;
         const QList<Agent::Message> kept128 = AgentContextBuilder::build(
             big, QStringLiteral("system"), 131072, 8192, &window128k);
-        check(!window128k.truncated && kept128.size() == big.size(),
-              "上下文：128K 窗口装得下约 70k token 的历史（不截断）",
+        check(!window128k.overBudget && kept128.size() == big.size(),
+              "上下文：128K 窗口装得下约 70k token 的历史",
               QString("%1/%2").arg(window128k.estimatedTokens).arg(window128k.budgetTokens));
         check(window128k.usedPercent > 30 && window128k.usedPercent < 90,
               "上下文：128K 窗口下这一份只用掉三到九成",
               QString::number(window128k.usedPercent));
 
-        // 同一个 32K 默认窗口装不下：一次裁到历史预算的一半左右。
         AgentContextReport window32k;
         AgentContextBuilder::build(big, QStringLiteral("system"), 32768, 4096, &window32k);
-        check(window32k.truncated && !window32k.overBudget &&
-                  window32k.usedPercent > 35 && window32k.usedPercent <= 50,
-              "上下文：32K 窗口下会裁到历史预算的 50% 以内",
+        check(window32k.overBudget && window32k.usedPercent == 100,
+              "上下文：32K 窗口装不下时按超预算报告，不在这里裁",
               QString::number(window32k.usedPercent));
         check(AgentContextBuilder::budgetFor(131072, 8192) ==
                   131072 - 8192 - 512,
@@ -125,77 +107,25 @@ void runAgentContextTests() {
     }
 
     {
-        // 1712 - 200 - 512 = 1000，正文用 CJK 字符让边界可以精确到 1 token。
-        QList<Agent::Message> turns{
-            messageWithCost(QStringLiteral("u0"), Agent::Role::User, 200),
-            messageWithCost(QStringLiteral("a0"), Agent::Role::Assistant, 200),
-            messageWithCost(QStringLiteral("u1"), Agent::Role::User, 200),
-            messageWithCost(QStringLiteral("a1"), Agent::Role::Assistant, 199),
-        };
-        AgentContextWindow window;
-        const auto build = [&] {
-            return AgentContextBuilder::build(turns, {}, 1712, 200, &report, {}, false, &window);
-        };
-        check(build().size() == 4 && report.estimatedTokens == 799 && window.firstKept == 0,
-              "上下文：79.9% 保留原请求前缀");
-        turns.last().content.append(QChar(u'文'));
-        const auto cropped = build();
-        check(cropped.size() == 3 && report.omittedMessages == 2 &&
-                  window.firstKeptId == QStringLiteral("u1") && report.estimatedTokens <= 500,
-              "上下文：达到 80% 时一次裁到 50% 以内");
-        turns.append(messageWithCost(QStringLiteral("u2"), Agent::Role::User, 100));
-        const auto appended = build();
-        const bool keptPrefix = cropped.size() == 3 && appended.size() == 4 &&
-                                appended.at(0).toJson() == cropped.at(0).toJson() &&
-                                appended.at(1).toJson() == cropped.at(1).toJson() &&
-                                appended.at(2).toJson() == cropped.at(2).toJson();
-        check(keptPrefix && report.omittedMessages == 2,
-              "上下文：追加下一轮时沿用标记与相同请求前缀");
-    }
-    {
-        Agent::Message caller = messageWithCost(QStringLiteral("call"), Agent::Role::Assistant, 230);
-        caller.toolCalls = {{QStringLiteral("one"), QStringLiteral("tool"), {}},
-                            {QStringLiteral("two"), QStringLiteral("tool"), {}}};
-        Agent::Message firstResult = messageWithCost(QStringLiteral("r1"), Agent::Role::Tool, 100);
-        firstResult.toolCallId = QStringLiteral("one");
-        Agent::Message secondResult = messageWithCost(QStringLiteral("r2"), Agent::Role::Tool, 50);
-        secondResult.toolCallId = QStringLiteral("two");
-        Agent::Message notice = messageWithCost(QStringLiteral("ui"), Agent::Role::System, 600);
-        const Agent::Message older = messageWithCost(QStringLiteral("old"), Agent::Role::User, 200);
-        const Agent::Message between = messageWithCost(QStringLiteral("a1"), Agent::Role::Assistant, 30);
-        const Agent::Message current = messageWithCost(QStringLiteral("new"), Agent::Role::User, 375);
-        const auto context = AgentContextBuilder::build(
-            {older, caller, firstResult, notice, between, secondResult, current}, {},
-            1712, 200, &report);
-        check(context.size() == 2 && report.omittedMessages == 5 &&
-                  AgentContextBuilder::isOmissionMarker(context.constFirst()) &&
-                  context.constLast().id == current.id,
-              "上下文：按调用 id 保持整组，UI 系统消息不计入省略数");
-        const auto inFlight = AgentContextBuilder::build(
-            {older, current, caller, notice, firstResult, secondResult}, {}, 1712, 200, &report);
-        check(inFlight.size() == 5 && report.omittedMessages == 1 && !report.overBudget &&
-                  inFlight.at(1).id == current.id && inFlight.at(2).id == caller.id &&
-                  inFlight.at(3).toolCallId == QStringLiteral("one") &&
-                  inFlight.at(4).toolCallId == QStringLiteral("two"),
-              "上下文：保留超过 50% 的整个当前回合和两个工具结果");
-    }
-    {
+        // 1712 - 200 - 512 = 1000：系统提示和工具 schema 都从输入预算里扣。
         const QString systemPrompt(96, QChar(u'文'));
         const QJsonArray tools{QJsonObject{{QStringLiteral("description"), QString(400, QChar(u'文'))}}};
         const Agent::Message older = messageWithCost(QStringLiteral("old"), Agent::Role::User, 100);
         const Agent::Message current = messageWithCost(QStringLiteral("new"), Agent::Role::User, 500);
         AgentContextBuilder::build({older, current}, systemPrompt, 1712, 200, &report);
-        check(!report.truncated && report.estimatedTokens == 700,
-              "上下文：扣除系统提示后低于水位，保留旧消息");
+        check(!report.overBudget && report.estimatedTokens == 700,
+              "上下文：不计工具时 700 token 在硬预算内");
         AgentContextBuilder::build({older, current}, systemPrompt, 1712, 200, &report, tools);
-        check(report.truncated && report.overBudget && report.estimatedTokens > 1000,
-              "上下文：扣除实际工具 schema 后，必要消息超出硬预算");
-        const Agent::Message atLimit = messageWithCost(QStringLiteral("limit"), Agent::Role::User, 1000);
-        const auto exact = AgentContextBuilder::build({older, atLimit}, {}, 1712, 200, &report);
-        check(exact.size() == 1 && exact.constFirst().id == atLimit.id &&
-                  report.truncated && !report.overBudget && report.estimatedTokens == 1000,
-              "上下文：必要消息刚好装满硬预算时优先保留正文");
+        check(report.overBudget && report.estimatedTokens > 1000,
+              "上下文：扣除实际工具 schema 后报告超预算");
+        check(AgentContextBuilder::estimateRequest({older, current}, systemPrompt, tools) ==
+                  report.estimatedTokens,
+              "上下文：estimateRequest 与 build 的报告口径一致");
+        check(AgentContextBuilder::estimateMessage(older) == 100 &&
+                  AgentContextBuilder::estimateMessage(current) == 500,
+              "上下文：单条消息的估算可单独用（摘要压缩按它拼记录）");
     }
+
     {
         check(AgentContextBuilder::interfaceLanguageName() == QStringLiteral("Simplified Chinese"),
               "上下文：未装英文翻译时界面语言为 Simplified Chinese");

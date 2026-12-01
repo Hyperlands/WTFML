@@ -207,6 +207,7 @@ set(HEADER_FILES
     src/agent/AgentModelClient.hpp
     src/agent/OpenAiCompatibleClient.hpp
     src/agent/AgentContextBuilder.hpp
+    src/agent/AgentContextCompactor.hpp
     src/agent/AgentLoop.hpp
     src/agent/AgentSkill.hpp
     src/agent/AgentPromptLibrary.hpp
@@ -590,6 +591,7 @@ set(SOURCE_FILES
     src/agent/AgentProviderAdapters.cpp
     src/agent/OpenAiCompatibleClient.cpp
     src/agent/AgentContextBuilder.cpp
+    src/agent/AgentContextCompactor.cpp
     src/agent/AgentLoop.cpp
     src/agent/AgentSkill.cpp
     src/agent/AgentPromptLibrary.cpp

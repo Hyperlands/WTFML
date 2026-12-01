@@ -104,7 +104,7 @@ QString hashArray(const QJsonArray &values) {
 }
 
 Agent::RequestUsage describePayload(const QJsonObject &payload, const QString &requestId,
-                                    const QString &apiKey) {
+                                    const QString &apiKey, const QString &purpose) {
     const QJsonArray messages = payload.value(QStringLiteral("messages")).toArray();
     QJsonArray systemMessages;
     for (const QJsonValue &value : messages) {
@@ -138,8 +138,8 @@ Agent::RequestUsage describePayload(const QJsonObject &payload, const QString &r
         model.replace(apiKey, marker);
         if (model.contains(apiKey)) model.clear();
     }
-    return {requestId, model, hashArray(systemMessages), hashArray(schemas), hashArray(toolNames),
-            messages.size(), {}, -1};
+    return {requestId, model, purpose, hashArray(systemMessages), hashArray(schemas),
+            hashArray(toolNames), messages.size(), {}, -1};
 }
 
 enum class StreamUsageRejection { None, Endpoint, Model };
@@ -327,7 +327,8 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
             (rejections->contains(QString()) || rejections->contains(request.model))) {
             state->payload.remove(QStringLiteral("stream_options"));
         }
-        state->record = describePayload(state->payload, request.requestId, request.apiKey);
+        state->record = describePayload(state->payload, request.requestId, request.apiKey,
+                                        request.purpose);
         if (!request.sessionId.isEmpty() &&
             qEnvironmentVariableIntValue("WTFML_AGENT_PREFIX_DIAGNOSTICS") == 1) {
             const QString authFingerprint = QString::fromLatin1(QCryptographicHash::hash(
@@ -839,6 +840,31 @@ Agent::Error OpenAiCompatibleClient::classifyHttpStatus(int status, const QByteA
     if (status >= 300 && status < 400) {
         error.kind = Agent::ErrorKind::Protocol;
         error.message = tr("模型服务返回了重定向（HTTP %1）；本客户端不跟随重定向。").arg(status);
+        return error;
+    }
+    // 上下文超长：各家措辞不同，统一归到 ContextOverflow，Loop 据此压缩后重试一次。
+    const QString lower = summary.toLower();
+    const bool overflow =
+        lower.contains(QLatin1String("context length")) ||
+        lower.contains(QLatin1String("context window")) ||
+        lower.contains(QLatin1String("context size")) ||
+        lower.contains(QLatin1String("context_length_exceeded")) ||
+        lower.contains(QLatin1String("maximum context")) ||
+        lower.contains(QLatin1String("prompt is too long")) ||
+        lower.contains(QLatin1String("input is too long")) ||
+        lower.contains(QLatin1String("exceeds the available context")) ||
+        lower.contains(QLatin1String("reduce the length of the messages")) ||
+        lower.contains(QLatin1String("reduce the length of the input")) ||
+        lower.contains(QLatin1String("too many tokens")) ||
+        lower.contains(QLatin1String("token limit")) ||
+        lower.contains(QLatin1String("maximum number of tokens")) ||
+        (summary.contains(QStringLiteral("上下文")) &&  // i18n-ignore
+         (summary.contains(QStringLiteral("超出")) ||  // i18n-ignore
+          summary.contains(QStringLiteral("超长")) ||  // i18n-ignore
+          summary.contains(QStringLiteral("过长"))));  // i18n-ignore
+    if (overflow) {
+        error.kind = Agent::ErrorKind::ContextOverflow;
+        error.message = summary.isEmpty() ? tr("输入超出模型上下文上限。") : summary;
         return error;
     }
     error.kind = Agent::ErrorKind::Protocol;

@@ -172,6 +172,16 @@ void runAgentSkillsTests() {
         }
         check(leaked.isEmpty(), "提示词 V2：没有崩溃签名清单", leaked.join(QStringLiteral("; ")));
 
+        // 压缩提示词是独立文件，不属于任何模式；白名单与 check-agent-release.ps1 一致。
+        QString compactionProblem;
+        const AgentPrompt compaction =
+            AgentPromptLibrary::load(QStringLiteral("compaction"), &compactionProblem);
+        check(compaction.ok() && compactionProblem.isEmpty(),
+              "提示词：压缩请求的提示词可加载", compactionProblem);
+        check(compaction.text.toUtf8().size() <= AgentPromptLibrary::maxSkillPromptBytes(),
+              "提示词：压缩提示词在 8 KB 预算内",
+              QString::number(compaction.text.toUtf8().size()));
+
         // 预算：common ≤4 KB、单技能 ≤8 KB、组合 ≤16 KB。
         const AgentPrompt common = AgentPromptLibrary::load(QStringLiteral("common"));
         check(common.ok() &&

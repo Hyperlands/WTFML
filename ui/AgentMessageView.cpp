@@ -140,7 +140,24 @@ bool AgentMessageView::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void AgentMessageView::refresh() {
+    if (m_message.system) {
+        // 本地说明行（例如「早先的对话已压缩为摘要」）：居中淡字，没有角色、状态和重试。
+        m_role->hide();
+        m_reasoningToggle->hide();
+        m_reasoning->hide();
+        m_status->hide();
+        m_retry->hide();
+        m_body->setTextFormat(Qt::PlainText);
+        m_body->setAlignment(Qt::AlignCenter);
+        m_body->setForegroundRole(QPalette::PlaceholderText);
+        m_body->setText(m_message.content);
+        setAccessibleName(tr("说明"));
+        return;
+    }
     const bool user = m_message.user;
+    m_body->setTextFormat(Qt::RichText);
+    m_body->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_body->setForegroundRole(QPalette::WindowText);
     m_role->setText(user ? tr("你") : tr("助手"));
     setAccessibleName(m_role->text());
     m_body->setText(AgentMarkdown::toHtml(m_message.content));

@@ -709,6 +709,14 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentController</name>
         <message>
+            <source>正在压缩上下文…</source>
+            <translation>Compacting the conversation…</translation>
+        </message>
+        <message>
+            <source>早先的对话已压缩为摘要。</source>
+            <translation>Earlier messages were compacted into a summary.</translation>
+        </message>
+        <message>
             <source>默认模型服务</source>
             <translation>Default model service</translation>
         </message>
@@ -3277,7 +3285,36 @@ Location: %4
         </message>
     </context>
     <context>
+        <name>AgentContextCompactor</name>
+        <message>
+            <source>以下为此前对话的摘要，早先的原始消息已压缩：
+%1</source>
+            <translation>Summary of the earlier conversation (the original messages were compacted):
+%1</translation>
+        </message>
+        <message>
+            <source>最近的原话（从新到旧）：
+%1</source>
+            <translation>Recent messages from the user (newest first):
+%1</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentPage</name>
+        <message>
+            <source>新建会话</source>
+            <translation>New chat</translation>
+        </message>
+        <message>
+            <source>对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。</source>
+            <translation>This chat is getting long and may affect the model’s judgement. Starting a new chat is recommended; start a separate chat for each separate question.</translation>
+        </message>
+        <message>
+            <source>可查看关联实例的文件；写入文件前会先征得确认。
+不同的问题请分别新建会话。</source>
+            <translation>Files of the linked instance can be viewed; writes are confirmed first.
+Start a separate chat for each separate question.</translation>
+        </message>
         <message>
             <source>显示更早的 %1 条消息</source>
             <translation>Show %1 earlier messages</translation>

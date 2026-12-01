@@ -103,14 +103,16 @@ void AgentLoop::setRetryDelaysForTest(const QList<int> &delays) {
 }
 
 bool AgentLoop::busy() const {
-    return m_state == State::Preparing || m_state == State::Requesting ||
-           m_state == State::AwaitingApproval || m_state == State::ExecutingTool;
+    return m_state == State::Preparing || m_state == State::Compacting ||
+           m_state == State::Requesting || m_state == State::AwaitingApproval ||
+           m_state == State::ExecutingTool;
 }
 
 QString AgentLoop::stateName(State state) {
     switch (state) {
     case State::Idle: return QStringLiteral("idle");
     case State::Preparing: return QStringLiteral("preparing");
+    case State::Compacting: return QStringLiteral("compacting");
     case State::Requesting: return QStringLiteral("requesting");
     case State::AwaitingApproval: return QStringLiteral("awaiting-approval");
     case State::ExecutingTool: return QStringLiteral("executing-tool");
@@ -166,6 +168,8 @@ void AgentLoop::start() {
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
+    m_overflowCompactions = 0;
+    m_compactionStart = 0;
     m_assistant = {};
     m_assistantAppended = false;
     beginRequest(false);
@@ -194,6 +198,8 @@ void AgentLoop::retry() {
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
+    m_overflowCompactions = 0;
+    m_compactionStart = 0;
     m_assistant = {};
     m_assistantAppended = false;
     beginRequest(false);
@@ -242,6 +248,84 @@ QJsonArray AgentLoop::requestTools() {
     return tools;
 }
 
+void AgentLoop::startCompaction() {
+    QString problem;
+    const QString prompt = AgentContextCompactor::systemPrompt(&problem);
+    const int budget = AgentContextBuilder::budgetFor(m_config.profile.contextWindow,
+                                                      m_config.profile.maxOutput);
+    qsizetype start = 0;
+    QList<Agent::Message> ask;
+    if (problem.isEmpty()) {
+        start = AgentContextCompactor::compactionStart(m_history);
+        if (start > 0) {
+            ask = AgentContextCompactor::requestMessages(m_history, m_compaction, start, budget,
+                                                         &problem);
+        } else {
+            problem = QStringLiteral("没有可压缩的早期消息");  // i18n-ignore
+        }
+    }
+    if (!problem.isEmpty() || ask.isEmpty()) {
+        failContextSize();
+        return;
+    }
+
+    Agent::ModelRequest request;
+    request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    request.baseUrl = m_config.profile.baseUrl;
+    request.model = m_config.profile.model;
+    request.profileId = m_config.profile.id;
+    request.sessionId = m_config.sessionId;
+    request.apiKey = m_config.apiKey;
+    request.messages = ask;
+    request.systemPrompt = prompt;
+    request.contextWindow = m_config.profile.contextWindow;
+    request.maxOutput = m_config.profile.maxOutput;
+    request.temperature = m_config.profile.temperature;
+    request.timeoutSec = m_config.profile.timeoutSec;
+    request.authMode = m_config.profile.authMode;
+    request.stream = m_config.profile.stream;
+    request.maxTokensField = m_config.profile.maxTokensField;
+    request.systemRole = m_config.profile.systemRole;
+    request.reasoningEcho = m_config.profile.reasoningEcho;
+    request.sendTemperature = m_config.profile.sendTemperature;
+    request.sendToolChoice = false;
+    request.streamUsageUnsupported = m_config.profile.streamUsageUnsupported;
+    request.purpose = QStringLiteral("compaction");
+    m_compactionStart = start;
+    m_compactRequestId = request.requestId;
+    setState(State::Compacting);
+    if (m_client == nullptr) {
+        failContextSize();
+        return;
+    }
+    m_client->start(request);
+}
+
+void AgentLoop::finishCompaction(const QString &replyText) {
+    const QString text = AgentContextCompactor::summaryFromReply(replyText);
+    if (text.isEmpty()) {
+        failContextSize();
+        return;
+    }
+    m_compaction.summary = text;
+    m_compaction.coveredThroughId =
+        m_compactionStart > 0 ? m_history.at(m_compactionStart - 1).id : QString();
+    m_compaction.compactCount += 1;
+    m_compaction.summarizedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    m_compactionStart = 0;
+    emit compacted(m_compaction);
+    // 压缩完继续本轮：重新组请求，这次用摘要替换掉早先历史。
+    m_retryAttempt = 0;
+    beginRequest(false);
+}
+
+void AgentLoop::failContextSize() {
+    Agent::Error error;
+    error.kind = Agent::ErrorKind::ContextOverflow;
+    error.message = tr("上下文已超出模型上限，请新建会话。");
+    deliverFailure(error);
+}
+
 void AgentLoop::beginRequest(bool isRetry) {
     Q_UNUSED(isRetry);
     const Agent::Error configuration = configurationError();
@@ -255,20 +339,49 @@ void AgentLoop::beginRequest(bool isRetry) {
     const QString systemPrompt = m_config.systemPrompt;
     const QJsonArray tools = requestTools();
     const QString sessionId = m_config.sessionId;
-    AgentContextWindow window = m_contextWindows.value(sessionId);
+    const bool echoReasoning = m_config.profile.reasoningEcho == QLatin1String("send-back");
+
+    // 摘要生效后，发给模型的是「摘要 + 覆盖点之后的原始消息」；覆盖点对不上就丢掉摘要。
+    QList<Agent::Message> outgoing = m_history;
+    if (m_compaction.valid()) {
+        if (!AgentContextCompactor::coverageFound(m_history, m_compaction)) {
+            m_compaction = {};
+        } else {
+            const int inputBudget = AgentContextBuilder::budgetFor(
+                m_config.profile.contextWindow, m_config.profile.maxOutput);
+            const auto projection =
+                AgentContextCompactor::project(m_history, m_compaction, inputBudget);
+            if (!projection.problem.isEmpty()) {
+                failContextSize();
+                return;
+            }
+            outgoing = projection.messages;
+        }
+    }
+
     AgentContextReport report;
     const QList<Agent::Message> context = AgentContextBuilder::build(
-        m_history, systemPrompt, m_config.profile.contextWindow, m_config.profile.maxOutput,
-        &report, tools, m_config.profile.reasoningEcho == QLatin1String("send-back"), &window);
-    emit contextBudgetUpdated(report.usedPercent, report.estimatedTokens);
-    if (m_generation != generation || m_state != State::Preparing) return;
-    if (report.overBudget) {
-        Agent::Error error;
-        error.kind = Agent::ErrorKind::ContextOverflow;
-        error.message = tr("上下文预算不足以容纳当前消息。");
-        deliverFailure(error);
+        outgoing, systemPrompt, m_config.profile.contextWindow, m_config.profile.maxOutput,
+        &report, tools, echoReasoning);
+
+    // 发送前估算达到输入预算的 85%：先压缩再发。还要有更早的消息可压，否则说明当前这一轮
+    // 自己就放不下，交给下面的 overBudget 判断。
+    // 摘要覆盖点之后的消息不能压第二次：再压也只会得到同一段边界，直接按预算判断发不发。
+    const qsizetype retained =
+        AgentContextCompactor::retainedStart(m_history, m_compaction);
+    const qsizetype compactionStart = AgentContextCompactor::compactionStart(m_history);
+    if (compactionStart > retained && report.budgetTokens > 0 &&
+        report.estimatedTokens * 100 >=
+            report.budgetTokens * AgentContextCompactor::triggerPercent()) {
+        startCompaction();
         return;
     }
+    if (report.overBudget) {
+        failContextSize();
+        return;
+    }
+    emit contextBudgetUpdated(report.usedPercent, report.estimatedTokens);
+    if (m_generation != generation || m_state != State::Preparing) return;
     if (m_assistant.id.isEmpty() || m_assistant.status != Agent::MessageStatus::Streaming) {
         m_assistant = {};
         m_assistant.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -300,13 +413,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.sendTemperature = m_config.profile.sendTemperature;
     request.sendToolChoice = m_config.profile.sendToolChoice;
     request.tools = tools;
-    if (!sessionId.isEmpty()) {
-        if (window.firstKept > 0) {
-            m_contextWindows.insert(sessionId, window);
-        } else {
-            m_contextWindows.remove(sessionId);
-        }
-    }
+    request.purpose = QStringLiteral("chat");
     m_requestId = request.requestId;
     setState(State::Requesting);
     if (m_requestId != request.requestId || m_state != State::Requesting) return;
@@ -317,6 +424,13 @@ void AgentLoop::beginRequest(bool isRetry) {
 }
 
 void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply &reply) {
+    // 压缩请求有自己的 id：它不算一轮对话的回复，只用来取摘要。
+    if (!m_compactRequestId.isEmpty() && requestId == m_compactRequestId) {
+        m_compactRequestId.clear();
+        if (m_state != State::Compacting) return;
+        finishCompaction(reply.message.content);
+        return;
+    }
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
     if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
@@ -339,6 +453,18 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
 }
 
 void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error) {
+    if (!m_compactRequestId.isEmpty() && requestId == m_compactRequestId) {
+        m_compactRequestId.clear();
+        if (m_state != State::Compacting) return;
+        if (error.kind == Agent::ErrorKind::Cancelled) {
+            setState(State::Cancelled);
+            emit turnFinished(m_assistant);
+            return;
+        }
+        // 压缩请求失败：本轮停止，提示新建会话。
+        failContextSize();
+        return;
+    }
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
     m_lastError = error;
@@ -349,6 +475,16 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
         setState(State::Cancelled);
         emit assistantUpdated(m_assistant);
         emit turnFinished(m_assistant);
+        return;
+    }
+    // 端点说上下文超长：还没压过就先压一次再重试（每次请求最多一次）。
+    if (error.kind == Agent::ErrorKind::ContextOverflow && m_overflowCompactions < 1) {
+        m_overflowCompactions += 1;
+        m_assistant.content.clear();
+        m_assistant.reasoning.clear();
+        m_assistant.toolCalls.clear();
+        emit assistantUpdated(m_assistant);
+        startCompaction();
         return;
     }
     // 首字节前可重试；已经有文本就不自动重发（避免重复计费/拼接错乱）。
@@ -630,6 +766,10 @@ void AgentLoop::invalidateRequest() {
     const QString requestId = std::exchange(m_requestId, {});
     if (!requestId.isEmpty() && m_client != nullptr) {
         m_client->cancel(requestId);
+    }
+    const QString compactId = std::exchange(m_compactRequestId, {});
+    if (!compactId.isEmpty() && m_client != nullptr) {
+        m_client->cancel(compactId);
     }
 }
 

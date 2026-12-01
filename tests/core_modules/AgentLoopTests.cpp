@@ -40,6 +40,17 @@ public:
     void start(const Agent::ModelRequest &request) override {
         starts += 1;
         requests.append(request);
+        // 压缩请求先回一段固定摘要，不占 behaviours 的档位。
+        if (request.purpose == QStringLiteral("compaction")) {
+            QTimer::singleShot(0, this, [this, request] {
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.content = QStringLiteral("HAND-OFF SUMMARY");
+                reply.message.status = Agent::MessageStatus::Complete;
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
         const int mode = behaviours.isEmpty() ? 0 : behaviours.takeFirst();
         if (useTools && toolRounds < toolRoundLimit) {
             ++toolRounds;
@@ -72,6 +83,13 @@ public:
                 emit failed(request.requestId,
                             Agent::Error{Agent::ErrorKind::Network, QStringLiteral("流中断"),
                                          0, -1, true});
+                return;
+            }
+            if (mode == 3) {
+                emit failed(request.requestId,
+                            Agent::Error{Agent::ErrorKind::ContextOverflow,
+                                         QStringLiteral("This model's maximum context length is 8192 tokens."),
+                                         400, -1, false});
                 return;
             }
             emit textDelta(request.requestId, QStringLiteral("你"));
@@ -438,8 +456,9 @@ void runAgentLoopTests() {
               "Loop：重试请求仍以同一条 user 结尾（不重复追加）");
     }
     {
+        // 发送前估算达到输入预算的 85%：先发一次不带工具的压缩请求，再用摘要 + 当前用户
+        // 消息发正式请求；本轮不结束。
         FakeModelClient client;
-        client.behaviours = {1, 0};
         AgentLoop loop(&client);
         AgentLoop::Config config;
         config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
@@ -458,40 +477,105 @@ void runAgentLoopTests() {
             history.append(message);
         }
         loop.setHistory(history);
+        QString compactedSummary;
+        QObject::connect(&loop, &AgentLoop::compacted, &loop,
+                         [&compactedSummary](const AgentContextCompactor::State &state) {
+                             compactedSummary = state.summary;
+                         });
         loop.start();
         const auto completed = [&] { return loop.state() == AgentLoop::State::Completed; };
         check(waitFor(completed) && client.requests.size() == 2,
-              "Loop：裁剪后首字节前失败，自动重试成功");
-        const auto cropped = client.requests.isEmpty() ? QList<Agent::Message>{} :
-                                                        client.requests.constFirst().messages;
-        check(client.requests.size() == 2 && !cropped.isEmpty() &&
-                  AgentContextBuilder::isOmissionMarker(cropped.constFirst()) &&
-                  !client.requests.constLast().messages.isEmpty() &&
-                  client.requests.constLast().messages.constFirst().toJson() == cropped.constFirst().toJson() &&
-                  loop.history().size() == history.size() + 1,
-              "Loop：自动重试沿用省略标记，完整历史仍被保留");
-
-        // 大窗口能容纳完整历史。用相同历史验证边界按显式会话 id 隔离。
-        history = loop.history();
-        history.append(user(QStringLiteral("接着问")));
-        config.profile.contextWindow = 4096;
-        config.sessionId = QStringLiteral("session-b");
+              "Loop：达到 85% 时先压缩再发送，本轮继续",
+              QString::number(client.requests.size()));
+        if (client.requests.size() == 2) {
+            const Agent::ModelRequest &compaction = client.requests.at(0);
+            const Agent::ModelRequest &chat = client.requests.at(1);
+            check(compaction.purpose == QStringLiteral("compaction") &&
+                      compaction.tools.isEmpty() && compaction.messages.size() == 1 &&
+                      compaction.systemPrompt.contains(QStringLiteral("hand-off summary")),
+                  "Loop：压缩请求不带工具，系统提示用 compaction.md");
+            check(chat.purpose == QStringLiteral("chat") && chat.messages.size() == 1 &&
+                      chat.messages.constFirst().content.contains(compactedSummary) &&
+                      chat.messages.constFirst().content.contains(QString(210, QChar(u'文'))),
+                  "Loop：压缩后只发摘要 + 当前用户原话");
+        }
+        const auto state = loop.compaction();
+        check(state.valid() && state.compactCount == 1 &&
+                  state.coveredThroughId == history.at(3).id,
+              "Loop：摘要覆盖到当前轮之前，记录压缩次数");
+        check(loop.history().size() == history.size() + 1,
+              "Loop：压缩不改会话历史，只改发给模型的内容");
+    }
+    {
+        // 端点报上下文超长：先压缩一次再重试。
+        FakeModelClient client;
+        client.behaviours = {3, 0};
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 512;
+        config.apiKey = QStringLiteral("k");
         loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        QList<Agent::Message> history{user(QStringLiteral("第一问")),
+                                      user(QStringLiteral("第一答")),
+                                      user(QStringLiteral("接着修"))};
+        history[0].id = QStringLiteral("u0");
+        history[1].id = QStringLiteral("a0");
+        history[1].role = Agent::Role::Assistant;
+        history[2].id = QStringLiteral("u1");
         loop.setHistory(history);
         loop.start();
-        check(waitFor(completed) && client.requests.constLast().sessionId == config.sessionId &&
-                  client.requests.constLast().messages.size() == history.size(),
-              "Loop：另一会话使用独立边界，即使消息 id 相同");
-
-        config.sessionId = QStringLiteral("session-a");
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }),
+              "Loop：端点报上下文超长后压缩并重试一次");
+        const bool compacted = std::any_of(client.requests.begin(), client.requests.end(),
+                                           [](const Agent::ModelRequest &request) {
+                                               return request.purpose == QStringLiteral("compaction");
+                                           });
+        check(compacted, "Loop：超长错误触发了一次压缩请求");
+    }
+    {
+        // 一轮之中（两次工具调用之间）压缩：压缩后继续这一轮，不终止。
+        FakeModelClient client;
+        client.useTools = true;
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 2048;
+        config.profile.maxOutput = 512;
+        config.apiKey = QStringLiteral("k");
         loop.setConfig(config);
-        loop.setHistory(history);
+        loop.setHistory({user(QString(900, QChar(u'文')))});
+        QStringList purposes;
+        QObject::connect(&loop, &AgentLoop::compacted, &loop,
+                         [&purposes](const AgentContextCompactor::State &) {
+                             purposes.append(QStringLiteral("compacted"));
+                         });
         loop.start();
-        check(waitFor(completed) && client.requests.constLast().sessionId == config.sessionId &&
-                  client.requests.constLast().messages.size() == cropped.size() + 2 &&
-                  !cropped.isEmpty() &&
-                  client.requests.constLast().messages.constFirst().toJson() == cropped.constFirst().toJson(),
-              "Loop：切回原会话并扩大窗口，仍从已保留的边界追加");
+        check(waitFor([&] { return loop.state() == AgentLoop::State::AwaitingApproval; }) &&
+                  client.starts == 1,
+              "Loop：本轮第一条消息尚未触发压缩");
+        loop.resolveApproval(true);
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }),
+              "Loop：两次工具调用之间压缩后继续这一轮");
+        check(purposes.size() == 1, "Loop：一轮之中压缩了一次");
+        const bool compactedRequest = std::any_of(
+            client.requests.begin(), client.requests.end(), [](const Agent::ModelRequest &request) {
+                return request.purpose == QStringLiteral("compaction") &&
+                       request.messages.size() == 1;
+            });
+        check(compactedRequest, "Loop：中途压缩请求不带工具与历史工具结果");
+        const auto &last = client.requests.constLast();
+        check(last.purpose == QStringLiteral("chat") && !last.messages.isEmpty() &&
+                  last.messages.constFirst().content.contains(QStringLiteral("HAND-OFF SUMMARY")),
+              "Loop：压缩后继续用摘要发正式请求");
+        check(loop.history().size() == 4,
+              "Loop：中途压缩不改历史，当前用户消息与工具组都在");
     }
     {
         FakeModelClient client;

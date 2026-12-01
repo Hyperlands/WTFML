@@ -242,6 +242,7 @@ void AgentTaskLedger::onToolFinished(const Agent::ToolCall &call, const AgentToo
 void AgentTaskLedger::onLoopState(AgentLoop::State state) {
     switch (state) {
     case AgentLoop::State::Preparing:
+    case AgentLoop::State::Compacting:
     case AgentLoop::State::Requesting:
     case AgentLoop::State::ExecutingTool:
         if (!m_awaitingApproval && isActive(m_planTask) &&

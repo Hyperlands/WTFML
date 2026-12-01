@@ -81,7 +81,7 @@ void runAgentPerformanceTests() {
     check(encryptMs < 10000, "性能：加密 2000 条在 10 秒内", QString::number(encryptMs));
     check(decryptMs < 10000, "性能：解密 2000 条在 10 秒内", QString::number(decryptMs));
 
-    // ---------- 上下文裁剪 ----------
+    // ---------- 上下文投影 ----------
     const QList<Agent::Message> history = longHistory(2000);
     AgentContextReport reportData;
     timer.restart();
@@ -89,9 +89,10 @@ void runAgentPerformanceTests() {
         history, QStringLiteral("系统提示"), 32768, 4096, &reportData);
     const qint64 contextMs = timer.elapsed();
     report(QStringLiteral("context-build-2000"), contextMs);
-    check(!built.isEmpty(), "性能：上下文裁剪有输出");
-    check(reportData.omittedMessages > 0, "性能：2000 条历史一定被裁掉一部分");
-    check(contextMs < 1000, "性能：裁剪 2000 条在 1 秒内", QString::number(contextMs));
+    check(!built.isEmpty(), "性能：上下文投影有输出");
+    check(built.size() == history.size(), "性能：投影保留完整历史，不再按轮裁剪");
+    check(reportData.overBudget, "性能：2000 条历史超预算时报告给压缩层");
+    check(contextMs < 1000, "性能：投影 2000 条在 1 秒内", QString::number(contextMs));
     check(built.constLast().content.contains(QStringLiteral("第 1999 条")),
           "性能：最后一条用户消息保留");
 
