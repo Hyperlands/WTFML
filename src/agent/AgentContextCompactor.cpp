@@ -25,22 +25,22 @@ QString messageText(const Agent::Message &message, int maxChars) {
     QString text;
     switch (message.role) {
     case Agent::Role::User:
-        text = QStringLiteral("用户：") + message.content;
+        text = QCoreApplication::translate("AgentContextCompactor", "用户：") + message.content;
         break;
     case Agent::Role::Assistant: {
-        text = QStringLiteral("助手：") + message.content;
+        text = QCoreApplication::translate("AgentContextCompactor", "助手：") + message.content;
         for (const Agent::ToolCall &call : message.toolCalls) {
             const QString args =
                 QString::fromUtf8(QJsonDocument(call.arguments).toJson(QJsonDocument::Compact));
-            text += QStringLiteral("\n[调用 %1 %2]").arg(call.name, args.left(200));
+            text += QCoreApplication::translate("AgentContextCompactor", "\n[调用 %1 %2]").arg(call.name, args.left(200));
         }
         break;
     }
     case Agent::Role::Tool:
-        text = QStringLiteral("结果（%1）：").arg(message.toolName) + message.content;
+        text = QCoreApplication::translate("AgentContextCompactor", "结果（%1）：").arg(message.toolName) + message.content;
         break;
     case Agent::Role::System:
-        text = QStringLiteral("说明：") + message.content;
+        text = QCoreApplication::translate("AgentContextCompactor", "说明：") + message.content;
         break;
     }
     if (maxChars > 0 && text.size() > maxChars) text = text.left(maxChars) + QStringLiteral("…");
@@ -113,7 +113,7 @@ QList<Agent::Message> compactedHistory(const QList<Agent::Message> &history, con
         if (problem != nullptr) *problem = message;
         return QList<Agent::Message>{};
     };
-    if (!state.valid()) return fail(QStringLiteral("没有可用的摘要"));
+    if (!state.valid()) return fail(QCoreApplication::translate("AgentContextCompactor", "没有可用的摘要"));
 
     // 从覆盖点之后取原始消息；覆盖点找不到（旧摘要/消息被裁过）就从头取。
     qsizetype start = 0;
@@ -130,7 +130,7 @@ QList<Agent::Message> compactedHistory(const QList<Agent::Message> &history, con
         if (history.at(i).role == Agent::Role::System) continue;
         tail.append(history.at(i));
     }
-    if (tail.isEmpty()) return fail(QStringLiteral("压缩点之后没有可发送的消息"));
+    if (tail.isEmpty()) return fail(QCoreApplication::translate("AgentContextCompactor", "压缩点之后没有可发送的消息"));
 
     // 最近用户原话：从新到旧取，总量不超过预算的 10%。
     const int userBudget = qMax(1, budgetTokens * kRecentUserPercent / 100);
@@ -146,7 +146,7 @@ QList<Agent::Message> compactedHistory(const QList<Agent::Message> &history, con
 
     // 最后一条消息必须是当前这一轮的用户消息：它在 tail 里，且必须是 tail 的最后一条。
     if (tail.constLast().role != Agent::Role::User) {
-        return fail(QStringLiteral("当前轮的最后一条不是用户消息，压缩后无法成对发送"));
+        return fail(QCoreApplication::translate("AgentContextCompactor", "当前轮的最后一条不是用户消息，压缩后无法成对发送"));
     }
     QString prefix = QCoreApplication::translate(
                          "AgentContextCompactor",

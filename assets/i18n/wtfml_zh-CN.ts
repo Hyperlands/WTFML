@@ -697,6 +697,39 @@
     <context>
         <name>AgentContextCompactor</name>
         <message>
+            <source>用户：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>助手：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>
+[调用 %1 %2]</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>结果（%1）：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>说明：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可用的摘要</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>压缩点之后没有可发送的消息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前轮的最后一条不是用户消息，压缩后无法成对发送</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>以下为此前对话的摘要（早先的原始消息已压缩）：
 %1</source>
             <translation type="unfinished"></translation>

@@ -709,16 +709,54 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentContextCompactor</name>
         <message>
+            <source>用户：</source>
+            <translation>User: </translation>
+        </message>
+        <message>
+            <source>助手：</source>
+            <translation>Assistant: </translation>
+        </message>
+        <message>
+            <source>
+[调用 %1 %2]</source>
+            <translation>
+[Call %1 %2]</translation>
+        </message>
+        <message>
+            <source>结果（%1）：</source>
+            <translation>Result (%1): </translation>
+        </message>
+        <message>
+            <source>说明：</source>
+            <translation>Note: </translation>
+        </message>
+        <message>
+            <source>没有可用的摘要</source>
+            <translation>No summary available</translation>
+        </message>
+        <message>
+            <source>压缩点之后没有可发送的消息</source>
+            <translation>Nothing to send after the compaction point</translation>
+        </message>
+        <message>
+            <source>当前轮的最后一条不是用户消息，压缩后无法成对发送</source>
+            <translation>The last message of this turn is not a user message, so it cannot be paired after compaction</translation>
+        </message>
+        <message>
             <source>以下为此前对话的摘要（早先的原始消息已压缩）：
 %1</source>
-            <translation type="unfinished"></translation>
+            <translation>Summary of the earlier conversation (original messages were compacted):
+%1</translation>
         </message>
         <message>
             <source>
 
 最近的原话：
 %1</source>
-            <translation type="unfinished"></translation>
+            <translation>
+
+Most recent original messages:
+%1</translation>
         </message>
     </context>
     <context>
@@ -729,11 +767,11 @@ Select "Sign out" to try again.</translation>
         </message>
         <message>
             <source>早先的对话已压缩为摘要。</source>
-            <translation type="unfinished"></translation>
+            <translation>Earlier conversation was compacted into a summary.</translation>
         </message>
         <message>
             <source>上下文已超出模型上限，请新建会话。</source>
-            <translation type="unfinished"></translation>
+            <translation>The context exceeds the model limit. Start a new conversation.</translation>
         </message>
         <message>
             <source>参数已接收</source>
@@ -809,11 +847,11 @@ You can repair without it too; every write then needs a separate Allow click.</t
         </message>
         <message>
             <source>不同的问题请分别新建会话。</source>
-            <translation type="unfinished"></translation>
+            <translation>Use a separate conversation for each question.</translation>
         </message>
         <message>
             <source>对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。</source>
-            <translation type="unfinished"></translation>
+            <translation>This conversation is getting long and may degrade the model's judgement. Starting a new conversation is recommended; use a separate conversation for each question.</translation>
         </message>
         <message>
             <source>已停止生成，已保留收到的部分。</source>
@@ -1073,36 +1111,37 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>本次处置已进行：阶段 %1</source>
-            <translation type="unfinished"></translation>
+            <translation>Current repair in progress: stage %1</translation>
         </message>
         <message>
             <source>已认出的症状：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Recognized symptom: %1</translation>
         </message>
         <message>
             <source>已有证据（可复用）：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Evidence on hand (reusable): %1</translation>
         </message>
         <message>
             <source>未收尾的事务：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Unfinished transaction: %1</translation>
         </message>
         <message>
             <source>事务工作区：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Transaction workspace: %1</translation>
         </message>
         <message>
             <source>验证目标：%1（已达成 %2）</source>
-            <translation type="unfinished"></translation>
+            <translation>Verification target: %1 (reached %2)</translation>
         </message>
         <message>
             <source>未达成</source>
-            <translation type="unfinished"></translation>
+            <translation>not reached</translation>
         </message>
         <message>
             <source>（本机记录，不是用户消息）上一次处置还没收尾，下面是已知状态。不要重采表中已有的证据；先接着往下做。
 %1</source>
-            <translation type="unfinished"></translation>
+            <translation>(Local record, not a user message.) The previous repair is unfinished; the known state follows. Do not re-collect evidence already listed; continue from here.
+%1</translation>
         </message>
         <message>
             <source>不发送</source>
@@ -1320,7 +1359,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。</source>
-            <translation type="unfinished"></translation>
+            <translation>Nothing changed on disk since %1 was captured, so that evidence is reused; nothing was re-collected.</translation>
         </message>
         <message>
             <source>诊断问题</source>
@@ -2509,7 +2548,7 @@ Location: %4
         </message>
         <message>
             <source>上下文已超出模型上限，请新建会话。</source>
-            <translation type="unfinished"></translation>
+            <translation>The context exceeds the model limit. Start a new conversation.</translation>
         </message>
         <message>
             <source>上下文预算不足以容纳当前消息。</source>
@@ -2953,59 +2992,59 @@ Location: %4
         <name>AgentModSolve</name>
         <message>
             <source>缺少 %1</source>
-            <translation type="unfinished"></translation>
+            <translation>Missing %1</translation>
         </message>
         <message>
             <source>%1 %2 不满足 %3</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 %2 does not satisfy %3</translation>
         </message>
         <message>
             <source>与 %1 冲突</source>
-            <translation type="unfinished"></translation>
+            <translation>Conflicts with %1</translation>
         </message>
         <message>
             <source>与 %1 %2 冲突（%3）</source>
-            <translation type="unfinished"></translation>
+            <translation>Conflicts with %1 %2 (%3)</translation>
         </message>
         <message>
             <source>与其余已选版本存在无法同时满足的依赖或冲突</source>
-            <translation type="unfinished"></translation>
+            <translation>Has dependencies or conflicts that cannot be satisfied together with the other selected versions</translation>
         </message>
         <message>
             <source>重新启用并选定版本</source>
-            <translation type="unfinished"></translation>
+            <translation>Re-enable and pin a version</translation>
         </message>
         <message>
             <source>当前版本已满足全部约束</source>
-            <translation type="unfinished"></translation>
+            <translation>Current version already satisfies every constraint</translation>
         </message>
         <message>
             <source>为满足依赖/冲突约束而换版本</source>
-            <translation type="unfinished"></translation>
+            <translation>Change version to satisfy dependency or conflict constraints</translation>
         </message>
         <message>
             <source>缺少这个模组，需要安装</source>
-            <translation type="unfinished"></translation>
+            <translation>This mod is missing and needs to be installed</translation>
         </message>
         <message>
             <source>方案：%1 项变更、%2 个模组被禁用；静态约束全部满足，仍需启动验证。</source>
-            <translation type="unfinished"></translation>
+            <translation>Plan: changes %1, mods disabled %2; all static constraints hold, a launch verification is still required.</translation>
         </message>
         <message>
             <source>要求的模组 %1 在候选里没有可用版本（%2 / %3）</source>
-            <translation type="unfinished"></translation>
+            <translation>Required mod %1 has no candidate version for %2 / %3</translation>
         </message>
         <message>
             <source>没有可用方案：要求的模组本身在当前 Minecraft 版本与加载器下没有候选版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>No solution: the required mods themselves have no candidate version for this Minecraft version and loader.</translation>
         </message>
         <message>
             <source>搜索在 %1 个节点处被截断，没有算完；请减小范围（少指定几个目标）后重试。</source>
-            <translation type="unfinished"></translation>
+            <translation>The search was cut off after %1 nodes and did not finish. Narrow the scope (fewer targets) and retry.</translation>
         </message>
         <message>
             <source>在当前候选集合里找不到同时满足全部依赖与冲突的版本组合。</source>
-            <translation type="unfinished"></translation>
+            <translation>No combination of the current candidates satisfies all dependencies and conflicts.</translation>
         </message>
     </context>
     <context>
@@ -3156,11 +3195,11 @@ Location: %4
         </message>
         <message>
             <source>解析模组项目号</source>
-            <translation type="unfinished"></translation>
+            <translation>Resolve mod project</translation>
         </message>
         <message>
             <source>求解兼容版本集</source>
-            <translation type="unfinished"></translation>
+            <translation>Solve compatible version set</translation>
         </message>
         <message>
             <source>这张图已经过期（模组清单变了，现在的 graphRef 是 %1）。请重新用返回的图。</source>
@@ -3192,47 +3231,47 @@ Location: %4
         </message>
         <message>
             <source>给 modId 或 fileName 之一。</source>
-            <translation type="unfinished"></translation>
+            <translation>Provide either modId or fileName.</translation>
         </message>
         <message>
             <source>mods/ 里找不到%1；先用 mods.list 拿到真实文件名，再按文件名解析。</source>
-            <translation type="unfinished"></translation>
+            <translation>No match for %1 in mods/. Use mods.list to get the real file name, then resolve by file name.</translation>
         </message>
         <message>
             <source>该 mod id 对应的文件</source>
-            <translation type="unfinished"></translation>
+            <translation>the file for that mod id</translation>
         </message>
         <message>
             <source>算不出这个文件的 SHA-1，无法按哈希认领项目号。</source>
-            <translation type="unfinished"></translation>
+            <translation>Cannot compute this file's SHA-1, so the project cannot be resolved by hash.</translation>
         </message>
         <message>
             <source>把 1 个模组文件的 SHA-1 发给 Modrinth，换取项目号</source>
-            <translation type="unfinished"></translation>
+            <translation>Send one mod file's SHA-1 to Modrinth to look up its project</translation>
         </message>
         <message>
             <source>按哈希认领项目号（%1）</source>
-            <translation type="unfinished"></translation>
+            <translation>Resolve project by hash (%1)</translation>
         </message>
         <message>
             <source>实例的 Minecraft 版本不可用（缺失或来源冲突），不能求解兼容版本集。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance's Minecraft version is unusable (missing or conflicting sources); cannot solve a compatible version set.</translation>
         </message>
         <message>
             <source>targets 里至少要有一个 projectId。</source>
-            <translation type="unfinished"></translation>
+            <translation>targets needs at least one projectId.</translation>
         </message>
         <message>
             <source>向 Modrinth 查 %1 个项目的候选版本（不发文件名）</source>
-            <translation type="unfinished"></translation>
+            <translation>Query Modrinth for candidate versions of %1 projects (file names are not sent)</translation>
         </message>
         <message>
             <source>拉取 %1 个项目的候选版本并在本地求解</source>
-            <translation type="unfinished"></translation>
+            <translation>Fetch candidate versions for %1 projects and solve locally</translation>
         </message>
         <message>
             <source>求解是本地确定性的：只在候选版本里找满足 all 依赖与冲突的一组；不会安装、不会改盘，装哪一版由你确认后再交 mods.installFix。</source>
-            <translation type="unfinished"></translation>
+            <translation>Solving is local and deterministic: it only looks for a candidate combination that satisfies all dependencies and conflicts. Nothing is installed and nothing is written; which version to install is your decision, handed to mods.installFix afterwards.</translation>
         </message>
         <message>
             <source>共享库/资源不保留旧副本；失败时按官方哈希重下。</source>
@@ -3428,7 +3467,7 @@ Location: %4
         </message>
         <message>
             <source>可用版本 %1 个（本页 %2 条）；挑一个 versionId 交给 mods.installFix。</source>
-            <translation type="unfinished"></translation>
+            <translation>Available versions %1, on this page %2. Pick a versionId and pass it to mods.installFix.</translation>
         </message>
         <message>
             <source>版本列表没能开始查询。</source>
@@ -3440,43 +3479,43 @@ Location: %4
         </message>
         <message>
             <source>这个文件没有算出来的 SHA-1，无法按哈希认领项目号。</source>
-            <translation type="unfinished"></translation>
+            <translation>This file has no SHA-1, so the project cannot be resolved by hash.</translation>
         </message>
         <message>
             <source>平台未接入或已有任务在跑，稍后再试。</source>
-            <translation type="unfinished"></translation>
+            <translation>The platform is not connected or another task is running. Try again later.</translation>
         </message>
         <message>
             <source>Modrinth 没认出这个文件（%1）；不按名字猜项目号。</source>
-            <translation type="unfinished"></translation>
+            <translation>Modrinth did not recognize this file (%1); the project is not guessed from its name.</translation>
         </message>
         <message>
             <source>已按哈希认领：%1 → 项目 %2</source>
-            <translation type="unfinished"></translation>
+            <translation>Resolved by hash: %1 -&gt; project %2</translation>
         </message>
         <message>
             <source>平台查询没能开始。</source>
-            <translation type="unfinished"></translation>
+            <translation>The platform query could not start.</translation>
         </message>
         <message>
             <source>正在按哈希认领项目号…</source>
-            <translation type="unfinished"></translation>
+            <translation>Resolving project by hash…</translation>
         </message>
         <message>
             <source>正在拉取 %1 个项目的候选版本…</source>
-            <translation type="unfinished"></translation>
+            <translation>Fetching candidate versions for %1 projects…</translation>
         </message>
         <message>
             <source>候选版本查询没能开始。</source>
-            <translation type="unfinished"></translation>
+            <translation>The candidate version query could not start.</translation>
         </message>
         <message>
             <source>求得方案：%1 项变更、%2 个模组被禁用；仍需启动验证。</source>
-            <translation type="unfinished"></translation>
+            <translation>Solution found: changes %1, mods disabled %2; a launch verification is still required.</translation>
         </message>
         <message>
             <source>没有可行方案：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>No viable solution: %1</translation>
         </message>
         <message>
             <source>这次模组任务已取消。</source>
@@ -3587,7 +3626,7 @@ Location: %4
         </message>
         <message>
             <source>新建会话</source>
-            <translation type="unfinished">New chat</translation>
+            <translation>New conversation</translation>
         </message>
         <message>
             <source>Enter 发送 · Shift+Enter 换行</source>
@@ -4105,15 +4144,15 @@ Location: %4
         <name>AgentRepairState</name>
         <message>
             <source>写入失败：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Write failed: %1</translation>
         </message>
         <message>
             <source>会话 id 不合法。</source>
-            <translation type="unfinished"></translation>
+            <translation>Invalid session id.</translation>
         </message>
         <message>
             <source>状态文件损坏：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>State file is corrupt: %1</translation>
         </message>
     </context>
     <context>
@@ -11336,7 +11375,7 @@ Instance folder: %1</translation>
         </message>
         <message>
             <source>正在读取 Minecraft %1 的 Java 要求…</source>
-            <translation type="unfinished">Checking Java requirements for Minecraft %1…</translation>
+            <translation>Reading the Java requirement for Minecraft %1…</translation>
         </message>
         <message>
             <source>已有未完成的安装</source>
@@ -11352,7 +11391,7 @@ Instance folder: %1</translation>
         </message>
         <message>
             <source>无法准备安装此整合包所需的 Java：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Cannot prepare the Java runtime this modpack needs: %1</translation>
         </message>
         <message>
             <source>%1 中已存在「%2」。
@@ -27725,7 +27764,7 @@ Move Java or the instance to a shallower folder (e.g. D:/MC) and try again.</tra
         <name>QCoreApplication::QCoreApplication::MainWindow</name>
         <message>
             <source>取消</source>
-            <translation type="unfinished">Cancel</translation>
+            <translation>Cancel</translation>
         </message>
     </context>
     <context>
