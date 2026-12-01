@@ -670,6 +670,14 @@ AgentPage::AgentPage(QWidget *parent)
         m_emptyText->setFont(pxFont(m_emptyText->font(), 13));
         m_emptyText->setForegroundRole(QPalette::PlaceholderText);
         v->addWidget(m_emptyText);
+        // 空白会话的固定说明：不同的问题请分别新建会话。
+        m_emptyHint = new QLabel(m_emptyState);
+        m_emptyHint->setObjectName(QStringLiteral("agentEmptyHint"));
+        m_emptyHint->setAlignment(Qt::AlignCenter);
+        m_emptyHint->setWordWrap(true);
+        m_emptyHint->setFont(pxFont(m_emptyHint->font(), 12));
+        m_emptyHint->setForegroundRole(QPalette::PlaceholderText);
+        v->addWidget(m_emptyHint);
         v->addStretch(1);
     }
     m_messageLayout->addWidget(m_emptyState, 1);
@@ -795,6 +803,29 @@ AgentPage::AgentPage(QWidget *parent)
     auto *composerLayout = new QVBoxLayout(composerRow);
     composerLayout->setContentsMargins(18, 12, 10, 10);
     composerLayout->setSpacing(4);
+
+    // 会话提示条：对话较长 / 已压缩时出现，右侧一颗「新建会话」。
+    m_conversationHint = new QWidget(composerRow);
+    m_conversationHint->setObjectName(QStringLiteral("agentConversationHint"));
+    {
+        auto *hintLayout = new QHBoxLayout(m_conversationHint);
+        hintLayout->setContentsMargins(0, 0, 0, 4);
+        hintLayout->setSpacing(8);
+        m_conversationHintText = new QLabel(m_conversationHint);
+        m_conversationHintText->setObjectName(QStringLiteral("agentConversationHintText"));
+        m_conversationHintText->setWordWrap(true);
+        m_conversationHintText->setProperty("role", Theme::secondaryTextRoleValue());
+        hintLayout->addWidget(m_conversationHintText, 1);
+        m_conversationHintButton = new QPushButton(
+            QCoreApplication::translate("AgentPage", "新建会话"), m_conversationHint);
+        m_conversationHintButton->setObjectName(QStringLiteral("agentConversationHintButton"));
+        Theme::markButton(m_conversationHintButton, Theme::ButtonKind::Ghost);
+        connect(m_conversationHintButton, &QPushButton::clicked, this,
+                [this] { emit newSessionRequested(); });
+        hintLayout->addWidget(m_conversationHintButton, 0);
+    }
+    m_conversationHint->hide();
+    composerLayout->addWidget(m_conversationHint);
 
     m_composer = new AgentComposer(composerRow);
     m_composer->setMinimumHeight(44);
@@ -1155,6 +1186,18 @@ void AgentPage::setCurrentSession(const QString &sessionId) {
     m_title->setText(meta.isValid() ? meta.title : QCoreApplication::translate("AgentPage", "新对话"));
     setEncryptionChecked(meta.isValid() && meta.encrypted);
     showNotice(QString());
+}
+
+void AgentPage::setConversationHint(bool show, const QString &text) {
+    if (m_conversationHint == nullptr) return;
+    if (show && !text.isEmpty()) m_conversationHintText->setText(text);
+    m_conversationHint->setVisible(show);
+}
+
+void AgentPage::setEmptyConversationHint(const QString &text) {
+    if (m_emptyHint == nullptr) return;
+    m_emptyHint->setText(text);
+    m_emptyHint->setVisible(!text.isEmpty());
 }
 
 void AgentPage::setTitle(const QString &title) {

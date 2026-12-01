@@ -346,7 +346,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     const QString systemPrompt = m_config.systemPrompt;
     const QJsonArray tools = requestTools();
     const QString sessionId = m_config.sessionId;
-    AgentContextWindow window = m_contextWindows.value(sessionId);
+
     AgentContextReport report;
     // 摘要压缩：输入达到预算的 85% 就先压一次再发；本轮内（两次工具调用之间）同样适用。
     const int inputBudget = AgentContextBuilder::budgetFor(m_config.profile.contextWindow,
@@ -362,8 +362,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     }
     const QList<Agent::Message> context = AgentContextBuilder::build(
         outgoing, systemPrompt, m_config.profile.contextWindow, m_config.profile.maxOutput,
-        &report, tools, m_config.profile.reasoningEcho == QLatin1String("send-back"), &window,
-        /*keepWholeHistory=*/m_compaction.valid());
+        &report, tools, m_config.profile.reasoningEcho == QLatin1String("send-back"));
     emit contextBudgetUpdated(report.usedPercent, report.estimatedTokens);
     if (m_generation != generation || m_state != State::Preparing) return;
     if (report.overBudget) {
@@ -403,13 +402,6 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.sendTemperature = m_config.profile.sendTemperature;
     request.sendToolChoice = m_config.profile.sendToolChoice;
     request.tools = tools;
-    if (!sessionId.isEmpty()) {
-        if (window.firstKept > 0) {
-            m_contextWindows.insert(sessionId, window);
-        } else {
-            m_contextWindows.remove(sessionId);
-        }
-    }
     m_requestId = request.requestId;
     setState(State::Requesting);
     if (m_requestId != request.requestId || m_state != State::Requesting) return;

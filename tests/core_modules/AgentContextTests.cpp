@@ -42,9 +42,6 @@ void runAgentContextTests() {
     const int ascii = AgentContextBuilder::estimateTokens(QStringLiteral("abcd"));
     check(cjk >= 4 && cjk > ascii, "上下文：CJK 权重高于同长度 ASCII",
           QString("%1 vs %2").arg(cjk).arg(ascii));
-    check(!AgentContextBuilder::omissionMarker(3).isEmpty() &&
-              AgentContextBuilder::omissionMarker(3).contains(QStringLiteral("3")),
-          "上下文：省略标记带条数");
 
     QList<Agent::Message> history;
     for (int i = 0; i < 20; ++i) {
@@ -58,23 +55,23 @@ void runAgentContextTests() {
     AgentContextReport report;
     const QList<Agent::Message> kept = AgentContextBuilder::build(
         history, QStringLiteral("system"), 1200, 200, &report);
-    check(!kept.isEmpty() && kept.constLast().id == QStringLiteral("m19"),
-          "上下文：永远保留最后一条消息");
-    check(report.omittedMessages > 0 && report.truncated, "上下文：超预算时裁剪并标记",
+    check(!kept.isEmpty() && kept.size() == history.size() &&
+              kept.constLast().id == QStringLiteral("m19"),
+          "上下文：最后一条永远在，且整段历史原样带上");
+    check(!report.truncated && report.omittedMessages == 0,
+          "上下文：不再按轮裁剪，omittedMessages 恒为 0",
           QString::number(report.omittedMessages));
-    check(!kept.isEmpty() && AgentContextBuilder::isOmissionMarker(kept.constFirst()) &&
-              kept.constFirst().content == AgentContextBuilder::omissionMarker(report.omittedMessages),
-          "上下文：旧消息位置插入请求专用省略标记");
-    check(!report.overBudget && report.estimatedTokens <= report.budgetTokens,
-          "上下文：裁剪后 (近似) 在预算内",
+    check(report.overBudget && report.estimatedTokens > report.budgetTokens,
+          "上下文：超预算时原样带上并置 overBudget（交给摘要压缩处理）",
           QString("%1/%2").arg(report.estimatedTokens).arg(report.budgetTokens));
 
     AgentContextReport smallReport;
     const QList<Agent::Message> one = AgentContextBuilder::build(
         {history.constLast()}, QStringLiteral("system"), 1200, 200, &smallReport);
     check(one.size() == 1 && one.constFirst().id == QStringLiteral("m19"),
-          "上下文：不需要裁剪时不插标记");
-    check(!smallReport.truncated, "上下文：未裁剪时 truncated=false");
+          "上下文：单条历史原样返回");
+    check(!smallReport.truncated && !smallReport.omittedMessages,
+          "上下文：未裁剪时 truncated/omittedMessages 都是 0");
 
     QList<Agent::Message> huge;
     Agent::Message hugeMessage = history.constLast();
@@ -109,13 +106,13 @@ void runAgentContextTests() {
               "上下文：128K 窗口下这一份只用掉三到九成",
               QString::number(window128k.usedPercent));
 
-        // 同一个 32K 默认窗口装不下：一次裁到历史预算的一半左右。
+        // 同一个 32K 默认窗口装不下：不再裁剪，置 overBudget 交给摘要压缩。
         AgentContextReport window32k;
-        AgentContextBuilder::build(big, QStringLiteral("system"), 32768, 4096, &window32k);
-        check(window32k.truncated && !window32k.overBudget &&
-                  window32k.usedPercent > 35 && window32k.usedPercent <= 50,
-              "上下文：32K 窗口下会裁到历史预算的 50% 以内",
-              QString::number(window32k.usedPercent));
+        const QList<Agent::Message> kept32k =
+            AgentContextBuilder::build(big, QStringLiteral("system"), 32768, 4096, &window32k);
+        check(!window32k.truncated && window32k.overBudget && kept32k.size() == big.size(),
+              "上下文：32K 窗口装不下时原样返回并置 overBudget（交给压缩）",
+              QStringLiteral("%1/%2").arg(window32k.estimatedTokens).arg(window32k.budgetTokens));
         check(AgentContextBuilder::budgetFor(131072, 8192) ==
                   131072 - 8192 - 512,
               "上下文：预算 = 窗口 - 预留输出 - 512");
@@ -125,34 +122,31 @@ void runAgentContextTests() {
     }
 
     {
-        // 1712 - 200 - 512 = 1000，正文用 CJK 字符让边界可以精确到 1 token。
+        // 不再按轮裁剪：任何窗口下都是整段带上，超预算只置 overBudget。
         QList<Agent::Message> turns{
             messageWithCost(QStringLiteral("u0"), Agent::Role::User, 200),
             messageWithCost(QStringLiteral("a0"), Agent::Role::Assistant, 200),
             messageWithCost(QStringLiteral("u1"), Agent::Role::User, 200),
             messageWithCost(QStringLiteral("a1"), Agent::Role::Assistant, 199),
         };
-        AgentContextWindow window;
-        const auto build = [&] {
-            return AgentContextBuilder::build(turns, {}, 1712, 200, &report, {}, false, &window);
-        };
-        check(build().size() == 4 && report.estimatedTokens == 799 && window.firstKept == 0,
-              "上下文：79.9% 保留原请求前缀");
+        const auto whole = AgentContextBuilder::build(turns, {}, 1712, 200, &report);
+        check(whole.size() == 4 && report.estimatedTokens == 799 && !report.truncated,
+              "上下文：79.9% 原样带上整段历史");
         turns.last().content.append(QChar(u'文'));
-        const auto cropped = build();
-        check(cropped.size() == 3 && report.omittedMessages == 2 &&
-                  window.firstKeptId == QStringLiteral("u1") && report.estimatedTokens <= 500,
-              "上下文：达到 80% 时一次裁到 50% 以内");
+        const auto stillWhole = AgentContextBuilder::build(turns, {}, 1712, 200, &report);
+        check(stillWhole.size() == 4 && !report.truncated && report.omittedMessages == 0,
+              "上下文：越过 80% 也不裁，交给摘要压缩",
+              QString::number(report.omittedMessages));
         turns.append(messageWithCost(QStringLiteral("u2"), Agent::Role::User, 100));
-        const auto appended = build();
-        const bool keptPrefix = cropped.size() == 3 && appended.size() == 4 &&
-                                appended.at(0).toJson() == cropped.at(0).toJson() &&
-                                appended.at(1).toJson() == cropped.at(1).toJson() &&
-                                appended.at(2).toJson() == cropped.at(2).toJson();
-        check(keptPrefix && report.omittedMessages == 2,
-              "上下文：追加下一轮时沿用标记与相同请求前缀");
+        const auto appended = AgentContextBuilder::build(turns, {}, 1712, 200, &report);
+        bool prefixStable = appended.size() == 5;
+        for (int i = 0; i < stillWhole.size() && prefixStable; ++i) {
+            if (appended.at(i).toJson() != stillWhole.at(i).toJson()) prefixStable = false;
+        }
+        check(prefixStable, "上下文：追加下一轮时旧前缀逐字不变");
     }
     {
+        // 系统消息（历史里的旧提示）不进请求，工具调用与结果原样保留、不成对也不拆。
         Agent::Message caller = messageWithCost(QStringLiteral("call"), Agent::Role::Assistant, 230);
         caller.toolCalls = {{QStringLiteral("one"), QStringLiteral("tool"), {}},
                             {QStringLiteral("two"), QStringLiteral("tool"), {}}};
@@ -167,34 +161,38 @@ void runAgentContextTests() {
         const auto context = AgentContextBuilder::build(
             {older, caller, firstResult, notice, between, secondResult, current}, {},
             1712, 200, &report);
-        check(context.size() == 2 && report.omittedMessages == 5 &&
-                  AgentContextBuilder::isOmissionMarker(context.constFirst()) &&
-                  context.constLast().id == current.id,
-              "上下文：按调用 id 保持整组，UI 系统消息不计入省略数");
+        bool hasSystem = false;
+        for (const Agent::Message &message : context) {
+            if (message.role == Agent::Role::System) hasSystem = true;
+        }
+        check(context.size() == 6 && !hasSystem && context.constLast().id == current.id &&
+                  context.at(2).toolCallId == QStringLiteral("one") &&
+                  context.at(4).toolCallId == QStringLiteral("two"),
+              "上下文：不裁剪时工具组原样保留，System 消息过滤掉",
+              QString::number(context.size()));
         const auto inFlight = AgentContextBuilder::build(
             {older, current, caller, notice, firstResult, secondResult}, {}, 1712, 200, &report);
-        check(inFlight.size() == 5 && report.omittedMessages == 1 && !report.overBudget &&
+        check(inFlight.size() == 5 && !report.overBudget &&
                   inFlight.at(1).id == current.id && inFlight.at(2).id == caller.id &&
                   inFlight.at(3).toolCallId == QStringLiteral("one") &&
                   inFlight.at(4).toolCallId == QStringLiteral("two"),
-              "上下文：保留超过 50% 的整个当前回合和两个工具结果");
-    }
-    {
+              "上下文：本轮中途的工具组也原样保留");
         const QString systemPrompt(96, QChar(u'文'));
         const QJsonArray tools{QJsonObject{{QStringLiteral("description"), QString(400, QChar(u'文'))}}};
-        const Agent::Message older = messageWithCost(QStringLiteral("old"), Agent::Role::User, 100);
-        const Agent::Message current = messageWithCost(QStringLiteral("new"), Agent::Role::User, 500);
-        AgentContextBuilder::build({older, current}, systemPrompt, 1712, 200, &report);
+        const Agent::Message cheap = messageWithCost(QStringLiteral("old"), Agent::Role::User, 100);
+        const Agent::Message heavy = messageWithCost(QStringLiteral("new"), Agent::Role::User, 500);
+        AgentContextBuilder::build({cheap, heavy}, systemPrompt, 1712, 200, &report);
         check(!report.truncated && report.estimatedTokens == 700,
-              "上下文：扣除系统提示后低于水位，保留旧消息");
-        AgentContextBuilder::build({older, current}, systemPrompt, 1712, 200, &report, tools);
-        check(report.truncated && report.overBudget && report.estimatedTokens > 1000,
-              "上下文：扣除实际工具 schema 后，必要消息超出硬预算");
-        const Agent::Message atLimit = messageWithCost(QStringLiteral("limit"), Agent::Role::User, 1000);
-        const auto exact = AgentContextBuilder::build({older, atLimit}, {}, 1712, 200, &report);
+              "上下文：扣除系统提示后低于水位，原样带上");
+        AgentContextBuilder::build({cheap, heavy}, systemPrompt, 1712, 200, &report, tools);
+        check(report.overBudget && report.estimatedTokens > 1000,
+              "上下文：扣除实际工具 schema 后判为超预算（交给压缩）");
+        const Agent::Message atLimit =
+            messageWithCost(QStringLiteral("limit"), Agent::Role::User, 1000);
+        const auto exact = AgentContextBuilder::build({atLimit}, {}, 1712, 200, &report);
         check(exact.size() == 1 && exact.constFirst().id == atLimit.id &&
-                  report.truncated && !report.overBudget && report.estimatedTokens == 1000,
-              "上下文：必要消息刚好装满硬预算时优先保留正文");
+                  !report.truncated && !report.overBudget && report.estimatedTokens == 1000,
+              "上下文：刚好装满预算时不算超");
     }
     {
         check(AgentContextBuilder::interfaceLanguageName() == QStringLiteral("Simplified Chinese"),

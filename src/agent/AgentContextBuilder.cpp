@@ -14,7 +14,6 @@
 
 namespace {
 
-constexpr auto kOmissionMarkerId = "agent-context-omitted";
 constexpr int kMessageOverhead = 4;
 
 bool isCjk(uint ucs4) {
@@ -41,12 +40,6 @@ qint64 messageTokens(const Agent::Message &message, bool echoReasoning) {
         }
     }
     return cost;
-}
-
-int markerTokens(qsizetype omittedCount) {
-    if (omittedCount == 0) return 0;
-    return AgentContextBuilder::estimateTokens(AgentContextBuilder::omissionMarker(omittedCount)) +
-           kMessageOverhead;
 }
 
 }  // namespace
@@ -82,15 +75,6 @@ int AgentContextBuilder::usedPercent(int usedTokens, int contextWindow, int maxO
     return qMax(0, int(std::ceil(usedTokens * 100.0 / budget)));
 }
 
-QString AgentContextBuilder::omissionMarker(qsizetype omittedCount) {
-    return QStringLiteral("(Earlier %1 message(s) omitted)")
-        .arg(qMax<qsizetype>(0, omittedCount));  // i18n-ignore
-}
-
-bool AgentContextBuilder::isOmissionMarker(const Agent::Message &message) {
-    return message.role == Agent::Role::System && message.id == QLatin1String(kOmissionMarkerId);
-}
-
 QString AgentContextBuilder::interfaceLanguageName() {
     return UiLanguage::isEnglish() ? QStringLiteral("English") : QStringLiteral("Simplified Chinese");
 }
@@ -108,9 +92,7 @@ QString AgentContextBuilder::withRuntimeContext(const QString &systemPrompt) {
 QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &history,
                                                  const QString &systemPrompt, int contextWindow,
                                                  int maxOutput, AgentContextReport *report,
-                                                 const QJsonArray &tools, bool echoReasoning,
-                                                 AgentContextWindow *window,
-                                                 bool keepWholeHistory) {
+                                                 const QJsonArray &tools, bool echoReasoning) {
     AgentContextReport result;
     result.budgetTokens = budgetFor(contextWindow, maxOutput);
     qint64 fixedTokens = 0;
@@ -123,107 +105,22 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
     }
     const qint64 historyBudget = result.budgetTokens - fixedTokens;
 
-    // 摘要压缩生效后不再按轮裁剪：把传进来的历史原样带上，请求开头保持不变。
-    if (keepWholeHistory) {
-        QList<Agent::Message> whole;
-        qint64 used = fixedTokens;
-        for (const Agent::Message &message : history) {
-            if (message.role == Agent::Role::System) continue;
-            whole.append(message);
-            used += messageTokens(message, echoReasoning);
-        }
-        result.messageCount = whole.size();
-        result.estimatedTokens = int(qMin<qint64>(used, std::numeric_limits<int>::max()));
-        result.usedPercent = usedPercent(result.estimatedTokens, contextWindow, maxOutput);
-        result.overBudget = used > result.budgetTokens;
-        if (report != nullptr) *report = result;
-        return whole;
-    }
-
-    // 同一 id 再次出现时，结果属于最近一次声明该 id 的调用。
-    qsizetype lastUser = -1;
-    qsizetype lastMessage = -1;
-    QHash<QString, qsizetype> callOwners;
-    QList<qsizetype> groupEnds(history.size(), -1);
-    for (qsizetype i = 0; i < history.size(); ++i) {
-        const Agent::Message &message = history.at(i);
+    // 不按轮裁剪：分段裁剪会每轮移动请求开头，服务端前缀缓存几乎命中不了。
+    // 超预算交给摘要压缩（`AgentContextCompactor`）；压缩也解不了时调用方按
+    // `overBudget` 报上下文超限。这里只把传进来的历史原样带上。
+    QList<Agent::Message> whole;
+    qint64 used = fixedTokens;
+    for (const Agent::Message &message : history) {
         if (message.role == Agent::Role::System) continue;
-        lastMessage = i;
-        if (message.role == Agent::Role::User) {
-            lastUser = i;
-        } else if (message.role == Agent::Role::Assistant) {
-            for (const Agent::ToolCall &call : message.toolCalls) {
-                if (!call.id.isEmpty()) callOwners.insert(call.id, i);
-            }
-        } else if (message.role == Agent::Role::Tool) {
-            const auto owner = callOwners.constFind(message.toolCallId);
-            if (owner != callOwners.constEnd()) groupEnds[*owner] = i;
-        }
+        whole.append(message);
+        used += messageTokens(message, echoReasoning);
     }
-
-    // 裁剪边界最多移到当前用户回合的开头，且要避开工具调用与对应结果之间的位置。
-    QList<qsizetype> cuts{0};
-    const qsizetype essentialStart = lastUser >= 0 ? lastUser : lastMessage;
-    qsizetype lastGroupEnd = -1;
-    for (qsizetype i = 0; i <= essentialStart; ++i) {
-        const Agent::Role role = history.at(i).role;
-        const bool canStart = lastUser >= 0 ? role == Agent::Role::User : role == Agent::Role::Assistant;
-        if (i > 0 && i > lastGroupEnd && canStart) cuts.append(i);
-        lastGroupEnd = qMax(lastGroupEnd, groupEnds.at(i));
-    }
-
-    qsizetype firstKept = 0;
-    if (window != nullptr && window->firstKept > 0 && cuts.contains(window->firstKept) &&
-        history.at(window->firstKept).id == window->firstKeptId) {
-        firstKept = window->firstKept;
-    }
-    for (qsizetype i = 0; i < firstKept; ++i) {
-        if (history.at(i).role != Agent::Role::System) ++result.omittedMessages;
-    }
-    qint64 retainedTokens = 0;
-    QList<qint64> costs(history.size(), 0);
-    for (qsizetype i = firstKept; i < history.size(); ++i) {
-        costs[i] = messageTokens(history.at(i), echoReasoning);
-        retainedTokens += costs.at(i);
-    }
-
-    // 到 80% 才移动边界，一次裁到 50% 或最后一个可用边界。
-    if ((retainedTokens + markerTokens(result.omittedMessages)) * 5 >= historyBudget * 4) {
-        for (const qsizetype cut : cuts) {
-            if (cut <= firstKept) continue;
-            for (; firstKept < cut; ++firstKept) {
-                if (costs.at(firstKept) == 0) continue;
-                retainedTokens -= costs.at(firstKept);
-                ++result.omittedMessages;
-            }
-            if ((retainedTokens + markerTokens(result.omittedMessages)) * 2 <= historyBudget) break;
-        }
-    }
-
-    QList<Agent::Message> picked;
-    result.truncated = result.omittedMessages > 0;
-    result.overBudget = retainedTokens > historyBudget;
-    const int omissionTokens = markerTokens(result.omittedMessages);
-    // 预算刚好容纳当前回合时，给正文和工具结果让出标记所占的空间。
-    if (result.truncated && retainedTokens + omissionTokens <= historyBudget) {
-        Agent::Message marker;
-        marker.id = QString::fromLatin1(kOmissionMarkerId);
-        marker.role = Agent::Role::System;
-        marker.content = omissionMarker(result.omittedMessages);
-        picked.append(marker);
-        retainedTokens += omissionTokens;
-    }
-    for (qsizetype i = firstKept; i < history.size(); ++i) {
-        if (history.at(i).role != Agent::Role::System) picked.append(history.at(i));
-    }
-    if (window != nullptr && !result.overBudget) {
-        window->firstKept = firstKept;
-        window->firstKeptId = firstKept > 0 ? history.at(firstKept).id : QString();
-    }
-    result.messageCount = picked.size();
-    result.estimatedTokens = int(qMin<qint64>(fixedTokens + retainedTokens,
-                                            std::numeric_limits<int>::max()));
+    Q_UNUSED(historyBudget);
+    Q_UNUSED(echoReasoning);
+    result.messageCount = whole.size();
+    result.estimatedTokens = int(qMin<qint64>(used, std::numeric_limits<int>::max()));
     result.usedPercent = usedPercent(result.estimatedTokens, contextWindow, maxOutput);
+    result.overBudget = used > result.budgetTokens;
     if (report != nullptr) *report = result;
-    return picked;
+    return whole;
 }

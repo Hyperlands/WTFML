@@ -116,10 +116,8 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
     for (const Agent::Message &message : messages) {
         switch (message.role) {
         case Agent::Role::System:
-            if (AgentContextBuilder::isOmissionMarker(message)) {
-                result.append(QJsonObject{{QStringLiteral("role"), profile.systemRole},
-                                          {QStringLiteral("content"), message.content}});
-            }
+            // 系统提示由上面那一条统一给。本地 System 消息不再单独发送：多一条 system
+            // 部分聊天模板会直接拒绝；压缩说明拼在用户消息里。
             break;
         case Agent::Role::User: {
             QString content = message.content;

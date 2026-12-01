@@ -306,13 +306,16 @@ private:
     bool m_mcpOpenQueued = false;       // 同上，这一发是「MCP 服务器…」
     bool m_shuttingDown = false;
     QString m_autoNoticeShownFor;
-    /// 上一轮发出去的那份上下文用掉几分满（0–100）；≥ `kAutoNewSessionPercent` 时下一次发送自动另起一段。
+    /// 上一轮发出去的那份上下文用掉几分满（0–100）。只用于提示条，不再据此切会话。
     int m_lastContextPercent = 0;
     int m_lastContextTokens = 0;
     /// 下一句要带上的上一段要点（自动另起的那一轮用一次就清）。
     QString m_pendingCarryOver;
     /// 顶到这里就另起一段：90% 是常见的"再聊一轮就溢出"的位置。
-    static constexpr int kAutoNewSessionPercent = 90;
+    /// 上一轮输入达到预算的 70%：输入框上方提示「对话已较长」。
+    static constexpr int kLongContextPercent = 70;
+    /// 按「是否压缩过 / 上一轮占用」刷新输入框上方的提示条。
+    void refreshCompactionHint();
     /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
     QString m_hudSessionId;
 };

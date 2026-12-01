@@ -101,6 +101,10 @@ public:
     void showEmptyState(bool empty);
 
     AgentComposer *composer() const { return m_composer; }
+    /// 输入框上方的会话提示条（对话已较长 / 已压缩）。@p show 为假时整条隐藏。
+    void setConversationHint(bool show, const QString &text);
+    /// 空白会话页那句固定说明。
+    void setEmptyConversationHint(const QString &text);
     QListWidget *sessionList() const { return m_sessionList; }
     AgentApprovalCard *approvalCard() const { return m_approvalCard; }
     /// ⋯ 菜单与实例下拉（测试和验收图用；没弹过时实例下拉为空）。
@@ -203,6 +207,10 @@ private:
     int m_reasoningIndex = 0;
     QPushButton *m_autoSafeButton = nullptr;
     AgentComposer *m_composer = nullptr;
+    QWidget *m_conversationHint = nullptr;
+    QLabel *m_conversationHintText = nullptr;
+    QPushButton *m_conversationHintButton = nullptr;
+    QLabel *m_emptyHint = nullptr;
     QLabel *m_keyHint = nullptr;
     QPushButton *m_send = nullptr;
     QPushButton *m_stop = nullptr;

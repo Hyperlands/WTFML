@@ -482,15 +482,15 @@ void runAgentLoopTests() {
               "Loop：压缩只改发给模型的内容，完整历史仍被保留",
               QString::number(loop.history().size()));
 
-        // 压缩后发给模型的那一份：开头是带摘要前缀的当前用户消息，没有省略标记。
+        // 压缩后发给模型的那一份：开头是带摘要前缀的当前用户消息，没有 system 消息。
         const QList<Agent::Message> outgoing = client.requests.constLast().messages;
-        bool sawMarker = false;
+        bool sawSystem = false;
         for (const Agent::Message &message : outgoing) {
-            if (AgentContextBuilder::isOmissionMarker(message)) sawMarker = true;
+            if (message.role == Agent::Role::System) sawSystem = true;
         }
-        check(!outgoing.isEmpty() && !sawMarker &&
+        check(!outgoing.isEmpty() && !sawSystem &&
                   outgoing.constLast().content.contains(QStringLiteral("已采集崩溃快照")),
-              "Loop：压缩后发送的是摘要前缀 + 当前用户消息，不再发省略标记",
+              "Loop：压缩后发送的是摘要前缀 + 当前用户消息，不带 system 消息",
               outgoing.isEmpty() ? QString() : outgoing.constLast().content.left(60));
 
         // 压缩过的会话再发一轮：不再重复压缩（摘要已经在手）。

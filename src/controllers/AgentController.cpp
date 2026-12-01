@@ -305,6 +305,28 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         }
         refreshSessions();
     });
+    connect(m_loop, &AgentLoop::compacted, this, [this](const QString &summary) {
+        // 摘要存进会话：重启后继续用，不重复压缩。
+        m_session.summary = AgentContextCompactor::State{
+                                summary,
+                                m_session.messages.isEmpty() ? QString()
+                                                             : m_session.messages.constLast().id,
+                                m_session.summary.value(QStringLiteral("compactCount")).toInt() + 1,
+                                QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}
+                                .toJson();
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate(
+                "AgentController", "早先的对话已压缩为摘要。"));
+        }
+        refreshCompactionHint();
+        scheduleSave();
+    });
+    connect(m_loop, &AgentLoop::compactionRequired, this, [this] {
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate(
+                "AgentController", "上下文已超出模型上限，请新建会话。"));
+        }
+    });
     connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
         m_session.pendingApproval = {};
         if (m_page != nullptr) {
@@ -443,6 +465,7 @@ void AgentController::wirePage() {
             [this](int usedPercent, int estimatedTokens) {
                 m_lastContextPercent = usedPercent;
                 m_lastContextTokens = estimatedTokens;
+                refreshCompactionHint();
             });
     // 每条工具结果都进这一行的会话日志：诊断"卡住/等很久/id 对不上"时先看这里。
     connect(m_loop, &AgentLoop::toolCallStarted, this,
@@ -685,6 +708,7 @@ void AgentController::selectSession(const QString &sessionId) {
             .arg(m_session.meta.instanceLock.id));
     m_lastContextPercent = 0;
     m_pendingCarryOver.clear();
+    refreshCompactionHint();
     loadRepairState();
     refreshSkillUi();
 }
@@ -1043,17 +1067,8 @@ void AgentController::onSend(const QString &text) {
         m_session = created;
     }
 
-    // 上一轮已经把上下文顶满了（≥ 90%）：另起一段对话，把上一段要点带成一句前缀。
-    // 这就是 ChatGPT 网页版那个手感 —— 话题太长就自然切开，不用人手动按「新对话」。
-    if (m_lastContextPercent >= kAutoNewSessionPercent && !m_session.messages.isEmpty()) {
-        const QString carry = carryOverSummary();
-        if (!ensureBlankSession()) return;
-        m_pendingCarryOver = carry;
-        if (m_page != nullptr) {
-            m_page->showNotice(QCoreApplication::translate(
-                "AgentController", "上一段对话已经接近模型上限，已另起一段。"));
-        }
-    }
+    // 不再按「上一轮用到 90% 就另起一段」切会话：超预算由摘要压缩就地处理，
+    // 用户挑什么时候开新会话由提示条引导（见 `refreshCompactionHint`）。
     QString textForSend = trimmed;
     if (!m_pendingCarryOver.isEmpty()) {
         textForSend = m_pendingCarryOver + QStringLiteral("\n\n") + trimmed;
@@ -1120,6 +1135,19 @@ void AgentController::onSend(const QString &text) {
     m_loop->setSessionToolCalls(m_session.meta.toolCalls);
     m_loop->setHistory(m_session.messages);
     m_loop->start();
+}
+
+void AgentController::refreshCompactionHint() {
+    if (m_page == nullptr) return;
+    m_page->setEmptyConversationHint(QCoreApplication::translate(
+        "AgentController", "不同的问题请分别新建会话。"));
+    const bool compacted = !m_session.summary.isEmpty();
+    const bool longContext = m_lastContextPercent >= kLongContextPercent;
+    // HUD 不显示提示条：那一小块地方只放对话本身。
+    m_page->setConversationHint((compacted || longContext) && !isHudSession(),
+                                QCoreApplication::translate(
+                                    "AgentController",
+                                    "对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。"));
 }
 
 void AgentController::onStop() {

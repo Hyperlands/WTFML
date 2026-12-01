@@ -96,9 +96,21 @@ void runAgentProviderAdapterTests() {
         const auto retained = AgentContextBuilder::build(
             {old, assistant, local, user}, QStringLiteral("system prompt"), 1024, 256);
         const auto sent = AgentProviderAdapters::buildMessages(profile, retained, QStringLiteral("system prompt"));
-        check(sent.size() == 3 && sent.at(1).toObject().value(QStringLiteral("role")) == QLatin1String("developer") &&
-                  sent.at(1).toObject().value(QStringLiteral("content")) == AgentContextBuilder::omissionMarker(2),
-              "adapter：只发送裁剪生成的省略说明，使用配置的系统角色");
+        // 只有开头那一条 system（按配置的角色），本地 System 消息不再单独发送：
+        // 多一条 system 部分聊天模板会直接拒绝。
+        int systemCount = 0;
+        for (const QJsonValue &value : sent) {
+            const QString role = value.toObject().value(QStringLiteral("role")).toString();
+            if (role == QLatin1String("system") || role == QLatin1String("developer")) {
+                ++systemCount;
+            }
+        }
+        check(sent.size() == 4 && systemCount == 1 &&
+                  sent.at(0).toObject().value(QStringLiteral("role")) == QLatin1String("developer") &&
+                  sent.at(0).toObject().value(QStringLiteral("content")) ==
+                      QStringLiteral("system prompt"),
+              "adapter：只有开头一条 system，本地 System 消息不再单独发送",
+              QStringLiteral("size=%1 system=%2").arg(sent.size()).arg(systemCount));
     }
     check(messages.at(2).toObject().value(QStringLiteral("reasoning_content")).toString() ==
               QStringLiteral("think"),

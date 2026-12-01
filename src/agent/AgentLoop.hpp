@@ -150,7 +150,6 @@ private:
     AgentToolEngine *m_toolEngine = nullptr;
     Config m_config;
     QList<Agent::Message> m_history;
-    QHash<QString, AgentContextWindow> m_contextWindows;
     QMap<QStringList, QStringList> m_toolInventories;
     Agent::Message m_assistant;
     Agent::Error m_lastError;

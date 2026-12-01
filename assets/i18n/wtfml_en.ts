@@ -707,10 +707,33 @@ Select "Sign out" to try again.</translation>
         </message>
     </context>
     <context>
+        <name>AgentContextCompactor</name>
+        <message>
+            <source>以下为此前对话的摘要（早先的原始消息已压缩）：
+%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>
+
+最近的原话：
+%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentController</name>
         <message>
             <source>默认模型服务</source>
             <translation>Default model service</translation>
+        </message>
+        <message>
+            <source>早先的对话已压缩为摘要。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上下文已超出模型上限，请新建会话。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>参数已接收</source>
@@ -783,6 +806,14 @@ You can repair without it too; every write then needs a separate Allow click.</t
         <message>
             <source>新对话</source>
             <translation>New chat</translation>
+        </message>
+        <message>
+            <source>不同的问题请分别新建会话。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>已停止生成，已保留收到的部分。</source>
@@ -893,10 +924,6 @@ You can repair without it too; every write then needs a separate Allow click.</t
         <message>
             <source>当前模式的提示词不可用，请重启启动器后再试。</source>
             <translation>The prompt for the current mode isn't available; restart the launcher and try again.</translation>
-        </message>
-        <message>
-            <source>上一段对话已经接近模型上限，已另起一段。</source>
-            <translation>The previous chat was close to the model limit, so a new chat was started.</translation>
         </message>
         <message>
             <source>本会话已锁定实例：%1</source>
@@ -1043,6 +1070,39 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>MCP 服务器</source>
             <translation>MCP servers</translation>
+        </message>
+        <message>
+            <source>本次处置已进行：阶段 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已认出的症状：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已有证据（可复用）：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未收尾的事务：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>事务工作区：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>验证目标：%1（已达成 %2）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未达成</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（本机记录，不是用户消息）上一次处置还没收尾，下面是已知状态。不要重采表中已有的证据；先接着往下做。
+%1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>不发送</source>
@@ -1257,6 +1317,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>收集信息</source>
             <translation>Collecting info</translation>
+        </message>
+        <message>
+            <source>现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>诊断问题</source>
@@ -2444,6 +2508,10 @@ Location: %4
             <translation>No usable user message to resend.</translation>
         </message>
         <message>
+            <source>上下文已超出模型上限，请新建会话。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>上下文预算不足以容纳当前消息。</source>
             <translation>Context budget isn't enough for the current message.</translation>
         </message>
@@ -2882,6 +2950,65 @@ Location: %4
         </message>
     </context>
     <context>
+        <name>AgentModSolve</name>
+        <message>
+            <source>缺少 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 %2 不满足 %3</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>与 %1 冲突</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>与 %1 %2 冲突（%3）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>与其余已选版本存在无法同时满足的依赖或冲突</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重新启用并选定版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前版本已满足全部约束</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>为满足依赖/冲突约束而换版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少这个模组，需要安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>方案：%1 项变更、%2 个模组被禁用；静态约束全部满足，仍需启动验证。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>要求的模组 %1 在候选里没有可用版本（%2 / %3）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可用方案：要求的模组本身在当前 Minecraft 版本与加载器下没有候选版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索在 %1 个节点处被截断，没有算完；请减小范围（少指定几个目标）后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在当前候选集合里找不到同时满足全部依赖与冲突的版本组合。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentModToolEngine</name>
         <message>
             <source>依赖感知二分</source>
@@ -3028,6 +3155,14 @@ Location: %4
             <translation>List mod versions</translation>
         </message>
         <message>
+            <source>解析模组项目号</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>求解兼容版本集</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>这张图已经过期（模组清单变了，现在的 graphRef 是 %1）。请重新用返回的图。</source>
             <translation>That graph is stale (the mod list changed; the current graphRef is %1). Use the graph just returned.</translation>
         </message>
@@ -3054,6 +3189,50 @@ Location: %4
         <message>
             <source>列出项目 %1 的可用版本（最多 %2 条）</source>
             <translation>List available versions for project %1 (up to %2)</translation>
+        </message>
+        <message>
+            <source>给 modId 或 fileName 之一。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>mods/ 里找不到%1；先用 mods.list 拿到真实文件名，再按文件名解析。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该 mod id 对应的文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>算不出这个文件的 SHA-1，无法按哈希认领项目号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>把 1 个模组文件的 SHA-1 发给 Modrinth，换取项目号</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>按哈希认领项目号（%1）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例的 Minecraft 版本不可用（缺失或来源冲突），不能求解兼容版本集。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>targets 里至少要有一个 projectId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>向 Modrinth 查 %1 个项目的候选版本（不发文件名）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>拉取 %1 个项目的候选版本并在本地求解</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>求解是本地确定性的：只在候选版本里找满足 all 依赖与冲突的一组；不会安装、不会改盘，装哪一版由你确认后再交 mods.installFix。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>共享库/资源不保留旧副本；失败时按官方哈希重下。</source>
@@ -3248,8 +3427,8 @@ Location: %4
             <translation>Repairing game core files…</translation>
         </message>
         <message>
-            <source>可用版本 %1 个；挑一个 versionId 交给 mods.installFix。</source>
-            <translation>Versions available: %1; pick a versionId for mods.installFix.</translation>
+            <source>可用版本 %1 个（本页 %2 条）；挑一个 versionId 交给 mods.installFix。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>版本列表没能开始查询。</source>
@@ -3258,6 +3437,46 @@ Location: %4
         <message>
             <source>正在查询版本列表…</source>
             <translation>Querying the version list…</translation>
+        </message>
+        <message>
+            <source>这个文件没有算出来的 SHA-1，无法按哈希认领项目号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>平台未接入或已有任务在跑，稍后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Modrinth 没认出这个文件（%1）；不按名字猜项目号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已按哈希认领：%1 → 项目 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>平台查询没能开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在按哈希认领项目号…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在拉取 %1 个项目的候选版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>候选版本查询没能开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>求得方案：%1 项变更、%2 个模组被禁用；仍需启动验证。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可行方案：%1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>这次模组任务已取消。</source>
@@ -3365,6 +3584,10 @@ Location: %4
         <message>
             <source>思考：%1</source>
             <translation>Thinking: %1</translation>
+        </message>
+        <message>
+            <source>新建会话</source>
+            <translation type="unfinished">New chat</translation>
         </message>
         <message>
             <source>Enter 发送 · Shift+Enter 换行</source>
@@ -3876,6 +4099,21 @@ Location: %4
 …（已截断）</source>
             <translation>
 … (truncated)</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentRepairState</name>
+        <message>
+            <source>写入失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话 id 不合法。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>状态文件损坏：%1</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -11097,6 +11335,10 @@ Instance folder: %1</translation>
             <translation>Open selected file page</translation>
         </message>
         <message>
+            <source>正在读取 Minecraft %1 的 Java 要求…</source>
+            <translation type="unfinished">Checking Java requirements for Minecraft %1…</translation>
+        </message>
+        <message>
             <source>已有未完成的安装</source>
             <translation>Unfinished installation exists</translation>
         </message>
@@ -11107,6 +11349,10 @@ Instance folder: %1</translation>
         <message>
             <source>未完成安装的提示已取消</source>
             <translation>Unfinished installation prompt canceled</translation>
+        </message>
+        <message>
+            <source>无法准备安装此整合包所需的 Java：%1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>%1 中已存在「%2」。
@@ -27473,6 +27719,13 @@ Not captured: %1</translation>
             <translation>
 %1 is %2 characters long, exceeding the 260-character Windows process path limit.
 Move Java or the instance to a shallower folder (e.g. D:/MC) and try again.</translation>
+        </message>
+    </context>
+    <context>
+        <name>QCoreApplication::QCoreApplication::MainWindow</name>
+        <message>
+            <source>取消</source>
+            <translation type="unfinished">Cancel</translation>
         </message>
     </context>
     <context>
