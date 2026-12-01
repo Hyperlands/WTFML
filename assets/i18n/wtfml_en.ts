@@ -3028,20 +3028,12 @@ Location: %4
             <translation>Mod compatibility issues</translation>
         </message>
         <message>
-            <source>兼容性问题：第 %1 条起 %2 条（共 %3 条）</source>
-            <translation>Compatibility issues: %2 from offset %1 (%3 total)</translation>
+            <source>兼容性问题：本页 %1 条，共 %2 条</source>
+            <translation>Compatibility issues: %1 of %2</translation>
         </message>
         <message>
-            <source>这份问题列表已经过期或不存在（%1）。请重新运行 mods.analyzeCompatibility 再取。</source>
-            <translation>This issue list is stale or missing (%1). Run mods.analyzeCompatibility again, then retry.</translation>
-        </message>
-        <message>
-            <source>还没分析过</source>
-            <translation>no analysis yet</translation>
-        </message>
-        <message>
-            <source>模组清单可能变了</source>
-            <translation>the mod list may have changed</translation>
+            <source>问题列表已过期或不存在，请重新运行 mods.analyzeCompatibility。</source>
+            <translation>The issue list is stale or missing. Run mods.analyzeCompatibility again.</translation>
         </message>
         <message>
             <source>查询模组版本</source>

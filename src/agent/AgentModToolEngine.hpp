@@ -108,6 +108,8 @@ private:
         /// `mods.dependencyGraph` 的参数。
         QStringList graphRoots;
         int graphDepth = 2;
+        /// 顶层清单指纹，分析开始时算一次，`finishAnalyze` 存进 `m_issuesListing`。
+        QString listingHash;
         QStringList sha1s;
         bool platform = false;
         bool installDependencies = true;
@@ -224,6 +226,10 @@ private:
     void onDownloaded(Run run, const AgentModHost::DownloadOutcome &outcome);
     void copyStagedIntoWorkspace(Run run);
 
+    /// 顶层清单指纹（`mods/` 下一层文件：文件名 + 大小 + 启用状态，受 `kMaxModFiles` 限制）。
+    /// `mods.listIssues` 翻页前按同一口径现算一遍，用来发现"分析之后模组增删或启停变了"。
+    static QString listingFingerprint(const QList<AgentHostModEntry> &entries);
+
     void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
     void finishWithError(Run run, Agent::ErrorKind kind, const QString &message);
     void finishWithData(Run run, const QJsonObject &data, const QString &summary);
@@ -243,9 +249,15 @@ private:
     AgentModGraph::Graph m_graph;
     /// 同一分析按严重度排好、去重后的**完整**问题列表（`mods.analyzeCompatibility` 只交前 20 条，
     /// 其余由 `mods.listIssues` 分页取）。`m_issuesRef` 为空 = 还没分析过；非空时恒等于
-    /// `AgentModGraph::refFor(m_graph.hash)`，两份缓存一起写、一起作废。
+    /// `AgentModGraph::refFor(m_graph.hash)`，`m_issues` / `m_issuesRef` / `m_issuesListing`
+    /// 三份一起写、一起作废。
     QJsonArray m_issues;
     QString m_issuesRef;
+    /// 分析开始时那份顶层清单的指纹（与 `m_issues` 一起写）。`mods.listIssues` 现算一遍比对：
+    /// 分析之后用户或智能体增删了模组，光靠 `m_issuesRef`（来自依赖图哈希）发现不了翻页请求。
+    QString m_issuesListing;
+    /// 分析时锁定的实例：实例不同，同一个 graphRef 也不作数。
+    QString m_issuesInstanceId;
     ContextProvider m_provider;
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;

@@ -518,7 +518,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     pending.context = context;
 
     if (internal == QStringLiteral("mods.dependencyGraph")) {
-        // 按需取图：优先用最近一次分析缓存的那份；没有就现场扫一遍（只读本地声明）。
+        // 按需取图：每次都现场扫描本地声明（只读，不联网），用当前清单指纹判断传进来的
+        // graphRef 是否过期；没过期就按 roots / depth 取子图。
         const QStringList roots =
             [&call] {
                 QStringList list;
@@ -601,25 +602,32 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     }
 
     if (internal == QStringLiteral("mods.listIssues")) {
-        // 分页取分析时缓存的那份问题列表：不读盘、不联网，只认 graphRef。
-        // 缓存与分析结果绑同一个清单指纹（`m_issuesRef` == `refFor(m_graph.hash)`）。
+        // 分页取分析时缓存的那份问题列表：不读盘内容、不联网。
+        // 先认 graphRef（绑依赖图指纹），再按同一口径现算顶层清单指纹：分析之后模组
+        // 增删或启停变了，光比 graphRef 发现不了（拿旧 graphRef 仍能翻到旧问题）。
         const QString wantedRef =
             call.arguments.value(QStringLiteral("graphRef")).toString().trimmed();
         const int offset = qMax(0, call.arguments.value(QStringLiteral("offset")).toInt(0));
         const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(kIssuePageSize),
                                  kIssuePageLimitMax);
-        if (m_issuesRef.isEmpty() || wantedRef != m_issuesRef) {
-            // 没有缓存（还没分析过）或缓存过期（模组清单变了）：只能重新分析，这里不猜。
+        const auto stale = [this] {
             return errorResult(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate(
                                    "AgentModToolEngine",
-                                   "这份问题列表已经过期或不存在（%1）。"
-                                   "请重新运行 mods.analyzeCompatibility 再取。")
-                                   .arg(m_issuesRef.isEmpty()
-                                            ? QCoreApplication::translate("AgentModToolEngine",
-                                                                          "还没分析过")
-                                            : QCoreApplication::translate(
-                                                  "AgentModToolEngine", "模组清单可能变了")));
+                                   "问题列表已过期或不存在，请重新运行 mods.analyzeCompatibility。"));
+        };
+        if (m_issuesRef.isEmpty() || wantedRef != m_issuesRef) {
+            // 没有缓存（还没分析过）或 graphRef 对不上：只能重新分析，这里不猜。
+            return stale();
+        }
+        // 只列目录（`AgentLauncherHost::mods` 走 entryInfoList），不调 scanMods、不解析 jar。
+        QList<AgentHostModEntry> entries;
+        if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
+            return problem.isEmpty() ? stale() : errorResult(Agent::ErrorKind::ToolError, problem);
+        }
+        if (context.instanceId != m_issuesInstanceId ||
+            listingFingerprint(entries) != m_issuesListing) {
+            return stale();
         }
         QJsonArray page;
         for (int index = offset; index < m_issues.size() && page.size() < limit; ++index) {
@@ -629,8 +637,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         AgentToolResult out;
         out.status = AgentToolResult::Status::Ok;
         out.summary =
-            QCoreApplication::translate("AgentModToolEngine", "兼容性问题：第 %1 条起 %2 条（共 %3 条）")
-                .arg(offset)
+            QCoreApplication::translate("AgentModToolEngine", "兼容性问题：本页 %1 条，共 %2 条")
                 .arg(page.size())
                 .arg(m_issues.size());
         out.data = QJsonObject{{QStringLiteral("issues"), page},
@@ -832,6 +839,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         QString modsDir;
         QString modsProblem;
         m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+        // 分析开始时的顶层清单指纹：`mods.listIssues` 翻页前现算一遍比对，模组变了就报过期。
+        pending.listingHash = listingFingerprint(entries);
         for (const AgentHostModEntry &entry : entries) {
             if (pending.mods.size() >= kMaxModFiles) {
                 pending.modsTruncated = true;
@@ -1194,6 +1203,21 @@ AgentModToolEngine::LocalScan AgentModToolEngine::scanMods(const QString &modsDi
     return scan;
 }
 
+QString AgentModToolEngine::listingFingerprint(const QList<AgentHostModEntry> &entries) {
+    // 与 `mods.dependencyGraph` 构造 `modFiles` 的口径一致：`mods/` 下一层文件，受
+    // `kMaxModFiles` 限制。只列目录，不读 jar。
+    QList<AgentModCompat::InstalledFile> files;
+    for (const AgentHostModEntry &entry : entries) {
+        if (files.size() >= kMaxModFiles) break;
+        AgentModCompat::InstalledFile file;
+        file.fileName = entry.fileName;
+        file.enabled = entry.enabled;
+        file.bytes = entry.bytes;
+        files.append(file);
+    }
+    return AgentModGraph::fingerprint(files);
+}
+
 AgentToolResult AgentModToolEngine::startAnalyzeOrVerify(const Pending &pending) {
     if (m_active) {
         return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentModToolEngine", "已有一个模组任务在运行。"));
@@ -1313,8 +1337,11 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
     const AgentModGraph::Graph graph = AgentModGraph::build(scan.files, run.pending.target);
     m_graph = graph;
     // 问题列表与图绑同一个指纹：`mods.listIssues` 拿旧 graphRef 来问时整份作废。
+    // 另存一份分析开始时的顶层清单指纹：graphRef 对得上但模组增删/启停变了，也按过期处理。
     m_issues = allIssues;
     m_issuesRef = AgentModGraph::refFor(graph.hash);
+    m_issuesListing = run.pending.listingHash;
+    m_issuesInstanceId = run.pending.context.instanceId;
     const QJsonObject data{{QStringLiteral("issues"), issues},
                            {QStringLiteral("issueTotal"), allIssues.size()},
                            {QStringLiteral("nextOffset"),
