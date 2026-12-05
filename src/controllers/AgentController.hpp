@@ -29,6 +29,7 @@
 #include "agent/AgentInstanceLock.hpp"
 #include "agent/AgentLoop.hpp"
 #include "agent/AgentSessionStore.hpp"
+#include "agent/AgentSessionStateBlock.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentTypes.hpp"
 #include "controllers/AgentTaskLedger.hpp"
@@ -302,6 +303,8 @@ private:
     QPair<QString, QString> liveTransaction() const;
     /// 本处置的事务 {transactionId, workspaceId}：任务状态里那个 id，active 且实例对得上才回值。
     QPair<QString, QString> incidentTransaction() const;
+    /// 压缩时刻注入摘要前缀的程序状态块（#300）：实例、事务、计划、写入流水、证据与封口签名。
+    QString stateBlockForCompaction() const;
     /// 状态落盘：加密会话去掉证据摘要原文。
     void saveRepairState(const AgentRepairState::State &state);
     void refreshChipBar();

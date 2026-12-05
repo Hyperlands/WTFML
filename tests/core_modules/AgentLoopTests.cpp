@@ -624,6 +624,54 @@ void runAgentLoopTests() {
               "#211 会话 B 的请求不含会话 A 的摘要与覆盖点");
     }
     {
+        // #300：压缩那一刻由控制器给一份程序状态块；压缩请求与压缩后的正式请求都带它，
+        // 摘要状态里也存一份。
+        FakeModelClient client;
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 2000;
+        config.profile.maxOutput = 200;
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("session-state-block");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        const QString stateBlock =
+            QStringLiteral("Machine state:\n- locked instance: 整合包 (inst-1)\n"
+                           "- files written in this session: resources.install | mods/a.jar");
+        int providerCalls = 0;
+        loop.setStateBlockProvider([&] {
+            ++providerCalls;
+            return stateBlock;
+        });
+        QList<Agent::Message> history;
+        for (int i = 0; i < 5; ++i) {
+            Agent::Message message = user(QString(230, QChar(u'文')));
+            message.id = QStringLiteral("message-%1").arg(i);
+            message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
+            history.append(message);
+        }
+        loop.setHistory(history);
+        loop.start();
+        const auto completed = [&] { return loop.state() == AgentLoop::State::Completed; };
+        check(waitFor(completed) && client.requests.size() == 2,
+              "★ Loop：带状态块时照样先压缩再发送", QString::number(client.requests.size()));
+        if (client.requests.size() == 2) {
+            const Agent::ModelRequest &compaction = client.requests.at(0);
+            const Agent::ModelRequest &chat = client.requests.at(1);
+            check(compaction.messages.size() == 1 &&
+                      compaction.messages.constFirst().content.startsWith(stateBlock),
+                  "★ Loop：压缩请求最前面带程序状态块");
+            check(chat.messages.constFirst().content.startsWith(stateBlock) &&
+                      loop.compaction().stateBlock == stateBlock && providerCalls == 1,
+                  "★ Loop：压缩后的请求以状态块开头，状态块只取一次并存进摘要状态");
+            check(compaction.maxOutput >= config.profile.maxOutput,
+                  "★ Loop：压缩请求的输出额度不低于配置的额度",
+                  QString::number(compaction.maxOutput));
+        }
+    }
+    {
         // #211-1：压缩后本轮失败（压缩说明是一条本地 System 消息，排在失败的助手消息之前），
         // 删掉失败助手消息后末尾是 System；点重试（start / retry）应跳过末尾 System 并重新发出。
         FakeModelClient client;

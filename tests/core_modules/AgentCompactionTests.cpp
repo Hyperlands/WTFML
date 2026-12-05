@@ -7,6 +7,7 @@
 
 #include "agent/AgentContextBuilder.hpp"
 #include "agent/AgentContextCompactor.hpp"
+#include "agent/AgentSessionStateBlock.hpp"
 
 #include <QSet>
 
@@ -79,16 +80,26 @@ void runAgentCompactionTests() {
         state.coveredThroughId = QStringLiteral("m7");
         state.compactCount = 2;
         state.summarizedAt = QStringLiteral("2026-12-01T00:00:00Z");
+        state.stateBlock = QStringLiteral("Machine state:\n- locked instance: 整合包 (inst-1)");
         const auto parsed = AgentContextCompactor::State::fromJson(state.toJson());
         check(parsed.summary == state.summary && parsed.coveredThroughId == state.coveredThroughId &&
-                  parsed.compactCount == 2 && parsed.summarizedAt == state.summarizedAt,
-              "压缩：摘要状态进会话 JSON 后可原样读回");
+                  parsed.compactCount == 2 && parsed.summarizedAt == state.summarizedAt &&
+                  parsed.stateBlock == state.stateBlock,
+              "压缩：摘要状态进会话 JSON 后可原样读回（含程序状态块）");
         check(!AgentContextCompactor::State::fromJson({}).valid(),
               "压缩：空状态表示没压缩过");
         AgentContextCompactor::State orphan;
         orphan.summary = QStringLiteral("只有摘要没有覆盖点");
         check(!orphan.valid(), "压缩：没有覆盖点的摘要按没压缩过处理");
     }
+
+    // 压缩请求的输出额度：摘要撞上单次输出上限就是整段截断；输入之外有余量才抬，抬不到不动。
+    check(AgentContextCompactor::compactionOutputTokens(128000, 4096, 60000) == 8192 &&
+              AgentContextCompactor::compactionOutputTokens(128000, 16384, 60000) == 16384 &&
+              AgentContextCompactor::compactionOutputTokens(1712, 200, 1500) == 200 &&
+              AgentContextCompactor::compactionOutputTokens(128000, 0, 60000) == 0,
+          "压缩：压缩请求的输出额度在输入有余量时抬到 8192，抬不到时不动",
+          QString::number(AgentContextCompactor::compactionOutputTokens(128000, 4096, 60000)));
 
     check(AgentContextCompactor::summaryFromReply(
               QStringLiteral("```\n交接摘要\n```")) == QStringLiteral("交接摘要"),
@@ -339,5 +350,116 @@ void runAgentCompactionTests() {
         const auto noCoverage = AgentContextCompactor::project(history, stale, 1000);
         check(!noCoverage.problem.isEmpty(),
               "压缩：覆盖点对不上时停止本轮，不发断开的请求");
+    }
+
+    {
+        // 状态块（#300）：程序生成的那一段拼在摘要前面，不进模型摘要、不被截断。
+        AgentContextCompactor::State state;
+        state.summary = QString(4000, QChar(u'文'));
+        state.coveredThroughId = QStringLiteral("u0");
+        state.stateBlock = QStringLiteral(
+            "Machine state (written by the program at compaction time; authoritative; never "
+            "restate, summarize or contradict it):\n- locked instance: 整合包 (inst-1)\n"
+            "- open repair transaction: tx-1 (workspace ws-1)");
+        const QList<Agent::Message> history{
+            msg(QStringLiteral("u0"), Agent::Role::User, QStringLiteral("较早原话")),
+            msg(QStringLiteral("a2"), Agent::Role::Assistant, QStringLiteral("答")),
+            msg(QStringLiteral("u2"), Agent::Role::User, QStringLiteral("当前问题")),
+        };
+        const auto projection = AgentContextCompactor::project(history, state, 1000);
+        const QString head = projection.messages.constFirst().content;
+        check(projection.problem.isEmpty() && head.startsWith(state.stateBlock),
+              "★ 压缩：状态块原样拼在摘要前面，摘要被压也不动它", projection.problem);
+        check(projection.messages.size() == 3 &&
+                  projection.messages.constLast().id == QStringLiteral("u2") &&
+                  projection.messages.constLast().content == QStringLiteral("当前问题") &&
+                  head.indexOf(state.stateBlock) < head.indexOf(QStringLiteral("Summary of the")),
+              "★ 压缩：状态块在摘要前缀之前，当前这轮原话照旧原样在最后");
+
+        // 压缩请求里也带同一份：模型不用自己重推机器状态。
+        QString problem;
+        const QList<Agent::Message> ask = AgentContextCompactor::requestMessages(
+            history, state, 2, 8000, &problem, state.stateBlock);
+        check(problem.isEmpty() && ask.size() == 1 &&
+                  ask.constFirst().content.startsWith(state.stateBlock),
+              "★ 压缩：压缩请求最前面带状态块", problem);
+    }
+
+    {
+        // 压缩请求里的工具名一律点号形式：模型照抄下划线写法在下一轮不是合法工具名。
+        const QList<Agent::Message> history{
+            msg(QStringLiteral("u0"), Agent::Role::User, QStringLiteral("查一下版本")),
+            call(QStringLiteral("a1"), QStringLiteral("c1"), QStringLiteral("mods_listVersions")),
+            result(QStringLiteral("t1"), QStringLiteral("c1"), QStringLiteral("mods_listVersions"),
+                   QStringLiteral("版本列表")),
+            msg(QStringLiteral("u1"), Agent::Role::User, QStringLiteral("当前这一轮")),
+        };
+        QString problem;
+        const QList<Agent::Message> ask =
+            AgentContextCompactor::requestMessages(history, {}, 3, 8000, &problem);
+        const QString record = ask.constFirst().content;
+        check(record.contains(QStringLiteral("mods.listVersions")) &&
+                  !record.contains(QStringLiteral("mods_listVersions")),
+              "★ 压缩：记录里的工具名统一成点号形式", record);
+    }
+
+    {
+        // 状态块本身：实例、事务、计划、写入流水、证据、封口与文件名/版本号不一致的条目。
+        AgentSessionStateBlock::Input input;
+        input.instanceId = QStringLiteral("inst-1");
+        input.instanceName = QStringLiteral("整合包");
+        input.skillId = QStringLiteral("crash-rescue");
+        input.transactionId = QStringLiteral("tx-1");
+        input.workspaceId = QStringLiteral("ws-1");
+        input.planApproved = true;
+        input.planSteps = 7;
+        input.planExecuted = 3;
+        input.planFailed = 1;
+        input.evidenceIds = {QStringLiteral("E1"), QStringLiteral("E2")};
+        input.sealedCalls = {QStringLiteral("mods.installFix {\"projectId\":\"gca\"}")};
+        AgentRepairState::WriteRecord direct;
+        direct.tool = QStringLiteral("resources.install");
+        direct.paths = {QStringLiteral("mods/sodium-fabric-0.9.2+mc26.2.jar")};
+        direct.backupId = QStringLiteral("backup-res-1");
+        input.writes.append(direct);
+        AgentRepairState::WriteRecord inTransaction;
+        inTransaction.tool = QStringLiteral("mods.installFix");
+        inTransaction.paths = {QStringLiteral("mods/gca.jar")};
+        inTransaction.transactionId = QStringLiteral("tx-1");
+        inTransaction.workspaceId = QStringLiteral("ws-1");
+        input.writes.append(inTransaction);
+        AgentRepairState::ResolvedProject resolved;
+        resolved.fileName = QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar");
+        resolved.versionNumber = QStringLiteral("0.9.4-beta.1");
+        resolved.projectId = QStringLiteral("sodium");
+        input.resolvedProjects.append(resolved);
+        AgentRepairState::ResolvedProject matched;
+        matched.fileName = QStringLiteral("fabric-api-0.92.2.jar");
+        matched.versionNumber = QStringLiteral("0.92.2");
+        input.resolvedProjects.append(matched);
+
+        const QString block = AgentSessionStateBlock::render(input);
+        check(block.contains(QStringLiteral("locked instance: 整合包 (inst-1)")) &&
+                  block.contains(QStringLiteral("open repair transaction: tx-1 (workspace ws-1)")) &&
+                  block.contains(QStringLiteral("plan: approved, 3/7 steps executed (1 failed)")) &&
+                  block.contains(QStringLiteral("evidence ids already collected: E1, E2")) &&
+                  block.contains(QStringLiteral("mods.installFix {\"projectId\":\"gca\"}")),
+              "★ 状态块：实例、事务、计划、证据与封口签名各占一行", block);
+        check(block.contains(QStringLiteral(
+                  "resources.install | mods/sodium-fabric-0.9.2+mc26.2.jar | direct write to the "
+                  "original instance (undo backup backup-res-1)")) &&
+                  block.contains(QStringLiteral("mods.installFix | mods/gca.jar | tx-1")),
+              "★ 状态块：写入流水按「工具 | 路径 | 事务」列，直写原实例的单独标明", block);
+        check(block.contains(QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar")) &&
+                  block.contains(QStringLiteral("0.9.4-beta.1")) &&
+                  !block.contains(QStringLiteral("fabric-api-0.92.2.jar")),
+              "★ 状态块：只列文件名与版本号不一致的条目", block);
+
+        // 什么都没发生过也照出，格式不变。
+        const QString empty = AgentSessionStateBlock::render(AgentSessionStateBlock::Input{});
+        check(empty.contains(QStringLiteral("- locked instance: none")) &&
+                  empty.contains(QStringLiteral("- files written in this session: none")) &&
+                  empty.contains(QStringLiteral("- sealed calls (already failed, not retryable): none")),
+              "★ 状态块：空输入也出固定格式", empty);
     }
 }

@@ -70,6 +70,7 @@ void AgentLoop::setConfig(const Config &config) {
     if (!m_config.sessionId.isEmpty() && config.sessionId != m_config.sessionId) {
         m_compaction = {};
         m_compactionStart = 0;
+        m_pendingStateBlock.clear();
     }
     if (config.profile.id != m_config.profile.id ||
         config.profile.baseUrl != m_config.profile.baseUrl ||
@@ -294,17 +295,20 @@ QJsonArray AgentLoop::requestTools() {
 }
 
 void AgentLoop::startCompaction() {
+    m_pendingStateBlock.clear();
     QString problem;
     const QString prompt = AgentContextCompactor::systemPrompt(&problem);
+    // 记录放不进的判据照旧按配置的输出额度算：压缩请求的输入预算不因输出额度变宽而缩水。
     const int budget = AgentContextBuilder::budgetFor(m_config.profile.contextWindow,
                                                       m_config.profile.maxOutput);
+    const QString stateBlock = m_stateBlockProvider ? m_stateBlockProvider() : QString();
     qsizetype start = 0;
     QList<Agent::Message> ask;
     if (problem.isEmpty()) {
         start = AgentContextCompactor::compactionStart(m_history);
         if (start > 0) {
             ask = AgentContextCompactor::requestMessages(m_history, m_compaction, start, budget,
-                                                         &problem);
+                                                         &problem, stateBlock);
         } else {
             problem = QStringLiteral("没有可压缩的早期消息");  // i18n-ignore
         }
@@ -313,6 +317,13 @@ void AgentLoop::startCompaction() {
         failContextSize();
         return;
     }
+    // 摘要撞上单次输出上限就是整段截断（#300 第 3 项）：输入之外还有余量就把输出额度抬到 8192。
+    int inputTokens = AgentContextBuilder::estimateTokens(prompt);
+    for (const Agent::Message &message : std::as_const(ask)) {
+        inputTokens += AgentContextBuilder::estimateTokens(message.content) + 4;
+    }
+    const int outputCap = AgentContextCompactor::compactionOutputTokens(
+        m_config.profile.contextWindow, m_config.profile.maxOutput, inputTokens);
 
     Agent::ModelRequest request;
     request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -324,7 +335,7 @@ void AgentLoop::startCompaction() {
     request.messages = ask;
     request.systemPrompt = prompt;
     request.contextWindow = m_config.profile.contextWindow;
-    request.maxOutput = m_config.profile.maxOutput;
+    request.maxOutput = outputCap;
     request.temperature = m_config.profile.temperature;
     request.timeoutSec = m_config.profile.timeoutSec;
     request.authMode = m_config.profile.authMode;
@@ -337,6 +348,7 @@ void AgentLoop::startCompaction() {
     request.streamUsageUnsupported = m_config.profile.streamUsageUnsupported;
     request.purpose = QStringLiteral("compaction");
     m_compactionStart = start;
+    m_pendingStateBlock = stateBlock;
     m_compactRequestId = request.requestId;
     setState(State::Compacting);
     if (m_client == nullptr) {
@@ -353,6 +365,8 @@ void AgentLoop::finishCompaction(const QString &replyText) {
         return;
     }
     m_compaction.summary = text;
+    m_compaction.stateBlock = m_pendingStateBlock;
+    m_pendingStateBlock.clear();
     m_compaction.coveredThroughId =
         m_compactionStart > 0 ? m_history.at(m_compactionStart - 1).id : QString();
     m_compaction.compactCount += 1;
@@ -543,6 +557,7 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
     if (!m_compactRequestId.isEmpty() && requestId == m_compactRequestId) {
         m_compactRequestId.clear();
         m_compactionStart = 0;
+        m_pendingStateBlock.clear();
         if (m_state != State::Compacting) return;
         if (error.kind == Agent::ErrorKind::Cancelled) {
             setState(State::Cancelled);

@@ -190,6 +190,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentToolRegistry.cpp
     ${REPO_ROOT}/src/agent/AgentRepairState.cpp
     ${REPO_ROOT}/src/agent/AgentRepairState.hpp
+    ${REPO_ROOT}/src/agent/AgentSessionStateBlock.cpp
+    ${REPO_ROOT}/src/agent/AgentSessionStateBlock.hpp
     ${REPO_ROOT}/src/agent/AgentToolError.cpp
     ${REPO_ROOT}/src/agent/AgentToolError.hpp
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.cpp

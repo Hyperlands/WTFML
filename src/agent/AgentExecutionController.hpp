@@ -97,6 +97,8 @@ public:
 
     /// 给界面/报告用：这一轮已经拿到的证据 id，与每次操作的账。
     QStringList evidenceIds() const;
+    /// 本会话已被封口的调用（工具名 + 截断后的参数）：压缩状态块用，不给模型自己猜。
+    QStringList sealedSignatures() const;
     QJsonArray operations() const { return m_operations; }
     /// 模型显式上报的阻塞（`workflow.reportBlocked`）；没报过就是空的。
     QJsonObject blockedReport() const { return m_blocked; }
@@ -165,6 +167,11 @@ private:
     void onResult(const Agent::ToolCall &call, AgentToolResult &result, int planIndex);
     /// 按步号记一份计划步骤结果（`$from` 从这里取值）；只记计划里这一格自己的工具。
     void recordStepResult(const Agent::ToolCall &call, const QJsonObject &data, int planIndex);
+    /// 写类工具成功一次：记一条「哪个工具、写了哪些路径、落在哪个事务」（#299 / #300）。
+    void recordWrite(const Agent::ToolCall &call, const AgentToolResult &result,
+                     const QString &internal, const AgentToolSpec &spec);
+    /// `mods.resolveProject` 认领成功：记下文件名与平台版本号（#300 第 4 项）。
+    void recordResolvedProject(const AgentToolResult &result, const QString &internal);
     void advancePhase(const QString &internal, const AgentToolResult &result);
     void observeCrashDetection(const QString &internal, const Agent::ToolCall &routed,
                                AgentToolResult &result);

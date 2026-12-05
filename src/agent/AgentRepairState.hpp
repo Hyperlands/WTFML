@@ -110,6 +110,44 @@ struct ChangeRecord {
     static ChangeRecord fromJson(const QJsonObject &object);
 };
 
+/**
+ * 本会话真实写过一次的一步（#299 / #300）。
+ *
+ * 压缩把早先消息换成模型写的摘要，模型自己装进去的模组会被当成"原本就有的重复"。这份流水
+ * 由程序记：哪个工具、写了哪些路径、落在哪个事务里。压缩时整段进状态块，摘要正文不写它。
+ */
+struct WriteRecord {
+    QString tool;           ///< 内部工具名（点号形式）
+    QStringList paths;      ///< 相对实例目录的路径；设置类写 `settings:<键>`
+    QString transactionId;  ///< 写进哪个事务；空 = 直写原实例
+    QString workspaceId;
+    QString backupId;       ///< 自带撤销记录的 id（`resources.install` / `fs.write`）
+    QString at;             ///< ISO-8601
+    /// 没有事务也没有工作区 = 直写原实例：状态块里单独标出来。
+    bool direct() const { return transactionId.isEmpty() && workspaceId.isEmpty(); }
+
+    QJsonObject toJson() const;
+    static WriteRecord fromJson(const QJsonObject &object);
+};
+
+/**
+ * `mods.resolveProject` 按哈希认领到的一条：盘上文件名 ↔ 平台版本号（#300 第 4 项）。
+ *
+ * 两者对不上时（文件名带的是另一个版本号），模型容易把版本号当成文件名去写工具。状态块把
+ * 这类条目单独列一行，写操作一律用文件名。
+ */
+struct ResolvedProject {
+    QString fileName;       ///< `mods/` 下那个文件名
+    QString versionNumber;  ///< 平台认领到的版本号
+    QString projectId;
+    QString at;
+    /// 文件名里没有这个版本号 = 两者不一致。
+    bool mismatched() const;
+
+    QJsonObject toJson() const;
+    static ResolvedProject fromJson(const QJsonObject &object);
+};
+
 struct State {
     int schema = kSchema;
     QString sessionId;      ///< 这份状态属于哪个会话（`fresh()` 记上）；对不上就是别人的账
@@ -130,6 +168,8 @@ struct State {
     QHash<QString, Evidence> evidence;  ///< 工具签名 → 证据
     PlanRecord plan;                    ///< 计划快照（B2-2 写，B2-1 定义并落盘）
     QList<ChangeRecord> changes;        ///< 事务外、自带撤销记录的真实写入（D2 用）
+    QList<WriteRecord> writes;          ///< 本会话写过的文件流水（#299 / #300）
+    QList<ResolvedProject> resolvedProjects;  ///< `mods.resolveProject` 的文件名 ↔ 版本号
 
     QJsonObject toJson() const;
     /// 同时认 schema 2 的嵌套形状与 schema 1 的扁平形状（含旧版程序按扁平形状写回的 schema 2 文件）。
@@ -175,6 +215,14 @@ State fresh(const QString &sessionId, const QString &instanceId, const QString &
             const QString &reason = QString());
 
 /**
+ * 新的一次处置沿用本会话的写入流水与认领记录（#300）。
+ *
+ * 这两份记的是「这个会话动过盘上的什么」：换一次事故（新的崩溃、玩家换了问题）并不撤销那些
+ * 文件，清空之后模型会把自己装进去的模组再当成既有重复。跨会话一律不沿用。
+ */
+void carryOverSessionWrites(State *next, const State &previous);
+
+/**
  * 会话新建/切回时要用的那一份状态（#221 第 4 项）：三处入口共用这一条判据。
  *
  * 状态文件缺失、读坏、或者实例归属对不上（换了实例）一律回 `fresh()` —— 会话之间的证据不能
@@ -208,6 +256,7 @@ void attachResumeNotice(Agent::Message *message, const State &state, const QStri
                         const QString &workspaceId);
 
 /// 加密会话落盘前用：去掉证据摘要原文与 `plan.goal`（摘要可能带模组名、路径）。其余字段照旧。
+/// 写入流水的路径与认领到的文件名同样可能带模组名与路径，一起清掉（工具名、事务与时间留着）。
 State withoutEvidenceSummaries(const State &state);
 
 /// 实例现场的内容指纹。@p versionDir 是 `versions/<id>`，@p jsonPath 是那份版本 json。

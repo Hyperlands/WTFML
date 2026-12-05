@@ -188,10 +188,13 @@ void AgentExecutionController::applyPendingNewIncident() {
     const QString instanceId = m_repairState.instanceId;
     const QString skillId =
         m_workflow != nullptr ? m_workflow->skill().id : m_repairState.skill;
+    const AgentRepairState::State previous = m_repairState;
     beginIncident();
     m_repairState = AgentRepairState::fresh(
         sessionId, instanceId, skillId,
         QString::fromLatin1(AgentRepairState::Reason::kUserNewProblem));
+    // 写入流水与认领记录跨处置沿用（#300）：换一次事故不撤销这个会话已经写下的文件。
+    AgentRepairState::carryOverSessionWrites(&m_repairState, previous);
     if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 
@@ -372,6 +375,18 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
 }
 
 QStringList AgentExecutionController::evidenceIds() const { return m_evidence; }
+
+QStringList AgentExecutionController::sealedSignatures() const {
+    QStringList out;
+    for (const QString &signature : m_hardFailures) {
+        const qsizetype newline = signature.indexOf(QLatin1Char('\n'));
+        const QString tool = newline < 0 ? signature : signature.left(newline);
+        const QString arguments = newline < 0 ? QString() : signature.mid(newline + 1);
+        out.append(arguments.isEmpty() ? tool : tool + QLatin1Char(' ') + arguments.left(160));
+    }
+    out.sort();
+    return out;
+}
 
 int AgentExecutionController::budgetFor(const QString &internal) const {
     const auto it = m_limits.perTool.constFind(internal);
