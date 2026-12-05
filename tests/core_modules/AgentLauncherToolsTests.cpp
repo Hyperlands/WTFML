@@ -13,6 +13,7 @@
 #include "agent/AgentRepairCases.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 #include "settings/GlobalJavaSettings.hpp"
@@ -1341,4 +1342,100 @@ void runAgentLauncherToolsTests() {
           "启动器工具：模型传入 instanceId 被拒（只认会话锁定）");
     result = tools.invoke(callFor(QStringLiteral("no.such.tool")));
     check(result.status == AgentToolResult::Status::Error, "启动器工具：未知工具被拒");
+
+    // ---------- resources.install 不直写原实例（#299）----------
+    {
+        // 实例 id 用一个没人用过的：同一次运行里别的用例可能给「1.20.1-Fabric」留了事务记录。
+        const auto contextFor299 = [](const QString &skillId) {
+            AgentToolContext context = contextFor();
+            context.instanceId = QStringLiteral("inst-299");
+            context.skillId = skillId;
+            return context;
+        };
+        const QJsonObject installArgs{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                     {QStringLiteral("projectId"), QStringLiteral("sodium")}};
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.ok = true;
+        host.resourcePreviewResult.token = QStringLiteral("plan-299");
+        host.resourcePreviewResult.title = QStringLiteral("Sodium");
+        host.resourcePreviewResult.versionNumber = QStringLiteral("0.5.8");
+        host.resourcePreviewResult.kind = QStringLiteral("mod");
+        host.resourcePreviewResult.source = QStringLiteral("modrinth");
+        host.resourceInstallResult = AgentHostResourceInstallResult{};
+        host.resourceInstallResult.ok = true;
+        host.resourceInstallResult.files = {QStringLiteral("mods/sodium.jar")};
+        host.discardedResourceTokens.clear();
+
+        // (1) 崩溃急救、还没开事务：先 repair.begin，不给直写。
+        QList<AgentToolResult> rescueDelivered;
+        AgentLauncherTools rescueTools(
+            &host, [contextFor299](QString *) { return contextFor299(QStringLiteral("crash-rescue")); });
+        rescueTools.setCompletionSink(
+            [&rescueDelivered](const Agent::ToolCall &, const AgentToolResult &result) {
+                rescueDelivered.append(result);
+            });
+        const int previewBefore = host.previewCalls;
+        const AgentToolResult refused =
+            rescueTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
+        check(refused.status == AgentToolResult::Status::Error &&
+                  refused.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  refused.summary.contains(QStringLiteral("repair.begin")) &&
+                  refused.summary.contains(QStringLiteral("mods.installFix")) &&
+                  host.previewCalls == previewBefore && rescueDelivered.isEmpty(),
+              "★ resources.install：崩溃急救模式下没开事务就拒绝，连预览都不发",
+              refused.summary);
+
+        // (2) 主入口、没有事务：照常出卡；事务在出卡之后才开，批准时再拦一次。
+        QList<AgentToolResult> delivered;
+        AgentLauncherTools mainTools(
+            &host, [contextFor299](QString *) { return contextFor299(QString()); });
+        mainTools.setCompletionSink(
+            [&delivered](const Agent::ToolCall &, const AgentToolResult &result) {
+                delivered.append(result);
+            });
+        mainTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
+        const AgentToolResult card = delivered.constLast();
+        check(card.status == AgentToolResult::Status::ApprovalRequired,
+              "★ resources.install：主入口、没有事务时照常出卡", card.summary);
+
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = QStringLiteral("inst-299");
+        record.workspaceId = QStringLiteral("ws-299");
+        record.state = QStringLiteral("ready");
+        record.scopes = {QStringLiteral("mods")};
+        QString problem;
+        check(transactions.create(record, &problem), "★ resources.install：造一条活动事务",
+              problem);
+
+        const int installBefore = host.installCalls;
+        const AgentToolResult blockedAtApproval = mainTools.resolveApproval(
+            card.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(blockedAtApproval.status == AgentToolResult::Status::Error &&
+                  blockedAtApproval.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  host.installCalls == installBefore &&
+                  host.discardedResourceTokens.contains(QStringLiteral("plan-299")),
+              "★ resources.install：出卡后事务开起来了，批准时拒绝且丢掉 plan",
+              blockedAtApproval.summary);
+
+        // (3) 事务开着时再发起：出卡前就拒。
+        const int previewAtCall = host.previewCalls;
+        const AgentToolResult blocked =
+            mainTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
+        check(blocked.status == AgentToolResult::Status::Error &&
+                  blocked.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  blocked.summary.contains(record.id) &&
+                  blocked.summary.contains(QStringLiteral("mods.installFix")) &&
+                  host.previewCalls == previewAtCall,
+              "★ resources.install：修复事务进行中出卡前就回 transaction_conflict",
+              blocked.summary);
+
+        check(transactions.updateState(record.id, QStringLiteral("rolled_back"), QString(),
+                                       &problem),
+              "★ resources.install：收尾事务夹具", problem);
+    }
 }

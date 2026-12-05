@@ -2394,6 +2394,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>修复事务 %1 进行中，不能直接往原实例装资源。请在事务里用 mods.installFix 并带 workspaceId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，再在事务里用 mods.installFix 并带 workspaceId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>安装已取消。</source>
             <translation type="unfinished"></translation>
         </message>

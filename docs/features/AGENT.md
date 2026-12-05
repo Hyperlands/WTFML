@@ -390,7 +390,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `mods.listIssues` | 自动（缓存 + 现算清单指纹，不解析 jar、不联网） | 按 `graphRef` 分页取 `mods.analyzeCompatibility` 的问题列表：`offset` 传上一页的 `nextOffset`（默认 0），`limit` 1–50（默认 20）；回 `issues` 那一页、`issueTotal`、`nextOffset`（没有下一页为 `null`）与 `graphRef`。`graphRef` 与当前缓存不符、还没分析过，或模组清单（文件名 + 大小 + 启停状态）与分析时不同时拒绝，要求重新运行 `mods.analyzeCompatibility`。顺序与去重规则见 §9.4.5 |
 | `mods.bisect` | 在事务工作区里反复启停模组并启动游戏，做依赖感知 delta debugging；默认 8 次启动（最多 20）、45 分钟；结束后恢复 mods/config/options 基线 |
 | `resources.search` | 每次（平台查询，可本会话放行） | 按锁定实例的游戏版本与加载器搜模组/资源包/光影（`kind` 只收 `mod` / `resourcepack` / `shader`，`limit` 1–10 默认 5）；每条只回 `{source, projectId, title, summary, downloads, installed}`，`installed` 只对模组给；**不返回下载地址** |
-| `resources.install` | 写，**每次一张卡**（计划内、会话允许、Auto-safe 都不覆盖） | 只装进会话锁定实例；参数 `{kind, projectId, source?, versionId?, installDependencies?}`，不收 `query` 与实例 id。先解析出卡（类型/版本/前置/下载大小/来源/已存在），批准后按同一份 plan 下载，不再重新挑版本；必需前置一并安装。结果带 `backupId`、`files`、`dependencies`、`skippedFiles`，可用 `backup.restore` 撤销。游戏运行中允许安装，结果提示重新启动 |
+| `resources.install` | 写，**每次一张卡**（计划内、会话允许、Auto-safe 都不覆盖） | 只装进会话锁定实例；参数 `{kind, projectId, source?, versionId?, installDependencies?}`，不收 `query` 与实例 id。先解析出卡（类型/版本/前置/下载大小/来源/已存在），批准后按同一份 plan 下载，不再重新挑版本；必需前置一并安装。结果带 `backupId`、`files`、`dependencies`、`skippedFiles`，可用 `backup.restore` 撤销。游戏运行中允许安装，结果提示重新启动。**修复事务进行中、或崩溃急救模式下没开事务时一律拒绝**（`transaction_conflict`）：这个工具没有 `workspaceId`，装下去就是直写原实例，绕开事务与 `repair.diff`、不能整体回滚；拒绝理由里写清先 `repair.begin`、再用事务里的 `mods.installFix` 带 `workspaceId`。出卡前与批准后各判一次（出卡到批准之间事务可能刚开起来），批准后拦下时宿主里那份 plan 一并丢掉。装成功的一步进会话的写入流水（见 §7.3） |
 
 只开页面：`upgrade.openWizard`、`launcher.openPage`（实例设置 / 日志 / 备份 / 完整性）。
 
