@@ -53,6 +53,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QJsonDocument>
+#include <QUrl>
 #include <QSettings>
 #include <QTimer>
 #include <QUuid>
@@ -111,6 +112,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_modTools = new AgentModToolEngine(
         nullptr, nullptr, [this](QString *problem) { return toolContext(problem); }, this,
         nullptr);
+    m_modTools->setArtifactStore(&m_artifacts);
     m_workflowEngine = new AgentWorkflowEngine(&m_workflow);
     m_workflowEngine->setInstanceNameProvider([this] { return m_session.meta.instanceLock.name; });
     // Stage 2A：MCP。确认闸在 McpTrustStore，生命周期在 McpManager；这里的引擎只管
@@ -180,6 +182,26 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     }
     if (!m_profile.isValid() && !profiles.isEmpty()) {
         m_profile = profiles.constFirst();
+    }
+    if (m_profile.isValid() && !m_profile.modelLimitsManual && !m_profile.modelLimitsFromInterface) {
+        QString baseUrl = m_profile.baseUrl.trimmed();
+        while (baseUrl.endsWith(QLatin1Char('/'))) baseUrl.chop(1);
+        auto provider = AgentProviderCatalog::matchBaseUrl(baseUrl);
+        if (provider.id.isEmpty() && QUrl(baseUrl).path().isEmpty()) {
+            provider = AgentProviderCatalog::matchBaseUrl(baseUrl + QStringLiteral("/v1"));
+        }
+        const auto model = AgentProviderCatalog::findModel(provider.id, m_profile.model);
+        const int context = model.contextWindow > 0 ? model.contextWindow : m_profile.contextWindow;
+        const int output = model.maxOutput > 0 ? model.maxOutput : m_profile.maxOutput;
+        if (context != m_profile.contextWindow || output != m_profile.maxOutput) {
+            AgentProviderProfile updated = m_profile;
+            updated.contextWindow = context;
+            updated.maxOutput = output;
+            if (updated.validateEnumFields(nullptr)) {
+                m_profile = updated;
+                AgentSettings::saveProfile(m_profile);
+            }
+        }
     }
     if (m_profile.id.isEmpty()) {
         m_profile.id = QStringLiteral("default");

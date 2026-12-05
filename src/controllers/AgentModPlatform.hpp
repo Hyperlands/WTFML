@@ -71,6 +71,7 @@ struct VersionQuery {
 
 struct VersionListResult {
     QList<ResourceCatalog::VersionEntry> versions;
+    int httpStatus = 0;
     QString problem;
 };
 

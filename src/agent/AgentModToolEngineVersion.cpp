@@ -166,13 +166,33 @@ QJsonObject AgentModToolEngine::pageVersions(const QJsonArray &versions,
     return result;
 }
 
+AgentToolResult AgentModToolEngine::versionPage(const Pending &pending,
+                                                const QJsonArray &versions) const {
+    AgentToolResult out;
+    out.status = AgentToolResult::Status::Ok;
+    out.data = pageVersions(versions, pending.versionType, pending.target.gameVersion,
+                            pending.target.loader, pending.limit, pending.cursor);
+    const int total = out.data.value(QStringLiteral("total")).toInt();
+    out.summary = QCoreApplication::translate(
+                      "AgentModToolEngine",
+                      "可用版本 %1 个（本页 %2 条）；挑一个 versionId 交给 mods.installFix。")
+                      .arg(total)
+                      .arg(out.data.value(QStringLiteral("count")).toInt());
+    out.data.insert(QStringLiteral("evidence"), QJsonArray{QJsonObject{
+        {QStringLiteral("id"), QStringLiteral("E1")},
+        {QStringLiteral("kind"), QStringLiteral("network")},
+        {QStringLiteral("source"), QStringLiteral("mods.listVersions")},
+        {QStringLiteral("capturedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+        {QStringLiteral("excerpt"), QStringLiteral("%1 version(s)").arg(total)}}});
+    return out;
+}
+
 AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
     if (m_modHost == nullptr) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"));
     }
     const QString instanceId = pending.context.instanceId;
-    const int limit = pending.limit;
     AgentToolSink sink = m_sink;
     // 和其它异步任务一样占住 Run：**回调里必须用模型发来的那个 call**（含它自己的 id），
     // 不能自己造一个。造 id 的后果是会话里 assistant 的 tool_calls 与 tool 消息的
@@ -186,8 +206,8 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
     m_run = run;  // cancelPending() 要拿这个 call 回一条取消
     QString problem;
     const bool started = m_modHost->listModVersions(
-        instanceId, pending.projectId, limit,
-        [this, sink, run](const QJsonArray &versions, const QString &problem) {
+        instanceId, pending.projectId, 100,
+        [this, sink, run](const QJsonArray &versions, const QString &problem, int httpStatus) {
             if (!runAlive(run)) return;  // 已取消/换代：丢弃迟到的结果
             m_active = false;
             AgentToolResult out;
@@ -196,29 +216,19 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
                 out.summary = problem;
                 out.error.kind = Agent::ErrorKind::ToolError;
                 out.error.message = problem;
+                if (httpStatus == 404) {
+                    out.summary = QCoreApplication::translate(
+                        "AgentModToolEngine", "Modrinth 找不到该项目，请核对 projectId，且勿使用 versionId。");
+                    out.error.message = out.summary;
+                    out.data.insert(QStringLiteral("errorCode"), QStringLiteral("invalid_arguments"));
+                }
             } else {
-                int total = 0;
-                const QJsonObject page = pageVersions(
-                    versions, run.pending.versionType, run.pending.target.gameVersion,
-                    run.pending.target.loader, run.pending.limit, run.pending.cursor, &total);
-                out.status = AgentToolResult::Status::Ok;
-                out.summary = problem.isEmpty()
-                                  ? QCoreApplication::translate(
-                                        "AgentModToolEngine",
-                                        "可用版本 %1 个（本页 %2 条）；挑一个 versionId 交给 mods.installFix。")
-                                        .arg(total)
-                                        .arg(page.value(QStringLiteral("count")).toInt())
-                                  : problem;
-                QJsonArray evidence;
-                evidence.append(QJsonObject{
-                    {QStringLiteral("id"), QStringLiteral("E1")},
-                    {QStringLiteral("kind"), QStringLiteral("network")},
-                    {QStringLiteral("source"), QStringLiteral("mods.listVersions")},
-                    {QStringLiteral("capturedAt"),
-                     QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-                    {QStringLiteral("excerpt"), QStringLiteral("%1 version(s)").arg(total)}});
-                out.data = page;
-                out.data.insert(QStringLiteral("evidence"), evidence);
+                if (problem.isEmpty() && !run.pending.versionCacheKey.isEmpty() &&
+                    run.pending.context.sessionId == m_cacheSession) {
+                    m_versions.insert(run.pending.versionCacheKey, new QJsonArray(versions));
+                }
+                out = versionPage(run.pending, versions);
+                if (!problem.isEmpty()) out.summary = problem;
             }
             if (sink) sink(run.pending.call, out);
         },
@@ -411,11 +421,15 @@ void AgentModToolEngine::querySetTargets(const Run &run, int index) {
     const bool started = m_modHost->listModVersions(
         run.pending.context.instanceId, target.first, 100,
         [this, run, index, target](const QJsonArray &versions,
-                                   const QString &problem) {
+                                  const QString &problem, int httpStatus) {
             if (!runAlive(run) || !run.setCandidates) return;
             if (!problem.isEmpty() && versions.isEmpty()) {
-                finishSetProblem(run, problem, Agent::ErrorKind::Network,
-                                 QStringLiteral("network_error"), true);
+                const bool invalidProject = httpStatus == 404;
+                finishSetProblem(run, problem,
+                                 invalidProject ? Agent::ErrorKind::ToolError : Agent::ErrorKind::Network,
+                                 invalidProject ? QStringLiteral("invalid_arguments")
+                                                : QStringLiteral("network_error"),
+                                 !invalidProject);
                 return;
             }
             for (const QJsonValue &value : versions) {

@@ -35,7 +35,10 @@ void AgentController::updateLongConversationHint() {
 }
 
 void AgentController::applySkillToLoop() {
-    if (m_execution != nullptr) m_execution->ensureIncident();
+    if (m_execution != nullptr) {
+        m_execution->setSessionId(m_session.meta.id);
+        m_execution->ensureIncident();
+    }
     AgentLoop::Config config = m_loop->config();
     config.profile = m_profile;
     config.sessionId = m_session.meta.id;

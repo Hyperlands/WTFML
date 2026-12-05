@@ -33,7 +33,7 @@ public:
     static int estimateRequest(const QList<Agent::Message> &messages,
                                const QString &systemPrompt, const QJsonArray &tools,
                                bool echoReasoning = false);
-    static int reservedOutputTokens(int maxOutput);
+    static int reservedOutputTokens(int contextWindow, int maxOutput);
     /// 配对清洗：丢掉没有对应 `tool_calls` 的 tool 结果，去掉没有结果的 `tool_calls`。
     /// 发给模型前的最后一道闸 —— 端点要求每个 `tool_call_id` 都有结果、每个结果都有调用。
     static QList<Agent::Message> pairToolMessages(const QList<Agent::Message> &messages);

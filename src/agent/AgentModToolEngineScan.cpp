@@ -8,6 +8,7 @@
  */
 
 #include "AgentModToolEngine.hpp"
+#include "AgentArtifactStore.hpp"
 
 #include "AgentApprovalPolicy.hpp"
 #include "AgentDiagnosticProjection.hpp"
@@ -103,12 +104,13 @@ int severityRank(const QString &severity) {
     return 3;
 }
 
-QJsonObject countsJson(const AgentModCompat::Analysis &analysis) {
+QJsonObject countsJson(const QJsonArray &issues) {
     QJsonObject counts{{QStringLiteral("problem"), 0},
                        {QStringLiteral("warning"), 0},
                        {QStringLiteral("info"), 0}};
-    for (const AgentModCompat::Issue &issue : analysis.issues) {
-        counts.insert(issue.severity, counts.value(issue.severity).toInt() + 1);
+    for (const QJsonValue &issue : issues) {
+        const QString severity = issue.toObject().value(QStringLiteral("severity")).toString();
+        counts.insert(severity, counts.value(severity).toInt() + 1);
     }
     return counts;
 }
@@ -171,8 +173,7 @@ QJsonArray AgentModToolEngine::mergeIssues(const QList<AgentModCompat::Issue> &i
 
 AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall &call,
                                                           const AgentToolContext &context) {
-    // 按需取图：每次都现场扫描本地声明（只读，不联网），用当前清单指纹判断传进来的
-    // graphRef 是否过期；没过期就按 roots / depth 取子图。
+    // 清单与目标环境未变时复用依赖图，按 roots / depth 取子图。
     const QStringList roots =
         [&call] {
             QStringList list;
@@ -195,28 +196,37 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
     if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
     }
-    QString modsDir;
-    QString modsProblem;
-    m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
-    QList<AgentHostModFile> modFiles;
-    for (const AgentHostModEntry &entry : entries) {
-        if (modFiles.size() >= kMaxModFiles) break;
-        AgentHostModFile file;
-        file.fileName = entry.fileName;
-        file.enabled = entry.enabled;
-        file.bytes = entry.bytes;
-        file.path = entry.path.isEmpty() && !modsDir.isEmpty()
-                        ? modsDir + QLatin1Char('/') + entry.fileName
-                        : entry.path;
-        modFiles.append(file);
-    }
     AgentModCompat::Target target;
     target.gameVersion = facts.minecraftVersion;
     target.loader = ModDeclarations::loaderKey(ModDeclarations::loaderFromKey(facts.loaderName));
     target.loaderVersion = facts.loaderVersion;
     target.javaMajor = facts.usedJavaMajor;
-    const LocalScan scan = scanMods(modsDir, modFiles, target, 15000, /*expandNested=*/true);
-    const AgentModGraph::Graph graph = AgentModGraph::build(scan.files, target);
+    const QString cacheKey = QString::fromUtf8(QJsonDocument(QJsonArray{
+        context.instanceId, listingFingerprint(entries), target.gameVersion, target.loader,
+        target.loaderVersion, target.javaMajor}).toJson(QJsonDocument::Compact));
+    if (m_graphCacheKey != cacheKey) {
+        QString modsDir;
+        QString modsProblem;
+        m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+        QList<AgentHostModFile> modFiles;
+        for (const AgentHostModEntry &entry : entries) {
+            if (modFiles.size() >= kMaxModFiles) break;
+            AgentHostModFile file;
+            file.fileName = entry.fileName;
+            file.enabled = entry.enabled;
+            file.bytes = entry.bytes;
+            file.path = entry.path.isEmpty() && !modsDir.isEmpty()
+                            ? modsDir + QLatin1Char('/') + entry.fileName
+                            : entry.path;
+            modFiles.append(file);
+        }
+        const LocalScan scan = scanMods(modsDir, modFiles, target, 15000, /*expandNested=*/true);
+        m_graph = AgentModGraph::build(scan.files, target);
+        m_graphTruncated = scan.truncated;
+        if (!scan.truncated) m_graphCacheKey = cacheKey;
+        else m_graphCacheKey.clear();
+    }
+    const AgentModGraph::Graph &graph = m_graph;
     // 指纹绑清单：模型拿旧 graphRef 来问时直接说"图作废"，不拿旧图制定方案。
     if (!wantedRef.isEmpty() && wantedRef != AgentModGraph::refFor(graph.hash)) {
         return errorResult(Agent::ErrorKind::ToolError,
@@ -238,7 +248,7 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
              .arg(graph.nodes.size())
              .arg(graph.edges.size())}});
     data.insert(QStringLiteral("evidence"), evidence);
-    data.insert(QStringLiteral("truncated"), scan.truncated);
+    data.insert(QStringLiteral("truncated"), m_graphTruncated);
     const QString summary = QCoreApplication::translate(
                                 "AgentModToolEngine", "依赖图：%1 个模组、%2 条边%3")
                                 .arg(graph.nodes.size())
@@ -341,10 +351,14 @@ AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call
         page.append(m_issues.at(index));
     }
     const int nextOffset = offset + page.size();
-    const QString summary =
+    QString summary =
         QCoreApplication::translate("AgentModToolEngine", "兼容性问题：本页 %1 条，共 %2 条")
             .arg(page.size())
             .arg(m_issues.size());
+    if (offset > 0 && page.size() < limit) {
+        summary += QCoreApplication::translate(
+            "AgentModToolEngine", "。如需从最严重的问题开始查看，请省略 offset 或设为 0。");
+    }
     QJsonObject data{{QStringLiteral("issues"), page},
                      {QStringLiteral("issueTotal"), m_issues.size()},
                      {QStringLiteral("nextOffset"),
@@ -488,6 +502,7 @@ QString AgentModToolEngine::listingFingerprint(const QList<AgentHostModEntry> &e
     // 与 `mods.dependencyGraph` 构造 `modFiles` 的口径一致：`mods/` 下一层文件，受
     // `kMaxModFiles` 限制。只列目录，不读 jar。
     QList<AgentModCompat::InstalledFile> files;
+    QJsonArray modifiedTimes;
     for (const AgentHostModEntry &entry : entries) {
         if (files.size() >= kMaxModFiles) break;
         AgentModCompat::InstalledFile file;
@@ -495,8 +510,12 @@ QString AgentModToolEngine::listingFingerprint(const QList<AgentHostModEntry> &e
         file.enabled = entry.enabled;
         file.bytes = entry.bytes;
         files.append(file);
+        const QDateTime modified = QFileInfo(entry.path).lastModified();
+        modifiedTimes.append(QJsonArray{entry.fileName,
+                                       modified.isValid() ? modified.toMSecsSinceEpoch() : 0});
     }
-    return AgentModGraph::fingerprint(files);
+    return AgentModGraph::fingerprint(files) + QLatin1Char(':') +
+           QString::fromUtf8(QJsonDocument(modifiedTimes).toJson(QJsonDocument::Compact));
 }
 
 AgentToolResult AgentModToolEngine::startAnalyzeOrVerify(const Pending &pending) {
@@ -616,14 +635,13 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
     // 依赖图单独缓存：这里只放引用与指纹，边表走 mods.dependencyGraph 按需取。
     // 指纹绑这份清单（文件名 + 大小 + 启用状态），改了模组旧图就作废。
     const AgentModGraph::Graph graph = AgentModGraph::build(scan.files, run.pending.target);
-    m_graph = graph;
     // 问题列表与图绑同一个指纹：`mods.listIssues` 拿旧 graphRef 来问时整份作废。
     // 另存一份分析开始时的顶层清单指纹：graphRef 对得上但模组增删/启停变了，也按过期处理。
     m_issues = allIssues;
     m_issuesRef = AgentModGraph::refFor(graph.hash);
     m_issuesListing = run.pending.listingHash;
     m_issuesInstanceId = run.pending.context.instanceId;
-    const QJsonObject data{{QStringLiteral("issues"), issues},
+    QJsonObject data{{QStringLiteral("issues"), issues},
                            {QStringLiteral("issueTotal"), allIssues.size()},
                            {QStringLiteral("nextOffset"),
                             allIssues.size() > kIssuePageSize ? QJsonValue(kIssuePageSize)
@@ -632,19 +650,28 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
                            {QStringLiteral("graphHash"), graph.hash},
                            {QStringLiteral("graphNodes"), graph.nodes.size()},
                            {QStringLiteral("graphEdges"), graph.edges.size()},
-                           {QStringLiteral("counts"), countsJson(analysis)},
+                           {QStringLiteral("counts"), countsJson(allIssues)},
                            {QStringLiteral("unknown"), analysis.unknownCount},
                            {QStringLiteral("scanned"), analysis.scanned},
                            {QStringLiteral("hashed"), scan.hashed},
                            {QStringLiteral("truncated"),
                             scan.truncated || analysis.truncated || run.pending.modsTruncated},
-                           {QStringLiteral("files"), files},
                            {QStringLiteral("platform"), platform},
                            {QStringLiteral("target"),
                             QJsonObject{{QStringLiteral("gameVersion"), run.pending.target.gameVersion},
                                         {QStringLiteral("loader"), run.pending.target.loader},
                                         {QStringLiteral("loaderVersion"), run.pending.target.loaderVersion},
                                         {QStringLiteral("javaMajor"), run.pending.target.javaMajor}}}};
+    if (!files.isEmpty()) {
+        QString artifactId;
+        const QString json = QString::fromUtf8(QJsonDocument(files).toJson(QJsonDocument::Compact));
+        if (m_artifacts != nullptr &&
+            m_artifacts->putModelReadable(run.pending.context.sessionId, json, &artifactId)) {
+            data.insert(QStringLiteral("filesArtifactId"), artifactId);
+        } else {
+            data.insert(QStringLiteral("filesArtifactUnavailable"), true);
+        }
+    }
     const QString summary = QCoreApplication::translate("AgentModToolEngine", "模组兼容性：%1 个文件，%2 个问题、%3 个提醒、%4 个未知")
                                 .arg(analysis.scanned)
                                 .arg(data.value(QStringLiteral("counts")).toObject().value(QStringLiteral("problem")).toInt())

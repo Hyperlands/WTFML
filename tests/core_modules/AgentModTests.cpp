@@ -7,6 +7,7 @@
 #include "fakejar.hpp"
 
 #include "agent/AgentApprovalPolicy.hpp"
+#include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentLauncherHost.hpp"
 #include "agent/AgentModCompat.hpp"
 #include "agent/AgentModHost.hpp"
@@ -28,6 +29,7 @@
 #include <QHash>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QThread>
@@ -312,6 +314,7 @@ public:
     QString versionListStartProblem = QStringLiteral("缺少项目号。");
     QString versionListProblem;
     int versionListCalls = 0;
+    int versionListStatus = 200;
     QStringList versionListProjects;
     bool listModVersions(const QString &instanceId, const QString &projectId, int limit,
                          const VersionListCompletion &done, QString *problem) override {
@@ -329,7 +332,8 @@ public:
                                     ? versionListsByProject.value(projectId)
                                     : versionList;
         const QString failure = versionListProblem;
-        queueHops([done, list, failure] { done(list, failure); }, versionListHops);
+        const int status = versionListStatus;
+        queueHops([done, list, failure, status] { done(list, failure, status); }, versionListHops);
         return true;
     }
     AgentHostModTarget resolvedTarget;
@@ -1368,6 +1372,15 @@ displayName="Forge Example"
               "模组工具：图里有节点",
               QString::number(graphCall.data.value(QStringLiteral("nodeCount")).toInt()));
 
+        const int directoryReads = launcher.modsDirectoryCalls;
+        const auto subgraph = engine.invoke(callFor(
+            QStringLiteral("mods.dependencyGraph"),
+            {{QStringLiteral("depth"), 3},
+             {QStringLiteral("graphRef"), graphCall.data.value(QStringLiteral("graphRef"))}}));
+        check(subgraph.status == AgentToolResult::Status::Ok &&
+                  launcher.modsDirectoryCalls == directoryReads,
+              "模组工具：清单未变时筛选子图直接复用解析结果", subgraph.summary);
+
         // 指纹变旧：拿一个假的 graphRef 来问，必须拒绝而不是拿旧图凑合。
         const AgentToolResult stale = engine.invoke(
             callFor(QStringLiteral("mods.dependencyGraph"),
@@ -1545,6 +1558,10 @@ displayName="Forge Example"
                                           return context;
                                       },
                                       QCoreApplication::instance());
+        QTemporaryDir artifactRoot;
+        check(artifactRoot.isValid(), "兼容性分析：artifact 测试目录可用");
+        AgentArtifactStore artifacts(artifactRoot.path());
+        manyEngine.setArtifactStore(&artifacts);
         Collector manyCollector;
         manyCollector.attach(&manyEngine);
         const AgentToolResult started = manyEngine.invoke(
@@ -1556,6 +1573,19 @@ displayName="Forge Example"
         check(manyCollector.result.status == AgentToolResult::Status::Ok,
               "问题分页：分析成功", manyCollector.result.summary);
         const QJsonObject analysisData = manyCollector.result.data;
+        const QJsonObject counts = analysisData.value(QStringLiteral("counts")).toObject();
+        check(counts.value(QStringLiteral("problem")).toInt() +
+                  counts.value(QStringLiteral("warning")).toInt() +
+                  counts.value(QStringLiteral("info")).toInt() == 25,
+              "问题分页：分类计数与去重后的总数一致");
+        QString fileList;
+        check(!analysisData.contains(QStringLiteral("files")) &&
+                  artifacts.readModel(testContext().sessionId,
+                                      analysisData.value(QStringLiteral("filesArtifactId")).toString(),
+                                      0, 32000, &fileList) &&
+                  QJsonDocument::fromJson(fileList.toUtf8()).array().size() ==
+                      manyLauncher.modEntries.size(),
+              "兼容性分析：正文保留问题，完整文件清单可从 artifact 读取");
         const QJsonArray firstPage = analysisData.value(QStringLiteral("issues")).toArray();
         check(firstPage.size() == 20, "问题分页：分析只回前 20 条",
               QString::number(firstPage.size()));
@@ -1622,6 +1652,8 @@ displayName="Forge Example"
         const QJsonArray rest = secondPage.data.value(QStringLiteral("issues")).toArray();
         check(rest.size() == 5, "问题分页：offset=20 取到剩下的 5 条",
               QString::number(rest.size()));
+        check(secondPage.summary.contains(QStringLiteral("设为 0")),
+              "问题分页：较短的后续页提示默认从首页读取");
         check(secondPage.data.value(QStringLiteral("issueTotal")).toInt() == 25,
               "问题分页：第二页同样给 issueTotal");
         check(secondPage.data.value(QStringLiteral("nextOffset")).isNull(),
@@ -1797,6 +1829,32 @@ displayName="Forge Example"
         check(dep.value(QStringLiteral("dependencyType")).toString() == QStringLiteral("required"),
               "模组工具：依赖带类型");
 
+        const int fetched = modHost.versionListCalls;
+        const AgentToolResult cached = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-example")},
+                        {QStringLiteral("limit"), 1},
+                        {QStringLiteral("cursor"), QStringLiteral("1")}}));
+        check(cached.status == AgentToolResult::Status::Ok &&
+                  cached.data.value(QStringLiteral("versions")).toArray().isEmpty() &&
+                  modHost.versionListCalls == fetched,
+              "模组工具：同一项目改变 limit 或 cursor 直接从缓存分页", cached.summary);
+
+        modHost.versionListStatus = 404;
+        modHost.versionListProblem = QStringLiteral("HTTP 404");
+        modHost.versionListsByProject.insert(QStringLiteral("missing-project"), QJsonArray{});
+        collector.done = false;
+        const auto missingApproval = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            {{QStringLiteral("projectId"), QStringLiteral("missing-project")}}));
+        engine.resolveApproval(approvalIdOf(missingApproval), true);
+        check(waitFor(collector) &&
+                  collector.result.data.value(QStringLiteral("errorCode")) ==
+                      QLatin1String("invalid_arguments"),
+              "模组工具：平台 404 提示更正项目参数", collector.result.summary);
+        modHost.versionListStatus = 200;
+        modHost.versionListProblem.clear();
+
         // #240：「无法开始查询版本列表」不是宿主的真实原因。宿主写明的原因要照实回给模型，
         // 模型才分得清"版本认不出"和"网络没通"。
         modHost.versionListStarts = false;
@@ -1804,7 +1862,7 @@ displayName="Forge Example"
             QStringLiteral("实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。");
         const AgentToolResult notStartedApproval = engine.invoke(callFor(
             QStringLiteral("mods.listVersions"),
-            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-example")}}));
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("not-started")}}));
         check(notStartedApproval.status == AgentToolResult::Status::ApprovalRequired,
               "模组工具：查询没能开始的用例仍先要确认", notStartedApproval.summary);
         const AgentToolResult notStarted =
@@ -1820,7 +1878,7 @@ displayName="Forge Example"
         modHost.versionListStartProblem.clear();
         const AgentToolResult noReasonApproval = engine.invoke(callFor(
             QStringLiteral("mods.listVersions"),
-            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-example")}}));
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("not-started")}}));
         const AgentToolResult noReason =
             engine.resolveApproval(approvalIdOf(noReasonApproval), true);
         check(noReasonApproval.status == AgentToolResult::Status::ApprovalRequired,

@@ -18,6 +18,8 @@ QJsonObject AgentProviderProfile::toJson() const {
         {QStringLiteral("model"), model},
         {QStringLiteral("contextWindow"), contextWindow},
         {QStringLiteral("maxOutput"), maxOutput},
+        {QStringLiteral("modelLimitsManual"), modelLimitsManual},
+        {QStringLiteral("modelLimitsFromInterface"), modelLimitsFromInterface},
         {QStringLiteral("temperature"), temperature},
         {QStringLiteral("timeoutSec"), timeoutSec},
         {QStringLiteral("deployment"), deployment},
@@ -46,6 +48,13 @@ AgentProviderProfile AgentProviderProfile::fromJson(const QJsonObject &object) {
     profile.model = object.value(QStringLiteral("model")).toString();
     profile.contextWindow = object.value(QStringLiteral("contextWindow")).toInt(32768);
     profile.maxOutput = object.value(QStringLiteral("maxOutput")).toInt(4096);
+    // 老配置没有来源，只有已知的旧默认组合参与自动迁移，其他值按手动配置保留。
+    const bool legacyDefaults =
+        (profile.contextWindow == 32768 && profile.maxOutput == 4096) ||
+        (profile.contextWindow == 65536 && profile.maxOutput == 4098);
+    profile.modelLimitsManual =
+        object.value(QStringLiteral("modelLimitsManual")).toBool(!legacyDefaults);
+    profile.modelLimitsFromInterface = object.value(QStringLiteral("modelLimitsFromInterface")).toBool();
     profile.temperature = object.value(QStringLiteral("temperature")).toDouble(0.7);
     profile.timeoutSec = object.value(QStringLiteral("timeoutSec")).toInt(120);
     profile.deployment = object.value(QStringLiteral("deployment")).toString(QStringLiteral("cloud"));

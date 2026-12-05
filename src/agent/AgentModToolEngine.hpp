@@ -26,6 +26,7 @@
 #include "AgentTool.hpp"
 #include "AgentWorkspaceStore.hpp"
 
+#include <QCache>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
@@ -36,6 +37,8 @@
 
 #include <functional>
 #include <memory>
+
+class AgentArtifactStore;
 
 class AgentModToolEngine : public AgentToolEngine {
 public:
@@ -48,6 +51,7 @@ public:
                        AgentLaunchHost *launchHost = nullptr);
 
     static QList<AgentToolSpec> specs();
+    void setArtifactStore(AgentArtifactStore *store) { m_artifacts = store; }
 
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
@@ -143,6 +147,7 @@ private:
         QString versionId;
         QString expectedSha1;
         QStringList flaggedPaths;
+        QString versionCacheKey;
         // mods.listVersions 的过滤/分页
         QString versionType;      ///< release / beta / alpha；空 = 不过滤
         QString cursor;           ///< 分页游标（上一页回的 `nextCursor`）
@@ -223,6 +228,7 @@ private:
                                           const AgentToolContext &context);
     AgentToolResult handleListIssues(const Agent::ToolCall &call, const AgentToolContext &context);
     void startInstall(const Pending &pending);
+    AgentToolResult versionPage(const Pending &pending, const QJsonArray &versions) const;
     /// `mods.listVersions`：异步拉平台版本列表（不含下载地址）。
     AgentToolResult startVersionList(const Pending &pending);
     void startRepairCore(const Pending &pending);
@@ -270,7 +276,7 @@ private:
     BisectState m_bisectState;
     /// `mods.analyzeCompatibility` 从开始到出结果的时间（进会话日志，用来量化"卡住"）。
     QElapsedTimer m_analysisClock;
-    /// 最近一次 `mods.analyzeCompatibility` 算出的依赖图（按需给 `mods.dependencyGraph`）。
+    /// 最近一次依赖图解析的结果，按同一清单和环境复用子图。
     AgentModGraph::Graph m_graph;
     /// 同一分析按严重度排好、去重后的**完整**问题列表（`mods.analyzeCompatibility` 只交前 20 条，
     /// 其余由 `mods.listIssues` 分页取）。`m_issuesRef` 为空 = 还没分析过；非空时恒等于
@@ -286,6 +292,11 @@ private:
     ContextProvider m_provider;
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;
+    AgentArtifactStore *m_artifacts = nullptr;
+    QString m_cacheSession;
+    QCache<QString, QJsonArray> m_versions{32};
+    QString m_graphCacheKey;
+    bool m_graphTruncated = false;
     QHash<QString, Pending> m_pending;
     QSet<QString> m_platformApproved;  ///< 非严格模式：已经确认过"把哈希发给 Modrinth"的（会话 + 实例）键
     bool m_active = false;

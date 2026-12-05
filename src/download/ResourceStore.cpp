@@ -611,7 +611,7 @@ void ResourceStore::fetchVersions(const QString &requestKey, const QString &proj
         if (!okStatus(status) || reply->error() != QNetworkReply::NoError) {
             emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
                                   failureText(reply, body, what, source,
-                                              !m_curseForgeApiKey.isEmpty()));
+                                              !m_curseForgeApiKey.isEmpty()), status);
             return;
         }
         // 200 也分两种情况：真给了一份版本清单（哪怕是空的 = 这个版本下确实没有），

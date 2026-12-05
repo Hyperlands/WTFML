@@ -37,6 +37,8 @@ AgentView::ProviderDraft viewProfile(const AgentProviderProfile &profile) {
     draft.model = profile.model;
     draft.contextWindow = profile.contextWindow;
     draft.maxOutput = profile.maxOutput;
+    draft.modelLimitsManual = profile.modelLimitsManual;
+    draft.modelLimitsFromInterface = profile.modelLimitsFromInterface;
     draft.temperature = profile.temperature;
     draft.timeoutSec = profile.timeoutSec;
     draft.providerId = profile.providerId;
@@ -59,6 +61,8 @@ AgentProviderProfile coreProfile(const AgentView::ProviderDraft &draft) {
     profile.model = draft.model;
     profile.contextWindow = draft.contextWindow;
     profile.maxOutput = draft.maxOutput;
+    profile.modelLimitsManual = draft.modelLimitsManual;
+    profile.modelLimitsFromInterface = draft.modelLimitsFromInterface;
     profile.temperature = draft.temperature;
     profile.timeoutSec = draft.timeoutSec;
     profile.providerId = draft.providerId;

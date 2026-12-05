@@ -234,7 +234,7 @@ public:
     /// 某一条前置的版本列表回来了（`ResourceStore::versionsFinished`）。
     void onVersionsFinished(const QString &requestKey,
                             const QList<ResourceCatalog::VersionEntry> &versions,
-                            const QString &problem);
+                            const QString &problem, int httpStatus);
 
 private:
     struct InstallTarget {
@@ -402,7 +402,7 @@ private:
                              const QString &error, QString *problem);
     bool onHeadlessVersionsFinished(const QString &requestKey,
                                     const QList<ResourceCatalog::VersionEntry> &versions,
-                                    const QString &problem);
+                                    const QString &problem, int httpStatus);
     void onHeadlessSearchFinished(const QString &requestKey,
                                   const ResourceCatalog::SearchResult &result);
 

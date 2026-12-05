@@ -172,6 +172,28 @@ public:
 }  // namespace
 
 void runAgentExecutionControllerTests() {
+    {
+        FakeInnerEngine inner;
+        inner.tools.append(QStringLiteral("mods.resolveProject"));
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.setSessionId(QStringLiteral("instance-a"));
+        inner.extraData = {{QStringLiteral("projectId"), QStringLiteral("AANobbMI")},
+                           {QStringLiteral("versionId"), QStringLiteral("Ql1mFeyg")}};
+        const auto resolved = controller.invoke(callFor(
+            QStringLiteral("mods.resolveProject"),
+            {{QStringLiteral("modId"), QStringLiteral("sodium")}}));
+        const auto list = callFor(QStringLiteral("mods.listVersions"),
+                                  {{QStringLiteral("projectId"), QStringLiteral("Ql1mFeyg")}});
+        const auto invalid = controller.invoke(list);
+        check(resolved.status == AgentToolResult::Status::Ok &&
+                  invalid.data.value(QStringLiteral("errorCode")) == QLatin1String("invalid_arguments") &&
+                  invalid.summary.contains(QStringLiteral("AANobbMI")) && inner.invokes == 1,
+              "执行控制器：在派发前拒绝把已解析的版本号当项目号", invalid.summary);
+        controller.setSessionId(QStringLiteral("instance-b"));
+        check(controller.invoke(list).status == AgentToolResult::Status::Ok && inner.invokes == 2,
+              "执行控制器：切换会话后之前的版本号证据失效");
+    }
     // ---------------------------------------------------------------- 去重与状态失效
     {
         FakeInnerEngine inner;

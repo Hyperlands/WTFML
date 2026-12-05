@@ -422,9 +422,9 @@ void ResourceInstallController::onProjectsFinished(const QString &requestKey,
 
 void ResourceInstallController::onVersionsFinished(
     const QString &requestKey, const QList<ResourceCatalog::VersionEntry> &versions,
-    const QString &problem) {
+    const QString &problem, int httpStatus) {
     // 无界面安装那一趟也接这个信号：它按自己的消费方名字认人，不走 m_check。
-    if (onHeadlessVersionsFinished(requestKey, versions, problem)) {
+    if (onHeadlessVersionsFinished(requestKey, versions, problem, httpStatus)) {
         return;
     }
     if (!m_check.active) {

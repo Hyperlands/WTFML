@@ -191,8 +191,19 @@ void runAgentProviderAdapterTests() {
         AgentProviderAdapters::buildRequest(profile, {user}, {}, {});
     check(!remembered.contains(QStringLiteral("stream_options")),
           "#207 配置记住「不支持流式用量」后不再发送该选项");
+    profile.modelLimitsManual = true;
     const AgentProviderProfile roundTrip =
         AgentProviderProfile::fromJson(profile.toJson());
     check(roundTrip.streamUsageUnsupported,
           "#207 「不支持流式用量」随配置落盘并读回");
+    check(roundTrip.modelLimitsManual, "模型上限：手动配置标记随 profile 保存");
+    QJsonObject legacy = profile.toJson();
+    legacy.remove(QStringLiteral("modelLimitsManual"));
+    legacy.insert(QStringLiteral("contextWindow"), 65536);
+    legacy.insert(QStringLiteral("maxOutput"), 4098);
+    check(!AgentProviderProfile::fromJson(legacy).modelLimitsManual,
+          "模型上限：已知旧默认值可迁移");
+    legacy.insert(QStringLiteral("contextWindow"), 60000);
+    check(AgentProviderProfile::fromJson(legacy).modelLimitsManual,
+          "模型上限：无来源的旧自定义值按手动保留");
 }

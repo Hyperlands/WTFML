@@ -391,6 +391,9 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     connect(m_provider, &QComboBox::currentIndexChanged, this, [this](int) {
         if (m_applyingCatalog) return;
         m_availableModels.clear();
+        m_limitsModel.clear();
+        m_limitsFromInterface = false;
+        m_limitsTouched = false;
         // 上一家的模型 id 换到新厂商多半无效：清掉选择，等新列表回来再选。
         m_manualModel = false;
         m_modelCombo->setCurrentIndex(-1);
@@ -535,9 +538,9 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
     m_secret->clear();
     m_secret->setStoredKey(hasStoredKey);
     m_clearKey = false;
-    // 上面那几句 setValue 会让 valueChanged 把「手改过」标上；打开设置页时这两个值是配置里带来的，
-    // 不算手改，接口元数据到了照旧可以顶满。
-    m_limitsTouched = false;
+    m_limitsTouched = profile.modelLimitsManual;
+    m_limitsFromInterface = profile.modelLimitsFromInterface;
+    m_limitsModel = profile.model;
     m_storage->setText(hasStoredKey
                            ? (storageBackend == QLatin1String("dpapi-fallback")
                                   ? QCoreApplication::translate("AgentSettingsPage", "已加密保存在本机，"
@@ -564,6 +567,8 @@ AgentView::ProviderDraft AgentSettingsPage::profile() const {
     profile.model = currentModelId();
     profile.contextWindow = m_contextWindow->value();
     profile.maxOutput = m_maxOutput->value();
+    profile.modelLimitsManual = m_limitsTouched;
+    profile.modelLimitsFromInterface = m_limitsFromInterface && !m_limitsTouched;
     profile.temperature = m_temperature->value();
     profile.timeoutSec = m_timeout->value();
     profile.providerId = m_provider->currentData().toString();
@@ -687,6 +692,12 @@ void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
     AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, modelId);
     if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(modelId);
     const ModelLimits limits = limitsFor(modelId);
+    if (modelId != m_limitsModel) {
+        m_limitsModel = modelId;
+        m_limitsTouched = false;
+        m_limitsFromInterface = false;
+    }
+    if (m_limitsTouched || (m_limitsFromInterface && !limits.fromInterface)) return;
     if (limits.contextWindow <= 0 && limits.maxOutput <= 0 && entry.id.isEmpty()) {
         m_modelInfo->hide();
         return;
@@ -697,7 +708,7 @@ void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
     if (limits.contextWindow > 0) m_contextWindow->setValue(limits.contextWindow);
     if (limits.maxOutput > 0) m_maxOutput->setValue(limits.maxOutput);
     m_applyingLimits = false;
-    m_limitsTouched = false;
+    m_limitsFromInterface = limits.fromInterface;
     if (!entry.id.isEmpty() && !entry.supportsReasoning &&
         m_reasoningEffort->currentData().toString().isEmpty() == false) {
         // 换了目录里标了不支持推理的模型：回到「不发送」，免得服务端拒请求。

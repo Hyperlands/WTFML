@@ -519,6 +519,27 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         }
     }
 
+    // 项目号与版本号的字面格式相同，只根据本会话的解析结果识别错位。
+    if (internal.startsWith(QLatin1String("mods.")) ||
+        (internal == QStringLiteral("resources.install") &&
+         routed.arguments.value(QStringLiteral("source")).toString(QStringLiteral("modrinth")) ==
+             QLatin1String("modrinth"))) {
+        QJsonArray targets = routed.arguments.value(QStringLiteral("targets")).toArray();
+        targets.append(routed.arguments);
+        for (const QJsonValue &target : targets) {
+            const QString id =
+                target.toObject().value(QStringLiteral("projectId")).toString().trimmed();
+            const auto project = m_resolvedVersions.constFind(id);
+            if (project != m_resolvedVersions.cend() && !m_resolvedProjects.contains(id)) {
+                return fail(QCoreApplication::translate(
+                                "AgentExecutionController",
+                                "%1 是版本号（versionId），请使用同一解析结果里的 projectId：%2。")
+                                .arg(id, *project),
+                            QString(), false, QStringLiteral("invalid_arguments"));
+            }
+        }
+    }
+
     // 4. 硬错误封口：同一次调用（含参数）上次回的是不可重试的错，就不再执行。
     const QString signature = signatureOf(routed);
     if (m_hardFailures.contains(signature)) {
@@ -548,7 +569,10 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 5. 重复检测：同一状态、同参数、上次成功过 → 直接回上次结果。
     //    只对读类（只读/联网读）成立 —— 写与启动每次都真执行，去重会让用户以为动过而其实没动。
     //    若采集工具的磁盘现场指纹已变化（例如会话外又崩了一次），不复用旧缓存。
-    const bool dedupeEligible = spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead;
+    const bool dedupeEligible =
+        (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
+        internal != QStringLiteral("mods.dependencyGraph") &&
+        internal != QStringLiteral("mods.listIssues");
     bool staleFingerprint = false;
     if (dedupeEligible && AgentRepairState::isCollectTool(internal) && m_fingerprint) {
         const auto ev = m_repairState.evidence.constFind(signature);
@@ -662,9 +686,19 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     const bool wasBlocked = m_phase == Phase::Blocked;
 
     if (result.status == AgentToolResult::Status::Ok) {
+        if (internal == QStringLiteral("mods.resolveProject")) {
+            const QString project = result.data.value(QStringLiteral("projectId")).toString();
+            const QString version = result.data.value(QStringLiteral("versionId")).toString();
+            if (!project.isEmpty()) {
+                m_resolvedProjects.insert(project);
+                if (!version.isEmpty()) m_resolvedVersions.insert(version, project);
+            }
+        }
         observeCrashDetection(internal, routed, result);
         if ((spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
-            internal != QStringLiteral("workflow.startNewIncident")) {
+            internal != QStringLiteral("workflow.startNewIncident") &&
+            internal != QStringLiteral("mods.dependencyGraph") &&
+            internal != QStringLiteral("mods.listIssues")) {
             m_cache.insert(signatureOf(routed), result);
         }
         if (internal == QStringLiteral("workflow.startNewIncident")) {

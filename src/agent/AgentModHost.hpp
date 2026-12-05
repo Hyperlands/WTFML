@@ -59,7 +59,7 @@ public:
     /// 列出一个项目在给定 Minecraft/加载器下的可用版本（**不含下载地址**）。
     /// 给 `mods.listVersions` 用：让模型挑版本，而不是自己猜 versionId。
     using VersionListCompletion =
-        std::function<void(const QJsonArray &versions, const QString &problem)>;
+        std::function<void(const QJsonArray &versions, const QString &problem, int httpStatus)>;
     virtual bool listModVersions(const QString &instanceId, const QString &projectId,
                                  int limit, const VersionListCompletion &done,
                                  QString *problem) = 0;

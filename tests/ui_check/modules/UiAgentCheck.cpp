@@ -994,14 +994,20 @@ int UiAgentCheck() {
             settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("deepseek-flash")}});
             QApplication::processEvents();
             check(contextWindow->value() == 1048576 && maxOutput->value() == 384000 &&
-                      modelInfo->text().contains(QStringLiteral("来自内置清单")),
-                  "#287 接口没给上限时回落到内置清单", modelInfo->text());
+                      settingsPage.profile().modelLimitsFromInterface,
+                  "#301 接口暂时未给上限时保留此前明确提供的值", modelInfo->text());
             contextWindow->setValue(200000);
             settingsPage.setAvailableModels(
                 {AgentView::ModelInfo{QStringLiteral("deepseek-flash"), 1048576, 384000}});
             QApplication::processEvents();
             check(contextWindow->value() == 200000 && maxOutput->value() == 384000,
                   "#287 手改过的上下文长度不被回包覆盖", QString::number(contextWindow->value()));
+            const auto manualDraft = settingsPage.profile();
+            settingsPage.setProfile(manualDraft, true, QStringLiteral("credential-manager"));
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("deepseek-flash"), 1048576, 384000}});
+            check(manualDraft.modelLimitsManual && contextWindow->value() == 200000,
+                  "#301 重新打开后仍保留手动上限");
         }
         settingsPage.close();
     }

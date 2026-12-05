@@ -90,8 +90,8 @@ int AgentContextBuilder::estimateRequest(const QList<Agent::Message> &messages,
            estimateMessages(messages, echoReasoning);
 }
 
-int AgentContextBuilder::reservedOutputTokens(int maxOutput) {
-    return qMax(1, maxOutput);
+int AgentContextBuilder::reservedOutputTokens(int contextWindow, int maxOutput) {
+    return qMax(1, qMin(maxOutput, contextWindow / 4));
 }
 
 QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::Message> &messages) {
@@ -125,7 +125,7 @@ QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::M
 }
 
 int AgentContextBuilder::budgetFor(int contextWindow, int maxOutput) {
-    return int(qMax<qint64>(0, qint64(contextWindow) - reservedOutputTokens(maxOutput) - 512));
+    return int(qMax<qint64>(0, qint64(contextWindow) - reservedOutputTokens(contextWindow, maxOutput) - 512));
 }
 
 int AgentContextBuilder::usedPercent(int usedTokens, int contextWindow, int maxOutput) {

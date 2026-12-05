@@ -324,7 +324,8 @@ void AgentLoop::startCompaction() {
     request.messages = ask;
     request.systemPrompt = prompt;
     request.contextWindow = m_config.profile.contextWindow;
-    request.maxOutput = m_config.profile.maxOutput;
+    request.maxOutput = AgentContextBuilder::reservedOutputTokens(
+        m_config.profile.contextWindow, m_config.profile.maxOutput);
     request.temperature = m_config.profile.temperature;
     request.timeoutSec = m_config.profile.timeoutSec;
     request.authMode = m_config.profile.authMode;
@@ -420,8 +421,8 @@ void AgentLoop::beginRequest(bool isRetry) {
         AgentContextCompactor::retainedStart(m_history, m_compaction);
     const qsizetype compactionStart = AgentContextCompactor::compactionStart(m_history);
     if (compactionStart > retained && report.budgetTokens > 0 &&
-        report.estimatedTokens * 100 >=
-            report.budgetTokens * AgentContextCompactor::triggerPercent()) {
+        qint64(report.estimatedTokens) * 100 >=
+            qint64(report.budgetTokens) * AgentContextCompactor::triggerPercent()) {
         startCompaction();
         return;
     }
@@ -451,7 +452,8 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.systemPrompt = systemPrompt;
     request.commonPromptLength = m_config.commonPromptLength;
     request.contextWindow = m_config.profile.contextWindow;
-    request.maxOutput = maxOutput;
+    // 请求的输出上限还受本轮输入长度约束，避免输入与声明的输出之和超过模型窗口。
+    request.maxOutput = qMin(maxOutput, m_config.profile.contextWindow - report.estimatedTokens - 512);
     request.temperature = m_config.profile.temperature;
     request.timeoutSec = m_config.profile.timeoutSec;
     request.authMode = m_config.profile.authMode;
@@ -497,8 +499,10 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     if (truncated && m_lengthRetries < 1) {
         const int raised = (m_outputOverride > 0 ? m_outputOverride : m_config.profile.maxOutput) * 2;
         const int budget = AgentContextBuilder::budgetFor(m_config.profile.contextWindow, raised);
-        if (raised < m_config.profile.contextWindow && budget > 0 && sentEstimate > 0 &&
-            sentEstimate * 100 < budget * AgentContextCompactor::triggerPercent()) {
+        const int availableOutput = m_config.profile.contextWindow - sentEstimate - 512;
+        if (availableOutput > m_config.profile.maxOutput &&
+            raised < m_config.profile.contextWindow && budget > 0 && sentEstimate > 0 &&
+            qint64(sentEstimate) * 100 < qint64(budget) * AgentContextCompactor::triggerPercent()) {
             ++m_lengthRetries;
             m_outputOverride = raised;
             m_assistant.content.clear();

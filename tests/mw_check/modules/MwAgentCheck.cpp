@@ -263,7 +263,20 @@ QStringList unconnectedSignalsUnder(const QObject *root) {
 
 int MwAgentChecks(QApplication &app) {
     Q_UNUSED(app);
+    AgentProviderProfile startupProfile;
+    startupProfile.id = QStringLiteral("startup-limits");
+    startupProfile.baseUrl = QStringLiteral("https://api.deepseek.com");
+    startupProfile.model = QStringLiteral("deepseek-flash");
+    startupProfile.contextWindow = 65536;
+    startupProfile.maxOutput = 4098;
+    check(AgentSettings::saveProfile(startupProfile), "模型上限：旧配置写入测试目录");
+    AgentSettings::setActiveProfileId(startupProfile.id);
     MainWindow window;
+    const auto migrated = AgentSettings::profile(startupProfile.id);
+    check(migrated.contextWindow == 1048576 && migrated.maxOutput == 384000,
+          "模型上限：主窗口初始化时自动更新现有配置");
+    AgentSettings::removeProfile(startupProfile.id);
+    AgentSettings::setActiveProfileId(QString());
     window.show();
     QCoreApplication::processEvents();
 

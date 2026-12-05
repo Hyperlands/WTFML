@@ -84,6 +84,8 @@ struct ProviderDraft {
     QString model;
     int contextWindow = 32768;
     int maxOutput = 4096;
+    bool modelLimitsManual = false;
+    bool modelLimitsFromInterface = false;
     double temperature = 0.7;
     int timeoutSec = 120;
     /// 内置厂商目录里的 id（空 = 自定义）。

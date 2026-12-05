@@ -94,6 +94,8 @@ private:
     bool m_applyingCatalog = false;
     /// 用户本次打开设置页后亲手改过「上下文长度」或「单次最多输出」；改过就不再被自动顶满覆盖。
     bool m_limitsTouched = false;
+    bool m_limitsFromInterface = false;
+    QString m_limitsModel;
     /// 正在按模型能力写那两个框：这一段的 valueChanged 不算用户手改。
     bool m_applyingLimits = false;
     /// 当前模型的上限与出处：接口（`/models`）给的优先，内置清单兜底，都没有就是 0。

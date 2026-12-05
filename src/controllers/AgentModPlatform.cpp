@@ -107,6 +107,7 @@ VersionListResult listModrinthVersions(const VersionQuery &query) {
     const HttpClient::Reply reply = HttpClient::send(
         &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
         HttpClient::kDefaultTimeoutMs, headers);
+    result.httpStatus = reply.status;
     if (!reply.ok()) {
         result.problem = reply.networkError.isEmpty()
                              ? tr("Modrinth 版本列表回了 HTTP %1。").arg(reply.status)

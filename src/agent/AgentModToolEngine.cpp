@@ -18,6 +18,7 @@
 #include "../operations/ModDeclarations.hpp"
 
 #include <QCoreApplication>
+#include <QJsonDocument>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -66,7 +67,8 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QStringLiteral("读每个模组 JAR 的本地声明（加载器/游戏版本/Java/前置），对照实例判断"  // i18n-ignore
                        "加载器不匹配、版本不兼容、缺前置、重复、文件损坏；offline=false 时"  // i18n-ignore
                        "经确认后把 SHA-1 发给 Modrinth 补平台结论。"  // i18n-ignore
-                       "issues 只返回前 20 条，其余用 mods.listIssues 按 nextOffset 取。"),  // i18n-ignore
+                       "issues 只返回前 20 条，其余用 mods.listIssues 按 nextOffset 取。"  // i18n-ignore
+                       "文件清单用 artifact.read 读取 filesArtifactId。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({}, {{QStringLiteral("offline"), boolField()}})));
     list.append(spec(
@@ -95,7 +97,7 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QStringLiteral("mods.listIssues"),
         QCoreApplication::translate("AgentModToolEngine", "模组兼容性问题"),
         QStringLiteral("按 graphRef 分页取 mods.analyzeCompatibility 的问题列表"  // i18n-ignore
-                       "（已按严重度排序并去重）。offset 取上一页的 nextOffset；"  // i18n-ignore
+                       "（已按严重度排序并去重）。offset 默认 0，翻页取上一页的 nextOffset；"  // i18n-ignore
                        "nextOffset 为 null 表示没有下一页。graphRef 绑清单指纹："  // i18n-ignore
                        "模组变了需重新分析。"),  // i18n-ignore
         AgentRisk::ReadOnly,
@@ -343,6 +345,12 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentModToolEngine", "会话还没有锁定实例。"));
     }
 
+    if (m_cacheSession != context.sessionId) {
+        m_cacheSession = context.sessionId;
+        m_versions.clear();
+        m_graphCacheKey.clear();
+        m_issuesRef.clear();
+    }
     Pending pending;
     pending.call = call;
     pending.context = context;
@@ -403,6 +411,17 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             AgentApprovalPolicy::decide(call, policyContext);
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
             return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
+        AgentDiagnosticProjection::InstanceFacts facts;
+        QString factsProblem;
+        if (m_launcherHost->instanceFacts(context.instanceId, &facts, &factsProblem) &&
+            !facts.minecraftVersion.isEmpty() && !facts.versionConflicted()) {
+            pending.versionCacheKey = QString::fromUtf8(QJsonDocument(QJsonArray{
+                context.instanceId, projectId, facts.minecraftVersion, facts.loaderName}).toJson(
+                    QJsonDocument::Compact));
+            if (const auto *versions = m_versions.object(pending.versionCacheKey)) {
+                return versionPage(pending, *versions);
+            }
         }
         return approvalRequired(pending, QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
                                 summary, summary, QString(), egress);

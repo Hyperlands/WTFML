@@ -81,6 +81,12 @@ public:
 
     /// 新的一次故障处置开始（换会话/换模式/首次发送时调）：清计数、epoch+1、回到 Collecting。
     void beginIncident();
+    void setSessionId(const QString &id) {
+        if (m_sessionId == id) return;
+        m_sessionId = id;
+        m_resolvedProjects.clear();
+        m_resolvedVersions.clear();
+    }
     /// 当前会话的处置还没开始过就 `beginIncident()`；已经有进度就不动。
     void ensureIncident();
 
@@ -198,6 +204,9 @@ private:
 
     /// 签名 → 上一次成功结果（只在同一 epoch 里有效）。
     QHash<QString, AgentToolResult> m_cache;
+    QString m_sessionId;
+    QSet<QString> m_resolvedProjects;
+    QHash<QString, QString> m_resolvedVersions;
     /// 上次回了不可重试错误的签名：不再执行第二次。
     QSet<QString> m_hardFailures;
     int m_planRejects = 0;

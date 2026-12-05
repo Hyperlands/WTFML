@@ -2780,6 +2780,15 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                               QString::fromUtf8(QJsonDocument(search.last.data)
                                                     .toJson(QJsonDocument::Compact)));
 
+                        const InstallScript::Outcome missing = script.run(
+                            QStringLiteral("missing-project-install"), QStringLiteral("resources.install"),
+                            {{QStringLiteral("kind"), QStringLiteral("mod")},
+                             {QStringLiteral("projectId"), QStringLiteral("missing-project")}});
+                        check(!missing.cardShown() &&
+                                  missing.last.data.value(QStringLiteral("errorCode")) ==
+                                      QLatin1String("invalid_arguments"),
+                              "资源安装：项目版本列表 404 归为参数错误", missing.last.summary);
+
                         bool emptyBeforeApproval = false;
                         const InstallScript::Outcome install = script.run(
                             QStringLiteral("r19b-1-install"), QStringLiteral("resources.install"),

@@ -608,13 +608,16 @@ void ResourceInstallController::finishHeadlessInstalledLookup(quint64 id,
 
 bool ResourceInstallController::onHeadlessVersionsFinished(
     const QString &requestKey, const QList<ResourceCatalog::VersionEntry> &versions,
-    const QString &problem) {
+    const QString &problem, int httpStatus) {
     for (auto it = m_headlessJobs.begin(); it != m_headlessJobs.end(); ++it) {
         auto &job = it.value();
         if (job.stage == HeadlessJob::Stage::Versions && job.mainKey == requestKey) {
             const quint64 id = job.id;
             if (!problem.isEmpty()) {
-                concludeHeadless(id, headlessFailure(QStringLiteral("network_error"), problem));
+                const bool missingProject = httpStatus == 404;
+                concludeHeadless(id, headlessFailure(
+                    missingProject ? QStringLiteral("invalid_arguments") : QStringLiteral("network_error"),
+                    missingProject ? MainWindow::tr("找不到该项目，请核对资源平台和项目 ID。") : problem));
                 return true;
             }
             ModDependencies::Target mainTarget = job.dependencyTarget;

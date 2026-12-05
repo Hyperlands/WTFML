@@ -286,7 +286,7 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
                         {QStringLiteral("files"), files},
                         {QStringLiteral("dependencies"), dependencies}});
                 }
-                if (done) done(versions, result.problem);
+                if (done) done(versions, result.problem, result.httpStatus);
             },
             Qt::QueuedConnection);
     });

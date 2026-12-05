@@ -1142,6 +1142,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
     <context>
         <name>AgentExecutionController</name>
         <message>
+            <source>%1 是版本号（versionId），请使用同一解析结果里的 projectId：%2。</source>
+            <translation>%1 是版本号（versionId），请使用同一解析结果里的 projectId：%2。</translation>
+        </message>
+        <message>
             <source>未知工具：%1。是不是想用 %2？</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3176,6 +3180,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
     </context>
     <context>
         <name>AgentModToolEngine</name>
+        <message>
+            <source>。如需从最严重的问题开始查看，请省略 offset 或设为 0。</source>
+            <translation>。如需从最严重的问题开始查看，请省略 offset 或设为 0。</translation>
+        </message>
+        <message>
+            <source>Modrinth 找不到该项目，请核对 projectId，且勿使用 versionId。</source>
+            <translation>Modrinth 找不到该项目，请核对 projectId，且勿使用 versionId。</translation>
+        </message>
         <message>
             <source>依赖感知二分</source>
             <translation type="unfinished"></translation>
@@ -16708,6 +16720,10 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>MainWindow</name>
+        <message>
+            <source>找不到该项目，请核对资源平台和项目 ID。</source>
+            <translation>找不到该项目，请核对资源平台和项目 ID。</translation>
+        </message>
         <message>
             <source>必需前置</source>
             <translation type="unfinished"></translation>

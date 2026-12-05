@@ -101,6 +101,8 @@ void runAgentContextTests() {
         check(AgentContextBuilder::budgetFor(131072, 8192) ==
                   131072 - 8192 - 512,
               "上下文：预算 = 窗口 - 预留输出 - 512");
+        check(AgentContextBuilder::budgetFor(1048576, 384000) == 785920,
+              "上下文：超长输出最多预留窗口的四分之一");
         check(AgentContextBuilder::usedPercent(0, 131072, 8192) == 0 &&
                   AgentContextBuilder::usedPercent(131072, 131072, 8192) == 100,
               "上下文：占比在 0–100 之间");

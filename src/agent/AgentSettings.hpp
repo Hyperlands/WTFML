@@ -21,6 +21,8 @@ struct AgentProviderProfile {
     QString model;
     int contextWindow = 32768;
     int maxOutput = 4096;
+    bool modelLimitsManual = false;
+    bool modelLimitsFromInterface = false;
     double temperature = 0.7;
     int timeoutSec = 120;
     /// cloud / local。本地只影响外发说明，不改变 URL 校验。

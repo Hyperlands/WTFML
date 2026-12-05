@@ -387,7 +387,7 @@ signals:
                               const QString &problem);
     void versionsFinished(const QString &requestKey,
                           const QList<ResourceCatalog::VersionEntry> &versions,
-                          const QString &problem);
+                          const QString &problem, int httpStatus = 0);
 
     /// 「这一串文件各自该换成哪一版」那一批回来了（见 fetchLatestVersions）。
     ///
