@@ -112,8 +112,7 @@ QJsonObject installEgress() {
  * `repair.diff`、不能整体回滚，模型装完才发现装错了只能另开一轮事务去禁用旧的（#299）。
  * 崩溃急救模式下就算还没开事务也一样：先 `repair.begin`，再在事务里用 `mods.installFix`。
  */
-QString directInstallRefusal(const AgentToolContext &context) {
-    if (context.instanceId.isEmpty()) return {};  // 宿主那边按会话锁判，这里不重复报
+QString directInstallRefusal(const AgentToolContext &context) {    if (context.instanceId.isEmpty()) return {};  // 宿主那边按会话锁判，这里不重复报
     AgentRepairTransactionStore transactions;
     AgentRepairTransactionRecord active;
     QString problem;
@@ -131,6 +130,24 @@ QString directInstallRefusal(const AgentToolContext &context) {
             "再在事务里用 mods.installFix 并带 workspaceId。");
     }
     return {};
+}
+
+/// 宿主那边"实例正在修复"用的是它自己的码（`transaction_active`）；给模型的必须是标准码
+/// `transaction_conflict`，否则 `AgentToolError` 归到 `unknown`，一句可自纠的错变成封口。
+QString standardErrorCode(const QString &code) {
+    if (code == QStringLiteral("transaction_active")) return QStringLiteral("transaction_conflict");
+    return code;
+}
+
+/// 宿主直接回 false 时的失败结果（同一个错误码口径）。
+AgentToolResult hostFailure(const QString &problem, const QString &errorCode) {
+    AgentToolResult out;
+    out.status = AgentToolResult::Status::Error;
+    out.summary = problem;
+    out.error.kind = Agent::ErrorKind::ToolError;
+    out.error.message = problem;
+    out.data = QJsonObject{{QStringLiteral("errorCode"), standardErrorCode(errorCode)}};
+    return out;
 }
 
 AgentToolResult installResult(const AgentHostResourceInstallResult &result) {
@@ -162,7 +179,7 @@ AgentToolResult installResult(const AgentHostResourceInstallResult &result) {
         out.summary = summary;
         out.error.kind = Agent::ErrorKind::ToolError;
         out.error.message = summary;
-        out.data = QJsonObject{{QStringLiteral("errorCode"), result.errorCode},
+        out.data = QJsonObject{{QStringLiteral("errorCode"), standardErrorCode(result.errorCode)},
                                {QStringLiteral("files"), files},
                                {QStringLiteral("dependencies"), dependencies},
                                {QStringLiteral("skippedFiles"), skipped}};
@@ -367,7 +384,8 @@ AgentToolResult AgentLauncherTools::handleResourcesInstall(const Agent::ToolCall
         if (!preview.ok) {
             AgentToolResult out = errorResult(Agent::ErrorKind::ToolError, preview.error,
                                               preview.errorCode);
-            out.data = QJsonObject{{QStringLiteral("errorCode"), preview.errorCode}};
+            out.data = QJsonObject{{
+                QStringLiteral("errorCode"), standardErrorCode(preview.errorCode)}};
             if (!preview.installedFile.isEmpty()) {
                 out.data.insert(QStringLiteral("installedFile"), preview.installedFile);
             }
@@ -440,7 +458,7 @@ AgentToolResult AgentLauncherTools::handleResourcesInstall(const Agent::ToolCall
     QString errorCode;
     if (!m_host->previewResourceInstall(context.sessionId, request, done, &problem, &errorCode)) {
         m_async.remove(call.id);
-        return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
+        return hostFailure(problem, errorCode);
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
@@ -466,7 +484,7 @@ AgentToolResult AgentLauncherTools::startResourceInstall(const Pending &pending)
     if (!m_host->installResource(pending.context.sessionId, pending.resourceToken, done, &problem,
                                  &errorCode)) {
         m_async.remove(pending.call.id);
-        return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
+        return hostFailure(problem, errorCode);
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;

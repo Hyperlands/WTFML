@@ -1437,5 +1437,33 @@ void runAgentLauncherToolsTests() {
         check(transactions.updateState(record.id, QStringLiteral("rolled_back"), QString(),
                                        &problem),
               "★ resources.install：收尾事务夹具", problem);
+
+        // 宿主那边用的码是 `transaction_active`：交给模型的必须是标准码，否则会被归成 unknown 封口。
+        // 这里换一个没有事务的实例，让工具层的前置闸放行、走到宿主。
+        host.previewStarts = false;
+        host.previewProblem = QStringLiteral("此实例正在修复，安装请在修复结束后进行；"
+                                             "修复中补装模组请用 mods.installFix。");
+        host.resourceErrorCode = QStringLiteral("transaction_active");
+        QList<AgentToolResult> mapped;
+        AgentLauncherTools mappedTools(&host, [](QString *) {
+            AgentToolContext context = contextFor();
+            context.instanceId = QStringLiteral("inst-299-map");
+            return context;
+        });
+        mappedTools.setCompletionSink(
+            [&mapped](const Agent::ToolCall &, const AgentToolResult &result) {
+                mapped.append(result);
+            });
+        const AgentToolResult mappedResult =
+            mappedTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
+        check(mappedResult.status == AgentToolResult::Status::Error &&
+                  mappedResult.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "★ resources.install：宿主回 transaction_active 时对模型统一成 transaction_conflict",
+              mappedResult.data.value(QStringLiteral("errorCode")).toString() +
+                  QLatin1Char(' ') + mappedResult.summary);
+        host.previewStarts = true;
+        host.resourceErrorCode.clear();
+        host.previewProblem.clear();
     }
 }
