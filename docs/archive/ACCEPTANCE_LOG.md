@@ -429,3 +429,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-04｜实例页路径行与四颗筛选 chip 的悬停提示不再抖动、空白处不再出提示｜popups 2/2 与 affected 24/24 通过，文档、布局、译文与模块检查通过｜提示淡入改为只动透明度、离开后延 120ms 再收；ElidedLabel 打开鼠标跟踪并按画出来的那截字判定悬停。
 2026-12-05｜修复 #301 与 #302 的智能体上下文预算和模组工具结果｜core-agent、ui-agent、main-window-agent、non-interactive-install、core-downloads 5/5 通过｜旧默认 DeepSeek 配置启动时迁移，改变分页复用缓存，版本号错位与项目 404 返回参数错误，问题计数与文件清单引用通过回归。
 2026-12-05｜实现 #179 的服务端模组升级副本与 #245 的世界添加、导入版本检查｜core-instances、core-servers、instance-upgrade、main-window、window-chrome 5/5 通过，最终服务端设置与窗口回归 2/2 通过｜本地平台夹具确认 Fabric API 锁定目标发行版，存档版本判断和发布前 level.dat 校验通过，未实际运行 Minecraft 验证跨版本存档转换。
+2026-12-05｜修复 Windows CI 的 Java 扫描失败缓存夹具｜core-java 295/295 通过，重复运行 10/10 通过｜CI 原测试停在启动无效 EXE，改用正常启动并立即返回非零状态的程序，仍验证首次启动一次、再次命中缓存。

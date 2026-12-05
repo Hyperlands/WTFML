@@ -6,9 +6,8 @@
  * 这一段全部在临时目录里摆假的 Program Files 树，不碰真机器上的程序目录：
  * 真机的目录结构既不可重复（换台机器就换一棵树），也造不出"两个根是同一个路径"这种情形。
  *
- * 树里的 java.exe 都是**普通文本文件**（不是真 JVM）。这样"起了进程"与"没起进程"的差别
- * 是可以被断言出来的：谁要是退回 javaMatchesMajor() 那条老路（每次都冷启 JVM），
- * 这些假 exe 一个都跑不起来，候选也就一个都找不到。
+ * 有 release 的候选用普通文件占位，通过计数确认读取版本时不启动进程。
+ * 无 release 的候选复制测试程序，收到「-version」立即以失败状态退出。
  */
 void runJavaCommonLocationsScanTests() {
     section("N. Program Files 兜底扫描（只枚举目录 / 根去重 / release 快路径 / 缓存）");
@@ -93,8 +92,12 @@ void runJavaCommonLocationsScanTests() {
     // ④ 同一路径第二次查询走缓存，不再起进程（失败的结果也缓存）。
     {
         QTemporaryDir fakeRoot;
-        // 没有 release：只能起进程问，而假 exe 起不来 → 失败。
-        makeRuntime(fakeRoot.path(), QStringLiteral("Vendor/jre-legacy"), QByteArray());
+        // Windows 可能为无效的 EXE 弹出系统错误框，阻塞创建进程。用可执行的夹具模拟探测失败。
+        const bool created = fakeRoot.isValid() && QDir(fakeRoot.path()).mkpath(QStringLiteral("bin")) &&
+                             QFile::copy(QCoreApplication::applicationFilePath(),
+                                         fakeRoot.filePath(QStringLiteral("bin/java.exe")));
+        check(created, QStringLiteral("创建退出失败的 Java 探测夹具"));
+        if (!created) return;
 
         const qint64 before1 = GlobalJavaSettings::javaVersionProbeSpawnCount();
         const QString first = GlobalJavaSettings::findJavaInRoots(QStringList{fakeRoot.path()}, 8);
@@ -109,6 +112,6 @@ void runJavaCommonLocationsScanTests() {
         check(spawns2 == 0, QStringLiteral("同一路径第二次查询走缓存，不再起进程"),
               QStringLiteral("起了 %1 次").arg(spawns2));
         check(first.isEmpty() && second.isEmpty(),
-              QStringLiteral("起不来的候选（失败）两次都当没找到，不缓存成成功"));
+              QStringLiteral("退出失败的候选两次都当没找到"));
     }
 }

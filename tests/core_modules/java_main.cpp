@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "support/SettingsIsolation.hpp"
 int main(int argc, char **argv) {
+ if (argc == 2 && QByteArrayView(argv[1]) == "-version") return 1;  // Java 探测失败夹具
  QCoreApplication app(argc, argv);
  int moduleStatus = 0;
  app.setOrganizationName("WTFML-check"); app.setApplicationName("WTFML");

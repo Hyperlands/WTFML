@@ -128,6 +128,7 @@ $env:WTFML_TEST_TEMP = 'D:\Desktop\the_project\.tmp-test'
 ## 超时、日志和失败
 
 - CTest 内各专项自带的超时继续生效；核心保留 900 秒预算，避免把 CI 慢误判为死锁。
+- Java 扫描的失败缓存用例复制测试程序为 `java.exe`，由程序收到 `-version` 后立即返回非零退出码，避免 Windows 为无效 EXE 弹出错误框并阻塞 CI。
 - 详细断言输出写日志；每 30 秒显示阶段、已耗时间和最新日志。超时终止该进程树，阶段记录退出码 124，脚本返回非零。
 - 每次运行的报告在 `build/test-runs/<时间>-<随机号>/`：阶段 stdout/stderr、`summary.json`、`impact.json`（`affected`，写明改动文件、模块、测试名和扩大范围的原因）、CTest `results.xml`（正常收尾时生成；超时以 summary 和日志为准）。阶段失败后停止后续阶段，不自动复跑覆盖首次失败；CTest 本身会跑完本组其余用例，便于一次收集多个问题。
 - 测试进程的临时目录在 `WTFML_TEST_TEMP`（或系统临时目录）下的 `wtfml-tests-<随机号>`，保留供诊断；不自动上传，避免大文件或敏感材料混进 CI 附件。

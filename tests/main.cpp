@@ -3,6 +3,7 @@
 #include "support/SettingsIsolation.hpp"
 
 int main(int argc, char *argv[]) {
+    if (argc == 2 && QByteArrayView(argv[1]) == "-version") return 1;  // Java 探测失败夹具
     QCoreApplication app(argc, argv);
     app.setApplicationName("WTFML");
     // 组织名故意不叫 WTFML：产品的设置是 `HKCU\Software\WTFML\WTFML`，测试自称 WTFML 的话，
