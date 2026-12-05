@@ -217,7 +217,7 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
     for (const VersionDisplayParts &part : managementParts) {
         VersionDisplayParts rowParts = part;
         if (rowParts.realVersion.trimmed().isEmpty()) {
-            rowParts.realVersion = m_versionManager->instanceGameVersion(part.id);
+            rowParts.realVersion = m_versionManager->instanceDisplayGameVersion(part.id);
         }
         rowParts.loaderName = instanceLoaderName(part, m_versionManager, &rowParts.loaderVersion);
         InstancePageRow row;

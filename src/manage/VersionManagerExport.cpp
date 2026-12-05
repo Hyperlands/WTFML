@@ -33,6 +33,7 @@
 #include <QIODevice>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QList>
 #include <QPair>
 #include <QSaveFile>
@@ -633,24 +634,35 @@ QString VersionManager::instanceLoaderInfo(const QString &instanceId, QString *k
 }
 
 QString VersionManager::instanceGameVersion(const QString &instanceId) {
+    return resolveInstanceGameVersion(instanceId, false);
+}
+
+QString VersionManager::instanceDisplayGameVersion(const QString &instanceId) const {
+    return resolveInstanceGameVersion(instanceId, true);
+}
+
+QString VersionManager::resolveInstanceGameVersion(const QString &instanceId, bool forDisplay) const {
     const QString start = instanceId.trimmed();
     if (start.isEmpty()) {
         return QString();
     }
     // 在线清单那一份（没取到就是空表）。判据里那一半"清单里真有这个 id"要用它。
-    const QList<MinecraftVersion> knownVersions = downloadManager->getAvailableVersions();
-    // `usable()` 在这个函数里至少被调 4 次（① ③ 的循环 ④ ⑤），而
-    // `isKnownGameVersion()` 对**非空**清单是线性扫整份（900+ 条）—— 先把 id 收进一个
-    // QSet，查一次是 O(1)。清单为空（离线第一趟）时照旧交给 `isKnownGameVersion()`，
-    // 那一支是"看长相"的放宽判据，不能省。
+    const QList<MinecraftVersion> knownVersions = forDisplay ? QList<MinecraftVersion>{}
+                                                              : downloadManager->getAvailableVersions();
+    // 导出时把在线 ID 收进 QSet，继承链上的候选可以反复查验。显示和离线导出按本地线索判定。
     QSet<QString> knownVersionIds;
     knownVersionIds.reserve(knownVersions.size());
     for (const MinecraftVersion &version : knownVersions) {
         knownVersionIds.insert(version.id);
     }
-    const auto usable = [&knownVersions, &knownVersionIds](const QString &text) {
-        return knownVersions.isEmpty() ? isKnownGameVersion(text, knownVersions)
-                                       : knownVersionIds.contains(text);
+    const auto usable = [&knownVersionIds, forDisplay](const QString &text) {
+        if (!knownVersionIds.isEmpty()) {
+            return knownVersionIds.contains(text);
+        }
+        // 管理列表离线也识别常见的远古版本 ID，例如 rd-132211 和 c0.30_01c。
+        static const QRegularExpression legacyId(
+            QStringLiteral(R"(\A(?:rd-[0-9]+|inf-[0-9]+|(?:[abc]|in)[0-9][0-9._a-z-]*)\z)"));
+        return looksLikeGameVersion(text) || (forDisplay && legacyId.match(text).hasMatch());
     };
 
     // ① 我们自己记的那一格。它是**最准的**：装的时候就是从清单里抄下来的，显示名用的也是它。
@@ -691,7 +703,7 @@ QString VersionManager::instanceGameVersion(const QString &instanceId) {
     for (auto it = chainJsons.crbegin(); it != chainJsons.crend(); ++it) {
         const QString clientVersion =
             it->value(QStringLiteral("clientVersion")).toString().trimmed();
-        if (usable(clientVersion)) {
+        if ((forDisplay && !clientVersion.isEmpty()) || usable(clientVersion)) {
             return clientVersion;
         }
     }

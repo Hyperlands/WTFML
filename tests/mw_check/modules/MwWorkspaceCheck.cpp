@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "ListRowDelegate.hpp"
 #include "controllers/HomeQuickController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/TaskDetailController.hpp"
@@ -120,6 +121,9 @@ int MwWorkspaceCheck(QApplication &app) {
         const QString version = QStringLiteral("workspace-test");
         QDir().mkpath(gameRoot + QStringLiteral("/versions"));
         makeInstalledVersion(QDir(gameRoot + QStringLiteral("/versions")), version);
+        const QString localGameVersion = QStringLiteral("26.2hyperland");
+        writeFileAt(gameRoot + QStringLiteral("/versions/workspace-test/workspace-test.json"),
+                    R"({"id":"workspace-test","type":"release","clientVersion":"26.2hyperland"})");
         {
             QFile meta(gameRoot + QStringLiteral("/versions/") + version + QStringLiteral("/wtfml.meta"));
             if (!meta.open(QIODevice::WriteOnly)) return 2;
@@ -168,11 +172,18 @@ int MwWorkspaceCheck(QApplication &app) {
                                                 [&] { ++resets; });
             tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
             const auto *firstRow = findInstance();
+            const auto subtitle = [](const QTreeWidgetItem *item) {
+                return item ? item->data(0, ListRowDelegate::SubtitleRole).toString() : QString();
+            };
+            const QString firstSubtitle = subtitle(firstRow);
             check(firstRow && pumpUntil([&] { return scans == 1; }, 5000)
                       && fakeNet.count(QStringLiteral("/version_manifest_v2.json")) == 1
-                      && resets == 0 && firstRow == findInstance(),
-                  "首次切到管理后，延迟返回的在线清单让后台扫描一次，无变化时保留现有列表条目",
-                  QStringLiteral("扫描 %1 次，列表重置 %2 次").arg(scans).arg(resets));
+                      && resets == 0 && firstRow == findInstance()
+                      && firstSubtitle == localGameVersion && subtitle(findInstance()) == firstSubtitle
+                      && versions->instanceGameVersion(version).isEmpty(),
+                  "首次切到管理后，延迟清单不改写合并实例的本地版本副标题，导出仍按在线清单校验",
+                  QStringLiteral("扫描 %1 次，列表重置 %2 次，副标题 %3 → %4")
+                      .arg(scans).arg(resets).arg(firstSubtitle, subtitle(findInstance())));
             fakeNet.versionManifestDelayMs = 0;
             const auto renamed = QStringLiteral("Renamed workspace fixture");
             check(versions->updateVersionMeta(version, {{QStringLiteral("name"), renamed}}),

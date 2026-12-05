@@ -279,7 +279,6 @@ public:
         setAttribute(Qt::WA_OpaquePaintEvent, underlay);
         m_content = QImage();   // 这一发重新照一张
         m_plate = QImage();
-        m_finalFrame = QImage();
         m_finalBlend = 0.0;
         m_snapshotRect = QRect();
         // 主页风景正在淡入 / 淡出（`Glass::Backdrop`）：底板里就有那一层，风景每变一拍就跟着重拍一次。
@@ -291,8 +290,6 @@ public:
             m_heroLink = connect(backdrop, &Glass::Backdrop::heroOpacityChanged, this, [this]() {
                 if (m_target == nullptr || m_grabbing || !isVisible()) return;
                 m_plate = underlayOf(m_target);
-                m_finalFrame = QImage();
-                ensureFinalFrame();
                 update();
             });
         // 摆位置和照这一张都在 ensureSnapshot() 里；照这一张**必须**在 paintEvent 外面（理由见类头上 那一段）。
@@ -306,21 +303,17 @@ public:
         m_shift = shift;
         m_opacity = opacity;
         m_finalBlend = finalBlend;
+        // 收尾时让窗口先绘制真实页面，保留屏幕像素位置和底板透明度。
+        setAttribute(Qt::WA_OpaquePaintEvent, m_underlay && m_finalBlend <= 0.0);
         // 目标中间挪了位置或改了尺寸（第一拍迟到、摆版还没落定的那一下）就在这儿跟过去补照：
         // 每一拍都在 paint 外面，是唯一安全的补照时机。没变时它只是一句比较，一个像素都不抓。
         ensureSnapshot();
-        ensureFinalFrame();
         update();   // ★ 普通控件，这一句就是"这一帧真的会重画"的唯一出处
     }
 
 protected:
-    void hideEvent(QHideEvent *event) override {
-        m_finalFrame = QImage();
-        QWidget::hideEvent(event);
-    }
-
     void paintEvent(QPaintEvent *) override {
-        if (m_target == nullptr || m_grabbing) {
+        if (m_target == nullptr || m_grabbing || m_finalBlend >= 1.0) {
             return;
         }
         // NOTE: 幕布和它照的那一块都是 `parentWidget()` 的孩子（幕布是**兄弟**，不是祖先）
@@ -348,40 +341,35 @@ protected:
         // 底板用 Source 连 alpha 一起写回：整窗磨砂（亚克力 / 云母）在窗口里只是一层半透明着色，
         // 这里写回去的就是那一层，DWM 的系统背板全程照常透上来 —— 不铺任何不透明底
         // （以前铺 `QPalette::Base` + 一张按风景底画的 QPixmap，真机上换页那 250ms 整块变实心）。
-        if (m_underlay && !m_plate.isNull()) {
-            painter.setCompositionMode(QPainter::CompositionMode_Source);
-            painter.drawImage(inMe.topLeft(), m_plate);
-            painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-        }
-        painter.setOpacity(qBound(0.0, m_opacity, 1.0));
         // 「抬」这一位按**逻辑像素**说；落到屏幕上再吸到**整设备像素**上
         // （150% 缩放下 1 逻辑 px = 1.5 设备 px —— 不吸的话内容每一拍都停在半像素上，
         // 文字会发虚）。
         const qreal dpr = m_content.devicePixelRatio() > 0.0 ? m_content.devicePixelRatio() : 1.0;
         const qreal shift = qRound(m_shift * dpr) / dpr;
-        painter.drawImage(QPointF(inMe.topLeft()) + QPointF(0.0, shift), m_content);
-        if (!m_finalFrame.isNull() && m_finalBlend > 0.0) {
-            // Source 带全局透明度会在两张已合成的画面之间插值，保留底板的透明度。
+        const qreal opacity = qBound(0.0, m_opacity, 1.0);
+        if (m_finalBlend > 0.0 && !m_plate.isNull()) {
+            // 先合成幕布这一帧，再按剩余比例混合到窗口实绘。Source 插值会同时混合 alpha。
+            QImage frame = m_plate.copy();
+            {
+                QPainter framePainter(&frame);
+                framePainter.setOpacity(opacity);
+                framePainter.drawImage(QPointF(0.0, shift), m_content);
+            }
             painter.setCompositionMode(QPainter::CompositionMode_Source);
-            painter.setOpacity(m_finalBlend);
-            painter.drawImage(inMe.topLeft(), m_finalFrame);
+            painter.setOpacity(1.0 - m_finalBlend);
+            painter.drawImage(inMe.topLeft(), frame);
+            return;
         }
+        if (m_underlay && !m_plate.isNull()) {
+            painter.setCompositionMode(QPainter::CompositionMode_Source);
+            painter.drawImage(inMe.topLeft(), m_plate);
+            painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        }
+        painter.setOpacity(opacity);
+        painter.drawImage(QPointF(0.0, shift), m_content);
     }
 
 private:
-    void ensureFinalFrame() {
-        if (m_finalBlend <= 0.0 || !m_finalFrame.isNull() || m_plate.isNull() || m_target == nullptr) return;
-        // Windows 在透明图像上画灰阶字形，在不透明像素上可用子像素字形。
-        // 将当前页直接画到原样底板上，使动画终点沿用真实窗口的合成顺序。
-        m_finalFrame = m_plate.copy();
-        m_grabbing = true;
-        {
-            QPainter painter(&m_finalFrame);
-            m_target->render(&painter, QPoint(), QRegion(m_target->rect()), QWidget::DrawChildren);
-        }
-        m_grabbing = false;
-    }
-
     /// 照那一张"起手定住"的图。**只能在 paintEvent 外面调**（在里面抓 = 抓到自己，
     /// 见类头上那一段）。
     void ensureSnapshot() {
@@ -398,7 +386,6 @@ private:
             return;
         }
         setGeometry(at);
-        m_finalFrame = QImage();
         // NOTE: 照进 **QImage**，不用 `grab()`（QPixmap）：`Glass::Backdrop` 认"往 QPixmap 里画"
         // 为截图、按风景底画一张不透明的图（DWM 那层拍不进位图）；往 QImage 里画它走屏上那条路，
         // 只写半透明着色层 —— 照出来的就是屏上那一块真实的像素（连 alpha）。
@@ -431,7 +418,6 @@ private:
     QPointer<QWidget> m_target;   ///< 要抬的那一块（照它、也按它的尺寸定位）。
     QImage m_content;             ///< 起手照的那一张内容（定住，不含底）。
     QImage m_plate;               ///< 它底下那层底（含整窗磨砂的着色层，连 alpha）。
-    QImage m_finalFrame;
     QRect m_snapshotRect;         ///< 照那一张时目标在父控件里的矩形（变了就跟过去重照）。
     bool m_underlay = false;
     qreal m_shift = 0.0;

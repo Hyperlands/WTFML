@@ -1422,8 +1422,11 @@ int UiUiRefreshCheck(QApplication &app) {
             };
             QImage transitionShot;
             if (cover && cover->isVisible()) {
-                if (auto *motion = cover->findChild<QVariantAnimation *>())
+                if (auto *motion = cover->findChild<QVariantAnimation *>()) {
                     motion->setCurrentTime(motion->duration() - 1);
+                }
+                expect(!cover->testAttribute(Qt::WA_OpaquePaintEvent),
+                       "the management animation reveals the live page before its curtain is removed");
                 transitionShot = pageShot();
             }
             Anim::finishPageAppear(tabs);

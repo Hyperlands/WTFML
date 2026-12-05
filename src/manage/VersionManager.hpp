@@ -831,6 +831,9 @@ public:
      */
     QString instanceGameVersion(const QString &instanceId);
 
+    /// 管理列表显示用的版本号，只读本地元数据和版本 JSON。
+    QString instanceDisplayGameVersion(const QString &instanceId) const;
+
     /**
      * @brief 这个实例跑的是哪个 **Minecraft 版本**（`26.2` / `1.21.4`）。
      *
@@ -1483,6 +1486,8 @@ private:
     // 磁盘/网络上的那一份，**原样**，不走继承链。getVersionJson() 和继承链的走法都从
     // 这里取数；下载路径（写 `<id>.json` 落盘）也只用它。
     QJsonObject rawVersionJson(const QString &versionId) const;
+
+    QString resolveInstanceGameVersion(const QString &instanceId, bool forDisplay) const;
 
     // ---- 加载器安装的内部状态机 ----
 
