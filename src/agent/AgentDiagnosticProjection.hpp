@@ -95,6 +95,29 @@ QString scrubLogText(const QString &text);
 /// 本机账户名候选（`USERNAME` / `USER` / 主目录最后一段），只用来做整词替换。
 QStringList localAccountNames();
 
+/// Fabric loader 的模组解析结论：`Immediate reason` / `Reason` / `Fix` 三行。
+///
+/// 验证失败时 `repair.verify` 会把日志尾整段给模型，但结论层只说「进程在达到观察窗口前
+/// 退出」；这三行是 loader 自己给的机器可读结论，抽出来才能直接说清“还差哪一步”（#297）。
+struct ModResolutionFindings {
+    QString immediateReason;   ///< `Immediate reason:` 后面那段（已剥掉外层方括号）
+    QString reason;            ///< `Reason:` 后面那段
+    QStringList add;           ///< `Fix:` 里的 add 列表
+    QStringList remove;
+    QStringList replace;
+
+    bool isEmpty() const {
+        return immediateReason.isEmpty() && reason.isEmpty() && add.isEmpty() &&
+               remove.isEmpty() && replace.isEmpty();
+    }
+    /// 第一条冲突（`reason` 的第一项，没有就退到 `immediateReason`）；空 = 没有。
+    QString firstConflict() const;
+    QJsonObject toJson() const;
+};
+
+/// 从日志文本里抽这三行；没有就回空结构。纯函数：不读盘、不联网。
+ModResolutionFindings modResolutionFindings(const QString &logText);
+
 /// 启动诊断 → 允许进模型上下文的 JSON。`report.findings` 的 `detail` 只过 sanitize 后再给。
 QJsonObject startup(const StartupDiagnosis::Report &report, const InstanceFacts &facts,
                     QList<Evidence> *evidence);

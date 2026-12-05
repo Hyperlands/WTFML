@@ -806,6 +806,13 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             (AgentToolError::isTerminal(result) || !info.retryable)) {
             sealHardFailure(routed, result);
         }
+        // 验证没过：现场已经被这一轮改动过，原来那份崩溃快照不再代表现在。
+        // 直接给一次追加额度，省掉 workflow.requestBudget 那一轮（#297）。
+        if (internal == QStringLiteral("repair.verify") ||
+            internal == QStringLiteral("instance.testLaunch")) {
+            m_bonus[QStringLiteral("diagnostics.crashSnapshot")] =
+                m_bonus.value(QStringLiteral("diagnostics.crashSnapshot"), 0) + 1;
+        }
     }
     if (wasBlocked) m_phase = Phase::Blocked;
     else advancePhase(internal, result);

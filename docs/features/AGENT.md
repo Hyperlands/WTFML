@@ -207,7 +207,7 @@ agent/
 | --- | --- |
 | 状态机 | `collecting → diagnosing → solution_ready → (verifying) → completed`，另有 `blocked`（模型显式上报缺能力/权限/信息）与 `failed`；状态行跟着对话显示 |
 | 参数校验 | 派发前按注册表 JSON Schema 判；错误指出具体字段与允许值，不派发。`minItems` / `items` 也照判 |
-| 调用预算 | 按工具计次。按**故障事件**计的（`diagnostics.crashSnapshot` / `diagnostics.crash` / `crash.readFull`）整个处置只给一次；按**状态**计的（`mods.analyzeCompatibility`、`logs.*`、`instance.testLaunch` 等）在写盘/启动/事务之后回额度。用完回一条带 `workflow.requestBudget` 提示的错误，不是硬拒绝 |
+| 调用预算 | 按工具计次。按**故障事件**计的（`diagnostics.crashSnapshot` / `diagnostics.crash` / `crash.readFull`）整个处置只给一次；按**状态**计的（`mods.analyzeCompatibility`、`logs.*`、`instance.testLaunch` 等）在写盘/启动/事务之后回额度。用完回一条带 `workflow.requestBudget` 提示的错误，不是硬拒绝。`repair.verify` / `instance.testLaunch` 失败时自动给 `diagnostics.crashSnapshot` 追加 1 次（现场已被这一轮改动过，原来那份快照不再代表现在），不用再走 `workflow.requestBudget` |
 | 追加预算 | `workflow.requestBudget({tool, reason, extraCalls})`：写明理由才批，批多少记进审计 |
 | 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行。同一个 assistant 消息里（同一批）同参的重复调用也只执行一次：后发的直接复用本批上一条结果，**成功失败都算**，不把同一个错再撞一遍 |
 | 状态失效 | 成功的写/启停/测试启动/事务开合让 `epoch` +1，同时清掉去重缓存与按状态计的预算 |
@@ -425,7 +425,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | --- | --- | --- |
 | `repair.begin` | 复制隔离工作区、记录源实例基线；返回 `transactionId` / `workspaceId`；可选 `symptomKey`（从 `diagnostics.crashSnapshot` 的 `signature` 抄来，只允许 `[A-Za-z0-9_.:+\|-]`、≤160 字符；空白先归一成 `_`） | 每次 |
 | `repair.diff` | 比较工作区与基线，列新增/修改/删除、哈希和配置预览 | 自动 |
-| `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务。里程碑只接受 `process_started` / `main_menu`（`world_loaded` 要 `quickPlay.world`，只有 `instance.testLaunch` 能传）；没达标时超时回 `timeout`、其余回 `verification_failed`。顶层直接给 `success` / `milestone` / `exitCode` / `crashDetected` / `logArtifactId` / `logTail`：**日志尾已脱敏摆在结果里**，要看全文走 `artifact.read`，不需要去猜工作区路径 | 事务内自动 |
+| `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务。里程碑只接受 `process_started` / `main_menu`（`world_loaded` 要 `quickPlay.world`，只有 `instance.testLaunch` 能传）；没达标时超时回 `timeout`、其余回 `verification_failed`。顶层直接给 `success` / `milestone` / `exitCode` / `crashDetected` / `logArtifactId` / `logTail`：**日志尾已脱敏摆在结果里**，要看全文走 `artifact.read`，不需要去猜工作区路径。日志尾里 Fabric loader 的 `Immediate reason` / `Reason` / `Fix` 三行另抽成 `modResolution`（`firstConflict` / `add` / `remove` / `replace`），没过时 `summary` 直接写第一条冲突，`evidence[].excerpt` 也用它，不再只说「进程在达到观察窗口前退出」 | 事务内自动 |
 | `repair.finish` | `commit` 先核对源文件哈希、备份、原子重放差异；`rollback` 只丢弃工作区 | commit 每次；rollback 自动 |
 | `repair.status` | 列活动/中断事务、状态、验证结果；不返回本机路径 | 自动 |
 

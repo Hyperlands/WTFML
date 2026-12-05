@@ -7,6 +7,7 @@
 
 #include "AgentApprovalPolicy.hpp"
 #include "AgentAutoSafe.hpp"
+#include "AgentDiagnosticProjection.hpp"
 #include "AgentEgressPolicy.hpp"
 #include "AgentRedaction.hpp"
 #include "AgentRepairCases.hpp"
@@ -543,10 +544,22 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
             AgentToolResult result;
             result.status = summary.ok ? AgentToolResult::Status::Ok
                                        : AgentToolResult::Status::Error;
-            result.summary = summary.ok ? QStringLiteral("事务验证通过。")  // i18n-ignore
-                                        : (summary.problem.isEmpty()
-                                               ? QStringLiteral("事务验证没有达到目标。")  // i18n-ignore
-                                               : summary.problem);
+            // 没过时把 loader 自己给的结论摆到摘要里：不然模型只看到「没达到目标」，
+            // 真因得自己去 2K 字符的日志尾里抠（#297）。
+            const AgentDiagnosticProjection::ModResolutionFindings findings =
+                AgentDiagnosticProjection::modResolutionFindings(
+                    verification.value(QStringLiteral("logTail")).toString());
+            if (summary.ok) {
+                result.summary = QStringLiteral("事务验证通过。");  // i18n-ignore
+            } else if (!findings.firstConflict().isEmpty()) {
+                result.summary = QCoreApplication::translate(
+                                     "AgentRepairToolEngine", "事务验证没有达到目标：%1")
+                                     .arg(findings.firstConflict());
+            } else {
+                result.summary = summary.problem.isEmpty()
+                                     ? QStringLiteral("事务验证没有达到目标。")  // i18n-ignore
+                                     : summary.problem;
+            }
             // 顶层给一份能直接读的结论（`verification` 里那份保留全部细节）：
             // 模型不需要自己去工作区里找日志，也不需要从 runs[] 里挑字段。
             result.data = QJsonObject{
@@ -564,6 +577,7 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                 {QStringLiteral("logArtifactId"),
                  verification.value(QStringLiteral("logArtifactId"))},
                 {QStringLiteral("logTail"), verification.value(QStringLiteral("logTail"))},
+                {QStringLiteral("modResolution"), findings.toJson()},
                 {QStringLiteral("evidence"), verification.value(QStringLiteral("evidence"))},
             };
             if (!summary.ok) {

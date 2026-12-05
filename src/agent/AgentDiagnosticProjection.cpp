@@ -176,6 +176,121 @@ QString scrubLogText(const QString &text) {
     return scrubIdentifiers(scrubPaths(text), localAccountNames());
 }
 
+namespace {
+
+/// 剥掉整段外面的那对方括号（`[A, B]` → `A, B`）；不是整段包着就原样回。
+QString stripOuterBrackets(const QString &text) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.size() < 2 || !trimmed.startsWith(QLatin1Char('[')) ||
+        !trimmed.endsWith(QLatin1Char(']'))) {
+        return trimmed;
+    }
+    int depth = 0;
+    for (int i = 0; i < trimmed.size(); ++i) {
+        const QChar ch = trimmed.at(i);
+        if (ch == QLatin1Char('[')) ++depth;
+        if (ch == QLatin1Char(']')) {
+            --depth;
+            // 中途就归零：外层方括号不是一对，不能剥。
+            if (depth == 0 && i != trimmed.size() - 1) return trimmed;
+        }
+    }
+    return trimmed.mid(1, trimmed.size() - 2).trimmed();
+}
+
+/// 按顶层逗号拆（方括号 / 圆括号里的逗号不算）。
+QStringList splitTopLevel(const QString &text) {
+    QStringList items;
+    QString current;
+    int depth = 0;
+    for (const QChar ch : text) {
+        if (ch == QLatin1Char('[') || ch == QLatin1Char('(')) ++depth;
+        if (ch == QLatin1Char(']') || ch == QLatin1Char(')')) --depth;
+        if (ch == QLatin1Char(',') && depth <= 0) {
+            if (!current.trimmed().isEmpty()) items.append(current.trimmed());
+            current.clear();
+            continue;
+        }
+        current.append(ch);
+    }
+    if (!current.trimmed().isEmpty()) items.append(current.trimmed());
+    return items;
+}
+
+/// 找到 @p marker 所在的那一行，返回它后面的原文；没有就空。
+QString valueAfterMarker(const QString &logText, const QString &marker) {
+    const QStringList lines = logText.split(QChar(10));
+    for (const QString &line : lines) {
+        const int at = line.indexOf(marker);
+        if (at < 0) continue;
+        return line.mid(at + marker.size()).trimmed();
+    }
+    return {};
+}
+
+/// `Fix:` 行里 `add [` / `remove [` / `replace [` 后面那一段的顶层条目。
+QStringList fixList(const QString &fixLine, const QString &key) {
+    const int at = fixLine.indexOf(key + QStringLiteral(" ["));
+    if (at < 0) return {};
+    const int open = fixLine.indexOf(QLatin1Char('['), at);
+    int depth = 0;
+    int end = fixLine.size();
+    bool matched = false;
+    for (int i = open; i < fixLine.size(); ++i) {
+        const QChar ch = fixLine.at(i);
+        if (ch == QLatin1Char('[')) ++depth;
+        if (ch == QLatin1Char(']')) {
+            --depth;
+            if (depth == 0) {
+                end = i;
+                matched = true;
+                break;
+            }
+        }
+    }
+    QString content = fixLine.mid(open + 1, end - open - 1);
+    // Fabric 的版本区间写成 `[0.20.1,∞)`：整行方括号本来就不配平，配不平时按行尾收，
+    // 再把外层列表那个收尾的 `]` 去掉（真机 12-04 的 `Fix:` 行就是 11 个 `[` 10 个 `]`）。
+    if (!matched && content.endsWith(QLatin1Char(']'))) content.chop(1);
+    return splitTopLevel(content);
+}
+
+}  // namespace
+
+QString ModResolutionFindings::firstConflict() const {
+    const QStringList fromReason = splitTopLevel(reason);
+    if (!fromReason.isEmpty()) return fromReason.constFirst();
+    const QStringList fromImmediate = splitTopLevel(immediateReason);
+    return fromImmediate.isEmpty() ? QString() : fromImmediate.constFirst();
+}
+
+QJsonObject ModResolutionFindings::toJson() const {
+    QJsonObject json;
+    if (!immediateReason.isEmpty()) json.insert(QStringLiteral("immediateReason"), immediateReason);
+    if (!reason.isEmpty()) json.insert(QStringLiteral("reason"), reason);
+    if (!add.isEmpty()) json.insert(QStringLiteral("add"), QJsonArray::fromStringList(add));
+    if (!remove.isEmpty()) json.insert(QStringLiteral("remove"), QJsonArray::fromStringList(remove));
+    if (!replace.isEmpty()) json.insert(QStringLiteral("replace"), QJsonArray::fromStringList(replace));
+    const QString first = firstConflict();
+    if (!first.isEmpty()) json.insert(QStringLiteral("firstConflict"), first);
+    return json;
+}
+
+ModResolutionFindings modResolutionFindings(const QString &logText) {
+    ModResolutionFindings findings;
+    if (logText.isEmpty()) return findings;
+    findings.immediateReason =
+        stripOuterBrackets(valueAfterMarker(logText, QStringLiteral("Immediate reason:")));
+    findings.reason = stripOuterBrackets(valueAfterMarker(logText, QStringLiteral("Reason:")));
+    const QString fix = valueAfterMarker(logText, QStringLiteral("Fix:"));
+    if (!fix.isEmpty()) {
+        findings.add = fixList(fix, QStringLiteral("add"));
+        findings.remove = fixList(fix, QStringLiteral("remove"));
+        findings.replace = fixList(fix, QStringLiteral("replace"));
+    }
+    return findings;
+}
+
 QJsonObject startup(const StartupDiagnosis::Report &report, const InstanceFacts &facts,
                     QList<Evidence> *evidence) {
     QJsonObject counts;
