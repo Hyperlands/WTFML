@@ -2,7 +2,7 @@
  * @file UiWindowMotionCheck.cpp
  * @brief 开关程序「雾散开」（`ui/WindowMotion`）：
  * 1. 开场：`armOpening()` 把四组内容藏起（占位）、柔光关掉、品牌标空着；时间线跑完各组回到原位且可见、
- *    占位标记还原、柔光颜色还原、品牌标写完、风景淡到 1、幕布都收掉。
+ *    占位标记还原、柔光从淡渐亮到原色（#310）、品牌标写完、风景淡到 1、幕布都收掉。
  * 2. 关窗合雾：动效关着 / 不可见 / 最小化时直接放行；正常时第一次拦下、途中再关吞掉、播完自己关窗，
  *    Done 之后不再拦。
  * 3. `PageCurtain` 放开负偏移之后，换页那一发照旧：内容顶边从不被裁掉（偏移从不为负）。
@@ -105,6 +105,7 @@ int UiWindowMotionCheck(QApplication &) {
         // 途中逐帧看：柔光亮着时，启动按钮那一格不能还压着幕布（#171：幕布格子里是没柔光的底板，
         // 下沿两角缺一块）。
         int glowUnderCurtain = 0;
+        QList<qreal> glowAlphas;
         {
             QElapsedTimer clock;
             clock.start();
@@ -113,11 +114,25 @@ int UiWindowMotionCheck(QApplication &) {
                     for (const QWidget *c : launch->parentWidget()->findChildren<QWidget *>(
                              QStringLiteral("wtfmlPageCurtain"), Qt::FindDirectChildrenOnly))
                         if (c->isVisible() && c->geometry().intersects(launch->geometry())) ++glowUnderCurtain;
+                // #310：柔光要从 0 渐到原色（kGlowMs），不能一开就满。记下开着时的每一次取样。
+                if (glow != nullptr && glow->isEnabled()) glowAlphas << glow->color().alphaF();
                 wait(8);
             }
         }
         check(glowUnderCurtain == 0, "开场 启动按钮的柔光等它那块幕布收掉才亮（#171 下沿两角）",
               QStringLiteral("柔光亮着、幕布还在的取样 %1 次").arg(glowUnderCurtain));
+        {
+            // #310：渐亮那条 QVariantAnimation 起止值类型不一（double 0.0 / float alphaF()）时 Qt 不插值、
+            // 一次 valueChanged 都不发，柔光 setEnabled(true) 那一刻就按原色满亮，阴影「跳」出来。
+            const qreal full = glowColor.alphaF();
+            const bool rampsUp = !glowAlphas.isEmpty() && glowAlphas.first() < full * 0.5 &&
+                                 std::any_of(glowAlphas.cbegin(), glowAlphas.cend(),
+                                             [full](qreal a) { return a > 0.05 && a < full - 0.05; });
+            QStringList seen;
+            for (qreal a : std::as_const(glowAlphas).mid(0, 12)) seen << QString::number(a, 'f', 2);
+            check(rampsUp, "开场 启动按钮的柔光从淡到原色渐亮，不是一开就满（#310 阴影跳变）",
+                  QStringLiteral("原色 %1 / 开着时的取样 %2").arg(full, 0, 'f', 2).arg(seen.join(QLatin1Char(' '))));
+        }
 
         QStringList moved, hidden, retain;
         for (auto it = expected.cbegin(); it != expected.cend(); ++it) {

@@ -88,11 +88,16 @@ void armOpening(QWidget *window) {
     const auto lightGlow = [glow]() {
         if (glow == nullptr || glow->isEnabled()) return;
         const QColor full = glow->color();
+        QColor clear = full;
+        clear.setAlpha(0);
+        glow->setColor(clear);  // 动画第一跳要等下一个计时器 tick，开着这一下先从透明起
         glow->setEnabled(true);
         auto *ramp = new QVariantAnimation(glow);
         ramp->setDuration(kGlowMs);
         ramp->setStartValue(0.0);
-        ramp->setEndValue(full.alphaF());
+        // 起止值必须同一类型：Qt 6 的 alphaF() 是 float，和 double 的 0.0 配不上插值器，
+        // 动画一次 valueChanged 都不发，柔光一开就是满色（#310 阴影跳变）。
+        ramp->setEndValue(qreal(full.alphaF()));
         QObject::connect(ramp, &QVariantAnimation::valueChanged, glow, [glow, full](const QVariant &a) {
             QColor c = full;
             c.setAlphaF(a.toReal());
