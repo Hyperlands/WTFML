@@ -77,6 +77,7 @@ bool isStateChangingTool(const QString &internal) {
            internal == QStringLiteral("settings.set") ||
            internal == QStringLiteral("mods.setEnabled") ||
            internal == QStringLiteral("mods.installFix") ||
+           internal == QStringLiteral("mods.remove") ||
            internal == QStringLiteral("instance.repairCore") ||
            internal == QStringLiteral("instance.testLaunch") ||
            internal == QStringLiteral("mods.bisect") ||

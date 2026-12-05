@@ -212,7 +212,7 @@ agent/
 | 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行。同一个 assistant 消息里（同一批）同参的重复调用也只执行一次：后发的直接复用本批上一条结果，**成功失败都算**，不把同一个错再撞一遍 |
 | 状态失效 | 成功的写/启停/测试启动/事务开合让 `epoch` +1，同时清掉去重缓存与按状态计的预算 |
 | 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化 |
-| 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒 |
+| 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒；`mods.remove` 只删事务工作区里的副本，不带 `workspaceId` 一律 `invalid_arguments` |
 | 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId`。提交时缺 `transactionId` / `workspaceId` 的报错直接把模板写出来（`{"$from":"step:0.result.data.transactionId"}`）并指明是第几步 `repair.begin` 的输出 |
 | 结果入账 | 同步返回、逐次审批放行、本会话放行、异步完成四个出口走同一处记账：计划步骤结果、证据、事务/工作区、里程碑、阶段与操作流水。审批或异步拿到的 `repair.begin` 结果同样入账，下一步的 `$from` 才取得到 `workspaceId`；复用证据的步骤也按步号记一份完整 `data` |
 | 审批与状态 | 放行后只有真的改了实例状态（写盘 / 启停 / 启动测试 / 事务）才让 `epoch` +1；只读平台查询放行后去重缓存与按状态计的预算都保留 |
@@ -294,7 +294,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 - 不记：只读工具（实例/日志/崩溃/模组清单/设置读/Java/备份列表/修复状态/文件读）、联网、MCP、固定诊断命令。
 - 开始就记：`instance.integrity`、`mods.verifyFiles`（Integrity）、`backup.create/restore`（Backup）、`mods.installFix`（Download）、`mods.analyzeCompatibility`、`instance.testLaunch`、`mods.bisect`（Other；测试启动不记成 Launch）。
-- 弹确认才记：`fs.write`、`mods.setEnabled`、`settings.set`。Auto-safe 自动放行不弹确认，不记。
+- 弹确认才记：`fs.write`、`mods.setEnabled`、`mods.remove`、`settings.set`。Auto-safe 自动放行不弹确认，不记。
 - 计划任务：`workflow.submitPlan` 获批时建「智能体修复计划：实例」，详情是目标，步骤是计划步骤（理由截 60 字，空理由用工具名）；计划内的步骤（含 Auto-safe 放行的）只推进这一项，不另记。
 - 状态：等确认 → 等待用户「等待确认」；执行 → 进行中；回合结束而计划未完 → 等待用户「等待在会话中继续」；拒绝 → 已取消（「已拒绝，未修改任何内容。」/「已拒绝第 N 步，计划未继续。」）；停止或离开智能体页 → 已取消（HUD 会话不受「离开智能体页」影响）；工作流失败 → 失败（带原因）；`workflow.finish` → 已完成；换会话 / 换模式 → 已取消「计划已作废。」。
 - 任务中心「取消」：停掉当前回复；计划任务另把工作流标为失败（「已在任务中心取消。」）。`repair.finish` 写回期间不能取消。不回滚未提交的修复事务，详情写「修复事务未提交，原实例未改动。」。
@@ -319,7 +319,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `local_read` 本地只读诊断 | `diagnostics.*`、`logs.*`、`instance.context`、`java.list`、`command.diagnose` | 自动 | — |
 | `platform_query` 外部平台查询 | `mods.analyzeCompatibility` / `verifyFiles` / `listVersions` / `resolveProject` / `resolveCompatibleSet`、`resources.search` | 逐次 | 只有 `resources.search` 可以（同会话同实例） |
 | `web_source` 联网读 | `web.search` / `web.fetch` | 逐次 | 可以（按 host，见下） |
-| `workspace_write` 工作区修改 | 带 `workspaceId` 的 `fs.write` / `mods.setEnabled` / `mods.installFix` / `settings.set` | 逐次 | 不可以 |
+| `workspace_write` 工作区修改 | 带 `workspaceId` 的 `fs.write` / `mods.setEnabled` / `mods.remove` / `mods.installFix` / `settings.set` | 逐次 | 不可以 |
 | `external_mcp` 外部 MCP | `mcp__<serverId>__<tool>` | 逐次 | **不可以**（永远逐次，不可批量） |
 | `real_version_write` 真实 `versions/` 写入 | `loader.install` / `attach` / `rollback`，以及**不带**工作区的写（直接落到真实实例上） | 逐次 | **不可以** |
 | `shared_library_write` 共享 `libraries/` 写入 | `instance.repairCore` | 逐次 | **不可以** |
@@ -364,7 +364,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>`。`source` 只收日志来源键（`auto`/`instance`/`shared`/`launcher`），不是文件路径；返回值带 `resolvedSource`（就是那个键）。来源不存在时报 `not_found` 并列出可用键 |
 | `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小；超长行只返回前 `maxChars` 个字符（受单行 4000 字符上限约束）并标 `truncatedLine: true`，`nextStartLine` 前进到下一行。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
-| `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取 |
+| `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取。`files` 里每条带 `enabled`，顶层另给 `enabledCount` / `disabledCount`，禁用文件不参与依赖判定（重复 mod 只算 `warning`） |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
 | `instance.integrity` | 8 秒预算，超时回部分结果；只给分组计数 |
 | `mods.list` | 默认给启用/停用数；`detail=full` 列文件名并逐次确认，≤2000 |
@@ -379,12 +379,13 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | --- | --- |
 | `settings.set` | 白名单键：`memory.auto/xmx/xms`、`java.autoSelect`、`java.path`、`args.extraJvm`、`launch.afterLaunch/showGameLog/processPriority`；审批卡写旧值→新值；Xmx 512–65536、Xms 256–65536；带 `workspaceId` 时宿主读不到该键当前值就当场拒（`unsupported_operation`），不发审批卡 |
 | `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖 |
+| `mods.remove` | 只删**事务工作区**里的一个 `.jar` / `.jar.disabled`（`workspaceId` 必填，不带就 `invalid_arguments`）；工作区必须属于活动事务，否则 `transaction_conflict`。删除进 `repair.diff`（`deleted`），提交时由事务先备份再删源文件，回滚即丢弃工作区。找不到文件回 `not_found`，不弹卡 |
 | `backup.create` | 范围 config/mods/options/servers；流式拷贝，范围内的文件全部列入；单次 ≤512 MB 在计划阶段就判（加空间预检，超出整次失败、不出确认卡）；读不到的文件列进 `skipped`；确认卡的文件清单最多列 50 个，超出用总数带过，不再静默略过；写进 `cache/backups/files` |
 | `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙或有活动修复事务时拒绝；恢复前先做备份，失败回滚；修复备份会删掉修复新增的文件（只删内容没变过的，修复后又被改过的保留并在结果里列出）、把启动设置改回旧值（修复后被玩家改过的那几项不动）；路径越界/绝对路径/链接拒绝 |
-| `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝 |
+| `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`/`replace`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝。`replace` 列出装完要删掉的旧文件名（最多 20 个，只能是 `mods/` 下的 `.jar` / `.jar.disabled`，带路径分隔符的在校验期就 `invalid_arguments`）：复制全成功才删，刚装上的那份与工作区里没有的那几条跳过并记进 `replaceSkipped`，删掉的记进 `replaced`；旧文件删不掉时整步报错并提示改用 `mods.remove` |
 | `instance.repairCore` | 复用 `VersionManager::repairVersionFiles()` 重下客户端 jar、库和资源索引；每次审批；事务活动期间拒绝 |
 | `mods.listVersions` | 每次（平台查询） | 列出项目在当前 Minecraft/加载器下的可用版本（平台查询没能开始时**照实回宿主写下的原因**：版本认不出、来源矛盾、缺项目号；宿主没写原因才回「无法开始查询版本列表。」）：`versionId` / 版本号 / 支持的游戏版本与加载器 / 文件（`fileName`、`primary`、`sha1`、大小、`available`）/ 依赖（`projectId`、`versionId`、`dependencyType` = required / optional / incompatible / embedded）。**不返回下载地址** —— 地址只在 `installFix` 里本地解析。带过滤与分页：`versionType`（release / beta / alpha）筛发布状态，`cursor` 翻页（上一页回 `nextCursor`），排序是"稳定版优先 → 版本号降序"，`limit` 只影响一页多少条而不是总量；结果里同时给 `total` 与 `filtered` |
-| `mods.resolveProject` | 每次（平台查询） | 把本地模组解析成平台项目号：按 `modId` 或 `fileName` 在 `mods/` 里找到那一个 jar，算 SHA-1，再让 Modrinth 按哈希认领。**不按名字猜**；本地找不到、哈希算不出、平台没认出，分别回 `not_found` / `integrity_failure` / `not_found`，不编项目号。认领成功给 `projectId` / `versionId` / `versionNumber` / `matchedBy=sha1` |
+| `mods.resolveProject` | 每次（平台查询） | 把本地模组解析成平台项目号：按 `modId` 或 `fileName` 在 `mods/` 里找到那一个 jar，算 SHA-1，再让 Modrinth 按哈希认领。**不按名字猜**；本地找不到、哈希算不出、平台没认出，分别回 `not_found` / `integrity_failure` / `not_found`，不编项目号。认领成功给 `projectId` / `versionId` / `versionNumber` / `matchedBy=sha1` 与该文件的 `enabled`。按 `modId` 认时**跳过已禁用文件**（它不加载，拿它的哈希认领会让模型以为那个版本装着）；只剩禁用文件时回 `not_found` + `disabledOnly=true`，不发平台请求。点名 `fileName` 时不跳 |
 | `mods.resolveCompatibleSet` | 每次（平台查询） | 兼容版本集求解：`targets[{projectId, modId}]` + `keep[]` + `allowDisable`。逐个目标拉候选版本，再在本地做确定性的回溯求解（`depends` / `breaks` / 嵌套 `provides` / 游戏版本 / 加载器）。候选声明的 `depends` / `breaks` 是 Modrinth **项目号**，已装模组按 mod id 与 `provides` 登记，所以求解前先按 `targets` 与候选自身的 `projectId`/`modId` 把项目号换成 mod id；换不出来的记进 `unknownMapping[]`，按"不认识"处理，**不判缺前置**。返回 `solved` / `changes[]`（keep / enable / disable / upgrade / downgrade / install）/ `selectedVersions` / `disabledMods` / `unsatisfiedConstraints[]` / `unknownMapping[]` / `explanation` / `verificationRequired`。代价按"禁用 100 > 换版本 10 > 新装 1"排，所以先少禁用再少改；无解或搜索被上限截断时如实说，不猜版本号（`errorCode` 分别是 `no_solution` / `timeout`）。只读：不装、不改盘 |
 | `mods.dependencyGraph` | 自动（本地声明） | 按需取依赖图：节点 = 文件提供的 id（自己的 + `provides` + 嵌套 JAR），边带语义（`depends` / `breaks` / `provides` / `nested`）、声明原文的版本区间与本地判定（`yes`/`no`/`unknown`）；可传 `modIds` + `depth` 取子图。`graphRef` 绑清单指纹（文件名 + 大小 + 启用状态），清单变了旧图作废并被拒。`mods.analyzeCompatibility` 只回 `graphRef` / `graphHash` / 节点边数 |
 | `mods.listIssues` | 自动（缓存 + 现算清单指纹，不解析 jar、不联网） | 按 `graphRef` 分页取 `mods.analyzeCompatibility` 的问题列表：`offset` 传上一页的 `nextOffset`（默认 0），`limit` 1–50（默认 20）；回 `issues` 那一页、`issueTotal`、`nextOffset`（没有下一页为 `null`）与 `graphRef`。`graphRef` 与当前缓存不符、还没分析过，或模组清单（文件名 + 大小 + 启停状态）与分析时不同时拒绝，要求重新运行 `mods.analyzeCompatibility`。顺序与去重规则见 §9.4.5 |

@@ -171,13 +171,19 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.installFix"), QCoreApplication::translate("AgentModToolEngine", "修复模组文件"),
         QStringLiteral("只接受 projectId/versionId/expectedSha1：本地解析下载地址，下载到暂存目录，"  // i18n-ignore
-                       "校验大小和 SHA-1 后写进事务工作区（可补齐必需前置）；没有活动事务时拒绝。"),  // i18n-ignore
+                       "校验大小和 SHA-1 后写进事务工作区（可补齐必需前置）；没有活动事务时拒绝。"  // i18n-ignore
+                       "replace 列出装完要删掉的旧文件名，换版本时与安装合成一步。"),  // i18n-ignore
         AgentRisk::Write,
         objectSchema({QStringLiteral("projectId"), QStringLiteral("workspaceId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
                       {QStringLiteral("versionId"), stringField(QStringLiteral("string"), 64)},
                       {QStringLiteral("expectedSha1"), stringField(QStringLiteral("string"), 40)},
                       {QStringLiteral("workspaceId"), stringField(QStringLiteral("string"), 80)},
+                      {QStringLiteral("replace"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
+                                   {QStringLiteral("maxItems"), 20},
+                                   {QStringLiteral("items"),
+                                    stringField(QStringLiteral("string"), 260)}}},
                       {QStringLiteral("installDependencies"), boolField()}})));
     list.append(spec(
         QStringLiteral("mods.bisect"),
@@ -428,6 +434,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         const LocalScan scan =
             scanMods(pending.modsDir, pending.mods, pending.target, 5000, false);
         const AgentModCompat::InstalledFile *match = nullptr;
+        bool disabledOnly = false;
         for (const AgentModCompat::InstalledFile &file : scan.files) {
             if (!wantFileName.isEmpty()) {
                 if (file.fileName.compare(wantFileName, Qt::CaseInsensitive) == 0) {
@@ -436,10 +443,15 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                 }
                 continue;
             }
-            if (file.declaration.modId.compare(wantModId, Qt::CaseInsensitive) == 0) {
-                match = &file;
-                break;
+            if (file.declaration.modId.compare(wantModId, Qt::CaseInsensitive) != 0) continue;
+            // 按 mod id 认时跳过已禁用的文件：它不加载，拿它的哈希去认项目号会让模型
+            // 以为那个版本“装着”。点名 fileName 时不跳 —— 模型指名要这个文件。
+            if (!file.enabled) {
+                disabledOnly = true;
+                continue;
             }
+            match = &file;
+            break;
         }
         if (match == nullptr) {
             AgentToolResult missing;
@@ -456,6 +468,15 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             missing.data = QJsonObject{{QStringLiteral("errorCode"), QStringLiteral("not_found")},
                                        {QStringLiteral("modId"), wantModId},
                                        {QStringLiteral("fileName"), wantFileName}};
+            if (disabledOnly) {
+                missing.summary = QCoreApplication::translate(
+                                      "AgentModToolEngine",
+                                      "mods/ 里只有已禁用的 %1；禁用文件不参与哈希认领，"
+                                      "先启用或按文件名解析。")
+                                      .arg(wantModId);
+                missing.error.message = missing.summary;
+                missing.data.insert(QStringLiteral("disabledOnly"), true);
+            }
             return missing;
         }
         if (match->sha1.trimmed().isEmpty()) {
@@ -475,6 +496,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                                               : match->declaration.modId;
         pending.wantFileName = match->fileName;
         pending.resolvedSha1 = match->sha1.trimmed().toLower();
+        pending.resolvedEnabled = match->enabled;
         if (m_modHost == nullptr) return startResolveProject(pending);
         const QString reason = QCoreApplication::translate(
             "AgentModToolEngine", "向 Modrinth 发送 1 个模组文件的 SHA-1，用于识别所属项目。");
@@ -728,6 +750,25 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             call.arguments.value(QStringLiteral("expectedSha1")).toString().trimmed().toLower();
         pending.installDependencies =
             call.arguments.value(QStringLiteral("installDependencies")).toBool(true);
+        // `replace` 现在就校：名字要安全、后缀要对、不能与本次要装的文件名撞上。
+        // 放在弹审批之前 —— 写错的清单不该先让用户确认一次再报错。
+        for (const QJsonValue &value : call.arguments.value(QStringLiteral("replace")).toArray()) {
+            const QString name = value.toString().trimmed();
+            if (name.isEmpty()) continue;
+            if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\')) ||
+                name.contains(QLatin1Char(':')) ||
+                (!name.endsWith(QStringLiteral(".jar")) &&
+                 !name.endsWith(QStringLiteral(".jar.disabled")))) {
+                AgentToolResult bad = errorResult(
+                    Agent::ErrorKind::ToolError,
+                    QCoreApplication::translate("AgentModToolEngine",
+                                                "replace 只能列 mods/ 下的 .jar / .jar.disabled 文件名（%1）。")
+                        .arg(name));
+                bad.data.insert(QStringLiteral("errorCode"), QStringLiteral("invalid_arguments"));
+                return bad;
+            }
+            pending.replaceFiles.append(name);
+        }
         const QString summary =
             QCoreApplication::translate("AgentModToolEngine", "修复模组：%1%2 → 事务工作区 %3")
                 .arg(pending.projectId,

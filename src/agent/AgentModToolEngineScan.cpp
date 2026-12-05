@@ -601,7 +601,9 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
         issues.append(value);
     }
     QJsonArray files;
+    int disabledCount = 0;
     for (const AgentModCompat::InstalledFile &file : scan.files) {
+        if (!file.enabled) ++disabledCount;
         files.append(QJsonObject{{QStringLiteral("fileName"), file.fileName},
                                  {QStringLiteral("enabled"), file.enabled},
                                  {QStringLiteral("bytes"), double(file.bytes)},
@@ -639,6 +641,9 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
                            {QStringLiteral("truncated"),
                             scan.truncated || analysis.truncated || run.pending.modsTruncated},
                            {QStringLiteral("files"), files},
+                           // 禁用文件不加载：单独报数，模型不必自己数 `enabled: false`。
+                           {QStringLiteral("enabledCount"), int(files.size()) - disabledCount},
+                           {QStringLiteral("disabledCount"), disabledCount},
                            {QStringLiteral("platform"), platform},
                            {QStringLiteral("target"),
                             QJsonObject{{QStringLiteral("gameVersion"), run.pending.target.gameVersion},

@@ -11,6 +11,7 @@
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentRepairCases.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
@@ -34,6 +35,12 @@ Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments = {}) 
     call.name = name;
     call.arguments = arguments;
     return call;
+}
+
+void writeFile(const QString &path, const QByteArray &bytes) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly)) file.write(bytes);
 }
 
 AgentToolContext contextFor() {
@@ -250,6 +257,106 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("sodium.jar"),
                   "启动器工具：结果里写的是新文件名",
                   toggle.data.value(QStringLiteral("fileName")).toString());
+            workspaces.cleanup(workspace.id, nullptr);
+        }
+    }
+
+    // ---------- mods.remove：只删事务工作区里的副本（#298） ----------
+    {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = contextFor().instanceId;
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+        const QString modsInWorkspace = workspace.rootPath + QStringLiteral("/versions/") +
+                                        workspace.versionId + QStringLiteral("/mods");
+        QDir().mkpath(modsInWorkspace);
+        QString problem;
+        const bool created = workspaces.create(workspace, &problem);
+        check(created, "启动器工具：建一个 mods.remove 的工作区", problem);
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = contextFor().instanceId;
+        record.workspaceId = workspace.id;
+        record.state = QStringLiteral("ready");
+        record.scopes = QStringList{QStringLiteral("mods")};
+        check(created && transactions.create(record, &problem),
+              "启动器工具：给 mods.remove 开一个活动事务", problem);
+        if (created) {
+            writeFile(modsInWorkspace + QStringLiteral("/old.jar"), QByteArrayLiteral("jar"));
+            writeFile(modsInWorkspace + QStringLiteral("/stale.jar.disabled"),
+                      QByteArrayLiteral("jar"));
+
+            // 不带 workspaceId：只删工作区，没有就拒。
+            const AgentToolResult noWorkspace = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("old.jar")}}));
+            check(noWorkspace.status == AgentToolResult::Status::Error &&
+                      noWorkspace.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("invalid_arguments"),
+                  "★★★★ mods.remove 不带 workspaceId 时拒绝", noWorkspace.summary);
+
+            // 后缀不对：拒。
+            const AgentToolResult badSuffix = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("old.zip")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(badSuffix.status == AgentToolResult::Status::Error &&
+                      badSuffix.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("invalid_arguments"),
+                  "mods.remove 只收 .jar / .jar.disabled", badSuffix.summary);
+
+            // 工作区里没有这个文件：not_found，不弹卡。
+            const AgentToolResult missing = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("ghost.jar")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(missing.status == AgentToolResult::Status::Error &&
+                      missing.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("not_found") &&
+                      approvalIdOf(missing).isEmpty(),
+                  "mods.remove 找不到文件时回 not_found，不弹卡", missing.summary);
+
+            // 真删：审批后文件从工作区消失。
+            AgentToolResult asked = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("old.jar")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(asked.status == AgentToolResult::Status::ApprovalRequired,
+                  "mods.remove 要审批", asked.summary);
+            const AgentToolResult removed = tools.resolveApproval(approvalIdOf(asked), true);
+            check(removed.status == AgentToolResult::Status::Ok &&
+                      removed.data.value(QStringLiteral("removed")).toBool() &&
+                      !QFileInfo::exists(modsInWorkspace + QStringLiteral("/old.jar")),
+                  "★★★★ mods.remove 删掉工作区里的文件", removed.summary);
+
+            asked = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("stale.jar.disabled")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            const AgentToolResult removedDisabled =
+                tools.resolveApproval(approvalIdOf(asked), true);
+            check(removedDisabled.status == AgentToolResult::Status::Ok &&
+                      !QFileInfo::exists(modsInWorkspace +
+                                         QStringLiteral("/stale.jar.disabled")),
+                  "mods.remove 也收 .jar.disabled", removedDisabled.summary);
+
+            // 事务收尾后不能再删。
+            check(transactions.updateState(record.id, QStringLiteral("rolled_back"),
+                                           QStringLiteral("测试收尾"), &problem),
+                  "mods.remove：事务回滚落盘", problem);
+            const AgentToolResult afterRollback = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("stale.jar")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(afterRollback.status == AgentToolResult::Status::Error &&
+                      afterRollback.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("transaction_conflict"),
+                  "★★★★ 事务已回滚的工作区不能再删（transaction_conflict）",
+                  afterRollback.summary);
             workspaces.cleanup(workspace.id, nullptr);
         }
     }
