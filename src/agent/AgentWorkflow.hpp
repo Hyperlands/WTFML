@@ -79,6 +79,18 @@ public:
     int nextStepIndex() const;
     void recordResult(const Agent::ToolCall &call, const AgentToolResult &result);
 
+    /// 模型发来的这一发是不是**计划里的那一步**（解析 `$from` 之前判）。
+    ///
+    /// 与 `stepArgumentsMatch` 的区别：那一处比的是执行控制器把 `$from` 换成真值**之后**的
+    /// 参数，键集合必须一模一样；这一处比的是模型原始参数 —— 引用字段模型可以不带
+    /// （值它本来就没有），也可以带一个它自己猜的值（要被真值覆盖），其余静态字段必须逐个
+    /// 相等、也不许多出计划里没有的键。
+    ///
+    /// 为什么要有这一处：执行控制器此前只要工具名对得上就把参数整份换成计划那一步的，
+    /// 于是一批同名调用会被压成同一发 —— 第一发失败后，同批其它几发按同一份参数命中
+    /// 硬错误封口，被误报成「上次已经失败且不可重试」。
+    static bool matchesPlannedStep(const AgentPlanStep &step, const QJsonObject &arguments);
+
     /// 完成闸：缺哪一条就把原因写进 @p problem。
     bool canFinish(QString *problem) const;
     void markFinished();

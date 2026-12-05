@@ -176,6 +176,27 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
                                problem.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "工作区与当前实例不匹配。") : problem,
                                QStringLiteral("not_found"));
         }
+        // 工作区必须属于一个**还在活动**的事务：`repair.begin` 之后的工作区才允许改。
+        // 旧计划里的 `$from` 引用会指到早已回滚的那一份，那时同名文件可能已经是
+        // `.disabled`，报出来的是一条指向文件名的 not_found，模型永远纠正不了（#295）。
+        {
+            AgentRepairTransactionStore transactions;
+            AgentRepairTransactionRecord record;
+            if (!transactions.loadByWorkspace(workspaceId, &record, nullptr) || !record.active()) {
+                return errorResult(
+                    Agent::ErrorKind::ToolError,
+                    QCoreApplication::translate("AgentLauncherTools",
+                                                "这个工作区不属于活动事务（事务 %1，状态 %2），不能再改。"
+                                                "先 repair.begin，再带新的 workspaceId 调用。")
+                        .arg(record.id.isEmpty() ? QCoreApplication::translate(
+                                                       "AgentLauncherTools", "未登记")
+                                                 : record.id,
+                             record.state.isEmpty() ? QCoreApplication::translate(
+                                                          "AgentLauncherTools", "未知")
+                                                    : record.state),
+                    QStringLiteral("transaction_conflict"));
+            }
+        }
         const QString path = workspace.rootPath + QStringLiteral("/versions/") +
                              workspace.versionId + QStringLiteral("/mods/") + fileName;
         if (!QFileInfo(path).isFile()) {

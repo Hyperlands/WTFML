@@ -44,6 +44,7 @@ Resolved resolve(const QJsonObject &arguments, const QJsonObject &deferredArgume
                  const QList<StepResult> &executed);
 
 /// 按 `step:N.result.a.b[0].c` 取值。取不到返回 `QJsonValue::Undefined`。
+/// 同一步有多条结果时取**最后一条**（重跑以最新为准）。
 QJsonValue lookup(const QList<StepResult> &executed, const QString &reference);
 
 /// 这条引用指向的步骤下标（`step:N.…` → N）；写法不对返回 -1。

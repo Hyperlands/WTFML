@@ -212,8 +212,8 @@ agent/
 | 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行。同一个 assistant 消息里（同一批）同参的重复调用也只执行一次：后发的直接复用本批上一条结果，**成功失败都算**，不把同一个错再撞一遍 |
 | 状态失效 | 成功的写/启停/测试启动/事务开合让 `epoch` +1，同时清掉去重缓存与按状态计的预算 |
 | 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化 |
-| 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒 |
-| 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId`。提交时缺 `transactionId` / `workspaceId` 的报错直接把模板写出来（`{"$from":"step:0.result.data.transactionId"}`）并指明是第几步 `repair.begin` 的输出 |
+| 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒。带上的 `workspaceId` 必须属于一个**还在活动**的事务：`mods.setEnabled` 与 `mods.installFix` 都查事务记录，已回滚 / 已提交 / 查不到时回 `transaction_conflict`，不再让旧计划里的引用把写操作派到早已结束的工作区（那里同名文件可能已是 `.disabled`，报出来的是一条指向文件名的 `not_found`） |
+| 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId`。提交时缺 `transactionId` / `workspaceId` 的报错直接把模板写出来（`{"$from":"step:0.result.data.transactionId"}`）并指明是第几步 `repair.begin` 的输出。步骤结果按步号覆盖（同一步重跑以最新一条为准），`workflow.submitPlan` 成功时整份清空 —— 引用只能指回**本次**计划里那几步，不会解析到上一份计划留下的同号结果。解析出的 `transactionId` 与当前活动事务不一致时回 `transaction_conflict`，不派发 |
 | 结果入账 | 同步返回、逐次审批放行、本会话放行、异步完成四个出口走同一处记账：计划步骤结果、证据、事务/工作区、里程碑、阶段与操作流水。审批或异步拿到的 `repair.begin` 结果同样入账，下一步的 `$from` 才取得到 `workspaceId`；复用证据的步骤也按步号记一份完整 `data` |
 | 审批与状态 | 放行后只有真的改了实例状态（写盘 / 启停 / 启动测试 / 事务）才让 `epoch` +1；只读平台查询放行后去重缓存与按状态计的预算都保留 |
 | 受阻终止 | `workflow.reportBlocked` 把工作流推到 `Blocked`，此后 `workflow.finish` 只要求 `report` / `unresolved` 非空，结论是 `needs_user`；不再要求已批准的计划、全执行、已验证 |
@@ -378,7 +378,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 工具 | 关键上限 / 行为 |
 | --- | --- |
 | `settings.set` | 白名单键：`memory.auto/xmx/xms`、`java.autoSelect`、`java.path`、`args.extraJvm`、`launch.afterLaunch/showGameLog/processPriority`；审批卡写旧值→新值；Xmx 512–65536、Xms 256–65536；带 `workspaceId` 时宿主读不到该键当前值就当场拒（`unsupported_operation`），不发审批卡 |
-| `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖 |
+| `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖。带 `workspaceId` 时该工作区必须属于一个活动事务，否则回 `transaction_conflict`（不回指向文件名的 `not_found`） |
 | `backup.create` | 范围 config/mods/options/servers；流式拷贝，范围内的文件全部列入；单次 ≤512 MB 在计划阶段就判（加空间预检，超出整次失败、不出确认卡）；读不到的文件列进 `skipped`；确认卡的文件清单最多列 50 个，超出用总数带过，不再静默略过；写进 `cache/backups/files` |
 | `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙或有活动修复事务时拒绝；恢复前先做备份，失败回滚；修复备份会删掉修复新增的文件（只删内容没变过的，修复后又被改过的保留并在结果里列出）、把启动设置改回旧值（修复后被玩家改过的那几项不动）；路径越界/绝对路径/链接拒绝 |
 | `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝 |

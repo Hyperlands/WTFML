@@ -343,6 +343,20 @@ bool AgentWorkflow::stepAllows(const QString &tool) const {
     return m_steps.at(m_executedSteps).tool == tool;
 }
 
+bool AgentWorkflow::matchesPlannedStep(const AgentPlanStep &step, const QJsonObject &arguments) {
+    // 静态字段必须全在、且逐个相等：少一个就不是这一步（模型漏了计划里写明的参数）。
+    for (auto it = step.arguments.begin(); it != step.arguments.end(); ++it) {
+        if (!arguments.contains(it.key())) return false;
+        if (arguments.value(it.key()) != it.value()) return false;
+    }
+    // 多出来的键只许是引用字段：模型自己猜的值会被真值覆盖，不算“参数对不上”。
+    for (auto it = arguments.begin(); it != arguments.end(); ++it) {
+        if (step.arguments.contains(it.key())) continue;
+        if (!step.deferredArguments.contains(it.key())) return false;
+    }
+    return true;
+}
+
 bool AgentWorkflow::stepArgumentsMatch(const AgentPlanStep &step, const QJsonObject &arguments) {
     // 整份参数对象比：计划这一步的静态参数，加上执行控制器从 `$from` 解析出来填进去的字段。
     // 键集合相同、静态字段的值相同才算。`$from` 字段的取值只有执行控制器能给，计划里存的是

@@ -10,6 +10,7 @@
 
 #include "AgentApprovalPolicy.hpp"
 #include "AgentCrashSnapshot.hpp"
+#include "AgentSessionLog.hpp"
 #include "AgentToolError.hpp"
 
 #include <QCoreApplication>
@@ -498,8 +499,11 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     if (m_workflow != nullptr && planIndex >= 0 &&
         planIndex < m_workflow->planSteps().size()) {
         const AgentPlanStep planned = m_workflow->planSteps().at(planIndex);
+        // 先判「模型这一发是不是计划里的那一步」：只看工具名会把同一批同名调用全压到同一步
+        // 上，第一发失败后其余几发按同一份参数命中封口（#296）。
         if (!planned.deferredArguments.isEmpty() &&
-            AgentToolRegistry::internalName(planned.tool) == internal) {
+            AgentToolRegistry::internalName(planned.tool) == internal &&
+            AgentWorkflow::matchesPlannedStep(planned, call.arguments)) {
             const AgentPlanArguments::Resolved resolved = AgentPlanArguments::resolve(
                 planned.arguments, planned.deferredArguments, m_stepResults);
             if (!resolved.ok) {
@@ -512,7 +516,34 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                 .arg(resolved.failedReference),
                             false, QStringLiteral("missing_required_context"));
             }
+            // 引用取到的是**上一份计划**留下的结果时，id 会指到一个早已结束的事务：派发下去
+            // 只会得到一条指向文件名的 not_found，模型永远纠正不了（#295）。
+            const QString activeTx = m_repairState.transactionId;
+            const QString resolvedTx =
+                resolved.arguments.value(QStringLiteral("transactionId")).toString();
+            if (!activeTx.isEmpty() && !resolvedTx.isEmpty() && resolvedTx != activeTx) {
+                return fail(QCoreApplication::translate(
+                                "AgentExecutionController",
+                                "第 %1 步引用的 %2 属于已经结束的事务（当前活动事务是 %3），这一步未执行。")
+                                .arg(planIndex + 1)
+                                .arg(resolvedTx, activeTx),
+                            QCoreApplication::translate(
+                                "AgentExecutionController",
+                                "重新提交计划，让引用指向本次事务里那一步的结果。"),
+                            false, QStringLiteral("transaction_conflict"));
+            }
             routed.arguments = resolved.arguments;
+            if (!m_repairState.sessionId.isEmpty()) {
+                // 改写后的参数进会话日志：不然事后只能靠磁盘反推这一发到底打到哪个工作区。
+                AgentSessionLog::append(
+                    m_repairState.sessionId, QStringLiteral("tool"),
+                    QStringLiteral("routed id=%1 name=%2 planStep=%3 args=%4")
+                        .arg(call.id, internal)
+                        .arg(planIndex + 1)
+                        .arg(QString::fromUtf8(QJsonDocument(routed.arguments)
+                                                   .toJson(QJsonDocument::Compact))
+                                 .left(400)));
+            }
         }
     }
 
@@ -646,6 +677,13 @@ void AgentExecutionController::recordStepResult(const Agent::ToolCall &call,
         AgentToolRegistry::internalName(call.name)) {
         return;
     }
+    // 同一步重跑以最新一条为准：旧计划留下的同号结果不能盖过本次这一步（#295）。
+    for (AgentPlanArguments::StepResult &existing : m_stepResults) {
+        if (existing.index == planIndex) {
+            existing.data = data;
+            return;
+        }
+    }
     m_stepResults.append(AgentPlanArguments::StepResult{planIndex, data});
 }
 
@@ -679,6 +717,9 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             // 计划获批 = 用户重新给了执行许可：先前那几条封口作废，让新计划的步骤能跑。
             // 只清这一项：去重缓存与按状态计的预算照旧（它们说的是"同一状态下别重复做"）。
             m_hardFailures.clear();
+            // 新计划的 `$from` 只能指回本次计划里那几步：上一份计划的步骤结果整份作废，
+            // 否则引用会解析到早已结束的事务（#295）。
+            m_stepResults.clear();
         }
         if (internal == QStringLiteral("repair.verify") ||
             internal == QStringLiteral("instance.testLaunch")) {
