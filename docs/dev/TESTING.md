@@ -255,6 +255,7 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 - **提示探针**：实现在 mw fixture 的 `PromptProbe.cpp`，扫描实际提示并按代次有界等待（20 秒），命中后收尾；不要只找"第一个打开的覆盖层"（会漏另一窗口的提示），也不要固定 0/300 ms 两次尝试。`ui_check` 的 `dismissNextInline()` 按"票号"走：只有最近一次调用排下的两发有效，兑现一次即作废，否则 300 ms 兜底会把下一条提示当成自己的答案。
 - **`ui_check` 里的连接与定时器**：凡是 `[&]` 捕获栈变量的 `connect` / 定时器，上下文对象不许是活得比它久的对象（`&dialog`、`&window`、`overlay`、`page`），要用和被捕获变量同一作用域的栈上 `QObject scopeGuard`。违反时产生的悬空 lambda 会在 PageHeap 下当场崩，正常入口下只是偶发 `c0000374`（见「历史崩溃复核」）。
 - **同步操作的提示脚本**：可能先扫描 Java 或读取元数据的同步操作，使用 `PromptAnswerer` 在调用前开始应答，调用返回后停止。整个操作的超时由 CTest 管理。
+- **不起进程验"起进程"那条路**：要验"起进程认版本"的缓存、超时、挂住，把探针换掉 —— `GlobalJavaSettings::ScanOptions::verify`（扫描那一趟）或 `probeJavaMajorVersion()` 的第四个参数，别拿一份假 exe 真去 `CreateProcess`。`QProcess::start()` 里那条调用没有超时参数，坏映像上跟着机器走：本机立刻返回 193 / 216，CI 的 Windows Server 上会把调用方挂住（2026-12-05 ci-core 卡到 900 s）。同一族的判据走 `looksLikeWindowsExecutableImage()` 这种纯函数，真 exe 的路径由"测试程序自己"当夹具。
 - **合成鼠标点实例行**：`QTreeView` 在 `AnimatingState` 会把按下整条吞掉（见 `ui/RowActivation.hpp` 文件头），`itemClicked` 一发都不发；用和 T10 相同的信号路 `clickTreeRow`，坐标与"不在三颗按钮上"由前提断言钉住。
 - **DPAPI**：Windows/MinGW 的 `wtfml.token-protection-fault` 只让该测试进程的导入符号模拟 DPAPI 失败，不替换系统 DLL、不注入其它进程，正式程序没有加密故障开关；凭据测试强制走 DPAPI 后备，不创建真实凭据管理器 target。
 - **凭据日志回归**：`ci-core -Modules core-launch,core-accounts` 验证按值遮盖、所有分块边界、逐字符输出、EOF 残片、重叠凭据和报告导出；`ci-integration -Modules window` 含真实子进程 stdout/stderr 分块测试和在线 BAT 导出检查。只用合成凭据和隔离身份。游戏/模组自行写的日志及系统进程参数不在启动器输出过滤的保护范围。
