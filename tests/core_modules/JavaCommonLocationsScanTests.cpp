@@ -2,6 +2,8 @@
 
 #include <QThread>
 
+#include <atomic>
+
 /**
  * @brief Program Files 兜底扫描（GlobalJavaSettings::findJavaInRoots）的七条规矩。
  *
@@ -195,7 +197,11 @@ void runJavaCommonLocationsScanTests() {
             makePeRuntime(fakeRoot.path(), QStringLiteral("Vendor/jdk-%1").arg(i), QByteArray());
         }
 
-        int probes = 0;
+        // 探针在产品的临时线程里跑（runVersionProbeWithDeadline 起的 QThread），计数在这里
+        // 由**两条线程**碰：探针线程 ++、主线程判断之后读。所以是 std::atomic，不是 int。
+        // 那条线程在 sleep 里被丢下时**不会**再碰这个数（++ 在 sleep 之前），所以它活过本段
+        // 作用域也不构成悬垂。
+        std::atomic<int> probes{0};
         GlobalJavaSettings::ScanOptions options;
         options.budgetMs = 800;
         options.perCandidateTimeoutMs = 300;
@@ -211,11 +217,12 @@ void runJavaCommonLocationsScanTests() {
         const QString found =
             GlobalJavaSettings::findJavaInRoots(QStringList{fakeRoot.path()}, 8, &stats, &options);
         const qint64 elapsed = clock.elapsed();
+        const int probesSeen = probes.load();
 
         check(elapsed < 4000, QStringLiteral("一个候选起进程挂住时，整趟扫描在自己的时限内返回"),
               QStringLiteral("用了 %1 ms（上限 800 + 300 + 2000）").arg(elapsed));
-        check(probes == 1, QStringLiteral("挂住的那个候选之后，剩下的候选一个都不再问"),
-              QStringLiteral("问了 %1 个").arg(probes));
+        check(probesSeen == 1, QStringLiteral("挂住的那个候选之后，剩下的候选一个都不再问"),
+              QStringLiteral("问了 %1 个").arg(probesSeen));
         check(stats.processSpawns == 1, QStringLiteral("统计里记着只尝试了那一次"),
               QStringLiteral("记了 %1 次").arg(stats.processSpawns));
         check(found.isEmpty(), QStringLiteral("挂住的候选当没找到，不拿来启动"), found);
