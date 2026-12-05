@@ -207,11 +207,42 @@ public:
     static int majorVersionFromReleaseFile(const QString &releaseText);
 
     /**
+     * @brief 这份文件是不是一个**能交给 Windows 去跑的** PE 映像。
+     * @param path 待检查的文件。
+     * @return 文件头是 MZ、偏移 0x3C 那个 `e_lfanew` 指到 `PE\0\0`、机器类型是 i386 / x64 /
+     *         ARM64 时返回 true；其余（文本文件、空文件、截断的、`e_lfanew` 离谱的）返回 false。
+     *
+     * 为什么要先看一眼再起进程：`CreateProcess` 对**坏掉的映像**的行为跟着机器走 —— 本机（Windows 11
+     * 客户端）立刻返回 ERROR_EXE_MACHINE_TYPE_MISMATCH，CI 的 Windows Server 上同一条测试
+     * 在走进这一趟之后再没出过一行输出，直到阶段的 900 s 上限把进程杀掉（2026-12-05 ci-core，
+     * 那条路上能无限期等下去的就只有 `QProcess::start()` 里那条 `CreateProcess`）。
+     * 真 java.exe 一定是 PE 映像，读两小段头的代价比让系统去试一趟低得多，也不会把界面拖住。
+     *
+     * 公开它是为了让验证工程能直接钉这张表：各种坏头的文件是造得出来的，
+     * 真跑去 `CreateProcess` 才知道结果的那种验法跟着机器变。
+     */
+    static bool looksLikeWindowsExecutableImage(const QString &path);
+
+    /**
+     * @brief 「真的问一次这份 java.exe 是什么版本」那一趟（默认实现是起一次 `java -version`）。
+     *
+     * 返回 true 表示它答了，`versionOutput` 接它说的原话（`java -version` 是写到 stderr 的）。
+     * 验证工程会把它换成自己的函数：只有这样才能把"起进程失败 / 起进程挂住"这两件事做成
+     * **确定的**用例 —— 真机上它们取决于操作系统对那份 exe 的处理，跟着机器变。
+     */
+    using JavaVersionVerify =
+        std::function<bool(const QString &exe, QString *versionOutput, int timeoutMs)>;
+
+    /**
      * @brief 认出一个 java.exe 的主版本：先读 release 文件，读不到才真的跑一次 java -version。
      * @param javaExe java.exe 的完整路径。
      * @param versionOutput 退回探测时用来接 java -version 的原始输出（可以传 nullptr）。
      * @param verifyTimeoutMs 退回 `java -version` 那一趟的超时。默认 5 s；Program Files 扫描
      *        传 1.5 s —— 一趟要认好几个候选，起不来的 JVM 不值得让界面等它 5 s。
+     * @param verify 起进程那一趟（空 = 真的起；验证工程换成自己的函数，见 JavaVersionVerify）。
+     *        它整趟都在**别的线程**上跑、主线程只等到 `verifyTimeoutMs + 收尸时间`：
+     *        `QProcess::start()` 里那条 `CreateProcess` 没有超时参数，那一条上挂住时
+     *        任何放在它**后面**的判断都来不及。
      * @return 主版本号；exe 不存在、或者两种办法都认不出来时返回 -1。
      *
      * NOTE: 不是每个运行时都有 release。原版启动器那份 jre-legacy（Java 8 的老布局）就只有
@@ -230,7 +261,8 @@ public:
      * 是哪个版本"，而且它总是冷启一个 JVM。
      */
     static int probeJavaMajorVersion(const QString &javaExe, QString *versionOutput = nullptr,
-                                     int verifyTimeoutMs = 5000);
+                                     int verifyTimeoutMs = 5000,
+                                     const JavaVersionVerify &verify = JavaVersionVerify());
 
     /**
      * @brief 一次 Program Files 兜底扫描的计数：进日志，也是"慢在遍历还是慢在验版本"的唯一凭据。
@@ -247,13 +279,31 @@ public:
     };
 
     /**
+     * @brief 一次 Program Files 兜底扫描的两道时限，以及"怎么问版本"那个可换的口子。
+     *
+     * 默认值就是生产值：整趟 20 s、单个候选 1.5 s。参数化的理由和 findJavaInRoots 的
+     * 根目录参数一样 —— 验证工程要在几百毫秒里验完"预算用完就收手"，不能真等 20 s。
+     *
+     * NOTE: `budgetMs` 是**两次检查之间**的上限：主线程在每个候选之前看一眼用了多久，
+     * 用超了就不再探下一个。所以整趟的真实上界是 `budgetMs` 加**一个**候选的
+     * `perCandidateTimeoutMs`（再加收尸那 2 s），不是严格等于 `budgetMs`。
+     */
+    struct ScanOptions {
+        qint64 budgetMs = 20000;           ///< 整趟扫描的耗时上限（所有根共用）
+        int perCandidateTimeoutMs = 1500;  ///< 单个候选 `java -version` 的超时
+        /// 起进程问版本那一趟（空 = 真的起，见 JavaVersionVerify）。验证工程用它替掉真进程。
+        JavaVersionVerify verify = JavaVersionVerify();
+    };
+
+    /**
      * @brief 在这几个根目录下递归找 Java：只枚举目录，每个目录探一次 `dir\java.exe`。
      *
      * @param rootDirs 根目录列表，按真实路径去重（生产上就是 ProgramFiles /
      *                 ProgramFiles(x86) / ProgramW6432，见 .cpp 里的 commonJavaRoots()）。
      * @param requiredMajor 需要的 Java 主版本；< 0 表示不限版本（第一个认得出版本的就采用）。
      * @param stats 计数器，可空。
-     * @return 命中那份 java.exe 的绝对路径；没找到、或者 20 s 预算用完时返回空字符串。
+     * @param options 两道时限 + 可换的探针；空 = 用 ScanOptions 的默认值（生产值）。
+     * @return 命中那份 java.exe 的绝对路径；没找到、或者预算用完时返回空字符串。
      *
      * NOTE: 生产路径只从环境变量取根（ensureJavaForVersion 的最后一个兜底）。参数化的入口是
      * 给验证工程用的：它要在临时目录里摆一棵假的 Program Files 树，否则这一段只能靠真机
@@ -263,7 +313,8 @@ public:
      * "路径 + 修改时间"缓存），所以这里不再调 javaMatchesMajor()：后者每次都会冷启一个 JVM。
      */
     static QString findJavaInRoots(const QStringList &rootDirs, int requiredMajor = -1,
-                                   ScanStats *stats = nullptr);
+                                   ScanStats *stats = nullptr,
+                                   const ScanOptions *options = nullptr);
 
     /**
      * @brief 进程内尝试起过多少次 `java -version`（只增不减）。

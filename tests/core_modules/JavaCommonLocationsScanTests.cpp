@@ -1,36 +1,66 @@
 #include "Support.hpp"
 
+#include <QThread>
+
 /**
- * @brief Program Files 兜底扫描（GlobalJavaSettings::findJavaInRoots）的四条规矩。
+ * @brief Program Files 兜底扫描（GlobalJavaSettings::findJavaInRoots）的七条规矩。
  *
  * 这一段全部在临时目录里摆假的 Program Files 树，不碰真机器上的程序目录：
  * 真机的目录结构既不可重复（换台机器就换一棵树），也造不出"两个根是同一个路径"这种情形。
  *
- * 有 release 的候选用普通文件占位，通过计数确认读取版本时不启动进程。
- * 无 release 的候选复制测试程序，收到「-version」立即以失败状态退出。
+ * 假 java.exe 有三种，各有各的用途：
+ * - **文本文件**（`"fixture"`）：不是 PE 映像，产品应该在起进程**之前**就把它挡下来。
+ *   ⑤ 验的正是这一条 —— 它也是 2026-12-05 CI 上卡死过的那一条（见下面 ⑤ 的注释）。
+ * - **测试程序自己的一份拷贝**：真 PE 映像，收到 `-version` 立刻以失败状态退出（`java_main.cpp`
+ *   / `tests/main.cpp` 开头那两行）。④ 用它：起进程这一趟是真的发生了，但一定立刻失败，
+ *   不依赖 Windows 怎么对待无效 EXE。⑥ 也用它，配一个注入的探针把"起进程很慢"做成可控的。
+ * - **带 release 的文本文件**：①②③ 用它走快路径（读得出主版本就不用起进程）。
  */
-void runJavaCommonLocationsScanTests() {
-    section("N. Program Files 兜底扫描（只枚举目录 / 根去重 / release 快路径 / 缓存）");
+namespace {
 
-    // 造一份运行时：<root>/<rel>/bin/java.exe（+ 可选的 <root>/<rel>/release）。
-    const auto makeRuntime = [](const QString &root, const QString &rel,
-                                const QByteArray &release) {
-        const QString base = root + QLatin1Char('/') + rel;
-        const QString exe = base + QStringLiteral("/bin/java.exe");
-        writeFileAt(exe, "fixture");  // 不是真可执行文件：真起进程必然失败
-        if (!release.isEmpty()) {
-            writeFileAt(base + QStringLiteral("/release"), release);
-        }
-        return exe;
-    };
+/// 造一份运行时：`<root>/<rel>/bin/java.exe`（+ 可选的 `<root>/<rel>/release`）。
+/// 不写 release 时返回的 exe 是文本文件，**不是**真可执行文件。
+QString makeTextRuntime(const QString &root, const QString &rel, const QByteArray &release) {
+    const QString base = root + QLatin1Char('/') + rel;
+    const QString exe = base + QStringLiteral("/bin/java.exe");
+    writeFileAt(exe, "fixture");
+    if (!release.isEmpty()) {
+        writeFileAt(base + QStringLiteral("/release"), release);
+    }
+    return exe;
+}
+
+/// 造一份"真 PE 映像"的假 java.exe：把测试程序自己拷过去（有 release 时一并写上）。
+///
+/// NOTE: 为什么不能像以前那样用文本文件当假 exe —— 产品现在先看 PE 头再决定起不起进程，
+/// 文本文件连"起进程"那一步都到不了。而"起进程"这一档要验的恰恰是缓存、超时、挂住，
+/// 用一份真的能过 PE 预检的文件才走得到那里。
+QString makePeRuntime(const QString &root, const QString &rel, const QByteArray &release) {
+    const QString base = root + QLatin1Char('/') + rel;
+    const QString exe = base + QStringLiteral("/bin/java.exe");
+    QDir().mkpath(QFileInfo(exe).absolutePath());
+    if (!QFile::copy(QCoreApplication::applicationFilePath(), exe)) {
+        // 拷不动就直接失败：这一节剩下的断言全都建立在"盘上确实有一份 PE 映像"之上。
+        qWarning() << "无法把测试程序拷成假 java.exe：" << exe;
+    }
+    if (!release.isEmpty()) {
+        writeFileAt(base + QStringLiteral("/release"), release);
+    }
+    return exe;
+}
+
+}  // namespace
+
+void runJavaCommonLocationsScanTests() {
+    section("N. Program Files 兜底扫描（只枚举目录 / 根去重 / release 快路径 / 缓存 / PE 预检）");
 
     // ① 读得到 release 就不起进程，而且照样能找到。
     {
         QTemporaryDir fakeRoot;
-        const QString exe = makeRuntime(fakeRoot.path(), QStringLiteral("Vendor/jdk-21.0.5"),
-                                        "JAVA_VERSION=\"21.0.5\"\n"
-                                        "JAVA_VERSION_DATE=\"2026-01-01\"\n"
-                                        "IMPLEMENTOR=\"Fake\"\n");
+        const QString exe = makeTextRuntime(fakeRoot.path(), QStringLiteral("Vendor/jdk-21.0.5"),
+                                            "JAVA_VERSION=\"21.0.5\"\n"
+                                            "JAVA_VERSION_DATE=\"2026-01-01\"\n"
+                                            "IMPLEMENTOR=\"Fake\"\n");
         GlobalJavaSettings::ScanStats stats;
         const qint64 spawnsBefore = GlobalJavaSettings::javaVersionProbeSpawnCount();
         const QString found =
@@ -48,8 +78,8 @@ void runJavaCommonLocationsScanTests() {
         // 目录名里没有任何 java/jdk/jre 关键词也要能被找到：旧实现那段关键词判据是
         // 恒为真的死代码，谁要是把它按"原意"修回去（只认含关键词的路径），这条会红。
         QTemporaryDir plainRoot;
-        const QString plain = makeRuntime(plainRoot.path(), QStringLiteral("SomeApp"),
-                                          "JAVA_VERSION=\"21.0.5\"\n");
+        const QString plain = makeTextRuntime(plainRoot.path(), QStringLiteral("SomeApp"),
+                                              "JAVA_VERSION=\"21.0.5\"\n");
         check(GlobalJavaSettings::findJavaInRoots(QStringList{plainRoot.path()}, 21) == plain,
               QStringLiteral("路径里不含 java/jdk/jre 关键词的候选同样算数"));
     }
@@ -57,8 +87,8 @@ void runJavaCommonLocationsScanTests() {
     // ② 两个根是同一个路径（三种写法）时只扫一遍。
     {
         QTemporaryDir fakeRoot;
-        makeRuntime(fakeRoot.path(), QStringLiteral("A/jdk-17.0.9"),
-                    "JAVA_VERSION=\"17.0.9\"\n");
+        makeTextRuntime(fakeRoot.path(), QStringLiteral("A/jdk-17.0.9"),
+                        "JAVA_VERSION=\"17.0.9\"\n");
 
         GlobalJavaSettings::ScanStats once;
         GlobalJavaSettings::findJavaInRoots(QStringList{fakeRoot.path()}, 21, &once);
@@ -76,8 +106,8 @@ void runJavaCommonLocationsScanTests() {
     // ③ 版本不对的候选不会被选中（同一棵树上要 17 能找到，才说明"要 21 找不到"不是因为没扫到）。
     {
         QTemporaryDir fakeRoot;
-        const QString exe17 = makeRuntime(fakeRoot.path(), QStringLiteral("Vendor/jdk-17.0.9"),
-                                          "JAVA_VERSION=\"17.0.9\"\n");
+        const QString exe17 = makeTextRuntime(fakeRoot.path(), QStringLiteral("Vendor/jdk-17.0.9"),
+                                              "JAVA_VERSION=\"17.0.9\"\n");
 
         GlobalJavaSettings::ScanStats stats;
         const QString wanted21 =
@@ -90,6 +120,10 @@ void runJavaCommonLocationsScanTests() {
     }
 
     // ④ 同一路径第二次查询走缓存，不再起进程（失败的结果也缓存）。
+    //
+    // 假 exe 是**测试程序自己的一份拷贝**：收到 `-version` 立刻以非零状态退出
+    // （`java_main.cpp` / `tests/main.cpp` 开头那两行），所以起进程这一趟是真的发生了、
+    // 又一定立刻失败，不依赖 Windows 怎么对待无效 EXE。
     {
         QTemporaryDir fakeRoot;
         // Windows 可能为无效的 EXE 弹出系统错误框，阻塞创建进程。用可执行的夹具模拟探测失败。
@@ -113,5 +147,154 @@ void runJavaCommonLocationsScanTests() {
               QStringLiteral("起了 %1 次").arg(spawns2));
         check(first.isEmpty() && second.isEmpty(),
               QStringLiteral("退出失败的候选两次都当没找到"));
+    }
+
+    // ⑤ 不是 PE 映像的 java.exe 一次进程都不起（PE 头预检）。
+    //
+    // 这一条对应 2026-12-05 ci-core 卡死的那个情形：交给 CreateProcess 的是一份**文本文件**。
+    // 同样这一趟，本机立刻返回 ERROR_EXE_MACHINE_TYPE_MISMATCH（0 ms），CI 的 Windows Server 上
+    // 再没出过一行输出，直到阶段的 900 s 上限把进程杀掉 —— 那条路上能无限期等下去的就只有
+    // `QProcess::start()` 里那条 `CreateProcess`。预检把它挡在起进程之前，这条断言撤掉预检
+    // 就 0 次变 1 次。
+
+    {
+        QTemporaryDir fakeRoot;
+        const QString text = makeTextRuntime(fakeRoot.path(), QStringLiteral("Vendor/jre-text"),
+                                            QByteArray());
+        check(QFileInfo::exists(text), QStringLiteral("⑤ 前提：文本伪装的 java.exe 摆好了"), text);
+
+        const qint64 before = GlobalJavaSettings::javaVersionProbeSpawnCount();
+        GlobalJavaSettings::ScanStats stats;
+        const QString found =
+            GlobalJavaSettings::findJavaInRoots(QStringList{fakeRoot.path()}, 8, &stats);
+        const qint64 spawns = GlobalJavaSettings::javaVersionProbeSpawnCount() - before;
+        check(found.isEmpty(), QStringLiteral("文本伪装的 java.exe 不会被当成可用运行时"), found);
+        check(spawns == 0 && stats.processSpawns == 0,
+              QStringLiteral("非 PE 的 java.exe 一次进程都不起（PE 头预检）"),
+              QStringLiteral("起了 %1 次").arg(spawns));
+
+        // 反过来：同一份文本文件旁边有 release 时照样认得出主版本 —— 预检只管"要不要起进程"，
+        // 不因为 exe 不是 PE 就连 release 里的版本也不认（老布局没有 release 才是常态，
+        // 但有 release 的那份没有任何理由要求它先是个能跑起来的 exe）。
+        QTemporaryDir withRelease;
+        const QString known = makeTextRuntime(withRelease.path(), QStringLiteral("Vendor/jdk-21"),
+                                              "JAVA_VERSION=\"21.0.9\"\n");
+        check(GlobalJavaSettings::findJavaInRoots(QStringList{withRelease.path()}, 21) == known,
+              QStringLiteral("文本文件 + release 写着 21 时照样找得到"), known);
+    }
+
+    // ⑥ 起进程挂住/很慢时，整趟扫描在自己的时限内返回（回归）。
+    //
+    // 探针睡 5 s（比预算长得多）模拟"`CreateProcess` 那一趟不回来"。产品的时限是
+    // 预算 800 ms + 一个候选的超时 300 ms + 收尸 2 s，所以 4 s 之内必须回来（实测 2316 ms）；
+    // 撤掉起进程那道 deadline、改成同步等探针，这条就红（实测 5010 ms）。
+
+    {
+        QTemporaryDir fakeRoot;
+        for (int i = 0; i < 3; ++i) {
+            makePeRuntime(fakeRoot.path(), QStringLiteral("Vendor/jdk-%1").arg(i), QByteArray());
+        }
+
+        int probes = 0;
+        GlobalJavaSettings::ScanOptions options;
+        options.budgetMs = 800;
+        options.perCandidateTimeoutMs = 300;
+        options.verify = [&probes](const QString &, QString *, int) {
+            ++probes;
+            QThread::msleep(5000);  // 模拟起进程挂住：比预算长得多
+            return false;
+        };
+
+        GlobalJavaSettings::ScanStats stats;
+        QElapsedTimer clock;
+        clock.start();
+        const QString found =
+            GlobalJavaSettings::findJavaInRoots(QStringList{fakeRoot.path()}, 8, &stats, &options);
+        const qint64 elapsed = clock.elapsed();
+
+        check(elapsed < 4000, QStringLiteral("一个候选起进程挂住时，整趟扫描在自己的时限内返回"),
+              QStringLiteral("用了 %1 ms（上限 800 + 300 + 2000）").arg(elapsed));
+        check(probes == 1, QStringLiteral("挂住的那个候选之后，剩下的候选一个都不再问"),
+              QStringLiteral("问了 %1 个").arg(probes));
+        check(stats.processSpawns == 1, QStringLiteral("统计里记着只尝试了那一次"),
+              QStringLiteral("记了 %1 次").arg(stats.processSpawns));
+        check(found.isEmpty(), QStringLiteral("挂住的候选当没找到，不拿来启动"), found);
+    }
+
+    // ⑦ PE 头判据的真值表（looksLikeWindowsExecutableImage）。
+    //
+    // 这个判据的代价是"两小段文件读"，它错了的后果是两头都不好：判严了，好用的 Java 被
+    // 跳过（然后启动器说找不到 Java）；判松了，坏掉的 exe 又要交给 CreateProcess 去试。
+    {
+        QTemporaryDir dir;
+        const QString real = QCoreApplication::applicationFilePath();
+        check(GlobalJavaSettings::looksLikeWindowsExecutableImage(real),
+              QStringLiteral("真 exe（测试程序自己）认作 PE 映像"), real);
+
+        const QString missing = dir.filePath(QStringLiteral("missing/bin/java.exe"));
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(missing),
+              QStringLiteral("不存在的文件不算"));
+
+        const QString empty = dir.filePath(QStringLiteral("empty/bin/java.exe"));
+        writeFileAt(empty, QByteArray());
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(empty),
+              QStringLiteral("空文件不算（连 DOS 头都不够 64 字节）"));
+
+        const QString text = dir.filePath(QStringLiteral("text/bin/java.exe"));
+        writeFileAt(text, "fixture");
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(text),
+              QStringLiteral("文本文件不算"));
+
+        // 有 MZ 头、后面的东西全是垃圾：e_lfanew 指向文件外/指向垃圾，两种都得挡下来。
+        QByteArray junk(512, '\x90');
+        junk[0] = 'M';
+        junk[1] = 'Z';
+        const QString junkMz = dir.filePath(QStringLiteral("junk-mz/bin/java.exe"));
+        writeFileAt(junkMz, junk);
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(junkMz),
+              QStringLiteral("只有 MZ、e_lfanew 指着垃圾的不算"));
+
+        QByteArray wildOffset = junk;
+        wildOffset[0x3C] = '\xFF';
+        wildOffset[0x3D] = '\xFF';
+        wildOffset[0x3E] = '\xFF';
+        wildOffset[0x3F] = '\x7F';
+        const QString wild = dir.filePath(QStringLiteral("wild-offset/bin/java.exe"));
+        writeFileAt(wild, wildOffset);
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(wild),
+              QStringLiteral("e_lfanew 离谱（指向文件外）的不算"));
+
+        // 造一份最小的合法 PE 头：MZ + PE\0\0 + 机器类型，不含任何真的代码。
+        const auto minimalPe = [](quint16 machine) {
+            QByteArray bytes(256, '\0');
+            bytes[0] = 'M';
+            bytes[1] = 'Z';
+            bytes[0x3C] = 0x40;  // e_lfanew = 0x40
+            bytes[0x40] = 'P';
+            bytes[0x41] = 'E';
+            bytes[0x44] = static_cast<char>(machine & 0xFF);
+            bytes[0x45] = static_cast<char>((machine >> 8) & 0xFF);
+            return bytes;
+        };
+        const QString pe64 = dir.filePath(QStringLiteral("pe64/bin/java.exe"));
+        writeFileAt(pe64, minimalPe(0x8664));
+        check(GlobalJavaSettings::looksLikeWindowsExecutableImage(pe64),
+              QStringLiteral("x86_64 的 PE 头算（64 位 java.exe 都是它）"));
+
+        const QString pe32 = dir.filePath(QStringLiteral("pe32/bin/java.exe"));
+        writeFileAt(pe32, minimalPe(0x014C));
+        check(GlobalJavaSettings::looksLikeWindowsExecutableImage(pe32),
+              QStringLiteral("i386 的 PE 头也算（32 位 java.exe 在 64 位系统上能跑）"));
+
+        const QString badMachine = dir.filePath(QStringLiteral("bad-machine/bin/java.exe"));
+        writeFileAt(badMachine, minimalPe(0x1234));
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(badMachine),
+              QStringLiteral("机器类型认不出来的不算"));
+
+        // 截断：PE 头只写进去一半。
+        const QString truncated = dir.filePath(QStringLiteral("truncated/bin/java.exe"));
+        writeFileAt(truncated, minimalPe(0x8664).left(0x44));
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(truncated),
+              QStringLiteral("PE 头写到一半就断了的不算"));
     }
 }

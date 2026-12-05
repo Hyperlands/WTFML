@@ -461,6 +461,29 @@ pwsh -File tools/perf-startup.ps1 -Probe -Runs 3 -Instances 40 -Exe build/perf-p
 
 限制：没有应用内 A/B —— 这条路径要"本机没有匹配主版本"才走到，探针里造不出来；上表只当条目数和起进程次数的依据，不换算成扫描总耗时（同一份枚举在 PowerShell 里每条约 180 µs，比 `QDirIterator` 大一个量级）。放弃超时时那条 `qWarning` 现在带「目录数 / 遍历 ms / 验证 ms / 起进程次数」，用户机真超时能一眼看出慢在遍历还是慢在验版本。
 
+### 起进程认版本的两道时限，加 PE 头预检（2026-12-05）
+
+ci-core 在 2026-12-05 那次跑了 900 s 被 `exit 124` 杀掉，卡在 `=== N. Program Files 兜底扫描 ===` 之后：用例拿一份**文本文件**当假 `java.exe`，让产品去起进程问版本。同样这一趟，本机 `QProcess::start()` 立刻返回 `ERROR_EXE_MACHINE_TYPE_MISMATCH`（0 ms，`waitForFinished` 直接 false，实测见下表），CI 的 Windows Server 上再也没有出过一行输出，直到阶段被砍。那条路上能无限期等下去的就只有 `QProcess::start()` 里那条 `CreateProcess`（Qt 6 直接在同一条线程上调它，没有超时参数、没有工作线程），所以写在它**之后**的 `waitForFinished(1500)` 一次都没轮到。
+
+本机最小复现（`QProcess` 完全照 `runProcess()` 的形状，Windows 11 客户端 / MinGW 13.1 / Qt 6.10.1）：
+
+| 交给 `start()` 的文件 | `start()` 之后 state | `waitForFinished(1500)` | 耗时 |
+| --- | --- | --- | ---: |
+| 7 字节文本 `fixture` | NotRunning | false | 0 ms |
+| `MZ` + 200 字节垃圾 | NotRunning | false | 0 ms |
+| 空文件 | NotRunning | false | 0 ms |
+| 不存在的路径 | NotRunning | false | 0 ms |
+| 真 exe、`exit 3` | Running | true（exitCode 3） | 25 ms |
+| 真 exe、`ping -n 30`（挂住） | Running | false | 1513 ms |
+
+也就是说"起不来"这条路在本机根本不花时间，`waitForFinished` 那 1.5 s 只在进程真的起来了才起作用。
+
+改法两条，都落在 `probeJavaMajorVersion()` 起进程那一趟上：
+
+- **PE 头预检**（`looksLikeWindowsExecutableImage()`）：先读 64 字节 DOS 头，按 `e_lfanew` 读 24 字节 PE 头，机器类型只认 i386 / x86_64 / ARM64。不是这个形状的文件（文本、空文件、截断的、`e_lfanew` 离谱的）**一次进程都不起**，直接按"认不出主版本"算。真 java.exe 一定是 PE 映像，两小段文件读的代价可以忽略；玩家机器上坏掉的 java.exe 同样走这条，不会再让启动器去拉起一份坏映像。
+- **线程级 deadline**（`runVersionProbeWithDeadline()`）：起进程那一趟挪到一条临时线程上跑，调用线程最多等 `超时 + 收尸 2 s`，等不到就按"认不出来"返回、那条线程随进程退出一起收。扫描那一趟另外按候选收敛超时：单个候选的超时取「1.5 s」与「预算剩多少」里的小者，每个候选之前也看一眼预算，所以最坏是「20 s 预算 + 一个候选」，不是「20 s 预算 + 每个候选都满超时」。
+
+
 ### 任务列表局部复用（2026-10-25）
 
 测量构建增加固定视图负载：200 条任务（20 进行中、180 已完成），每条两步，按 150 ms 间隔更新 20 次，每次只变一条进行中任务的进度/说明。用真实 `TaskCenterPanel` 控件、内嵌三列布局和真实绘制；不创建下载器或游戏进程，所以只反映视图刷新成本，不含网络吞吐、下载线程争用或完整账本接线。窗口 900×620、40 个合成实例；同机同 Release 探针，前后各预热一次、计三次，测量时不并行编译。

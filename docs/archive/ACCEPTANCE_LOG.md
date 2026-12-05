@@ -430,3 +430,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-05｜修复 #301 与 #302 的智能体上下文预算和模组工具结果｜core-agent、ui-agent、main-window-agent、non-interactive-install、core-downloads 5/5 通过｜旧默认 DeepSeek 配置启动时迁移，改变分页复用缓存，版本号错位与项目 404 返回参数错误，问题计数与文件清单引用通过回归。
 2026-12-05｜实现 #179 的服务端模组升级副本与 #245 的世界添加、导入版本检查｜core-instances、core-servers、instance-upgrade、main-window、window-chrome 5/5 通过，最终服务端设置与窗口回归 2/2 通过｜本地平台夹具确认 Fabric API 锁定目标发行版，存档版本判断和发布前 level.dat 校验通过，未实际运行 Minecraft 验证跨版本存档转换。
 2026-12-05｜修复 Windows CI 的 Java 扫描失败缓存夹具｜core-java 295/295 通过，重复运行 10/10 通过｜CI 原测试停在启动无效 EXE，改用正常启动并立即返回非零状态的程序，仍验证首次启动一次、再次命中缓存。
+2026-12-05｜Java 版本探测堵住"坏 exe 起进程"这条无上限等待｜core-java 309/309、runner 4/4 通过，主程序目标 -Werror 编过｜起进程前先看 PE 头（不是映像就一次进程都不起），起进程那一趟挪到临时线程上按"超时 + 收尸 2 s"等，扫描的单个候选超时并进剩余预算；撤掉 PE 预检与那道 deadline 各红 1 条（308/309）。CI 上的卡点仍在本地不可复现（Windows Server 上 `CreateProcess` 不返回），因此按 Qt 源码里"start() 直接同步调 CreateProcess、无超时"这一条做的结构修复。
