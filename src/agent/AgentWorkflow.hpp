@@ -60,6 +60,20 @@ public:
 
     /// 提交计划：字段/工具/风险/步数全部本地校验，未通过不改状态。
     bool submitPlan(const QString &goal, const QList<AgentPlanStep> &steps, QString *problem);
+    /**
+     * 改计划（#304）：只换**还没执行**的那几步，已执行的步数与证据留着、事务不重开。
+     *
+     * 为什么需要它：计划里任意一步失败就把全部写入闸死，模型只能回滚事务、重交整份计划。
+     * 有这条之后它只改剩下的步骤，接着在同一个工作区里做。
+     *
+     * 批准状态不跟着走：改完之后阶段回 `AwaitPlanApproval`，要重新出一张计划卡。
+     * 计划批准的是“这几步具体写什么”，换掉写的内容就得再点一次头（D5）。
+     *
+     * @return 只在计划已批准且阶段在 Execute / Verify / Failed 时成立；新步骤走与提交同一套校验。
+     */
+    bool amendPlan(const QList<AgentPlanStep> &remainingSteps, QString *problem);
+    /// 计划是否还有可改的余地（已批准 + 至少执行过零步 + 阶段对得上）。
+    bool canAmendPlan() const;
     QString planGoal() const { return m_goal; }
     QList<AgentPlanStep> planSteps() const { return m_steps; }
     QJsonObject planJson() const;
@@ -95,6 +109,9 @@ public:
     QString statusLine() const;
 
 private:
+    /// 计划校验的唯一出处：提交与改计划共用。@p steps 是**整份**候选计划（不带已执行的步）。
+    bool validateSteps(const QList<AgentPlanStep> &steps, QList<AgentPlanStep> *normalized,
+                       QString *problem) const;
     bool isRepairStep(const AgentPlanStep &step) const;
     bool isVerifyStep(const AgentPlanStep &step) const;
     /// 这一步声明的参数（静态字段 + `$from` 字段）和这次调用的参数是不是同一份。

@@ -244,8 +244,21 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
             if (name != QStringLiteral("repair.finish")) {
                 if (context.workflowStage == AgentWorkflowStage::Failed &&
                     name != QStringLiteral("workflow.finish") && isWriteRisk(risk)) {
-                    return block(BlockKind::WorkflowGate,
-                                 QCoreApplication::translate("AgentCompositeToolEngine", "工作流已失败，不能继续写入。请说明失败原因并重新提交计划。"));
+                    // 只说“不能继续写入”模型只能重交整份计划（#304 那次会话交了 10 次）。
+                    // 把失败的是哪一步、失败摘要、现在能做什么一起说清。
+                    QString reason = QCoreApplication::translate(
+                        "AgentCompositeToolEngine",
+                        "计划已停在这一步，不能再写入：%1")
+                                         .arg(context.workflowFailure.isEmpty()
+                                                  ? QCoreApplication::translate(
+                                                        "AgentCompositeToolEngine",
+                                                        "（没记到失败原因）")
+                                                  : context.workflowFailure);
+                    reason += QCoreApplication::translate(
+                        "AgentCompositeToolEngine",
+                        "。现在能做的：用 workflow.amendPlan 交上剩下的步骤（已执行的不动、事务不重开），"
+                        "或者 repair.finish 收尾（回滚）。若要改整份计划，先回滚再重新提交。");
+                    return block(BlockKind::WorkflowGate, reason);
                 }
             }
         }
@@ -363,6 +376,8 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return argumentText(call, "action") == QStringLiteral("rollback") ? allow() : ask();
     }
     if (name == QStringLiteral("workflow.submitPlan")) return context.planReused ? allow() : ask();
+    // 改计划也是一张卡：批准的是“剩下这几步具体写什么”，与提交同一道。（#304）
+    if (name == QStringLiteral("workflow.amendPlan")) return ask();
     if (name == QStringLiteral("web.search") || name == QStringLiteral("web.fetch")) {
         if (!context.strictEgress && context.webHostSessionAllowed) return allow();
         return ask();

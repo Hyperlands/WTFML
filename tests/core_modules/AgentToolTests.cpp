@@ -141,6 +141,68 @@ void runAgentToolTests() {
               "#290 路径归一：剥完是空串 = 实例根，别的路径原样");
     }
 
+    // #303：fs.listNames / fs.list / fs.read 共用一套解析。以前 listNames 自己走一条，
+    // 同一个 `versions` 在 fs.list 里成功、在 fs.listNames 里报 not_found。
+    {
+        AgentWinPath::Info info;
+        QString resolved;
+        QString problem;
+        QString errorCode;
+        check(AgentFileTools::resolveInstancePath(root, QStringLiteral("versions/instance"), true,
+                                                  &info, &resolved, &problem, &errorCode) &&
+                  resolved.isEmpty() && info.isDirectory,
+              "★ #303 解析：versions/<实例名> 在四个工具里都当实例根",
+              problem);
+        check(AgentFileTools::resolveInstancePath(root, QStringLiteral("./config"), true, &info,
+                                                  &resolved, &problem, &errorCode) &&
+                  (resolved == QStringLiteral("config") ||
+                   resolved == QStringLiteral("./config")) &&
+                  info.isDirectory,
+              "★ #303 解析：前导 ./ 的写法照旧能解析（交回实际解析到的相对路径）",
+              resolved);
+        check(!AgentFileTools::resolveInstancePath(root, QStringLiteral("versions"), true, &info,
+                                                   &resolved, &problem, &errorCode) &&
+                  errorCode == QStringLiteral("not_found"),
+              "★ #303 解析：游戏目录那一层 versions/ 不在实例根下，回 not_found",
+              errorCode);
+
+        // 报错里写清解析到哪个相对路径、相对哪个根。
+        const AgentToolResult viaNames = engine.invoke(callFor(
+            QStringLiteral("fs.listNames"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions")}}));
+        check(viaNames.status == AgentToolResult::Status::Error &&
+                  viaNames.summary.contains(QStringLiteral("versions")) &&
+                  viaNames.summary.contains(QStringLiteral("锁定实例")) &&
+                  viaNames.summary.contains(QStringLiteral("不是游戏目录")),
+              "★ #303 fs.listNames：报错写明解析到的相对路径与根",
+              viaNames.summary);
+        const AgentToolResult viaList = engine.invoke(callFor(
+            QStringLiteral("fs.list"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions")}}));
+        check(viaList.status == AgentToolResult::Status::Error &&
+                  viaList.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found") &&
+                  viaNames.data.value(QStringLiteral("errorCode")).toString() ==
+                      viaList.data.value(QStringLiteral("errorCode")).toString(),
+              "★ #303 fs.list 与 fs.listNames：同一个路径给同一个码",
+              viaList.summary);
+
+        // 实例目录里真有一份时，列目录与读文件走的是同一个根。
+        QDir().mkpath(root + QStringLiteral("/versions/instance"));
+        QFile versionJson(root + QStringLiteral("/versions/instance/hyperlands.json"));
+        if (versionJson.open(QIODevice::WriteOnly)) {
+            versionJson.write("{\"id\":\"hyperlands\"}");
+            versionJson.close();
+        }
+        const AgentToolResult listOk = engine.invoke(callFor(
+            QStringLiteral("fs.list"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions/instance")}}));
+        check(listOk.status == AgentToolResult::Status::Ok &&
+                  listOk.data.value(QStringLiteral("entries")).toInt() >= 1,
+              "★ #303 fs.list：实例里的 versions/<实例名> 目录列得出来",
+              listOk.summary);
+    }
+
     // #290 进了 schema 的工具都得有引擎认：注册表里登记了、却没有任何引擎 handles() 的名字，
     // 模型看得见却调不动（调用只拿到一句「工具未实现」）。
     {

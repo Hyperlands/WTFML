@@ -560,6 +560,15 @@ void runAgentApprovalMatrixTests() {
                     reused);
         Context failed = planOutsideContext();
         failed.workflowStage = AgentWorkflowStage::Failed;
+        // #304：改计划与交计划同一道（新步骤要再点一次头），但不受“已失败”挡住。
+        expectAsk("审批矩阵：改计划也要逐次确认",
+                  callFor(QStringLiteral("workflow.amendPlan"),
+                          {{QStringLiteral("planSteps"), QJsonArray{}}}),
+                  generalContext());
+        expectAsk("审批矩阵：失败之后仍能改计划（改完再点一次头）",
+                  callFor(QStringLiteral("workflow.amendPlan"),
+                          {{QStringLiteral("planSteps"), QJsonArray{}}}),
+                  failed);
         expectAllow("审批矩阵：失败后仍可回滚事务",
                     callFor(QStringLiteral("repair.finish"),
                             {{QStringLiteral("action"), QStringLiteral("rollback")}}),

@@ -222,6 +222,7 @@ agent/
 | 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail, rootCause?, status?, evidenceIds?})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；可选带回 `rootCause` / `status`（仅 `needs_user`） / `evidenceIds`（核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`），记进状态与报告 |
 | 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `no_solution` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `verification_failed` / `timeout` / `transaction_conflict`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。`no_solution` 表示"这组候选里没有可行方案"，换候选可以再解，所以可重试且不终结；`verification_failed` 表示验证跑过了但没达到目标（不可重试、不终结，改了再验可以）；平台没接入、查询没能开始回 `missing_required_context`，不套 `network_error`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试 |
 | 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试。工具表里没有的名字会附带编辑距离最近的一个线上名（「是不是想用 X？」），差得远的只说「未知工具」 |
+| 计划续做 | 一步失败后写工具全部被闸住，拒绝理由里写明「失败的是哪一步 + 失败摘要 + 现在能做什么」（`workflow.amendPlan` 改剩下的步骤，或 `repair.finish` 回滚）——只说「不能继续写入」模型只能重交整份计划（#304）。`workflow.amendPlan` 只换未执行的步骤：已执行步数与证据不动，改完回待批准，步号从停下的地方继续；`workflow.submitPlan`、`workflow.amendPlan` 与 `repair.finish` 不受「已失败」这条闸影响。|
 | 硬错误封口 | 记录与检查用的是同一份签名 —— `$from` 解析之后的那一发，而不是模型原始参数。`missing_required_context` 不记封口（补上下文后同一调用还要能成功）；`workflow.submitPlan` 的计划获批时清空封口（只清这一项，去重缓存与预算不动） |
 | 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
 | 处置状态 | `sessions/<id>.state.json` 是 schema 2 的统一任务状态：`incident`（id、起因 `reason`、开始时间、模式、`crashKey`）、阶段、诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照与撤销引用；`transaction.id` 只放 `tx-…`，工作区向 `AgentRepairTransactionStore` 现查，不存副本。所有新处置走同一入口（`AgentController::startIncident()`：作废计划、清执行账本、写一份带起因的 `fresh()` 状态），切回已有会话走 `AgentController::resumeIncident()`：没有状态文件、读坏了或换过实例都按 `fresh()` 重来，证据不跨会话沿用。起因记在 `incident.reason`，收成三种：`new_session`（新建会话、补建会话、HUD 新开会话）、`new_crash`（崩溃卡片转发、会话内发现更晚的新崩溃在回合结束自动开始）、`user_new_problem`（`workflow.startNewIncident`、会话内切换实例），旧档迁移过来的是 `legacy`。`crashKey` 由 `AgentCrashSnapshot::crashKey()` 统一算为 `instanceId + "|" + 报告文件名`（无报告时取 `"exit@" + 退出时间（UTC，秒）`）：崩溃卡片按同一 `(instanceId, crashKey)` 判重切回已有会话，卡片拿不到报告时用 `exit@` 建会话，会话内检测拿到报告文件名后补写，判重以补写后为准；`general` 会话首次发现锁定实例真实崩溃时并入当前处置切进 `crash-rescue`、保留计划与证据；发现更晚的新崩溃时先在结果标 `newCrash: true`，回合结束且本处置无活动事务时自动开始 `new_crash` 新处置；事务工作区里的测试启动崩溃不写 `crashKey`。同会话、同实例的 `new_crash` / `user_new_problem` 新处置保留 Auto-safe 并清空授权里的事务绑定，换会话或换实例照旧关闭。重启读回时按 `stage` 恢复执行阶段（映射不出时回退 `collecting`）；用户只说"继续"时把已知进度压成固定英文说明放进用户消息的 `modelContext`（不进 `content`），发一次就清。加密会话落盘时不写证据摘要原文与计划目标原文。旧档（schema 1）读取时自动迁移、不回写；坏档隔离为 `.state.json.corrupt`（只留最近一份）；更新的版本写的档本次运行内不覆盖 |
@@ -340,6 +341,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `fs.read` | 自动（配置/其他文本要确认） | 默认 256 KB、最大 1 MB；二进制/凭据拒绝；返回 sha256 + `fileIdentityToken`；>16 KB 转模型 artifact。带 `workspaceId` 时读事务工作区里的副本，两个值都属于副本 —— 改工作区里的已有文件必须走这条路 |
 | `fs.write` | 每次 | 只写 `config/**`、`defaultconfigs/**`、`options.txt`，≤1 MB；必须带旧哈希与身份 token；写前备份、原子替换、写后回读。带 `workspaceId` 而身份对不上时提示先用同一个 `workspaceId` 的 `fs.read` 重读副本 |
 | `artifact.read` | 自动 | 单次 ≤1 MB（默认 64 KB）；每次重新脱敏；本地原始存档不可读 |
+
+四个 `fs.*` 与 `listNames` 共用同一个解析入口（`AgentFileTools::resolveInstancePath()`）：先剥模型多写的 `versions/<实例名>/` 前缀（#290），再按实例根做句柄级校验。根**只有一处**：锁定实例目录，不是游戏目录，所以 `versions`（游戏目录那一层）不在这些工具的范围里。路径类失败一律带上「解析到的相对路径 + 相对的是哪个实例目录」，`versions` 开头的路径额外说明实例根用 `.`；这条说法由 `AgentFileToolEngine::pathProblem()` 一处生成，四个工具不各写一套（#303）。
 
 路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。模型把路径写成启动器视角的 `versions/<实例名>/…` 时剥掉这一层前缀（工具的根就是实例目录本身，照原样拼会得到两层）；只认根目录自己的名字，别的 `versions/` 照旧。
 
@@ -542,7 +545,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | --- | --- | --- |
 | `loader.listVersions` | 只读（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则 |
 | `loader.inspect` | 只读（元数据） | 先回实例识别字段（`instanceId` / `minecraftVersion` / `minecraftVersionSource` / `loader`），再对比当前版本与可装列表：`available` / `candidateCount` / `canInstall` / `requiredCapability`。可传 `minecraftVersion` 显式指定要查的版本；版本认不出或来源冲突时回 `available=false` 与原因 |
-| `loader.install` | 写，每次审批，**Auto-safe 不覆盖** | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完按 json 与 `libraries/` 核对，核对不过不报成功 |
+| `loader.install` | 写，每次审批，**Auto-safe 不覆盖** | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完按 json 与 `libraries/` 核对。目标目录里已经是**扁平版本目录**（版本 json 没有 `inheritsFrom`、自带客户端与库）时回可行动的 `invalid_arguments`：它不能当加载器目录挂上去，要挂就直接 `loader.attach(loaderId=…)`，要一个继承原版的目录就清掉旧目录重装（#303）。其它核对不过时清掉这次装出来的半成品版本目录（`AgentLoaderInstall::discardHalfInstalled()`：只删 id 与目录名一致、且**没有** `inheritsFrom` 的那一个目录，共享 `libraries/` 与 `assets/` 不动），结果里带 `removedVersionDir`，不报成功（#303）。 |
 | `loader.attach` | 写，每次审批，**Auto-safe 不覆盖** | 先存可校验快照，再原子改写实例 json 的 `inheritsFrom`；写后回读核对 |
 | `loader.verify` | 只读 | 实例挂在哪，目录在不在，与期望版本是否一致 |
 | `loader.rollback` | 写，每次审批 | 只恢复那一份 json；幂等 |
@@ -671,10 +674,11 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 
 ```
 Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆盖）→ Verify → Report
-                    ↘ 用户拒绝 → Collect        ↘ 某步失败 → Failed（写工具全锁）
+                    ↘ 用户拒绝 → Collect        ↘ 某步失败 → Failed（写工具全锁；amendPlan 重开计划，rollback 收尾）
 ```
 
-- `workflow.submitPlan`：结构化 `{goal(≤500), steps[{tool, arguments, reason(≤300), verify}]}`；本地校验工具在白名单、参数过 schema、只读不许写、至少一个修复步与一个验证步（验证步必须只读）、步数 ≤20。计划卡带 `confirmEachTime`，按步标出执行时还会单独确认的那几步（`AgentApprovalPolicy::alwaysConfirm()`）。
+- `workflow.submitPlan`：结构化 `{goal(≤500), steps[{tool, arguments, reason(≤300), verify}]}`；本地校验工具在白名单、参数过 schema、只读不许写、至少一个修复步与一个验证步（验证步必须只读）。计划卡带 `confirmEachTime`，按步标出执行时还会单独确认的那几步（`AgentApprovalPolicy::alwaysConfirm()`）。校验失败的说明里写清是哪一步、哪个字段，缺 `goal` 时把整份参数模板给出来，缺验证步时说明两种写法（`verify: true` 或直接用 `repair.verify` / `instance.testLaunch`）（#304）。
+- `workflow.amendPlan`：任意一步失败之后改计划，只换**还没执行**的步骤（`{planSteps[同 submitPlan 的步骤形状], reason?}`）。已执行的步数、那些步的结果、证据与活动事务都不动；改完回 `AwaitPlanApproval`，用户再批一次，步号从停下的地方继续。`workflow.submitPlan` 与它共用同一套步骤校验（`AgentWorkflow::validateSteps()`）与计划卡（`AgentWorkflowEngine::planCard()`）。只能在计划已批准且阶段在 Execute / Verify / Failed 时改；不能改时回 `missing_required_context` 并带 `canAmendPlan: false`（#304）。
 - 计划按数组顺序执行。批准计划覆盖计划内的步骤：工具名与**整份参数对象**（`$from` 换成真值后）都对得上，这一步就不再逐次确认，结果照常记步；对不上、不是当前这一步、或步数已用尽，按计划外逐次确认，也不推进步号。逐次清单里的操作、外部 MCP、平台查询、敏感读、`command.diagnose`、`play.install` 即使在计划内也逐次确认。
 - `workflow.finish`：`report(≤8000)` + 可选 `unresolved(≤2000)`、`rootCause`、`status`、`evidenceIds`；本地核对计划已批准、每步有结果、跑过验证步、必需工具碰过、至少一条证据；缺一项拒绝，失败过不能报完成。模型自报的 `status` 只能往保守方向收（原值记 `claimedStatus`），受阻一律 `needs_user`，未达验证里程碑降为 `fixed_unverified`；`evidenceIds` 保持引擎收集列表，模型传入的核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`。
 

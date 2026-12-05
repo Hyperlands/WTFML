@@ -426,9 +426,20 @@ void runAgentReliabilityTests() {
         check(writeAll(AppPaths::versionJsonPath(target),
                        QJsonDocument(half).toJson(QJsonDocument::Compact)),
               "R6 夹具：写一份缺 inheritsFrom 的 json");
-        check(!AgentLoaderInstall::verifyInstalled(record, &verifyProblem) &&
-                  verifyProblem.contains(QStringLiteral("inheritsFrom")),
-              "R6 核对：缺 inheritsFrom 时不算装好", verifyProblem);
+        bool flatJson = false;
+        check(!AgentLoaderInstall::verifyInstalled(record, &verifyProblem, &flatJson) &&
+                  verifyProblem.contains(QStringLiteral("inheritsFrom")) && flatJson,
+              "R6 核对：缺 inheritsFrom 时不算装好，但单独标出“扁平版本目录”", verifyProblem);
+        // #303 第 3 项：核对不过时清掉自己造出来的半成品目录（这里正是那个形状）。
+        QString removed;
+        check(AgentLoaderInstall::discardHalfInstalled(target, &removed) &&
+                  removed == target && !QFileInfo::exists(versionDir),
+              "★ R6 清理：扁平半成品版本目录被清掉", removed);
+        check(!AgentLoaderInstall::discardHalfInstalled(target, &removed),
+              "★ R6 清理：目录已经不在了就不再报删过");
+        check(writeAll(AppPaths::versionJsonPath(target),
+                       QJsonDocument(half).toJson(QJsonDocument::Compact)),
+              "R6 夹具：重写那份半成品 json");
 
         QJsonObject library;
         library.insert(QStringLiteral("path"), QStringLiteral("net/fabricmc/missing-lib.jar"));
@@ -450,6 +461,15 @@ void runAgentReliabilityTests() {
         check(latest.id == record.id && latest.state == QStringLiteral("failed"),
               "R6 记录：失败记录能被“这个目标最近一条”找到，供下一次定向恢复");
         check(latest.stagingDir.isEmpty(), "R6 记录：没开始下载时不编造 staging 路径");
+
+        // #303：有 inheritsFrom 的目录不是自己造出来的半成品，那条判据不删它。
+        check(writeAll(AppPaths::versionJsonPath(target),
+                       QJsonDocument(complete).toJson(QJsonDocument::Compact)),
+              "R6 夹具：写一份带 inheritsFrom 的 json");
+        QString kept;
+        check(!AgentLoaderInstall::discardHalfInstalled(target, &kept) && kept.isEmpty() &&
+                  QFileInfo::exists(versionDir),
+              "★ R6 清理：带 inheritsFrom 的版本目录不删");
         QDir(versionDir).removeRecursively();
     }
 }

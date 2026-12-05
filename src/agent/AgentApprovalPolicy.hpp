@@ -98,6 +98,8 @@ struct Context {
     bool checkWorkflowGate = false;
     bool workflowActive = false;
     AgentWorkflowStage workflowStage = AgentWorkflowStage::Collect;
+    /// 工作流停在失败状态时的原因（哪一步、失败摘要）：闸门拒绝时把它写进理由（#304）。
+    QString workflowFailure;
     /// 计划已批准，而且这次调用就是计划里的当前这一步（工具名与整份参数都对得上）。
     /// 由复合层用 `AgentWorkflow::planCovers()` 填。
     bool planCovers = false;
