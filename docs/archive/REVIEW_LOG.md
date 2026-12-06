@@ -100,3 +100,4 @@
 2026-11-23｜复核 `%LOCALAPPDATA%` 的全部用法｜除桌面/文档/图片那几个用户目录外，启动器自己的落点只剩 `AppPaths::localDataRoot()`（智能体 agent、续传 cache、目录会话锁兜底）；`QStandardPaths::AppLocalDataLocation`/`CacheLocation` 已不再用于 WTFML 自有数据｜旧版三层路径由启动时的一次性迁移处理，迁移函数不递归删除。
 2026-11-23｜顺手补 `tools/network_diag` 的链接源｜origin/dev 上 `InstanceFiles.cpp` 已用到 `ImageDecode`，但那个目标的源清单与系统库（ole32/shlwapi/windowscodecs）没跟上，`WTFML_BUILD_NETWORK_DIAG=ON` 时链接不过；补上后 `WTFMLNetworkDiag --self-test` 通过｜这一处与本次路径改动无关，是合并 origin/dev 后带出来的。
 2026-11-23｜压缩智能体文档｜把 AGENT.md 与 7 篇分阶段文档（Stage 1A/1B/2A/2B/3/3_4 验收/4）合成一篇 `docs/features/AGENT.md`：保留现行行为、工具与上限、审批与外发、存储、提示词、测试入口和 8 条核心人工验证，删掉过程记录与逐条验收清单；链接引用同步改到合并后的文档，源码注释里的小节编号保持不变｜`check-doc-links` / `check-repo-layout` / `check-test-modules` / `check-agent-release` 通过，`verify_agent` 808/808。
+2026-12-06｜复核 #311 的 #291 与 #292｜核对实际发送的模型上限、截断回退、校准和 artifact 的审批与复用｜补上省略分页长度时的预算限制、工具执行后校准拒绝的续接、复用 artifact 时原大小的保留，以及接口暂不可用时模型说明与已保存上限的一致性。

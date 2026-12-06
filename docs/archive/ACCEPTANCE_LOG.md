@@ -432,3 +432,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-05｜修复 Windows CI 的 Java 扫描失败缓存夹具｜core-java 295/295 通过，重复运行 10/10 通过｜CI 原测试停在启动无效 EXE，改用正常启动并立即返回非零状态的程序，仍验证首次启动一次、再次命中缓存。
 2026-12-05｜Java 版本探测堵住"坏 exe 起进程"这条无上限等待｜core-java 309/309、runner 4/4 通过，主程序目标 -Werror 编过｜起进程前先看 PE 头（不是映像就一次进程都不起），起进程那一趟挪到临时线程上按"超时 + 收尸 2 s"等，扫描的单个候选超时并进剩余预算；撤掉 PE 预检与那道 deadline 各红 1 条（308/309）。CI 上的卡点仍在本地不可复现（Windows Server 上 `CreateProcess` 不返回），因此按 Qt 源码里"start() 直接同步调 CreateProcess、无超时"这一条做的结构修复。
 2026-12-05｜修复管理列表在在线清单返回和进场动画结束时的跳变｜离屏 ui-refresh 通过，workspace 离屏及 Windows 原生各 44/44，静态单文件版在仅有系统 PATH 的隔离配置中正常启动｜有效缩放 281.25% 时列表交接差异从 9,513 像素降到 0，原生 ui-refresh 仍有已有的两项任务详情宽度断言和一项主页多开按钮断言失败。
+2026-12-06｜验证 #311 的 #291 模型设置和 #292 对话循环修复｜Windows `core-agent` 3356/3356、`ui-agent` 237/237、`main-window-agent` 349/349。与 #308 的状态块组合 `core-agent` 3387/3387｜完整压缩预算计入系统提示，旧压缩用例调整了样本大小以继续验证同一触发条件。
