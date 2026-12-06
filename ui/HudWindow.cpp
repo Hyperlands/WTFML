@@ -579,6 +579,14 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     // ---- 下方浮层：对话（进度条在最上）、失败原因、登录卡 ----
     m_panel = new BelowPanel(this);
     m_panel->setFixedWidth(kWidth);
+    m_panel->installEventFilter(this);
+    m_autoCollapse = new QTimer(this);
+    m_autoCollapse->setSingleShot(true);
+    connect(m_autoCollapse, &QTimer::timeout, this, [this]() {
+        if (m_panelHovered || autoCollapseDelayMs() < 0) return;
+        m_convCollapsed = true;
+        fitPanel();
+    });
     auto *panelLayout = new QVBoxLayout(m_panel);
     panelLayout->setContentsMargins(kPanelPadding, kPanelPadding, kPanelPadding, kPanelPadding);
     panelLayout->setSpacing(kPanelPadding);
@@ -588,8 +596,12 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     connect(m_conv, &HudConversation::contentChanged, this, [this]() {
         m_convCollapsed = false;
         queueFitPanel();
+        refreshAutoCollapse();
     });
-    connect(m_conv, &HudConversation::stateChanged, this, [this]() { syncState(); });
+    connect(m_conv, &HudConversation::stateChanged, this, [this]() {
+        syncState();
+        refreshAutoCollapse();
+    });
     connect(m_conv, &HudConversation::approvalAnswered, this, &HudWindow::approvalAnswered);
     connect(m_conv, &HudConversation::approvalSessionAllowed, this, &HudWindow::approvalSessionAllowed);
     connect(m_conv, &HudConversation::expandRequested, this, &HudWindow::expandRequested);
@@ -817,6 +829,43 @@ bool HudWindow::stopMode() const {
 }
 
 HudAgentState HudWindow::agentState() const { return m_conv->state(); }
+
+void HudWindow::setAutoCollapseMs(int launchMs, int taskMs) {
+    m_launchCollapseMs = qMax(0, launchMs);
+    m_taskCollapseMs = qMax(0, taskMs);
+    if (m_autoCollapse->isActive()) refreshAutoCollapse();
+}
+
+int HudWindow::autoCollapseDelayMs() const {
+    if (m_conv == nullptr || !m_conv->hasContent() || m_convCollapsed) return -1;
+    // 流式回话还没收尾（如 play.launch 启动先成、智能体收尾句随后到）或待登录行在场时不计时，避免先收起又顶开。
+    if (m_conv->isStreaming() || m_conv->needsLogin()) return -1;
+    switch (m_conv->state()) {
+    case HudAgentState::Done:
+        return m_conv->launchSucceeded() ? m_launchCollapseMs : -1;
+    case HudAgentState::Asking:
+        return m_conv->usedTool() ? m_taskCollapseMs : -1;
+    case HudAgentState::Cancelled:
+        return m_taskCollapseMs;
+    case HudAgentState::Idle:
+    case HudAgentState::Thinking:
+    case HudAgentState::Confirming:
+    case HudAgentState::Installing:
+    case HudAgentState::Launching:
+    case HudAgentState::Failed:
+        return -1;
+    }
+    return -1;
+}
+
+void HudWindow::refreshAutoCollapse() {
+    const int delay = autoCollapseDelayMs();
+    if (delay < 0 || m_panelHovered) {
+        m_autoCollapse->stop();
+        return;
+    }
+    m_autoCollapse->start(delay);
+}
 
 void HudWindow::triggerLaunch() {
     if (stopMode()) {
@@ -1128,6 +1177,7 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
                 if (stopMode()) return true;  // 正在想或等确认：不发送，输入框里的字原样留着
                 m_conv->beginTurn();
                 m_convCollapsed = false;
+                refreshAutoCollapse();
                 m_input->clear();
                 queueFitPanel();  // 上一段走完时 beginTurn 清了浮层
                 emit submitted(text);
@@ -1138,6 +1188,7 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
                     m_conv->answerApproval(false);  // 等确认时 Esc = 取消
                 } else if (!m_convCollapsed && m_conv->hasContent()) {
                     m_convCollapsed = true;  // 只收起浮层，正在跑的请求不动
+                    m_autoCollapse->stop();
                     fitPanel();
                 }
                 return true;
@@ -1169,6 +1220,18 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
             case Qt::Key_Escape: collapseList(); return true;
             default: return false;
             }
+        }
+        return false;
+    }
+    if (watched == m_panel) {
+        if (type == QEvent::Enter) {
+            m_panelHovered = true;
+            m_autoCollapse->stop();
+        } else if (type == QEvent::Leave) {
+            m_panelHovered = false;
+            refreshAutoCollapse();
+        } else if (type == QEvent::Hide) {
+            m_panelHovered = false;
         }
         return false;
     }

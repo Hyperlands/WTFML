@@ -17,6 +17,7 @@
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEnterEvent>
 #include <QImage>
 #include <QJsonObject>
 #include <QMouseEvent>
@@ -1337,6 +1338,229 @@ int UiHudChecks(QApplication &app) {
         check(!ind->isVisible() && loop != nullptr && loop->state() == QAbstractAnimation::Stopped,
               "U3：指示器收起后动画停掉（闲着不占 CPU）");
         Anim::setEnabled(false);
+    }
+
+    // ---- #315：任务做完后对话浮层自动收起（启动成功 / 跑过工具 / 取消安装；悬停暂停；新内容重计时；纯聊天/失败/待登录不收） ----
+    {
+        using State = HudAgentState;
+        const auto msg = [](const QString &id, bool user, const QString &content) {
+            AgentView::Message m;
+            m.id = id;
+            m.user = user;
+            m.content = content;
+            return m;
+        };
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        placeDefault(hud);
+        hud.show();
+        pump();
+        HudConversation *conv = hud.conversation();
+        auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
+        QWidget *panel = hud.belowPanel();
+        check(conv != nullptr && input != nullptr && panel != nullptr, "315：夹具齐全");
+        if (conv == nullptr || input == nullptr || panel == nullptr) return 1;
+
+        check(hud.launchAutoCollapseMs() == 1500 && hud.taskAutoCollapseMs() == 4000,
+              "315：默认停留时长为启动 1500 ms、其余 4000 ms",
+              QStringLiteral("%1 / %2").arg(hud.launchAutoCollapseMs()).arg(hud.taskAutoCollapseMs()));
+        constexpr int kLaunchMs = 180;
+        constexpr int kTaskMs = 320;
+        hud.setAutoCollapseMs(kLaunchMs, kTaskMs);
+        conv->setStatusHoldMs(0);
+
+        const auto submit = [&](const QString &text) {
+            input->setText(text);
+            key(input, Qt::Key_Return);
+            pump();
+        };
+
+        // 1. 启动成功：过 launchMs 后自动收起
+        submit(QStringLiteral("启动实例 0"));
+        hud.showAgentMessage(msg(QStringLiteral("u-launch"), true, QStringLiteral("启动实例 0")));
+        hud.setLaunchProgress(QStringLiteral("实例 0"), QStringLiteral("启动中"), -1);
+        hud.setLaunchResult(true);
+        pump();
+        check(hud.agentState() == State::Done && panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：启动成功当下浮层仍在");
+        waitMs(kLaunchMs + 100);
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(), "315：启动成功安静满 N 后浮层自动收起");
+
+        // 1b. 启动先成、智能体还在流式补收尾句：流式未结束前不先收起（避免先收又被顶开），收流后才开始计时
+        submit(QStringLiteral("再启动一次"));
+        hud.setAgentStreaming(true);
+        hud.showAgentMessage(msg(QStringLiteral("u-race"), true, QStringLiteral("再启动一次")));
+        hud.showToolStatus(QStringLiteral("启动实例…"));
+        hud.setLaunchProgress(QStringLiteral("实例 0"), QString(), -1);
+        hud.setLaunchResult(true);
+        pump();
+        waitMs(kLaunchMs + 100);
+        pump();
+        check(panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：启动先成但智能体尚未收流时不提前收起");
+        hud.showAgentMessage(msg(QStringLiteral("a-race"), false, QStringLiteral("已为你启动实例 0。")));
+        hud.setAgentStreaming(false);
+        pump();
+        check(panel->isVisible(), "315：智能体收尾消息到达并收流当下仍在");
+        waitMs(kLaunchMs + 100);
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(), "315：收流后安静满 N 收起");
+
+        // 2. Failed 不自动收起
+        submit(QStringLiteral("装一个"));
+        hud.setInstallProgress(QStringLiteral("A"), QString(), 10);
+        hud.showAgentFailure(QStringLiteral("下载失败"));
+        pump();
+        waitMs(kTaskMs + 120);
+        pump();
+        check(hud.agentState() == State::Failed && panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：Failed 不自动收起");
+
+        // 启动失败同样不自动收起
+        submit(QStringLiteral("启动它"));
+        hud.setLaunchProgress(QStringLiteral("A"), QString(), -1);
+        hud.setLaunchResult(false, QStringLiteral("找不到 Java"));
+        pump();
+        waitMs(kTaskMs + 120);
+        pump();
+        check(hud.agentState() == State::Failed && panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：启动失败不自动收起");
+
+        // 3. 装好待登录不自动收起（即使后续有跑过工具的回合，登录行在场也不收起）
+        submit(QStringLiteral("装 ATM10"));
+        hud.setInstallProgress(QStringLiteral("ATM10"), QString(), 99);
+        hud.setLaunchNeedsLogin(QStringLiteral("ATM10"));
+        pump();
+        waitMs(kTaskMs + 120);
+        pump();
+        check(hud.agentState() == State::Done && panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：装好待登录不自动收起");
+        submit(QStringLiteral("查一下实例"));
+        hud.setAgentStreaming(true);
+        hud.showToolStatus(QStringLiteral("查看实例"));
+        hud.showToolStatus(QString());
+        hud.showAgentMessage(msg(QStringLiteral("a-login-tool"), false, QStringLiteral("共有 1 个实例。")));
+        hud.setAgentStreaming(false);
+        pump();
+        waitMs(kTaskMs + 120);
+        pump();
+        check(panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：待登录行仍在场时跑过工具也不自动收起");
+        hud.clearLaunchNeedsLogin();
+        pump();
+
+        // 4. 纯聊天（没跑工具）不自动收起；跑过工具的正常结束会收起
+        submit(QStringLiteral("你好"));
+        hud.setAgentStreaming(true);
+        hud.showAgentMessage(msg(QStringLiteral("u-chat"), true, QStringLiteral("你好")));
+        hud.showAgentMessage(msg(QStringLiteral("a-chat"), false, QStringLiteral("你好，有什么想玩的？")));
+        hud.setAgentStreaming(false);
+        pump();
+        waitMs(kTaskMs + 120);
+        pump();
+        check(hud.agentState() == State::Asking && panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：纯聊天回答（未跑工具）不自动收起");
+
+        submit(QStringLiteral("列出已有实例"));
+        hud.setAgentStreaming(true);
+        hud.showAgentMessage(msg(QStringLiteral("u-tool"), true, QStringLiteral("列出已有实例")));
+        hud.showToolStatus(QStringLiteral("查看实例…"));
+        hud.showToolStatus(QString());
+        hud.showAgentMessage(msg(QStringLiteral("a-tool"), false, QStringLiteral("当前有实例 0。")));
+        hud.setAgentStreaming(false);
+        pump();
+        waitMs(kLaunchMs);  // 比启动时长久，但未满任务时长
+        pump();
+        check(panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：跑过工具的回答未满任务时长时不提前收起");
+        waitMs(kTaskMs);
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(),
+              "315：跑过工具的正常结束安静满 N 后自动收起");
+
+        // 5. 已取消安装（Cancelled）自动收起
+        submit(QStringLiteral("装一个整合包"));
+        hud.setInstallProgress(QStringLiteral("A"), QString(), 20);
+        hud.setInstallCancelled();
+        pump();
+        check(hud.agentState() == State::Cancelled && panel->isVisible(), "315：取消安装当下浮层仍在");
+        waitMs(kTaskMs + 120);
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(), "315：取消安装安静满 N 后自动收起");
+
+        // 6. 停留期间来新内容会从头重新计时
+        submit(QStringLiteral("再启动"));
+        hud.showAgentMessage(msg(QStringLiteral("u-reset"), true, QStringLiteral("再启动")));
+        hud.setLaunchProgress(QStringLiteral("实例 0"), QString(), -1);
+        hud.setLaunchResult(true);
+        pump();
+        waitMs(kLaunchMs * 2 / 3);
+        hud.showAgentMessage(msg(QStringLiteral("a-reset"), false, QStringLiteral("实例 0 已启动。")));
+        pump();
+        waitMs(kLaunchMs * 2 / 3);
+        pump();
+        check(panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：停留期间来新内容后从头计时（总时长已超 N 但距新内容未满 N 仍展开）");
+        waitMs(kLaunchMs);
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(),
+              "315：新内容之后安静满 N 收起");
+
+        // 7. 鼠标停在浮层上暂停计时，移开后重新计时
+        submit(QStringLiteral("悬停测试"));
+        hud.showAgentMessage(msg(QStringLiteral("u-hover"), true, QStringLiteral("悬停测试")));
+        hud.setLaunchProgress(QStringLiteral("实例 0"), QString(), -1);
+        hud.setLaunchResult(true);
+        pump();
+        {
+            const QPointF local(10, 10);
+            const QPointF global = panel->mapToGlobal(local);
+            QEnterEvent enter(local, local, global);
+            QApplication::sendEvent(panel, &enter);
+        }
+        waitMs(kLaunchMs + 120);
+        pump();
+        check(panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：鼠标停在浮层上时暂停计时，不会收起");
+        {
+            QEvent leave(QEvent::Leave);
+            QApplication::sendEvent(panel, &leave);
+        }
+        waitMs(kLaunchMs / 2);
+        pump();
+        check(panel->isVisible() && !hud.isConversationCollapsed(),
+              "315：鼠标移开后重新计时（未满 N 仍在）");
+        waitMs(kLaunchMs + 80);
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(),
+              "315：鼠标移开并安静满 N 后收起");
+
+        // 8. 收起后只打字不展开，提交新的一句才展开；来新内容也会展开
+        input->setText(QStringLiteral("只打字不回车"));
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(),
+              "315：收起后只打字不展开");
+        key(input, Qt::Key_Return);
+        pump();
+        check(panel->isVisible() && !hud.isConversationCollapsed() && hud.agentState() == State::Thinking,
+              "315：收起后提交新的一句会展开");
+        hud.setAgentStreaming(true);
+        hud.showToolStatus(QStringLiteral("查看实例"));
+        hud.showAgentMessage(msg(QStringLiteral("a-reopen"), false, QStringLiteral("完成。")));
+        hud.setAgentStreaming(false);
+        pump();
+        waitMs(kTaskMs + 120);
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(), "315：再次自动收起");
+        hud.showAgentMessage(msg(QStringLiteral("a-reopen2"), false, QStringLiteral("补充一句。")));
+        pump();
+        check(panel->isVisible() && !hud.isConversationCollapsed(), "315：收起后来新内容会展开");
+        // Esc 逻辑不变：停留期按 Esc 立刻收起
+        key(input, Qt::Key_Escape);
+        pump();
+        check(!panel->isVisible() && hud.isConversationCollapsed(), "315：Esc 立刻收起浮层");
     }
 
     // ---- 浮层里几行淡字实际画成次要字色：要挂上应用样式表才量得出（产品里一直挂着）。放最后，免得影响上面各块 ----

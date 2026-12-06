@@ -40,6 +40,13 @@ public:
     HudAgentState state() const { return m_state; }
     /// 有没有东西可显示（没有就不占浮层）。
     bool hasContent() const;
+    bool isStreaming() const { return m_streaming; }
+    /// 这一段（自上次 beginTurn / 清段以来）跑过至少一次工具。
+    bool usedTool() const { return m_toolUsed; }
+    /// 装好待登录那一行正在显示。
+    bool needsLogin() const { return m_loginRow != nullptr && !m_loginRow->isHidden(); }
+    /// 这一段以启动成功收尾（区别于同样进 Done 的待登录）。
+    bool launchSucceeded() const { return m_launchSucceeded; }
 
     /// 用户提交了一句：这一段已走完（Idle / Done / Failed / Cancelled）就清空另起一段；进入 Thinking。
     void beginTurn();
@@ -140,6 +147,8 @@ private:
     QString m_progressName;
     bool m_streaming = false;
     bool m_stopRequested = false;
+    bool m_toolUsed = false;
+    bool m_launchSucceeded = false;
     bool m_stickToBottom = true;  ///< 停在底部（差 8 px 以内）才跟着新内容滚
     QString m_modelError;
 };

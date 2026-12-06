@@ -652,6 +652,37 @@ int MwHudChecks(QApplication &app) {
                   "B7-7 早退一个任务都没建：HUD 显示兜底句", conv->endLine()->text());
         }
 
+        // ---- #315：点 ▷ 直接启动成功也会自动收起正开着的对话浮层；已收起时不顶开 ----
+        {
+            const int origLaunchMs = hud->launchAutoCollapseMs();
+            const int origTaskMs = hud->taskAutoCollapseMs();
+            hud->setAutoCollapseMs(120, 240);
+            window.showHud();
+            settle();
+            submitOnHud(hud, QStringLiteral("随便聊聊"));
+            check(loopIs(AgentLoop::State::Completed), "315-▷ 前提：对话浮层正开着");
+            settle();
+            check(hud->belowPanel()->isVisible() && !hud->isConversationCollapsed(),
+                  "315-▷ 前提：纯聊天后浮层保持展开");
+            const Tasks::TaskId directOk =
+                tasks->begin(Tasks::TaskKind::Launch, QStringLiteral("启动 %1").arg(idA), idA);
+            tasks->succeed(directOk);
+            settle();
+            check(conv->state() == HudAgentState::Done, "315-▷ 直接启动成功：进 Done",
+                  QString::number(int(conv->state())));
+            check(waitUntil([&] { return !hud->belowPanel()->isVisible() && hud->isConversationCollapsed(); }, 1500),
+                  "315-▷ 直接启动成功：停留满 N 后对话浮层自动收起");
+
+            // 已经收起时再直接启动成功，不把旧对话顶开。
+            const Tasks::TaskId directOk2 =
+                tasks->begin(Tasks::TaskKind::Launch, QStringLiteral("启动 %1").arg(idA), idA);
+            tasks->succeed(directOk2);
+            settle();
+            check(!hud->belowPanel()->isVisible() && hud->isConversationCollapsed(),
+                  "315-▷ 浮层已收起时再直接启动成功：不把旧对话顶开");
+            hud->setAutoCollapseMs(origLaunchMs, origTaskMs);
+        }
+
         // ================= 单 B：装完之后（#1 / #2 / #4 / #8 / #9 / #11） =================
 
         // ---- B-1 被「装完就启动」盯着的导入不弹完成弹窗，结果回到对话（#1） ----

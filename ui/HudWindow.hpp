@@ -46,6 +46,7 @@ class OverlayHost;
 class QLabel;
 class QLineEdit;
 class QScrollArea;
+class QTimer;
 class QVBoxLayout;
 class TitleBarButton;
 
@@ -124,6 +125,12 @@ public:
     HudAgentState agentState() const;
     /// 浮层里的对话（验证工程用）。
     HudConversation *conversation() const { return m_conv; }
+    /// 任务做完后对话浮层自动收起的停留时长（毫秒）：启动成功默认 1500，跑过工具或取消安装默认 4000。测试可注入小值。
+    void setAutoCollapseMs(int launchMs, int taskMs);
+    int launchAutoCollapseMs() const { return m_launchCollapseMs; }
+    int taskAutoCollapseMs() const { return m_taskCollapseMs; }
+    /// 对话浮层当前是否已收起（Esc 或自动收起）。
+    bool isConversationCollapsed() const { return m_convCollapsed; }
 
     /// 显示并播开窗动效：输入条从下方 12 px 浮上、淡入（220 ms）。
     void showAnimated();
@@ -214,6 +221,10 @@ private:
     void queueFitPanel();
     /// ▷ 现在是不是「停止」。
     bool stopMode() const;
+    /// 当前是否满足自动收起条件；满足返回等待毫秒数，否则返回 -1。
+    int autoCollapseDelayMs() const;
+    /// 按当前状态和鼠标悬停重算自动收起计时（有新内容时从头算）。
+    void refreshAutoCollapse();
 
     TitleBarButton *m_brand = nullptr;
     HudParts::PlayButton *m_play = nullptr;
@@ -234,7 +245,11 @@ private:
     QWidget *m_overlayArea = nullptr;
     OverlayHost *m_overlay = nullptr;
     HudConversation *m_conv = nullptr;
-    bool m_convCollapsed = false;  ///< Esc 收起了对话（新内容到了再展开）
+    QTimer *m_autoCollapse = nullptr;
+    int m_launchCollapseMs = 1500;
+    int m_taskCollapseMs = 4000;
+    bool m_panelHovered = false;
+    bool m_convCollapsed = false;  ///< Esc 或自动收起了对话（新内容到了再展开）
     bool m_fitQueued = false;
     QPointer<QWidget> m_watchedCard;  ///< 盯着它的 LayoutRequest：内容后填、换行重排时卡片会变高
 
