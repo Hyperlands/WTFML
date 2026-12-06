@@ -17,6 +17,7 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentSettingsPage.hpp"
 #include "AgentToolCard.hpp"
+#include "UiLanguage.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "SettingsPageParts.hpp"
 #include "Theme.hpp"
@@ -1048,8 +1049,224 @@ int UiAgentCheck() {
                 {AgentView::ModelInfo{QStringLiteral("deepseek-flash"), 1048576, 384000}});
             check(manualDraft.modelLimitsManual && contextWindow->value() == 200000,
                   "#301 重新打开后仍保留手动上限");
+            draft.modelLimitsFromInterface = true;
+            draft.maxOutput = 8192;
+            settingsPage.setProfile(draft, true, QStringLiteral("credential-manager"));
+            settingsPage.setModelsError(QStringLiteral("HTTP 503"));
+            check(contextWindow->value() == 65536 && maxOutput->value() == 8192 &&
+                      modelInfo->text().contains(QStringLiteral("65536")) &&
+                      modelInfo->text().contains(QStringLiteral("8192")) &&
+                      modelInfo->text().contains(QStringLiteral("来自接口")),
+                  "#311 接口暂不可用时说明与已保存的接口上限一致", modelInfo->text());
         }
         settingsPage.close();
+    }
+    // #311 #291-1/2：第二次回包只声明上下文上限时，「单次最多输出」不许沿用上一次的旧值，
+    // 要回落到默认 4096；窗口极小的合法模型（1024）回落的输出上限仍要严格小于窗口；
+    // 切回完整声明的模型再顶满。入口只有页面的 setAvailableModels 与模型下拉。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+        auto *contextWindow =
+            settingsPage.findChild<QSpinBox *>(QStringLiteral("agentContextWindowSpin"));
+        auto *maxOutput = settingsPage.findChild<QSpinBox *>(QStringLiteral("agentMaxOutputSpin"));
+        auto *modelInfo = settingsPage.findChild<QLabel *>(QStringLiteral("agentModelInfo"));
+        check(provider != nullptr && modelCombo != nullptr && contextWindow != nullptr &&
+                  maxOutput != nullptr && modelInfo != nullptr,
+              "#311 设置页有模型下拉、两个上限框与模型说明");
+        if (provider != nullptr && modelCombo != nullptr && contextWindow != nullptr &&
+            maxOutput != nullptr && modelInfo != nullptr) {
+            // 「自定义」厂商的目录里没有这些模型 id：接口给多少就是多少，走的是接口声明那条路。
+            provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+            QApplication::processEvents();
+            const auto pickModel = [modelCombo](const QString &id) {
+                modelCombo->setCurrentIndex(modelCombo->findData(id));
+                QApplication::processEvents();
+            };
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("probe-window-model"), 1048576, 384000},
+                 AgentView::ModelInfo{QStringLiteral("tiny-window-model"), 0, 0}});
+            QApplication::processEvents();
+            pickModel(QStringLiteral("probe-window-model"));
+            check(contextWindow->value() == 1048576 && maxOutput->value() == 384000,
+                  "#311 下拉选中模型后按接口声明顶满",
+                  QStringLiteral("%1 / %2").arg(contextWindow->value()).arg(maxOutput->value()));
+            // 第二次回包：同一个模型只声明上下文上限，没给输出上限。
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("probe-window-model"), 65536, 0},
+                 AgentView::ModelInfo{QStringLiteral("tiny-window-model"), 0, 0}});
+            QApplication::processEvents();
+            check(contextWindow->value() == 65536, "#311 只声明上下文时窗口跟着新声明",
+                  QString::number(contextWindow->value()));
+            check(maxOutput->value() == 4096, "#311 没声明输出上限时回落默认 4096，不沿用旧值",
+                  QString::number(maxOutput->value()));
+            check(!modelInfo->text().contains(QStringLiteral("384000")),
+                  "#311 模型说明里不再写旧的输出上限", modelInfo->text());
+            // 极小窗口的合法模型：回落的输出上限必须仍在窗口之内。
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("probe-window-model"), 65536, 32768},
+                 AgentView::ModelInfo{QStringLiteral("tiny-window-model"), 1024, 0}});
+            QApplication::processEvents();
+            pickModel(QStringLiteral("tiny-window-model"));
+            check(contextWindow->value() == 1024, "#291 极小窗口的合法模型照样顶满",
+                  QString::number(contextWindow->value()));
+            check(maxOutput->value() >= 1 && maxOutput->value() < 1024,
+                  "#291 窗口极小时回落的输出上限仍严格小于窗口",
+                  QString::number(maxOutput->value()));
+            pickModel(QStringLiteral("probe-window-model"));
+            check(contextWindow->value() == 65536 && maxOutput->value() == 32768,
+                  "#291 切回完整声明的模型按声明重新顶满",
+                  QStringLiteral("%1 / %2").arg(contextWindow->value()).arg(maxOutput->value()));
+        }
+        settingsPage.close();
+    }
+    // #291-3/5：相等与越界的声明按未声明处理 —— 控件不许写进非法区间，说明与「只给了上下文上限」
+    // 那条有效声明一模一样；上下文本身越界时整条声明作废（与压根没声明的模型同一表现）。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+        auto *contextWindow =
+            settingsPage.findChild<QSpinBox *>(QStringLiteral("agentContextWindowSpin"));
+        auto *maxOutput = settingsPage.findChild<QSpinBox *>(QStringLiteral("agentMaxOutputSpin"));
+        auto *modelInfo = settingsPage.findChild<QLabel *>(QStringLiteral("agentModelInfo"));
+        if (provider != nullptr && modelCombo != nullptr && contextWindow != nullptr &&
+            maxOutput != nullptr && modelInfo != nullptr) {
+            provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+            QApplication::processEvents();
+            const auto pickModel = [modelCombo](const QString &id) {
+                modelCombo->setCurrentIndex(modelCombo->findData(id));
+                QApplication::processEvents();
+            };
+            // 基线：同一档上下文、只声明上下文上限的有效声明。
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("wide-window-model"), 65536, 0}});
+            QApplication::processEvents();
+            pickModel(QStringLiteral("wide-window-model"));
+            const QString validNote = modelInfo->text();
+            check(modelInfo->isVisible() && !validNote.isEmpty(),
+                  "#291 只声明上下文时也有模型说明", validNote);
+            const QList<AgentView::ModelInfo> invalidDeclarations = {
+                AgentView::ModelInfo{QStringLiteral("equal-max-model"), 65536, 65536},
+                AgentView::ModelInfo{QStringLiteral("over-max-model"), 65536, 70000},
+                AgentView::ModelInfo{QStringLiteral("huge-max-model"), 65536, 2000000},
+            };
+            for (const AgentView::ModelInfo &declaration : invalidDeclarations) {
+                settingsPage.setAvailableModels({
+                    AgentView::ModelInfo{QStringLiteral("wide-window-model"), 65536, 0},
+                    declaration});
+                QApplication::processEvents();
+                pickModel(declaration.id);
+                const QString numbers =
+                    QStringLiteral("%1 / %2").arg(contextWindow->value()).arg(maxOutput->value());
+                check(contextWindow->value() == 65536,
+                      QStringLiteral("#291 %1：上下文照有效的那一半声明").arg(declaration.id),
+                      numbers);
+                check(maxOutput->value() >= 1 && maxOutput->value() < contextWindow->value(),
+                      QStringLiteral("#291 %1：输出上限按未声明处理，不进非法区间").arg(declaration.id),
+                      numbers);
+                check(modelInfo->text() == validNote,
+                      QStringLiteral("#291 %1：说明与只声明上下文时一致").arg(declaration.id),
+                      modelInfo->text());
+            }
+            // 上下文本身越界：整条声明作废，表现要和「没给任何声明」的模型一致。
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("wide-window-model"), 65536, 0},
+                 AgentView::ModelInfo{QStringLiteral("silent-model"), 0, 0}});
+            QApplication::processEvents();
+            pickModel(QStringLiteral("silent-model"));
+            check(modelInfo->isHidden(), "#291 没给任何声明的未知模型不显示模型说明",
+                  modelInfo->text());
+            const int untouchedContext = contextWindow->value();
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("wide-window-model"), 65536, 0},
+                 AgentView::ModelInfo{QStringLiteral("far-context-model"), 20000000, 0}});
+            QApplication::processEvents();
+            pickModel(QStringLiteral("far-context-model"));
+            check(modelInfo->isHidden(), "#291 上下文越界时整条声明按未声明处理",
+                  modelInfo->text());
+            check(contextWindow->value() == untouchedContext,
+                  "#291 上下文越界时不写控件", QString::number(contextWindow->value()));
+        }
+        settingsPage.close();
+    }
+    // #291-4：手调过那两个框之后，后到的新声明不覆盖控件，但模型说明要照新声明刷新。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+        auto *contextWindow =
+            settingsPage.findChild<QSpinBox *>(QStringLiteral("agentContextWindowSpin"));
+        auto *maxOutput = settingsPage.findChild<QSpinBox *>(QStringLiteral("agentMaxOutputSpin"));
+        auto *modelInfo = settingsPage.findChild<QLabel *>(QStringLiteral("agentModelInfo"));
+        if (provider != nullptr && modelCombo != nullptr && contextWindow != nullptr &&
+            maxOutput != nullptr && modelInfo != nullptr) {
+            provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+            QApplication::processEvents();
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("probe-window-model"), 65536, 32768}});
+            QApplication::processEvents();
+            modelCombo->setCurrentIndex(modelCombo->findData(QStringLiteral("probe-window-model")));
+            QApplication::processEvents();
+            check(contextWindow->value() == 65536 && maxOutput->value() == 32768,
+                  "#291 手调之前先按声明顶满",
+                  QStringLiteral("%1 / %2").arg(contextWindow->value()).arg(maxOutput->value()));
+            contextWindow->setValue(20000);
+            maxOutput->setValue(1000);
+            QApplication::processEvents();
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("probe-window-model"), 1048576, 200000}});
+            QApplication::processEvents();
+            check(contextWindow->value() == 20000 && maxOutput->value() == 1000,
+                  "#291 手调过之后新声明不覆盖控件",
+                  QStringLiteral("%1 / %2").arg(contextWindow->value()).arg(maxOutput->value()));
+            check(modelInfo->text().contains(QStringLiteral("1048576")) &&
+                      modelInfo->text().contains(QStringLiteral("200000")),
+                  "#291 手调过之后模型说明照新声明刷新", modelInfo->text());
+        }
+        settingsPage.close();
+    }
+    // 模型说明是两句拼起来的：句子之间必须有分隔，英文下不能粘连成「).Max output tokens」。
+    {
+        QTranslator english;
+        const bool installed = UiLanguage::loadEnglish(&english) && qApp->installTranslator(&english);
+#ifdef WTFML_AGENT_TEST_TRANSLATIONS
+        check(installed, "#311 英文回归加载当前构建的翻译资源");
+#endif
+        {
+            AgentSettingsPage settingsPage;
+            settingsPage.show();
+            QApplication::processEvents();
+            auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+            auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+            auto *modelInfo = settingsPage.findChild<QLabel *>(QStringLiteral("agentModelInfo"));
+            if (provider != nullptr && modelCombo != nullptr && modelInfo != nullptr) {
+                provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+                QApplication::processEvents();
+                settingsPage.setAvailableModels(
+                    {AgentView::ModelInfo{QStringLiteral("deepseek-flash"), 65536, 32768}});
+                QApplication::processEvents();
+                modelCombo->setCurrentIndex(modelCombo->findData(QStringLiteral("deepseek-flash")));
+                QApplication::processEvents();
+                const QString note = modelInfo->text();
+                const QString windowText = QCoreApplication::translate(
+                    "AgentSettingsPage", "上下文上限 %1 token（来自接口），支持思考强度。").arg(65536);
+                const QString outputText = QCoreApplication::translate(
+                    "AgentSettingsPage", "单次输出上限 %1 token。").arg(32768);
+                check((!installed || windowText.startsWith(QLatin1String("Context limit"))) &&
+                          note == windowText + QLatin1Char(' ') + outputText,
+                      "#311 模型说明的两句译文以空格分隔", note);
+            }
+            settingsPage.close();
+        }
+        if (installed) qApp->removeTranslator(&english);
     }
     // #456：删掉「连接」段，本机 / 云端按地址推断；地址与密钥齐了防抖后自动拉模型列表；
     // 拉到的列表进下拉、失败按错误显示原因；手填是次要入口。
