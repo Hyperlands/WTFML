@@ -11,8 +11,10 @@
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentRepairCases.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 #include "settings/GlobalJavaSettings.hpp"
@@ -34,6 +36,12 @@ Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments = {}) 
     call.name = name;
     call.arguments = arguments;
     return call;
+}
+
+void writeFile(const QString &path, const QByteArray &bytes) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly)) file.write(bytes);
 }
 
 AgentToolContext contextFor() {
@@ -231,6 +239,16 @@ void runAgentLauncherToolsTests() {
         QString problem;
         const bool created = made && workspaces.create(workspace, &problem);
         check(created, "启动器工具：建一个带 `.jar.disabled` 的工作区", problem);
+        // 启停只许落在**活动事务**的工作区里：旧计划的 `$from` 引用会指到已回滚的那一份。
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = contextFor().instanceId;
+        record.workspaceId = workspace.id;
+        record.state = QStringLiteral("ready");
+        record.scopes = QStringList{QStringLiteral("mods")};
+        check(created && transactions.create(record, &problem),
+              "启动器工具：给这个工作区开一个活动事务", problem);
         if (created) {
             AgentToolResult toggle = tools.invoke(callFor(
                 QStringLiteral("mods.setEnabled"),
@@ -250,6 +268,124 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("sodium.jar"),
                   "启动器工具：结果里写的是新文件名",
                   toggle.data.value(QStringLiteral("fileName")).toString());
+
+            // 事务收尾之后同一个工作区不能再改：报 transaction_conflict，而不是一条指向
+            // 文件名的 not_found（#295）。
+            check(transactions.updateState(record.id, QStringLiteral("rolled_back"),
+                                           QStringLiteral("测试收尾"), &problem),
+                  "启动器工具：事务回滚落盘", problem);
+            const AgentToolResult afterRollback = tools.invoke(callFor(
+                QStringLiteral("mods.setEnabled"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("sodium.jar")},
+                            {QStringLiteral("enabled"), false},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(afterRollback.status == AgentToolResult::Status::Error &&
+                      afterRollback.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("transaction_conflict"),
+                  "★★★★ 事务已回滚的工作区不能再启停（transaction_conflict）",
+                  afterRollback.summary);
+            check(approvalIdOf(afterRollback).isEmpty(),
+                  "启动器工具：这种拒绝不产生待审批卡");
+            workspaces.cleanup(workspace.id, nullptr);
+        }
+    }
+
+    // ---------- mods.remove：只删事务工作区里的副本（#298） ----------
+    {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = contextFor().instanceId;
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+        const QString modsInWorkspace = workspace.rootPath + QStringLiteral("/versions/") +
+                                        workspace.versionId + QStringLiteral("/mods");
+        QDir().mkpath(modsInWorkspace);
+        QString problem;
+        const bool created = workspaces.create(workspace, &problem);
+        check(created, "启动器工具：建一个 mods.remove 的工作区", problem);
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = contextFor().instanceId;
+        record.workspaceId = workspace.id;
+        record.state = QStringLiteral("ready");
+        record.scopes = QStringList{QStringLiteral("mods")};
+        check(created && transactions.create(record, &problem),
+              "启动器工具：给 mods.remove 开一个活动事务", problem);
+        if (created) {
+            writeFile(modsInWorkspace + QStringLiteral("/old.jar"), QByteArrayLiteral("jar"));
+            writeFile(modsInWorkspace + QStringLiteral("/stale.jar.disabled"),
+                      QByteArrayLiteral("jar"));
+
+            // 不带 workspaceId：只删工作区，没有就拒。
+            const AgentToolResult noWorkspace = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("old.jar")}}));
+            check(noWorkspace.status == AgentToolResult::Status::Error &&
+                      noWorkspace.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("invalid_arguments"),
+                  "★★★★ mods.remove 不带 workspaceId 时拒绝", noWorkspace.summary);
+
+            // 后缀不对：拒。
+            const AgentToolResult badSuffix = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("old.zip")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(badSuffix.status == AgentToolResult::Status::Error &&
+                      badSuffix.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("invalid_arguments"),
+                  "mods.remove 只收 .jar / .jar.disabled", badSuffix.summary);
+
+            // 工作区里没有这个文件：not_found，不弹卡。
+            const AgentToolResult missing = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("ghost.jar")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(missing.status == AgentToolResult::Status::Error &&
+                      missing.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("not_found") &&
+                      approvalIdOf(missing).isEmpty(),
+                  "mods.remove 找不到文件时回 not_found，不弹卡", missing.summary);
+
+            // 真删：审批后文件从工作区消失。
+            AgentToolResult asked = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("old.jar")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(asked.status == AgentToolResult::Status::ApprovalRequired,
+                  "mods.remove 要审批", asked.summary);
+            const AgentToolResult removed = tools.resolveApproval(approvalIdOf(asked), true);
+            check(removed.status == AgentToolResult::Status::Ok &&
+                      removed.data.value(QStringLiteral("removed")).toBool() &&
+                      !QFileInfo::exists(modsInWorkspace + QStringLiteral("/old.jar")),
+                  "★★★★ mods.remove 删掉工作区里的文件", removed.summary);
+
+            asked = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("stale.jar.disabled")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            const AgentToolResult removedDisabled =
+                tools.resolveApproval(approvalIdOf(asked), true);
+            check(removedDisabled.status == AgentToolResult::Status::Ok &&
+                      !QFileInfo::exists(modsInWorkspace +
+                                         QStringLiteral("/stale.jar.disabled")),
+                  "mods.remove 也收 .jar.disabled", removedDisabled.summary);
+
+            // 事务收尾后不能再删。
+            check(transactions.updateState(record.id, QStringLiteral("rolled_back"),
+                                           QStringLiteral("测试收尾"), &problem),
+                  "mods.remove：事务回滚落盘", problem);
+            const AgentToolResult afterRollback = tools.invoke(callFor(
+                QStringLiteral("mods.remove"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("stale.jar")},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(afterRollback.status == AgentToolResult::Status::Error &&
+                      afterRollback.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("transaction_conflict"),
+                  "★★★★ 事务已回滚的工作区不能再删（transaction_conflict）",
+                  afterRollback.summary);
             workspaces.cleanup(workspace.id, nullptr);
         }
     }
@@ -286,6 +422,68 @@ void runAgentLauncherToolsTests() {
         check(missing.status == AgentToolResult::Status::Ok &&
                   !missing.data.value(QStringLiteral("available")).toBool(),
               "启动器工具：不存在的版本如实报不可用");
+    }
+
+    // ---------- #303：装完核对撞上扁平版本目录时回可行动的 invalid_arguments ----------
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir flatFixture;
+        AppPaths::setMinecraftDir(flatFixture.path());
+        const QString flatId = QStringLiteral("fabric-loader-0.18.0-26.2");
+        QDir().mkpath(AppPaths::versionDir(flatId));
+        QFile flatJson(AppPaths::versionJsonPath(flatId));
+        check(flatJson.open(QIODevice::WriteOnly), "★ #303 扁平日录夹具：写版本 json",
+              flatJson.fileName());
+        // 自带客户端与库、没有 inheritsFrom：正是“装一半就停了”的那个形状。
+        flatJson.write(R"({"id":"fabric-loader-0.18.0-26.2","mainClass":"x"})");
+        flatJson.close();
+
+        host.installedLoader.clear();
+        AgentToolResult installCard = tools.invoke(callFor(
+            QStringLiteral("loader.install"),
+            QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")},
+                        {QStringLiteral("loaderVersion"), QStringLiteral("0.18.0")}}));
+        check(installCard.status == AgentToolResult::Status::ApprovalRequired,
+              "★ #303 loader.install 照常出卡", installCard.summary);
+        const AgentToolResult flatResult =
+            tools.resolveApproval(approvalIdOf(installCard), true);
+        check(flatResult.status == AgentToolResult::Status::Error &&
+                  flatResult.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  flatResult.summary.contains(QStringLiteral("inheritsFrom")) &&
+                  flatResult.summary.contains(QStringLiteral("loader.attach")) &&
+                  flatResult.summary.contains(flatId),
+              "★ #303 loader.install：扁平版本目录回 invalid_arguments 并指向 loader.attach",
+              flatResult.summary);
+        check(QFileInfo::exists(AppPaths::versionJsonPath(flatId)),
+              "★ #303 loader.install：扁平目录不是自己造的半成品，原样留着不删");
+
+        const QString target = QStringLiteral("fabric-loader-0.20.1-26.2");
+        const auto writeIncomplete = [&](const QString &) {
+            QDir().mkpath(AppPaths::versionDir(target));
+            QFile json(AppPaths::versionJsonPath(target));
+            check(json.open(QIODevice::WriteOnly), "#303 缺库版本夹具可写");
+            json.write(R"({"id":"fabric-loader-0.20.1-26.2","inheritsFrom":"26.2","libraries":[{"path":"missing/library.jar"}]})");
+        };
+        const auto attempt = [&] {
+            const AgentToolResult card = tools.invoke(callFor(
+                QStringLiteral("loader.install"),
+                QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")},
+                            {QStringLiteral("loaderVersion"), QStringLiteral("0.20.1")}}));
+            return tools.resolveApproval(approvalIdOf(card), true);
+        };
+        host.loaderInstallFixture = writeIncomplete;
+        const auto fresh = attempt();
+        host.loaderInstallFixture = {};
+        check(fresh.data.value(QStringLiteral("removedVersionDir")).toString() == target &&
+                  !QFileInfo::exists(AppPaths::versionDir(target)),
+              "#303 本次新建且缺库的派生版本会清理", fresh.summary);
+        writeIncomplete(QString());
+        const auto existing = attempt();
+        check(existing.data.value(QStringLiteral("removedVersionDir")).isUndefined() &&
+                  QFileInfo::exists(AppPaths::versionJsonPath(target)),
+              "#303 安装前已存在的目录保留", existing.summary);
+        AppPaths::setMinecraftDir(previousDir);
     }
 
     // ---------- 设置：读不外发路径、写要审批 ----------
@@ -1341,4 +1539,128 @@ void runAgentLauncherToolsTests() {
           "启动器工具：模型传入 instanceId 被拒（只认会话锁定）");
     result = tools.invoke(callFor(QStringLiteral("no.such.tool")));
     check(result.status == AgentToolResult::Status::Error, "启动器工具：未知工具被拒");
+
+    // ---------- resources.install 不直写原实例（#299）----------
+    {
+        // 实例 id 用一个没人用过的：同一次运行里别的用例可能给「1.20.1-Fabric」留了事务记录。
+        const auto contextFor299 = [](const QString &skillId) {
+            AgentToolContext context = contextFor();
+            context.instanceId = QStringLiteral("inst-299");
+            context.skillId = skillId;
+            return context;
+        };
+        const QJsonObject installArgs{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                     {QStringLiteral("projectId"), QStringLiteral("sodium")}};
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.ok = true;
+        host.resourcePreviewResult.token = QStringLiteral("plan-299");
+        host.resourcePreviewResult.title = QStringLiteral("Sodium");
+        host.resourcePreviewResult.versionNumber = QStringLiteral("0.5.8");
+        host.resourcePreviewResult.kind = QStringLiteral("mod");
+        host.resourcePreviewResult.source = QStringLiteral("modrinth");
+        host.resourceInstallResult = AgentHostResourceInstallResult{};
+        host.resourceInstallResult.ok = true;
+        host.resourceInstallResult.files = {QStringLiteral("mods/sodium.jar")};
+        host.discardedResourceTokens.clear();
+
+        // (1) 崩溃急救、还没开事务：先 repair.begin，不给直写。
+        QList<AgentToolResult> rescueDelivered;
+        AgentLauncherTools rescueTools(
+            &host, [contextFor299](QString *) { return contextFor299(QStringLiteral("crash-rescue")); });
+        rescueTools.setCompletionSink(
+            [&rescueDelivered](const Agent::ToolCall &, const AgentToolResult &result) {
+                rescueDelivered.append(result);
+            });
+        const int previewBefore = host.previewCalls;
+        const AgentToolResult refused =
+            rescueTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
+        check(refused.status == AgentToolResult::Status::Error &&
+                  refused.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  refused.summary.contains(QStringLiteral("repair.begin")) &&
+                  refused.summary.contains(QStringLiteral("mods.installFix")) &&
+                  host.previewCalls == previewBefore && rescueDelivered.isEmpty(),
+              "★ resources.install：崩溃急救模式下没开事务就拒绝，连预览都不发",
+              refused.summary);
+
+        // (2) 主入口、没有事务：照常出卡；事务在出卡之后才开，批准时再拦一次。
+        QList<AgentToolResult> delivered;
+        AgentLauncherTools mainTools(
+            &host, [contextFor299](QString *) { return contextFor299(QString()); });
+        mainTools.setCompletionSink(
+            [&delivered](const Agent::ToolCall &, const AgentToolResult &result) {
+                delivered.append(result);
+            });
+        mainTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
+        const AgentToolResult card = delivered.constLast();
+        check(card.status == AgentToolResult::Status::ApprovalRequired,
+              "★ resources.install：主入口、没有事务时照常出卡", card.summary);
+
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = QStringLiteral("inst-299");
+        record.workspaceId = QStringLiteral("ws-299");
+        record.state = QStringLiteral("ready");
+        record.scopes = {QStringLiteral("mods")};
+        QString problem;
+        check(transactions.create(record, &problem), "★ resources.install：造一条活动事务",
+              problem);
+
+        const int installBefore = host.installCalls;
+        const AgentToolResult blockedAtApproval = mainTools.resolveApproval(
+            card.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(blockedAtApproval.status == AgentToolResult::Status::Error &&
+                  blockedAtApproval.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  host.installCalls == installBefore &&
+                  host.discardedResourceTokens.contains(QStringLiteral("plan-299")),
+              "★ resources.install：出卡后事务开起来了，批准时拒绝且丢掉 plan",
+              blockedAtApproval.summary);
+
+        // (3) 事务开着时再发起：出卡前就拒。
+        const int previewAtCall = host.previewCalls;
+        const AgentToolResult blocked =
+            mainTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
+        check(blocked.status == AgentToolResult::Status::Error &&
+                  blocked.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  blocked.summary.contains(record.id) &&
+                  blocked.summary.contains(QStringLiteral("mods.installFix")) &&
+                  host.previewCalls == previewAtCall,
+              "★ resources.install：修复事务进行中出卡前就回 transaction_conflict",
+              blocked.summary);
+
+        check(transactions.updateState(record.id, QStringLiteral("rolled_back"), QString(),
+                                       &problem),
+              "★ resources.install：收尾事务夹具", problem);
+
+        // 宿主那边用的码是 `transaction_active`：交给模型的必须是标准码，否则会被归成 unknown 封口。
+        // 这里换一个没有事务的实例，让工具层的前置闸放行、走到宿主。
+        host.previewStarts = false;
+        host.previewProblem = QStringLiteral("此实例正在修复，安装请在修复结束后进行；"
+                                             "修复中补装模组请用 mods.installFix。");
+        host.resourceErrorCode = QStringLiteral("transaction_active");
+        QList<AgentToolResult> mapped;
+        AgentLauncherTools mappedTools(&host, [](QString *) {
+            AgentToolContext context = contextFor();
+            context.instanceId = QStringLiteral("inst-299-map");
+            return context;
+        });
+        mappedTools.setCompletionSink(
+            [&mapped](const Agent::ToolCall &, const AgentToolResult &result) {
+                mapped.append(result);
+            });
+        const AgentToolResult mappedResult =
+            mappedTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
+        check(mappedResult.status == AgentToolResult::Status::Error &&
+                  mappedResult.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "★ resources.install：宿主回 transaction_active 时对模型统一成 transaction_conflict",
+              mappedResult.data.value(QStringLiteral("errorCode")).toString() +
+                  QLatin1Char(' ') + mappedResult.summary);
+        host.previewStarts = true;
+        host.resourceErrorCode.clear();
+        host.previewProblem.clear();
+    }
 }

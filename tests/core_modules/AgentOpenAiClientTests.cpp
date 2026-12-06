@@ -707,6 +707,38 @@ void runAgentOpenAiClientTests() {
                   limitsOf(QStringLiteral("output-too-big")) + QStringLiteral(" / ") +
                   limitsOf(QStringLiteral("odd-low")));
     }
+    // #311 #291-2/3：max_output_tokens 与 context_window 相等按没给处理（保存要求输出严格小于窗口）；
+    // 接收范围对齐设置页控件（上下文 1024..10M、输出 1..1M），越界按没给，免得 SpinBox 静默钳住。
+    prepareResponse("200 OK", "application/json",
+        R"({"object":"list","data":[)"
+        R"({"id":"equal-limits","context_window":4096,"max_output_tokens":4096},)"
+        R"({"id":"output-under","context_window":4096,"max_output_tokens":4095},)"
+        R"({"id":"context-at-max","context_window":10000000,"max_output_tokens":1000000},)"
+        R"({"id":"context-over","context_window":10000001,"max_output_tokens":5},)"
+        R"({"id":"output-over-max","context_window":2000000,"max_output_tokens":1000001},)"
+        R"({"id":"output-at-max","context_window":2000000,"max_output_tokens":1000000},)"
+        R"({"id":"fractional","context_window":4096.5,"max_output_tokens":100.5}]})");
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-limits-bounds"), QString());
+        const auto limitsOf = [&models](const QString &id) {
+            for (const Agent::ModelInfo &model : models) {
+                if (model.id == id) return QStringLiteral("%1/%2").arg(model.contextWindow).arg(model.maxOutput);
+            }
+            return QStringLiteral("missing");
+        };
+        check(ok && models.size() == 7 &&
+                  limitsOf(QStringLiteral("fractional")) == QStringLiteral("0/0") &&
+                  limitsOf(QStringLiteral("equal-limits")) == QStringLiteral("4096/0") &&
+                  limitsOf(QStringLiteral("output-under")) == QStringLiteral("4096/4095") &&
+                  limitsOf(QStringLiteral("context-at-max")) == QStringLiteral("10000000/1000000") &&
+                  limitsOf(QStringLiteral("context-over")) == QStringLiteral("0/5") &&
+                  limitsOf(QStringLiteral("output-over-max")) == QStringLiteral("2000000/0") &&
+                  limitsOf(QStringLiteral("output-at-max")) == QStringLiteral("2000000/1000000"),
+              "#311 列模型：上下限按设置页范围接收，相等与越界按没给",
+              limitsOf(QStringLiteral("equal-limits")) + QStringLiteral(" / ") +
+                  limitsOf(QStringLiteral("context-over")) + QStringLiteral(" / ") +
+                  limitsOf(QStringLiteral("output-over-max")));
+    }
     QNetworkProxy::setApplicationProxy(previousProxy);
     check(records.isEmpty(), "#207 列模型 GET 不产生聊天用量记录");
 

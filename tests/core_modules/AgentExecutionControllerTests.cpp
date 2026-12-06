@@ -15,6 +15,7 @@
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentRepairState.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentToolDetailText.hpp"
 #include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkflow.hpp"
 #include "agent/AgentWorkflowEngine.hpp"
@@ -56,7 +57,10 @@ public:
                       QStringLiteral("workflow.finish"),
                       QStringLiteral("workflow.startNewIncident"),
                       QStringLiteral("mods.listVersions"),
-                      QStringLiteral("loader.inspect")};
+                      QStringLiteral("loader.inspect"),
+                      QStringLiteral("resources.install"),
+                      QStringLiteral("mods.installFix"),
+                      QStringLiteral("mods.resolveProject")};
 
     QJsonArray schemas() const override {
         QJsonArray result;
@@ -229,6 +233,23 @@ void runAgentExecutionControllerTests() {
         check(inner.invokes == afterWrite + 1,
               "执行控制器：写盘之后状态变了，原来的读可以重跑",
               QString::number(inner.invokes));
+    }
+
+    {
+        FakeInnerEngine inner;
+        inner.tools.append(QStringLiteral("artifact.read"));
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.setSessionId(QStringLiteral("artifact-read-policy"));
+        const auto read = callFor(QStringLiteral("artifact_read"),
+                                  {{QStringLiteral("artifactId"), QStringLiteral("artifact-test")}});
+        const auto first = controller.invoke(read);
+        inner.approvalTools.append(QStringLiteral("artifact.read"));
+        auto nextRead = read;
+        nextRead.id = QStringLiteral("call-artifact-next");
+        const auto next = controller.invoke(nextRead);
+        check(first.ok() && next.status == AgentToolResult::Status::ApprovalRequired && inner.invokes == 2,
+              "#311 同参 artifact 回读重新派发，执行当前外发审批策略");
     }
 
     // ---------------------------------------------------------------- 写操作必须有工作区
@@ -565,12 +586,34 @@ void runAgentExecutionControllerTests() {
               "封口签名：写回不可重试的错", failed.summary);
         const int invokesAfterFailure = inner.invokes;
 
-        // 同一份模型调用再来一次：解析后的签名与封口时记的那个相同，所以直接拒，不再派发。
+        // 同一份模型调用再来一次：封口记的是模型原始那一发（参数被 `$from` 改写过时不能按
+        // 改写后的签名封，否则同批的兄弟调用会被连坐），所以照样直接拒、不再派发。
         inner.failureCode.clear();
         const AgentToolResult again = controller.invoke(write);
         check(inner.invokes == invokesAfterFailure &&
-                  again.summary.contains(QStringLiteral("不再执行")),
-              "封口签名：封口记录与检查用的是解析后的同一个调用", again.summary);
+                  again.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  again.data.value(QStringLiteral("planStep")).toInt() == 2 &&
+                  again.data.value(QStringLiteral("previousErrorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "封口签名：参数被计划改写过时封模型原始那一发，并带回上一次的错误码",
+              again.summary);
+
+        // 兄弟调用（同一工具、静态参数不同）不是这一步：参数不被改写，也不会被连坐封口。
+        const Agent::ToolCall sibling = callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/b.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")},
+                        {QStringLiteral("workspaceId"), QStringLiteral("ws-literal")}});
+        const AgentToolResult siblingResult = controller.invoke(sibling);
+        check(!siblingResult.data.contains(QStringLiteral("previousErrorCode")) &&
+                  !siblingResult.summary.contains(QStringLiteral("上次已经失败")),
+              "封口签名：同批的兄弟调用不被连坐封口", siblingResult.summary);
+        if (inner.invokes == invokesAfterFailure + 1) {
+            check(inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString() ==
+                      QStringLiteral("ws-literal"),
+                  "封口签名：兄弟调用的参数没被计划那一步改写");
+        }
     }
 
     // ---------------------------------------------------------------- 阻塞上报与状态机
@@ -690,14 +733,61 @@ void runAgentExecutionControllerTests() {
               "执行控制器：未知工具给出明确答复", unknown.summary);
 
         // #290：名字打错或写成下划线时，把最相近的线上名一起给出来。
+        // #294-3：建议只在**当前白名单里真有**的工具里挑（这份窄白名单只有 diagnostics.startup，
+        // logs.tail 被禁了就不该被推荐）。
         const AgentToolResult typo = controller.invoke(callFor(QStringLiteral("logs.taill")));
         check(typo.status == AgentToolResult::Status::Error &&
-                  typo.summary.contains(QStringLiteral("logs_tail")),
-              "#290 未知工具给出最相近的线上名", typo.summary);
+                  !typo.summary.contains(QStringLiteral("logs_tail")),
+              "#294-3 白名单外的工具不当拼写建议", typo.summary);
+        {
+            FakeInnerEngine wide;
+            wide.tools.append(QStringLiteral("logs.tail"));
+            AgentExecutionController open;
+            open.setEngine(&wide);
+            AgentWorkflow openWorkflow;
+            openWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+            open.setWorkflow(&openWorkflow);
+            open.beginIncident();
+            const AgentToolResult suggested = open.invoke(callFor(QStringLiteral("logs.taill")));
+            check(suggested.status == AgentToolResult::Status::Error &&
+                      suggested.summary.contains(QStringLiteral("logs_tail")),
+                  "#290/#294-3 白名单里的工具照旧给出最相近的线上名", suggested.summary);
+            // play 模式的白名单只有 play.*：不该推荐 general 那套里的工具。
+            AgentWorkflow playWorkflow;
+            playWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("play")));
+            AgentExecutionController play;
+            play.setEngine(&wide);
+            play.setWorkflow(&playWorkflow);
+            play.beginIncident();
+            const AgentToolResult playMiss = play.invoke(callFor(QStringLiteral("resources.searchs")));
+            check(playMiss.status == AgentToolResult::Status::Error &&
+                      !playMiss.summary.contains(QStringLiteral("resources_search")),
+                  "#294-3 play 模式不推荐被禁用的 resources_search", playMiss.summary);
+            const AgentToolResult playHit = play.invoke(callFor(QStringLiteral("play.launchh")));
+            check(playHit.status == AgentToolResult::Status::Error &&
+                      playHit.summary.contains(QStringLiteral("play_launch")),
+                  "#294-3 play 模式推荐白名单里的 play_launch", playHit.summary);
+        }
         const AgentToolResult far = controller.invoke(callFor(QStringLiteral("zzzzzzzzzz")));
         check(far.status == AgentToolResult::Status::Error &&
                   !far.summary.contains(QStringLiteral("是不是想用")),
               "#290 差得远的名字不给建议", far.summary);
+
+        // #294-6：未知工具也要按失败分类记账、并且带一句给玩家看的卡上说明；
+        // 详情文本不能用给模型的那句原话，也不露 `rejectedBy`。
+        check(unknown.data.contains(QStringLiteral("cardReason")) &&
+                  unknown.data.contains(QStringLiteral("retryable")) &&
+                  unknown.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation"),
+              "#294-6 未知工具：带 `cardReason` 与分类字段",
+              QString::fromUtf8(QJsonDocument(unknown.data).toJson(QJsonDocument::Compact)));
+        const AgentToolDetailText::CardText unknownCard = AgentToolDetailText::cardText(
+            QStringLiteral("command.run"), false, unknown.error.kind, unknown.summary,
+            unknown.data);
+        check(unknownCard.summary == unknown.data.value(QStringLiteral("cardReason")).toString() &&
+                  !unknownCard.detail.contains(QStringLiteral("executionController")),
+              "#294-6 未知工具：卡上不露内部原句与 rejectedBy",
+              unknownCard.summary + QLatin1Char('/') + unknownCard.detail);
     }
 
     // ---------------------------------------------------------------- R7/R12：证据仍有效
@@ -1888,6 +1978,131 @@ void runAgentExecutionControllerTests() {
                   !second.data.value(QStringLiteral("reusedEvidence")).toBool(),
               "C1-3 R4：现场指纹变更后同签名采集工具跳过旧缓存真执行",
               QString::number(inner.invokes));
+    }
+
+    // ---------------------------------------------------------------- #299 / #300：写入流水、认领记录与封口签名
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        const AgentRepairState::State state = AgentRepairState::fresh(
+            QStringLiteral("session-writes"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewSession));
+        controller.setRepairState(state.sessionId, state, [] { return QString(); });
+        int saves = 0;
+        controller.onRepairStateChanged = [&saves](const AgentRepairState::State &) { ++saves; };
+
+        // 直写原实例：结果里带 files 与撤销备份 id，没有事务也没有工作区。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("files"),
+             QJsonArray{QStringLiteral("mods/sodium-fabric-0.9.2+mc26.2.jar")}},
+            {QStringLiteral("backupId"), QStringLiteral("backup-res-1")}};
+        controller.invoke(callFor(QStringLiteral("resources.install"),
+                                  {{QStringLiteral("kind"), QStringLiteral("mod")},
+                                   {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        // 事务里的一步：结果带事务与工作区，路径在 installed[].fileName 里。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("installed"),
+             QJsonArray{QJsonObject{{QStringLiteral("fileName"), QStringLiteral("mods/gca.jar")},
+                                    {QStringLiteral("versionNumber"), QStringLiteral("build.105")}}}},
+            {QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+            {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
+        controller.invoke(callFor(QStringLiteral("mods.installFix"),
+                                  {{QStringLiteral("projectId"), QStringLiteral("gca")},
+                                   {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+        // `fs.write` 的结果只有哈希：路径回参数取，工作区 id 也从参数取。
+        inner.extraData = QJsonObject{{QStringLiteral("sha256"), QStringLiteral("abc")}};
+        controller.invoke(callFor(QStringLiteral("fs.write"),
+                                  {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                                   {QStringLiteral("content"), QStringLiteral("body")},
+                                   {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+
+        const QList<AgentRepairState::WriteRecord> writes = controller.repairState().writes;
+        check(writes.size() == 3 && saves >= 3,
+              "★ 写入流水：三次写各记一条，状态跟着落盘", QString::number(writes.size()));
+        if (writes.size() == 3) {
+            check(writes.at(0).tool == QStringLiteral("resources.install") &&
+                      writes.at(0).paths ==
+                          QStringList{QStringLiteral("mods/sodium-fabric-0.9.2+mc26.2.jar")} &&
+                      writes.at(0).direct() &&
+                      writes.at(0).backupId == QStringLiteral("backup-res-1"),
+                  "★ 写入流水：直写原实例的一步带路径与撤销备份 id",
+                  writes.at(0).paths.join(QLatin1Char(',')));
+            check(writes.at(1).tool == QStringLiteral("mods.installFix") &&
+                      writes.at(1).paths == QStringList{QStringLiteral("mods/gca.jar")} &&
+                      !writes.at(1).direct() &&
+                      writes.at(1).transactionId == QStringLiteral("tx-1") &&
+                      writes.at(1).workspaceId == QStringLiteral("ws-1"),
+                  "★ 写入流水：事务里的一步带事务与工作区",
+                  writes.at(1).transactionId + QLatin1Char('/') + writes.at(1).workspaceId);
+            check(writes.at(2).tool == QStringLiteral("fs.write") &&
+                      writes.at(2).paths == QStringList{QStringLiteral("config/a.toml")} &&
+                      writes.at(2).workspaceId == QStringLiteral("ws-1"),
+                  "★ 写入流水：结果里没路径时回参数取",
+                  writes.at(2).paths.join(QLatin1Char(',')));
+        }
+
+        // `mods.resolveProject`：文件名与平台版本号对不上的一律记下来。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("fileName"),
+             QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar")},
+            {QStringLiteral("versionNumber"), QStringLiteral("0.9.4-beta.1")},
+            {QStringLiteral("projectId"), QStringLiteral("sodium")}};
+        controller.invoke(callFor(QStringLiteral("mods.resolveProject"),
+                                  {{QStringLiteral("fileName"),
+                                    QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar")}}));
+        const QList<AgentRepairState::ResolvedProject> resolved =
+            controller.repairState().resolvedProjects;
+        check(resolved.size() == 1 && resolved.constFirst().mismatched() &&
+                  resolved.constFirst().projectId == QStringLiteral("sodium"),
+              "★ 认领记录：文件名与版本号不一致的条目记进状态",
+              resolved.isEmpty() ? QString() : resolved.constFirst().versionNumber);
+
+        // 封口签名：不可重试的错记一条，状态块里要能看见。
+        inner.extraData = {};
+        inner.failureCode = QStringLiteral("transaction_conflict");
+        controller.invoke(callFor(QStringLiteral("resources.install"),
+                                  {{QStringLiteral("kind"), QStringLiteral("mod")},
+                                   {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        const QStringList sealed = controller.sealedSignatures();
+        check(sealed.size() == 1 &&
+                  sealed.constFirst().contains(QStringLiteral("resources.install")) &&
+                  sealed.constFirst().contains(QStringLiteral("sodium")),
+              "★ 封口签名：不可重试的调用带工具名与参数", sealed.join(QLatin1Char(';')));
+    }
+
+
+    // #294-1 同一批同参失败也去重。
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        inner.failureCode = QStringLiteral("network_error");
+        const Agent::ToolCall call = callFor(
+            QStringLiteral("mods.listVersions"),
+            {{QStringLiteral("projectId"), QStringLiteral("sodium")}});
+        const AgentToolResult first = controller.invoke(call);
+        check(first.status == AgentToolResult::Status::Error && inner.invokes == 1,
+              "#294-1 同批失败去重：第一次真的执行了", first.summary);
+        int reused = 0;
+        for (int i = 0; i < 4; ++i) {
+            const AgentToolResult again = controller.invoke(call);
+            if (again.data.value(QStringLiteral("reusedRepeat")).toBool()) ++reused;
+        }
+        check(inner.invokes == 1 && reused == 4,
+              "#294-1 同批失败去重：后 4 次同参调用复用那一条失败结果",
+              QStringLiteral("invokes=%1 reused=%2").arg(inner.invokes).arg(reused));
+
+        // 状态变了（写成功）之后同一份调用真的重跑，不能拿到写之前的旧结果。
+        controller.noteStateChange(QStringLiteral("write"));
+        inner.failureCode.clear();
+        const AgentToolResult afterWrite = controller.invoke(call);
+        check(inner.invokes == 2 && afterWrite.status == AgentToolResult::Status::Ok &&
+                  !afterWrite.data.value(QStringLiteral("reusedRepeat")).toBool(),
+              "#294-1 状态变化后同批缓存失效（读→写→读 不拿旧内容）",
+              QStringLiteral("invokes=%1").arg(inner.invokes));
     }
 
 }

@@ -40,14 +40,27 @@ bool isRootPath(const QString &relativePath) {
 /// 照原样拼会得到 `…/versions/<实例名>/versions/<实例名>/…`（12-02 那次 `fs.read` 就是这么
 /// 撞的 not_found）。这里把这一层前缀剥掉；只认根目录自己的名字，别的 `versions/` 照旧。
 QString stripInstancePrefix(const QString &root, const QString &relativePath) {
-    const QString rootName = QDir::fromNativeSeparators(root).section(QLatin1Char('/'), -1);
+    // 根的几种写法都要找得到名字：`D:/game/versions/atm10`、`D:/game/versions/atm10/`、
+    // `D:\game\versions\atm10\` 是同一个实例（#294-5）；尾斜杠不剥，`section(-1)` 会拿到空串。
+    QString rootPath = QDir::fromNativeSeparators(root).trimmed();
+    while (rootPath.endsWith(QLatin1Char('/'))) rootPath.chop(1);
+    const QString rootName = rootPath.section(QLatin1Char('/'), -1);
     if (rootName.isEmpty()) return relativePath;
     QString value = QDir::fromNativeSeparators(relativePath).trimmed();
     while (value.startsWith(QStringLiteral("./"))) value.remove(0, 2);
     const QString prefix = QStringLiteral("versions/") + rootName;
-    if (value == prefix) return QString();
-    if (value.startsWith(prefix + QLatin1Char('/'))) return value.mid(prefix.size() + 1);
-    return relativePath;
+    // Windows 上大小写不同但同一个目录（`versions/ATM10/...` 对 root `atm10`）：
+    // 不剥就会拼出双层路径，报 not_found。只在真正剥得掉一个完整路径段时才按忽略大小写认。
+    const auto matches = [&value](const QString &candidate) {
+        return value.compare(candidate, Qt::CaseInsensitive) == 0 ||
+               (value.size() > candidate.size() + 1 &&
+                value.at(candidate.size()) == QLatin1Char('/') &&
+                value.left(candidate.size()).compare(candidate, Qt::CaseInsensitive) == 0);
+    };
+    if (!matches(prefix)) return relativePath;
+    const qsizetype cut = prefix.size();
+    if (value.size() == cut) return QString();
+    return value.mid(cut + 1);
 }
 
 QString lineDiff(const QString &oldText, const QString &newText) {
@@ -67,6 +80,21 @@ QString AgentFileTools::relativeToInstanceRoot(const QString &root, const QStrin
     return stripInstancePrefix(root, relativePath);
 }
 
+bool AgentFileTools::resolveInstancePath(const QString &root, const QString &relativePath,
+                                         bool expectDirectory, AgentWinPath::Info *info,
+                                         QString *resolvedRelative, QString *problem,
+                                         QString *errorCode) {
+    // 四个工具共用这一份：以前 `fs.listNames` 与 `fs.list` 各走一条，同一个 `versions`
+    // 一个回成功、一个回 not_found（#303）。
+    const QString relative = stripInstancePrefix(root, relativePath);
+    if (resolvedRelative != nullptr) *resolvedRelative = relative;
+    if (isRootPath(relative)) {
+        return AgentWinPath::resolveRoot(root, info, problem, errorCode);
+    }
+    return AgentWinPath::resolveExisting(root, relative, expectDirectory, info, problem,
+                                         errorCode);
+}
+
 int AgentFileTools::maxReadBytes() { return 1024 * 1024; }
 int AgentFileTools::maxInlineBytes() { return 256 * 1024; }
 int AgentFileTools::maxListEntries() { return 2000; }
@@ -83,10 +111,8 @@ AgentDirMetadata AgentFileTools::list(const QString &root, const QString &relati
                                       QString *problem, QString *errorCode) const {
     AgentDirMetadata result;
     AgentWinPath::Info info;
-    const QString relative = stripInstancePrefix(root, relativePath);
-    const bool isRoot = isRootPath(relative);
-    if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem, errorCode)
-               : !AgentWinPath::resolveExisting(root, relative, true, &info, problem, errorCode)) {
+    QString relative;
+    if (!resolveInstancePath(root, relativePath, true, &info, &relative, problem, errorCode)) {
         return result;
     }
     result.exists = true;
@@ -123,10 +149,8 @@ QList<AgentFileNameEntry> AgentFileTools::listNames(const QString &root,
     QList<AgentFileNameEntry> result;
     if (truncated != nullptr) *truncated = false;
     AgentWinPath::Info info;
-    const QString relative = stripInstancePrefix(root, relativePath);
-    const bool isRoot = isRootPath(relative);
-    if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem, errorCode)
-               : !AgentWinPath::resolveExisting(root, relative, true, &info, problem, errorCode)) {
+    QString relative;
+    if (!resolveInstancePath(root, relativePath, true, &info, &relative, problem, errorCode)) {
         return result;
     }
     const int cap = qBound(1, limit, maxListEntries());
@@ -152,8 +176,7 @@ AgentFileReadResult AgentFileTools::read(const QString &root, const QString &rel
     AgentWinPath::Info info;
     QString problem;
     QString errorCode;
-    const QString relative = stripInstancePrefix(root, relativePath);
-    if (!AgentWinPath::resolveExisting(root, relative, false, &info, &problem, &errorCode)) {
+    if (!resolveInstancePath(root, relativePath, false, &info, nullptr, &problem, &errorCode)) {
         result.errorCode = errorCode;
         result.error = makeError(Agent::ErrorKind::ToolError, problem);
         return result;

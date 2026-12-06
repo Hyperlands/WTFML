@@ -32,7 +32,7 @@ AgentTaskLedger::Policy AgentTaskLedger::policyFor(const QString &name) {
         QStringLiteral("backup.restore"),       QStringLiteral("mods.installFix"),
         QStringLiteral("instance.testLaunch"),  QStringLiteral("mods.bisect")};
     static const QStringList quickWrites{QStringLiteral("fs.write"), QStringLiteral("mods.setEnabled"),
-                                         QStringLiteral("settings.set")};
+                                         QStringLiteral("mods.remove"), QStringLiteral("settings.set")};
     if (longTools.contains(name)) return Policy::Long;
     if (quickWrites.contains(name)) return Policy::QuickWrite;
     return Policy::None;
@@ -69,6 +69,9 @@ QString AgentTaskLedger::titleFor(const Agent::ToolCall &call, const QString &na
         return call.arguments.value(QStringLiteral("enabled")).toBool()
                    ? tr("智能体：启用模组 %1").arg(arg(call, "fileName"))
                    : tr("智能体：禁用模组 %1").arg(arg(call, "fileName"));
+    }
+    if (name == QStringLiteral("mods.remove")) {
+        return tr("智能体：从工作区删除模组 %1").arg(arg(call, "fileName"));
     }
     if (name == QStringLiteral("settings.set")) return tr("智能体：修改启动器设置");
     if (name == QStringLiteral("mods.installFix")) return tr("智能体：下载修复模组");

@@ -10,6 +10,7 @@
 
 #include "AgentApprovalPolicy.hpp"
 #include "AgentLauncherToolsInternals.hpp"
+#include "AgentRepairTransaction.hpp"
 
 #include "download/ResourceCatalog.hpp"
 
@@ -104,6 +105,51 @@ QJsonObject installEgress() {
         {QStringLiteral("redactionHits"), 0}};
 }
 
+/**
+ * 这次安装能不能直写原实例：不能时回拒绝理由（空 = 可以）。
+ *
+ * `resources.install` 没有 `workspaceId`，装下去就是改原实例。修复事务开着时它绕开事务与
+ * `repair.diff`、不能整体回滚，模型装完才发现装错了只能另开一轮事务去禁用旧的（#299）。
+ * 崩溃急救模式下就算还没开事务也一样：先 `repair.begin`，再在事务里用 `mods.installFix`。
+ */
+QString directInstallRefusal(const AgentToolContext &context) {    if (context.instanceId.isEmpty()) return {};  // 宿主那边按会话锁判，这里不重复报
+    AgentRepairTransactionStore transactions;
+    AgentRepairTransactionRecord active;
+    QString problem;
+    if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
+        return QCoreApplication::translate(
+                   "AgentLauncherTools",
+                   "修复事务 %1 进行中，不能直接往原实例装资源。"
+                   "请在事务里用 mods.installFix 并带 workspaceId。")
+            .arg(active.id);
+    }
+    if (context.skillId == QStringLiteral("crash-rescue")) {
+        return QCoreApplication::translate(
+            "AgentLauncherTools",
+            "崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，"
+            "再在事务里用 mods.installFix 并带 workspaceId。");
+    }
+    return {};
+}
+
+/// 宿主那边"实例正在修复"用的是它自己的码（`transaction_active`）；给模型的必须是标准码
+/// `transaction_conflict`，否则 `AgentToolError` 归到 `unknown`，一句可自纠的错变成封口。
+QString standardErrorCode(const QString &code) {
+    if (code == QStringLiteral("transaction_active")) return QStringLiteral("transaction_conflict");
+    return code;
+}
+
+/// 宿主直接回 false 时的失败结果（同一个错误码口径）。
+AgentToolResult hostFailure(const QString &problem, const QString &errorCode) {
+    AgentToolResult out;
+    out.status = AgentToolResult::Status::Error;
+    out.summary = problem;
+    out.error.kind = Agent::ErrorKind::ToolError;
+    out.error.message = problem;
+    out.data = QJsonObject{{QStringLiteral("errorCode"), standardErrorCode(errorCode)}};
+    return out;
+}
+
 AgentToolResult installResult(const AgentHostResourceInstallResult &result) {
     QJsonArray files;
     for (const QString &path : result.files) files.append(path);
@@ -133,7 +179,7 @@ AgentToolResult installResult(const AgentHostResourceInstallResult &result) {
         out.summary = summary;
         out.error.kind = Agent::ErrorKind::ToolError;
         out.error.message = summary;
-        out.data = QJsonObject{{QStringLiteral("errorCode"), result.errorCode},
+        out.data = QJsonObject{{QStringLiteral("errorCode"), standardErrorCode(result.errorCode)},
                                {QStringLiteral("files"), files},
                                {QStringLiteral("dependencies"), dependencies},
                                {QStringLiteral("skippedFiles"), skipped}};
@@ -213,9 +259,9 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
         QCoreApplication::translate("AgentLauncherTools", "安装资源"),
         QStringLiteral("按 projectId 把模组、资源包或光影装进当前会话锁定的实例（按实例版本与"  // i18n-ignore
                        "加载器挑兼容版，必需前置一并安装，不收 query）；每次都要玩家确认，"  // i18n-ignore
-                       "计划批准也不覆盖；只新增文件、不覆盖或替换已装版本，修复事务进行中拒绝"  // i18n-ignore
-                       "（崩溃修复里补前置或换版本请用修复事务内的 mods.installFix，不要用此工具）；"  // i18n-ignore
-                       "结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
+                       "计划批准也不覆盖；只新增文件、不覆盖或替换已装版本。修复事务进行中、或崩溃"  // i18n-ignore
+                       "急救模式下都直接拒绝（修复里补前置或换版本请先 repair.begin，再用事务内的"  // i18n-ignore
+                       "mods.installFix 带 workspaceId）；结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
         AgentRisk::Write,
         QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                     {QStringLiteral("required"),
@@ -309,6 +355,12 @@ AgentToolResult AgentLauncherTools::handleResourcesInstall(const Agent::ToolCall
                            QCoreApplication::translate("AgentLauncherTools", "会话尚未准备好。"),
                            QStringLiteral("missing_required_context"));
     }
+    // 出卡前就拦：预览只算文件与大小，装下去才是写原实例。
+    const QString refusal = directInstallRefusal(context);
+    if (!refusal.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError, refusal,
+                           QStringLiteral("transaction_conflict"));
+    }
     AgentHostResourceInstallRequest request;
     request.kind = call.arguments.value(QStringLiteral("kind")).toString();
     request.projectId = call.arguments.value(QStringLiteral("projectId")).toString().trimmed();
@@ -332,7 +384,8 @@ AgentToolResult AgentLauncherTools::handleResourcesInstall(const Agent::ToolCall
         if (!preview.ok) {
             AgentToolResult out = errorResult(Agent::ErrorKind::ToolError, preview.error,
                                               preview.errorCode);
-            out.data = QJsonObject{{QStringLiteral("errorCode"), preview.errorCode}};
+            out.data = QJsonObject{{
+                QStringLiteral("errorCode"), standardErrorCode(preview.errorCode)}};
             if (!preview.installedFile.isEmpty()) {
                 out.data.insert(QStringLiteral("installedFile"), preview.installedFile);
             }
@@ -405,7 +458,7 @@ AgentToolResult AgentLauncherTools::handleResourcesInstall(const Agent::ToolCall
     QString errorCode;
     if (!m_host->previewResourceInstall(context.sessionId, request, done, &problem, &errorCode)) {
         m_async.remove(call.id);
-        return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
+        return hostFailure(problem, errorCode);
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
@@ -414,6 +467,13 @@ AgentToolResult AgentLauncherTools::handleResourcesInstall(const Agent::ToolCall
 }
 
 AgentToolResult AgentLauncherTools::startResourceInstall(const Pending &pending) {
+    // 出卡到批准之间事务可能已经开起来了：批准后才是真的写，这里再拦一次。
+    const QString refusal = directInstallRefusal(pending.context);
+    if (!refusal.isEmpty()) {
+        if (m_host != nullptr) m_host->discardResourcePreview(pending.resourceToken);
+        return errorResult(Agent::ErrorKind::ToolError, refusal,
+                           QStringLiteral("transaction_conflict"));
+    }
     m_async.insert(pending.call.id, pending.call);
     const auto done = [this, call = pending.call](const AgentHostResourceInstallResult &result) {
         if (!m_async.contains(call.id)) return;
@@ -424,7 +484,7 @@ AgentToolResult AgentLauncherTools::startResourceInstall(const Pending &pending)
     if (!m_host->installResource(pending.context.sessionId, pending.resourceToken, done, &problem,
                                  &errorCode)) {
         m_async.remove(pending.call.id);
-        return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
+        return hostFailure(problem, errorCode);
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;

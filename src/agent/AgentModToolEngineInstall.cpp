@@ -20,6 +20,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <QUuid>
 
 using namespace AgentModToolEngineInternals;
@@ -217,6 +218,39 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
         }
         copied.append(destination);
     }
+    // 旧版本先移到工作区内的同卷暂存目录。任一项失败时按反向顺序恢复。
+    QStringList installedNames;
+    for (const auto &staged : run.staged) installedNames.append(staged.first.fileName);
+    QStringList replaced;
+    QStringList replaceSkipped;
+    if (!run.pending.replaceFiles.isEmpty()) {
+        QTemporaryDir rollbackDir(QFileInfo(modsDir).absolutePath() +
+                                  QStringLiteral("/.wtfml-mod-replace-XXXXXX"));
+        for (const QString &name : run.pending.replaceFiles) {
+            const QString path = modsDir + QLatin1Char('/') + name;
+            if (installedNames.contains(name, Qt::CaseInsensitive) || !QFileInfo(path).isFile()) {
+                replaceSkipped.append(name);
+                continue;
+            }
+            if (rollbackDir.isValid() && QFile::rename(path, rollbackDir.filePath(name))) {
+                replaced.append(name);
+                continue;
+            }
+            bool restored = true;
+            for (auto it = replaced.crbegin(); it != replaced.crend(); ++it) {
+                restored &= QFile::rename(rollbackDir.filePath(*it), modsDir + QLatin1Char('/') + *it);
+            }
+            for (const QString &written : copied) restored &= QFile::remove(written);
+            if (!restored) rollbackDir.setAutoRemove(false);
+            const QString problem = restored
+                ? QCoreApplication::translate("AgentModToolEngine",
+                                              "无法替换旧模组 %1，已撤销本次安装。").arg(name)
+                : QCoreApplication::translate("AgentModToolEngine",
+                                              "无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。").arg(name);
+            finishWithError(run, Agent::ErrorKind::ToolError, problem);
+            return;
+        }
+    }
     cleanupStaging(run.stagingDir);
     QJsonArray installed;
     for (const auto &staged : run.staged) {
@@ -231,13 +265,21 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
     const QJsonObject data{{QStringLiteral("transactionId"), run.pending.transactionId},
                            {QStringLiteral("workspaceId"), run.pending.workspace.id},
                            {QStringLiteral("installed"), installed},
+                           {QStringLiteral("replaced"), QJsonArray::fromStringList(replaced)},
+                           {QStringLiteral("replaceSkipped"),
+                            QJsonArray::fromStringList(replaceSkipped)},
                            {QStringLiteral("dependenciesFetched"), int(run.targets.size()) - 1},
                            {QStringLiteral("note"),
                             QStringLiteral("Only modified the transaction workspace; inspect with repair.diff, "
                                            "verify with repair.verify, and commit or roll back with repair.finish.")}};
-    const QString summary = QCoreApplication::translate("AgentModToolEngine", "模组修复：%1 个文件已写进工作区（事务 %2）")
-                                .arg(run.staged.size())
-                                .arg(run.pending.transactionId);
+    const QString summary = replaced.isEmpty()
+                                ? QCoreApplication::translate("AgentModToolEngine", "模组修复：%1 个文件已写进工作区（事务 %2）")
+                                      .arg(run.staged.size())
+                                      .arg(run.pending.transactionId)
+                                : QCoreApplication::translate("AgentModToolEngine", "模组修复：%1 个文件已写进工作区，删掉 %2 个旧文件（事务 %3）")
+                                      .arg(run.staged.size())
+                                      .arg(replaced.size())
+                                      .arg(run.pending.transactionId);
     finishWithData(run, data, summary);
 }
 

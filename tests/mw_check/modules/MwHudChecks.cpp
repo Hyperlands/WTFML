@@ -89,6 +89,22 @@ public:
             });
             return;
         }
+        if (textToolNext) {  // #293-3：同一轮里既有正文又调工具
+            textToolNext = false;
+            QTimer::singleShot(0, this, [this, request] {
+                emit textDelta(request.requestId, QStringLiteral("先看看"));
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.content = QStringLiteral("先看看");
+                reply.message.status = Agent::MessageStatus::Complete;
+                Agent::ToolCall call;
+                call.id = QStringLiteral("hud-293-call");
+                call.name = QStringLiteral("play.instances");
+                reply.message.toolCalls.append(call);
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
         QTimer::singleShot(0, this, [this, request, hold] {
             emit textDelta(request.requestId, QStringLiteral("好的，"));
             if (hold) return;
@@ -109,6 +125,8 @@ public:
     bool holdNext = false;
     bool toolNext = false;
     QString toolNameNext;
+    /// 同一轮里先吐正文再带一个工具调用（#293-3 的复现形状）。
+    bool textToolNext = false;
 };
 
 /// 在 HUD 输入框里打一句回车（走 HudWindow 自己的提交路径）。
@@ -533,6 +551,30 @@ int MwHudChecks(QApplication &app) {
         QObject::disconnect(linkTool);
         check(toolRuns == 1 && pageStopShown, "U3-2 完整智能体页：工具执行期间仍是「停止」、「发送」不亮",
               QStringLiteral("工具 %1 次 / 停止仍在 %2").arg(toolRuns).arg(pageStopShown));
+
+        // #293-3：同一轮里既有正文又调工具时，终稿落盘后攒着的流式快照必须当场丢掉；
+        // 否则 50ms 后定时器到点，把同一条消息再推一次，HUD 出字就收起工具状态小方。
+        // 判据：这条 assistant 消息的「Complete」推送只能有一次。
+        {
+            int completePushes = 0;
+            const auto linkPush = QObject::connect(agent, &AgentController::hudMessage, agent,
+                                                   [&](AgentView::Message message) {
+                                                       if (message.user) return;
+                                                       if (message.status == AgentView::MessageStatus::Complete &&
+                                                           message.content.contains(QStringLiteral("先看看"))) {
+                                                           ++completePushes;
+                                                       }
+                                                   });
+            model->textToolNext = true;
+            submitOnHud(hud, QStringLiteral("看看有哪些实例"));
+            check(waitUntil([&] { return agent->loop()->state() == AgentLoop::State::Completed; }),
+                  "#293-3 正文 + 工具的一轮跑完");
+            // 合并窗口 50ms：bug 的那一发会在这个窗口之后到；等够再数。
+            waitUntil([] { return false; }, 200);
+            check(completePushes == 1, "#293-3 正文 + 工具那一轮：终稿只推给 HUD 一次",
+                  QString::number(completePushes));
+            QObject::disconnect(linkPush);
+        }
 
         // U3-3：发不出去（线路没配好）时 HUD 收尾成失败，原因就是控制器那句；不是停在「正在想」。
         AgentProviderProfile broken = profile;

@@ -7,6 +7,7 @@
 
 #include "AgentContextBuilder.hpp"
 #include "AgentPromptLibrary.hpp"
+#include "AgentTool.hpp"
 
 #include <QDateTime>
 #include <QHash>
@@ -68,13 +69,16 @@ QString messageLine(const Agent::Message &message) {
         for (const Agent::ToolCall &call : message.toolCalls) {
             const QString arguments =
                 QString::fromUtf8(QJsonDocument(call.arguments).toJson(QJsonDocument::Compact));
+            // 工具名一律用点号形式：模型照抄的下划线写法（`mods_listVersions`）在下一轮
+            // 不是合法工具名，摘要里两种写法混着就有人照着写错（#300 第 3 项）。
             line += QStringLiteral("\nTool call %1: %2")
-                        .arg(call.name, capped(arguments, kArgumentChars));
+                        .arg(AgentToolRegistry::internalName(call.name), capped(arguments, kArgumentChars));
         }
         return line;
     }
     case Agent::Role::Tool:
-        return QStringLiteral("Tool result (%1): ").arg(message.toolName) +
+        return QStringLiteral("Tool result (%1): ").arg(
+                   AgentToolRegistry::internalName(message.toolName)) +
                capped(message.content, kToolChars);
     case Agent::Role::System:
         break;
@@ -127,6 +131,7 @@ QJsonObject State::toJson() const {
                        {QStringLiteral("coveredThroughId"), coveredThroughId},
                        {QStringLiteral("compactCount"), compactCount}};
     if (!summarizedAt.isEmpty()) object.insert(QStringLiteral("summarizedAt"), summarizedAt);
+    if (!stateBlock.isEmpty()) object.insert(QStringLiteral("stateBlock"), stateBlock);
     return object;
 }
 
@@ -136,6 +141,7 @@ State State::fromJson(const QJsonObject &object) {
     state.coveredThroughId = object.value(QStringLiteral("coveredThroughId")).toString();
     state.compactCount = object.value(QStringLiteral("compactCount")).toInt();
     state.summarizedAt = object.value(QStringLiteral("summarizedAt")).toString();
+    state.stateBlock = object.value(QStringLiteral("stateBlock")).toString();
     return state;
 }
 
@@ -164,7 +170,8 @@ qsizetype compactionStart(const QList<Agent::Message> &history) {
 }
 
 QList<Agent::Message> requestMessages(const QList<Agent::Message> &history, const State &state,
-                                      qsizetype startIndex, int budgetTokens, QString *problem) {
+                                      qsizetype startIndex, int budgetTokens, QString *problem,
+                                      const QString &stateBlock) {
     if (problem != nullptr) problem->clear();
     const auto fail = [problem](const QString &text) {
         if (problem != nullptr) *problem = text;
@@ -175,6 +182,8 @@ QList<Agent::Message> requestMessages(const QList<Agent::Message> &history, cons
     if (startIndex > history.size()) return fail(QStringLiteral("压缩边界超出历史"));  // i18n-ignore
 
     QStringList lines;
+    // 机器状态块原样带在记录最前面：模型不用自己重推，也不该把它抄进摘要。
+    if (!stateBlock.isEmpty()) lines.append(stateBlock);
     if (state.valid()) {
         lines.append(QStringLiteral("Previous hand-off summary:\n") + state.summary);
     }
@@ -243,9 +252,13 @@ Projection project(const QList<Agent::Message> &history, const State &state, int
         "Summary of the earlier conversation (original messages were compacted):\n%1");  // i18n-ignore
     // 标签和正文之间的空行也算前缀的 token，先扣掉再压摘要。
     const int labelTokens = AgentContextBuilder::estimateTokens(summaryTemplate.arg(QString()));
-    QString prefixText = summaryTemplate.arg(
-        clampToTokens(state.summary, qMax(1, prefixBudget - labelTokens - 2)));
+    // 状态块不截断：它先占额度，摘要与最近原话只能用剩下的。
+    QString prefixText;
+    if (!state.stateBlock.isEmpty()) prefixText = state.stateBlock + QStringLiteral("\n\n");
     int used = AgentContextBuilder::estimateTokens(prefixText);
+    prefixText += summaryTemplate.arg(clampToTokens(
+        state.summary, qMax(1, prefixBudget - used - labelTokens - 2)));
+    used = AgentContextBuilder::estimateTokens(prefixText);
 
     // 窗口从 assistant 开始（一轮中途压缩）时，摘要后补一条用户消息，固定带覆盖点之前的最后一条
     // 用户原话（压缩时定下、不随后续轮次新增用户消息而变），保证两次压缩之间请求开头一致；

@@ -51,6 +51,7 @@ private:
         AgentWritePlan writePlan;
         QString artifactId;
         int artifactOffset = 0;
+        int artifactNextOffset = -1;
     };
 
     AgentToolResult handleList(const Agent::ToolCall &call, const AgentToolContext &context);

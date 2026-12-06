@@ -103,6 +103,8 @@ public:
 
     /// 给界面/报告用：这一轮已经拿到的证据 id，与每次操作的账。
     QStringList evidenceIds() const;
+    /// 本会话已被封口的调用（工具名 + 截断后的参数）：压缩状态块用，不给模型自己猜。
+    QStringList sealedSignatures() const;
     QJsonArray operations() const { return m_operations; }
     /// 模型显式上报的阻塞（`workflow.reportBlocked`）；没报过就是空的。
     QJsonObject blockedReport() const { return m_blocked; }
@@ -146,7 +148,9 @@ public:
     bool committing() const override;
     bool handles(const QString &internalName) const override;
     void setCompletionSink(AgentToolSink sink) override;
-    /// 重复检测在这一层做（要按状态失效），所以不让 Loop 自己再缓存一份。
+    /// 新的一批工具调用：清掉上一批的同参复用表（模型下一轮再问同一个，必须真执行）。
+    void beginToolBatch() override;
+    /// 重复检测在这一层做（要按状态失效），所以让 Loop 别再自己缓存一份。
     bool allowsResultReuse(const Agent::ToolCall &) const override { return false; }
 
     static QString budgetToolName() { return QStringLiteral("workflow.requestBudget"); }
@@ -171,6 +175,13 @@ private:
     void onResult(const Agent::ToolCall &call, AgentToolResult &result, int planIndex);
     /// 按步号记一份计划步骤结果（`$from` 从这里取值）；只记计划里这一格自己的工具。
     void recordStepResult(const Agent::ToolCall &call, const QJsonObject &data, int planIndex);
+    /// 记一次硬错误封口：参数被 `$from` 改写过时记模型原始签名，否则记改写后的签名。
+    void sealHardFailure(const Agent::ToolCall &routed, const AgentToolResult &result);
+    /// 写类工具成功一次：记一条「哪个工具、写了哪些路径、落在哪个事务」（#299 / #300）。
+    void recordWrite(const Agent::ToolCall &call, const AgentToolResult &result,
+                     const QString &internal, const AgentToolSpec &spec);
+    /// `mods.resolveProject` 认领成功：记下文件名与平台版本号（#300 第 4 项）。
+    void recordResolvedProject(const AgentToolResult &result, const QString &internal);
     void advancePhase(const QString &internal, const AgentToolResult &result);
     void observeCrashDetection(const QString &internal, const Agent::ToolCall &routed,
                                AgentToolResult &result);
@@ -204,11 +215,20 @@ private:
 
     /// 签名 → 上一次成功结果（只在同一 epoch 里有效）。
     QHash<QString, AgentToolResult> m_cache;
+    /// 签名 → 这一批（同一 epoch）里该读类调用的结果，**含失败**。模型一轮里连发几个同参调用
+    /// 时从这里抄回，不真执行：失败也得复用，否则同一个错误会真跑五遍（#294-1）。
+    QHash<QString, AgentToolResult> m_batchCache;
+    /// `m_batchCache` 对应哪个 epoch；对不上就整表丢掉（`m_epoch` 在 `noteStateChange()` 里加）。
+    int m_batchEpoch = -1;
     QString m_sessionId;
     QSet<QString> m_resolvedProjects;
     QHash<QString, QString> m_resolvedVersions;
-    /// 上次回了不可重试错误的签名：不再执行第二次。
-    QSet<QString> m_hardFailures;
+    /// 上次回了不可重试错误的签名 → 那次的错误结果：不再执行第二次，回的时候把上一次的
+    /// 错误码与摘要一起带上，模型才分得清「同一个错」与「被误伤」。
+    QHash<QString, AgentToolResult> m_hardFailures;
+    /// 参数被 `$from` 改写过的那一发：改写后的签名 → 模型原始签名。
+    /// 封口只认模型自己那一发；改写后的签名不能进封口表，否则同批的兄弟调用会被连坐。
+    QHash<QString, QString> m_rewriteOrigin;
     int m_planRejects = 0;
 
     QStringList m_evidence;

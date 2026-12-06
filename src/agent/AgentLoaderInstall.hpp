@@ -14,8 +14,8 @@
  * 要么撞到残缺目录。这里把“这次要装的是哪个 id、tarGet 是哪些文件、staging 在哪”落成记录，
  * 失败时保留 staging 与记录，供下一次定向恢复，而不是重新下一遍。
  *
- * 限制：这一层不删任何东西。垃圾回收归 `loader.cleanup`（还没做），回滚归
- * `AgentLoaderTransaction`。
+ * 限制：这一层只删**自己记下来、且确实是自己造出来的**半成品版本目录（`discardHalfInstalled()`）；
+ * 更宽的垃圾回收归 `loader.cleanup`（还没做），回滚归 `AgentLoaderTransaction`。
  */
 
 #pragma once
@@ -58,7 +58,9 @@ bool prepare(const QString &instanceId, const QString &loaderKind,
 bool setStaging(const QString &recordId, const QString &stagingDir, QString *problem);
 
 /// 装完核对：目录在、版本 json 可解析、`libraries/` 里该有的都在。缺什么都写进 @p problem。
-bool verifyInstalled(const Record &record, QString *problem);
+/// @param flatJsonOut 可选：版本 json **没有** `inheritsFrom` 时置 true（#303：那是自带的扁平版本
+///        目录，不是“装坏了”，调用方按另一条路回答）。
+bool verifyInstalled(const Record &record, QString *problem, bool *flatJsonOut = nullptr);
 
 /// 改状态。找不到记录返回 false。
 bool setState(const QString &recordId, const QString &state, const QString &note,
@@ -71,5 +73,10 @@ Record load(const QString &recordId);
 /// 这个目标版本 id 最近一条还没收尾的记录；没有就返回空记录。
 Record latestForTarget(const QString &targetVersionId);
 QJsonObject info(const QString &recordId);
+
+/// 清理本次新建且核对失败的派生版本目录。调用方须确认安装前目录不存在，
+/// 安装回报的 ID 与预期相同，并且游戏目录没有切换。
+/// 核对路径、目录类型与 JSON 身份后，仅处理该版本目录。
+bool discardHalfInstalled(const QString &targetVersionId, QString *removedOut = nullptr);
 
 }  // namespace AgentLoaderInstall

@@ -28,7 +28,7 @@ public:
 
     /// 只读模型可读 artifact；每次调用都重新执行 AgentRedaction。
     bool readModel(const QString &sessionId, const QString &artifactId, int offset, int length,
-                   QString *content, QString *problem = nullptr);
+                   QString *content, QString *problem = nullptr, int *nextOffset = nullptr);
 
     /// 本地用户显式导出/查看原始存档；**不经过工具层**。
     bool readLocalRaw(const QString &sessionId, const QString &artifactId, QString *content,

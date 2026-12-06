@@ -298,6 +298,13 @@ if(WTFML_COMPACT_TEST_RUNNERS)
 else()
  target_link_libraries(ui_check_agent PRIVATE Qt6::Test)
 endif()
+# 模型说明的英文回归读取本次构建生成的翻译资源。
+if(COMMAND wtfml_embed_translations)
+ target_compile_definitions(ui_check_agent_case PRIVATE WTFML_AGENT_TEST_TRANSLATIONS)
+ if(NOT WTFML_COMPACT_TEST_RUNNERS)
+  wtfml_embed_translations(ui_check_agent)
+ endif()
+endif()
 add_ui_module(ui_check_hud modules/UiHudChecks.cpp UiHudChecks)
 # 兼容性报告弹窗专项（#253）：组头整行单次翻转、快速点击、过滤刷新与销毁回归，独立非 visual 入口。
 add_ui_module(ui_check_upgrade_report modules/UiUpgradeReportChecks.cpp UiUpgradeReportChecks)

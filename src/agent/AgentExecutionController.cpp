@@ -10,6 +10,7 @@
 
 #include "AgentApprovalPolicy.hpp"
 #include "AgentCrashSnapshot.hpp"
+#include "AgentSessionLog.hpp"
 #include "AgentToolError.hpp"
 
 #include <QCoreApplication>
@@ -77,6 +78,7 @@ bool isStateChangingTool(const QString &internal) {
            internal == QStringLiteral("settings.set") ||
            internal == QStringLiteral("mods.setEnabled") ||
            internal == QStringLiteral("mods.installFix") ||
+           internal == QStringLiteral("mods.remove") ||
            internal == QStringLiteral("instance.repairCore") ||
            internal == QStringLiteral("instance.testLaunch") ||
            internal == QStringLiteral("mods.bisect") ||
@@ -96,6 +98,48 @@ void splitCitedEvidence(const QJsonArray &requested, const QStringList &known,
             if (!unknown->contains(id)) unknown->append(id);
         }
     }
+}
+
+/// 写入流水与认领记录各留多少条：一轮长修复会写上百次，封顶免得状态文件无限长大。
+constexpr int kMaxWriteRecords = 200;
+constexpr int kMaxResolvedProjects = 200;
+
+void appendUniquePath(QStringList *paths, const QString &value) {
+    const QString text = value.trimmed();
+    if (text.isEmpty() || paths->contains(text)) return;
+    paths->append(text);
+}
+
+/// 写类工具成功一次写了哪些路径：结果里带路径的优先；结果里只有哈希的（`fs.write`）回参数取。
+QStringList writtenPaths(const Agent::ToolCall &call, const QJsonObject &data) {
+    QStringList paths;
+    for (const char *key : {"files", "changedFiles"}) {
+        for (const QJsonValue &value : data.value(QLatin1String(key)).toArray()) {
+            appendUniquePath(&paths, value.toString());
+        }
+    }
+    for (const QJsonValue &value : data.value(QStringLiteral("installed")).toArray()) {
+        appendUniquePath(&paths, value.toObject().value(QStringLiteral("fileName")).toString());
+    }
+    appendUniquePath(&paths, data.value(QStringLiteral("fileName")).toString());
+    appendUniquePath(&paths, data.value(QStringLiteral("path")).toString());
+    const QString settingKey = data.value(QStringLiteral("key")).toString().trimmed();
+    if (!settingKey.isEmpty()) appendUniquePath(&paths, QStringLiteral("settings:") + settingKey);
+    // `fs.write` 的结果只有哈希与备份 id，路径在参数里。
+    if (paths.isEmpty()) {
+        appendUniquePath(&paths, call.arguments.value(QStringLiteral("path")).toString());
+    }
+    return paths;
+}
+
+/// 真的动过盘、但结果里报不出路径的那几个：开事务、验证与测试启动不算。
+bool writesWithoutPath(const QString &internal) {
+    return internal == QStringLiteral("backup.restore") ||
+           internal == QStringLiteral("loader.attach") ||
+           internal == QStringLiteral("loader.install") ||
+           internal == QStringLiteral("loader.rollback") ||
+           internal == QStringLiteral("instance.repairCore") ||
+           internal == QStringLiteral("repair.finish");
 }
 
 QString sha256OfJson(const QJsonDocument &document) {
@@ -206,6 +250,13 @@ bool AgentExecutionController::changesState(const QString &internal, AgentRisk r
     return isStateChangingTool(internal) || isWriteRisk(risk);
 }
 
+void AgentExecutionController::beginToolBatch() {
+    // 上一批的复用表作废：它记的是「模型这一轮里同参的调用」，下一轮模型再问同一个
+    // 说明它要的是新答案（比如刚写完盘）。跨批的去重交给 `m_cache`（按 epoch 失效）。
+    m_batchCache.clear();
+    if (m_inner != nullptr) m_inner->beginToolBatch();
+}
+
 void AgentExecutionController::recordOperation(const Agent::ToolCall &call,
                                                const AgentToolResult &result,
                                                const QString &extra) {
@@ -241,14 +292,17 @@ void AgentExecutionController::advancePhase(const QString &internal,
     if (m_phase == Phase::Blocked) return;  // 已经上报阻塞就不再回到"看着在干活"
     if (result.status == AgentToolResult::Status::Error) {
         if (internal == QStringLiteral("repair.finish") ||
-            internal == QStringLiteral("workflow.submitPlan")) {
+            internal == QStringLiteral("workflow.submitPlan") ||
+            internal == QStringLiteral("workflow.amendPlan")) {
             // 计划被拒/事务收尾失败：不是"诊断失败"，阶段仍由工作流自己说。
         }
         return;
     }
-    if (internal == QStringLiteral("workflow.submitPlan")) {
+    // 改计划与交计划同一档：改完等批准，阶段回“方案就绪”。失败过的阶段不再挡着。
+    if (internal == QStringLiteral("workflow.submitPlan") ||
+        internal == QStringLiteral("workflow.amendPlan")) {
         m_phase = Phase::SolutionReady;
-        m_planRejects = 0;
+        if (internal == QStringLiteral("workflow.submitPlan")) m_planRejects = 0;
         return;
     }
     if (internal == QStringLiteral("repair.verify") ||
@@ -386,11 +440,33 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     if (!ownTool && (m_inner == nullptr || !m_inner->handles(internal))) {
         AgentToolResult unknown;
         unknown.status = AgentToolResult::Status::Error;
-        QStringList known;
-        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) known.append(spec.name);
-        known.append(budgetToolName());
-        known.append(blockedToolName());
-        const QString suggestion = closestWireToolName(internal, known);
+        // 候选取自**这次真下发了的**工具表：registry 里登记且技能白名单放行的，加上眼下
+        // 真可用的 MCP 工具（它们不在静态注册表里）。以前从注册表全量里挑，play 模式下会
+        // 推荐被禁用的 `resources_search`，也永远推荐不到 MCP 工具（#294-3）。
+        const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
+        const auto usable = [&skill](const QString &name) {
+            return skill.allowedTools.isEmpty() || skill.allows(name);
+        };
+        QStringList offered;
+        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+            if (usable(spec.name)) offered.append(spec.name);
+        }
+        if (usable(budgetToolName())) offered.append(budgetToolName());
+        if (usable(blockedToolName())) offered.append(blockedToolName());
+        if (m_inner != nullptr) {
+            for (const QJsonValue &value : m_inner->schemas()) {
+                const QString wire = value.toObject()
+                                         .value(QStringLiteral("function"))
+                                         .toObject()
+                                         .value(QStringLiteral("name"))
+                                         .toString();
+                const QString name = AgentToolRegistry::internalName(wire);
+                if (!wire.isEmpty() && usable(name) && !offered.contains(name)) {
+                    offered.append(name);
+                }
+            }
+        }
+        const QString suggestion = closestWireToolName(internal, offered);
         unknown.summary = suggestion.isEmpty()
                               ? QCoreApplication::translate("AgentExecutionController",
                                                            "未知工具：%1。")
@@ -401,9 +477,19 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         unknown.error.kind = Agent::ErrorKind::ToolError;
         unknown.error.message = unknown.summary;
         // 工具表里没有这个名字 = 能力不存在：换一条路，别重放同一个。
+        // 分类字段直接按 `unsupported_operation` 那张码铺开（`annotate()` 遇到已有的码会
+        // 原样保留，不会把这条改判成兜底码）。
         unknown.data = QJsonObject{
-            {QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
-            {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")}};
+            {QStringLiteral("rejectedBy"), QStringLiteral("executionController")}};
+        const QJsonObject classification = AgentToolError::toJson(
+            AgentToolError::infoFor(AgentToolError::Code::UnsupportedOperation));
+        for (auto it = classification.begin(); it != classification.end(); ++it) {
+            unknown.data.insert(it.key(), it.value());
+        }
+        // 卡上那句给玩家看，不能把给模型的原句（含内部工具名）原样搬上去（#294-6）。
+        unknown.data.insert(QStringLiteral("cardReason"),
+                            QCoreApplication::translate("AgentExecutionController",
+                                                        "这个模式没有这个工具，已跳过。"));
         recordOperation(call, unknown);
         return unknown;
     }
@@ -464,7 +550,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                 result.data.insert(it.key(), it.value());
             }
         }
-        if (hard) m_hardFailures.insert(signatureOf(routed));
+        if (hard) sealHardFailure(routed, result);
         recordOperation(routed, result, hint);
         return result;
     };
@@ -498,11 +584,15 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 3b. 计划里带执行期引用（`$from`）：现在就把它们换成真值，换不出来就不派发。
     //     典型场景：`workspaceId` 由 `repair.begin` 生成，提交计划时它还不存在。
     const int planIndex = m_workflow != nullptr ? m_workflow->nextStepIndex() : -1;
+    int rewrittenPlanIndex = -1;
     if (m_workflow != nullptr && planIndex >= 0 &&
         planIndex < m_workflow->planSteps().size()) {
         const AgentPlanStep planned = m_workflow->planSteps().at(planIndex);
+        // 先判「模型这一发是不是计划里的那一步」：只看工具名会把同一批同名调用全压到同一步
+        // 上，第一发失败后其余几发按同一份参数命中封口（#296）。
         if (!planned.deferredArguments.isEmpty() &&
-            AgentToolRegistry::internalName(planned.tool) == internal) {
+            AgentToolRegistry::internalName(planned.tool) == internal &&
+            AgentWorkflow::matchesPlannedStep(planned, call.arguments)) {
             const AgentPlanArguments::Resolved resolved = AgentPlanArguments::resolve(
                 planned.arguments, planned.deferredArguments, m_stepResults);
             if (!resolved.ok) {
@@ -515,7 +605,36 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                 .arg(resolved.failedReference),
                             false, QStringLiteral("missing_required_context"));
             }
+            // 引用取到的是**上一份计划**留下的结果时，id 会指到一个早已结束的事务：派发下去
+            // 只会得到一条指向文件名的 not_found，模型永远纠正不了（#295）。
+            const QString activeTx = m_repairState.transactionId;
+            const QString resolvedTx =
+                resolved.arguments.value(QStringLiteral("transactionId")).toString();
+            if (!activeTx.isEmpty() && !resolvedTx.isEmpty() && resolvedTx != activeTx) {
+                return fail(QCoreApplication::translate(
+                                "AgentExecutionController",
+                                "第 %1 步引用的 %2 属于已经结束的事务（当前活动事务是 %3），这一步未执行。")
+                                .arg(planIndex + 1)
+                                .arg(resolvedTx, activeTx),
+                            QCoreApplication::translate(
+                                "AgentExecutionController",
+                                "重新提交计划，让引用指向本次事务里那一步的结果。"),
+                            false, QStringLiteral("transaction_conflict"));
+            }
             routed.arguments = resolved.arguments;
+            rewrittenPlanIndex = planIndex;
+            m_rewriteOrigin.insert(signatureOf(routed), signatureOf(call));
+            if (!m_repairState.sessionId.isEmpty()) {
+                // 改写后的参数进会话日志：不然事后只能靠磁盘反推这一发到底打到哪个工作区。
+                AgentSessionLog::append(
+                    m_repairState.sessionId, QStringLiteral("tool"),
+                    QStringLiteral("routed id=%1 name=%2 planStep=%3 args=%4")
+                        .arg(call.id, internal)
+                        .arg(planIndex + 1)
+                        .arg(QString::fromUtf8(QJsonDocument(routed.arguments)
+                                                   .toJson(QJsonDocument::Compact))
+                                 .left(400)));
+            }
         }
     }
 
@@ -541,12 +660,31 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
 
     // 4. 硬错误封口：同一次调用（含参数）上次回的是不可重试的错，就不再执行。
+    //    参数被 `$from` 改写过时按**模型原始那一发**的签名判，改写后的签名不进封口表。
     const QString signature = signatureOf(routed);
-    if (m_hardFailures.contains(signature)) {
-        return fail(QCoreApplication::translate(
-                        "AgentExecutionController",
-                        "这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。"),
-                    QString(), false, QStringLiteral("unsupported_operation"));
+    const auto sealed = m_hardFailures.constFind(m_rewriteOrigin.value(signature, signature));
+    if (sealed != m_hardFailures.constEnd()) {
+        const bool rewritten = m_rewriteOrigin.contains(signature);
+        AgentToolResult sealedResult = fail(
+            rewritten
+                ? QCoreApplication::translate(
+                      "AgentExecutionController",
+                      "这一发上次已经失败且不可重试；它的参数被计划第 %1 步改写过，"
+                      "请按那一步的参数重发，不要换别的文件。")
+                      .arg(rewrittenPlanIndex + 1)
+                : QCoreApplication::translate(
+                      "AgentExecutionController",
+                      "这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。"),
+            QString(), false,
+            rewritten ? QStringLiteral("invalid_arguments")
+                      : QStringLiteral("unsupported_operation"));
+        // 上一次到底错在哪：否则模型分不清「同一个错」与「被同批兄弟调用连坐」。
+        sealedResult.data.insert(QStringLiteral("previousErrorCode"),
+                                 sealed.value().data.value(QStringLiteral("errorCode")));
+        sealedResult.data.insert(QStringLiteral("previousSummary"),
+                                 sealed.value().summary.left(300));
+        if (rewritten) sealedResult.data.insert(QStringLiteral("planStep"), rewrittenPlanIndex + 1);
+        return sealedResult;
     }
 
     // 4b. 证据仍有效（R12）：采集类工具 + 现场指纹没变 → 回一条短结果，不重跑。
@@ -572,13 +710,36 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     const bool dedupeEligible =
         (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
         internal != QStringLiteral("mods.dependencyGraph") &&
-        internal != QStringLiteral("mods.listIssues");
+        internal != QStringLiteral("mods.listIssues") &&
+        // artifact.read 每次都重新走外发确认（脱敏 + 严格模式逐次审批），不能用去重缓存绕过。
+        internal != QStringLiteral("artifact.read");
     bool staleFingerprint = false;
     if (dedupeEligible && AgentRepairState::isCollectTool(internal) && m_fingerprint) {
         const auto ev = m_repairState.evidence.constFind(signature);
         if (ev != m_repairState.evidence.constEnd() && !ev->fingerprint.isEmpty()) {
             const QString currentFp = m_fingerprint();
             if (!currentFp.isEmpty() && currentFp != ev->fingerprint) staleFingerprint = true;
+        }
+    }
+    // 5a. 同一批里同参的调用已经执行过（**成功失败都算**）：直接抄回那一条。
+    //     模型一轮里连发 5 个同参数的 `mods.listVersions` 是常态，失败的那一份也得复用 ——
+    //     否则同一轮里同一个错真执行五次（#294-1）。
+    //     `missing_required_context` 除外：它本身就是「把缺的东西补上再来」，复用会把重试卡死。
+    if (!staleFingerprint && m_batchEpoch == m_epoch) {
+        if (auto batch = m_batchCache.find(signature);
+            dedupeEligible && batch != m_batchCache.end() &&
+            batch->data.value(QStringLiteral("errorCode")).toString() != QLatin1String("missing_required_context")) {
+            AgentToolResult reused = batch.value();
+            reused.summary = QCoreApplication::translate(
+                                 "AgentExecutionController",
+                                 "本轮同参数的调用已经跑过，已直接复用那一条结果（没有重新执行）。") +
+                             (reused.summary.isEmpty() ? QString()
+                                                       : QLatin1Char('\n') + reused.summary);
+            reused.data.insert(QStringLiteral("reusedRepeat"), true);
+            recordOperation(routed, reused, QStringLiteral("reused-batch"));
+            recordStepResult(routed, reused.data, planIndex);
+            if (m_workflow != nullptr) m_workflow->recordResult(routed, reused);
+            return reused;
         }
     }
     if (auto cached = m_cache.find(signature);
@@ -655,11 +816,22 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             m_approvalCalls.insert(approvalId, routed);
             m_approvalPlanIndex.insert(approvalId, planIndex);
         }
-        // 计划已提交、卡在等批准：先把快照记下来（计划卡回来之前这份就是待批的那份）。
-        if (internal == QStringLiteral("workflow.submitPlan")) syncPlanRecord();
+        // 计划已提交（或改过）、卡在等批准：先把快照记下来（计划卡回来之前这份就是待批的那份）。
+        if (internal == QStringLiteral("workflow.submitPlan") ||
+            internal == QStringLiteral("workflow.amendPlan")) {
+            syncPlanRecord();
+        }
     }
     onResult(routed, result, planIndex);
     return result;
+}
+
+void AgentExecutionController::sealHardFailure(const Agent::ToolCall &routed,
+                                              const AgentToolResult &result) {
+    // 参数被 `$from` 改写过时封模型原始那一发：改写后的签名是计划那一步的，同批的兄弟调用
+    // 会拿到同一份改写参数，按它封口就变成连坐（#296）。
+    const QString signature = signatureOf(routed);
+    m_hardFailures.insert(m_rewriteOrigin.value(signature, signature), result);
 }
 
 void AgentExecutionController::recordStepResult(const Agent::ToolCall &call,
@@ -672,6 +844,13 @@ void AgentExecutionController::recordStepResult(const Agent::ToolCall &call,
     if (AgentToolRegistry::internalName(steps.at(planIndex).tool) !=
         AgentToolRegistry::internalName(call.name)) {
         return;
+    }
+    // 同一步重跑以最新一条为准：旧计划留下的同号结果不能盖过本次这一步（#295）。
+    for (AgentPlanArguments::StepResult &existing : m_stepResults) {
+        if (existing.index == planIndex) {
+            existing.data = data;
+            return;
+        }
     }
     m_stepResults.append(AgentPlanArguments::StepResult{planIndex, data});
 }
@@ -703,7 +882,8 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         if ((spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
             internal != QStringLiteral("workflow.startNewIncident") &&
             internal != QStringLiteral("mods.dependencyGraph") &&
-            internal != QStringLiteral("mods.listIssues")) {
+            internal != QStringLiteral("mods.listIssues") &&
+            internal != QStringLiteral("artifact.read")) {
             m_cache.insert(signatureOf(routed), result);
         }
         if (internal == QStringLiteral("workflow.startNewIncident")) {
@@ -716,14 +896,23 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         // 计划步骤的结果按步号存一份：后面步骤的 `$from` 从这里取值。
         recordStepResult(routed, result.data, planIndex);
         recordEvidence(routed, result, internal);
+        recordWrite(routed, result, internal, spec);
+        recordResolvedProject(result, internal);
         if (internal == QStringLiteral("repair.begin")) {
             // 只记事务 id：工作区不存副本，要它的时候向事务记录现查。
             noteTransaction(result.data.value(QStringLiteral("transactionId")).toString());
         }
-        if (internal == QStringLiteral("workflow.submitPlan")) {
-            // 计划获批 = 用户重新给了执行许可：先前那几条封口作废，让新计划的步骤能跑。
+        if (internal == QStringLiteral("workflow.submitPlan") ||
+            internal == QStringLiteral("workflow.amendPlan")) {
+            // 计划（或剩下的步骤）获批 = 用户重新给了执行许可：先前那几条封口作废，让新的步骤能跑。
             // 只清这一项：去重缓存与按状态计的预算照旧（它们说的是"同一状态下别重复做"）。
             m_hardFailures.clear();
+            // 新计划清掉旧步骤结果（#295）。修改剩余步骤时，已执行步骤仍可被引用。
+            if (internal == QStringLiteral("workflow.submitPlan") &&
+                !result.data.value(QStringLiteral("reusedRepeat")).toBool()) {
+                m_stepResults.clear();
+            }
+            m_rewriteOrigin.clear();
         }
         if (internal == QStringLiteral("repair.verify") ||
             internal == QStringLiteral("instance.testLaunch")) {
@@ -777,7 +966,32 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         // 封口记的签名必须是第 4 步检查用的那一个 —— 也就是 `$from` 解析后的这一发。
         if (info.code != AgentToolError::Code::MissingRequiredContext &&
             (AgentToolError::isTerminal(result) || !info.retryable)) {
-            m_hardFailures.insert(signatureOf(routed));
+            sealHardFailure(routed, result);
+        }
+        // 验证没过：现场已经被这一轮改动过，原来那份崩溃快照不再代表现在。
+        // 直接给一次追加额度，省掉 workflow.requestBudget 那一轮（#297）。
+        if (internal == QStringLiteral("repair.verify") ||
+            internal == QStringLiteral("instance.testLaunch")) {
+            m_bonus[QStringLiteral("diagnostics.crashSnapshot")] =
+                m_bonus.value(QStringLiteral("diagnostics.crashSnapshot"), 0) + 1;
+        }
+    }
+    // 同一批里同参的读类调用：成功失败都进这一批的复用表。写一类不进（写两次是两回事），
+    // 改了状态就在 `noteStateChange()` 里整表清掉。
+    if (result.status == AgentToolResult::Status::Ok ||
+        result.status == AgentToolResult::Status::Error ||
+        result.status == AgentToolResult::Status::Blocked) {
+        const AgentToolSpec spec = AgentToolRegistry::find(internal);
+        const bool batchEligible =
+            (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
+            internal != QStringLiteral("mods.dependencyGraph") &&
+            internal != QStringLiteral("mods.listIssues");
+        if (batchEligible) {
+            if (m_batchEpoch != m_epoch) {
+                m_batchCache.clear();
+                m_batchEpoch = m_epoch;
+            }
+            m_batchCache.insert(signatureOf(routed), result);
         }
     }
     if (wasBlocked) m_phase = Phase::Blocked;
@@ -788,6 +1002,54 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     recordOperation(routed, result);
     // 计划快照同理放在最后：提交、批准、拒绝、执行一步都经过这里。
     syncPlanRecord();
+}
+
+void AgentExecutionController::recordWrite(const Agent::ToolCall &call,
+                                          const AgentToolResult &result,
+                                          const QString &internal, const AgentToolSpec &spec) {
+    if (!isWriteRisk(spec.risk)) return;
+    AgentRepairState::WriteRecord record;
+    record.tool = internal;
+    record.paths = writtenPaths(call, result.data);
+    if (record.paths.isEmpty() && !writesWithoutPath(internal)) return;
+    record.transactionId = result.data.value(QStringLiteral("transactionId")).toString().trimmed();
+    if (record.transactionId.isEmpty()) {
+        record.transactionId =
+            call.arguments.value(QStringLiteral("transactionId")).toString().trimmed();
+    }
+    record.workspaceId = result.data.value(QStringLiteral("workspaceId")).toString().trimmed();
+    if (record.workspaceId.isEmpty()) {
+        record.workspaceId =
+            call.arguments.value(QStringLiteral("workspaceId")).toString().trimmed();
+    }
+    record.backupId = result.data.value(QStringLiteral("backupId")).toString().trimmed();
+    record.at = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    m_repairState.writes.append(record);
+    while (m_repairState.writes.size() > kMaxWriteRecords) m_repairState.writes.removeFirst();
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+}
+
+void AgentExecutionController::recordResolvedProject(const AgentToolResult &result,
+                                                     const QString &internal) {
+    if (internal != QStringLiteral("mods.resolveProject")) return;
+    AgentRepairState::ResolvedProject record;
+    record.fileName = result.data.value(QStringLiteral("fileName")).toString().trimmed();
+    record.versionNumber = result.data.value(QStringLiteral("versionNumber")).toString().trimmed();
+    record.projectId = result.data.value(QStringLiteral("projectId")).toString().trimmed();
+    if (record.fileName.isEmpty()) return;
+    record.at = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    for (qsizetype i = 0; i < m_repairState.resolvedProjects.size(); ++i) {
+        // 同一个文件重新认领一次：只留最新那一条。
+        if (m_repairState.resolvedProjects.at(i).fileName == record.fileName) {
+            m_repairState.resolvedProjects.removeAt(i);
+            break;
+        }
+    }
+    m_repairState.resolvedProjects.append(record);
+    while (m_repairState.resolvedProjects.size() > kMaxResolvedProjects) {
+        m_repairState.resolvedProjects.removeFirst();
+    }
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 
 void AgentExecutionController::syncPlanRecord() {

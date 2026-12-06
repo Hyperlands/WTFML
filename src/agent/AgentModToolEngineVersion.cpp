@@ -357,6 +357,7 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
             result.data = QJsonObject{{QStringLiteral("modId"), run.pending.wantModId},
                                       {QStringLiteral("fileName"), run.pending.wantFileName},
                                       {QStringLiteral("sha1"), sha1},
+                                      {QStringLiteral("enabled"), run.pending.resolvedEnabled},
                                       {QStringLiteral("projectId"), entry.projectId},
                                       {QStringLiteral("versionId"), entry.versionId},
                                       {QStringLiteral("versionNumber"), entry.versionNumber},

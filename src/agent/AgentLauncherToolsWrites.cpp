@@ -16,6 +16,7 @@
 #include "AgentLoaderTransaction.hpp"
 #include "AgentRepairTransaction.hpp"
 #include "AgentWorkspaceStore.hpp"
+#include "util/AppPaths.hpp"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -176,6 +177,27 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
                                problem.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "工作区与当前实例不匹配。") : problem,
                                QStringLiteral("not_found"));
         }
+        // 工作区必须属于一个**还在活动**的事务：`repair.begin` 之后的工作区才允许改。
+        // 旧计划里的 `$from` 引用会指到早已回滚的那一份，那时同名文件可能已经是
+        // `.disabled`，报出来的是一条指向文件名的 not_found，模型永远纠正不了（#295）。
+        {
+            AgentRepairTransactionStore transactions;
+            AgentRepairTransactionRecord record;
+            if (!transactions.loadByWorkspace(workspaceId, &record, nullptr) || !record.active()) {
+                return errorResult(
+                    Agent::ErrorKind::ToolError,
+                    QCoreApplication::translate("AgentLauncherTools",
+                                                "这个工作区不属于活动事务（事务 %1，状态 %2），不能再改。"
+                                                "先 repair.begin，再带新的 workspaceId 调用。")
+                        .arg(record.id.isEmpty() ? QCoreApplication::translate(
+                                                       "AgentLauncherTools", "未登记")
+                                                 : record.id,
+                             record.state.isEmpty() ? QCoreApplication::translate(
+                                                          "AgentLauncherTools", "未知")
+                                                    : record.state),
+                    QStringLiteral("transaction_conflict"));
+            }
+        }
         const QString path = workspace.rootPath + QStringLiteral("/versions/") +
                              workspace.versionId + QStringLiteral("/mods/") + fileName;
         if (!QFileInfo(path).isFile()) {
@@ -230,6 +252,94 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "启停模组"), summary, summary, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "只修改扩展名（.jar ↔ .jar.disabled），可随时改回。"),
                             pending.egress);
+}
+
+AgentToolResult AgentLauncherTools::handleModsRemove(const Agent::ToolCall &call,
+                                                     const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
+    }
+    const QString fileName = call.arguments.value(QStringLiteral("fileName")).toString();
+    const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+    QString problem = InstanceFiles::validateFileName(fileName);
+    if (!problem.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("invalid_arguments"));
+    }
+    if (!fileName.endsWith(QStringLiteral(".jar")) &&
+        !fileName.endsWith(QStringLiteral(".jar.disabled"))) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "只能处理 .jar 和 .jar.disabled 文件。"),
+                           QStringLiteral("invalid_arguments"));
+    }
+    // 只删事务工作区里的副本：原实例一个字节都不动，删除进 repair.diff，
+    // 提交时由事务先备份再删源文件，回滚就是丢弃工作区。
+    if (workspaceId.isEmpty()) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentLauncherTools",
+                                        "删除只作用于事务工作区：先 repair.begin，再带 workspaceId 调用。"),
+            QStringLiteral("invalid_arguments"));
+    }
+    AgentWorkspaceStore workspaces;
+    AgentWorkspaceRecord workspace;
+    if (!workspaces.load(workspaceId, &workspace, &problem) ||
+        workspace.sourceInstanceId != context.instanceId) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           problem.isEmpty()
+                               ? QCoreApplication::translate("AgentLauncherTools", "工作区与当前实例不匹配。")
+                               : problem,
+                           QStringLiteral("not_found"));
+    }
+    {
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        if (!transactions.loadByWorkspace(workspaceId, &record, nullptr) || !record.active()) {
+            return errorResult(
+                Agent::ErrorKind::ToolError,
+                QCoreApplication::translate("AgentLauncherTools",
+                                            "这个工作区不属于活动事务（事务 %1，状态 %2），不能再改。"
+                                            "先 repair.begin，再带新的 workspaceId 调用。")
+                    .arg(record.id.isEmpty()
+                             ? QCoreApplication::translate("AgentLauncherTools", "未登记")
+                             : record.id,
+                         record.state.isEmpty()
+                             ? QCoreApplication::translate("AgentLauncherTools", "未知")
+                             : record.state),
+                QStringLiteral("transaction_conflict"));
+        }
+    }
+    const QString path = workspace.rootPath + QStringLiteral("/versions/") +
+                         workspace.versionId + QStringLiteral("/mods/") + fileName;
+    if (!QFileInfo(path).isFile()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "工作区的 mods 目录中没有该文件。"),
+                           QStringLiteral("not_found"));
+    }
+    Pending pending;
+    pending.kind = Pending::Kind::ModRemove;
+    pending.call = call;
+    pending.context = context;
+    pending.fileName = fileName;
+    pending.workspaceId = workspaceId;
+    pending.egress = writeEgress();
+    const QString summary =
+        QCoreApplication::translate("AgentLauncherTools", "从工作区删除模组：%1").arg(fileName);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
+    }
+    return approvalRequired(
+        pending, QCoreApplication::translate("AgentLauncherTools", "删除模组文件"), summary, summary,
+        QString(),
+        QCoreApplication::translate("AgentLauncherTools",
+                                    "只删事务工作区里的副本；原实例在 repair.finish commit 之前不动，"
+                                    "回滚即丢弃工作区。"),
+        pending.egress);
 }
 
 AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &call,
@@ -491,6 +601,38 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }
+    case Pending::Kind::ModRemove: {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        QString problem;
+        if (!workspaces.load(pending.workspaceId, &workspace, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
+        }
+        const QString mods = workspace.rootPath + QStringLiteral("/versions/") +
+                             workspace.versionId + QStringLiteral("/mods");
+        const QString path = mods + QLatin1Char('/') + pending.fileName;
+        if (!QFileInfo(path).isFile()) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "工作区的 mods 目录中没有该文件。"),
+                               QStringLiteral("not_found"));
+        }
+        if (!QFile::remove(path)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "工作区中的模组删除失败（文件被占用）。"),
+                               QStringLiteral("integrity_failure"));
+        }
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = QCoreApplication::translate("AgentLauncherTools",
+                                                    "已从工作区删除：%1（提交前原实例不动）")
+                             .arg(pending.fileName);
+        result.data = QJsonObject{{QStringLiteral("fileName"), pending.fileName},
+                                  {QStringLiteral("removed"), true},
+                                  {QStringLiteral("workspaceId"), pending.workspaceId},
+                                  {QStringLiteral("egress"), pending.egress}};
+        return result;
+    }
     case Pending::Kind::BackupCreate: {
         QString backupId;
         QString problem;
@@ -578,16 +720,23 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("invalid_arguments"));
         }
+        const QString versionPath = expectedId.isEmpty() ? QString() : AppPaths::versionDir(expectedId);
+        const QFileInfo beforeInstall(versionPath);
+        const bool mayOwnTarget = !versionPath.isEmpty() &&
+                                  InstanceFiles::validatePathSegment(expectedId).isEmpty() &&
+                                  !beforeInstall.exists() && !beforeInstall.isSymLink() &&
+                                  !beforeInstall.isJunction();
         bool failed = false;
         QString failure;
+        QString installedId;
         const bool started = m_host->installLoaderVersion(
             pending.minecraftVersion, pending.loaderKind, pending.loaderVersion,
-            [&failed, &failure](bool ok, const QString &loaderId, const QString &message) {
+            [&failed, &failure, &installedId](bool ok, const QString &loaderId, const QString &message) {
+                installedId = loaderId;
                 if (!ok) {
                     failed = true;
                     failure = message;
                 }
-                Q_UNUSED(loaderId);
             },
             &problem);
         if (!started || failed) {
@@ -609,18 +758,46 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         // 装完核对：目录在、json 可解析、声明的库都在。核对不过不谎报成功。
         record.targetVersionId = expectedId;
         QString verifyProblem;
+        bool flatJson = false;
         const bool verified = !expectedId.isEmpty() &&
-                              AgentLoaderInstall::verifyInstalled(record, &verifyProblem);
+                              AgentLoaderInstall::verifyInstalled(record, &verifyProblem, &flatJson);
         AgentLoaderInstall::setState(
             record.id, verified ? QStringLiteral("installed") : QStringLiteral("failed"),
             verified ? QString() : verifyProblem, nullptr);
         if (!verified && !expectedId.isEmpty()) {
-            return errorResult(Agent::ErrorKind::ToolError,
-                               verifyProblem.isEmpty()
-                                   ? QCoreApplication::translate("AgentLauncherTools",
-                                                                 "加载器已安装，但核对未通过。")
-                                   : verifyProblem,
-                               QStringLiteral("integrity_failure"));
+            // 扁平版本目录（没有 `inheritsFrom`）不是“坏了”，是另一条路（#303）：回可行动的
+            // `invalid_arguments` 并说清续着做，而不是把一条模型无法自纠的 `integrity_failure` 丢回去。
+            if (flatJson) {
+                return errorResult(
+                    Agent::ErrorKind::ToolError,
+                    QCoreApplication::translate(
+                        "AgentLauncherTools",
+                        "已有扁平版本目录 %1（版本 json 没有 inheritsFrom，自带客户端与库，"
+                        "不需要继承父版本）。它不能当加载器目录挂到实例上：要挂的话请直接调 "
+                        "loader.attach(loaderId=\"%1\")；要一个能继承原版的加载器目录，就清掉旧目录"
+                        "后重装。")
+                        .arg(expectedId),
+                    QStringLiteral("invalid_arguments"));
+            }
+            // 其他地方核对不过：这次装出来的半成品版本目录不再留着，下一轮才不会撞到残缺目录。
+            QString removed;
+            if (mayOwnTarget && installedId == expectedId &&
+                AppPaths::versionDir(expectedId) == versionPath) {
+                AgentLoaderInstall::discardHalfInstalled(expectedId, &removed);
+            }
+            AgentToolResult out = errorResult(
+                Agent::ErrorKind::ToolError,
+                verifyProblem.isEmpty()
+                    ? QCoreApplication::translate("AgentLauncherTools", "加载器已安装，但核对未通过。")
+                    : verifyProblem,
+                QStringLiteral("integrity_failure"));
+            if (!removed.isEmpty()) {
+                out.data.insert(QStringLiteral("removedVersionDir"), removed);
+                out.summary += QCoreApplication::translate("AgentLauncherTools",
+                                                          "（已清掉半成品版本目录 %1。）")
+                                  .arg(removed);
+            }
+            return out;
         }
         QJsonObject status;
         if (!m_host->loaderStatus(pending.context.instanceId, &status, nullptr)) status = {};

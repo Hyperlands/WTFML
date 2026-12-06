@@ -188,10 +188,13 @@ void AgentExecutionController::applyPendingNewIncident() {
     const QString instanceId = m_repairState.instanceId;
     const QString skillId =
         m_workflow != nullptr ? m_workflow->skill().id : m_repairState.skill;
+    const AgentRepairState::State previous = m_repairState;
     beginIncident();
     m_repairState = AgentRepairState::fresh(
         sessionId, instanceId, skillId,
         QString::fromLatin1(AgentRepairState::Reason::kUserNewProblem));
+    // 写入流水与认领记录跨处置沿用（#300）：换一次事故不撤销这个会话已经写下的文件。
+    AgentRepairState::carryOverSessionWrites(&m_repairState, previous);
     if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 
@@ -316,6 +319,8 @@ void AgentExecutionController::beginIncident() {
     m_used.clear();
     m_usedIncident.clear();
     m_cache.clear();
+    m_batchCache.clear();
+    m_batchEpoch = -1;
     m_hardFailures.clear();
     m_planRejects = 0;
     m_planSynced = false;
@@ -323,6 +328,7 @@ void AgentExecutionController::beginIncident() {
     m_operations = QJsonArray{};
     m_blocked = QJsonObject{};
     m_stepResults.clear();
+    m_rewriteOrigin.clear();
     m_approvalCalls.clear();
     m_approvalPlanIndex.clear();
     m_pendingPlanIndex.clear();
@@ -367,11 +373,27 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     ++m_epoch;
     m_used.clear();  // 按故障事件计的那一份留着（`m_usedIncident`）
     m_cache.clear();
+    // 同一批的同参复用表跟着状态走：读→写→读 里的第二次读不能拿到写之前的旧内容（#294-1）。
+    m_batchCache.clear();
+    m_batchEpoch = -1;
     m_hardFailures.clear();
+    m_rewriteOrigin.clear();
     m_lastStateChange = reason;
 }
 
 QStringList AgentExecutionController::evidenceIds() const { return m_evidence; }
+
+QStringList AgentExecutionController::sealedSignatures() const {
+    QStringList out;
+    for (const QString &signature : m_hardFailures.keys()) {
+        const qsizetype newline = signature.indexOf(QLatin1Char('\n'));
+        const QString tool = newline < 0 ? signature : signature.left(newline);
+        const QString arguments = newline < 0 ? QString() : signature.mid(newline + 1);
+        out.append(arguments.isEmpty() ? tool : tool + QLatin1Char(' ') + arguments.left(160));
+    }
+    out.sort();
+    return out;
+}
 
 int AgentExecutionController::budgetFor(const QString &internal) const {
     const auto it = m_limits.perTool.constFind(internal);

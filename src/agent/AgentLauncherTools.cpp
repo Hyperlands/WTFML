@@ -171,6 +171,17 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
                                    {QStringLiteral("workspaceId"),
                                     stringField(QStringLiteral("string"), 80)}})));
+    list.append(spec(QStringLiteral("mods.remove"),
+                     QCoreApplication::translate("AgentLauncherTools", "删除模组文件"),
+                     QStringLiteral("只删事务工作区里的一个模组文件（.jar / .jar.disabled）；"
+                                    "必须带 workspaceId，删除会进 repair.diff，"
+                                    "提交前原实例一个字节都不动，回滚即丢弃工作区。"),
+                     AgentRisk::Write,
+                     objectSchema({QStringLiteral("fileName"), QStringLiteral("workspaceId")},
+                                  {{QStringLiteral("fileName"),
+                                    stringField(QStringLiteral("string"), 260)},
+                                   {QStringLiteral("workspaceId"),
+                                    stringField(QStringLiteral("string"), 80)}})));
     list.append(spec(QStringLiteral("settings.get"),
                      QCoreApplication::translate("AgentLauncherTools", "读启动器设置"),
                      QStringLiteral("只返回白名单键的非路径字段。"), AgentRisk::ReadOnly,
@@ -541,6 +552,7 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     if (internal == QStringLiteral("instance.integrity")) return handleIntegrity(routed, context);
     if (internal == QStringLiteral("mods.list")) return handleModsList(routed, context);
     if (internal == QStringLiteral("mods.setEnabled")) return handleModsSetEnabled(routed, context);
+    if (internal == QStringLiteral("mods.remove")) return handleModsRemove(routed, context);
     if (internal == QStringLiteral("settings.get")) return handleSettingsGet(routed, context);
     if (internal == QStringLiteral("settings.set")) return handleSettingsSet(routed, context);
     if (internal == QStringLiteral("java.list")) return handleJavaList(routed, context);

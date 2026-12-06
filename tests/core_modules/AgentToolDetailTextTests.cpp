@@ -254,6 +254,23 @@ void runAgentToolDetailTextTests() {
             check(AgentApprovalPolicy::playerReason(QStringLiteral("写入失败，没有冒号的句子")).isEmpty(),
                   "系统原文：没有冒号的句子不登记");
         }
+        // #294-6：未知工具的详情里不许露出 `rejectedBy：executionController` 这类记账字段。
+        {
+            const AgentToolDetailText::CardText unknown = AgentToolDetailText::cardText(
+                QStringLiteral("command.run"), false, Agent::ErrorKind::ToolError,
+                QStringLiteral("未知工具：command.run。"),
+                QJsonObject{{QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
+                            {QStringLiteral("hint"), QStringLiteral("换一条路。")},
+                            {QStringLiteral("hardFailure"), false},
+                            {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")},
+                            {QStringLiteral("cardReason"), QStringLiteral("这个模式没有这个工具，已跳过。")}});
+            check(unknown.summary == QStringLiteral("这个模式没有这个工具，已跳过。") &&
+                      !unknown.detail.contains(QStringLiteral("executionController")) &&
+                      !unknown.detail.contains(QStringLiteral("rejectedBy")) &&
+                      !unknown.detail.contains(QStringLiteral("换一条路")),
+                  "#294-6 未知工具：卡上不露 rejectedBy / hint 这些给模型的字段",
+                  unknown.summary + QLatin1Char('/') + unknown.detail);
+        }
         // 没带 cardReason 的失败仍用工具的摘要（兼容旧会话）。
         const AgentToolDetailText::CardText legacy = AgentToolDetailText::cardText(
             QStringLiteral("fs.write"), false, Agent::ErrorKind::ToolError, QStringLiteral("无法读取文件。"),

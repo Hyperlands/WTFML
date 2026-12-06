@@ -34,6 +34,10 @@
 #include <QTemporaryDir>
 #include <QThread>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 namespace {
 
 Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments = {}) {
@@ -2156,4 +2160,220 @@ displayName="Forge Example"
     // 清理：事务标成完成，免得留下活动事务影响后面的用例。
     transactions.updateState(record.id, QStringLiteral("committed"), QString(), &problem);
     workspaces.remove(workspace.id, true, &problem);
+
+    // ---------------------------------------------------------------- replace：换版本只占一步（#298）
+    {
+        AgentWorkspaceStore replaceWorkspaces;
+        AgentWorkspaceRecord replaceWorkspace;
+        replaceWorkspace.id = AgentWorkspaceStore::newId();
+        replaceWorkspace.sourceInstanceId = testContext().instanceId;
+        replaceWorkspace.versionId = AgentWorkspaceStore::newVersionId(replaceWorkspace.id);
+        replaceWorkspace.rootPath = replaceWorkspaces.workspaceRoot(replaceWorkspace.id);
+        replaceWorkspace.status = QStringLiteral("ready");
+        const QString replaceMods = replaceWorkspace.rootPath + QStringLiteral("/versions/") +
+                                    replaceWorkspace.versionId + QStringLiteral("/mods");
+        QDir().mkpath(replaceMods);
+        QString replaceProblem;
+        check(replaceWorkspaces.create(replaceWorkspace, &replaceProblem),
+              "replace 夹具：建工作区", replaceProblem);
+        AgentRepairTransactionStore replaceTransactions;
+        AgentRepairTransactionRecord replaceRecord;
+        replaceRecord.id = AgentRepairTransactionStore::newId();
+        replaceRecord.instanceId = testContext().instanceId;
+        replaceRecord.workspaceId = replaceWorkspace.id;
+        replaceRecord.state = QStringLiteral("ready");
+        replaceRecord.scopes = QStringList{QStringLiteral("mods")};
+        check(replaceTransactions.create(replaceRecord, &replaceProblem),
+              "replace 夹具：建事务", replaceProblem);
+
+        const QByteArray body = QByteArrayLiteral("replace-mod-bytes");
+        modHost.resolvedTarget.projectId = QStringLiteral("proj-replace");
+        modHost.resolvedTarget.versionId = QStringLiteral("ver-2");
+        modHost.resolvedTarget.versionNumber = QStringLiteral("2.0.0");
+        modHost.resolvedTarget.fileName = QStringLiteral("newmod-2.0.0.jar");
+        modHost.resolvedTarget.url = QStringLiteral("https://cdn.example.invalid/newmod.jar");
+        modHost.resolvedTarget.sha1 = sha1Of(body);
+        modHost.resolvedTarget.size = body.size();
+        modHost.downloadBody = body;
+        modHost.downloadSha1Override.clear();
+        modHost.resolveProblem.clear();
+
+        // 写错的名字在弹审批之前就拒。
+        AgentToolResult bad = engine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-replace")},
+                        {QStringLiteral("workspaceId"), replaceWorkspace.id},
+                        {QStringLiteral("replace"),
+                         QJsonArray{QStringLiteral("../outside.jar")}}}));
+        check(bad.status == AgentToolResult::Status::Error &&
+                  bad.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "replace：带路径分隔符的名字在校验期就拒", bad.summary);
+
+        // 旧文件 + 一个不存在的东西 + 刚装上的那份（不许把自己删掉）。
+        writeFile(replaceMods + QStringLiteral("/oldmod-1.0.0.jar"),
+                  QByteArrayLiteral("old-bytes"));
+        writeFile(replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled"),
+                  QByteArrayLiteral("old-disabled-bytes"));
+#ifdef Q_OS_WIN
+        const auto blockedPath = QDir::toNativeSeparators(
+            replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled"));
+        const HANDLE held = CreateFileW(reinterpret_cast<LPCWSTR>(blockedPath.utf16()),
+                                        GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(held != INVALID_HANDLE_VALUE, "replace 夹具可占用第二个旧文件");
+        if (held != INVALID_HANDLE_VALUE) {
+            Collector failedCollector;
+            failedCollector.attach(&engine);
+            const auto blockedCard = engine.invoke(callFor(
+                QStringLiteral("mods.installFix"),
+                {{QStringLiteral("projectId"), QStringLiteral("proj-replace")},
+                 {QStringLiteral("versionId"), QStringLiteral("ver-2")},
+                 {QStringLiteral("expectedSha1"), sha1Of(body)},
+                 {QStringLiteral("workspaceId"), replaceWorkspace.id},
+                 {QStringLiteral("replace"), QJsonArray{QStringLiteral("oldmod-1.0.0.jar"),
+                                                         QStringLiteral("oldmod-1.0.0.jar.disabled")}}}));
+            const auto started = engine.resolveApproval(approvalIdOf(blockedCard), true);
+            check(started.status == AgentToolResult::Status::Pending && waitFor(failedCollector) &&
+                      failedCollector.result.status == AgentToolResult::Status::Error,
+                  "replace：第二个旧文件被占用时失败", failedCollector.result.summary);
+            CloseHandle(held);
+            check(QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar")) &&
+                      QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled")) &&
+                      !QFileInfo::exists(replaceMods + QStringLiteral("/newmod-2.0.0.jar")),
+                  "replace：失败后两份旧文件仍在且没有遗留新文件");
+        }
+#endif
+        Collector replaceCollector;
+        replaceCollector.attach(&engine);
+        AgentToolResult asked = engine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-replace")},
+                        {QStringLiteral("versionId"), QStringLiteral("ver-2")},
+                        {QStringLiteral("expectedSha1"), sha1Of(body)},
+                        {QStringLiteral("workspaceId"), replaceWorkspace.id},
+                        {QStringLiteral("replace"),
+                         QJsonArray{QStringLiteral("oldmod-1.0.0.jar"),
+                                    QStringLiteral("oldmod-1.0.0.jar.disabled"),
+                                    QStringLiteral("newmod-2.0.0.jar"),
+                                    QStringLiteral("ghost.jar")}}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired,
+              "replace：安装仍要审批", asked.summary);
+        const AgentToolResult approved = engine.resolveApproval(approvalIdOf(asked), true);
+        check(approved.status == AgentToolResult::Status::Pending &&
+                  waitFor(replaceCollector),
+              "replace：安装在时限内交付");
+        check(replaceCollector.result.status == AgentToolResult::Status::Ok,
+              "replace：安装成功", replaceCollector.result.summary);
+        check(QFileInfo::exists(replaceMods + QStringLiteral("/newmod-2.0.0.jar")),
+              "★★★★ replace：新版本写进了工作区");
+        check(!QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar")) &&
+                  !QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled")),
+              "★★★★ replace：列出的旧文件（含 .disabled）都删掉了");
+        check(replaceCollector.result.data.value(QStringLiteral("replaced")).toArray().size() == 2,
+              "replace：结果里报出删了哪几个");
+        const QJsonArray skipped =
+            replaceCollector.result.data.value(QStringLiteral("replaceSkipped")).toArray();
+        check(skipped.size() == 2 &&
+                  skipped.at(0).toString() == QStringLiteral("newmod-2.0.0.jar"),
+              "★★★★ replace：刚装的那份与不存在的文件跳过，不删",
+              skipped.at(0).toString());
+        replaceTransactions.updateState(replaceRecord.id, QStringLiteral("rolled_back"),
+                                        QString(), &replaceProblem);
+        replaceWorkspaces.remove(replaceWorkspace.id, true, &replaceProblem);
+    }
+
+    // ---------------------------------------------------------------- 禁用文件不参与哈希认领（#298）
+    {
+        QTemporaryDir disabledTemp;
+        check(disabledTemp.isValid(), "禁用夹具：临时目录可建");
+        if (disabledTemp.isValid()) {
+            const QString disabledModsDir = disabledTemp.filePath(QStringLiteral("mods"));
+            QDir().mkpath(disabledModsDir);
+            const QString enabledJar = disabledModsDir + QStringLiteral("/dupe-2.0.0.jar");
+            const QString disabledJar = disabledModsDir + QStringLiteral("/dupe-1.0.0.jar.disabled");
+            const bool madeEnabled = makeFakeJar(
+                enabledJar,
+                {{QStringLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"dupe","name":"Dupe","version":"2.0.0",
+                                        "depends":{"minecraft":">=1.20","fabricloader":">=0.15"}})")}});
+            const bool madeDisabled = makeFakeJar(
+                disabledJar,
+                {{QStringLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"dupe","name":"Dupe","version":"1.0.0",
+                                        "depends":{"minecraft":">=1.20","fabricloader":">=0.15"}})")}});
+            check(madeEnabled && madeDisabled, "禁用夹具：两份同 id 的 jar（一启用一禁用）");
+
+            FakeLauncherHost disabledLauncher;
+            disabledLauncher.modsDirectoryPath = disabledModsDir;
+            AgentHostModEntry enabledEntry;
+            enabledEntry.fileName = QStringLiteral("dupe-2.0.0.jar");
+            enabledEntry.enabled = true;
+            enabledEntry.bytes = QFileInfo(enabledJar).size();
+            enabledEntry.path = enabledJar;
+            disabledLauncher.modEntries.append(enabledEntry);
+            AgentHostModEntry disabledEntry;
+            disabledEntry.fileName = QStringLiteral("dupe-1.0.0.jar.disabled");
+            disabledEntry.enabled = false;
+            disabledEntry.bytes = QFileInfo(disabledJar).size();
+            disabledEntry.path = disabledJar;
+            disabledLauncher.modEntries.append(disabledEntry);
+
+            FakeModHost disabledHost;
+            AgentModToolEngine disabledEngine(&disabledLauncher, &disabledHost,
+                                              [](QString *) { return testContext(); },
+                                              QCoreApplication::instance());
+            Collector disabledCollector;
+            disabledCollector.attach(&disabledEngine);
+
+            // 兼容分析：禁用数单独报。
+            disabledEngine.invoke(callFor(QStringLiteral("mods.analyzeCompatibility"),
+                                          QJsonObject{{QStringLiteral("offline"), true}}));
+            check(waitFor(disabledCollector), "禁用夹具：分析在时限内交付");
+            check(disabledCollector.result.data.value(QStringLiteral("disabledCount")).toInt() == 1 &&
+                      disabledCollector.result.data.value(QStringLiteral("enabledCount")).toInt() == 1,
+                  "★★★★ 兼容分析：禁用与启用分开报数",
+                  disabledCollector.result.data.value(QStringLiteral("disabledCount")).toString());
+
+            // 按 mod id 认：跳过禁用的那份，认到启用那份的哈希。
+            AgentModCompat::PlatformEntry claimed;
+            claimed.projectId = QStringLiteral("proj-dupe");
+            claimed.versionId = QStringLiteral("ver-dupe");
+            claimed.versionNumber = QStringLiteral("2.0.0");
+            disabledHost.platformEntries.clear();
+            disabledHost.platformEntries.append(claimed);
+            disabledHost.platformProblem.clear();
+            disabledCollector.done = false;
+            AgentToolResult asked = disabledEngine.invoke(
+                callFor(QStringLiteral("mods.resolveProject"),
+                        QJsonObject{{QStringLiteral("modId"), QStringLiteral("dupe")}}));
+            check(asked.status == AgentToolResult::Status::ApprovalRequired,
+                  "禁用夹具：解析要审批", asked.summary);
+            disabledEngine.resolveApproval(approvalIdOf(asked), true);
+            check(waitFor(disabledCollector), "禁用夹具：认领在时限内交付");
+            check(disabledCollector.result.status == AgentToolResult::Status::Ok &&
+                      disabledCollector.result.data.value(QStringLiteral("fileName")).toString() ==
+                          QStringLiteral("dupe-2.0.0.jar") &&
+                      disabledCollector.result.data.value(QStringLiteral("enabled")).toBool(),
+                  "★★★★ 按 mod id 认领时跳过禁用文件，认到启用的那份",
+                  disabledCollector.result.data.value(QStringLiteral("fileName")).toString());
+
+            // 只剩禁用的一份：明确说“只有已禁用的”，不发请求。
+            FakeLauncherHost onlyDisabledLauncher;
+            onlyDisabledLauncher.modsDirectoryPath = disabledModsDir;
+            onlyDisabledLauncher.modEntries.append(disabledEntry);
+            FakeModHost onlyDisabledHost;
+            AgentModToolEngine onlyDisabledEngine(&onlyDisabledLauncher, &onlyDisabledHost,
+                                                  [](QString *) { return testContext(); },
+                                                  QCoreApplication::instance());
+            const int callsBefore = onlyDisabledHost.platformCalls;
+            const AgentToolResult onlyDisabled = onlyDisabledEngine.invoke(
+                callFor(QStringLiteral("mods.resolveProject"),
+                        QJsonObject{{QStringLiteral("modId"), QStringLiteral("dupe")}}));
+            check(onlyDisabled.status == AgentToolResult::Status::Error &&
+                      onlyDisabled.data.value(QStringLiteral("disabledOnly")).toBool() &&
+                      onlyDisabledHost.platformCalls == callsBefore,
+                  "★★★★ 只有禁用文件时回 disabledOnly，不发平台请求", onlyDisabled.summary);
+        }
+    }
 }

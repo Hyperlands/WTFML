@@ -195,4 +195,61 @@ void runAgentDiagnosticProjectionTests() {
           "投影：scrubLogText 先换路径再过字段规则", logText);
     check(!AgentDiagnosticProjection::localAccountNames().isEmpty(),
           "投影：本机账户名候选读得到（测试环境至少有一个）");
+
+    // ---------------------------------------------------------------- loader 的模组解析结论
+    {
+        const QString log = QStringLiteral(
+            "[23:52:58] [main/INFO]: Loading Minecraft 26.2 with Fabric Loader 0.19.5\n"
+            "[23:52:58] [main/WARN]: Mod resolution failed\n"
+            "[23:52:58] [main/INFO]: Immediate reason: [HARD_DEP betterblockentities 1.3.9+mc26.2 "
+            "{depends sodium @ [>=0.9.0]}, NEG_HARD_DEP moreculling 1.8.4 {breaks sodium @ [<=0.9.3]}, "
+            "ROOT_FORCELOAD_SINGLE moreculling 1.8.4]\n"
+            "[23:52:58] [main/INFO]: Reason: [NEG_HARD_DEP moreculling 1.8.4 {breaks sodium @ [<=0.9.3]}, "
+            "HARD_DEP gca 2.12.8-mc26.3-snapshot-9+build.97 {depends minecraft @ [>=26.3-]}]\n"
+            "[23:52:58] [main/INFO]: Fix: add [], remove [moreculling 1.8.4], replace []\n");
+        const AgentDiagnosticProjection::ModResolutionFindings findings =
+            AgentDiagnosticProjection::modResolutionFindings(log);
+        check(!findings.isEmpty(), "解析结论：三行都抽得到");
+        check(findings.firstConflict() ==
+                  QStringLiteral("NEG_HARD_DEP moreculling 1.8.4 {breaks sodium @ [<=0.9.3]}"),
+              "解析结论：第一条冲突取 Reason 的第一项", findings.firstConflict());
+        check(findings.remove == QStringList{QStringLiteral("moreculling 1.8.4")} &&
+                  findings.add.isEmpty() && findings.replace.isEmpty(),
+              "解析结论：Fix 的 add / remove / replace 各自成列表",
+              findings.remove.join(QLatin1Char('|')));
+        const QJsonObject json = findings.toJson();
+        check(json.value(QStringLiteral("firstConflict")).toString() == findings.firstConflict() &&
+                  json.value(QStringLiteral("remove")).toArray().size() == 1,
+              "解析结论：toJson 带结论与列表");
+
+        // 真机 12-04 的 `Fix:` 行：版本区间写成 `[0.20.1,∞)`，整行方括号不配平
+        // （11 个 `[` 10 个 `]`），嵌套的方括号与逗号都不能把它切碎。
+        const QString nested = QStringLiteral(
+            "Fix: add [], remove [], replace [[voxy 0.2.19-beta] -> add:voxy 1 ([(-\u221e,\u221e)]), "
+            "[fabricloader 0.19.5] -> add:fabricloader 0.20.1 ([[0.20.1,\u221e)])]\n");
+        const AgentDiagnosticProjection::ModResolutionFindings nestedFindings =
+            AgentDiagnosticProjection::modResolutionFindings(nested);
+        check(nestedFindings.replace.size() == 2 &&
+                  nestedFindings.replace.constFirst() ==
+                      QStringLiteral("[voxy 0.2.19-beta] -> add:voxy 1 ([(-\u221e,\u221e)])") &&
+                  nestedFindings.replace.constLast().startsWith(
+                      QStringLiteral("[fabricloader 0.19.5] -> add:fabricloader 0.20.1")),
+              "解析结论：replace 里的嵌套方括号与逗号不拆，不配平时按行尾收",
+              nestedFindings.replace.join(QLatin1Char('|')));
+        const auto firstGroup = AgentDiagnosticProjection::modResolutionFindings(
+            QStringLiteral("Fix: add [add:fabricloader 0.20.1 ([[0.20.1,\u221e)])], "
+                           "remove [oldmod 1.0], replace []"));
+        check(firstGroup.add.size() == 1 &&
+                  firstGroup.remove == QStringList{QStringLiteral("oldmod 1.0")} &&
+                  firstGroup.replace.isEmpty(),
+              "解析结论：第一组的半开区间不吞掉后续操作");
+
+        check(nestedFindings.immediateReason.isEmpty() && nestedFindings.reason.isEmpty(),
+              "解析结论：没有那两行时留空，不编");
+
+        check(AgentDiagnosticProjection::modResolutionFindings(QString()).isEmpty() &&
+                  AgentDiagnosticProjection::modResolutionFindings(
+                      QStringLiteral("nothing to see here")).isEmpty(),
+              "解析结论：空文本与无关文本都回空结构");
+    }
 }

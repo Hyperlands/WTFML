@@ -36,6 +36,31 @@ AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
     return result;
 }
 
+/**
+ * 路径类失败的统一说法（#303）：说清是相对哪个根解析的。
+ *
+ * 四个 `fs.*` 工具的根都是**锁定实例目录**，不是游戏目录：模型把 `versions` 当游戏目录
+ * 的相对路径来用的时候，报错里只说「路径不存在」看不出这一点。
+ */
+QString pathProblem(const QString &problem, const QString &relative, const QString &instance) {
+    const QString shown = relative.isEmpty()
+                              ? QCoreApplication::translate("AgentFileToolEngine", "实例根目录")
+                              : relative;
+    QString text = QCoreApplication::translate(
+                       "AgentFileToolEngine",
+                       "%1（解析到的相对路径：%2，相对的是锁定实例%3的目录，不是游戏目录）")
+                       .arg(problem, shown,
+                            instance.isEmpty() ? QString()
+                                               : QStringLiteral("「%1」").arg(instance));
+    // `versions` 不在实例根下，而在游戏目录下：模型报错之后才有机会知道这一点，所以直接说清。
+    if (relative.startsWith(QStringLiteral("versions"))) {
+        text += QCoreApplication::translate(
+            "AgentFileToolEngine",
+            "。实例根用 \".\"；列整个游戏目录的 versions/ 不在这些工具的范围内。");
+    }
+    return text;
+}
+
 AgentApprovalPolicy::Context policyContext(const AgentToolContext &context,
                                            const AgentEgressPolicy::Result &egress,
                                            bool strictEgress) {
@@ -155,7 +180,10 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
     QString errorCode;
     const AgentDirMetadata metadata =
         m_files->list(context.rootPath, relative, &problem, &errorCode);
-    if (!problem.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
+    if (!problem.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           pathProblem(problem, relative, context.instanceName), errorCode);
+    }
     AgentEgressPolicy::Request egressRequest;
     egressRequest.kind = AgentEgressPolicy::Kind::DirectoryMetadata;
     egressRequest.relativePath = relative;
@@ -204,7 +232,10 @@ AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call
     QString errorCode;
     const QList<AgentFileNameEntry> names =
         m_files->listNames(context.rootPath, relative, limit, &truncated, &problem, &errorCode);
-    if (!problem.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
+    if (!problem.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           pathProblem(problem, relative, context.instanceName), errorCode);
+    }
     QString text;
     for (const AgentFileNameEntry &entry : names) {
         text += entry.name + (entry.directory ? QStringLiteral("/") : QString()) + QLatin1Char('\n');
@@ -264,7 +295,11 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
         }
     }
     const AgentFileReadResult read = m_files->read(readRoot, relative, maxBytes);
-    if (!read.ok) return errorResult(read.error.kind, read.error.message, read.errorCode);
+    if (!read.ok) {
+        return errorResult(read.error.kind,
+                           pathProblem(read.error.message, relative, context.instanceName),
+                           read.errorCode);
+    }
 
     AgentEgressPolicy::Request request;
     request.kind = kind;
@@ -371,7 +406,9 @@ AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
                         "这是事务工作区里的副本：先用 fs.read 带上同一个 workspaceId 重读工作区里的这份文件，再用它返回的 fileIdentityToken 写入。"),
                 plan.errorCode);
         }
-        return errorResult(plan.error.kind, plan.error.message, plan.errorCode);
+        return errorResult(plan.error.kind,
+                           pathProblem(plan.error.message, relative, context.instanceName),
+                           plan.errorCode);
     }
     AgentEgressPolicy::Request request;
     request.kind = AgentEgressPolicy::Kind::ConfigFile;
@@ -423,9 +460,10 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     }
     QString content;
     QString problem;
+    int nextOffset = -1;
     if (m_artifacts == nullptr ||
         !m_artifacts->readModel(context.sessionId, artifactId, offset, length, &content,
-                                &problem)) {
+                                &problem, &nextOffset)) {
         // 不区分"这个 id 不存在"和"它不是模型可读的存档"：泄漏存在性等于给出探测入口。
         return errorResult(Agent::ErrorKind::ToolError,
                            problem.isEmpty() ? QCoreApplication::translate("AgentFileToolEngine", "artifact 不存在或不可读。") : problem,
@@ -453,6 +491,7 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     pending.summary = QCoreApplication::translate("AgentFileToolEngine", "读取 artifact（已重新脱敏）。");
     pending.artifactId = artifactId;
     pending.artifactOffset = offset;
+    pending.artifactNextOffset = nextOffset;
     if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         return approvalRequired(pending, pending.summary,
                                 AgentRedaction::preview(egress.redactedContent, 4000), QString(),
@@ -465,6 +504,7 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     result.data = QJsonObject{{QStringLiteral("artifactId"), artifactId},
                               {QStringLiteral("content"), egress.redactedContent},
                               {QStringLiteral("offset"), offset},
+                              {QStringLiteral("nextOffset"), nextOffset < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(nextOffset)},
                               {QStringLiteral("egress"), pending.egress},
                               {QStringLiteral("autoReadNotice"), autoNotice(egress)}};
     return result;
@@ -602,6 +642,9 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
         result.data = QJsonObject{{QStringLiteral("artifactId"), pending.artifactId},
                                   {QStringLiteral("content"), pending.content},
                                   {QStringLiteral("offset"), pending.artifactOffset},
+                                  {QStringLiteral("nextOffset"), pending.artifactNextOffset < 0
+                                                                     ? QJsonValue(QJsonValue::Null)
+                                                                     : QJsonValue(pending.artifactNextOffset)},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }

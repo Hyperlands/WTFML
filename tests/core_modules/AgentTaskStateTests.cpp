@@ -109,6 +109,20 @@ AgentRepairState::State sampleV2(const QString &sessionId) {
     change.id = QStringLiteral("install-1");
     change.at = QStringLiteral("2026-12-02T08:05:00Z");
     state.changes = {change};
+
+    AgentRepairState::WriteRecord write;
+    write.tool = QStringLiteral("resources.install");
+    write.paths = {QStringLiteral("mods/sodium-fabric-0.9.2+mc26.2.jar")};
+    write.backupId = QStringLiteral("backup-res-1");
+    write.at = QStringLiteral("2026-12-02T08:06:00Z");
+    state.writes = {write};
+
+    AgentRepairState::ResolvedProject resolved;
+    resolved.fileName = QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar");
+    resolved.versionNumber = QStringLiteral("0.9.4-beta.1");
+    resolved.projectId = QStringLiteral("sodium");
+    resolved.at = QStringLiteral("2026-12-02T08:07:00Z");
+    state.resolvedProjects = {resolved};
     return state;
 }
 
@@ -205,6 +219,25 @@ void runAgentTaskStateTests() {
                   loaded.evidence.value(QStringLiteral("mods.list\n{}")).evidenceIds ==
                       QStringList{QStringLiteral("E7")},
               "v2 往返：证据表一致");
+        check(loaded.writes.size() == 1 &&
+                  loaded.writes.at(0).tool == QStringLiteral("resources.install") &&
+                  loaded.writes.at(0).paths ==
+                      QStringList{QStringLiteral("mods/sodium-fabric-0.9.2+mc26.2.jar")} &&
+                  loaded.writes.at(0).direct() &&
+                  loaded.writes.at(0).backupId == QStringLiteral("backup-res-1"),
+              "★ v2 往返：写入流水一致（直写原实例的那一条）");
+        check(loaded.resolvedProjects.size() == 1 &&
+                  loaded.resolvedProjects.at(0).fileName ==
+                      QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar") &&
+                  loaded.resolvedProjects.at(0).mismatched(),
+              "★ v2 往返：认领记录一致，文件名与版本号不一致判得出来");
+
+        // 加密会话落盘：路径与文件名同证据摘要一样清掉，工具名、事务与时间留着。
+        const AgentRepairState::State redacted = AgentRepairState::withoutEvidenceSummaries(state);
+        check(redacted.writes.size() == 1 && redacted.writes.at(0).paths.isEmpty() &&
+                  redacted.writes.at(0).tool == QStringLiteral("resources.install") &&
+                  redacted.resolvedProjects.isEmpty() && redacted.plan.goal.isEmpty(),
+              "★ 加密会话：写入流水的路径与认领记录不落盘");
 
         check(store.save(sessionId, state, &problem) &&
                   fileBytes(store.pathFor(sessionId)) == first,
@@ -438,5 +471,36 @@ void runAgentTaskStateTests() {
         check(controller.repairState().transactionId == QStringLiteral("tx-9"),
               "noteTransaction：tx- 开头的 id 照收",
               controller.repairState().transactionId);
+    }
+
+    // ---------------------------------------------------------------- 新处置沿用本会话的写入流水（#300）
+    {
+        AgentRepairState::State previous = AgentRepairState::fresh(
+            QStringLiteral("session-carry"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"));
+        AgentRepairState::WriteRecord write;
+        write.tool = QStringLiteral("resources.install");
+        write.paths = {QStringLiteral("mods/sodium.jar")};
+        previous.writes = {write};
+        AgentRepairState::ResolvedProject resolved;
+        resolved.fileName = QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar");
+        resolved.versionNumber = QStringLiteral("0.9.4-beta.1");
+        previous.resolvedProjects = {resolved};
+
+        AgentRepairState::State next = AgentRepairState::fresh(
+            QStringLiteral("session-carry"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
+        AgentRepairState::carryOverSessionWrites(&next, previous);
+        check(next.writes.size() == 1 && next.resolvedProjects.size() == 1 &&
+                  next.incidentId != previous.incidentId && next.evidence.isEmpty(),
+              "★ 新处置：同一会话内写入流水与认领记录照旧带着，证据与处置身份换新");
+
+        AgentRepairState::State other = AgentRepairState::fresh(
+            QStringLiteral("session-other"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"));
+        AgentRepairState::carryOverSessionWrites(&other, previous);
+        check(other.writes.isEmpty() && other.resolvedProjects.isEmpty(),
+              "★ 新处置：换会话不沿用别的会话的写入流水");
     }
 }

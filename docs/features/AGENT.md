@@ -53,7 +53,7 @@
 
 ### 5.1 Provider 与模型
 
-设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式。接口地址合法、且有密钥（填了或存过）或主机是本机或局域网地址时，停手 600ms 后自动 `GET /models`（`AgentModelClient::listModels()`），打开已配好的设置页也拉一次；拉到的模型进一颗不可编辑的下拉，是选模型的主方式，「手动填写」换成输入框，给不提供列表的服务用，「重新获取」手动再拉。没有密钥也照发，只是不带认证头。失败时按错误显示原因（如「接口返回 401：密钥无效或未填写。」），并回落到目录里的内置清单。选中模型后按模型能力顶满上下文上限与输出上限：`GET /models` 里服务端声明的 `context_window` 与 `max_output_tokens` 优先（离谱的值当没给，输出上限大于上下文上限时也当没给），内置清单兜底，两者都没有就不动；模型说明那一行写明上限来自接口还是内置清单。打开设置页后接口元数据到达时，对当前模型再顶满一次；本次打开期间手改过「上下文长度」或「单次最多输出」就不再覆盖，换模型时重新顶满。
+设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式。接口地址合法、且有密钥（填了或存过）或主机是本机或局域网地址时，停手 600ms 后自动 `GET /models`（`AgentModelClient::listModels()`），打开已配好的设置页也拉一次；拉到的模型进一颗不可编辑的下拉，是选模型的主方式，「手动填写」换成输入框，给不提供列表的服务用，「重新获取」手动再拉。没有密钥也照发，只是不带认证头。失败时按错误显示原因（如「接口返回 401：密钥无效或未填写。」），并回落到目录里的内置清单。选中模型后按模型能力顶满上下文上限与输出上限：上下文窗口优先采用 `GET /models` 声明的 `context_window`，其次采用内置清单。接口声明有效的上下文窗口和 `max_output_tokens` 时优先采用接口输出上限，其次采用能放进所选窗口的内置输出上限，再回落到默认 4096 token。默认输出最多为窗口减 1。接口只接收 1024～1000 万 token 的窗口和 1～100 万 token 的输出声明，输出必须小于窗口。窗口未知时保留当前输入值。打开设置页后，接口元数据到达时刷新模型说明。手动编辑的值会保留，换模型后重新应用该模型的上限。
 
 本机与局域网 / 云端不由用户设置：主机是回环地址、私有或 CGNAT IP 段（10/8、172.16/12、192.168/16、100.64/10、fc00::/7）、链路本地（169.254/16、fe80::/10），或单段主机名及 `.local` / `.lan` / `.home.arpa` / `.internal` / `.ts.net` 域名时，均按本机或局域网服务处理，允许 http:// 与「不认证」模式；公网地址必须 https://（`AgentProviderAdapters::validateBaseUrl()`）。保存时控制器按地址推断写入配置的 `deployment` 与 `localHttpAllowed`，旧配置无需迁移。
 
@@ -113,7 +113,8 @@ agent/
   sessions/<uuid>.json | .enc        正文（消息/summary/usage/pendingApproval）
   sessions/<uuid>.meta.json          标题/时间/固定/加密/skill/instanceLock/哈希/删除状态
   sessions/<uuid>.state.json         统一任务状态（schema 2）：incident（id/起因/开始时间/模式）、阶段、
-                                     诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照与撤销引用
+                                     诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照、撤销引用、
+                                     本会话写入流水与 mods.resolveProject 认领记录
                                      （旧档自动迁移；坏档隔离为 .state.json.corrupt；更新版本写的档不覆盖；
                                      删会话时一并删掉）
   sessions/.recovery/<uuid>/         稳定点快照（最多 3 份）
@@ -166,18 +167,20 @@ agent/
 
 启动时会刷新当前内置服务模型的自动上限。保存过手动上限或服务接口明确给过上限的配置沿用已有值。旧配置仅迁移已知的旧默认组合 `32768 / 4096` 与 `65536 / 4098`，其余数值按手动配置保留。聊天请求的最大输出随本轮剩余窗口收紧，摘要请求使用预算预留的输出上限。
 
-保守估算 token（CJK 1、ASCII 0.3、其它 1）。可用输入为 `contextWindow − min(maxOutput, contextWindow / 4) − 512`，先扣掉实际下发的系统提示和工具定义，再计算消息占用。可用的输入预算全部用于本次请求，不再按轮裁掉历史；放不下时由摘要压缩处理。
+保守估算 token（CJK 1、ASCII 0.3、其它 1）。输入预算预留 `min(maxOutput, contextWindow / 4)` 的输出空间。安全余量取 512 token、窗口的 1% 和有效输入估算的 5% 中的最大值，比例向上取整。系统提示、工具定义和投影后的消息都计入输入估算，超出输入预算时由摘要压缩处理。
 
-**在线校准**：每次聊天回复带回服务端实际的输入 token，与本次未校正的估算比一次，记最近 5 次里最大的那个比值（上限 4，只放大不缩小），下一次预算判断（压缩阈值、是否放得下、提示条百分比）都按「估算 × 比值」算。压缩请求不参与校准；换端点、换模型时清空重记。
+**在线校准**采用聊天回复中的实测输入用量。只记录原始估算达到 2048 token 的样本，取最近 5 次实测值与原始估算的最大比值，最低为 1，最高为 4。聊天、压缩请求和工具结果的预算都应用这个比值。换会话、端点或模型时重新采样。仅因校准被拒时，下一次重试或发送新消息会清空校准窗口。重试可以从已完成的工具结果续接。
 
 ### 7.3 摘要压缩与长会话提醒
 
 上下文接近上限时，先让模型把此前的对话写成交接摘要，再用摘要替换早先历史。压缩替代了按轮滑动与省略说明：两次压缩之间，请求开头保持不变，服务端前缀缓存能继续命中。
 
 - **触发**：发送前估算的输入达到输入预算的 85%，先压缩再发送；一轮之中（两次工具调用之间）同样适用，压缩后继续这一轮；端点返回上下文超长错误时压缩后重试一次。摘要覆盖点之后已经没有更早的消息可压时不再触发，直接按预算判断发不发。
-- **压缩请求**：用当前配置和模型发一次不带工具的请求，系统提示是 `assets/agent/prompts/compaction.md`。摘要保留用户目标、当前实例（游戏版本、加载器）、已确认的诊断结论及其证据 id、已执行的改动与事务状态（已提交 / 已回滚）、待办与待批准事项、未解决的问题；不编造证据、不写密钥。这次请求按 R14 记录，`purpose=compaction`。
-- **压缩后发给模型的内容**：系统提示、技能提示、工具（稳定前缀不变），然后是摘要与最近用户原话拼进的那条用户消息，再接摘要覆盖点之后的原始消息（包括最近一组完整的工具调用）。摘要加最近原话合计不超过输入预算的 10%。投影不产生 system 消息、不出现连续两条 user、不留孤立工具结果。
-- **会话文件**：保留完整原始消息，压缩只影响发给模型的内容。摘要存进会话正文的 `summary`（`schema=1`，含 `summary`、`coveredThroughId`、`compactCount`、`summarizedAt`），重启后继续使用，不重复压缩。
+- **压缩请求**：用当前配置和模型发一次不带工具的请求，系统提示是 `assets/agent/prompts/compaction.md`。提示词是固定四节模板（`## Goal` / `## Diagnosis` / `## Pending` / `## Unresolved`）、硬上限 300 词、工具名一律点号形式；摘要正文只写诊断与待办，不复述机器状态。这次请求按 R14 记录，`purpose=compaction`；输出额度同时受模型配置上限和当前上下文预算限制。
+- **程序状态块**：压缩那一刻由控制器现算一段固定英文状态块（`AgentSessionStateBlock`），拼在摘要前缀最前面，压缩请求里也带同一份。内容：锁定的实例、当前模式、活动事务与工作区 id、计划是否已批准与已执行/失败步数、**本会话写过的文件清单（工具 | 路径 | 事务；直写原实例的单独标明并带撤销备份 id）**、已采到的证据 id、已封口的调用签名、`mods.resolveProject` 里文件名与平台版本号不一致的条目。状态块由程序写，不进模型摘要、不被截断，两次压缩之间不变（保住前缀缓存）；模型被要求不重述、不推翻它。
+- **写入流水**：写类工具每成功一次，执行控制器往会话的处置状态追加一条（工具、相对路径、事务/工作区、撤销备份 id、时间），与证据、计划存在同一份 `sessions/<id>.state.json` 里，压缩时整段进状态块。加密会话落盘时路径与认领到的文件名同证据摘要一样不写。
+- **压缩后发给模型的内容**：系统提示、技能提示、工具（稳定前缀不变），然后是状态块、摘要与最近用户原话拼进的那条用户消息，再接摘要覆盖点之后的原始消息（包括最近一组完整的工具调用）。状态块不占 10% 额度、不截断；摘要加最近原话合计不超过输入预算的 10%。投影不产生 system 消息、不出现连续两条 user、不留孤立工具结果。
+- **会话文件**：保留完整原始消息，压缩只影响发给模型的内容。摘要存进会话正文的 `summary`（`schema=1`，含 `summary`、`coveredThroughId`、`compactCount`、`summarizedAt`、`stateBlock`），重启后继续使用，不重复压缩。
 - **兜底**：压缩请求遇上下文超长错误、返回空摘要，或压缩后仍放不下本轮内容时，本轮停止，提示「上下文已超出模型上限，请新建会话。」并给「新建会话」按钮；不再自动另起一段。压缩请求遇到 429、5xx、超时等其他错误按原分类报出，可重试的保留重试入口。
 - **提醒**：发生压缩时在对话里插一行「早先的对话已压缩为摘要。」；本会话压缩过，或上一次请求的输入达到预算的 70% 时，输入框上方显示提示条，右侧给「新建会话」按钮。新建会话后不再显示。HUD 不显示提示条。
 
@@ -189,11 +192,11 @@ agent/
 
 内部消息转 OpenAI：system、user/assistant 文本、assistant `tool_calls`、tool 结果带 `tool_call_id`；工具结果是 JSON：`ok`、`summary`、`data`、`error?`，`data.evidence[]` 是证据。
 
-发给模型前统一做一次配对清洗（`AgentContextBuilder::pairToolMessages`，压缩投影共用同一个函数）：没有声明过的 `tool_call_id` 的工具结果丢掉，没有结果的 `tool_calls` 去掉（正文留着）。端点要求每个 `tool_call_id` 都有结果、每个结果都有调用，不配对会整轮被拒。
+发给模型前统一做一次配对清洗（`AgentContextBuilder::pairToolMessages`，压缩投影共用同一个函数）：按「一条 `Assistant(tool_calls)` + 紧跟的连续 Tool 段」逐批匹配。位置不对的 tool 结果（排在调用之前、中间夹了别的消息）、空 `tool_call_id`、同一个 id 的重复结果都丢掉；没有结果的 `tool_calls` 去掉（正文留着）；调用被剥光且没有正文的 assistant 整条不发。端点要求每个 `tool_call_id` 都有结果、每个结果都紧跟在它的调用后面、不出现空 assistant，不配对会整轮被拒。`AgentLoop::setHistory()` 用同一套划批：旧会话里缺席的结果补一条 `status=error` 的 tool 消息，不静默把调用剪掉。
 
 模组版本列表按会话、项目与实例的游戏版本和加载器缓存，版本类型筛选及分页在本地完成。已解析的版本号误填到项目号时，直接指出对应的项目号；平台找不到项目时返回可纠正的参数错误。依赖图按实例清单和目标环境复用，清单变化后重建。兼容性分析按排序、去重后的问题计数，优先返回前 20 条，文件清单通过 `filesArtifactId` 获取。问题分页省略 `offset` 时从最严重的问题开始。
 
-工具结果超过单次上限（输入预算的 1/8，夹在 2000~12000 token）时整份存成模型可读 artifact，消息里只留 `summary` 与 `data.artifactId` / `chars` / `estimatedTokens` 并标 `truncated: true`，模型用 `artifact.read` 按 offset / length 分页取。存不成（没会话、配额满）时照原样发，不把结果弄丢。
+工具结果的上限按输入预算的 1/8 计算，夹在 2000～12000 token 范围内，再按可用预算和校准比值收紧。本批实际下发的工具含 `artifact_read` 时，超限结果可以整份写成模型可读 artifact。返回消息保留本次 `summary`，在 `data` 提供 `artifactId`、`chars`、`estimatedTokens`、`tool` 和 `suggestedLength`，并标 `truncated: true`。模型通过 `artifact_read` 按 `offset` 和 `length` 分页，省略长度或请求超过当前工具预算时按预算分页。回读通过 `nextOffset` 给出下一页的起点，末页返回空值。回读页直接返回，每次重新脱敏并走当前外发策略。同一会话用规范调用与结果内容的指纹复用已存 artifact 的 ID 和大小，仍保留本次摘要与调用 ID。最多记住 64 条，写入或切换会话、模型、端点时清空。未下发回读工具或存储失败时返回原结果。
 
 系统及模式提示先于历史消息。界面语言和工作流状态在新用户轮记录，随该用户消息追加。历史投影沿用已经发送的用户轮快照。压缩说明这类本地 system 消息只在界面显示，不进请求。
 
@@ -210,14 +213,14 @@ agent/
 | 管什么 | 行为 |
 | --- | --- |
 | 状态机 | `collecting → diagnosing → solution_ready → (verifying) → completed`，另有 `blocked`（模型显式上报缺能力/权限/信息）与 `failed`；状态行跟着对话显示 |
-| 参数校验 | 派发前按注册表 JSON Schema 判；错误指出具体字段与允许值，不派发。`minItems` / `items` 也照判 |
-| 调用预算 | 按工具计次。按**故障事件**计的（`diagnostics.crashSnapshot` / `diagnostics.crash` / `crash.readFull`）整个处置只给一次；按**状态**计的（`mods.analyzeCompatibility`、`logs.*`、`instance.testLaunch` 等）在写盘/启动/事务之后回额度。用完回一条带 `workflow.requestBudget` 提示的错误，不是硬拒绝 |
+| 参数校验 | 派发前按注册表 JSON Schema 判；错误指出具体字段与允许值，不派发。`minItems` / `items` 也照判。计划提交时静态参数为空也要校（`repair.verify` 传 `{}` 缺 `transactionId` 时提交即被拒，不拖到执行期） |
+| 调用预算 | 按工具计次。按**故障事件**计的（`diagnostics.crashSnapshot` / `diagnostics.crash` / `crash.readFull`）整个处置只给一次；按**状态**计的（`mods.analyzeCompatibility`、`logs.*`、`instance.testLaunch` 等）在写盘/启动/事务之后回额度。用完回一条带 `workflow.requestBudget` 提示的错误，不是硬拒绝。`repair.verify` / `instance.testLaunch` 失败时自动给 `diagnostics.crashSnapshot` 追加 1 次（现场已被这一轮改动过，原来那份快照不再代表现在），不用再走 `workflow.requestBudget` |
 | 追加预算 | `workflow.requestBudget({tool, reason, extraCalls})`：写明理由才批，批多少记进审计 |
-| 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行。同一个 assistant 消息里（同一批）同参的重复调用也只执行一次：后发的直接复用本批上一条结果，**成功失败都算**，不把同一个错再撞一遍 |
+| 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行。同一个 assistant 消息里（同一批）同参的重复调用也只执行一次：后发的直接复用本批上一条结果，**成功失败都算**，不把同一个错再撞一遍。`missing_required_context` 例外（补上下文后要能重跑）；写工具一出现就清空本批复用表，`epoch` 变化时整表失效（读→写→读 不拿写之前的旧内容）。复用说明只带一句前缀，不随复用的复用一层层叠加 |
 | 状态失效 | 成功的写/启停/测试启动/事务开合让 `epoch` +1，同时清掉去重缓存与按状态计的预算 |
-| 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化 |
-| 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒 |
-| 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId`。提交时缺 `transactionId` / `workspaceId` 的报错直接把模板写出来（`{"$from":"step:0.result.data.transactionId"}`）并指明是第几步 `repair.begin` 的输出 |
+| 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化。封口结果带回上一次的 `previousErrorCode` / `previousSummary`，模型分得清「同一个错」与「被同批兄弟调用连坐」；参数被 `$from` 改写过的那一发封的是**模型原始签名**，回 `invalid_arguments` 并带 `planStep` |
+| 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒。`mods.remove` 也只操作活动事务工作区。带上的 `workspaceId` 必须属于一个**还在活动**的事务：`mods.setEnabled` 与 `mods.installFix` 都查事务记录，已回滚 / 已提交 / 查不到时回 `transaction_conflict`，不再让旧计划里的引用把写操作派到早已结束的工作区（那里同名文件可能已是 `.disabled`，报出来的是一条指向文件名的 `not_found`） |
+| 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId`。提交时缺 `transactionId` / `workspaceId` 的报错直接把模板写出来（`{"$from":"step:0.result.data.transactionId"}`）并指明是第几步 `repair.begin` 的输出。步骤结果按步号覆盖（同一步重跑以最新一条为准），`workflow.submitPlan` 成功时整份清空 —— 引用只能指回**本次**计划里那几步，不会解析到上一份计划留下的同号结果。解析出的 `transactionId` 与当前活动事务不一致时回 `transaction_conflict`，不派发 |
 | 结果入账 | 同步返回、逐次审批放行、本会话放行、异步完成四个出口走同一处记账：计划步骤结果、证据、事务/工作区、里程碑、阶段与操作流水。审批或异步拿到的 `repair.begin` 结果同样入账，下一步的 `$from` 才取得到 `workspaceId`；复用证据的步骤也按步号记一份完整 `data` |
 | 审批与状态 | 放行后只有真的改了实例状态（写盘 / 启停 / 启动测试 / 事务）才让 `epoch` +1；只读平台查询放行后去重缓存与按状态计的预算都保留 |
 | 受阻终止 | `workflow.reportBlocked` 把工作流推到 `Blocked`，此后 `workflow.finish` 只要求 `report` / `unresolved` 非空，结论是 `needs_user`；不再要求已批准的计划、全执行、已验证 |
@@ -225,10 +228,10 @@ agent/
 | 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告；不可重试的错误（含本地校验失败）同样计入硬失败，同一份计划原样再交直接拒绝，不再派发 |
 | 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail, rootCause?, status?, evidenceIds?})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；可选带回 `rootCause` / `status`（仅 `needs_user`） / `evidenceIds`（核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`），记进状态与报告 |
 | 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `no_solution` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `verification_failed` / `timeout` / `transaction_conflict`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。`no_solution` 表示"这组候选里没有可行方案"，换候选可以再解，所以可重试且不终结；`verification_failed` 表示验证跑过了但没达到目标（不可重试、不终结，改了再验可以）；平台没接入、查询没能开始回 `missing_required_context`，不套 `network_error`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试 |
-| 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试。工具表里没有的名字会附带编辑距离最近的一个线上名（「是不是想用 X？」），差得远的只说「未知工具」 |
-| 硬错误封口 | 记录与检查用的是同一份签名 —— `$from` 解析之后的那一发，而不是模型原始参数。`missing_required_context` 不记封口（补上下文后同一调用还要能成功）；`workflow.submitPlan` 的计划获批时清空封口（只清这一项，去重缓存与预算不动） |
+| 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试。工具表里没有的名字会附带编辑距离最近的一个线上名（「是不是想用 X？」），差得远的只说「未知工具」；候选只取当前技能白名单放行、且复合引擎真能处理的工具（`play` 模式不推荐 `resources_search`，`general` 模式不推荐 `play_*`），MCP 工具也在候选里。这类失败同时带 `cardReason`，工具卡上不出现给模型的原句与 `rejectedBy` / `hint` 这些记账字段 |
+| 计划续做 | 一步失败后写工具全部被闸住，拒绝理由里写明「失败的是哪一步 + 失败摘要 + 现在能做什么」（`workflow.amendPlan` 改剩下的步骤，或 `repair.finish` 回滚）——只说「不能继续写入」模型只能重交整份计划（#304）。`workflow.amendPlan` 只换未执行的步骤：已执行步数、步骤结果与证据不动，引用沿用原计划步号，改完回待批准，步号从停下的地方继续；`workflow.submitPlan`、`workflow.amendPlan` 与 `repair.finish` 不受「已失败」这条闸影响。|
 | 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
-| 处置状态 | `sessions/<id>.state.json` 是 schema 2 的统一任务状态：`incident`（id、起因 `reason`、开始时间、模式、`crashKey`）、阶段、诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照与撤销引用；`transaction.id` 只放 `tx-…`，工作区向 `AgentRepairTransactionStore` 现查，不存副本。所有新处置走同一入口（`AgentController::startIncident()`：作废计划、清执行账本、写一份带起因的 `fresh()` 状态），切回已有会话走 `AgentController::resumeIncident()`：没有状态文件、读坏了或换过实例都按 `fresh()` 重来，证据不跨会话沿用。起因记在 `incident.reason`，收成三种：`new_session`（新建会话、补建会话、HUD 新开会话）、`new_crash`（崩溃卡片转发、会话内发现更晚的新崩溃在回合结束自动开始）、`user_new_problem`（`workflow.startNewIncident`、会话内切换实例），旧档迁移过来的是 `legacy`。`crashKey` 由 `AgentCrashSnapshot::crashKey()` 统一算为 `instanceId + "|" + 报告文件名`（无报告时取 `"exit@" + 退出时间（UTC，秒）`）：崩溃卡片按同一 `(instanceId, crashKey)` 判重切回已有会话，卡片拿不到报告时用 `exit@` 建会话，会话内检测拿到报告文件名后补写，判重以补写后为准；`general` 会话首次发现锁定实例真实崩溃时并入当前处置切进 `crash-rescue`、保留计划与证据；发现更晚的新崩溃时先在结果标 `newCrash: true`，回合结束且本处置无活动事务时自动开始 `new_crash` 新处置；事务工作区里的测试启动崩溃不写 `crashKey`。同会话、同实例的 `new_crash` / `user_new_problem` 新处置保留 Auto-safe 并清空授权里的事务绑定，换会话或换实例照旧关闭。重启读回时按 `stage` 恢复执行阶段（映射不出时回退 `collecting`）；用户只说"继续"时把已知进度压成固定英文说明放进用户消息的 `modelContext`（不进 `content`），发一次就清。加密会话落盘时不写证据摘要原文与计划目标原文。旧档（schema 1）读取时自动迁移、不回写；坏档隔离为 `.state.json.corrupt`（只留最近一份）；更新的版本写的档本次运行内不覆盖 |
+| 处置状态 | `sessions/<id>.state.json` 是 schema 2 的统一任务状态：`incident`（id、起因 `reason`、开始时间、模式、`crashKey`）、阶段、诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照、撤销引用、本会话写入流水（`writes`：工具、相对路径、事务/工作区、撤销备份 id、时间）与 `mods.resolveProject` 认领记录（`resolvedProjects`：文件名、平台版本号、项目号）；`transaction.id` 只放 `tx-…`，工作区向 `AgentRepairTransactionStore` 现查，不存副本。所有新处置走同一入口（`AgentController::startIncident()`：作废计划、清执行账本、写一份带起因的 `fresh()` 状态），切回已有会话走 `AgentController::resumeIncident()`：没有状态文件、读坏了或换过实例都按 `fresh()` 重来，证据不跨会话沿用。起因记在 `incident.reason`，收成三种：`new_session`（新建会话、补建会话、HUD 新开会话）、`new_crash`（崩溃卡片转发、会话内发现更晚的新崩溃在回合结束自动开始）、`user_new_problem`（`workflow.startNewIncident`、会话内切换实例），旧档迁移过来的是 `legacy`。`crashKey` 由 `AgentCrashSnapshot::crashKey()` 统一算为 `instanceId + "|" + 报告文件名`（无报告时取 `"exit@" + 退出时间（UTC，秒）`）：崩溃卡片按同一 `(instanceId, crashKey)` 判重切回已有会话，卡片拿不到报告时用 `exit@` 建会话，会话内检测拿到报告文件名后补写，判重以补写后为准；`general` 会话首次发现锁定实例真实崩溃时并入当前处置切进 `crash-rescue`、保留计划与证据；发现更晚的新崩溃时先在结果标 `newCrash: true`，回合结束且本处置无活动事务时自动开始 `new_crash` 新处置；事务工作区里的测试启动崩溃不写 `crashKey`。同会话、同实例的 `new_crash` / `user_new_problem` 新处置保留 Auto-safe 并清空授权里的事务绑定，换会话或换实例照旧关闭。重启读回时按 `stage` 恢复执行阶段（映射不出时回退 `collecting`）；用户只说"继续"时把已知进度压成固定英文说明放进用户消息的 `modelContext`（不进 `content`），发一次就清。加密会话落盘时不写证据摘要原文与计划目标原文。旧档（schema 1）读取时自动迁移、不回写；坏档隔离为 `.state.json.corrupt`（只留最近一份）；更新的版本写的档本次运行内不覆盖 |
 | 证据 | 每次调用的 `evidence[]` / `evidenceIds` 收进一份账（`evidenceIds()`），操作流水进 `operations()` |
 
 限制：这一层不执行工具、不读盘；计划闸与 Auto-safe 仍在复合引擎里。
@@ -278,7 +281,7 @@ agent/
 
 首字节前网络/429/5xx 最多 2 次；流开始后失败不自动重发。取消时终止请求、清定时器、停止工具并保存部分消息。已经收到的完整工具调用逐条补齐结果，区分中断中的调用与尚未执行的调用，下一轮可沿用这段历史。
 
-回复撞到单次输出上限（`finish_reason=length`）时把 `maxOutput` 翻倍重发一次，前提是翻倍后的输入预算仍放得下这一发且不到压缩阈值；放不下就不重发，照收已到的部分并提示「回复达到单次输出上限被截断」。截断那一发带的 `tool_calls` 一律不执行：逐条补一条 `status=error` 的结果说明参数可能不完整，模型下一轮自己重发。
+回复撞到单次输出上限（`finish_reason=length`）时，以这一发实际发出的输出上限为基线，按同一投影和更新后的校准估算判断剩余窗口，候选取 `min(2 × 已发上限, 可信硬上限, 窗口 − 估算输入 − 安全余量)`，必须严格大于已发值且不到压缩阈值才重发一次。可信硬上限优先用当前端点精确匹配的内置声明；用户手调或接口给过上限时以配置值为界。重发只在这一发提高输出上限，后续工具轮恢复配置值。重发被拒、失败或再次截断时保留第一次的正文、推理与工具调用配对，并提示「回复达到单次输出上限被截断」。截断那一发带的 `tool_calls` 一律不执行：逐条补一条 `status=error` 的结果说明参数可能不完整，模型下一轮自己重发。
 
 ### 8.4 持久化时机
 
@@ -298,7 +301,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 - 不记：只读工具（实例/日志/崩溃/模组清单/设置读/Java/备份列表/修复状态/文件读）、联网、MCP、固定诊断命令。
 - 开始就记：`instance.integrity`、`mods.verifyFiles`（Integrity）、`backup.create/restore`（Backup）、`mods.installFix`（Download）、`mods.analyzeCompatibility`、`instance.testLaunch`、`mods.bisect`（Other；测试启动不记成 Launch）。
-- 弹确认才记：`fs.write`、`mods.setEnabled`、`settings.set`。Auto-safe 自动放行不弹确认，不记。
+- 弹确认才记：`fs.write`、`mods.setEnabled`、`mods.remove`、`settings.set`。Auto-safe 自动放行不弹确认，不记。
 - 计划任务：`workflow.submitPlan` 获批时建「智能体修复计划：实例」，详情是目标，步骤是计划步骤（理由截 60 字，空理由用工具名）；计划内的步骤（含 Auto-safe 放行的）只推进这一项，不另记。
 - 状态：等确认 → 等待用户「等待确认」；执行 → 进行中；回合结束而计划未完 → 等待用户「等待在会话中继续」；拒绝 → 已取消（「已拒绝，未修改任何内容。」/「已拒绝第 N 步，计划未继续。」）；停止或离开智能体页 → 已取消（HUD 会话不受「离开智能体页」影响）；工作流失败 → 失败（带原因）；`workflow.finish` → 已完成；换会话 / 换模式 → 已取消「计划已作废。」。
 - 任务中心「取消」：停掉当前回复；计划任务另把工作流标为失败（「已在任务中心取消。」）。`repair.finish` 写回期间不能取消。不回滚未提交的修复事务，详情写「修复事务未提交，原实例未改动。」。
@@ -323,7 +326,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `local_read` 本地只读诊断 | `diagnostics.*`、`logs.*`、`instance.context`、`java.list`、`command.diagnose` | 自动 | — |
 | `platform_query` 外部平台查询 | `mods.analyzeCompatibility` / `verifyFiles` / `listVersions` / `resolveProject` / `resolveCompatibleSet`、`resources.search` | 逐次 | 只有 `resources.search` 可以（同会话同实例） |
 | `web_source` 联网读 | `web.search` / `web.fetch` | 逐次 | 可以（按 host，见下） |
-| `workspace_write` 工作区修改 | 带 `workspaceId` 的 `fs.write` / `mods.setEnabled` / `mods.installFix` / `settings.set` | 逐次 | 不可以 |
+| `workspace_write` 工作区修改 | 带 `workspaceId` 的 `fs.write` / `mods.setEnabled` / `mods.remove` / `mods.installFix` / `settings.set` | 逐次 | 不可以 |
 | `external_mcp` 外部 MCP | `mcp__<serverId>__<tool>` | 逐次 | **不可以**（永远逐次，不可批量） |
 | `real_version_write` 真实 `versions/` 写入 | `loader.install` / `attach` / `rollback`，以及**不带**工作区的写（直接落到真实实例上） | 逐次 | **不可以** |
 | `shared_library_write` 共享 `libraries/` 写入 | `instance.repairCore` | 逐次 | **不可以** |
@@ -343,9 +346,11 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `fs.listNames` | 每次 | 完整文件名，最多 2000 项（默认 2000）。`path` 同上 |
 | `fs.read` | 自动（配置/其他文本要确认） | 默认 256 KB、最大 1 MB；二进制/凭据拒绝；返回 sha256 + `fileIdentityToken`；>16 KB 转模型 artifact。带 `workspaceId` 时读事务工作区里的副本，两个值都属于副本 —— 改工作区里的已有文件必须走这条路 |
 | `fs.write` | 每次 | 只写 `config/**`、`defaultconfigs/**`、`options.txt`，≤1 MB；必须带旧哈希与身份 token；写前备份、原子替换、写后回读。带 `workspaceId` 而身份对不上时提示先用同一个 `workspaceId` 的 `fs.read` 重读副本 |
-| `artifact.read` | 自动 | 单次 ≤1 MB（默认 64 KB）；每次重新脱敏；本地原始存档不可读 |
+| `artifact.read` | 自动，严格外发模式逐次确认 | 每次重新脱敏。聊天请求按当前工具结果预算限制页长。返回 `nextOffset` 供续读。本地原始存档不可读 |
 
-路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。模型把路径写成启动器视角的 `versions/<实例名>/…` 时剥掉这一层前缀（工具的根就是实例目录本身，照原样拼会得到两层）；只认根目录自己的名字，别的 `versions/` 照旧。
+四个 `fs.*` 与 `listNames` 共用同一个解析入口（`AgentFileTools::resolveInstancePath()`）：先剥模型多写的 `versions/<实例名>/` 前缀（#290），再按实例根做句柄级校验。根**只有一处**：锁定实例目录，不是游戏目录，所以 `versions`（游戏目录那一层）不在这些工具的范围里。路径类失败一律带上「解析到的相对路径 + 相对的是哪个实例目录」，`versions` 开头的路径额外说明实例根用 `.`；这条说法由 `AgentFileToolEngine::pathProblem()` 一处生成，四个工具不各写一套（#303）。
+
+路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。模型把路径写成启动器视角的 `versions/<实例名>/…` 时剥掉这一层前缀（工具的根就是实例目录本身，照原样拼会得到两层）；只认根目录自己的名字，别的 `versions/` 照旧；根路径带尾分隔符（`D:/game/versions/atm10/`）与 Windows 上大小写不同（`versions/ATM10/…`）都照剥。
 
 报错只说结论，不回显主机路径：目标不存在回 `路径不存在…` 并标 `errorCode: not_found`，权限/占用回 `permission_denied`，写法本身不合法回 `invalid_arguments`。盘符与绝对路径不进模型上下文。
 
@@ -368,7 +373,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>`。`source` 只收日志来源键（`auto`/`instance`/`shared`/`launcher`），不是文件路径；返回值带 `resolvedSource`（就是那个键）。来源不存在时报 `not_found` 并列出可用键 |
 | `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小；超长行只返回前 `maxChars` 个字符（受单行 4000 字符上限约束）并标 `truncatedLine: true`，`nextStartLine` 前进到下一行。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
-| `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取 |
+| `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取。`files` 里每条带 `enabled`，顶层另给 `enabledCount` / `disabledCount`，禁用文件不参与依赖判定（重复 mod 只算 `warning`） |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
 | `instance.integrity` | 8 秒预算，超时回部分结果；只给分组计数 |
 | `mods.list` | 默认给启用/停用数；`detail=full` 列文件名并逐次确认，≤2000 |
@@ -382,25 +387,26 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 工具 | 关键上限 / 行为 |
 | --- | --- |
 | `settings.set` | 白名单键：`memory.auto/xmx/xms`、`java.autoSelect`、`java.path`、`args.extraJvm`、`launch.afterLaunch/showGameLog/processPriority`；审批卡写旧值→新值；Xmx 512–65536、Xms 256–65536；带 `workspaceId` 时宿主读不到该键当前值就当场拒（`unsupported_operation`），不发审批卡 |
-| `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖 |
+| `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖。带 `workspaceId` 时该工作区必须属于一个活动事务，否则回 `transaction_conflict`（不回指向文件名的 `not_found`） |
+| `mods.remove` | 只删**事务工作区**里的一个 `.jar` / `.jar.disabled`（`workspaceId` 必填，不带就 `invalid_arguments`）；工作区必须属于活动事务，否则 `transaction_conflict`。删除进 `repair.diff`（`deleted`），提交时由事务先备份再删源文件，回滚即丢弃工作区。找不到文件回 `not_found`，不弹卡 |
 | `backup.create` | 范围 config/mods/options/servers；流式拷贝，范围内的文件全部列入；单次 ≤512 MB 在计划阶段就判（加空间预检，超出整次失败、不出确认卡）；读不到的文件列进 `skipped`；确认卡的文件清单最多列 50 个，超出用总数带过，不再静默略过；写进 `cache/backups/files` |
 | `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙或有活动修复事务时拒绝；恢复前先做备份，失败回滚；修复备份会删掉修复新增的文件（只删内容没变过的，修复后又被改过的保留并在结果里列出）、把启动设置改回旧值（修复后被玩家改过的那几项不动）；路径越界/绝对路径/链接拒绝 |
-| `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝 |
+| `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`/`replace`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝。`replace` 列出装完要删掉的旧文件名（最多 20 个，只能是 `mods/` 下的 `.jar` / `.jar.disabled`，带路径分隔符的在校验期就 `invalid_arguments`）：复制全成功才删，刚装上的那份与工作区里没有的那几条跳过并记进 `replaceSkipped`，删掉的记进 `replaced`；旧文件移动失败时撤销本次替换，并恢复先前已移动的旧文件。工作区恢复失败时提示回滚事务 |
 | `instance.repairCore` | 复用 `VersionManager::repairVersionFiles()` 重下客户端 jar、库和资源索引；每次审批；事务活动期间拒绝 |
 | `mods.listVersions` | 每次（平台查询） | 列出项目在当前 Minecraft/加载器下的可用版本（平台查询没能开始时**照实回宿主写下的原因**：版本认不出、来源矛盾、缺项目号；宿主没写原因才回「无法开始查询版本列表。」）：`versionId` / 版本号 / 支持的游戏版本与加载器 / 文件（`fileName`、`primary`、`sha1`、大小、`available`）/ 依赖（`projectId`、`versionId`、`dependencyType` = required / optional / incompatible / embedded）。**不返回下载地址** —— 地址只在 `installFix` 里本地解析。带过滤与分页：`versionType`（release / beta / alpha）筛发布状态，`cursor` 翻页（上一页回 `nextCursor`），排序是"稳定版优先 → 版本号降序"，`limit` 只影响一页多少条而不是总量；结果里同时给 `total` 与 `filtered` |
-| `mods.resolveProject` | 每次（平台查询） | 把本地模组解析成平台项目号：按 `modId` 或 `fileName` 在 `mods/` 里找到那一个 jar，算 SHA-1，再让 Modrinth 按哈希认领。**不按名字猜**；本地找不到、哈希算不出、平台没认出，分别回 `not_found` / `integrity_failure` / `not_found`，不编项目号。认领成功给 `projectId` / `versionId` / `versionNumber` / `matchedBy=sha1` |
+| `mods.resolveProject` | 每次（平台查询） | 把本地模组解析成平台项目号：按 `modId` 或 `fileName` 在 `mods/` 里找到那一个 jar，算 SHA-1，再让 Modrinth 按哈希认领。**不按名字猜**；本地找不到、哈希算不出、平台没认出，分别回 `not_found` / `integrity_failure` / `not_found`，不编项目号。认领成功给 `projectId` / `versionId` / `versionNumber` / `matchedBy=sha1` 与该文件的 `enabled`。按 `modId` 认时**跳过已禁用文件**（它不加载，拿它的哈希认领会让模型以为那个版本装着）；只剩禁用文件时回 `not_found` + `disabledOnly=true`，不发平台请求。点名 `fileName` 时不跳 |
 | `mods.resolveCompatibleSet` | 每次（平台查询） | 兼容版本集求解：`targets[{projectId, modId}]` + `keep[]` + `allowDisable`。逐个目标拉候选版本，再在本地做确定性的回溯求解（`depends` / `breaks` / 嵌套 `provides` / 游戏版本 / 加载器）。候选声明的 `depends` / `breaks` 是 Modrinth **项目号**，已装模组按 mod id 与 `provides` 登记，所以求解前先按 `targets` 与候选自身的 `projectId`/`modId` 把项目号换成 mod id；换不出来的记进 `unknownMapping[]`，按"不认识"处理，**不判缺前置**。返回 `solved` / `changes[]`（keep / enable / disable / upgrade / downgrade / install）/ `selectedVersions` / `disabledMods` / `unsatisfiedConstraints[]` / `unknownMapping[]` / `explanation` / `verificationRequired`。代价按"禁用 100 > 换版本 10 > 新装 1"排，所以先少禁用再少改；无解或搜索被上限截断时如实说，不猜版本号（`errorCode` 分别是 `no_solution` / `timeout`）。只读：不装、不改盘 |
 | `mods.dependencyGraph` | 自动（本地声明） | 按需取依赖图：节点 = 文件提供的 id（自己的 + `provides` + 嵌套 JAR），边带语义（`depends` / `breaks` / `provides` / `nested`）、声明原文的版本区间与本地判定（`yes`/`no`/`unknown`）；可传 `modIds` + `depth` 取子图。`graphRef` 绑清单指纹（文件名 + 大小 + 启用状态），清单变了旧图作废并被拒。`mods.analyzeCompatibility` 只回 `graphRef` / `graphHash` / 节点边数 |
 | `mods.listIssues` | 自动（缓存 + 现算清单指纹，不解析 jar、不联网） | 按 `graphRef` 分页取 `mods.analyzeCompatibility` 的问题列表：`offset` 传上一页的 `nextOffset`（默认 0），`limit` 1–50（默认 20）；回 `issues` 那一页、`issueTotal`、`nextOffset`（没有下一页为 `null`）与 `graphRef`。`graphRef` 与当前缓存不符、还没分析过，或模组清单（文件名 + 大小 + 启停状态）与分析时不同时拒绝，要求重新运行 `mods.analyzeCompatibility`。顺序与去重规则见 §9.4.5 |
 | `mods.bisect` | 在事务工作区里反复启停模组并启动游戏，做依赖感知 delta debugging；默认 8 次启动（最多 20）、45 分钟；结束后恢复 mods/config/options 基线 |
 | `resources.search` | 每次（平台查询，可本会话放行） | 按锁定实例的游戏版本与加载器搜模组/资源包/光影（`kind` 只收 `mod` / `resourcepack` / `shader`，`limit` 1–10 默认 5）；每条只回 `{source, projectId, title, summary, downloads, installed}`，`installed` 只对模组给；**不返回下载地址** |
-| `resources.install` | 写，**每次一张卡**（计划内、会话允许、Auto-safe 都不覆盖） | 只装进会话锁定实例；参数 `{kind, projectId, source?, versionId?, installDependencies?}`，不收 `query` 与实例 id。先解析出卡（类型/版本/前置/下载大小/来源/已存在），批准后按同一份 plan 下载，不再重新挑版本；必需前置一并安装。结果带 `backupId`、`files`、`dependencies`、`skippedFiles`，可用 `backup.restore` 撤销。游戏运行中允许安装，结果提示重新启动 |
+| `resources.install` | 写，**每次一张卡**（计划内、会话允许、Auto-safe 都不覆盖） | 只装进会话锁定实例；参数 `{kind, projectId, source?, versionId?, installDependencies?}`，不收 `query` 与实例 id。先解析出卡（类型/版本/前置/下载大小/来源/已存在），批准后按同一份 plan 下载，不再重新挑版本；必需前置一并安装。结果带 `backupId`、`files`、`dependencies`、`skippedFiles`，可用 `backup.restore` 撤销。游戏运行中允许安装，结果提示重新启动。**修复事务进行中、或崩溃急救模式下没开事务时一律拒绝**（`transaction_conflict`）：这个工具没有 `workspaceId`，装下去就是直写原实例，绕开事务与 `repair.diff`、不能整体回滚；拒绝理由里写清先 `repair.begin`、再用事务里的 `mods.installFix` 带 `workspaceId`。出卡前与批准后各判一次（出卡到批准之间事务可能刚开起来），批准后拦下时宿主里那份 plan 一并丢掉。装成功的一步进会话的写入流水（见 §7.3） |
 
 只开页面：`upgrade.openWizard`、`launcher.openPage`（实例设置 / 日志 / 备份 / 完整性）。
 
 #### 9.4.1 诊断结果字段白名单
 
-**实例版本字段分三样写**：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）→ 版本 json 自己写的 `clientVersion`（PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出基于哪个原版；判据与前一档同一套）。
+**实例版本字段分三样写**：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）→ 版本 json（含 `inheritsFrom` 链上每一层）自己写的 `clientVersion`（PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出基于哪个原版；判据与前一档同一套）。合并型实例的目录名 `1.21.1-neoforge-21.1.172` / `1.21.1-ATM10` 不是 Minecraft 版本：横杠后缀只认 `pre<数字>` / `rc<数字>`，这类名字不会被顶成版本号；链上没给出值时 `minecraftVersionSource` 记 `clientversion`，不标成 `inheritsfrom`。
 
 同一个对象里还带 `minecraftVersionSource`（`meta` / `inheritsfrom` / `manifest` / `clientversion` / `empty`）与可选的 `versionConflicts`（`{"meta":"26.2","inheritsfrom":"26.1"}`）。前面几档取值不一致时不再静默取第一档：这两个字段让调用方看见矛盾并决定报错；`mods.listVersions` / `mods.installFix` / `loader.inspect` 遇到冲突或版本为空直接回一句明确原因，不带着推错的版本去问平台。这句原因经宿主的 `problem` 出参一路原样回到模型（工具结果的 `summary` 与 `error.message`），不被换成一句笼统的「无法开始」。Minecraft 版本认不出来时兼容性分析**跳过**版本判断并记一条 `unknown`，不拿实例名去比。
 
@@ -429,7 +435,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | --- | --- | --- |
 | `repair.begin` | 复制隔离工作区、记录源实例基线；返回 `transactionId` / `workspaceId`；可选 `symptomKey`（从 `diagnostics.crashSnapshot` 的 `signature` 抄来，只允许 `[A-Za-z0-9_.:+\|-]`、≤160 字符；空白先归一成 `_`） | 每次 |
 | `repair.diff` | 比较工作区与基线，列新增/修改/删除、哈希和配置预览 | 自动 |
-| `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务。里程碑只接受 `process_started` / `main_menu`（`world_loaded` 要 `quickPlay.world`，只有 `instance.testLaunch` 能传）；没达标时超时回 `timeout`、其余回 `verification_failed`。顶层直接给 `success` / `milestone` / `exitCode` / `crashDetected` / `logArtifactId` / `logTail`：**日志尾已脱敏摆在结果里**，要看全文走 `artifact.read`，不需要去猜工作区路径 | 事务内自动 |
+| `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务。里程碑只接受 `process_started` / `main_menu`（`world_loaded` 要 `quickPlay.world`，只有 `instance.testLaunch` 能传）；没达标时超时回 `timeout`、其余回 `verification_failed`。顶层直接给 `success` / `milestone` / `exitCode` / `crashDetected` / `logArtifactId` / `logTail`：**日志尾已脱敏摆在结果里**，要看全文走 `artifact.read`，不需要去猜工作区路径。日志尾里 Fabric loader 的 `Immediate reason` / `Reason` / `Fix` 三行另抽成 `modResolution`（`firstConflict` / `add` / `remove` / `replace`），没过时 `summary` 直接写第一条冲突，`evidence[].excerpt` 也用它，不再只说「进程在达到观察窗口前退出」 | 事务内自动 |
 | `repair.finish` | `commit` 先核对源文件哈希、备份、原子重放差异；`rollback` 只丢弃工作区 | commit 每次；rollback 自动 |
 | `repair.status` | 列活动/中断事务、状态、验证结果；不返回本机路径 | 自动 |
 
@@ -546,7 +552,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | --- | --- | --- |
 | `loader.listVersions` | 只读（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则 |
 | `loader.inspect` | 只读（元数据） | 先回实例识别字段（`instanceId` / `minecraftVersion` / `minecraftVersionSource` / `loader`），再对比当前版本与可装列表：`available` / `candidateCount` / `canInstall` / `requiredCapability`。可传 `minecraftVersion` 显式指定要查的版本；版本认不出或来源冲突时回 `available=false` 与原因 |
-| `loader.install` | 写，每次审批，**Auto-safe 不覆盖** | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完按 json 与 `libraries/` 核对，核对不过不报成功 |
+| `loader.install` | 写，每次审批，**Auto-safe 不覆盖** | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完按 json 与 `libraries/` 核对。目标目录里已经是**扁平版本目录**（版本 json 没有 `inheritsFrom`、自带客户端与库）时回可行动的 `invalid_arguments`：它不能当加载器目录挂上去，要挂就直接 `loader.attach(loaderId=…)`，要一个继承原版的目录就清掉旧目录重装（#303）。其它核对失败时，只有安装前目标不存在、安装回报的 id 与目标一致、游戏根目录未变，才尝试清理本次创建的派生版本目录。清理要求目录及元数据无链接、json 的 id 与目录名一致且含 `inheritsFrom`。共享库和资源继续保留，清理成功在结果中给出 `removedVersionDir`。 |
 | `loader.attach` | 写，每次审批，**Auto-safe 不覆盖** | 先存可校验快照，再原子改写实例 json 的 `inheritsFrom`；写后回读核对 |
 | `loader.verify` | 只读 | 实例挂在哪，目录在不在，与期望版本是否一致 |
 | `loader.rollback` | 写，每次审批 | 只恢复那一份 json；幂等 |
@@ -675,10 +681,11 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 
 ```
 Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆盖）→ Verify → Report
-                    ↘ 用户拒绝 → Collect        ↘ 某步失败 → Failed（写工具全锁）
+                    ↘ 用户拒绝 → Collect        ↘ 某步失败 → Failed（写工具全锁；amendPlan 重开计划，rollback 收尾）
 ```
 
-- `workflow.submitPlan`：结构化 `{goal(≤500), steps[{tool, arguments, reason(≤300), verify}]}`；本地校验工具在白名单、参数过 schema、只读不许写、至少一个修复步与一个验证步（验证步必须只读）、步数 ≤20。计划卡带 `confirmEachTime`，按步标出执行时还会单独确认的那几步（`AgentApprovalPolicy::alwaysConfirm()`）。
+- `workflow.submitPlan`：结构化 `{goal(≤500), steps[{tool, arguments, reason(≤300), verify}]}`；本地校验工具在白名单、参数过 schema、只读不许写、至少一个修复步与一个验证步（验证步必须只读）。计划卡带 `confirmEachTime`，按步标出执行时还会单独确认的那几步（`AgentApprovalPolicy::alwaysConfirm()`）。校验失败的说明里写清是哪一步、哪个字段，缺 `goal` 时把整份参数模板给出来，缺验证步时说明两种写法（`verify: true` 或直接用 `repair.verify` / `instance.testLaunch`）（#304）。
+- `workflow.amendPlan`：任意一步失败之后改计划，只换**还没执行**的步骤（`{planSteps[同 submitPlan 的步骤形状], reason?}`）。已执行的步数、那些步的结果、证据与活动事务都不动；改完回 `AwaitPlanApproval`，用户再批一次，步号从停下的地方继续。`workflow.submitPlan` 与它共用同一套步骤校验（`AgentWorkflow::validateSteps()`）与计划卡（`AgentWorkflowEngine::planCard()`）。只能在计划已批准且阶段在 Execute / Verify / Failed 时改；不能改时回 `missing_required_context` 并带 `canAmendPlan: false`（#304）。
 - 计划按数组顺序执行。批准计划覆盖计划内的步骤：工具名与**整份参数对象**（`$from` 换成真值后）都对得上，这一步就不再逐次确认，结果照常记步；对不上、不是当前这一步、或步数已用尽，按计划外逐次确认，也不推进步号。逐次清单里的操作、外部 MCP、平台查询、敏感读、`command.diagnose`、`play.install` 即使在计划内也逐次确认。
 - `workflow.finish`：`report(≤8000)` + 可选 `unresolved(≤2000)`、`rootCause`、`status`、`evidenceIds`；本地核对计划已批准、每步有结果、跑过验证步、必需工具碰过、至少一条证据；缺一项拒绝，失败过不能报完成。模型自报的 `status` 只能往保守方向收（原值记 `claimedStatus`），受阻一律 `needs_user`，未达验证里程碑降为 `fixed_unverified`；`evidenceIds` 保持引擎收集列表，模型传入的核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`。
 

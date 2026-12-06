@@ -159,26 +159,29 @@ bool AgentWorkflow::isVerifyStep(const AgentPlanStep &step) const {
            step.tool == QStringLiteral("repair.verify");
 }
 
-bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &steps,
-                               QString *problem) {
+bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
+                                  QList<AgentPlanStep> *normalized, QString *problem,
+                                  int completedCount) const {
     const auto fail = [problem](const QString &message) {
         if (problem != nullptr) *problem = message;
         return false;
     };
-    // 计划不再是写操作的前提：任何不是 `play` 的模式都可以提交，批准一次覆盖计划内多步。
-    if (goal.trimmed().isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "计划缺少目标（goal）。"));
-    if (goal.size() > kMaxGoalLength) return fail(QCoreApplication::translate("AgentWorkflow", "计划目标过长（上限 500 字）。"));
     if (steps.isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "计划未包含任何步骤。"));
-    if (m_skill.maxSteps > 0 && steps.size() > m_skill.maxSteps) {
+    if (m_skill.maxSteps > 0 && steps.size() + completedCount > m_skill.maxSteps) {
         return fail(QCoreApplication::translate("AgentWorkflow", "计划步数超过上限（%1）。").arg(m_skill.maxSteps));
     }
+    // 目标与步骤各自一条：只说“缺 goal”模型可能以为指的是 steps 里的字段名（#304 那次
+    // `arguments is missing required field goal` 就是这么撞的），所以两句都把字段与模板给全。
     bool hasVerify = false;
     bool hasRepair = false;
-    QList<AgentPlanStep> normalized;
-    normalized.reserve(steps.size());
+    for (int i = 0; i < completedCount; ++i) {
+        hasRepair |= isRepairStep(m_steps.at(i));
+    }
+    normalized->clear();
+    normalized->reserve(steps.size());
     for (int i = 0; i < steps.size(); ++i) {
         const AgentPlanStep &step = steps.at(i);
-        const QString label = QCoreApplication::translate("AgentWorkflow", "第 %1 步").arg(i + 1);
+        const QString label = QCoreApplication::translate("AgentWorkflow", "第 %1 步").arg(completedCount + i + 1);
         const AgentToolSpec toolSpec = AgentToolRegistry::find(step.tool);
         if (toolSpec.name.isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "%1 的工具 %2 不存在。").arg(label, step.tool));
         if (step.tool.startsWith(QStringLiteral("workflow."))) {
@@ -202,7 +205,7 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
             const int source = path.mid(int(qstrlen("step:")),
                                         path.indexOf(QLatin1Char('.')) - int(qstrlen("step:")))
                                    .toInt();
-            if (source >= i) {
+            if (source >= completedCount + i) {
                 return fail(QCoreApplication::translate(
                                 "AgentWorkflow",
                                 "%1 的参数 %2 引用了第 %3 步（或更后），只能引用前序步骤。")
@@ -218,8 +221,10 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
                                           problem.contains(QStringLiteral("workspaceId"));
             int beginAt = -1;
             if (wantsTransaction) {
-                for (int j = 0; j < i; ++j) {
-                    if (steps.at(j).tool == QStringLiteral("repair.begin")) {
+                for (int j = 0; j < completedCount + i; ++j) {
+                    const AgentPlanStep &prior = j < completedCount ? m_steps.at(j)
+                                                                  : steps.at(j - completedCount);
+                    if (prior.tool == QStringLiteral("repair.begin")) {
                         beginAt = j;
                         break;
                     }
@@ -231,16 +236,18 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
             }
             return QCoreApplication::translate(
                        "AgentWorkflow",
-                       "%1 的参数无效：%2。transactionId 与 workspaceId 由第 %3 步 repair.begin "
-                       "执行后才产生，提交计划时写成 "
-                       "{\"$from\":\"step:%4.result.data.transactionId\"}（workspaceId 同理）。")
+                       "%1 的参数无效：%2。transactionId 与 workspaceId 由第 %3 步 %4 执行后才产生，"
+                       "提交计划时写成 "
+                       "{\"$from\":\"step:%5.result.data.transactionId\"}（workspaceId 同理）。")
                 .arg(label, problem)
                 .arg(beginAt + 1)
+                .arg(AgentToolRegistry::wireName(QStringLiteral("repair.begin")))
                 .arg(beginAt);
         };
-        // 静态部分照旧逐个字段校：缺字段、多字段、类型不对都在提交时指出来。
-        if (!staticArgs.isEmpty() &&
-            !AgentToolRegistry::validateArguments(toolSpec.schema, staticArgs, &schemaProblem)) {
+        // 静态部分照旧逐个字段校：缺字段、多字段、类型不对都在提交时指出来。空参数也要校 ——
+        // `repair.verify` 传 `{}` 少一个必填的 transactionId 时，原先因为 `staticArgs` 为空直接
+        // 跳过了校验，计划能提交、能进快照、能弹审批卡，直到执行时才失败（#294-4）。
+        if (!AgentToolRegistry::validateArguments(toolSpec.schema, staticArgs, &schemaProblem)) {
             const bool onlyDeferredMissing =
                 schemaProblem.contains(QStringLiteral("is missing required field"));
             if (!onlyDeferredMissing || deferred.isEmpty()) {
@@ -282,10 +289,38 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
         // 这样计划卡上“这一步现在就知道什么”和“等上一步给出什么”不会混在一起。
         normalizedStep.arguments = staticArgs;
         normalizedStep.deferredArguments = deferred;
-        normalized.append(normalizedStep);
+        normalized->append(normalizedStep);
     }
     if (!hasRepair) return fail(QCoreApplication::translate("AgentWorkflow", "计划未包含任何修复步骤，不能仅包含只读步骤。"));
-    if (!hasVerify) return fail(QCoreApplication::translate("AgentWorkflow", "计划须至少包含一个验证步（verify=true）。"));
+    if (!hasVerify) {
+        // 把模板直接给出来：只说“缺验证步”模型会反复交同一份（#304）。
+        return fail(QCoreApplication::translate(
+            "AgentWorkflow",
+            "计划须至少包含一个验证步：某一步写 `\"verify\": true`，或直接用 repair.verify / "
+            "instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，"
+            "没有任何一步能观测修好没有。"));
+    }
+    return true;
+}
+
+bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &steps,
+                               QString *problem) {
+    const auto fail = [problem](const QString &message) {
+        if (problem != nullptr) *problem = message;
+        return false;
+    };
+    // 计划不再是写操作的前提：任何不是 `play` 的模式都可以提交，批准一次覆盖计划内多步。
+    if (goal.trimmed().isEmpty()) {
+        // 模板给全：`goal` 是顶层字段，不在 steps 里。
+        return fail(QCoreApplication::translate(
+            "AgentWorkflow",
+            "计划缺少目标：顶层 `goal`（≤ 500 字）没有写。整个参数是 "\
+            "{\"goal\":\"…\",\"steps\":[{\"tool\":\"…\",\"arguments\":{},\"reason\":\"…\"}]}；"
+            "`goal` 与 `steps` 平级。"));
+    }
+    if (goal.size() > kMaxGoalLength) return fail(QCoreApplication::translate("AgentWorkflow", "计划目标过长（上限 500 字）。"));
+    QList<AgentPlanStep> normalized;
+    if (!validateSteps(steps, &normalized, problem)) return false;
 
     m_goal = goal.trimmed();
     m_steps = normalized;
@@ -294,6 +329,37 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
     m_failedSteps = 0;
     m_failureReason.clear();
     m_verified = false;
+    m_stage = AgentWorkflowStage::AwaitPlanApproval;
+    return true;
+}
+
+bool AgentWorkflow::canAmendPlan() const {
+    if (!m_planApproved) return false;
+    if (m_stage != AgentWorkflowStage::Execute && m_stage != AgentWorkflowStage::Verify &&
+        m_stage != AgentWorkflowStage::Failed) {
+        return false;
+    }
+    // 至少要还能换掉一步：已经全跑完的计划没有可改的部分。
+    return m_executedSteps < m_steps.size();
+}
+
+bool AgentWorkflow::amendPlan(const QList<AgentPlanStep> &remainingSteps, QString *problem) {
+    if (!canAmendPlan()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate(
+                "AgentWorkflow",
+                "现在不能改计划：只有已批准、还没收尾的计划才能改剩下的步骤。");
+        }
+        return false;
+    }
+    QList<AgentPlanStep> normalized;
+    if (!validateSteps(remainingSteps, &normalized, problem, m_executedSteps)) return false;
+    // 已执行的步数不动：改的只是排在这一步之后的那几格。
+    m_steps = m_steps.mid(0, m_executedSteps) + normalized;
+    m_planApproved = false;
+    m_failedSteps = 0;
+    m_failureReason.clear();
+    // 改完要重新点一次头：计划批准的是“这几步具体写什么”。
     m_stage = AgentWorkflowStage::AwaitPlanApproval;
     return true;
 }
@@ -341,6 +407,20 @@ bool AgentWorkflow::stepAllows(const QString &tool) const {
     // 只放行**当前这一**步：修复和验证是有顺序的，跳过验证直接再写一遍不算数。
     if (m_executedSteps >= m_steps.size()) return false;
     return m_steps.at(m_executedSteps).tool == tool;
+}
+
+bool AgentWorkflow::matchesPlannedStep(const AgentPlanStep &step, const QJsonObject &arguments) {
+    // 静态字段必须全在、且逐个相等：少一个就不是这一步（模型漏了计划里写明的参数）。
+    for (auto it = step.arguments.begin(); it != step.arguments.end(); ++it) {
+        if (!arguments.contains(it.key())) return false;
+        if (arguments.value(it.key()) != it.value()) return false;
+    }
+    // 多出来的键只许是引用字段：模型自己猜的值会被真值覆盖，不算“参数对不上”。
+    for (auto it = arguments.begin(); it != arguments.end(); ++it) {
+        if (step.arguments.contains(it.key())) continue;
+        if (!step.deferredArguments.contains(it.key())) return false;
+    }
+    return true;
 }
 
 bool AgentWorkflow::stepArgumentsMatch(const AgentPlanStep &step, const QJsonObject &arguments) {

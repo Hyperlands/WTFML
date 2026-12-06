@@ -29,7 +29,9 @@ QString targetOf(const Agent::ToolCall &call) {
     const QString name = AgentToolRegistry::internalName(call.name);
     if (name == QStringLiteral("fs.write")) return argumentText(call, "path");
     if (name == QStringLiteral("settings.set")) return argumentText(call, "key");
-    if (name == QStringLiteral("mods.setEnabled")) return argumentText(call, "fileName");
+    if (name == QStringLiteral("mods.setEnabled") || name == QStringLiteral("mods.remove")) {
+        return argumentText(call, "fileName");
+    }
     if (name == QStringLiteral("mods.installFix")) return argumentText(call, "projectId");
     if (name == QStringLiteral("instance.testLaunch") || name == QStringLiteral("repair.verify") ||
         name == QStringLiteral("mods.bisect")) {

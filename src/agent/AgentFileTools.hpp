@@ -3,6 +3,8 @@
  * @brief 受控文件工具：fs.list / fs.listNames / fs.read / fs.write（Stage 1B）。
  *
  * 所有路径都是**相对路径**，根是锁定实例目录；实例由会话锁提供，工具不接受实例 id。
+ * `fs.list` / `fs.listNames` / `fs.read` / `fs.write` 共用同一个解析入口
+ * （`relativeToInstanceRoot()` → `AgentWinPath::resolveExisting()`），不存在第二套规则。
  * 写入只开放文本配置白名单，必须带 expectedSha256 + fileIdentityToken；提交前重新核身份，
  * 写前备份，原子替换，写后回读校验。不宣称彻底解决 TOCTOU。
  */
@@ -109,6 +111,14 @@ public:
     /// 目录本身，照原样拼会得到 `…/versions/<实例名>/versions/<实例名>/…`。只认根目录自己的
     /// 名字，别的 `versions/` 照旧。剥完是空串 = 指实例根。
     static QString relativeToInstanceRoot(const QString &root, const QString &relativePath);
+    /// 路径解析的唯一入口：先剥 `versions/<实例名>/` 前缀、再归一化，然后按实例根解析。
+    /// @param expectDirectory 这个工具是不是只能列目录。
+    /// @param resolvedRelative 交回实际拼到哪个相对路径（报错时用它说清“相对哪个根”）。
+    /// @param info 交回句柄级校验结果（本机绝对路径只在这里，不进模型输出）。
+    static bool resolveInstancePath(const QString &root, const QString &relativePath,
+                                    bool expectDirectory, AgentWinPath::Info *info,
+                                    QString *resolvedRelative, QString *problem,
+                                    QString *errorCode);
     static int maxReadBytes();
     static int maxInlineBytes();
     static int maxListEntries();

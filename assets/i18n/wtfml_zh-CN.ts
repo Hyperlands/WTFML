@@ -716,7 +716,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>工作流已失败，不能继续写入。请说明失败原因并重新提交计划。</source>
+            <source>计划已停在这一步，不能再写入：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（没记到失败原因）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>。现在能做的：用 workflow.amendPlan 交上剩下的步骤（已执行的不动、事务不重开），或者 repair.finish 收尾（回滚）。若要改整份计划，先回滚再重新提交。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1330,6 +1338,18 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>修复事务进行中，不能直接写入原实例。请带 workspaceId 写入工作区。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例根目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1（解析到的相对路径：%2，相对的是锁定实例%3的目录，不是游戏目录）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>。实例根用 "."；列整个游戏目录的 versions/ 不在这些工具的范围内。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2398,7 +2418,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>已有扁平版本目录 %1（版本 json 没有 inheritsFrom，自带客户端与库，不需要继承父版本）。它不能当加载器目录挂到实例上：要挂的话请直接调 loader.attach(loaderId="%1")；要一个能继承原版的加载器目录，就清掉旧目录后重装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>加载器已安装，但核对未通过。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（已清掉半成品版本目录 %1。）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2439,6 +2467,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>安装只写本机目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复事务 %1 进行中，不能直接往原实例装资源。请在事务里用 mods.installFix 并带 workspaceId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，再在事务里用 mods.installFix 并带 workspaceId。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2597,7 +2633,7 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>版本 JSON 缺少 inheritsFrom，安装未完成。</source>
+            <source>版本 json 没有 inheritsFrom：这是自带的扁平版本目录，不是装出来的加载器目录。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3695,6 +3731,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         <message>
             <source>这次模组任务已取消。</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法替换旧模组 %1，已撤销本次安装。</source>
+            <translation>无法替换旧模组 %1，已撤销本次安装。</translation>
+        </message>
+        <message>
+            <source>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</source>
+            <translation>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</translation>
         </message>
     </context>
     <context>
@@ -5583,10 +5627,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>计划缺少目标（goal）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>计划目标过长（上限 500 字）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5643,7 +5683,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>计划须至少包含一个验证步（verify=true）。</source>
+            <source>计划须至少包含一个验证步：某一步写 `"verify": true`，或直接用 repair.verify / instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，没有任何一步能观测修好没有。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划缺少目标：顶层 `goal`（≤ 500 字）没有写。整个参数是 {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}；`goal` 与 `steps` 平级。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>现在不能改计划：只有已批准、还没收尾的计划才能改剩下的步骤。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5739,6 +5787,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>修改剩余计划步骤</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>提交完成报告</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5760,6 +5812,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>现在没有可改的计划：只有已批准、还没全部执行完的计划才能改剩下的步骤。还没提交过计划就先 workflow.submitPlan；计划已收尾就重新提交整份。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

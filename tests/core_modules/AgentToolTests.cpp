@@ -11,6 +11,7 @@
 #include "agent/AgentCommandTools.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentRedaction.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
@@ -139,6 +140,85 @@ void runAgentToolTests() {
                   AgentFileTools::relativeToInstanceRoot(root, QStringLiteral("mods/a.jar")) ==
                       QStringLiteral("mods/a.jar"),
               "#290 路径归一：剥完是空串 = 实例根，别的路径原样");
+        // #294-5：根目录带尾斜杠（启动器拼路径时常这么写）、Windows 上大小写不同，都要剥得掉。
+        const QString rootWithSlash = root + QStringLiteral("/");
+        check(AgentFileTools::relativeToInstanceRoot(rootWithSlash,
+                                                     QStringLiteral("versions/instance/config/a.toml")) ==
+                  QStringLiteral("config/a.toml"),
+              "#294-5 路径归一：根带尾斜杠时照旧剥前缀",
+              AgentFileTools::relativeToInstanceRoot(rootWithSlash,
+                                                     QStringLiteral("versions/instance/config/a.toml")));
+        check(AgentFileTools::relativeToInstanceRoot(root,
+                                                     QStringLiteral("versions/INSTANCE/config/a.toml")) ==
+                  QStringLiteral("config/a.toml"),
+              "#294-5 路径归一：Windows 上大小写不同也剥得掉",
+              AgentFileTools::relativeToInstanceRoot(root,
+                                                     QStringLiteral("versions/INSTANCE/config/a.toml")));
+        check(AgentFileTools::relativeToInstanceRoot(root + QStringLiteral("\\"),
+                                                     QStringLiteral("versions/instance")) == QString(),
+              "#294-5 路径归一：根带反斜杠尾分隔符时同样认");
+    }
+
+    // #303：fs.listNames / fs.list / fs.read 共用一套解析。以前 listNames 自己走一条，
+    // 同一个 `versions` 在 fs.list 里成功、在 fs.listNames 里报 not_found。
+    {
+        AgentWinPath::Info info;
+        QString resolved;
+        QString problem;
+        QString errorCode;
+        check(AgentFileTools::resolveInstancePath(root, QStringLiteral("versions/instance"), true,
+                                                  &info, &resolved, &problem, &errorCode) &&
+                  resolved.isEmpty() && info.isDirectory,
+              "★ #303 解析：versions/<实例名> 在四个工具里都当实例根",
+              problem);
+        check(AgentFileTools::resolveInstancePath(root, QStringLiteral("./config"), true, &info,
+                                                  &resolved, &problem, &errorCode) &&
+                  (resolved == QStringLiteral("config") ||
+                   resolved == QStringLiteral("./config")) &&
+                  info.isDirectory,
+              "★ #303 解析：前导 ./ 的写法照旧能解析（交回实际解析到的相对路径）",
+              resolved);
+        check(!AgentFileTools::resolveInstancePath(root, QStringLiteral("versions"), true, &info,
+                                                   &resolved, &problem, &errorCode) &&
+                  errorCode == QStringLiteral("not_found"),
+              "★ #303 解析：游戏目录那一层 versions/ 不在实例根下，回 not_found",
+              errorCode);
+
+        // 报错里写清解析到哪个相对路径、相对哪个根。
+        const AgentToolResult viaNames = engine.invoke(callFor(
+            QStringLiteral("fs.listNames"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions")}}));
+        check(viaNames.status == AgentToolResult::Status::Error &&
+                  viaNames.summary.contains(QStringLiteral("versions")) &&
+                  viaNames.summary.contains(QStringLiteral("锁定实例")) &&
+                  viaNames.summary.contains(QStringLiteral("不是游戏目录")),
+              "★ #303 fs.listNames：报错写明解析到的相对路径与根",
+              viaNames.summary);
+        const AgentToolResult viaList = engine.invoke(callFor(
+            QStringLiteral("fs.list"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions")}}));
+        check(viaList.status == AgentToolResult::Status::Error &&
+                  viaList.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found") &&
+                  viaNames.data.value(QStringLiteral("errorCode")).toString() ==
+                      viaList.data.value(QStringLiteral("errorCode")).toString(),
+              "★ #303 fs.list 与 fs.listNames：同一个路径给同一个码",
+              viaList.summary);
+
+        // 实例目录里真有一份时，列目录与读文件走的是同一个根。
+        QDir().mkpath(root + QStringLiteral("/versions/instance"));
+        QFile versionJson(root + QStringLiteral("/versions/instance/hyperlands.json"));
+        if (versionJson.open(QIODevice::WriteOnly)) {
+            versionJson.write("{\"id\":\"hyperlands\"}");
+            versionJson.close();
+        }
+        const AgentToolResult listOk = engine.invoke(callFor(
+            QStringLiteral("fs.list"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("versions/instance")}}));
+        check(listOk.status == AgentToolResult::Status::Ok &&
+                  listOk.data.value(QStringLiteral("entries")).toInt() >= 1,
+              "★ #303 fs.list：实例里的 versions/<实例名> 目录列得出来",
+              listOk.summary);
     }
 
     // #290 进了 schema 的工具都得有引擎认：注册表里登记了、却没有任何引擎 handles() 的名字，
@@ -476,7 +556,8 @@ void runAgentToolTests() {
               artifactRead.status == AgentToolResult::Status::Error,
           "工具：artifact.read 读不到本地原始存档");
     QString modelId;
-    artifacts.putModelReadable(QStringLiteral("s1"), QStringLiteral("password=abc123456\nok"),
+    const QString modelText = QStringLiteral("password=abc123456\nok");
+    artifacts.putModelReadable(QStringLiteral("s1"), modelText,
                                &modelId, nullptr);
     const AgentToolResult modelRead = engine.invoke(callFor(
         QStringLiteral("artifact.read"), QJsonObject{{QStringLiteral("artifactId"), modelId}}));
@@ -485,8 +566,11 @@ void runAgentToolTests() {
                   QStringLiteral("abc123456")),
           "工具：artifact.read 每次重新脱敏");
     engine.setStrictEgress(true);
+    const int firstPageLength = int(AgentRedaction::redact(modelText).text.indexOf(QLatin1Char('\n'))) + 1;
     const AgentToolResult strictArtifact = engine.invoke(callFor(
-        QStringLiteral("artifact.read"), QJsonObject{{QStringLiteral("artifactId"), modelId}}));
+        QStringLiteral("artifact.read"),
+        QJsonObject{{QStringLiteral("artifactId"), modelId},
+                    {QStringLiteral("length"), firstPageLength}}));
     check(strictArtifact.status == AgentToolResult::Status::ApprovalRequired &&
               strictArtifact.approval.value(QStringLiteral("target")).toString() == modelId,
           "工具：严格外发模式下 artifact.read 需确认");
@@ -494,12 +578,18 @@ void runAgentToolTests() {
         strictArtifact.approval.value(QStringLiteral("approvalId")).toString(), true);
     check(strictArtifactApproved.ok() &&
               strictArtifactApproved.data.value(QStringLiteral("artifactId")).toString() == modelId &&
-              strictArtifactApproved.data.value(QStringLiteral("content")).toString().contains(
-                  QStringLiteral("ok")) &&
+              strictArtifactApproved.data.value(QStringLiteral("nextOffset")).toInt() == firstPageLength &&
               !strictArtifactApproved.data.value(QStringLiteral("content")).toString().contains(
                   QStringLiteral("abc123456")),
-          "工具：严格外发模式下 artifact.read 批准后返回脱敏内容");
+          "工具：严格外发模式下 artifact.read 批准后返回脱敏内容及存档偏移");
     engine.setStrictEgress(false);
+    const AgentToolResult lastPage = engine.invoke(callFor(
+        QStringLiteral("artifact.read"),
+        QJsonObject{{QStringLiteral("artifactId"), modelId},
+                    {QStringLiteral("offset"), strictArtifactApproved.data.value(QStringLiteral("nextOffset"))}}));
+    check(lastPage.ok() && lastPage.data.value(QStringLiteral("content")).toString() == QStringLiteral("ok") &&
+              lastPage.data.value(QStringLiteral("nextOffset")).isNull(),
+          "工具：按存档偏移续读，末页没有下一页");
 
     // ---------- 事务工作区里改已有文件：fs.read 带 workspaceId 拿副本的 token ----------
     {

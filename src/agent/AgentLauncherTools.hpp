@@ -56,6 +56,8 @@ private:
             Generic,        ///< 只读结果：算好了，等用户确认外发
             SettingsWrite,
             ModToggle,
+            /// 在事务工作区里删一个模组文件（`mods.remove`）。
+            ModRemove,
             BackupCreate,
             BackupRestore,
             /// 装一个独立的加载器版本目录（不碰实例 json）。
@@ -80,7 +82,7 @@ private:
         QString key;
         QJsonValue value;
         QJsonValue oldValue;
-        // ModToggle
+        // ModToggle / ModRemove
         QString fileName;
         bool enable = true;
         QString workspaceId;
@@ -122,6 +124,9 @@ private:
     AgentToolResult handleModsList(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleModsSetEnabled(const Agent::ToolCall &call,
                                          const AgentToolContext &context);
+    /// 在事务工作区里删一个模组文件；只走工作区，不碰原实例。
+    AgentToolResult handleModsRemove(const Agent::ToolCall &call,
+                                     const AgentToolContext &context);
     AgentToolResult handleSettingsGet(const Agent::ToolCall &call,
                                       const AgentToolContext &context);
     AgentToolResult handleSettingsSet(const Agent::ToolCall &call,

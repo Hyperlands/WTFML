@@ -16,6 +16,7 @@
 #include "agent/AgentContextCompactor.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSessionStateBlock.hpp"
 #include "agent/AgentSkill.hpp"
 
 #include "AgentViewTypes.hpp"
@@ -45,6 +46,12 @@ void AgentController::applySkillToLoop() {
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
     config.commonPromptLength = m_workflow.skill().commonPromptLength;
+    // 已核实内置声明的单次输出硬上限（0 = 未知）。只认当前 baseUrl 精确匹配到的厂商目录条目；
+    // length 重发用它当候选上限，用户手调、接口给过或目录没有时按 profile.maxOutput（AgentLoop 内部判断）。
+    const AgentCatalogProvider matchedProvider = AgentProviderCatalog::matchBaseUrl(m_profile.baseUrl);
+    config.declaredMaxOutput = matchedProvider.id.isEmpty()
+                                   ? 0
+                                   : AgentProviderCatalog::findModel(matchedProvider.id, m_profile.model).maxOutput;
     m_loop->setConfig(config);
     m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
 }
@@ -140,6 +147,29 @@ QPair<QString, QString> AgentController::incidentTransaction() const {
     return {m_execution->repairState().transactionId, ws};
 }
 
+QString AgentController::stateBlockForCompaction() const {
+    AgentSessionStateBlock::Input input;
+    const AgentInstanceLock &lock = m_session.meta.instanceLock;
+    input.instanceId = lock.id;
+    input.instanceName = lock.name;
+    input.skillId = m_workflow.skill().id;
+    const QPair<QString, QString> transaction = incidentTransaction();
+    input.transactionId = transaction.first;
+    input.workspaceId = transaction.second;
+    if (m_execution != nullptr) {
+        const AgentRepairState::State state = m_execution->repairState();
+        input.planApproved = state.plan.approved;
+        input.planSteps = int(state.plan.steps.size());
+        input.planExecuted = state.plan.executedSteps;
+        input.planFailed = state.plan.failedSteps;
+        input.writes = state.writes;
+        input.resolvedProjects = state.resolvedProjects;
+        input.evidenceIds = m_execution->evidenceIds();
+        input.sealedCalls = m_execution->sealedSignatures();
+    }
+    return AgentSessionStateBlock::render(input);
+}
+
 void AgentController::disableAutoSafe(const QString &reason) {
     if (!m_autoSafe.enabled()) return;
     AgentSessionLog::append(m_session.meta.id, QStringLiteral("autosafe"),
@@ -167,6 +197,10 @@ void AgentController::startIncident(const char *reason, bool keepAutoSafe,
     AgentRepairState::State state = AgentRepairState::fresh(
         m_session.meta.id, lockedInstance().id, m_workflow.skill().id, QString::fromLatin1(reason));
     state.crashKey = crashKey;
+    // 写入流水与认领记录是「这个会话动过盘上的什么」：换一次事故不撤销那些文件，照旧带着。
+    if (m_execution != nullptr) {
+        AgentRepairState::carryOverSessionWrites(&state, m_execution->repairState());
+    }
     saveRepairState(state);
     loadRepairState();
     refreshAutoSafeUi();

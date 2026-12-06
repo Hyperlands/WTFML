@@ -9,6 +9,7 @@
 
 #include <QHash>
 #include <QJsonDocument>
+#include <QSet>
 
 #include <cmath>
 #include <limits>
@@ -94,38 +95,79 @@ int AgentContextBuilder::reservedOutputTokens(int contextWindow, int maxOutput) 
     return qMax(1, qMin(maxOutput, contextWindow / 4));
 }
 
+int AgentContextBuilder::safetyMargin(int contextWindow, int estimatedInput) {
+    // #311/#291-4 输入预算安全余量：max(512, ceil(W/100), ceil(E/20))。
+    // 全部用 qint64 中间量，避免大窗口或大估算输入下的 int 溢出。
+    const qint64 w = qMax<qint64>(0, contextWindow);
+    const qint64 e = qMax<qint64>(0, estimatedInput);
+    const qint64 windowPortion = (w + 99) / 100;  // ceil(W/100)
+    const qint64 inputPortion = (e + 19) / 20;    // ceil(E/20)
+    const qint64 margin = qMax<qint64>(512, qMax(windowPortion, inputPortion));
+    return int(qMin<qint64>(margin, std::numeric_limits<int>::max()));
+}
+
 QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::Message> &messages) {
-    QHash<QString, bool> resultSeen;
-    for (const Agent::Message &message : messages) {
-        if (message.role == Agent::Role::Tool) resultSeen.insert(message.toolCallId, true);
-    }
+    // 端点只认「一条 Assistant(tool_calls) + 紧跟其后的连续 Tool 段」这一种形状：结果在调用之前、
+    // 中间夹一条别的消息、同一个 id 两条结果、空 id，都会被整轮拒（#293-1）。所以按批匹配，
+    // 不做全局集合配对。
     QList<Agent::Message> paired;
     paired.reserve(messages.size());
-    QHash<QString, bool> declared;
-    for (Agent::Message message : messages) {
+    for (qsizetype i = 0; i < messages.size(); ++i) {
+        Agent::Message message = messages.at(i);
         if (message.role == Agent::Role::Tool) {
-            // 没有声明过这个 tool_call_id 的结果：端点会整轮拒，丢掉。
-            if (!declared.value(message.toolCallId)) continue;
+            // 不是任何一条 assistant 的紧邻下一段：丢掉。
+            continue;
+        }
+        if (message.role != Agent::Role::Assistant) {
             paired.append(message);
             continue;
         }
-        if (message.role == Agent::Role::Assistant && !message.toolCalls.isEmpty()) {
-            QList<Agent::ToolCall> calls;
-            for (const Agent::ToolCall &call : message.toolCalls) {
-                if (resultSeen.value(call.id) && !declared.value(call.id)) {
-                    calls.append(call);
-                    declared.insert(call.id, true);
-                }
-            }
-            message.toolCalls = calls;  // 没拿到结果的调用去掉，正文留着
+        // 收下紧跟着的连续 Tool 段，按 id 认领：只认这一批里声明过、且只认第一次出现的。
+        QList<qsizetype> batch;  // 这一批 Tool 在 messages 里的下标
+        qsizetype scan = i + 1;
+        while (scan < messages.size() && messages.at(scan).role == Agent::Role::Tool) {
+            batch.append(scan);
+            ++scan;
         }
-        paired.append(message);
+        QSet<QString> declaredIds;
+        for (const Agent::ToolCall &call : std::as_const(message.toolCalls)) {
+            if (!call.id.isEmpty()) declaredIds.insert(call.id);
+        }
+        QSet<QString> answered;
+        QSet<qsizetype> keptToolIndexes;
+        for (const qsizetype index : std::as_const(batch)) {
+            const QString id = messages.at(index).toolCallId;
+            if (id.isEmpty() || !declaredIds.contains(id) || answered.contains(id)) continue;
+            answered.insert(id);
+            keptToolIndexes.insert(index);
+        }
+        // 没拿到结果的调用去掉（正文留着）：短一截的 tool_calls 比整轮 400 强。
+        QList<Agent::ToolCall> kept;
+        for (const Agent::ToolCall &call : std::as_const(message.toolCalls)) {
+            if (answered.remove(call.id)) kept.append(call);
+        }
+        message.toolCalls = kept;
+        // 调用全被剥光的 assistant 只剩正文：没有正文就整条不发 —— 严格的网关会拒空 assistant，
+        // 也会拒连续两条 assistant（#293-2）。
+        if (!message.toolCalls.isEmpty() || !message.content.trimmed().isEmpty() ||
+            !message.reasoning.trimmed().isEmpty()) {
+            paired.append(message);
+        }
+        for (const qsizetype index : std::as_const(batch)) {
+            if (keptToolIndexes.contains(index)) paired.append(messages.at(index));
+        }
+        i = scan - 1;
     }
     return paired;
 }
 
 int AgentContextBuilder::budgetFor(int contextWindow, int maxOutput) {
-    return int(qMax<qint64>(0, qint64(contextWindow) - reservedOutputTokens(contextWindow, maxOutput) - 512));
+    const qint64 room = qint64(contextWindow) - reservedOutputTokens(contextWindow, maxOutput);
+    if (room <= 0) return 0;
+    // 输入加 5% 余量等于 ceil(input * 21 / 20)，同时还要满足固定与窗口余量。
+    const qint64 byInput = room * 20 / 21;
+    const qint64 byWindow = room - safetyMargin(contextWindow, 0);
+    return int(qMax<qint64>(0, qMin(byInput, byWindow)));
 }
 
 int AgentContextBuilder::usedPercent(int usedTokens, int contextWindow, int maxOutput) {
@@ -171,8 +213,10 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
     result.messageCount = picked.size();
     result.rawEstimatedTokens = int(qMin<qint64>(fixedTokens, std::numeric_limits<int>::max()));
     // 校正只放大：估算偏低时把占用算大一点，预算判断才拦得住；偏高时不缩小，免得放出去被端点拒。
+    // 校正后向上取整，估算宁多勿少。
     const double scaled = double(fixedTokens) * qMax(1.0, calibration);
-    result.estimatedTokens = int(qMin<double>(scaled, double(std::numeric_limits<int>::max())));
+    result.estimatedTokens =
+        int(qMin<double>(std::ceil(scaled), double(std::numeric_limits<int>::max())));
     result.overBudget = result.estimatedTokens > result.budgetTokens;
     result.usedPercent = usedPercent(result.estimatedTokens, contextWindow, maxOutput);
     if (report != nullptr) *report = result;

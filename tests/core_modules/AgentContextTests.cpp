@@ -98,14 +98,53 @@ void runAgentContextTests() {
         check(window32k.overBudget && window32k.usedPercent == 100,
               "上下文：32K 窗口装不下时按超预算报告，不在这里裁",
               QString::number(window32k.usedPercent));
-        check(AgentContextBuilder::budgetFor(131072, 8192) ==
-                  131072 - 8192 - 512,
-              "上下文：预算 = 窗口 - 预留输出 - 512");
-        check(AgentContextBuilder::budgetFor(1048576, 384000) == 785920,
-              "上下文：超长输出最多预留窗口的四分之一");
+        check(AgentContextBuilder::budgetFor(131072, 8192) == 117028,
+              "上下文：预算 = 窗口 - 预留输出 - 随输入增长的安全余量（闭式）");
+        check(AgentContextBuilder::budgetFor(1048576, 384000) == 748982 &&
+                  AgentContextBuilder::reservedOutputTokens(1048576, 384000) == 262144,
+              "上下文：超长输出最多预留窗口四分之一，预算再扣安全余量");
         check(AgentContextBuilder::usedPercent(0, 131072, 8192) == 0 &&
                   AgentContextBuilder::usedPercent(131072, 131072, 8192) == 100,
               "上下文：占比在 0–100 之间");
+    }
+
+    {
+        // #311/#291-4 输入预算安全余量：纯函数边界回归。
+        check(AgentContextBuilder::safetyMargin(0, 0) == 512,
+              "#311 上下文：安全余量下限 512");
+        check(AgentContextBuilder::safetyMargin(100000, 0) == 1000 &&
+                  AgentContextBuilder::safetyMargin(0, 20000) == 1000,
+              "#311 上下文：余量取窗口 1% 与输入 5% 的较大者");
+        check(AgentContextBuilder::safetyMargin(51200, 0) == 512 &&
+                  AgentContextBuilder::safetyMargin(0, 10240) == 512 &&
+                  AgentContextBuilder::safetyMargin(51300, 0) == 513 &&
+                  AgentContextBuilder::safetyMargin(0, 10241) == 513,
+              "#311 上下文：1% / 5% 恰好跨越 512 的下界");
+        check(AgentContextBuilder::safetyMargin(2000000000, 2000000000) == 100000000,
+              "#311 上下文：大参数不溢出 int");
+
+        // 小窗口：预留输出后没有可用空间，预算为 0。
+        check(AgentContextBuilder::budgetFor(0, 0) == 0 &&
+                  AgentContextBuilder::budgetFor(100, 0) == 0,
+              "#311 上下文：小窗口预算为 0");
+        // 1024 窗口：余量下限 512 恰好主导，预算 = 1023 - 512。
+        check(AgentContextBuilder::budgetFor(1024, 0) == 511,
+              "#311 上下文：512 余量下限主导时预算 = 可用空间 - 512");
+
+        // 有效输入与预算共用同一公式：E 合法 ⟺ E <= budgetFor(W,O)，
+        // 且 budgetFor 是最大合法输入（无 off-by-one）。
+        const auto legalInput = [](int w, int o, int e) {
+            return qint64(e) <= qint64(w) - AgentContextBuilder::reservedOutputTokens(w, o) -
+                                    AgentContextBuilder::safetyMargin(w, e);
+        };
+        const int b128 = AgentContextBuilder::budgetFor(131072, 8192);
+        const int b1m = AgentContextBuilder::budgetFor(1048576, 384000);
+        check(legalInput(131072, 8192, b128) && !legalInput(131072, 8192, b128 + 1),
+              "#311 上下文：128K 预算即最大合法输入，无 off-by-one");
+        check(legalInput(1048576, 384000, b1m) && !legalInput(1048576, 384000, b1m + 1),
+              "#311 上下文：1M 窗口预算即最大合法输入，无 off-by-one");
+        check(legalInput(1024, 0, 511) && !legalInput(1024, 0, 512),
+              "#311 上下文：512 余量下界的合法边界");
     }
 
     {
@@ -162,6 +201,105 @@ void runAgentContextTests() {
             {assistant, answered, orphan}, QStringLiteral("system"), 4096, 512, &pairedReport);
         check(built.size() == 2 && pairedReport.messageCount == 2,
               "#289 上下文：build() 发出去的消息同样配对", QString::number(built.size()));
+
+        // #293-1：端点只认「一条 assistant + 紧跟的连续 tool 段」这种形状。下面四种以前
+        // 都能穿过去，每一种都会被严格网关整轮拒。
+        const auto toolFor = [](const QString &id, const QString &callId) {
+            Agent::Message tool;
+            tool.id = id;
+            tool.role = Agent::Role::Tool;
+            tool.toolCallId = callId;
+            tool.toolName = QStringLiteral("fs_list");
+            tool.content = QStringLiteral("{}");
+            return tool;
+        };
+        const auto assistantFor = [](const QString &id, const QString &content,
+                                     const QList<Agent::ToolCall> &calls) {
+            Agent::Message message;
+            message.id = id;
+            message.role = Agent::Role::Assistant;
+            message.content = content;
+            message.toolCalls = calls;
+            return message;
+        };
+        {
+            // 顺序倒过来：tool 在调用前面。两个都丢掉，不能只丢结果、留下没有响应的调用。
+            const QList<Agent::Message> reversed =
+                AgentContextBuilder::pairToolMessages(
+                    {toolFor(QStringLiteral("t1"), QStringLiteral("c1")),
+                     assistantFor(QStringLiteral("a1"), QStringLiteral("正文"),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}}})});
+            check(reversed.size() == 1 && reversed.constFirst().role == Agent::Role::Assistant &&
+                      reversed.constFirst().toolCalls.isEmpty() &&
+                      reversed.constFirst().content == QStringLiteral("正文"),
+                  "#293-1 配对：结果排在调用前面的整组丢掉（正文留着）",
+                  QString::number(reversed.size()));
+        }
+        {
+            // 中间夹一条 User：tool 不再紧跟 assistant，两边都丢掉。
+            Agent::Message user;
+            user.id = QStringLiteral("u1");
+            user.role = Agent::Role::User;
+            user.content = QStringLiteral("继续");
+            const QList<Agent::Message> separated =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QStringLiteral("正文"),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}}}),
+                     user, toolFor(QStringLiteral("t1"), QStringLiteral("c1"))});
+            check(separated.size() == 2 && separated.constFirst().toolCalls.isEmpty() &&
+                      separated.constLast().role == Agent::Role::User,
+                  "#293-1 配对：不相邻的结果不算配对",
+                  QString::number(separated.size()));
+        }
+        {
+            // 同一个 id 两条结果：只留第一条，不能两条都发。
+            const QList<Agent::Message> duplicated =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QString(),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}},
+                                   {QStringLiteral("c1"), QStringLiteral("fs_read"), {}}}),
+                     toolFor(QStringLiteral("t1"), QStringLiteral("c1")),
+                     toolFor(QStringLiteral("t2"), QStringLiteral("c1"))});
+            check(duplicated.size() == 2 && duplicated.constLast().id == QStringLiteral("t1") &&
+                      duplicated.constFirst().toolCalls.size() == 1 &&
+                      duplicated.constFirst().toolCalls.constFirst().name == QStringLiteral("fs_list"),
+                  "#293-1 配对：同一 id 的重复结果只留第一条",
+                  QString::number(duplicated.size()));
+        }
+        {
+            // 空 id 不能当成合法配对。
+            const QList<Agent::Message> emptyIds =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QStringLiteral("正文"),
+                                  {{QString(), QStringLiteral("fs_list"), {}}}),
+                     toolFor(QStringLiteral("t1"), QString())});
+            check(emptyIds.size() == 1 && emptyIds.constFirst().toolCalls.isEmpty() &&
+                      emptyIds.constFirst().content == QStringLiteral("正文"),
+                  "#293-1 配对：空 id 的调用与结果都不发（正文留着）");
+        }
+        {
+            // #293-2：调用被剥光、正文也为空的 assistant 整条不发。
+            const QList<Agent::Message> emptyAssistant =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QString(),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}}})});
+            check(emptyAssistant.isEmpty(), "#293-2 配对：剥光后的空 assistant 整条丢掉",
+                  QString::number(emptyAssistant.size()));
+        }
+        {
+            // 正常的一批：base 正文 + 两个结果都在时形状不变。
+            const QList<Agent::Message> normal =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QStringLiteral("查"),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}},
+                                   {QStringLiteral("c2"), QStringLiteral("fs_list"), {}}}),
+                     toolFor(QStringLiteral("t1"), QStringLiteral("c2")),
+                     toolFor(QStringLiteral("t2"), QStringLiteral("c1"))});
+            check(normal.size() == 3 && normal.at(0).toolCalls.size() == 2 &&
+                      normal.at(1).toolCallId == QStringLiteral("c2") &&
+                      normal.at(2).toolCallId == QStringLiteral("c1"),
+                  "#293-1 配对：同一批里顺序不同的结果照样配对");
+        }
         // #288 在线校准：系数把占用放大，预算判断跟着变；小于 1 的系数不缩小。
         QList<Agent::Message> one;
         Agent::Message message;

@@ -7,7 +7,7 @@
  *
  * 口径（docs/features/AGENT.md「任务中心」一节）：
  * - 只读工具不记；校验/分析/备份/下载/测试启动这类耗时工具开始就记一项；
- * - 快写类（`fs.write`、`mods.setEnabled`、`settings.set`）只有真的弹了确认才记；
+ * - 快写类（`fs.write`、`mods.setEnabled`、`mods.remove`、`settings.set`）只有真的弹了确认才记；
  * - 已批准计划里的每一步（含 Auto-safe 自动放行的）不另记，算计划任务的一步；
  * - 计划任务在 `workflow.submitPlan` 获批时建，`workflow.finish` 成功、工作流失败、
  *   停止/离页、计划作废时收尾。

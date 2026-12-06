@@ -237,6 +237,10 @@ QString fallbackDetail(const QJsonObject &data) {
         QStringLiteral("maxRetries"), QStringLiteral("needsEvidence"),
         QStringLiteral("needsApproval"), QStringLiteral("terminal"),
         QStringLiteral("denied"),
+        // 谁拒的：给模型看的记账，玩家在卡上看到的是 `cardReason`。
+        QStringLiteral("rejectedBy"), QStringLiteral("hint"),
+        QStringLiteral("hardFailure"), QStringLiteral("autoSafeDenied"),
+        QStringLiteral("autoSafeReason"),
     };
     QStringList lines;
     for (auto it = data.constBegin(); it != data.constEnd(); ++it) {
