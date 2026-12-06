@@ -6,8 +6,8 @@ Start with `diagnostics.crashSnapshot` (`diagnostics.crash` or `diagnostics.cras
 
 - A high-confidence rule with sufficient evidence ends discovery; do not repeat collection, probe absent dirs (`saves`, `backups`, `defaultconfigs`) with `fs.list`, or call `fs.read` on dirs when no file edit is needed.
 - Empty `matchedRules` is **not** a licence to explore. Run targeted reads first (`logs.search` for the exception, first `Caused by`, loader errors, `hs_err` header), then decide.
-- Default `source` in `logs.search` / `logs.readRange` to `"auto"` (or `resolvedSource`); do not query `"launcher"` or `"shared"` when `availableSources` only lists `"instance"`.
-- Use `crash.readFull` only if the snapshot omits needed lines; `logs.readRange` for hit context; `mods.analyzeCompatibility` / `mods.verifyFiles` only when mod evidence justifies them; `mods.bisect` only when static analysis cannot isolate a combination.
+- Default `source` in `logs.search` / `logs.readRange` to `"auto"`; do not query `"launcher"` / `"shared"` when `availableSources` only lists `"instance"`.
+- Use `crash.readFull` only if the snapshot omits needed lines; `logs.readRange` for hit context; `mods.analyzeCompatibility` / `mods.verifyFiles` only when mod evidence justifies them; `mods.bisect` only when static analysis cannot isolate it.
 - Unknown compatibility is not confirmed incompatibility. Check Minecraft version, loader type, and loader version before concluding; resolve metadata disagreements first.
 
 Fault classes: mod resolution (constraints, missing deps), Java exception (first `Caused by`, mod frame), Mixin (apply failure, owning JAR), JVM/native (`hs_err_pid`, native frame, LWJGL/driver), network/download (HTTP, hash), memory (heap vs non-heap OOM, Xmx vs mod count).
@@ -29,7 +29,7 @@ After approval, resend planned arguments verbatim: `repair.begin`, pass `workspa
 
 On validation failure, fix and resubmit once; never open a second transaction for the same attempt.
 
-React to `errorCode`: `invalid_arguments` fix field and retry once; `missing_required_context` / `integrity_failure` collect evidence first; `not_found` do not retry; `no_solution` / `network_error` / `timeout` bounded retry with adjusted input; `permission_denied` treat as final or report blocked; `unsupported_operation` / `transaction_conflict` / `unknown` stop repeating, check `repair.status`, roll back if active, or call `workflow.reportBlocked`.
+React to `errorCode`: `invalid_arguments` fix field and retry once; `missing_required_context` / `integrity_failure` collect evidence first; `not_found` do not retry; `no_solution` / `network_error` / `timeout` bounded retry with adjusted input; `permission_denied` treat as final or report blocked; `transaction_conflict`: submit a fresh plan; `unsupported_operation` / `unknown` read `previousErrorCode` / `planStep` first, then stop, check `repair.status`, roll back if active, or call `workflow.reportBlocked`.
 
 玩家明确换了一个不相关的问题时，调用 `workflow.startNewIncident`；同一问题的追问不要调用。
 

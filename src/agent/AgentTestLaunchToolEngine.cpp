@@ -6,6 +6,7 @@
 #include "AgentTestLaunchToolEngine.hpp"
 
 #include "AgentApprovalPolicy.hpp"
+#include "AgentDiagnosticProjection.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -197,6 +198,12 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
     int evidenceIndex = 1;
     for (const AgentTestLaunchRunResult &run : summary.runs) {
         QJsonArray refs;
+        // loader 自己给的机器可读结论：证据片段优先用它，别让 excerpt 只说「进程退出了」。
+        const AgentDiagnosticProjection::ModResolutionFindings findings =
+            AgentDiagnosticProjection::modResolutionFindings(run.logTail);
+        const QString excerpt = findings.firstConflict().isEmpty()
+                                    ? run.detail.left(400)
+                                    : findings.firstConflict().left(400);
         for (const QString &ref : run.logRefs) {
             refs.append(ref);
             evidence.append(QJsonObject{
@@ -205,7 +212,7 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
                 {QStringLiteral("source"), ref},
                 {QStringLiteral("capturedAt"),
                  QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-                {QStringLiteral("excerpt"), run.detail.left(400)},
+                {QStringLiteral("excerpt"), excerpt},
             });
         }
         runs.append(QJsonObject{
@@ -223,12 +230,15 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
             // 日志尾与 artifact 直接给：模型不用猜工作区路径。
             {QStringLiteral("logTail"), run.logTail},
             {QStringLiteral("logArtifactId"), run.logArtifactId},
+            {QStringLiteral("modResolution"), findings.toJson()},
         });
     }
     // 顶层给一份"一眼能读"的结论：最后一次运行的结果 + 它那一轮日志的 artifact。
     const AgentTestLaunchRunResult last = summary.runs.isEmpty()
                                               ? AgentTestLaunchRunResult{}
                                               : summary.runs.constLast();
+    const AgentDiagnosticProjection::ModResolutionFindings lastFindings =
+        AgentDiagnosticProjection::modResolutionFindings(last.logTail);
     return QJsonObject{
         {QStringLiteral("ok"), summary.ok},
         {QStringLiteral("success"), summary.ok},
@@ -242,6 +252,7 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
         {QStringLiteral("crashDetected"), last.crashed || last.newCrashReport},
         {QStringLiteral("logArtifactId"), last.logArtifactId},
         {QStringLiteral("logTail"), last.logTail},
+        {QStringLiteral("modResolution"), lastFindings.toJson()},
         {QStringLiteral("runs"), runs},
         {QStringLiteral("evidence"), evidence},
     };

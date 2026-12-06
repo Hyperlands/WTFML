@@ -452,4 +452,132 @@ void runAgentReliabilityTests() {
         check(latest.stagingDir.isEmpty(), "R6 记录：没开始下载时不编造 staging 路径");
         QDir(versionDir).removeRecursively();
     }
+
+    // ---------------------------------------------------------------- R7：引用只认本次计划（#295）
+    {
+        // 同一步有多条结果时取最后一条：旧计划留下的同号结果不能盖过本次这一步。
+        QList<AgentPlanArguments::StepResult> executed;
+        QJsonObject older;
+        older.insert(QStringLiteral("workspaceId"), QStringLiteral("ws-old"));
+        QJsonObject newer;
+        newer.insert(QStringLiteral("workspaceId"), QStringLiteral("ws-new"));
+        executed.append(AgentPlanArguments::StepResult{0, older});
+        executed.append(AgentPlanArguments::StepResult{0, newer});
+        check(AgentPlanArguments::lookup(executed,
+                                        QStringLiteral("step:0.result.data.workspaceId"))
+                      .toString() == QStringLiteral("ws-new"),
+              "R7 解析：同一步多条结果时取最后一条");
+
+        // 计划内判定：静态参数逐个相等；引用字段可缺可带（模型自己猜的值要被真值覆盖）。
+        AgentPlanStep planned = stepFor(QStringLiteral("mods.setEnabled"));
+        planned.arguments = QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                        {QStringLiteral("enabled"), false}};
+        planned.deferredArguments = QJsonObject{
+            {QStringLiteral("workspaceId"),
+             deferredRef(QStringLiteral("step:0.result.data.workspaceId"))}};
+        QJsonObject withoutRef{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                               {QStringLiteral("enabled"), false}};
+        QJsonObject withGuessedRef = withoutRef;
+        withGuessedRef.insert(QStringLiteral("workspaceId"), QStringLiteral("ws-guessed"));
+        QJsonObject otherFile{{QStringLiteral("fileName"), QStringLiteral("b.jar")},
+                              {QStringLiteral("enabled"), false}};
+        QJsonObject extraKey = withoutRef;
+        extraKey.insert(QStringLiteral("path"), QStringLiteral("x"));
+        check(AgentWorkflow::matchesPlannedStep(planned, withoutRef) &&
+                  AgentWorkflow::matchesPlannedStep(planned, withGuessedRef),
+              "R7 计划内：引用字段可缺可带");
+        check(!AgentWorkflow::matchesPlannedStep(planned, otherFile) &&
+                  !AgentWorkflow::matchesPlannedStep(planned, extraKey),
+              "R7 计划内：静态参数不同或多出键都不算这一步");
+
+        // 新计划提交后，上一份计划的步骤结果整份作废：`$from step:0` 必须指回本次的
+        // repair.begin，而不是早已结束的那一次（否则写工具会打到旧工作区）。
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        QString problem;
+        QJsonObject setEnabledArgs;
+        setEnabledArgs.insert(QStringLiteral("fileName"), QStringLiteral("a.jar"));
+        setEnabledArgs.insert(QStringLiteral("enabled"), false);
+        setEnabledArgs.insert(QStringLiteral("workspaceId"),
+                              deferredRef(QStringLiteral("step:0.result.data.workspaceId")));
+        const QList<AgentPlanStep> plan = planOf({
+            stepFor(QStringLiteral("repair.begin"), scopesMods()),
+            stepFor(QStringLiteral("mods.setEnabled"), setEnabledArgs, QStringLiteral("停用")),
+            stepFor(QStringLiteral("repair.verify"), QJsonObject(), QStringLiteral("验证"), true)});
+        check(workflow.submitPlan(QStringLiteral("第一份"), plan, &problem),
+              "R7 夹具：计划 A 可提交", problem);
+        workflow.approvePlan(true);
+
+        // 每次 repair.begin 回一个新的工作区 / 事务 id。
+        class SequencedEngine final : public AgentToolEngine {
+        public:
+            QList<Agent::ToolCall> calls;
+            int begins = 0;
+            QJsonArray schemas() const override { return QJsonArray(); }
+            bool handles(const QString &internalName) const override {
+                for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+                    if (spec.name == internalName) return true;
+                }
+                return false;
+            }
+            AgentToolResult invoke(const Agent::ToolCall &call) override {
+                calls.append(call);
+                AgentToolResult result;
+                result.status = AgentToolResult::Status::Ok;
+                result.summary = QStringLiteral("ok");
+                if (AgentToolRegistry::internalName(call.name) ==
+                    QStringLiteral("repair.begin")) {
+                    ++begins;
+                    result.data.insert(QStringLiteral("workspaceId"),
+                                       QStringLiteral("ws-%1").arg(begins));
+                    result.data.insert(QStringLiteral("transactionId"),
+                                       QStringLiteral("tx-%1").arg(begins));
+                }
+                return result;
+            }
+            AgentToolResult resolveApproval(const QString &, bool) override {
+                return AgentToolResult();
+            }
+            void cancelPending() override {}
+        };
+
+        SequencedEngine engine;
+        AgentExecutionController controller;
+        controller.setEngine(&engine);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+
+        const Agent::ToolCall beginCall = callFor(QStringLiteral("repair.begin"), scopesMods());
+        const AgentToolResult firstBegin = controller.invoke(beginCall);
+        workflow.recordResult(beginCall, firstBegin);
+        check(workflow.nextStepIndex() == 1, "R7 夹具：计划 A 推进到第 2 步");
+
+        // 提交计划 B：工作流收下新计划，控制器看到一次成功的 submitPlan。
+        check(workflow.submitPlan(QStringLiteral("第二份"), plan, &problem),
+              "R7 夹具：计划 B 可提交", problem);
+        workflow.approvePlan(true);
+        QJsonArray stepArray;
+        for (const AgentPlanStep &step : plan) stepArray.append(step.toJson());
+        const Agent::ToolCall submitCall = callFor(
+            QStringLiteral("workflow.submitPlan"),
+            QJsonObject{{QStringLiteral("goal"), QStringLiteral("第二份")},
+                        {QStringLiteral("steps"), stepArray}});
+        check(controller.invoke(submitCall).status == AgentToolResult::Status::Ok,
+              "R7 夹具：控制器看到一次成功的 submitPlan");
+
+        const AgentToolResult secondBegin = controller.invoke(beginCall);
+        workflow.recordResult(beginCall, secondBegin);
+        QJsonObject modelArgs;
+        modelArgs.insert(QStringLiteral("fileName"), QStringLiteral("a.jar"));
+        modelArgs.insert(QStringLiteral("enabled"), false);
+        const AgentToolResult write =
+            controller.invoke(callFor(QStringLiteral("mods.setEnabled"), modelArgs));
+        check(write.status == AgentToolResult::Status::Ok, "R7 执行：第 2 步放行", write.summary);
+        if (!engine.calls.isEmpty()) {
+            check(engine.calls.constLast().arguments.value(QStringLiteral("workspaceId"))
+                          .toString() == QStringLiteral("ws-2"),
+                  "★★★★ R7 执行：引用解析到本次计划的 repair.begin（不是上一份的 ws-1）",
+                  engine.calls.constLast().arguments.value(QStringLiteral("workspaceId")).toString());
+        }
+    }
 }

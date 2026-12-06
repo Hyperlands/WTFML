@@ -11,6 +11,7 @@
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentRepairCases.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
@@ -231,6 +232,16 @@ void runAgentLauncherToolsTests() {
         QString problem;
         const bool created = made && workspaces.create(workspace, &problem);
         check(created, "启动器工具：建一个带 `.jar.disabled` 的工作区", problem);
+        // 启停只许落在**活动事务**的工作区里：旧计划的 `$from` 引用会指到已回滚的那一份。
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = contextFor().instanceId;
+        record.workspaceId = workspace.id;
+        record.state = QStringLiteral("ready");
+        record.scopes = QStringList{QStringLiteral("mods")};
+        check(created && transactions.create(record, &problem),
+              "启动器工具：给这个工作区开一个活动事务", problem);
         if (created) {
             AgentToolResult toggle = tools.invoke(callFor(
                 QStringLiteral("mods.setEnabled"),
@@ -250,6 +261,24 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("sodium.jar"),
                   "启动器工具：结果里写的是新文件名",
                   toggle.data.value(QStringLiteral("fileName")).toString());
+
+            // 事务收尾之后同一个工作区不能再改：报 transaction_conflict，而不是一条指向
+            // 文件名的 not_found（#295）。
+            check(transactions.updateState(record.id, QStringLiteral("rolled_back"),
+                                           QStringLiteral("测试收尾"), &problem),
+                  "启动器工具：事务回滚落盘", problem);
+            const AgentToolResult afterRollback = tools.invoke(callFor(
+                QStringLiteral("mods.setEnabled"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("sodium.jar")},
+                            {QStringLiteral("enabled"), false},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(afterRollback.status == AgentToolResult::Status::Error &&
+                      afterRollback.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("transaction_conflict"),
+                  "★★★★ 事务已回滚的工作区不能再启停（transaction_conflict）",
+                  afterRollback.summary);
+            check(approvalIdOf(afterRollback).isEmpty(),
+                  "启动器工具：这种拒绝不产生待审批卡");
             workspaces.cleanup(workspace.id, nullptr);
         }
     }

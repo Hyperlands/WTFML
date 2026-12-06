@@ -323,6 +323,7 @@ void AgentExecutionController::beginIncident() {
     m_operations = QJsonArray{};
     m_blocked = QJsonObject{};
     m_stepResults.clear();
+    m_rewriteOrigin.clear();
     m_approvalCalls.clear();
     m_approvalPlanIndex.clear();
     m_pendingPlanIndex.clear();
@@ -368,6 +369,7 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     m_used.clear();  // 按故障事件计的那一份留着（`m_usedIncident`）
     m_cache.clear();
     m_hardFailures.clear();
+    m_rewriteOrigin.clear();
     m_lastStateChange = reason;
 }
 

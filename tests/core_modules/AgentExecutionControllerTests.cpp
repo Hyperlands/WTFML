@@ -565,12 +565,34 @@ void runAgentExecutionControllerTests() {
               "封口签名：写回不可重试的错", failed.summary);
         const int invokesAfterFailure = inner.invokes;
 
-        // 同一份模型调用再来一次：解析后的签名与封口时记的那个相同，所以直接拒，不再派发。
+        // 同一份模型调用再来一次：封口记的是模型原始那一发（参数被 `$from` 改写过时不能按
+        // 改写后的签名封，否则同批的兄弟调用会被连坐），所以照样直接拒、不再派发。
         inner.failureCode.clear();
         const AgentToolResult again = controller.invoke(write);
         check(inner.invokes == invokesAfterFailure &&
-                  again.summary.contains(QStringLiteral("不再执行")),
-              "封口签名：封口记录与检查用的是解析后的同一个调用", again.summary);
+                  again.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  again.data.value(QStringLiteral("planStep")).toInt() == 2 &&
+                  again.data.value(QStringLiteral("previousErrorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "封口签名：参数被计划改写过时封模型原始那一发，并带回上一次的错误码",
+              again.summary);
+
+        // 兄弟调用（同一工具、静态参数不同）不是这一步：参数不被改写，也不会被连坐封口。
+        const Agent::ToolCall sibling = callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/b.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")},
+                        {QStringLiteral("workspaceId"), QStringLiteral("ws-literal")}});
+        const AgentToolResult siblingResult = controller.invoke(sibling);
+        check(!siblingResult.data.contains(QStringLiteral("previousErrorCode")) &&
+                  !siblingResult.summary.contains(QStringLiteral("上次已经失败")),
+              "封口签名：同批的兄弟调用不被连坐封口", siblingResult.summary);
+        if (inner.invokes == invokesAfterFailure + 1) {
+            check(inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString() ==
+                      QStringLiteral("ws-literal"),
+                  "封口签名：兄弟调用的参数没被计划那一步改写");
+        }
     }
 
     // ---------------------------------------------------------------- 阻塞上报与状态机

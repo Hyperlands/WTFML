@@ -171,6 +171,8 @@ private:
     void onResult(const Agent::ToolCall &call, AgentToolResult &result, int planIndex);
     /// 按步号记一份计划步骤结果（`$from` 从这里取值）；只记计划里这一格自己的工具。
     void recordStepResult(const Agent::ToolCall &call, const QJsonObject &data, int planIndex);
+    /// 记一次硬错误封口：参数被 `$from` 改写过时记模型原始签名，否则记改写后的签名。
+    void sealHardFailure(const Agent::ToolCall &routed, const AgentToolResult &result);
     void advancePhase(const QString &internal, const AgentToolResult &result);
     void observeCrashDetection(const QString &internal, const Agent::ToolCall &routed,
                                AgentToolResult &result);
@@ -207,8 +209,12 @@ private:
     QString m_sessionId;
     QSet<QString> m_resolvedProjects;
     QHash<QString, QString> m_resolvedVersions;
-    /// 上次回了不可重试错误的签名：不再执行第二次。
-    QSet<QString> m_hardFailures;
+    /// 上次回了不可重试错误的签名 → 那次的错误结果：不再执行第二次，回的时候把上一次的
+    /// 错误码与摘要一起带上，模型才分得清「同一个错」与「被误伤」。
+    QHash<QString, AgentToolResult> m_hardFailures;
+    /// 参数被 `$from` 改写过的那一发：改写后的签名 → 模型原始签名。
+    /// 封口只认模型自己那一发；改写后的签名不能进封口表，否则同批的兄弟调用会被连坐。
+    QHash<QString, QString> m_rewriteOrigin;
     int m_planRejects = 0;
 
     QStringList m_evidence;

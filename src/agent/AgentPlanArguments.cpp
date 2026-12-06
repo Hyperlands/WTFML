@@ -81,11 +81,10 @@ QJsonValue lookup(const QList<StepResult> &executed, const QString &reference) {
     if (!splitDataPath(reference, &index, &path)) return QJsonValue(QJsonValue::Undefined);
 
     const StepResult *source = nullptr;
+    // 同一步重跑过（或旧计划留下过同号结果）时以**最后一个**为准：计划参数引用要的是
+    // 当前这一份计划里那一步的结果，取第一个会指回早已结束的上一次事务。
     for (const StepResult &result : executed) {
-        if (result.index == index) {
-            source = &result;
-            break;
-        }
+        if (result.index == index) source = &result;
     }
     if (source == nullptr) return QJsonValue(QJsonValue::Undefined);
 
