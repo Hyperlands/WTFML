@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentExecutionController.hpp"
 #include "agent/AgentLoop.hpp"
 #include "agent/AgentModelClient.hpp"
 #include "agent/AgentProviderAdapters.hpp"
@@ -77,24 +78,31 @@ public:
             return;
         }
         const int mode = behaviours.isEmpty() ? 0 : behaviours.takeFirst();
-        if (useTools && toolRounds < toolRoundLimit) {
+        if (useTools && starts > toolStarts && toolRounds < toolRoundLimit) {
             ++toolRounds;
             QTimer::singleShot(0, this, [this, request] {
+                if (toolRoundPartialDeltas) {
+                    // 工具轮先流出一段正文与推理再收尾（#292-3：截断时要留下已收到的内容）。
+                    emit textDelta(request.requestId, QStringLiteral("半截正文"));
+                    emit reasoningDelta(request.requestId, QStringLiteral("半截推理"));
+                }
                 Agent::ModelReply reply;
                 reply.message.role = Agent::Role::Assistant;
                 reply.message.content.clear();
                 reply.message.status = Agent::MessageStatus::Complete;
                 for (int i = 0; i < qMax(1, toolCallsPerRound); ++i) {
                     Agent::ToolCall call;
-                    call.id = i == 0 ? QStringLiteral("call-1")
-                                     : QStringLiteral("call-%1").arg(i + 1);
-                    call.name = toolName;
+                    call.id = QStringLiteral("call-%1").arg((toolRounds - 1) * toolCallsPerRound + i + 1);
+                    call.name = nextToolNames.isEmpty() ? toolName : nextToolNames.takeFirst();
                     // 每轮换一个路径：默认同一个参数会被 `AgentLoop` 的去重（kRepeatReuseWindow）
                     // 直接复用，测不到"不设限"那一条。
-                    call.arguments = QJsonObject{
-                        {QStringLiteral("path"), QStringLiteral("dir-%1").arg(repeatArguments ? 1 : toolRounds)}};
+                    call.arguments = call.name == QLatin1String("artifact_read")
+                        ? QJsonObject{{QStringLiteral("artifactId"), QStringLiteral("artifact-1")}}
+                        : QJsonObject{{QStringLiteral("path"),
+                                       QStringLiteral("dir-%1").arg(repeatArguments ? 1 : toolRounds)}};
                     reply.message.toolCalls.append(call);
                 }
+                reply.usage = Agent::Usage{reportedPromptTokens, 2, usageEstimated};
                 if (!finishReasons.isEmpty()) reply.finishReason = finishReasons.takeFirst();
                 emit finished(request.requestId, reply);
             });
@@ -127,8 +135,9 @@ public:
             reply.message.role = Agent::Role::Assistant;
             reply.message.content = QStringLiteral("你好");
             reply.message.status = Agent::MessageStatus::Complete;
-            reply.usage = Agent::Usage{reportedPromptTokens, 2, false};
+            reply.usage = Agent::Usage{reportedPromptTokens, 2, usageEstimated};
             if (!finishReasons.isEmpty()) reply.finishReason = finishReasons.takeFirst();
+            if (!reasoningTexts.isEmpty()) reply.message.reasoning = reasoningTexts.takeFirst();
             emit finished(request.requestId, reply);
         });
     }
@@ -149,6 +158,14 @@ public:
     /// 一次回复里发几条工具调用（默认 1）；参数都一样，用来测同一批里的同参重复。
     int toolCallsPerRound = 1;
     bool useTools = false;
+    /// 前 N 次请求只回文本，第 N+1 次起才回工具调用（#292-3：截断重发后的工具续轮）。0 = 默认老行为。
+    int toolStarts = 0;
+    /// 工具轮按顺序取工具名（#292 回读用例：第一轮 fs.list、第二轮 artifact.read）；空 = 用 toolName。
+    QStringList nextToolNames;
+    /// 每次文本回复带的推理文本，按顺序消耗（#292-3：截断保留推理）。
+    QStringList reasoningTexts;
+    /// 工具轮收尾前先流出一段正文与推理（#292-3/4：截断重发时要留住首次已收到的内容）。
+    bool toolRoundPartialDeltas = false;
     bool repeatArguments = false;
     bool holdCompaction = false;
     QString heldCompactionId;
@@ -156,6 +173,8 @@ public:
     QString toolName = QStringLiteral("fs.list");
     /// 服务端回报的输入 token；在线校准拿它跟本机估算比。
     qint64 reportedPromptTokens = 10;
+    /// 回报的 usage 是否标记为估算值（#292-5：estimated 的用量不参与校准）。
+    bool usageEstimated = false;
     /// 每次回复的 `finish_reason`，按顺序消耗；空 = 不带这个字段。
     QStringList finishReasons;
     QList<int> behaviours;
@@ -301,13 +320,22 @@ public:
 class BigResultEngine : public AgentToolEngine {
 public:
     QJsonArray schemas() const override {
-        return QJsonArray{QJsonObject{
+        QJsonArray tools{QJsonObject{
             {QStringLiteral("type"), QStringLiteral("function")},
             {QStringLiteral("function"),
              QJsonObject{{QStringLiteral("name"), QStringLiteral("fs.list")}}}}};
+        // #292-2：当前技能白名单里有没有下发 artifact_read（线上名）。只有它在外置才有意义。
+        if (advertiseArtifactRead) {
+            tools.append(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function")},
+                {QStringLiteral("function"),
+                 QJsonObject{{QStringLiteral("name"), QStringLiteral("artifact_read")}}}});
+        }
+        return tools;
     }
-    AgentToolResult invoke(const Agent::ToolCall &) override {
+    AgentToolResult invoke(const Agent::ToolCall &call) override {
         ++invokeCount;
+        lastCall = call;
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
         result.summary = QStringLiteral("依赖图：87 个模组、381 条边");
@@ -326,6 +354,8 @@ public:
     }
     int invokeCount = 0;
     int payloadChars = 60000;
+    bool advertiseArtifactRead = true;
+    Agent::ToolCall lastCall;
 };
 
 bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 2000) {
@@ -569,7 +599,7 @@ void runAgentLoopTests() {
         loop.setRetryDelaysForTest({0, 0});
         QList<Agent::Message> history;
         for (int i = 0; i < 5; ++i) {
-            Agent::Message message = user(QString(210, QChar(u'文')));
+            Agent::Message message = user(QString(i == 4 ? 600 : 115, QChar(u'文')));
             message.id = QStringLiteral("message-%1").arg(i);
             message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
             history.append(message);
@@ -594,7 +624,7 @@ void runAgentLoopTests() {
                   "Loop：压缩请求不带工具，系统提示用 compaction.md");
             check(chat.purpose == QStringLiteral("chat") && chat.messages.size() == 1 &&
                       chat.messages.constFirst().content.contains(compactedSummary) &&
-                      chat.messages.constFirst().content.contains(QString(210, QChar(u'文'))),
+                      chat.messages.constFirst().content.contains(QString(600, QChar(u'文'))),
                   "Loop：压缩后只发摘要 + 当前用户原话");
         }
         const auto state = loop.compaction();
@@ -688,7 +718,7 @@ void runAgentLoopTests() {
         loop.setRetryDelaysForTest({0, 0});
         QList<Agent::Message> history;
         for (int i = 0; i < 5; ++i) {
-            Agent::Message message = user(QString(210, QChar(u'文')));
+            Agent::Message message = user(QString(i == 4 ? 600 : 115, QChar(u'文')));
             message.id = QStringLiteral("rc-%1").arg(i);
             message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
             history.append(message);
@@ -747,7 +777,7 @@ void runAgentLoopTests() {
         loop.setRetryDelaysForTest({0, 0});
         QList<Agent::Message> history;
         for (int i = 0; i < 5; ++i) {
-            Agent::Message message = user(QString(210, QChar(u'文')));
+            Agent::Message message = user(QString(i == 4 ? 600 : 115, QChar(u'文')));
             message.id = QStringLiteral("c503-%1").arg(i);
             message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
             history.append(message);
@@ -784,7 +814,7 @@ void runAgentLoopTests() {
         loop.setConfig(configA);
         QList<Agent::Message> historyA;
         for (int i = 0; i < 5; ++i) {
-            Agent::Message message = user(QString(210, QChar(u'文')));
+            Agent::Message message = user(QString(i == 4 ? 600 : 115, QChar(u'文')));
             message.id = QStringLiteral("ca-%1").arg(i);
             message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
             historyA.append(message);
@@ -946,7 +976,9 @@ void runAgentLoopTests() {
         config.profile.maxOutput = 512;
         config.apiKey = QStringLiteral("k");
         loop.setConfig(config);
-        loop.setHistory({user(QString(900, QChar(u'文')))});
+        auto first = user(QString(480, QChar(u'文')));
+        first.modelContext = QString(420, QChar(u'文'));
+        loop.setHistory({first});
         QStringList purposes;
         QObject::connect(&loop, &AgentLoop::compacted, &loop,
                          [&purposes](const AgentContextCompactor::State &) {
@@ -1349,34 +1381,69 @@ void runAgentLoopTests() {
               "Loop 异步：取消后的迟到结果被丢弃");
     }
     {
-        // #288 在线校准：服务端回报的输入 token 远大于本机估算时，下一次预算判断按放大后的
-        // 占用算。原始估算放得下、校正后放不下的那一发直接拒绝，不再发出去。
         FakeModelClient client;
-        client.reportedPromptTokens = 4000;
         AgentLoop loop(&client);
         AgentLoop::Config config;
         config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
         config.profile.model = QStringLiteral("m");
-        config.profile.contextWindow = 2048;
-        config.profile.maxOutput = 512;
+        config.profile.contextWindow = 65536;
+        config.profile.maxOutput = 32768;
         config.apiKey = QStringLiteral("k");
         loop.setConfig(config);
+        loop.setHistory({user(QString(42000, QChar(u'文')))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        const auto request = client.requests.value(0);
+        const int input = AgentContextBuilder::estimateRequest(request.messages, request.systemPrompt, request.tools);
+        const int margin = AgentContextBuilder::safetyMargin(request.contextWindow, input);
+        check(done && client.requests.size() == 1 && margin > 512 &&
+                  request.maxOutput == request.contextWindow - input - margin,
+              "#291-4 首发实际输出上限扣除随输入增长的安全余量");
+    }
+    {
+        // #288 在线校准（按 #311 #292-5 契约修订）：短样本（raw<2048）被门槛挡住后，长样本
+        // （raw≈2104、实测 8400 → 比值≈4）照常记录；下一发（raw≈3004）只有校正后才超预算
+        // （3004 ≤ 6826 < 3004×3.99）→ 本地拒发不请求，并标记「校准单因拒」；同一条 retry()
+        // 清掉比值后必须能再发出去，拒发不能把会话永久卡死。
+        FakeModelClient client;
+        client.reportedPromptTokens = 8400;
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 1024;  // 预算 6826：3004 放得下，×3.99≈11986 放不下
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("calib-292");
+        loop.setConfig(config);
         loop.setRetryDelaysForTest({0, 0});
-        Agent::ErrorKind failedKind = Agent::ErrorKind::None;
+        Agent::Error failure;
         QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
-                         [&failedKind](const Agent::Error &error) { failedKind = error.kind; });
-        loop.setHistory({user(QString(300, QChar(u'文')))});
+                         [&failure](const Agent::Error &error) { failure = error; });
+        loop.setHistory({user(QStringLiteral("先给个短问题"))});
         loop.start();
-        const bool firstDone = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
-        check(firstDone && client.requests.size() == 1,
-              "#288 第一发按未校正的估算发出去", QString::number(client.requests.size()));
-        loop.setHistory({user(QString(300, QChar(u'文')))});
-        loop.start();
-        const bool refused = waitFor([&] { return failedKind != Agent::ErrorKind::None; });
-        check(refused && failedKind == Agent::ErrorKind::ContextOverflow &&
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
                   client.requests.size() == 1,
+              "#288 短样本第一发按未校正的估算发出去",
+              QString::number(client.requests.size()));
+        loop.setHistory({user(QString(2100, QChar(u'文')))});
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  client.requests.size() == 2,
+              "#288 长样本（raw≥2048）第一发完成并记入校准");
+        loop.setHistory({user(QString(3000, QChar(u'文')))});
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Failed; }) &&
+                  failure.kind == Agent::ErrorKind::ContextOverflow &&
+                  client.requests.size() == 2,
               "#288 校正后放不下的一发直接拒绝，不再发请求",
               QString::number(client.requests.size()));
+        loop.retry();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  client.requests.size() == 3,
+              "#292-5 校准单因拒发后 retry()：清掉比值，同一条能再发出去并完成",
+              QString("%1 次请求 / 状态 %2").arg(client.requests.size())
+                  .arg(AgentLoop::stateName(loop.state())));
     }
     {
         // #288 回复撞到单次输出上限：把上限翻倍重发一次，不弹截断提示。
@@ -1388,6 +1455,7 @@ void runAgentLoopTests() {
         config.profile.model = QStringLiteral("m");
         config.profile.contextWindow = 8192;
         config.profile.maxOutput = 512;
+        config.declaredMaxOutput = 1024;
         config.apiKey = QStringLiteral("k");
         loop.setConfig(config);
         loop.setRetryDelaysForTest({0, 0});
@@ -1507,4 +1575,576 @@ void runAgentLoopTests() {
                   .arg(reused));
     }
 
+    // ==== #311 事后审查 #292-1..6：截断重发、校准与 artifact 外置的本地 fake 回归 ====
+    {
+        // #292-3 顶满后撞 length：可信声明上限（declaredMaxOutput）与 profile.maxOutput 相同即
+        // 「已顶满」，不得再翻倍增发；已流出的正文与推理要留在历史里，截断那一发的 tool_calls
+        // 不执行、逐条补未执行结果，按截断收尾（replyTruncated 一次、Completed、turnFinished 一次）。
+        FakeModelClient client;
+        client.useTools = true;
+        client.toolRoundPartialDeltas = true;
+        client.finishReasons = {QStringLiteral("length")};
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 1024;
+        config.declaredMaxOutput = 1024;  // #291 已按声明顶满：翻倍必然越过可信上限
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        int truncatedNotices = 0;
+        QObject::connect(&loop, &AgentLoop::replyTruncated, &loop,
+                         [&truncatedNotices](const Agent::Message &) { ++truncatedNotices; });
+        loop.setHistory({user(QStringLiteral("写一份长报告"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        check(done && client.requests.size() == 1 && truncatedNotices == 1,
+              "#292-3 顶满后撞 length：不翻倍增发，按截断收尾",
+              QString("%1 次请求 / 截断提示 %2").arg(client.requests.size()).arg(truncatedNotices));
+        check(engine.invokeCount == 0, "#292-3 顶满截断的工具调用不执行",
+              QString::number(engine.invokeCount));
+        QString assistantText;
+        QString assistantReasoning;
+        bool sawNotExecuted = false;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role == Agent::Role::Assistant && !message.toolCalls.isEmpty()) {
+                assistantText = message.content;
+                assistantReasoning = message.reasoning;
+            }
+            if (message.role == Agent::Role::Tool &&
+                message.content.contains(QStringLiteral("notExecuted"))) {
+                sawNotExecuted = true;
+            }
+        }
+        check(assistantText == QStringLiteral("半截正文") &&
+                  assistantReasoning == QStringLiteral("半截推理"),
+              "#292-3 顶满截断保留已收到的正文与推理",
+              QStringLiteral("%1 / %2").arg(assistantText, assistantReasoning));
+        check(sawNotExecuted, "#292-3 顶满截断的未执行 tool_calls 逐条补结果");
+    }
+    {
+        // #292-3 手调边界：用户在设置里手调过上限（modelLimitsManual）时，配置值就是可信边界，
+        // 内置 declaredMaxOutput 更大也不许翻倍增发。
+        FakeModelClient client;
+        client.finishReasons = {QStringLiteral("length")};
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 512;
+        config.profile.modelLimitsManual = true;
+        config.declaredMaxOutput = 4096;  // 手调后声明值不再作为可翻倍的上限
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        int truncatedNotices = 0;
+        QObject::connect(&loop, &AgentLoop::replyTruncated, &loop,
+                         [&truncatedNotices](const Agent::Message &) { ++truncatedNotices; });
+        loop.setHistory({user(QStringLiteral("写一份长报告"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        check(done && client.requests.size() == 1 && truncatedNotices == 1,
+              "#292-3 手调上限时按配置硬顶：已顶满不增发",
+              QString("%1 次请求 / 截断提示 %2").arg(client.requests.size()).arg(truncatedNotices));
+    }
+    {
+        // #292-3 正例（对齐已有 #288）：有可信上限 1024、首发 512，撞 length 恰好翻倍到 1024；
+        // 同一回合后面的工具续轮要恢复到 512，不能把翻倍值一直带下去。
+        FakeModelClient client;
+        client.useTools = true;
+        client.toolStarts = 1;  // 第一发先回截断文本，翻倍重发那一发才带工具调用
+        client.toolRoundLimit = 1;
+        client.finishReasons = {QStringLiteral("length")};
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 512;
+        config.declaredMaxOutput = 1024;  // 可信上限允许 512→1024 翻一倍
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        int truncatedNotices = 0;
+        QObject::connect(&loop, &AgentLoop::replyTruncated, &loop,
+                         [&truncatedNotices](const Agent::Message &) { ++truncatedNotices; });
+        loop.setHistory({user(QStringLiteral("查目录再写报告"))});
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::AwaitingApproval; }) &&
+                  client.requests.size() == 2 && client.requests.at(1).maxOutput == 1024 &&
+                  truncatedNotices == 0,
+              "#292-3 可信上限 1024、首发 512：翻倍重发一次",
+              QString("%1 次请求 / 重发上限 %2").arg(client.requests.size())
+                  .arg(client.requests.size() > 1 ? client.requests.at(1).maxOutput : 0));
+        loop.resolveApproval(true);
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  client.requests.size() == 3,
+              "#292-3 批准后工具续轮完成", QString::number(client.requests.size()));
+        check(client.requests.size() == 3 && client.requests.at(2).maxOutput == 512,
+              "#292-3 截断重发成功后，同回合工具续轮恢复到声明上限 512",
+              client.requests.size() == 3 ? QString::number(client.requests.at(2).maxOutput)
+                                          : QStringLiteral("无第三条请求"));
+    }
+    {
+        // #292-3 候选失败保留首次内容：翻倍重发那一发失败（本轮不再重试）时，
+        // 上一发已经完整收到的内容不能随清空丢掉。
+        FakeModelClient client;
+        client.finishReasons = {QStringLiteral("length")};
+        client.behaviours = {0, 1};  // 首发回截断文本，重发那一发断网失败
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 512;
+        config.declaredMaxOutput = 1024;  // 可信上限允许 512→1024
+        config.apiKey = QStringLiteral("k");
+        config.maxRetry = 0;
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        loop.setHistory({user(QStringLiteral("写一份长报告"))});
+        loop.start();
+        const bool settled = waitFor([&] {
+            return loop.state() == AgentLoop::State::Failed ||
+                   loop.state() == AgentLoop::State::Completed;
+        });
+        check(settled && client.requests.size() == 2, "#292-3 截断重发确实发出候选那一发",
+              QString::number(client.requests.size()));
+        bool keptFirst = false;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role == Agent::Role::Assistant &&
+                message.content.contains(QStringLiteral("你好"))) {
+                keptFirst = true;
+            }
+        }
+        check(keptFirst, "#292-3 候选重发失败时保留首次已收到的内容");
+    }
+    {
+        FakeModelClient client;
+        client.useTools = true;
+        client.toolRoundPartialDeltas = true;
+        client.finishReasons = {QStringLiteral("length"), QStringLiteral("length")};
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 512;
+        config.declaredMaxOutput = 768;
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setHistory({user(QStringLiteral("列目录"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        check(done && client.requests.size() == 2 && client.requests.at(1).maxOutput == 768 &&
+                  loop.assistantMessage().content == QStringLiteral("半截正文") &&
+                  loop.assistantMessage().reasoning == QStringLiteral("半截推理") && engine.invokeCount == 0 &&
+                  loop.history().constLast().toolCallId == QLatin1String("call-1"),
+              "#292-3 重发夹到可信上限，再次截断时保留首答与未执行的工具配对",
+              QStringLiteral("requests=%1 cap=%2 content=%3 reasoning=%4 tools=%5 lastCall=%6")
+                  .arg(client.requests.size()).arg(client.requests.value(1).maxOutput)
+                  .arg(loop.assistantMessage().content, loop.assistantMessage().reasoning)
+                  .arg(engine.invokeCount).arg(loop.history().constLast().toolCallId));
+    }
+    {
+        // #292-4 隐患：截断重发按「更新后的校准与本次实测取大者」重算投影；实测 6000 远超本机
+        // 1504，越过 raised 预算的压缩线，重发候选被拒——此时既不增发也不压缩，更不该把已收到的
+        // 第一发丢掉，按截断收尾、正文/推理留在历史里。基线用发请求前的旧估算判定 → 本用例基线红。
+        FakeModelClient client;
+        client.reportedPromptTokens = 6000;  // 实测输入；本机 raw≈1504（短样本不记比值）
+        client.finishReasons = {QStringLiteral("length")};
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 1024;
+        config.declaredMaxOutput = 2048;
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        int truncatedNotices = 0;
+        int compactRequests = 0;
+        QObject::connect(&loop, &AgentLoop::replyTruncated, &loop,
+                         [&truncatedNotices](const Agent::Message &) { ++truncatedNotices; });
+        loop.setHistory({user(QString(1500, QChar(u'文')))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        for (const Agent::ModelRequest &request : client.requests) {
+            if (request.purpose == QStringLiteral("compaction")) ++compactRequests;
+        }
+        check(done && client.requests.size() == 1 && truncatedNotices == 1 && compactRequests == 0,
+              "#292-4 新校准使重发投影越过压缩线：不增发也不压缩",
+              QString("%1 次请求 / 压缩 %2 / 截断提示 %3 / 状态 %4")
+                  .arg(client.requests.size())
+                  .arg(compactRequests)
+                  .arg(truncatedNotices)
+                  .arg(AgentLoop::stateName(loop.state())));
+        check(loop.history().constLast().role == Agent::Role::Assistant &&
+                  loop.history().constLast().content.contains(QStringLiteral("你好")),
+              "#292-4 装不下的截断回复留在历史里（不丢回复）");
+    }
+    {
+        // #311 #292-5：短样本门槛 kMinCalibrationSampleTokens=2048——原始估算低于门槛、或服务端
+        // 标了 usage.estimated（非实测）都不进校准窗口。基线没有这两道门，比值被顶到上限 4，
+        // 后面一条预算内（原始 2504 ≤ 6826）的请求被误判拒发 → 本用例基线红。
+        struct CalibCase { QString firstText; int reported; bool estimated; };
+        const QList<CalibCase> cases{
+            {QString(300, QChar(u'文')), 4000, false},   // raw≈304 < 2048：短样本
+            {QString(2100, QChar(u'文')), 9000, true},   // raw≥2048 但 usage 非实测
+        };
+        for (const CalibCase &scenario : cases) {
+            FakeModelClient client;
+            client.reportedPromptTokens = scenario.reported;
+            client.usageEstimated = scenario.estimated;
+            AgentLoop loop(&client);
+            AgentLoop::Config config;
+            config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+            config.profile.model = QStringLiteral("m");
+            config.profile.contextWindow = 8192;
+            config.profile.maxOutput = 1024;  // 预算 6826：2504 放得下，×4=10016 放不下
+            config.apiKey = QStringLiteral("k");
+            loop.setConfig(config);
+            loop.setRetryDelaysForTest({0, 0});
+            Agent::Error failure;
+            QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
+                             [&failure](const Agent::Error &error) { failure = error; });
+            loop.setHistory({user(scenario.firstText)});
+            loop.start();
+            const bool firstDone = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+            loop.setHistory({user(QString(2500, QChar(u'文')))});
+            loop.start();
+            const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+            check(firstDone && done && client.requests.size() == 2 &&
+                      failure.kind != Agent::ErrorKind::ContextOverflow,
+                  QStringLiteral("#292-5 %1不进校准：预算内的下一发照常发出")
+                      .arg(scenario.estimated ? QStringLiteral("estimated 用量")
+                                              : QStringLiteral("短样本")),
+                  QString("%1 次请求 / %2").arg(client.requests.size()).arg(failure.message));
+        }
+    }
+    {
+        // #292-5 换会话清比值：会话 A 的实测样本（raw≈2104，比值 6300/2104≈3）不该带到同端点
+        // 同模型的新会话里。新会话第一条（raw≈2504，×3=7512 > 预算 6826，原始放得下）要按未
+        // 校正估算发出。基线换 sessionId 不清比值 → 新会话第一发就被本地拒掉 → 本用例基线红。
+        FakeModelClient client;
+        client.reportedPromptTokens = 6300;
+        AgentLoop loop(&client);
+        AgentLoop::Config configA;
+        configA.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        configA.profile.model = QStringLiteral("m");
+        configA.profile.contextWindow = 8192;
+        configA.profile.maxOutput = 1024;  // 预算 6826：2504×3 超预算，1× 放得下
+        configA.apiKey = QStringLiteral("k");
+        configA.sessionId = QStringLiteral("calib-session-a");
+        loop.setConfig(configA);
+        loop.setRetryDelaysForTest({0, 0});
+        loop.setHistory({user(QString(2100, QChar(u'文')))});
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }),
+              "#292-5 会话 A 积累校准后完成");
+        AgentLoop::Config configB = configA;
+        configB.sessionId = QStringLiteral("calib-session-b");
+        loop.setConfig(configB);
+        loop.setHistory({user(QString(2500, QChar(u'文')))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        check(done && client.requests.size() == 2,
+              "#292-5 换会话/新建会话清掉校准比值：新会话第一发照常发出",
+              QString("%1 次请求 / 状态 %2").arg(client.requests.size())
+                  .arg(AgentLoop::stateName(loop.state())));
+    }
+    {
+        FakeModelClient client;
+        client.useTools = true;
+        client.reportedPromptTokens = 6400;
+        BigResultEngine engine;
+        engine.payloadChars = 8000;
+        engine.advertiseArtifactRead = false;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 512;
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setHistory({user(QString(2200, QChar(u'文')))});
+        loop.start();
+        const bool rejected = waitFor([&] { return loop.state() == AgentLoop::State::Failed; });
+        const auto chatCount = [&] {
+            return std::count_if(client.requests.cbegin(), client.requests.cend(), [](const auto &request) {
+                return request.purpose == QLatin1String("chat");
+            });
+        };
+        check(rejected && chatCount() == 1 && engine.invokeCount == 1,
+              "#292-5 已完成工具结果使校准后的续轮超预算",
+              QStringLiteral("state=%1 chat=%2 tools=%3").arg(AgentLoop::stateName(loop.state()))
+                  .arg(chatCount()).arg(engine.invokeCount));
+        auto history = loop.history();
+        if (rejected && !history.isEmpty()) history.removeLast();
+        loop.setHistory(history);  // 设置页重试入口同样去掉失败消息，再用现有工具结果调用 start()
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        check(done && chatCount() == 2 && engine.invokeCount == 1 &&
+                  !client.requests.constLast().messages.isEmpty() &&
+                  client.requests.constLast().messages.constLast().role == Agent::Role::Tool,
+              "#292-5 清除校准后从已有工具结果继续，工具只执行一次",
+              QStringLiteral("state=%1 chat=%2 tools=%3").arg(AgentLoop::stateName(loop.state()))
+                  .arg(chatCount()).arg(engine.invokeCount));
+    }
+    {
+        // #292-1 回读不递归：artifact 片段读回来就算超过单条上限，也不该再落成新的 artifact
+        // 套娃（否则模型永远拿不到原文）；这条结果原样进上下文。
+        // 窗口取大：外置豁免后 60000 字符原文要放得下，不干扰本条断言。
+        FakeModelClient client;
+        client.useTools = true;
+        client.toolRoundLimit = 1;
+        client.nextToolNames = {QStringLiteral("artifact_read")};
+        BigResultEngine engine;  // advertiseArtifactRead 默认 true
+        engine.payloadChars = 60000;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 81920;
+        config.profile.maxOutput = 512;
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("artifact-readback");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        QStringList sunk;
+        loop.setResultArtifactSink([&sunk](const QString &toolName, const QString &content) {
+            sunk.append(toolName + QLatin1Char(':') + QString::number(content.size()));
+            return QStringLiteral("artifact-1");
+        });
+        loop.setHistory({user(QStringLiteral("读回上一段依赖图"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        QString toolContent;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role == Agent::Role::Tool) toolContent = message.content;
+        }
+        check(engine.lastCall.arguments.value(QStringLiteral("length")).toInt() ==
+                  AgentLoop::toolResultTokenCap(81920, 512),
+              "#292-1 回读省略 length 时使用当前工具结果预算");
+        check(done && sunk.isEmpty() &&
+                  toolContent.contains(QString(1000, QLatin1Char('x'))),
+              "#292-1 artifact_read 的回读结果不再外置，原文进上下文",
+              QStringLiteral("落盘 %1 次 / 上下文 %2 字符").arg(sunk.size()).arg(toolContent.size()));
+    }
+    {
+        // #292-1 指针契约：外置后的引用要写明 tool=artifact_read、suggestedLength（每页建议
+        // 长度=当前上限）与 chars/estimatedTokens，模型按它分页回读不会再撞超限。
+        FakeModelClient client;
+        client.useTools = true;
+        BigResultEngine engine;
+        engine.payloadChars = 60000;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 512;
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("artifact-pointer");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        QStringList sunk;
+        loop.setResultArtifactSink([&sunk](const QString &, const QString &) {
+            sunk.append(QStringLiteral("artifact-1"));
+            return QStringLiteral("artifact-1");
+        });
+        loop.setHistory({user(QStringLiteral("看依赖图"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        QString toolContent;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role == Agent::Role::Tool) toolContent = message.content;
+        }
+        const int expectedCap = AgentLoop::toolResultTokenCap(8192, 512);
+        const auto pointer = QJsonDocument::fromJson(toolContent.toUtf8()).object()
+                                 .value(QStringLiteral("data")).toObject();
+        check(done && sunk.size() == 1 &&
+                  pointer.value(QStringLiteral("suggestedLength")).toInt() == expectedCap &&
+                  toolContent.contains(QStringLiteral("artifact-1")) &&
+                  toolContent.contains(QStringLiteral("\"truncated\":true")) &&
+                  toolContent.contains(QStringLiteral("artifact_read")) &&
+                  toolContent.contains(QStringLiteral("suggestedLength")),
+              "#292-1 指针写明 artifact_read 与每页建议长度",
+              QStringLiteral("落盘 %1 次 / 上限 %2 / %3").arg(sunk.size()).arg(expectedCap).arg(toolContent.left(200)));
+    }
+    {
+        // #292-2 白名单闸：当前技能没下发 artifact_read 时，超限结果不落盘（模型读不回来的
+        // artifact 只会丢内容），照原样发给模型。窗口取大，原样发也要装得下。
+        FakeModelClient client;
+        client.useTools = true;
+        BigResultEngine engine;
+        engine.advertiseArtifactRead = false;
+        engine.payloadChars = 60000;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 81920;
+        config.profile.maxOutput = 512;
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("artifact-gate");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        QStringList sunk;
+        loop.setResultArtifactSink([&sunk](const QString &toolName, const QString &content) {
+            sunk.append(toolName + QLatin1Char(':') + QString::number(content.size()));
+            return QStringLiteral("artifact-1");
+        });
+        loop.setHistory({user(QStringLiteral("看依赖图"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        QString toolContent;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role == Agent::Role::Tool) toolContent = message.content;
+        }
+        check(done && sunk.isEmpty() && toolContent.contains(QString(1000, QLatin1Char('x'))),
+              "#292-2 schema 没有 artifact_read 时不外置大结果",
+              QStringLiteral("落盘 %1 次 / 上下文 %2 字符").arg(sunk.size()).arg(toolContent.size()));
+    }
+    {
+        // #292-6 复用不重复落盘：同一份大结果被去重复用时，指针 ID 只落一次（每次重落
+        // 白占会话配额）；两条 tool 消息引用同一个 artifactId。
+        FakeModelClient client;
+        client.useTools = true;
+        client.repeatArguments = true;
+        client.toolRoundLimit = 2;
+        BigResultEngine engine;
+        engine.payloadChars = 60000;
+        AgentExecutionController execution;
+        execution.setEngine(&engine);
+        execution.setSessionId(QStringLiteral("artifact-reuse"));
+        AgentLoop loop(&client);
+        loop.setToolEngine(&execution);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 512;
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("artifact-reuse");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        QStringList sunk;
+        loop.setResultArtifactSink([&sunk](const QString &toolName, const QString &content) {
+            sunk.append(toolName + QLatin1Char(':') + QString::number(content.size()));
+            return QStringLiteral("artifact-%1").arg(sunk.size());  // 每次真正落盘给一个新 ID
+        });
+        int toolMessages = 0;
+        loop.setHistory({user(QStringLiteral("再看一次依赖图"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        QJsonObject firstPointer;
+        bool samePointerWithFreshSummary = false;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role != Agent::Role::Tool) continue;
+            const auto body = QJsonDocument::fromJson(message.content.toUtf8()).object();
+            const auto pointer = body.value(QStringLiteral("data")).toObject();
+            if (++toolMessages == 1) {
+                firstPointer = pointer;
+            } else {
+                samePointerWithFreshSummary = pointer == firstPointer &&
+                    message.toolCallId == QLatin1String("call-2") &&
+                    body.value(QStringLiteral("summary")).toString().contains(QStringLiteral("复用"));
+            }
+        }
+        check(done && engine.invokeCount == 1 && toolMessages == 2 && sunk.size() == 1 &&
+                  firstPointer.value(QStringLiteral("artifactId")) == QLatin1String("artifact-1") &&
+                  samePointerWithFreshSummary,
+              "#292-6 复用的大结果指针只落一次",
+              QString("执行 %1 次 / 结果 %2 条 / 落盘 %3 次")
+                  .arg(engine.invokeCount)
+                  .arg(toolMessages)
+                  .arg(sunk.size()));
+    }
+    {
+        // #292-6 指纹边界：复用只认「同一调用 + 同一份稳定 payload」。
+        // (a) 换了参数/内容的大结果不复用指针；(b) 中途来了写操作，缓存作废，之后的读重新落盘。
+        struct SinkCase { QStringList names; bool reuseArgs; int expectSinks; const char *label; };
+        const QList<SinkCase> cases{
+            {{QStringLiteral("fs.list"), QStringLiteral("fs.list")}, false, 2,
+             "不同参数的同工具大结果"},
+            {{QStringLiteral("fs.list"), QStringLiteral("fs.write"), QStringLiteral("fs.list")},
+             true, 3, "写操作之后的读"},
+        };
+        for (const SinkCase &scenario : cases) {
+            FakeModelClient client;
+            client.useTools = true;
+            client.toolRoundLimit = scenario.names.size();
+            client.nextToolNames = scenario.names;
+            client.repeatArguments = scenario.reuseArgs;
+            BigResultEngine engine;
+            engine.payloadChars = 60000;
+            AgentLoop loop(&client);
+            loop.setToolEngine(&engine);
+            AgentLoop::Config config;
+            config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+            config.profile.model = QStringLiteral("m");
+            config.profile.contextWindow = 8192;
+            config.profile.maxOutput = 512;
+            config.apiKey = QStringLiteral("k");
+            config.sessionId = QStringLiteral("artifact-fingerprint");
+            loop.setConfig(config);
+            loop.setRetryDelaysForTest({0, 0});
+            QStringList sunk;
+            loop.setResultArtifactSink([&sunk](const QString &, const QString &) {
+                sunk.append(QStringLiteral("artifact-%1").arg(sunk.size() + 1));
+                return sunk.constLast();
+            });
+            loop.setHistory({user(QStringLiteral("查依赖图"))});
+            loop.start();
+            const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+            // 场景 b 的第二轮同参会走循环自身的去重复用（payload 相同、指纹相同，本可命中），
+            // 但中间那次写操作必须清掉缓存；场景 a 两轮参数不同，指纹不同，各落一次。
+            const int expect = scenario.reuseArgs ? 3 : 2;
+            check(done && sunk.size() == expect,
+                  QStringLiteral("#292-6 %1不复用已落 artifact 指针").arg(QLatin1String(scenario.label)),
+                  QStringLiteral("落盘 %1 次（期望 %2）").arg(sunk.size()).arg(expect));
+        }
+    }
+    {
+        // #291-4/#292-5 关联：发出的请求里 maxOutput 同时受「窗口 − 输入 − safetyMargin」约束，
+        // 安全余量取 max(512, ceil(W/100), ceil(E/20))——这里由输入 5% 主导（525 > 512 > 328），
+        // 首轮本机低估时「输入 + max_tokens」不会顶穿窗口。
+        FakeModelClient client;
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 32768;
+        config.profile.maxOutput = 22000;  // 不设输入余量的话会发出 22000，输入 10484 时超窗
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        loop.setHistory({user(QString(10480, QChar(u'文')))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        const int raw = 10480 + 4;  // estimateMessage：CJK 1/字 + 4 消息开销
+        const int expected = qMin(22000, 32768 - raw - AgentContextBuilder::safetyMargin(32768, raw));
+        check(done && !client.requests.isEmpty() &&
+                  client.requests.at(0).maxOutput == expected &&
+                  AgentContextBuilder::safetyMargin(32768, raw) == 525,
+              "#291-4 请求输出上限按 max(512, W/100, E/20) 的余量收敛",
+              QString("maxOutput=%1 / 期望=%2").arg(client.requests.isEmpty() ? 0 : client.requests.at(0).maxOutput)
+                  .arg(expected));
+    }
 }

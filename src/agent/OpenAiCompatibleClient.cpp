@@ -30,14 +30,14 @@
 namespace {
 
 /// `/models` 里声明的上限照收，但只收像样的整数：这两个数直接决定本机算出来的输入预算。
+/// 声明范围与设置页控件对齐（上下文 1024..10M、输出 1..1M），超出的字段按未声明处理。
 constexpr int kListedContextMin = 1024;
-constexpr int kListedContextMax = 20000000;
+constexpr int kListedContextMax = 10000000;
+constexpr int kListedOutputMax = 1000000;
 
 int listedLimit(const QJsonValue &value, int minimum, int maximum) {
-    if (!value.isDouble()) return 0;
-    const double raw = value.toDouble();
-    if (!(raw >= double(minimum)) || raw > double(maximum)) return 0;
-    return int(raw);
+    const qint64 raw = value.toInteger();
+    return raw >= minimum && raw <= maximum ? int(raw) : 0;
 }
 
 int clampTimeout(int seconds) { return qBound(5, seconds, 600); }
@@ -455,12 +455,13 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
             if (known) continue;
             Agent::ModelInfo info;
             info.id = modelId;
-            // DeepSeek 的 `/models` 带 `context_window` 与 `max_output_tokens`；输出上限比上下文还大就当没给。
+            // DeepSeek 的 `/models` 带 `context_window` 与 `max_output_tokens`；输出上限达到或超过
+            // 上下文就当没给（保存校验要求最大输出严格小于上下文窗口）。
             info.contextWindow = listedLimit(object.value(QStringLiteral("context_window")),
                                              kListedContextMin, kListedContextMax);
             const int output = listedLimit(object.value(QStringLiteral("max_output_tokens")), 1,
-                                           kListedContextMax);
-            info.maxOutput = info.contextWindow > 0 && output > info.contextWindow ? 0 : output;
+                                           kListedOutputMax);
+            info.maxOutput = info.contextWindow > 0 && output >= info.contextWindow ? 0 : output;
             models.append(info);
         }
         std::sort(models.begin(), models.end(), [](const Agent::ModelInfo &left, const Agent::ModelInfo &right) {

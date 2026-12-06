@@ -32,6 +32,14 @@ using SettingsParts::SettingsGroup;
 
 namespace {
 
+/// 设置页控件的数值范围与客户端 `/models` 的声明接收范围一致。
+constexpr int kContextWindowMin = 1024;
+constexpr int kContextWindowMax = 10000000;
+constexpr int kMaxOutputMin = 1;
+constexpr int kMaxOutputMax = 1000000;
+/// 输出上限拿不到时的保守默认；窗口比它还小时取「窗口减一」，保证严格小于窗口。
+constexpr int kDefaultOutput = 4096;
+
 /// 次要说明字（13px、次级墨色），和设置页行下说明同一档。
 QLabel *captionLabel(QWidget *parent, const QString &name) {
     auto *label = new QLabel(parent);
@@ -267,7 +275,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
         m_contextWindow = new QSpinBox(content);
         InputSizing::shortValue(m_contextWindow, kGenerationDigits);
         m_contextWindow->setObjectName(QStringLiteral("agentContextWindowSpin"));
-        m_contextWindow->setRange(1024, 10000000);
+        m_contextWindow->setRange(kContextWindowMin, kContextWindowMax);
         m_contextWindow->setSingleStep(1024);
         m_contextWindow->setValue(32768);
         row(tuning, QCoreApplication::translate("AgentSettingsPage", "上下文长度"), m_contextWindow,
@@ -277,8 +285,8 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
         m_maxOutput = new QSpinBox(content);
         InputSizing::shortValue(m_maxOutput, kGenerationDigits);
         m_maxOutput->setObjectName(QStringLiteral("agentMaxOutputSpin"));
-        m_maxOutput->setRange(1, 1000000);
-        m_maxOutput->setValue(4096);
+        m_maxOutput->setRange(kMaxOutputMin, kMaxOutputMax);
+        m_maxOutput->setValue(kDefaultOutput);
         row(tuning, QCoreApplication::translate("AgentSettingsPage", "单次最多输出"), m_maxOutput,
             Placement::Natural, QString(),
             QCoreApplication::translate("AgentSettingsPage", "单条回答的最大 token 数。"));
@@ -671,50 +679,66 @@ AgentView::ModelInfo AgentSettingsPage::liveModel(const QString &modelId) const 
 AgentSettingsPage::ModelLimits AgentSettingsPage::limitsFor(const QString &modelId) const {
     ModelLimits limits;
     const AgentView::ModelInfo live = liveModel(modelId);
-    if (live.contextWindow > 0) {
-        // 接口给了上下文就整条按接口走：输出上限它没给就不动，不拿清单里的旧值来混。
-        limits.contextWindow = live.contextWindow;
-        limits.maxOutput = live.maxOutput;
-        limits.fromInterface = true;
-        return limits;
-    }
     const QString providerId = m_provider->currentData().toString();
     AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, modelId);
     if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(modelId);
-    limits.contextWindow = entry.contextWindow;
-    limits.maxOutput = entry.maxOutput;
+
+    // 有效窗口优先接口，其次内置清单。接口只给输出、没给窗口时，按既有契约不采用那份输出。
+    const bool windowFromInterface = live.contextWindow >= kContextWindowMin &&
+                                     live.contextWindow <= kContextWindowMax;
+    limits.contextWindow = windowFromInterface ? live.contextWindow : entry.contextWindow;
+    limits.fromInterface = windowFromInterface;
+    if (limits.contextWindow <= 0) return limits;  // 无已知窗口：两个框都不动。
+
+    // 输出严格小于窗口：接口给的优先；缺失/无效时回落与窗口兼容的目录值；仍无才保守默认。
+    if (windowFromInterface && live.maxOutput >= kMaxOutputMin &&
+        live.maxOutput <= kMaxOutputMax && live.maxOutput < limits.contextWindow) {
+        limits.maxOutput = live.maxOutput;
+    } else if (entry.maxOutput >= kMaxOutputMin && entry.maxOutput <= kMaxOutputMax &&
+               entry.maxOutput < limits.contextWindow) {
+        limits.maxOutput = entry.maxOutput;
+    } else {
+        limits.maxOutput = qMin(kDefaultOutput, limits.contextWindow - 1);
+    }
     return limits;
 }
 
 void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
-    if (m_applyingCatalog || modelId.trimmed().isEmpty()) return;
+    if (m_applyingCatalog) return;
+    if (modelId.trimmed().isEmpty()) {
+        m_modelInfo->hide();
+        return;
+    }
     const QString providerId = m_provider->currentData().toString();
     AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, modelId);
     if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(modelId);
-    const ModelLimits limits = limitsFor(modelId);
+    ModelLimits limits = limitsFor(modelId);
     if (modelId != m_limitsModel) {
         m_limitsModel = modelId;
         m_limitsTouched = false;
         m_limitsFromInterface = false;
     }
-    if (m_limitsTouched || (m_limitsFromInterface && !limits.fromInterface)) return;
-    if (limits.contextWindow <= 0 && limits.maxOutput <= 0 && entry.id.isEmpty()) {
-        m_modelInfo->hide();
-        return;
+    // 手改过这两个框，或接口之前给过上限、这次回落的目录没有：只刷新说明，不动数值与来源标记。
+    const bool applyValues = !m_limitsTouched && !(m_limitsFromInterface && !limits.fromInterface);
+    if (!m_limitsTouched && m_limitsFromInterface && !limits.fromInterface) {
+        limits = {m_contextWindow->value(), m_maxOutput->value(), true};
     }
-    // 上下文与输出上限照模型能力顶满（这就是「顶满模型上限」那一条）：接口给的值优先，
-    // 内置清单兜底。换了模型就重新顶满，所以这里把「手改过」清掉。
-    m_applyingLimits = true;
-    if (limits.contextWindow > 0) m_contextWindow->setValue(limits.contextWindow);
-    if (limits.maxOutput > 0) m_maxOutput->setValue(limits.maxOutput);
-    m_applyingLimits = false;
-    m_limitsFromInterface = limits.fromInterface;
-    if (!entry.id.isEmpty() && !entry.supportsReasoning &&
-        m_reasoningEffort->currentData().toString().isEmpty() == false) {
-        // 换了目录里标了不支持推理的模型：回到「不发送」，免得服务端拒请求。
-        // 目录里没有的模型（只有接口给了上限）不知道支不支持，照旧不动。
-        m_reasoningEffort->setCurrentIndex(0);
+    if (applyValues) {
+        // 上下文与输出上限照模型能力顶满（这就是「顶满模型上限」那一条）：接口给的值优先，
+        // 内置清单兜底、输出仍拿不到才回保守默认。换了模型就重新顶满，所以这里把「手改过」清掉。
+        m_applyingLimits = true;
+        if (limits.contextWindow > 0) m_contextWindow->setValue(limits.contextWindow);
+        if (limits.maxOutput > 0) m_maxOutput->setValue(limits.maxOutput);
+        m_applyingLimits = false;
+        m_limitsFromInterface = limits.fromInterface;
+        if (!entry.id.isEmpty() && !entry.supportsReasoning &&
+            m_reasoningEffort->currentData().toString().isEmpty() == false) {
+            // 换了目录里标了不支持推理的模型：回到「不发送」，免得服务端拒请求。
+            // 目录里没有的模型（只有接口给了上限）不知道支不支持，照旧不动。
+            m_reasoningEffort->setCurrentIndex(0);
+        }
     }
+    // 说明始终跟着当前模型刷新：手调过也不跳过，只是不覆盖数值与来源标记。
     if (limits.contextWindow <= 0) {
         m_modelInfo->hide();
         return;
@@ -735,7 +759,8 @@ void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
                                                  "上下文上限 %1 token（来自内置清单）。")
                          .arg(limits.contextWindow));
     if (limits.maxOutput > 0) {
-        text += QCoreApplication::translate("AgentSettingsPage", "单次输出上限 %1 token。")
+        text += QLatin1Char(' ') +
+                QCoreApplication::translate("AgentSettingsPage", "单次输出上限 %1 token。")
                     .arg(limits.maxOutput);
     }
     m_modelInfo->setText(text);
@@ -751,12 +776,13 @@ void AgentSettingsPage::setAvailableModels(const QList<AgentView::ModelInfo> &mo
     }
     // 接口把上限给出来了：当前模型在列表里就按它顶满。本次打开设置页后手改过那两个框就不动，
     // 免得刚调好的值被后到的回包冲掉。
-    if (!m_limitsTouched) applyModelDefaults(currentModelId());
+    applyModelDefaults(currentModelId());
 }
 
 void AgentSettingsPage::setModelsError(const QString &reason) {
     m_availableModels.clear();
     refreshModelCombo();
+    applyModelDefaults(currentModelId());
     QString text = QCoreApplication::translate("AgentSettingsPage", "未能获取模型列表。%1").arg(reason);
     if (m_modelCombo->count() > 0) text += QCoreApplication::translate("AgentSettingsPage", "已显示内置清单。");
     setModelsNote(text, true);

@@ -98,7 +98,8 @@ private:
     QString m_limitsModel;
     /// 正在按模型能力写那两个框：这一段的 valueChanged 不算用户手改。
     bool m_applyingLimits = false;
-    /// 当前模型的上限与出处：接口（`/models`）给的优先，内置清单兜底，都没有就是 0。
+    /// 当前模型的上限与出处：有效窗口优先接口（`/models`），其次内置清单；输出上限取与窗口
+    /// 兼容的值（接口 → 内置清单 → 保守默认 4096，窗小则小于窗口）。没有已知窗口时两个都是 0。
     struct ModelLimits {
         int contextWindow = 0;
         int maxOutput = 0;

@@ -276,12 +276,13 @@ QStringList validate() {
             }
             modelIds.insert(entry.id);
             if (entry.contextWindow != 0 &&
-                (entry.contextWindow < 1024 || entry.contextWindow > 20000000)) {
+                (entry.contextWindow < 1024 || entry.contextWindow > 10000000)) {
                 problems.append(QStringLiteral("%1/%2 的上下文上限不可信：%3")  // i18n-ignore
                                     .arg(provider.id, entry.id)
                                     .arg(entry.contextWindow));
             }
-            if (entry.maxOutput < 0 || (entry.contextWindow > 0 && entry.maxOutput > entry.contextWindow)) {
+            if (entry.maxOutput < 0 || entry.maxOutput > 1000000 ||
+                (entry.contextWindow > 0 && entry.maxOutput >= entry.contextWindow)) {
                 problems.append(QStringLiteral("%1/%2 的输出上限不合理：%3")  // i18n-ignore
                                     .arg(provider.id, entry.id)
                                     .arg(entry.maxOutput));

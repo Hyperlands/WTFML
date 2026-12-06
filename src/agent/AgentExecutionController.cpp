@@ -671,7 +671,9 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     const bool dedupeEligible =
         (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
         internal != QStringLiteral("mods.dependencyGraph") &&
-        internal != QStringLiteral("mods.listIssues");
+        internal != QStringLiteral("mods.listIssues") &&
+        // artifact.read 每次都重新走外发确认（脱敏 + 严格模式逐次审批），不能用去重缓存绕过。
+        internal != QStringLiteral("artifact.read");
     bool staleFingerprint = false;
     if (dedupeEligible && AgentRepairState::isCollectTool(internal) && m_fingerprint) {
         const auto ev = m_repairState.evidence.constFind(signature);
@@ -820,7 +822,8 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         if ((spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
             internal != QStringLiteral("workflow.startNewIncident") &&
             internal != QStringLiteral("mods.dependencyGraph") &&
-            internal != QStringLiteral("mods.listIssues")) {
+            internal != QStringLiteral("mods.listIssues") &&
+            internal != QStringLiteral("artifact.read")) {
             m_cache.insert(signatureOf(routed), result);
         }
         if (internal == QStringLiteral("workflow.startNewIncident")) {

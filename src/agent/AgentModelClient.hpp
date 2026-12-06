@@ -19,8 +19,7 @@
 namespace Agent {
 
 /// `GET /models` 里的一条：服务端给的模型 id，以及它自己声明的上限。
-/// 上限字段是服务端给什么就收什么，没给就留 0 —— 调用方按 0 当"不知道"，
-/// 回落到内置清单（`AgentProviderCatalog`）或 profile 里已有的值。
+/// 未声明或超出设置页范围的上限留 0，调用方据此使用内置清单或默认值。
 struct ModelInfo {
     QString id;
     /// 上下文上限（token，输入与输出合计）；0 = 服务端没给。

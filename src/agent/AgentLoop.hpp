@@ -60,6 +60,9 @@ public:
         QList<int> retryDelaysMs{1000, 4000};
         QString sessionId;
         qsizetype commonPromptLength = 0;
+        /// 已核实内置声明（`AgentProviderCatalog`）给出的单次输出硬上限（token）；0 = 未知。
+        /// 用户手调、保存过接口上限或内置声明未知时，硬上限取 `profile.maxOutput`。
+        int declaredMaxOutput = 0;
     };
 
     explicit AgentLoop(AgentModelClient *client, QObject *parent = nullptr);
@@ -72,7 +75,7 @@ public:
     void setConfig(const Config &config);
     Config config() const { return m_config; }
 
-    /// 用完整历史起一轮。历史最后一条必须是 user；不会重复追加。
+    /// 用完整历史起一轮。通常从 user 开始，校准拒绝后的重试也可以从已有 tool 结果继续。
     void setHistory(const QList<Agent::Message> &history);
     /// 上一次压缩的摘要（会话里持久化的那份）。重启后由控制器灌回来，不重复压缩。
     void setCompaction(const AgentContextCompactor::State &state) { m_compaction = state; }
@@ -108,13 +111,21 @@ public:
     /// 在线校准记最近几次「服务端实际输入 token / 本机估算」的比值。
     static constexpr int kEstimateRatioWindow = 5;
 
-    /// 单个工具结果的估算 token 上限：输入预算的 1/8，夹在 2000~12000 之间。
-    /// 超过就把整份结果落成模型可读 artifact，上下文里只留摘要与引用。
-    static int toolResultTokenCap(int contextWindow, int maxOutput);
+    /// 校准采样的最短原始估算：低于它的请求受固定开销（系统提示 + 工具 schema）支配，
+    /// 比值会虚高，不记入校准窗口。
+    static constexpr int kMinCalibrationSampleTokens = 2048;
+
+    /// 已落 artifact 的「调用 + 稳定 payload」指纹 → artifactId 的有界复用窗口（条数）。
+    static constexpr int kArtifactReuseWindow = 64;
+
+    /// 单个工具结果的估算 token 上限：输入预算的 1/8，夹在 2000~12000 之间且不超过输入预算。
+    /// 支持回读时，超限结果整份写入 artifact，上下文保留摘要与引用。
+    /// @param calibration 在线校准系数（≥1）：本机估算偏低时按它收紧上限。
+    static int toolResultTokenCap(int contextWindow, int maxOutput, double calibration = 1.0);
 
     /// 工具结果超限时把整份内容存成模型可读 artifact，返回 artifactId（空 = 没存成）。
     using ResultArtifactSink = std::function<QString(const QString &toolName, const QString &content)>;
-    void setResultArtifactSink(ResultArtifactSink sink) { m_resultArtifactSink = std::move(sink); }
+    void setResultArtifactSink(ResultArtifactSink sink);
 
     /// 测试专用：把退避压成 0，避免单测等 1s/4s。
     void setRetryDelaysForTest(const QList<int> &delays);
@@ -174,6 +185,15 @@ private:
     void invalidateRequest();
     /// 估算校正系数：最近几次比值里最大的那个（只放大不缩小，上限 4）。
     double estimateCalibration() const;
+    /// 输出硬上限：可信声明（`declaredMaxOutput` > 0 且非手调）优先，否则 `profile.maxOutput`。
+    int outputHardCap() const;
+    /// 工具结果超限落 artifact 前，本批实际会下发的 tools 里有没有 `artifact.read`。
+    static bool toolsIncludeArtifactRead(const QJsonArray &tools);
+    bool tryLengthResend(Agent::ModelRequest request, int rawEstimate, qint64 promptTokens);
+    void sendChatRequest(const Agent::ModelRequest &request, int rawEstimate);
+    void finishTruncatedReply();
+    /// 记一条「签名 → artifactId」的有界复用（FIFO 淘汰）。
+    void rememberArtifact(const QString &fingerprint, const QJsonObject &pointer);
     /// 异步工具（MCP）的最终结果从这里回来；generation 或状态不对就丢弃。
     void onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResult &result);
     Agent::Error configurationError() const;
@@ -195,12 +215,19 @@ private:
     QString m_requestId;
     /// 在线校准：最近几次「实际输入 token / 本机估算」的比值，换端点或模型时清空。
     QList<double> m_estimateRatios;
-    /// 刚发出去那一发请求的估算（原始与校正后），`handleFinished` 拿它跟服务端回报比对。
+    /// 实际发出的聊天投影及原始估算，供截断重发和校准使用。
+    Agent::ModelRequest m_sentRequest;
     int m_lastRawEstimate = 0;
-    int m_lastEstimate = 0;
-    /// 回复被 max_tokens 截断后的重发：这一轮用翻倍后的单次输出上限，且只重发一次。
-    int m_outputOverride = 0;
-    int m_lengthRetries = 0;
+    bool m_lengthResent = false;
+    /// 校准单因拒绝后，下一次显式发送先清掉校准窗口。
+    bool m_calibrationRejected = false;
+    /// 重发失败或再次截断时恢复第一份完整消息。
+    Agent::Message m_firstTruncatedReply;
+    /// 本批 tools 里是否含 artifact.read（wire 名 `artifact_read`），决定超限结果要不要落盘。
+    bool m_hasArtifactRead = false;
+    /// 已落 artifact 的只读结果签名 → artifactId（有界会话内复用，写操作/换会话清空）。
+    QHash<QString, QJsonObject> m_artifactPointers;
+    QStringList m_artifactOrder;
     ResultArtifactSink m_resultArtifactSink;
     State m_state = State::Idle;
     int m_retryAttempt = 0;
