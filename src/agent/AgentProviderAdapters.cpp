@@ -4,19 +4,43 @@
  */
 
 #include "AgentProviderAdapters.hpp"
+#include "AgentWebPolicy.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QHostAddress>
 #include <QJsonDocument>
 #include <QUrl>
 
 namespace AgentProviderAdapters {
 namespace {
 
-bool isLoopbackHost(const QString &host) {
-    const QString lower = host.toLower();
-    return lower == QLatin1String("127.0.0.1") || lower == QLatin1String("localhost") ||
-           lower == QLatin1String("::1") || lower == QLatin1String("[::1]");
+bool isLocalOrLanHost(const QString &host) {
+    QString clean = host.trimmed().toLower();
+    if (clean.startsWith(QLatin1Char('[')) && clean.endsWith(QLatin1Char(']'))) {
+        clean = clean.mid(1, clean.size() - 2);
+    }
+    if (clean.isEmpty()) return false;
+
+    QHostAddress address;
+    if (address.setAddress(clean)) {
+        const AgentWebPolicy::IpClass cls = AgentWebPolicy::classify(address);
+        return cls == AgentWebPolicy::IpClass::Loopback ||
+               cls == AgentWebPolicy::IpClass::Private ||
+               cls == AgentWebPolicy::IpClass::LinkLocal;
+    }
+
+    if (clean.contains(QLatin1Char(':'))) return false;
+    if (clean.endsWith(QLatin1Char('.'))) clean.chop(1);
+    if (clean.isEmpty() || clean.startsWith(QLatin1Char('.')) || clean.contains(QLatin1String(".."))) {
+        return false;
+    }
+    if (!clean.contains(QLatin1Char('.'))) return true;  // 单段主机名（如 localhost、nas）
+    return clean.endsWith(QLatin1String(".local")) ||
+           clean.endsWith(QLatin1String(".lan")) ||
+           clean.endsWith(QLatin1String(".home.arpa")) ||
+           clean.endsWith(QLatin1String(".internal")) ||
+           clean.endsWith(QLatin1String(".ts.net"));
 }
 
 QString withoutTrailingSlash(QString url) {
@@ -28,8 +52,8 @@ QString withoutTrailingSlash(QString url) {
 
 }  // namespace
 
-bool validateBaseUrl(const QString &baseUrl, bool *isLoopback, QString *problem) {
-    if (isLoopback != nullptr) *isLoopback = false;
+bool validateBaseUrl(const QString &baseUrl, bool *isLocalOrLan, QString *problem) {
+    if (isLocalOrLan != nullptr) *isLocalOrLan = false;
     const auto reject = [problem](const QString &text) {
         if (problem != nullptr) *problem = text;
         return false;
@@ -50,31 +74,31 @@ bool validateBaseUrl(const QString &baseUrl, bool *isLoopback, QString *problem)
     if (!url.query().isEmpty()) {
         return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含查询参数。"));
     }
-    const bool loopback = isLoopbackHost(url.host());
-    if (isLoopback != nullptr) *isLoopback = loopback;
+    const bool localOrLan = isLocalOrLanHost(url.host());
+    if (isLocalOrLan != nullptr) *isLocalOrLan = localOrLan;
     if (url.scheme() == QLatin1String("https")) {
         return true;
     }
     if (url.scheme() == QLatin1String("http")) {
-        if (!loopback) {
-            return reject(QCoreApplication::translate("AgentProviderAdapters", "远程服务必须使用 https://，http:// 仅允许本机回环地址。"));
+        if (!localOrLan) {
+            return reject(QCoreApplication::translate("AgentProviderAdapters", "公网服务必须使用 https://；本机和局域网服务可以使用 http://。"));
         }
         return true;
     }
-    return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址仅支持 https://；本机回环地址也可使用 http://。"));
+    return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址必须以 https:// 开头；本机和局域网地址也可以使用 http://。"));
 }
 
 bool validateProfile(const AgentProviderProfile &profile, QString *problem) {
     if (!profile.validateEnumFields(problem)) {
         return false;
     }
-    bool loopback = false;
-    if (!validateBaseUrl(profile.baseUrl, &loopback, problem)) {
+    bool localOrLan = false;
+    if (!validateBaseUrl(profile.baseUrl, &localOrLan, problem)) {
         return false;
     }
-    if (profile.authMode == QLatin1String("none") && !loopback) {
+    if (profile.authMode == QLatin1String("none") && !localOrLan) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentProviderAdapters", "无认证模式仅限本机回环服务。");
+            *problem = QCoreApplication::translate("AgentProviderAdapters", "不认证模式仅适用于本机或局域网服务。");
         }
         return false;
     }

@@ -11,29 +11,59 @@
 
 void runAgentProviderAdapterTests() {
     QString problem;
-    bool loopback = false;
-    check(!AgentProviderAdapters::validateBaseUrl("http://api.example.com/v1", &loopback, &problem),
+    bool localOrLan = false;
+    check(!AgentProviderAdapters::validateBaseUrl("http://api.example.com/v1", &localOrLan, &problem) &&
+              !localOrLan && problem.contains(QStringLiteral("公网服务必须使用 https://")),
           "URL：远程 http 被拒绝");
-    check(AgentProviderAdapters::validateBaseUrl("http://127.0.0.1:11434/v1", &loopback, &problem) &&
-              loopback,
+    check(!AgentProviderAdapters::validateBaseUrl("ftp://127.0.0.1:11434/v1", &localOrLan, &problem) &&
+              problem.contains(QStringLiteral("接口地址必须以 https:// 开头")),
+          "URL：非 http/https 协议被拒绝");
+    check(AgentProviderAdapters::validateBaseUrl("http://127.0.0.1:11434/v1", &localOrLan, &problem) &&
+              localOrLan,
           "URL：本机回环地址的 http 直接通过，不再另设开关");
-    check(AgentProviderAdapters::validateBaseUrl("http://localhost:1234/v1", &loopback, &problem) &&
-              loopback &&
-              AgentProviderAdapters::validateBaseUrl("http://[::1]:8080/v1", &loopback, &problem) &&
-              loopback,
+    check(AgentProviderAdapters::validateBaseUrl("http://localhost:1234/v1", &localOrLan, &problem) &&
+              localOrLan &&
+              AgentProviderAdapters::validateBaseUrl("http://[::1]:8080/v1", &localOrLan, &problem) &&
+              localOrLan,
           "URL：localhost 与 ::1 也按本机处理");
-    check(!AgentProviderAdapters::validateBaseUrl("http://192.168.1.5:3425/v1", &loopback, &problem) &&
-              !loopback,
-          "URL：局域网地址按云端处理，http 被拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://user:pass@api.example.com/v1", &loopback,
+    for (const QString &lanUrl : {
+             QStringLiteral("http://10.0.0.2:8080/v1"),
+             QStringLiteral("http://172.16.5.1:8080/v1"),
+             QStringLiteral("http://192.168.1.5:3425/v1"),
+             QStringLiteral("http://100.98.117.121:3425/v1"),
+             QStringLiteral("http://169.254.1.1:8080/v1"),
+             QStringLiteral("http://[fd00::1]:8080/v1"),
+             QStringLiteral("http://[fe80::1]:8080/v1"),
+             QStringLiteral("http://nas:8080/v1"),
+             QStringLiteral("http://nas.local:8080/v1"),
+             QStringLiteral("http://router.lan:8080/v1"),
+             QStringLiteral("http://srv.home.arpa:8080/v1"),
+             QStringLiteral("http://host.internal:8080/v1"),
+             QStringLiteral("http://box.ts.net:8080/v1"),
+         }) {
+        check(AgentProviderAdapters::validateBaseUrl(lanUrl, &localOrLan, &problem) && localOrLan,
+              QStringLiteral("URL：局域网地址允许 http 并判为本机或局域网：%1").arg(lanUrl), problem);
+    }
+    for (const QString &publicHttpUrl : {
+             QStringLiteral("http://172.32.0.1:8080/v1"),
+             QStringLiteral("http://100.128.0.1:8080/v1"),
+             QStringLiteral("http://8.8.8.8/v1"),
+             QStringLiteral("http://[2606:4700::1111]:8080/v1"),
+             QStringLiteral("http://api.example.com/v1"),
+         }) {
+        check(!AgentProviderAdapters::validateBaseUrl(publicHttpUrl, &localOrLan, &problem) &&
+                  !localOrLan,
+              QStringLiteral("URL：公网地址的 http 仍被拒绝：%1").arg(publicHttpUrl));
+    }
+    check(!AgentProviderAdapters::validateBaseUrl("https://user:pass@api.example.com/v1", &localOrLan,
                                                   &problem),
           "URL：userinfo 被拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1?x=1", &loopback, &problem),
+    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1?x=1", &localOrLan, &problem),
           "URL：查询串被拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1#frag", &loopback, &problem),
+    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1#frag", &localOrLan, &problem),
           "URL：片段被拒绝");
-    check(AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1/", &loopback, &problem) &&
-              !loopback,
+    check(AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1/", &localOrLan, &problem) &&
+              !localOrLan,
           "URL：https 通过，按云端处理");
 
     AgentProviderProfile profile;
@@ -42,6 +72,20 @@ void runAgentProviderAdapterTests() {
     profile.model = QStringLiteral("m");
     check(AgentProviderAdapters::validateProfile(profile, &problem),
           "profile：基础字段有效", problem);
+    {
+        AgentProviderProfile lanNoAuth = profile;
+        lanNoAuth.baseUrl = QStringLiteral("http://100.98.117.121:3425/v1");
+        lanNoAuth.authMode = QStringLiteral("none");
+        check(AgentProviderAdapters::validateProfile(lanNoAuth, &problem),
+              "profile：局域网 + 不认证可通过", problem);
+
+        AgentProviderProfile publicNoAuth = profile;
+        publicNoAuth.baseUrl = QStringLiteral("https://api.example.com/v1");
+        publicNoAuth.authMode = QStringLiteral("none");
+        check(!AgentProviderAdapters::validateProfile(publicNoAuth, &problem) &&
+                  problem.contains(QStringLiteral("不认证模式仅适用于本机或局域网服务")),
+              "profile：公网 + 不认证仍被拒绝");
+    }
     profile.authMode = QStringLiteral("api-key-header");
     const QByteArray name = AgentProviderAdapters::authHeaderName(profile);
     const QByteArray value = AgentProviderAdapters::authHeaderValue(profile, QStringLiteral("secret-key"));

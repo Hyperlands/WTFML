@@ -4296,20 +4296,20 @@ Start a new chat for each separate problem.</translation>
             <translation>Endpoint URL can't contain query parameters.</translation>
         </message>
         <message>
-            <source>远程服务必须使用 https://，http:// 仅允许本机回环地址。</source>
-            <translation>Remote services must use https://; http:// is only allowed for localhost loopback.</translation>
+            <source>公网服务必须使用 https://；本机和局域网服务可以使用 http://。</source>
+            <translation>Public services must use https://. Local and LAN services can also use http://.</translation>
         </message>
         <message>
-            <source>接口地址仅支持 https://；本机回环地址也可使用 http://。</source>
-            <translation>Endpoint URL must use https://; loopback addresses on this computer can also use http://.</translation>
+            <source>接口地址必须以 https:// 开头；本机和局域网地址也可以使用 http://。</source>
+            <translation>The endpoint must start with https://. Local and LAN addresses can also use http://.</translation>
+        </message>
+        <message>
+            <source>不认证模式仅适用于本机或局域网服务。</source>
+            <translation>No authentication is only available for local or LAN services.</translation>
         </message>
         <message>
             <source>请选择模型，或手动填写模型 ID。</source>
             <translation>Select a model or enter a model ID.</translation>
-        </message>
-        <message>
-            <source>无认证模式仅限本机回环服务。</source>
-            <translation>No-auth mode is only allowed for localhost loopback services.</translation>
         </message>
     </context>
     <context>
@@ -4768,6 +4768,10 @@ Start a new chat for each separate problem.</translation>
             <translation>Filled in from the selected model's limit. You can change it.</translation>
         </message>
         <message>
+            <source>不认证（仅本机或局域网）</source>
+            <translation>No authentication (local or LAN only)</translation>
+        </message>
+        <message>
             <source>多数服务使用 Bearer；Azure 等服务使用 api-key 请求头。</source>
             <translation>Most services use Bearer; Azure and some others use the api-key header.</translation>
         </message>
@@ -4962,10 +4966,6 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>api-key 请求头</source>
             <translation>api-key header</translation>
-        </message>
-        <message>
-            <source>不认证（仅本机）</source>
-            <translation>No auth (local only)</translation>
         </message>
         <message>
             <source>认证方式</source>
@@ -17303,6 +17303,10 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>A server file operation is in progress.</translation>
         </message>
         <message>
+            <source>未知</source>
+            <translation>Unknown</translation>
+        </message>
+        <message>
             <source>此世界的整个文件夹</source>
             <translation>Entire world folder</translation>
         </message>
@@ -29537,6 +29541,10 @@ Report:
             <translation>; nested %1: no readable Minecraft version range</translation>
         </message>
         <message>
+            <source>模组</source>
+            <translation>Mod</translation>
+        </message>
+        <message>
             <source>新增：mods/%1（%2 %3，SHA-1 %4…）</source>
             <translation>Added: mods/%1 (%2 %3, SHA-1 %4…)</translation>
         </message>
@@ -33401,10 +33409,6 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>常用设置</source>
             <translation>General</translation>
-        </message>
-        <message>
-            <source>安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。</source>
-            <translation>Installs the new version into a separate server copy. The original server and its worlds are kept. Mods are copied as they are and aren't updated, so check that they work with the new version.</translation>
         </message>
         <message>
             <source>停止服务端</source>

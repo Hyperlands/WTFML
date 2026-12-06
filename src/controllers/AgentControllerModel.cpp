@@ -74,11 +74,11 @@ AgentProviderProfile coreProfile(const AgentView::ProviderDraft &draft) {
     profile.reasoningEcho = draft.reasoningEcho;
     profile.sendTemperature = draft.sendTemperature;
     profile.sendToolChoice = draft.sendToolChoice;
-    // 本机 / 云端不再由用户设：按接口地址的主机推断后写进配置，旧配置不用迁移。
-    bool loopback = false;
-    AgentProviderAdapters::validateBaseUrl(profile.baseUrl, &loopback);
-    profile.deployment = loopback ? QStringLiteral("local") : QStringLiteral("cloud");
-    profile.localHttpAllowed = loopback;
+    // 本机与局域网 / 云端不再由用户设：按接口地址的主机推断后写进配置，旧配置不用迁移。
+    bool localOrLan = false;
+    AgentProviderAdapters::validateBaseUrl(profile.baseUrl, &localOrLan);
+    profile.deployment = localOrLan ? QStringLiteral("local") : QStringLiteral("cloud");
+    profile.localHttpAllowed = localOrLan;
     return profile;
 }
 

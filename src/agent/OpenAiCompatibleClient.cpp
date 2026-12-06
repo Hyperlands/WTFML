@@ -296,8 +296,8 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
         return profile;
     }();
     QString problem;
-    bool loopback = false;
-    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, &loopback, &problem) ||
+    bool localOrLan = false;
+    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, &localOrLan, &problem) ||
         (!connectionTest &&
          !AgentProviderAdapters::validateProfile(wireProfile, &problem))) {
         Agent::Error error;
@@ -404,8 +404,8 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
         return profile;
     }();
     QString problem;
-    bool loopback = false;
-    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, &loopback, &problem)) {
+    bool localOrLan = false;
+    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, &localOrLan, &problem)) {
         emit modelsListed(request.requestId, false, {}, problem);
         return;
     }

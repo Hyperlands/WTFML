@@ -9,7 +9,7 @@
  * 还要先信任一个远端列表"，而这里要的只是省几个字。
  *
  * **表不是权限**：它给的是默认值，`AgentProviderAdapters::validateBaseUrl()` 那套
- * https / 回环规则照旧逐条生效；用户改成自建端点也照样能存。
+ * https / 本机与局域网规则照旧逐条生效；用户改成自建端点也照样能存。
  *
  * **拉不到就用这张表兜底**：设置页会先试 `GET /models`，401/网络/该厂商不支持时回落到
  * 这里的 `models`，并把失败原因按错误写在下拉下面。
@@ -18,7 +18,7 @@
  *
  * `ui/Agent*` 不许 include `src/`（见 AGENT.md §3）。这张表只是给设置页填默认值的界面数据，
  * 不参与请求构造、不参与策略判定 —— URL 合法性仍由 `src/agent/AgentProviderAdapters` 那套
- * https/回环规则逐条判，所以放在 `ui/` 这一侧、由验证工程单独断言它每一条都过得去。
+ * https / 本机与局域网规则逐条判，所以放在 `ui/` 这一侧、由验证工程单独断言它每一条都过得去。
  *
  * 订阅制/plan 类入口（OAuth 登录那种）暂不在这里 —— 见 `docs/ROADMAP.md`。
  */
@@ -61,11 +61,11 @@ AgentCatalogProvider matchBaseUrl(const QString &baseUrl);
 AgentCatalogModel findModel(const QString &providerId, const QString &modelId);
 /// 所有厂商里见过这个模型 id 的第一条（用于"用户手填了 id"时补上下文上限）。
 AgentCatalogModel findModelAnywhere(const QString &modelId);
-/// 接口地址的主机是不是本机回环（127.0.0.1 / localhost / ::1）：设置页据此显示本机或云端。
+/// 接口地址的主机是不是本机或局域网地址：设置页据此显示本机或云端。
 /// 和 `AgentProviderAdapters::validateBaseUrl()` 的判定一致；那边才是安全规则。
 bool isLocalBaseUrl(const QString &baseUrl);
 
-/// 自检：每条 baseUrl 形如 https://…/v1 或 http://127.0.0.1（本机服务），模型 id 非空且不重复，
+/// 自检：每条 baseUrl 形如 https://…/v1 或 http://127.0.0.1（本机或局域网服务），模型 id 非空且不重复，
 /// 超限值在合理范围。返回问题清单（空 = 全部通过）。给验证工程用 —— 这一层不依赖
 /// `src/agent/`，所以 URL 的完整校验仍由那边负责，这里只挡明显写错的条目。
 QStringList validate();

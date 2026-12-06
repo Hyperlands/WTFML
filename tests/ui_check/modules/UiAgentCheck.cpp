@@ -17,6 +17,7 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentSettingsPage.hpp"
 #include "AgentToolCard.hpp"
+#include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "SettingsPageParts.hpp"
 #include "Theme.hpp"
@@ -1069,9 +1070,72 @@ int UiAgentCheck() {
         check(AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://127.0.0.1:3425/v1")) &&
                   AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://localhost:1234/v1")) &&
                   AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://[::1]:8080/v1")) &&
-                  !AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("https://api.example.com/v1")) &&
-                  !AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://192.168.1.5/v1")),
-              "#456 回环地址判为本机，其余判为云端");
+                  AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://192.168.1.5/v1")) &&
+                  AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://100.98.117.121:3425/v1")) &&
+                  !AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("https://api.example.com/v1")),
+              "#594 本机与局域网地址判为本机，其余判为云端");
+        {
+            struct UrlExpectation {
+                const char *url;
+                bool expectedValid;
+                bool expectedLocal;
+            };
+            const UrlExpectation cases[] = {
+                {"http://127.0.0.1:3425/v1", true, true},
+                {"http://localhost:1234/v1", true, true},
+                {"http://[::1]:8080/v1", true, true},
+                {"http://10.0.0.2:8080/v1", true, true},
+                {"http://172.16.5.1:8080/v1", true, true},
+                {"http://192.168.1.5:3425/v1", true, true},
+                {"http://100.98.117.121:3425/v1", true, true},
+                {"http://169.254.1.1:8080/v1", true, true},
+                {"http://[fd00::1]:8080/v1", true, true},
+                {"http://[fe80::1]:8080/v1", true, true},
+                {"http://nas:8080/v1", true, true},
+                {"http://nas.local:8080/v1", true, true},
+                {"http://router.lan:8080/v1", true, true},
+                {"http://srv.home.arpa:8080/v1", true, true},
+                {"http://host.internal:8080/v1", true, true},
+                {"http://box.ts.net:8080/v1", true, true},
+                {"https://192.168.1.5:3425/v1", true, true},
+                {"http://172.32.0.1:8080/v1", false, false},
+                {"http://100.128.0.1:8080/v1", false, false},
+                {"http://8.8.8.8/v1", false, false},
+                {"http://[2606:4700::1111]:8080/v1", false, false},
+                {"http://api.example.com/v1", false, false},
+                {"https://api.example.com/v1", true, false},
+                {"https://user:pass@127.0.0.1/v1", false, false},
+                {"http://127.0.0.1/v1?x=1", false, false},
+                {"http://127.0.0.1/v1#frag", false, false},
+            };
+            bool allMatch = true;
+            QString mismatch;
+            for (const UrlExpectation &entry : cases) {
+                const QString url = QString::fromUtf8(entry.url);
+                bool adapterLocal = false;
+                const bool adapterValid = AgentProviderAdapters::validateBaseUrl(url, &adapterLocal);
+                const bool catalogLocal = AgentProviderCatalog::isLocalBaseUrl(url);
+                if (adapterValid != entry.expectedValid || adapterLocal != entry.expectedLocal ||
+                    catalogLocal != adapterLocal) {
+                    allMatch = false;
+                    mismatch = QStringLiteral("%1 (valid=%2/%3, adapterLocal=%4/%5, catalogLocal=%6)")
+                                   .arg(url)
+                                   .arg(adapterValid)
+                                   .arg(entry.expectedValid)
+                                   .arg(adapterLocal)
+                                   .arg(entry.expectedLocal)
+                                   .arg(catalogLocal);
+                    break;
+                }
+            }
+            check(allMatch, "#594 ui/AgentProviderCatalog 与 AgentProviderAdapters 对同一 URL 表判定一致",
+                  mismatch);
+        }
+        if (auto *authCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentAuthModeCombo"))) {
+            const int noneIdx = authCombo->findData(QStringLiteral("none"));
+            check(noneIdx >= 0 && authCombo->itemText(noneIdx) == QStringLiteral("不认证（仅本机或局域网）"),
+                  "#594 认证方式下拉项显示「不认证（仅本机或局域网）」");
+        }
 
         auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
         auto *baseUrl = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit"));

@@ -11,10 +11,44 @@
 #include "AgentProviderCatalog.hpp"
 
 #include <QCoreApplication>
+#include <QHostAddress>
 #include <QSet>
 #include <QUrl>
 
 namespace {
+
+bool inV4Range(quint32 address, quint32 base, int bits) {
+    const quint32 mask = bits == 0 ? 0u : (0xFFFFFFFFu << (32 - bits));
+    return (address & mask) == (base & mask);
+}
+
+bool isLocalOrLanV4(quint32 v) {
+    if (v == 0) return false;
+    return inV4Range(v, 0x7F000000u, 8) ||   // 127/8 回环
+           inV4Range(v, 0x0A000000u, 8) ||   // 10/8 私有
+           inV4Range(v, 0xAC100000u, 12) ||  // 172.16/12 私有
+           inV4Range(v, 0xC0A80000u, 16) ||  // 192.168/16 私有
+           inV4Range(v, 0x64400000u, 10) ||  // 100.64/10 CGNAT / Tailscale
+           inV4Range(v, 0xA9FE0000u, 16);    // 169.254/16 链路本地
+}
+
+bool isLocalOrLanAddress(const QHostAddress &address) {
+    if (address.protocol() == QAbstractSocket::IPv4Protocol) {
+        bool ok = false;
+        const quint32 v = address.toIPv4Address(&ok);
+        return ok && isLocalOrLanV4(v);
+    }
+    if (address.protocol() == QAbstractSocket::IPv6Protocol) {
+        if (address.isLoopback()) return true;
+        if (address.isNull() || address.isMulticast()) return false;
+        bool hasV4 = false;
+        const quint32 mapped = address.toIPv4Address(&hasV4);
+        if (hasV4) return isLocalOrLanV4(mapped);
+        return address.isInSubnet(QHostAddress(QStringLiteral("fc00::")), 7) ||
+               address.isInSubnet(QHostAddress(QStringLiteral("fe80::")), 10);
+    }
+    return false;
+}
 
 AgentCatalogModel model(const QString &id, int contextWindow, int maxOutput,
                         bool reasoning = false, const QString &name = QString()) {
@@ -146,9 +180,29 @@ QList<AgentCatalogProvider> providers() {
 }
 
 bool isLocalBaseUrl(const QString &baseUrl) {
-    const QString host = QUrl(baseUrl.trimmed()).host().toLower();
-    return host == QLatin1String("127.0.0.1") || host == QLatin1String("localhost") ||
-           host == QLatin1String("::1");
+    const QUrl url(baseUrl.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty()) return false;
+    if (!url.userInfo().isEmpty() || url.hasFragment() || !url.query().isEmpty()) return false;
+    QString host = url.host().trimmed().toLower();
+    if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']'))) {
+        host = host.mid(1, host.size() - 2);
+    }
+    if (host.isEmpty()) return false;
+
+    QHostAddress address;
+    if (address.setAddress(host)) return isLocalOrLanAddress(address);
+
+    if (host.contains(QLatin1Char(':'))) return false;
+    if (host.endsWith(QLatin1Char('.'))) host.chop(1);
+    if (host.isEmpty() || host.startsWith(QLatin1Char('.')) || host.contains(QLatin1String(".."))) {
+        return false;
+    }
+    if (!host.contains(QLatin1Char('.'))) return true;
+    return host.endsWith(QLatin1String(".local")) ||
+           host.endsWith(QLatin1String(".lan")) ||
+           host.endsWith(QLatin1String(".home.arpa")) ||
+           host.endsWith(QLatin1String(".internal")) ||
+           host.endsWith(QLatin1String(".ts.net"));
 }
 
 AgentCatalogProvider find(const QString &providerId) {

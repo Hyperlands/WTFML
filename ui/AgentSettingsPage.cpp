@@ -305,7 +305,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_authMode->setObjectName(QStringLiteral("agentAuthModeCombo"));
     m_authMode->addItem(QCoreApplication::translate("AgentSettingsPage", "Bearer 令牌"), QStringLiteral("bearer"));
     m_authMode->addItem(QCoreApplication::translate("AgentSettingsPage", "api-key 请求头"), QStringLiteral("api-key-header"));
-    m_authMode->addItem(QCoreApplication::translate("AgentSettingsPage", "不认证（仅本机）"), QStringLiteral("none"));
+    m_authMode->addItem(QCoreApplication::translate("AgentSettingsPage", "不认证（仅本机或局域网）"), QStringLiteral("none"));
     row(protocol, QCoreApplication::translate("AgentSettingsPage", "认证方式"), m_authMode, Placement::Column, QString(),
         QCoreApplication::translate("AgentSettingsPage", "多数服务使用 Bearer；Azure 等服务使用 api-key 请求头。"));
     m_stream = toggle("agentStreamCheck", true);
