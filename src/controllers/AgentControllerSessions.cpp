@@ -269,9 +269,9 @@ void AgentController::upsertPageToolCard(const AgentView::ToolCard &card) {
     if (m_page != nullptr) m_page->upsertToolCard(card);
     if (!isHudSession()) return;
     // HUD 不画工具卡，只留一行状态（方案 §4.2）：进行中写「<显示名>…」，结束就收起这一行。
-    emit hudToolStatus(card.status == AgentView::ToolCardStatus::Running
-                           ? card.title + QStringLiteral("…")
-                           : QString());
+    const bool running = card.status == AgentView::ToolCardStatus::Running;
+    emit hudToolStatus(running ? card.title + QStringLiteral("…") : QString(),
+                       running && card.mutating);
 }
 
 void AgentController::showPageApproval(const QJsonObject &request) {
@@ -508,6 +508,7 @@ QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
         card.detail = text.detail;
         card.rawDetail = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented));
         card.status = toolCardStatus(text.outcome);
+        card.mutating = toolIsMutating(message.toolName);
         cards.append(card);
     }
     return cards;

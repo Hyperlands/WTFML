@@ -72,6 +72,23 @@ inline QString toolCardTitle(const QString &wireName) {
     return spec.displayName.isEmpty() ? wireName : spec.displayName;
 }
 
+/// 这一工具的风险是不是会改东西：ReadOnly / NetworkRead 算只读，其余（Write / Destructive / Command / ExternalMcp）
+/// 算做了事。未登记的工具（含 MCP）按 ExternalMcp 算；执行控制器内置的 workflow.requestBudget / reportBlocked 算只读。
+inline bool toolIsMutating(const QString &wireName) {
+    const QString internal = AgentToolRegistry::internalName(wireName);
+    const AgentToolSpec spec = AgentToolRegistry::find(internal);
+    AgentRisk risk = spec.risk;
+    if (spec.name.isEmpty()) {
+        if (internal == QStringLiteral("workflow.requestBudget") ||
+            internal == QStringLiteral("workflow.reportBlocked")) {
+            risk = AgentRisk::ReadOnly;
+        } else {
+            risk = AgentRisk::ExternalMcp;
+        }
+    }
+    return risk != AgentRisk::ReadOnly && risk != AgentRisk::NetworkRead;
+}
+
 /// 工具结果落到卡上的状态：用户点「取消」的是 Cancelled，不画成失败。
 inline AgentView::ToolCardStatus toolCardStatus(AgentToolDetailText::Outcome outcome) {
     switch (outcome) {

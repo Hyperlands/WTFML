@@ -113,6 +113,8 @@ struct ToolCard {
     /// 原始 JSON：界面那一层要展开看全时用。
     QString rawDetail;
     ToolCardStatus status = ToolCardStatus::Pending;
+    /// 该工具风险是否可能改动状态（不是 ReadOnly / NetworkRead，含 ExternalMcp）。
+    bool mutating = false;
 };
 
 }  // namespace AgentView

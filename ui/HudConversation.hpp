@@ -40,14 +40,22 @@ public:
     HudAgentState state() const { return m_state; }
     /// 有没有东西可显示（没有就不占浮层）。
     bool hasContent() const;
+    bool isStreaming() const { return m_streaming; }
+    /// 这一段（自上次 beginTurn / 清段以来）跑过至少一次会改状态的工具（风险不是 ReadOnly / NetworkRead，含 ExternalMcp）。
+    bool usedTool() const { return m_toolUsed; }
+    /// 装好待登录那一行正在显示。
+    bool needsLogin() const { return m_loginRow != nullptr && !m_loginRow->isHidden(); }
+    /// 这一段以启动成功收尾（区别于同样进 Done 的待登录）。
+    bool launchSucceeded() const { return m_launchSucceeded; }
 
     /// 用户提交了一句：这一段已走完（Idle / Done / Failed / Cancelled）就清空另起一段；进入 Thinking。
     void beginTurn();
     void upsertMessage(const AgentView::Message &message);
     /// 指示器的提示：工具运行时把 @p displayName（去掉末尾的「…」）放进悬停提示；空串 = 工具跑完，提示清空。
+    /// @p mutating 为真表示该工具可能改动状态（风险不是 ReadOnly / NetworkRead，含 ExternalMcp），用于决定结束后是否自动收起。
     /// 回车当下指示器就出现；每句至少停 statusHoldMs() 毫秒，期间来了多句只留最新的；
     /// 出字、确认卡、进度、收尾行、收流来了立刻收起（收起优先于停留）。
-    void setToolStatus(const QString &displayName);
+    void setToolStatus(const QString &displayName, bool mutating = false);
     /// 每句状态至少停多久（毫秒）；产品里是 800，测试可注入小一点的值。
     void setStatusHoldMs(int ms);
     int statusHoldMs() const { return m_statusHoldMs; }
@@ -140,6 +148,8 @@ private:
     QString m_progressName;
     bool m_streaming = false;
     bool m_stopRequested = false;
+    bool m_toolUsed = false;
+    bool m_launchSucceeded = false;
     bool m_stickToBottom = true;  ///< 停在底部（差 8 px 以内）才跟着新内容滚
     QString m_modelError;
 };

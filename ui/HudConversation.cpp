@@ -378,12 +378,16 @@ void HudConversation::clearSegment() {
     m_endRow->hide();
     m_progress->hide();
     m_progressKind = Progress::None;
+    m_toolUsed = false;
+    m_launchSucceeded = false;
     m_modelError.clear();
 }
 
 void HudConversation::beginTurn() {
     if (hudAgentSegmentOver(m_state)) clearSegment();
     m_stopRequested = false;
+    m_toolUsed = false;
+    m_launchSucceeded = false;
     m_modelError.clear();
     m_stickToBottom = true;  // 用户刚说了一句：回到底部看回话
     m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
@@ -438,9 +442,10 @@ void HudConversation::upsertMessage(const AgentView::Message &message) {
     touched();
 }
 
-void HudConversation::setToolStatus(const QString &displayName) {
+void HudConversation::setToolStatus(const QString &displayName, bool mutating) {
     QString name = displayName.trimmed();
     if (name.endsWith(QChar(0x2026))) name.chop(1);  // 悬停提示里不带「…」
+    if (!name.isEmpty() && mutating) m_toolUsed = true;
     showStatus(name);  // 空串 = 工具跑完，回到只有动画、没有提示的「想着」
 }
 
@@ -558,6 +563,7 @@ void HudConversation::showProgressStep(const QString &step) {
 void HudConversation::setInstallProgress(const QString &instanceName, const QString &step, int percent, bool waiting) {
     Q_UNUSED(percent);
     m_progressKind = Progress::Install;
+    m_launchSucceeded = false;
     m_progressName = instanceName;
     m_progressTitle->setText(waiting ? tr("排队中") : tr("安装 %1").arg(instanceName));
     showProgressStep(step);
@@ -572,6 +578,7 @@ void HudConversation::setInstallProgress(const QString &instanceName, const QStr
 void HudConversation::setLaunchProgress(const QString &instanceName, const QString &step, int percent) {
     Q_UNUSED(percent);
     m_progressKind = Progress::Launch;
+    m_launchSucceeded = false;
     m_progressName = instanceName;
     m_progressTitle->setText(tr("启动 %1").arg(instanceName));
     showProgressStep(step);
@@ -591,6 +598,7 @@ void HudConversation::setLaunchResult(bool started, const QString &reason) {
     m_progress->hide();
     m_progressKind = Progress::None;
     hideStatus();
+    m_launchSucceeded = true;
     setState(HudAgentState::Done);
     touched();
 }
@@ -608,6 +616,7 @@ void HudConversation::showEnd(const QString &text, bool failure) {
 void HudConversation::setFailed(const QString &reason) {
     m_progress->hide();
     m_progressKind = Progress::None;
+    m_launchSucceeded = false;
     m_card->hide();
     showEnd(reason, true);
     setState(HudAgentState::Failed);
@@ -617,6 +626,7 @@ void HudConversation::setFailed(const QString &reason) {
 void HudConversation::setInstallCancelled() {
     m_progress->hide();
     m_progressKind = Progress::None;
+    m_launchSucceeded = false;
     showEnd(tr("已取消安装。"), false);
     setState(HudAgentState::Cancelled);
     touched();
@@ -626,6 +636,7 @@ void HudConversation::setLaunchNeedsLogin(const QString &name) {
     Q_UNUSED(name);
     m_progress->hide();
     m_progressKind = Progress::None;
+    m_launchSucceeded = false;
     m_loginText->setText(tr("尚未登录账号"));
     m_loginRow->show();
     hideStatus();

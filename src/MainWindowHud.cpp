@@ -190,14 +190,24 @@ void MainWindow::setupHud() {
     connect(m_launcherManager, &LauncherManager::gameStarted, this, syncPin);
     connect(m_launcherManager, &LauncherManager::gameFinished, this, syncPin);
 
-    // 启动失败：HUD 还在显示（没有弹提示把它展开）时，在下方浮层说一句原因。
+    // 点 ▷ 直接启动的结果：失败在下方浮层出一行原因；成功时若对话浮层正开着且不在进行中的状态，按启动成功收尾（停留后自动收起）。
     Tasks::TaskManager *tasks = m_activityCenter->tasks();
     connect(tasks, &Tasks::TaskManager::taskFinished, this, [this, tasks](Tasks::TaskId id, bool success) {
-        if (success || activeSurface() != m_hud || !m_hud->isVisible()) return;
-        // 装完自动启动的那一次：失败原因已在对话区那一行，列表上方不再重复。
+        if (activeSurface() != m_hud) return;
+        // 装完自动启动 / 智能体启动的那一次由 PlayAfterInstall::launchResult 报给 HUD，这里不重复。
         if (m_playAfterInstall->ownsLaunchTask(id)) return;
         const Tasks::TaskSnapshot task = tasks->snapshot(id);
-        if (task.kind == Tasks::TaskKind::Launch && task.state == Tasks::TaskState::Failed) {
+        if (task.kind != Tasks::TaskKind::Launch) return;
+        if (success) {
+            const HudAgentState st = m_hud->agentState();
+            if (!m_hud->isConversationCollapsed() && m_hud->conversation()->hasContent() &&
+                st != HudAgentState::Thinking && st != HudAgentState::Confirming &&
+                st != HudAgentState::Installing && st != HudAgentState::Launching) {
+                m_hud->setLaunchResult(true);
+            }
+            return;
+        }
+        if (m_hud->isVisible() && task.state == Tasks::TaskState::Failed) {
             m_hud->showLaunchFailure(task.errorSummary);
         }
     });
