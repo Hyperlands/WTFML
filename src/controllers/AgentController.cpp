@@ -321,6 +321,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         card.rawDetail = QString::fromUtf8(
             QJsonDocument(call.arguments).toJson(QJsonDocument::Indented));
         card.status = AgentView::ToolCardStatus::Running;
+        card.mutating = toolIsMutating(call.name);
         upsertPageToolCard(card);
     });
     connect(m_loop, &AgentLoop::toolCallFinished, this,
@@ -337,6 +338,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 card.rawDetail = QString::fromUtf8(
                     QJsonDocument(result.data).toJson(QJsonDocument::Indented));
                 card.status = toolCardStatus(text.outcome);
+                card.mutating = toolIsMutating(call.name);
                 upsertPageToolCard(card);
             });
     connect(m_loop, &AgentLoop::toolCallFinished, this,

@@ -1392,7 +1392,7 @@ int UiHudChecks(QApplication &app) {
         submit(QStringLiteral("再启动一次"));
         hud.setAgentStreaming(true);
         hud.showAgentMessage(msg(QStringLiteral("u-race"), true, QStringLiteral("再启动一次")));
-        hud.showToolStatus(QStringLiteral("启动实例…"));
+        hud.showToolStatus(QStringLiteral("启动实例…"), true);
         hud.setLaunchProgress(QStringLiteral("实例 0"), QString(), -1);
         hud.setLaunchResult(true);
         pump();
@@ -1437,21 +1437,21 @@ int UiHudChecks(QApplication &app) {
         pump();
         check(hud.agentState() == State::Done && panel->isVisible() && !hud.isConversationCollapsed(),
               "315：装好待登录不自动收起");
-        submit(QStringLiteral("查一下实例"));
+        submit(QStringLiteral("改一下配置"));
         hud.setAgentStreaming(true);
-        hud.showToolStatus(QStringLiteral("查看实例"));
+        hud.showToolStatus(QStringLiteral("写入文件…"), true);
         hud.showToolStatus(QString());
-        hud.showAgentMessage(msg(QStringLiteral("a-login-tool"), false, QStringLiteral("共有 1 个实例。")));
+        hud.showAgentMessage(msg(QStringLiteral("a-login-tool"), false, QStringLiteral("已更新配置。")));
         hud.setAgentStreaming(false);
         pump();
         waitMs(kTaskMs + 120);
         pump();
         check(panel->isVisible() && !hud.isConversationCollapsed(),
-              "315：待登录行仍在场时跑过工具也不自动收起");
+              "315：待登录行仍在场时跑过写入工具也不自动收起");
         hud.clearLaunchNeedsLogin();
         pump();
 
-        // 4. 纯聊天（没跑工具）不自动收起；跑过工具的正常结束会收起
+        // 4. 纯聊天（没跑工具）与只跑过只读工具不自动收起；跑过写入工具的正常结束会收起
         submit(QStringLiteral("你好"));
         hud.setAgentStreaming(true);
         hud.showAgentMessage(msg(QStringLiteral("u-chat"), true, QStringLiteral("你好")));
@@ -1460,25 +1460,41 @@ int UiHudChecks(QApplication &app) {
         pump();
         waitMs(kTaskMs + 120);
         pump();
-        check(hud.agentState() == State::Asking && panel->isVisible() && !hud.isConversationCollapsed(),
+        check(hud.agentState() == State::Asking && !conv->usedTool() && panel->isVisible() &&
+                  !hud.isConversationCollapsed(),
               "315：纯聊天回答（未跑工具）不自动收起");
 
-        submit(QStringLiteral("列出已有实例"));
+        submit(QStringLiteral("ATM10 最新版是多少"));
         hud.setAgentStreaming(true);
-        hud.showAgentMessage(msg(QStringLiteral("u-tool"), true, QStringLiteral("列出已有实例")));
-        hud.showToolStatus(QStringLiteral("查看实例…"));
+        hud.showAgentMessage(msg(QStringLiteral("u-readonly"), true, QStringLiteral("ATM10 最新版是多少")));
+        hud.showToolStatus(QStringLiteral("查看整合包版本…"), false);
         hud.showToolStatus(QString());
-        hud.showAgentMessage(msg(QStringLiteral("a-tool"), false, QStringLiteral("当前有实例 0。")));
+        hud.showAgentMessage(msg(QStringLiteral("a-readonly"), false, QStringLiteral("最新版是 8.6。")));
+        hud.setAgentStreaming(false);
+        pump();
+        waitMs(kTaskMs + 120);
+        pump();
+        check(hud.agentState() == State::Asking && !conv->usedTool() && panel->isVisible() &&
+                  !hud.isConversationCollapsed(),
+              "315：只跑过只读工具的 Asking 不自动收起");
+
+        submit(QStringLiteral("帮我改个配置"));
+        hud.setAgentStreaming(true);
+        hud.showAgentMessage(msg(QStringLiteral("u-tool"), true, QStringLiteral("帮我改个配置")));
+        hud.showToolStatus(QStringLiteral("写入文件…"), true);
+        hud.showToolStatus(QString());
+        hud.showAgentMessage(msg(QStringLiteral("a-tool"), false, QStringLiteral("已修改完成。")));
         hud.setAgentStreaming(false);
         pump();
         waitMs(kLaunchMs);  // 比启动时长久，但未满任务时长
         pump();
-        check(panel->isVisible() && !hud.isConversationCollapsed(),
-              "315：跑过工具的回答未满任务时长时不提前收起");
+        check(hud.agentState() == State::Asking && conv->usedTool() && panel->isVisible() &&
+                  !hud.isConversationCollapsed(),
+              "315：跑过写入工具的回答未满任务时长时不提前收起");
         waitMs(kTaskMs);
         pump();
         check(!panel->isVisible() && hud.isConversationCollapsed(),
-              "315：跑过工具的正常结束安静满 N 后自动收起");
+              "315：跑过写入工具的 Asking 安静满 N 后自动收起");
 
         // 5. 已取消安装（Cancelled）自动收起
         submit(QStringLiteral("装一个整合包"));
@@ -1547,7 +1563,7 @@ int UiHudChecks(QApplication &app) {
         check(panel->isVisible() && !hud.isConversationCollapsed() && hud.agentState() == State::Thinking,
               "315：收起后提交新的一句会展开");
         hud.setAgentStreaming(true);
-        hud.showToolStatus(QStringLiteral("查看实例"));
+        hud.showToolStatus(QStringLiteral("写入文件…"), true);
         hud.showAgentMessage(msg(QStringLiteral("a-reopen"), false, QStringLiteral("完成。")));
         hud.setAgentStreaming(false);
         pump();

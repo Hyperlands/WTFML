@@ -442,10 +442,10 @@ void HudConversation::upsertMessage(const AgentView::Message &message) {
     touched();
 }
 
-void HudConversation::setToolStatus(const QString &displayName) {
+void HudConversation::setToolStatus(const QString &displayName, bool mutating) {
     QString name = displayName.trimmed();
     if (name.endsWith(QChar(0x2026))) name.chop(1);  // 悬停提示里不带「…」
-    if (!name.isEmpty()) m_toolUsed = true;
+    if (!name.isEmpty() && mutating) m_toolUsed = true;
     showStatus(name);  // 空串 = 工具跑完，回到只有动画、没有提示的「想着」
 }
 

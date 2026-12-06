@@ -178,7 +178,8 @@ signals:
     // ---------- HUD 的输出（与 `m_page->…` 并列发，只在当前会话是 HUD 会话时） ----------
     void hudMessage(AgentView::Message message);
     /// 一行工具状态（「正在查看实例…」）；结束时发空串，表示这一行收起。
-    void hudToolStatus(const QString &text);
+    /// @p mutating 为真表示该工具的风险不是 ReadOnly / NetworkRead（含 ExternalMcp）。
+    void hudToolStatus(const QString &text, bool mutating = false);
     void hudApproval(const QJsonObject &request);
     void hudApprovalHidden();
     void hudStreaming(bool streaming);

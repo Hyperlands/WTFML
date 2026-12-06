@@ -72,15 +72,18 @@ public:
         ++starts;
         const bool hold = holdNext;
         holdNext = false;
-        if (toolNext) {  // 先调一次工具（play.instances，不审批），下一轮再回正文
+        if (toolNext || !toolNameNext.isEmpty()) {  // 先调一次工具，下一轮再回正文
+            const QString tool = toolNameNext.isEmpty() ? QStringLiteral("play.instances") : toolNameNext;
             toolNext = false;
-            QTimer::singleShot(0, this, [this, request] {
+            toolNameNext.clear();
+            const int seq = ++toolSeq;
+            QTimer::singleShot(0, this, [this, request, tool, seq] {
                 Agent::ModelReply reply;
                 reply.message.role = Agent::Role::Assistant;
                 reply.message.status = Agent::MessageStatus::Complete;
                 Agent::ToolCall call;
-                call.id = QStringLiteral("hud-u3-call");
-                call.name = QStringLiteral("play.instances");
+                call.id = QStringLiteral("hud-u3-call-%1").arg(seq);
+                call.name = tool;
                 reply.message.toolCalls.append(call);
                 emit finished(request.requestId, reply);
             });
@@ -102,8 +105,10 @@ public:
         emit connectionTested(request.requestId, true, 200, QString());
     }
     int starts = 0;
+    int toolSeq = 0;
     bool holdNext = false;
     bool toolNext = false;
+    QString toolNameNext;
 };
 
 /// 在 HUD 输入框里打一句回车（走 HudWindow 自己的提交路径）。
@@ -680,6 +685,41 @@ int MwHudChecks(QApplication &app) {
             settle();
             check(!hud->belowPanel()->isVisible() && hud->isConversationCollapsed(),
                   "315-▷ 浮层已收起时再直接启动成功：不把旧对话顶开");
+
+            // 风险分级接线：只读（ReadOnly）与联网读（NetworkRead）不收起，写入（Write）与外部 MCP（ExternalMcp）收起。
+            const auto runToolTurn = [&](const QString &toolName, const QString &prompt) {
+                model->toolNameNext = toolName;
+                submitOnHud(hud, prompt);
+                return loopIs(AgentLoop::State::Completed);
+            };
+            check(runToolTurn(QStringLiteral("play.instances"), QStringLiteral("有哪些实例")),
+                  "315-风险 ReadOnly：play.instances 回合跑完");
+            settle();
+            waitUntil([] { return false; }, 360);
+            check(!conv->usedTool() && hud->belowPanel()->isVisible() && !hud->isConversationCollapsed(),
+                  "315-风险 ReadOnly：只跑只读工具的 Asking 不自动收起");
+
+            check(runToolTurn(QStringLiteral("play.modpackVersions"), QStringLiteral("查版本")),
+                  "315-风险 NetworkRead：play.modpackVersions 回合跑完");
+            settle();
+            waitUntil([] { return false; }, 360);
+            check(!conv->usedTool() && hud->belowPanel()->isVisible() && !hud->isConversationCollapsed(),
+                  "315-风险 NetworkRead：只跑联网读工具的 Asking 不自动收起");
+
+            check(runToolTurn(QStringLiteral("fs.write"), QStringLiteral("改配置")),
+                  "315-风险 Write：fs.write 回合跑完");
+            settle();
+            check(conv->usedTool(), "315-风险 Write：标记为会改动状态");
+            check(waitUntil([&] { return !hud->belowPanel()->isVisible() && hud->isConversationCollapsed(); }, 1500),
+                  "315-风险 Write：跑过写入工具的 Asking 停留满 N 后自动收起");
+
+            check(runToolTurn(QStringLiteral("mcp__demo__act"), QStringLiteral("外部工具")),
+                  "315-风险 ExternalMcp：mcp 工具回合跑完");
+            settle();
+            check(conv->usedTool(), "315-风险 ExternalMcp：外部工具按会改算");
+            check(waitUntil([&] { return !hud->belowPanel()->isVisible() && hud->isConversationCollapsed(); }, 1500),
+                  "315-风险 ExternalMcp：跑过外部 MCP 工具的 Asking 停留满 N 后自动收起");
+
             hud->setAutoCollapseMs(origLaunchMs, origTaskMs);
         }
 

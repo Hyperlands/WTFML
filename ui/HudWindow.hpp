@@ -140,8 +140,8 @@ public:
 public slots:
     // ---- B7 直连 AgentController 的 hud* 信号（一一对应） ----
     void showAgentMessage(const AgentView::Message &message);
-    /// 工具状态行：`displayName` 加「…」；空串收起。
-    void showToolStatus(const QString &displayName);
+    /// 工具状态行：`displayName` 加「…」；空串收起。@p mutating 为真表示该工具会改动状态（非 ReadOnly / NetworkRead）。
+    void showToolStatus(const QString &displayName, bool mutating = false);
     /// 确认卡：带 `play` 对象是「安装并启动」卡，否则是通用审批卡。
     void showApproval(const QJsonObject &request);
     void hideApproval();

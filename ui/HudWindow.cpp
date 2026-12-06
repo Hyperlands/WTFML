@@ -957,7 +957,9 @@ void HudWindow::queueFitPanel() {
 
 void HudWindow::showAgentMessage(const AgentView::Message &message) { m_conv->upsertMessage(message); }
 
-void HudWindow::showToolStatus(const QString &displayName) { m_conv->setToolStatus(displayName); }
+void HudWindow::showToolStatus(const QString &displayName, bool mutating) {
+    m_conv->setToolStatus(displayName, mutating);
+}
 
 void HudWindow::showApproval(const QJsonObject &request) { m_conv->showApproval(request); }
 
