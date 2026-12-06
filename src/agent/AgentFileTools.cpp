@@ -67,6 +67,21 @@ QString AgentFileTools::relativeToInstanceRoot(const QString &root, const QStrin
     return stripInstancePrefix(root, relativePath);
 }
 
+bool AgentFileTools::resolveInstancePath(const QString &root, const QString &relativePath,
+                                         bool expectDirectory, AgentWinPath::Info *info,
+                                         QString *resolvedRelative, QString *problem,
+                                         QString *errorCode) {
+    // 四个工具共用这一份：以前 `fs.listNames` 与 `fs.list` 各走一条，同一个 `versions`
+    // 一个回成功、一个回 not_found（#303）。
+    const QString relative = stripInstancePrefix(root, relativePath);
+    if (resolvedRelative != nullptr) *resolvedRelative = relative;
+    if (isRootPath(relative)) {
+        return AgentWinPath::resolveRoot(root, info, problem, errorCode);
+    }
+    return AgentWinPath::resolveExisting(root, relative, expectDirectory, info, problem,
+                                         errorCode);
+}
+
 int AgentFileTools::maxReadBytes() { return 1024 * 1024; }
 int AgentFileTools::maxInlineBytes() { return 256 * 1024; }
 int AgentFileTools::maxListEntries() { return 2000; }
@@ -83,10 +98,8 @@ AgentDirMetadata AgentFileTools::list(const QString &root, const QString &relati
                                       QString *problem, QString *errorCode) const {
     AgentDirMetadata result;
     AgentWinPath::Info info;
-    const QString relative = stripInstancePrefix(root, relativePath);
-    const bool isRoot = isRootPath(relative);
-    if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem, errorCode)
-               : !AgentWinPath::resolveExisting(root, relative, true, &info, problem, errorCode)) {
+    QString relative;
+    if (!resolveInstancePath(root, relativePath, true, &info, &relative, problem, errorCode)) {
         return result;
     }
     result.exists = true;
@@ -123,10 +136,8 @@ QList<AgentFileNameEntry> AgentFileTools::listNames(const QString &root,
     QList<AgentFileNameEntry> result;
     if (truncated != nullptr) *truncated = false;
     AgentWinPath::Info info;
-    const QString relative = stripInstancePrefix(root, relativePath);
-    const bool isRoot = isRootPath(relative);
-    if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem, errorCode)
-               : !AgentWinPath::resolveExisting(root, relative, true, &info, problem, errorCode)) {
+    QString relative;
+    if (!resolveInstancePath(root, relativePath, true, &info, &relative, problem, errorCode)) {
         return result;
     }
     const int cap = qBound(1, limit, maxListEntries());
@@ -152,8 +163,7 @@ AgentFileReadResult AgentFileTools::read(const QString &root, const QString &rel
     AgentWinPath::Info info;
     QString problem;
     QString errorCode;
-    const QString relative = stripInstancePrefix(root, relativePath);
-    if (!AgentWinPath::resolveExisting(root, relative, false, &info, &problem, &errorCode)) {
+    if (!resolveInstancePath(root, relativePath, false, &info, nullptr, &problem, &errorCode)) {
         result.errorCode = errorCode;
         result.error = makeError(Agent::ErrorKind::ToolError, problem);
         return result;

@@ -30,6 +30,37 @@ QJsonObject planEgress() {
                        {QStringLiteral("reason"), QCoreApplication::translate("AgentWorkflowEngine", "计划不含文件内容")}};
 }
 
+/// 计划步骤数组的 Schema：`workflow.submitPlan` 与 `workflow.amendPlan` 共用一份。
+QJsonObject stepsArraySchema() {
+    // 不再卡 20 步（2026-11-27 产品确认）：模组多的整合包要能一次列完。
+    return QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("array")},
+            {QStringLiteral("minItems"), 1},
+            {QStringLiteral("items"),
+             QJsonObject{
+                 {QStringLiteral("type"), QStringLiteral("object")},
+                 {QStringLiteral("required"),
+                  QJsonArray::fromStringList({QStringLiteral("tool"),
+                                              QStringLiteral("arguments"),
+                                              QStringLiteral("reason")})},
+                 {QStringLiteral("properties"),
+                  QJsonObject{
+                      {QStringLiteral("tool"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 64}}},
+                      {QStringLiteral("arguments"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}},
+                      {QStringLiteral("reason"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 300}}},
+                      {QStringLiteral("verify"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
+                      {QStringLiteral("rollback"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 300}}}}},
+                 {QStringLiteral("additionalProperties"), false}}}};
+}
+
 }  // namespace
 
 QList<AgentToolSpec> AgentWorkflowEngine::specs() {
@@ -42,34 +73,22 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                      {{QStringLiteral("goal"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                    {QStringLiteral("maxLength"), 500}}},
-                      {QStringLiteral("steps"),
-                       // 不再卡 20 步（2026-11-27 产品确认）：模组多的整合包要能一次列完。
-                       QJsonObject{
-                           {QStringLiteral("type"), QStringLiteral("array")},
-                           {QStringLiteral("minItems"), 1},
-                           {QStringLiteral("items"),
-                            QJsonObject{
-                                {QStringLiteral("type"), QStringLiteral("object")},
-                                {QStringLiteral("required"),
-                                 QJsonArray::fromStringList({QStringLiteral("tool"),
-                                                             QStringLiteral("arguments"),
-                                                             QStringLiteral("reason")})},
-                                {QStringLiteral("properties"),
-                                 QJsonObject{
-                                     {QStringLiteral("tool"),
-                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                                  {QStringLiteral("maxLength"), 64}}},
-                                     {QStringLiteral("arguments"),
-                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}},
-                                     {QStringLiteral("reason"),
-                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                                  {QStringLiteral("maxLength"), 300}}},
-                                     {QStringLiteral("verify"),
-                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
-                                     {QStringLiteral("rollback"),
-                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                                  {QStringLiteral("maxLength"), 300}}}}},
-                                {QStringLiteral("additionalProperties"), false}}}}}})});
+                      {QStringLiteral("steps"), stepsArraySchema()}})});
+    // #304：一步失败之后不重开事务、不重交整份计划 —— 只改还没执行的那几格。
+    list.append(AgentToolSpec{
+        QStringLiteral("workflow.amendPlan"),
+        QCoreApplication::translate("AgentWorkflowEngine", "修改剩余计划步骤"),
+        QStringLiteral("Replace only the plan steps that have not run yet, keeping the executed steps, "
+                       "the completed-step results and the open repair transaction. Pass planSteps for the "
+                       "remaining work (same step shape as workflow.submitPlan). The approved state is dropped: "
+                       "the user approves the new remaining steps once, and the step index continues from where "
+                       "it stopped. Use this instead of resubmitting the whole plan after one step fails."),
+        AgentRisk::ReadOnly,
+        objectSchema({QStringLiteral("planSteps")},
+                     {{QStringLiteral("planSteps"), stepsArraySchema()},
+                      {QStringLiteral("reason"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 300}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("workflow.finish"), QCoreApplication::translate("AgentWorkflowEngine", "提交完成报告"),
         QStringLiteral("Submit the completion report after local checks (approved plan, verification step, and evidence). "
@@ -121,6 +140,7 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
 
 bool AgentWorkflowEngine::isWorkflowTool(const QString &internalName) {
     return internalName == QStringLiteral("workflow.submitPlan") ||
+           internalName == QStringLiteral("workflow.amendPlan") ||
            internalName == QStringLiteral("workflow.finish") ||
            internalName == QStringLiteral("workflow.startNewIncident");
 }
@@ -171,6 +191,7 @@ AgentToolResult AgentWorkflowEngine::invoke(const Agent::ToolCall &call) {
                            QStringLiteral("unsupported_operation"));
     }
     if (internal == QStringLiteral("workflow.submitPlan")) return handleSubmitPlan(call);
+    if (internal == QStringLiteral("workflow.amendPlan")) return handleAmendPlan(call);
     if (internal == QStringLiteral("workflow.finish")) return handleFinish(call);
     if (internal == QStringLiteral("workflow.startNewIncident")) {
         return handleStartNewIncident(call);
@@ -179,10 +200,9 @@ AgentToolResult AgentWorkflowEngine::invoke(const Agent::ToolCall &call) {
                        QStringLiteral("unsupported_operation"));
 }
 
-AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &call) {
-    const QString goal = call.arguments.value(QStringLiteral("goal")).toString();
+QList<AgentPlanStep> AgentWorkflowEngine::stepsFrom(const QJsonArray &array) {
     QList<AgentPlanStep> steps;
-    for (const QJsonValue &value : call.arguments.value(QStringLiteral("steps")).toArray()) {
+    for (const QJsonValue &value : array) {
         const QJsonObject object = value.toObject();
         AgentPlanStep step;
         step.tool = AgentToolRegistry::internalName(
@@ -192,6 +212,44 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
         step.verify = object.value(QStringLiteral("verify")).toBool(false);
         steps.append(step);
     }
+    return steps;
+}
+
+AgentToolResult AgentWorkflowEngine::planCard(const Agent::ToolCall &call, const QString &goal,
+                                              const QList<AgentPlanStep> &steps) {
+    Pending pending;
+    pending.goal = goal;
+    pending.steps = steps;
+    const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QJsonObject request = AgentApprovalPolicy::request(
+        call.name, QCoreApplication::translate("AgentWorkflowEngine", "修复计划"),
+        m_instanceName ? m_instanceName() : QString(), goal,
+        m_workflow->planPreview(), QString(),
+        QCoreApplication::translate("AgentWorkflowEngine", "开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。"),
+        planEgress());
+    request.insert(QStringLiteral("approvalId"), approvalId);
+    request.insert(QStringLiteral("plan"), m_workflow->planJson());
+    // 每一步执行时还会不会单独弹卡（决定 2 的逐次清单）：用户在批准之前就能看到。
+    // 与 `plan.steps` 同序同长；界面上的标注归 C1-2，这里只给数据。
+    QJsonArray confirmEachTime;
+    for (const AgentPlanStep &step : steps) {
+        Agent::ToolCall stepCall;
+        stepCall.name = step.tool;
+        stepCall.arguments = step.arguments;
+        confirmEachTime.append(AgentApprovalPolicy::alwaysConfirm(stepCall));
+    }
+    request.insert(QStringLiteral("confirmEachTime"), confirmEachTime);
+    m_pending.insert(approvalId, pending);
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::ApprovalRequired;
+    result.summary = QCoreApplication::translate("AgentWorkflowEngine", "待批准计划：%1（%2 步）").arg(goal).arg(steps.size());
+    result.approval = request;
+    return result;
+}
+
+AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &call) {
+    const QString goal = call.arguments.value(QStringLiteral("goal")).toString();
+    const QList<AgentPlanStep> steps = stepsFrom(call.arguments.value(QStringLiteral("steps")).toArray());
     const auto stage = m_workflow->stage();
     if (m_workflow->planApproved() &&
         (stage == AgentWorkflowStage::Execute || stage == AgentWorkflowStage::Verify)) {
@@ -232,34 +290,41 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
         // 计划被本地校验拒收属于参数问题：模型改完可以再交，不该按"到此为止"封口。
         return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("invalid_arguments"));
     }
-    Pending pending;
-    pending.goal = goal;
-    pending.steps = steps;
-    const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    QJsonObject request = AgentApprovalPolicy::request(
-        call.name, QCoreApplication::translate("AgentWorkflowEngine", "修复计划"),
-        m_instanceName ? m_instanceName() : QString(), goal,
-        m_workflow->planPreview(), QString(),
-        QCoreApplication::translate("AgentWorkflowEngine", "开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。"),
-        planEgress());
-    request.insert(QStringLiteral("approvalId"), approvalId);
-    request.insert(QStringLiteral("plan"), m_workflow->planJson());
-    // 每一步执行时还会不会单独弹卡（决定 2 的逐次清单）：用户在批准之前就能看到。
-    // 与 `plan.steps` 同序同长；界面上的标注归 C1-2，这里只给数据。
-    QJsonArray confirmEachTime;
-    for (const AgentPlanStep &step : steps) {
-        Agent::ToolCall stepCall;
-        stepCall.name = step.tool;
-        stepCall.arguments = step.arguments;
-        confirmEachTime.append(AgentApprovalPolicy::alwaysConfirm(stepCall));
+    return planCard(call, goal, m_workflow->planSteps());
+}
+
+AgentToolResult AgentWorkflowEngine::handleAmendPlan(const Agent::ToolCall &call) {
+    // 先判能不能改：不能改就别把新步骤读进来，报错里也不该混进"你交的步骤哪一行不对"。
+    if (!m_workflow->canAmendPlan()) {
+        AgentToolResult out = errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate(
+                "AgentWorkflowEngine",
+                "现在没有可改的计划：只有已批准、还没全部执行完的计划才能改剩下的步骤。"
+                "还没提交过计划就先 workflow.submitPlan；计划已收尾就重新提交整份。"),
+            QStringLiteral("missing_required_context"));
+        out.data.insert(QStringLiteral("canAmendPlan"), false);
+        return out;
     }
-    request.insert(QStringLiteral("confirmEachTime"), confirmEachTime);
-    m_pending.insert(approvalId, pending);
-    AgentToolResult result;
-    result.status = AgentToolResult::Status::ApprovalRequired;
-    result.summary = QCoreApplication::translate("AgentWorkflowEngine", "待批准计划：%1（%2 步）").arg(goal).arg(steps.size());
-    result.approval = request;
-    return result;
+    const QList<AgentPlanStep> steps =
+        stepsFrom(call.arguments.value(QStringLiteral("planSteps")).toArray());
+    const AgentApprovalPolicy::Verdict verdict =
+        AgentApprovalPolicy::decide(call, AgentApprovalPolicy::Context{});
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("unsupported_operation"));
+    }
+    QString problem;
+    const int executed = m_workflow->nextStepIndex();
+    const QString goal = m_workflow->planGoal();
+    if (!m_workflow->amendPlan(steps, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("invalid_arguments"));
+    }
+    AgentToolResult card = planCard(call, goal, m_workflow->planSteps());
+    card.data.insert(QStringLiteral("amended"), true);
+    card.data.insert(QStringLiteral("executedSteps"), executed);
+    card.data.insert(QStringLiteral("remainingSteps"), int(steps.size()));
+    return card;
 }
 
 AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {

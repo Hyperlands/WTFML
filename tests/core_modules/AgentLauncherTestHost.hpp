@@ -229,12 +229,22 @@ public:
                               QString *problem) override {
         Q_UNUSED(minecraftVersion);
         Q_UNUSED(loaderKind);
-        Q_UNUSED(problem);
+        if (!loaderInstallStarts) {
+            if (problem != nullptr) *problem = loaderInstallProblem;
+            return false;
+        }
         installedLoader = loaderVersion;
-        if (done) done(true, QStringLiteral("fabric-loader-%1-26.2").arg(loaderVersion), QString());
+        if (done) {
+            done(loaderInstallOk,
+                 QStringLiteral("fabric-loader-%1-26.2").arg(loaderVersion),
+                 loaderInstallOk ? QString() : loaderInstallProblem);
+        }
         return true;
     }
     QString installedLoader;
+    bool loaderInstallStarts = true;
+    bool loaderInstallOk = true;
+    QString loaderInstallProblem;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
                         QList<bool> *stableOut, QString *problem) override {

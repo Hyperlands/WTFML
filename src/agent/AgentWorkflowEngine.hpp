@@ -27,7 +27,6 @@ public:
 
     static QList<AgentToolSpec> specs();
     static bool isWorkflowTool(const QString &internalName);
-
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
@@ -46,6 +45,13 @@ private:
     };
 
     AgentToolResult handleSubmitPlan(const Agent::ToolCall &call);
+    /// 计划跑推一半失败后改剩下那几格：不重开事务，已执行的步骤与证据留着（#304）。
+    AgentToolResult handleAmendPlan(const Agent::ToolCall &call);
+    /// `submitPlan` 与 `amendPlan` 共用的步骤解析。
+    static QList<AgentPlanStep> stepsFrom(const QJsonArray &array);
+    /// 计划卡（两个工具共用）；@p plan 是工作流里刚装好的那份。
+    AgentToolResult planCard(const Agent::ToolCall &call, const QString &goal,
+                             const QList<AgentPlanStep> &steps);
     AgentToolResult handleFinish(const Agent::ToolCall &call);
     AgentToolResult handleStartNewIncident(const Agent::ToolCall &call);
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,

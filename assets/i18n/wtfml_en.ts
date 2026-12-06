@@ -728,8 +728,16 @@ Select "Sign out" to try again.</translation>
             <translation>Current mode (%1) is read-only; write actions aren't allowed.</translation>
         </message>
         <message>
-            <source>工作流已失败，不能继续写入。请说明失败原因并重新提交计划。</source>
-            <translation>Workflow failed; can't continue writing. Explain the failure and submit a new plan.</translation>
+            <source>计划已停在这一步，不能再写入：%1</source>
+            <translation>The plan stopped at this step and can't write any further: %1</translation>
+        </message>
+        <message>
+            <source>（没记到失败原因）</source>
+            <translation>(no failure reason recorded)</translation>
+        </message>
+        <message>
+            <source>。现在能做的：用 workflow.amendPlan 交上剩下的步骤（已执行的不动、事务不重开），或者 repair.finish 收尾（回滚）。若要改整份计划，先回滚再重新提交。</source>
+            <translation>. What you can do now: pass the remaining steps to workflow.amendPlan (executed steps stay, the transaction is not reopened), or finish with repair.finish (rollback). To change the whole plan, roll back first and submit it again.</translation>
         </message>
         <message>
             <source>未知工具。</source>
@@ -1356,6 +1364,18 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>修复事务进行中，不能直接写入原实例。请带 workspaceId 写入工作区。</source>
             <translation>Repair transaction in progress; pass workspaceId to write to the workspace instead of the original instance.</translation>
+        </message>
+        <message>
+            <source>实例根目录</source>
+            <translation>the instance root</translation>
+        </message>
+        <message>
+            <source>%1（解析到的相对路径：%2，相对的是锁定实例%3的目录，不是游戏目录）</source>
+            <translation>%1 (resolved relative path: %2, relative to the locked instance%3 directory, not the game folder)</translation>
+        </message>
+        <message>
+            <source>。实例根用 "."；列整个游戏目录的 versions/ 不在这些工具的范围内。</source>
+            <translation>. Use "." for the instance root; listing versions/ in the game folder is outside these tools.</translation>
         </message>
         <message>
             <source>找不到这个工作区。</source>
@@ -2429,8 +2449,16 @@ Location: %4
             <translation>The loader install failed.</translation>
         </message>
         <message>
+            <source>已有扁平版本目录 %1（版本 json 没有 inheritsFrom，自带客户端与库，不需要继承父版本）。它不能当加载器目录挂到实例上：要挂的话请直接调 loader.attach(loaderId="%1")；要一个能继承原版的加载器目录，就清掉旧目录后重装。</source>
+            <translation>A flat version folder already exists at %1 (the version json has no inheritsFrom: it ships its own client and libraries and does not inherit a parent). It can't be attached as a loader folder: call loader.attach(loaderId="%1") to use it directly, or delete the old folder and install again to get a loader folder that inherits the vanilla version.</translation>
+        </message>
+        <message>
             <source>加载器已安装，但核对未通过。</source>
             <translation>The loader is installed, but verification failed.</translation>
+        </message>
+        <message>
+            <source>（已清掉半成品版本目录 %1。）</source>
+            <translation> (Removed the half-installed version folder %1.)</translation>
         </message>
         <message>
             <source>已装好加载器 %1 %2；要用它请再调 loader.attach。</source>
@@ -2628,8 +2656,8 @@ Location: %4
             <translation>The ID in the version JSON (%1) doesn't match the folder name (%2).</translation>
         </message>
         <message>
-            <source>版本 JSON 缺少 inheritsFrom，安装未完成。</source>
-            <translation>The version JSON is missing inheritsFrom; installation isn't complete.</translation>
+            <source>版本 json 没有 inheritsFrom：这是自带的扁平版本目录，不是装出来的加载器目录。</source>
+            <translation>The version json has no inheritsFrom: this is a self-contained flat version folder, not an installed loader folder.</translation>
         </message>
         <message>
             <source>缺少 %1 个库文件：%2</source>
@@ -5616,10 +5644,6 @@ Start a new chat for each separate problem.</translation>
             <translation>Blocked</translation>
         </message>
         <message>
-            <source>计划缺少目标（goal）。</source>
-            <translation>Plan is missing a goal.</translation>
-        </message>
-        <message>
             <source>计划目标过长（上限 500 字）。</source>
             <translation>Plan goal is too long (max 500 characters).</translation>
         </message>
@@ -5676,8 +5700,16 @@ Start a new chat for each separate problem.</translation>
             <translation>Plan must include at least one repair step, not only read-only steps.</translation>
         </message>
         <message>
-            <source>计划须至少包含一个验证步（verify=true）。</source>
-            <translation>Plan must include at least one verification step (verify=true).</translation>
+            <source>计划须至少包含一个验证步：某一步写 `"verify": true`，或直接用 repair.verify / instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，没有任何一步能观测修好没有。</source>
+            <translation>The plan needs at least one verification step: set `"verify": true` on a step, or use repair.verify / instance.testLaunch directly (both count as verification). Every step in this plan is a write, so nothing would observe whether the fix works.</translation>
+        </message>
+        <message>
+            <source>计划缺少目标：顶层 `goal`（≤ 500 字）没有写。整个参数是 {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}；`goal` 与 `steps` 平级。</source>
+            <translation>The plan has no goal: the top-level `goal` (up to 500 characters) is missing. The full arguments look like {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}; `goal` and `steps` are siblings.</translation>
+        </message>
+        <message>
+            <source>现在不能改计划：只有已批准、还没收尾的计划才能改剩下的步骤。</source>
+            <translation>Can't change the plan now: only an approved plan that has not finished can have its remaining steps replaced.</translation>
         </message>
         <message>
             <source>目标：%1
@@ -5773,6 +5805,10 @@ Start a new chat for each separate problem.</translation>
             <translation>Submit repair plan</translation>
         </message>
         <message>
+            <source>修改剩余计划步骤</source>
+            <translation>Revise remaining plan steps</translation>
+        </message>
+        <message>
             <source>提交完成报告</source>
             <translation>Submit completion report</translation>
         </message>
@@ -5795,6 +5831,10 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
             <translation>With Auto-safe on, steps within the granted scope run automatically. Other actions are still subject to permissions and approval.</translation>
+        </message>
+        <message>
+            <source>现在没有可改的计划：只有已批准、还没全部执行完的计划才能改剩下的步骤。还没提交过计划就先 workflow.submitPlan；计划已收尾就重新提交整份。</source>
+            <translation>There is no plan to change: only an approved plan that has not run to the end can have its remaining steps replaced. If no plan was submitted yet, call workflow.submitPlan first; if the plan already finished, submit the whole plan again.</translation>
         </message>
         <message>
             <source>已提交受阻报告（等待用户处理）。</source>

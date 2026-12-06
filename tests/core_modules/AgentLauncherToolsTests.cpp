@@ -423,6 +423,44 @@ void runAgentLauncherToolsTests() {
               "启动器工具：不存在的版本如实报不可用");
     }
 
+    // ---------- #303：装完核对撞上扁平版本目录时回可行动的 invalid_arguments ----------
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir flatFixture;
+        AppPaths::setMinecraftDir(flatFixture.path());
+        const QString flatId = QStringLiteral("fabric-loader-0.18.0-26.2");
+        QDir().mkpath(AppPaths::versionDir(flatId));
+        QFile flatJson(AppPaths::versionJsonPath(flatId));
+        check(flatJson.open(QIODevice::WriteOnly), "★ #303 扁平日录夹具：写版本 json",
+              flatJson.fileName());
+        // 自带客户端与库、没有 inheritsFrom：正是“装一半就停了”的那个形状。
+        flatJson.write(R"({"id":"fabric-loader-0.18.0-26.2","mainClass":"x"})");
+        flatJson.close();
+
+        host.installedLoader.clear();
+        AgentToolResult installCard = tools.invoke(callFor(
+            QStringLiteral("loader.install"),
+            QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")},
+                        {QStringLiteral("loaderVersion"), QStringLiteral("0.18.0")}}));
+        check(installCard.status == AgentToolResult::Status::ApprovalRequired,
+              "★ #303 loader.install 照常出卡", installCard.summary);
+        const AgentToolResult flatResult =
+            tools.resolveApproval(approvalIdOf(installCard), true);
+        check(flatResult.status == AgentToolResult::Status::Error &&
+                  flatResult.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  flatResult.summary.contains(QStringLiteral("inheritsFrom")) &&
+                  flatResult.summary.contains(QStringLiteral("loader.attach")) &&
+                  flatResult.summary.contains(flatId),
+              "★ #303 loader.install：扁平版本目录回 invalid_arguments 并指向 loader.attach",
+              flatResult.summary);
+        check(QFileInfo::exists(AppPaths::versionJsonPath(flatId)),
+              "★ #303 loader.install：扁平目录不是自己造的半成品，原样留着不删");
+
+        // 缺库那一类核对不过：清掉这次建出来的半成品目录，下一轮不会撞上残缺目录。
+        AppPaths::setMinecraftDir(previousDir);
+    }
+
     // ---------- 设置：读不外发路径、写要审批 ----------
     result = tools.invoke(callFor(QStringLiteral("settings.get")));
     check(result.status == AgentToolResult::Status::Ok, "启动器工具：settings.get 自动执行");

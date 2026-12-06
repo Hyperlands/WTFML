@@ -243,14 +243,17 @@ void AgentExecutionController::advancePhase(const QString &internal,
     if (m_phase == Phase::Blocked) return;  // 已经上报阻塞就不再回到"看着在干活"
     if (result.status == AgentToolResult::Status::Error) {
         if (internal == QStringLiteral("repair.finish") ||
-            internal == QStringLiteral("workflow.submitPlan")) {
+            internal == QStringLiteral("workflow.submitPlan") ||
+            internal == QStringLiteral("workflow.amendPlan")) {
             // 计划被拒/事务收尾失败：不是"诊断失败"，阶段仍由工作流自己说。
         }
         return;
     }
-    if (internal == QStringLiteral("workflow.submitPlan")) {
+    // 改计划与交计划同一档：改完等批准，阶段回“方案就绪”。失败过的阶段不再挡着。
+    if (internal == QStringLiteral("workflow.submitPlan") ||
+        internal == QStringLiteral("workflow.amendPlan")) {
         m_phase = Phase::SolutionReady;
-        m_planRejects = 0;
+        if (internal == QStringLiteral("workflow.submitPlan")) m_planRejects = 0;
         return;
     }
     if (internal == QStringLiteral("repair.verify") ||
@@ -709,8 +712,11 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             m_approvalCalls.insert(approvalId, routed);
             m_approvalPlanIndex.insert(approvalId, planIndex);
         }
-        // 计划已提交、卡在等批准：先把快照记下来（计划卡回来之前这份就是待批的那份）。
-        if (internal == QStringLiteral("workflow.submitPlan")) syncPlanRecord();
+        // 计划已提交（或改过）、卡在等批准：先把快照记下来（计划卡回来之前这份就是待批的那份）。
+        if (internal == QStringLiteral("workflow.submitPlan") ||
+            internal == QStringLiteral("workflow.amendPlan")) {
+            syncPlanRecord();
+        }
     }
     onResult(routed, result, planIndex);
     return result;
@@ -789,8 +795,9 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             // 只记事务 id：工作区不存副本，要它的时候向事务记录现查。
             noteTransaction(result.data.value(QStringLiteral("transactionId")).toString());
         }
-        if (internal == QStringLiteral("workflow.submitPlan")) {
-            // 计划获批 = 用户重新给了执行许可：先前那几条封口作废，让新计划的步骤能跑。
+        if (internal == QStringLiteral("workflow.submitPlan") ||
+            internal == QStringLiteral("workflow.amendPlan")) {
+            // 计划（或剩下的步骤）获批 = 用户重新给了执行许可：先前那几条封口作废，让新的步骤能跑。
             // 只清这一项：去重缓存与按状态计的预算照旧（它们说的是"同一状态下别重复做"）。
             m_hardFailures.clear();
             // 新计划的 `$from` 只能指回本次计划里那几步：上一份计划的步骤结果整份作废，

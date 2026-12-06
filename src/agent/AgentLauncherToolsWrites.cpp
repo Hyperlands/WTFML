@@ -750,18 +750,43 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         // 装完核对：目录在、json 可解析、声明的库都在。核对不过不谎报成功。
         record.targetVersionId = expectedId;
         QString verifyProblem;
+        bool flatJson = false;
         const bool verified = !expectedId.isEmpty() &&
-                              AgentLoaderInstall::verifyInstalled(record, &verifyProblem);
+                              AgentLoaderInstall::verifyInstalled(record, &verifyProblem, &flatJson);
         AgentLoaderInstall::setState(
             record.id, verified ? QStringLiteral("installed") : QStringLiteral("failed"),
             verified ? QString() : verifyProblem, nullptr);
         if (!verified && !expectedId.isEmpty()) {
-            return errorResult(Agent::ErrorKind::ToolError,
-                               verifyProblem.isEmpty()
-                                   ? QCoreApplication::translate("AgentLauncherTools",
-                                                                 "加载器已安装，但核对未通过。")
-                                   : verifyProblem,
-                               QStringLiteral("integrity_failure"));
+            // 扁平版本目录（没有 `inheritsFrom`）不是“坏了”，是另一条路（#303）：回可行动的
+            // `invalid_arguments` 并说清续着做，而不是把一条模型无法自纠的 `integrity_failure` 丢回去。
+            if (flatJson) {
+                return errorResult(
+                    Agent::ErrorKind::ToolError,
+                    QCoreApplication::translate(
+                        "AgentLauncherTools",
+                        "已有扁平版本目录 %1（版本 json 没有 inheritsFrom，自带客户端与库，"
+                        "不需要继承父版本）。它不能当加载器目录挂到实例上：要挂的话请直接调 "
+                        "loader.attach(loaderId=\"%1\")；要一个能继承原版的加载器目录，就清掉旧目录"
+                        "后重装。")
+                        .arg(expectedId),
+                    QStringLiteral("invalid_arguments"));
+            }
+            // 其他地方核对不过：这次装出来的半成品版本目录不再留着，下一轮才不会撞到残缺目录。
+            QString removed;
+            AgentLoaderInstall::discardHalfInstalled(expectedId, &removed);
+            AgentToolResult out = errorResult(
+                Agent::ErrorKind::ToolError,
+                verifyProblem.isEmpty()
+                    ? QCoreApplication::translate("AgentLauncherTools", "加载器已安装，但核对未通过。")
+                    : verifyProblem,
+                QStringLiteral("integrity_failure"));
+            if (!removed.isEmpty()) {
+                out.data.insert(QStringLiteral("removedVersionDir"), removed);
+                out.summary += QCoreApplication::translate("AgentLauncherTools",
+                                                          "（已清掉半成品版本目录 %1。）")
+                                  .arg(removed);
+            }
+            return out;
         }
         QJsonObject status;
         if (!m_host->loaderStatus(pending.context.instanceId, &status, nullptr)) status = {};

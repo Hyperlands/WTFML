@@ -7,6 +7,7 @@
 
 #include "AgentPaths.hpp"
 
+#include "manage/InstanceFiles.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QCoreApplication>
@@ -169,11 +170,12 @@ bool setState(const QString &recordId, const QString &state, const QString &note
     return writeRecord(record, problem);
 }
 
-bool verifyInstalled(const Record &record, QString *problem) {
+bool verifyInstalled(const Record &record, QString *problem, bool *flatJsonOut) {
     const auto fail = [problem](const QString &message) {
         if (problem != nullptr) *problem = message;
         return false;
     };
+    if (flatJsonOut != nullptr) *flatJsonOut = false;
     const QString id = record.targetVersionId;
     if (id.isEmpty()) {
         return fail(QCoreApplication::translate("AgentLoaderInstall",
@@ -202,8 +204,12 @@ bool verifyInstalled(const Record &record, QString *problem) {
                         .arg(jsonId, id));
     }
     if (object.value(QStringLiteral("inheritsFrom")).toString().isEmpty()) {
-        return fail(QCoreApplication::translate("AgentLoaderInstall",
-                                                "版本 JSON 缺少 inheritsFrom，安装未完成。"));
+        // `inheritsFrom` 为空不是一个“坏了”的结论：自带的扁平版本目录本来就没有它。
+        // 报清楚是哪一种，调用方自己决定走哪条路（#303）。
+        if (flatJsonOut != nullptr) *flatJsonOut = true;
+        return fail(QCoreApplication::translate(
+            "AgentLoaderInstall",
+            "版本 json 没有 inheritsFrom：这是自带的扁平版本目录，不是装出来的加载器目录。"));
     }
     // 库文件：json 里声明了 `path` 的，落地目录里必须有一份。缺哪个就点名，
     // 让下一次定向恢复知道该补什么。
@@ -254,6 +260,27 @@ QJsonObject info(const QString &recordId) {
                        {QStringLiteral("targetVersionId"), record.targetVersionId},
                        {QStringLiteral("state"), record.state},
                        {QStringLiteral("fileCount"), int(record.files.size())}};
+}
+
+bool discardHalfInstalled(const QString &targetVersionId, QString *removedOut) {
+    if (targetVersionId.isEmpty() ||
+        !InstanceFiles::validatePathSegment(targetVersionId).isEmpty()) {
+        return false;  // 不合法的一个路径段：不是目录名，不当成“自己建的”。
+    }
+    const QString dir = AppPaths::versionDir(targetVersionId);
+    if (!QFileInfo(dir).isDir()) return false;
+    // 版本 json 必须就是这一份、且没有 inheritsFrom：那正是“装了一半就停了”的形状。
+    QFile json(AppPaths::versionJsonPath(targetVersionId));
+    if (!json.open(QIODevice::ReadOnly)) return false;
+    const QJsonObject object = QJsonDocument::fromJson(json.readAll()).object();
+    json.close();
+    if (object.value(QStringLiteral("id")).toString() != targetVersionId ||
+        !object.value(QStringLiteral("inheritsFrom")).toString().isEmpty()) {
+        return false;
+    }
+    if (!QDir(dir).removeRecursively()) return false;
+    if (removedOut != nullptr) *removedOut = targetVersionId;
+    return true;
 }
 
 }  // namespace AgentLoaderInstall

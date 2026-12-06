@@ -173,6 +173,10 @@ AgentApprovalPolicy::Context AgentCompositeToolEngine::policyContext(const Agent
     context.workflowActive = workflowGate && m_workflow != nullptr && m_workflow->active();
     context.workflowStage =
         m_workflow != nullptr ? m_workflow->stage() : AgentWorkflowStage::Collect;
+    // 失败原因是“哪一步 + 失败摘要”：闸门拒绝时模型得知道是哪一步，才能只改那之后的部分（#304）。
+    if (m_workflow != nullptr && m_workflow->stage() == AgentWorkflowStage::Failed) {
+        context.workflowFailure = m_workflow->failureReason();
+    }
     context.autoSafeEnabled = m_autoSafe != nullptr && m_autoSafe->enabled();
     context.autoSafeWorkspaceId = context.autoSafeEnabled ? m_autoSafe->workspaceId() : QString();
     context.checkPreconditions = false;
