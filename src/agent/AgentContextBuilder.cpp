@@ -144,7 +144,7 @@ QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::M
         // 没拿到结果的调用去掉（正文留着）：短一截的 tool_calls 比整轮 400 强。
         QList<Agent::ToolCall> kept;
         for (const Agent::ToolCall &call : std::as_const(message.toolCalls)) {
-            if (answered.contains(call.id)) kept.append(call);
+            if (answered.remove(call.id)) kept.append(call);
         }
         message.toolCalls = kept;
         // 调用全被剥光的 assistant 只剩正文：没有正文就整条不发 —— 严格的网关会拒空 assistant，

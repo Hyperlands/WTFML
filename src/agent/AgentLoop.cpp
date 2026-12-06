@@ -585,6 +585,12 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
         return;
     }
     m_firstTruncatedReply = {};
+    QSet<QString> callIds;
+    m_assistant.toolCalls.removeIf([&callIds](const Agent::ToolCall &call) {
+        if (call.id.isEmpty() || callIds.contains(call.id)) return true;
+        callIds.insert(call.id);
+        return false;
+    });
     m_assistant.status = Agent::MessageStatus::Complete;
     m_assistant.errorText.clear();
     m_assistant.errorKind = Agent::ErrorKind::None;
@@ -838,12 +844,17 @@ void AgentLoop::processToolCalls() {
         }
         setState(State::ExecutingTool);
         Agent::ToolCall routed = call;
-        if (AgentToolRegistry::internalName(call.name) == QStringLiteral("artifact.read") &&
-            !call.arguments.contains(QStringLiteral("length"))) {
+        if (AgentToolRegistry::internalName(call.name) == QStringLiteral("artifact.read")) {
             const int cap = toolResultTokenCap(m_config.profile.contextWindow,
                                                qMin(m_config.profile.maxOutput, outputHardCap()),
                                                estimateCalibration());
-            routed.arguments.insert(QStringLiteral("length"), cap);
+            const QString lengthKey = QStringLiteral("length");
+            if (!call.arguments.contains(lengthKey) ||
+                (call.arguments.value(lengthKey).toInt() > cap &&
+                 AgentToolRegistry::validateArguments(
+                     AgentToolRegistry::find(QStringLiteral("artifact.read")).schema, call.arguments, nullptr))) {
+                routed.arguments.insert(lengthKey, cap);
+            }
         }
         const AgentToolResult result = m_toolEngine->invoke(routed);
         if (result.status == AgentToolResult::Status::Pending) {

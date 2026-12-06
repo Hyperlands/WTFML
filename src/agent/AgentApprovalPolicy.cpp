@@ -361,7 +361,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
              name == QStringLiteral("mods.remove")) &&
             !context.hasActiveTransaction) {
             return block(BlockKind::Precondition,
-                         QCoreApplication::translate("AgentModToolEngine", "模组修复、二分与删除只写事务工作区：先 repair.begin，再带 workspaceId 调用。",
+                         QCoreApplication::translate("AgentModToolEngine", "模组修复、二分与删除只写事务工作区：先 repair.begin，再带 workspaceId 调用。"),
                          QCoreApplication::translate("AgentApprovalPolicy", "修复尚未开始，暂时不能执行此修改。"));
         }
     }

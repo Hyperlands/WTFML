@@ -400,7 +400,7 @@ void runAgentWorkflowTests() {
             stepFor(QStringLiteral("mods.setEnabled"),
                     QJsonObject{{QStringLiteral("fileName"), QStringLiteral("b.jar")},
                                 {QStringLiteral("enabled"), false}}),
-            stepFor(QStringLiteral("repair.verify"), {}, QStringLiteral("验证改动"), true)};
+            stepFor(QStringLiteral("diagnostics.startup"), {}, QStringLiteral("验证改动"), true)};
         QString amendProblem;
         check(workflow.amendPlan(remaining, &amendProblem),
               "★ 改计划：只换未执行的步骤成功", amendProblem);
@@ -1012,6 +1012,31 @@ void runAgentWorkflowTests() {
                       codeOf(noWorkflow) == QStringLiteral("unsupported_operation"),
                   "工作流错误码：引擎没接工作流 → unsupported_operation", codeOf(noWorkflow));
         }
+
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        const QJsonObject beginArgs{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        const QJsonObject verifyArgs{{QStringLiteral("transactionId"), QStringLiteral("tx-probe")}};
+        AgentPlanStep verify = stepFor(QStringLiteral("repair.verify"), verifyArgs);
+        QString problem;
+        check(wf.submitPlan(QStringLiteral("Resume verification"),
+                            {stepFor(QStringLiteral("repair.begin"), beginArgs), verify}, &problem),
+              "#304 引用回归：修复计划可提交", problem);
+        wf.approvePlan(true);
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs),
+                        okResultWithEvidence(QStringLiteral("E1")));
+        AgentToolResult failed;
+        failed.status = AgentToolResult::Status::Error;
+        wf.recordResult(callFor(QStringLiteral("repair.verify"), verifyArgs), failed);
+        verify.arguments.insert(QStringLiteral("transactionId"),
+                                QJsonObject{{QStringLiteral("$from"),
+                                             QStringLiteral("step:0.result.data.transactionId")}});
+        check(wf.stage() == AgentWorkflowStage::Failed && wf.amendPlan({verify}, &problem) &&
+                  wf.nextStepIndex() == 1 &&
+                  !wf.planSteps().constLast().deferredArguments.isEmpty(),
+              "#304 续做验证可引用已完成的事务创建步骤", problem);
+    }
 
     // ---------------------------------------------------------------- #304：workflow.amendPlan
     {

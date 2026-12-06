@@ -460,9 +460,10 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     }
     QString content;
     QString problem;
+    int nextOffset = -1;
     if (m_artifacts == nullptr ||
         !m_artifacts->readModel(context.sessionId, artifactId, offset, length, &content,
-                                &problem)) {
+                                &problem, &nextOffset)) {
         // 不区分"这个 id 不存在"和"它不是模型可读的存档"：泄漏存在性等于给出探测入口。
         return errorResult(Agent::ErrorKind::ToolError,
                            problem.isEmpty() ? QCoreApplication::translate("AgentFileToolEngine", "artifact 不存在或不可读。") : problem,
@@ -490,6 +491,7 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     pending.summary = QCoreApplication::translate("AgentFileToolEngine", "读取 artifact（已重新脱敏）。");
     pending.artifactId = artifactId;
     pending.artifactOffset = offset;
+    pending.artifactNextOffset = nextOffset;
     if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         return approvalRequired(pending, pending.summary,
                                 AgentRedaction::preview(egress.redactedContent, 4000), QString(),
@@ -502,6 +504,7 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     result.data = QJsonObject{{QStringLiteral("artifactId"), artifactId},
                               {QStringLiteral("content"), egress.redactedContent},
                               {QStringLiteral("offset"), offset},
+                              {QStringLiteral("nextOffset"), nextOffset < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(nextOffset)},
                               {QStringLiteral("egress"), pending.egress},
                               {QStringLiteral("autoReadNotice"), autoNotice(egress)}};
     return result;
@@ -639,6 +642,9 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
         result.data = QJsonObject{{QStringLiteral("artifactId"), pending.artifactId},
                                   {QStringLiteral("content"), pending.content},
                                   {QStringLiteral("offset"), pending.artifactOffset},
+                                  {QStringLiteral("nextOffset"), pending.artifactNextOffset < 0
+                                                                     ? QJsonValue(QJsonValue::Null)
+                                                                     : QJsonValue(pending.artifactNextOffset)},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }

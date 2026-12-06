@@ -715,7 +715,7 @@ void runAgentLoopTests() {
         AgentLoop::Config config;
         config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
         config.profile.model = QStringLiteral("m");
-        config.profile.contextWindow = 2000;
+        config.profile.contextWindow = 2300;
         config.profile.maxOutput = 200;
         config.apiKey = QStringLiteral("k");
         config.sessionId = QStringLiteral("session-state-block");
@@ -731,7 +731,7 @@ void runAgentLoopTests() {
         });
         QList<Agent::Message> history;
         for (int i = 0; i < 5; ++i) {
-            Agent::Message message = user(QString(230, QChar(u'文')));
+            Agent::Message message = user(QString(i == 4 ? 1290 : 160, QChar(u'文')));
             message.id = QStringLiteral("message-%1").arg(i);
             message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
             history.append(message);
@@ -750,8 +750,8 @@ void runAgentLoopTests() {
             check(chat.messages.constFirst().content.startsWith(stateBlock) &&
                       loop.compaction().stateBlock == stateBlock && providerCalls == 1,
                   "★ Loop：压缩后的请求以状态块开头，状态块只取一次并存进摘要状态");
-            check(compaction.maxOutput >= config.profile.maxOutput,
-                  "★ Loop：压缩请求的输出额度不低于配置的额度",
+            check(compaction.maxOutput == config.profile.maxOutput,
+                  "★ Loop：压缩请求遵守配置的输出上限",
                   QString::number(compaction.maxOutput));
         }
     }
@@ -2048,9 +2048,10 @@ void runAgentLoopTests() {
         // 套娃（否则模型永远拿不到原文）；这条结果原样进上下文。
         // 窗口取大：外置豁免后 60000 字符原文要放得下，不干扰本条断言。
         FakeModelClient client;
-        client.useTools = true;
-        client.toolRoundLimit = 1;
-        client.nextToolNames = {QStringLiteral("artifact_read")};
+        client.scriptedRounds.append(QList<Agent::ToolCall>{
+            {QStringLiteral("explicit-page"), QStringLiteral("artifact_read"),
+             {{QStringLiteral("artifactId"), QStringLiteral("artifact-1")},
+              {QStringLiteral("length"), 65536}}}});
         BigResultEngine engine;  // advertiseArtifactRead 默认 true
         engine.payloadChars = 60000;
         AgentLoop loop(&client);
@@ -2078,7 +2079,7 @@ void runAgentLoopTests() {
         }
         check(engine.lastCall.arguments.value(QStringLiteral("length")).toInt() ==
                   AgentLoop::toolResultTokenCap(81920, 512),
-              "#292-1 回读省略 length 时使用当前工具结果预算");
+              "#292-1 回读显式 length 超出预算时按当前预算分页");
         check(done && sunk.isEmpty() &&
                   toolContent.contains(QString(1000, QLatin1Char('x'))),
               "#292-1 artifact_read 的回读结果不再外置，原文进上下文",

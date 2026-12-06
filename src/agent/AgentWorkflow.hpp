@@ -121,9 +121,9 @@ public:
     QString statusLine() const;
 
 private:
-    /// 计划校验的唯一出处：提交与改计划共用。@p steps 是**整份**候选计划（不带已执行的步）。
+    /// 校验候选步骤。续做时 completedCount 是已执行前缀的长度。
     bool validateSteps(const QList<AgentPlanStep> &steps, QList<AgentPlanStep> *normalized,
-                       QString *problem) const;
+                       QString *problem, int completedCount = 0) const;
     bool isRepairStep(const AgentPlanStep &step) const;
     bool isVerifyStep(const AgentPlanStep &step) const;
     /// 这一步声明的参数（静态字段 + `$from` 字段）和这次调用的参数是不是同一份。

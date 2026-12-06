@@ -20,6 +20,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <QUuid>
 
 using namespace AgentModToolEngineInternals;
@@ -217,34 +218,40 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
         }
         copied.append(destination);
     }
-    cleanupStaging(run.stagingDir);
-    // `replace`：装完新版本后把列出的旧文件从工作区里删掉 —— 换版本于是只占一步，
-    // 不必再单独发一次 `mods.remove`。复制全成功才删；刚装上的那份不许出现在清单里。
+    // 旧版本先移到工作区内的同卷暂存目录。任一项失败时按反向顺序恢复。
     QStringList installedNames;
     for (const auto &staged : run.staged) installedNames.append(staged.first.fileName);
     QStringList replaced;
     QStringList replaceSkipped;
-    for (const QString &name : run.pending.replaceFiles) {
-        if (installedNames.contains(name, Qt::CaseInsensitive)) {
-            replaceSkipped.append(name);
-            continue;
-        }
-        const QString path = modsDir + QLatin1Char('/') + name;
-        if (!QFileInfo(path).isFile()) {
-            replaceSkipped.append(name);  // 已经不在了：当作已完成，不算错
-            continue;
-        }
-        if (!QFile::remove(path)) {
-            finishWithError(run, Agent::ErrorKind::ToolError,
-                            QCoreApplication::translate(
-                                "AgentModToolEngine",
-                                "新版本已写进工作区，但旧文件 %1 删不掉（可能被占用）。"
-                                "提交前先用 repair.diff 看一眼，必要时改用 mods.remove。")
-                                .arg(name));
+    if (!run.pending.replaceFiles.isEmpty()) {
+        QTemporaryDir rollbackDir(QFileInfo(modsDir).absolutePath() +
+                                  QStringLiteral("/.wtfml-mod-replace-XXXXXX"));
+        for (const QString &name : run.pending.replaceFiles) {
+            const QString path = modsDir + QLatin1Char('/') + name;
+            if (installedNames.contains(name, Qt::CaseInsensitive) || !QFileInfo(path).isFile()) {
+                replaceSkipped.append(name);
+                continue;
+            }
+            if (rollbackDir.isValid() && QFile::rename(path, rollbackDir.filePath(name))) {
+                replaced.append(name);
+                continue;
+            }
+            bool restored = true;
+            for (auto it = replaced.crbegin(); it != replaced.crend(); ++it) {
+                restored &= QFile::rename(rollbackDir.filePath(*it), modsDir + QLatin1Char('/') + *it);
+            }
+            for (const QString &written : copied) restored &= QFile::remove(written);
+            if (!restored) rollbackDir.setAutoRemove(false);
+            const QString problem = restored
+                ? QCoreApplication::translate("AgentModToolEngine",
+                                              "无法替换旧模组 %1，已撤销本次安装。").arg(name)
+                : QCoreApplication::translate("AgentModToolEngine",
+                                              "无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。").arg(name);
+            finishWithError(run, Agent::ErrorKind::ToolError, problem);
             return;
         }
-        replaced.append(name);
     }
+    cleanupStaging(run.stagingDir);
     QJsonArray installed;
     for (const auto &staged : run.staged) {
         const AgentHostModTarget &target = staged.first;

@@ -3547,7 +3547,8 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                 check(activity != nullptr && windowJava != nullptr,
                       "N7-2 前提：任务账本与 Java 设置都找得到");
                 if (activity != nullptr && windowJava != nullptr) {
-                    // 清空本机 Java 探测入口，保证即使宿主机装了 Java 21 也会走到下载路径。
+                    // 用夹具版本避免宿主机注册的 Java 满足最低版本，下载由测试回调完成。
+                    constexpr int requiredJavaMajor = 99;
                     const QString savedJavaPath = windowJava->javaPath();
                     const bool savedAutoJava = windowJava->autoSelectJava();
                     const QByteArray savedPath = qgetenv("PATH");
@@ -3569,8 +3570,8 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     });
 
                     const Tasks::TaskId taskId = activity->begin(
-                        Tasks::TaskKind::Import, QStringLiteral("安装整合包 N7-Java21"),
-                        QStringLiteral("n7-java21"), MainWindowViewData::modpackOneClickSteps());
+                        Tasks::TaskKind::Import, QStringLiteral("安装整合包 N7-Java99"),
+                        QStringLiteral("n7-java99"), MainWindowViewData::modpackOneClickSteps());
                     activity->tasks()->setStepState(taskId, 0, Tasks::TaskStepState::Done);
                     activity->tasks()->setStepState(taskId, 1, Tasks::TaskStepState::Running,
                                                     QStringLiteral("正在解析清单…"));
@@ -3591,7 +3592,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                         [&](int majorVersion, QString *errorOut,
                             const std::function<void(qint64, qint64)> &progress,
                             const std::atomic_bool *) -> bool {
-                            overrideCalled = (majorVersion == 21);
+                            overrideCalled = (majorVersion == requiredJavaMajor);
                             QMetaObject::invokeMethod(
                                 &window,
                                 [&] {
@@ -3625,19 +3626,19 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                         });
 
                     QString reason;
-                    imports->downloadInstallerJavaForTest(21, taskId, nullptr, nullptr, &reason);
+                    imports->downloadInstallerJavaForTest(requiredJavaMajor, taskId, nullptr, nullptr, &reason);
                     activity->tasks()->cancel(taskId);
                     QApplication::processEvents();
 
-                    check(overrideCalled, "N7-2 走到了 Java 21 准备/下载路径");
-                    check(noteBeforeProgress == QStringLiteral("正在准备 Java 21…"),
-                          "N7-2 下载进度回调到来之前，任务当前步骤说明是「正在准备 Java 21…」",
+                    check(overrideCalled, "N7-2 走到了 Java 99 准备/下载路径", reason);
+                    check(noteBeforeProgress == QStringLiteral("正在准备 Java 99…"),
+                          "N7-2 下载进度回调到来之前，任务当前步骤说明是「正在准备 Java 99…」",
                           noteBeforeProgress);
                     check(cursorNullDuringWait, "N7-2 等待 Java 准备期间没有全程序忙指针");
-                    check(noteAfterStart == QStringLiteral("正在下载 Java 21…"),
-                          "N7-2 下载启动后步骤说明切到「正在下载 Java 21…」", noteAfterStart);
-                    check(noteAfterPercent == QStringLiteral("正在下载 Java 21… 37%"),
-                          "N7-2 收到字节进度后步骤说明更新为「正在下载 Java 21… 37%」",
+                    check(noteAfterStart == QStringLiteral("正在下载 Java 99…"),
+                          "N7-2 下载启动后步骤说明切到「正在下载 Java 99…」", noteAfterStart);
+                    check(noteAfterPercent == QStringLiteral("正在下载 Java 99… 37%"),
+                          "N7-2 收到字节进度后步骤说明更新为「正在下载 Java 99… 37%」",
                           noteAfterPercent);
                 }
             }

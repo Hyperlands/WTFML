@@ -230,29 +230,19 @@ QString valueAfterMarker(const QString &logText, const QString &marker) {
 
 /// `Fix:` 行里 `add [` / `remove [` / `replace [` 后面那一段的顶层条目。
 QStringList fixList(const QString &fixLine, const QString &key) {
-    const int at = fixLine.indexOf(key + QStringLiteral(" ["));
-    if (at < 0) return {};
-    const int open = fixLine.indexOf(QLatin1Char('['), at);
-    int depth = 0;
-    int end = fixLine.size();
-    bool matched = false;
-    for (int i = open; i < fixLine.size(); ++i) {
-        const QChar ch = fixLine.at(i);
-        if (ch == QLatin1Char('[')) ++depth;
-        if (ch == QLatin1Char(']')) {
-            --depth;
-            if (depth == 0) {
-                end = i;
-                matched = true;
-                break;
-            }
-        }
+    // 每个操作自带列表边界。半开版本区间可以用方括号开、圆括号闭。
+    static const QRegularExpression group(
+        QStringLiteral(R"((?:^|,\s*)(add|remove|replace)\s*\[)"));
+    auto matches = group.globalMatch(fixLine);
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        if (match.captured(1) != key) continue;
+        const qsizetype end = matches.hasNext() ? matches.peekNext().capturedStart() : fixLine.size();
+        QString content = fixLine.mid(match.capturedEnd(), end - match.capturedEnd()).trimmed();
+        if (content.endsWith(QLatin1Char(']'))) content.chop(1);
+        return splitTopLevel(content);
     }
-    QString content = fixLine.mid(open + 1, end - open - 1);
-    // Fabric 的版本区间写成 `[0.20.1,∞)`：整行方括号本来就不配平，配不平时按行尾收，
-    // 再把外层列表那个收尾的 `]` 去掉（真机 12-04 的 `Fix:` 行就是 11 个 `[` 10 个 `]`）。
-    if (!matched && content.endsWith(QLatin1Char(']'))) content.chop(1);
-    return splitTopLevel(content);
+    return {};
 }
 
 }  // namespace

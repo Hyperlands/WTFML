@@ -236,6 +236,14 @@ void runAgentDiagnosticProjectionTests() {
                       QStringLiteral("[fabricloader 0.19.5] -> add:fabricloader 0.20.1")),
               "解析结论：replace 里的嵌套方括号与逗号不拆，不配平时按行尾收",
               nestedFindings.replace.join(QLatin1Char('|')));
+        const auto firstGroup = AgentDiagnosticProjection::modResolutionFindings(
+            QStringLiteral("Fix: add [add:fabricloader 0.20.1 ([[0.20.1,\u221e)])], "
+                           "remove [oldmod 1.0], replace []"));
+        check(firstGroup.add.size() == 1 &&
+                  firstGroup.remove == QStringList{QStringLiteral("oldmod 1.0")} &&
+                  firstGroup.replace.isEmpty(),
+              "解析结论：第一组的半开区间不吞掉后续操作");
+
         check(nestedFindings.immediateReason.isEmpty() && nestedFindings.reason.isEmpty(),
               "解析结论：没有那两行时留空，不编");
 

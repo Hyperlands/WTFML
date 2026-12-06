@@ -51,9 +51,6 @@ struct State {
 QString systemPrompt(QString *problem = nullptr);
 
 /// 压缩请求的输出额度：摘要撞上单次输出上限就是整段截断（#300 第 3 项），给够。
-/// 在 @p inputTokens（本次压缩请求的输入占用估算）之外还有余量时抬到 8192；抬不到就按原额度，
-/// 绝不把输入预算挤没。`maxOutput <= 0`（端点不限输出）时原样回。
-int compactionOutputTokens(int contextWindow, int maxOutput, int inputTokens);
 
 /// 摘要覆盖点是否还在历史里。旧版本裁过历史、或换了会话时可能对不上。
 bool coverageFound(const QList<Agent::Message> &history, const State &state);

@@ -22,8 +22,6 @@ constexpr int kTriggerPercent = 85;
 constexpr int kRecentUserPercent = 10;
 /// 压缩请求的对话记录最多占输入预算的多少：其余留给输出与摘要。
 constexpr int kTranscriptPercent = 90;
-/// 压缩请求的输出额度下限：交接摘要撞上单次输出上限就是整段截断。
-constexpr int kCompactionMinOutput = 8192;
 
 /// 压缩请求里各类消息保留多少字符：只要结论与证据 id，不要整段日志原文。
 constexpr int kUserChars = 1500;
@@ -150,12 +148,6 @@ State State::fromJson(const QJsonObject &object) {
 QString systemPrompt(QString *problem) {
     const AgentPrompt prompt = AgentPromptLibrary::load(QStringLiteral("compaction"), problem);
     return prompt.text;
-}
-
-int compactionOutputTokens(int contextWindow, int maxOutput, int inputTokens) {
-    if (maxOutput <= 0) return maxOutput;  // 端点不限输出：不动它
-    const int room = contextWindow - qMax(0, inputTokens) - 512;
-    return qMax(maxOutput, qMin(kCompactionMinOutput, room));
 }
 
 bool coverageFound(const QList<Agent::Message> &history, const State &state) {

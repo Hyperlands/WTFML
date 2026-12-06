@@ -74,18 +74,9 @@ Record load(const QString &recordId);
 Record latestForTarget(const QString &targetVersionId);
 QJsonObject info(const QString &recordId);
 
-/**
- * 装失败之后清掉这次安装建出来的半成品（#303 第 3 项）。
- *
- * 判据只有三条，少一条都不删：
- * 1. `versions/<targetVersionId>/` 存在；
- * 2. 那个目录里有版本 json，而且 json 的 `id` 就是 `targetVersionId`（不是别人的目录）；
- * 3. json **没有** `inheritsFrom` —— 有 `inheritsFrom` 说明它已经挂到父版本上了，那要么是
- *    装成了、要么是别人本来就有的东西，一律不碰。
- *
- * 只删这个目录本身，共享的 `libraries/` 与 `assets/` 一个文件都不动（别的版本可能共用）。
- * @return 删掉了就回 true，并交回删的那个目录名。
- */
+/// 清理本次新建且核对失败的派生版本目录。调用方须确认安装前目录不存在，
+/// 安装回报的 ID 与预期相同，并且游戏目录没有切换。
+/// 核对路径、目录类型与 JSON 身份后，仅处理该版本目录。
 bool discardHalfInstalled(const QString &targetVersionId, QString *removedOut = nullptr);
 
 }  // namespace AgentLoaderInstall

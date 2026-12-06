@@ -16,6 +16,7 @@
 #include "AgentLoaderTransaction.hpp"
 #include "AgentRepairTransaction.hpp"
 #include "AgentWorkspaceStore.hpp"
+#include "util/AppPaths.hpp"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -719,16 +720,23 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("invalid_arguments"));
         }
+        const QString versionPath = expectedId.isEmpty() ? QString() : AppPaths::versionDir(expectedId);
+        const QFileInfo beforeInstall(versionPath);
+        const bool mayOwnTarget = !versionPath.isEmpty() &&
+                                  InstanceFiles::validatePathSegment(expectedId).isEmpty() &&
+                                  !beforeInstall.exists() && !beforeInstall.isSymLink() &&
+                                  !beforeInstall.isJunction();
         bool failed = false;
         QString failure;
+        QString installedId;
         const bool started = m_host->installLoaderVersion(
             pending.minecraftVersion, pending.loaderKind, pending.loaderVersion,
-            [&failed, &failure](bool ok, const QString &loaderId, const QString &message) {
+            [&failed, &failure, &installedId](bool ok, const QString &loaderId, const QString &message) {
+                installedId = loaderId;
                 if (!ok) {
                     failed = true;
                     failure = message;
                 }
-                Q_UNUSED(loaderId);
             },
             &problem);
         if (!started || failed) {
@@ -773,7 +781,10 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             }
             // 其他地方核对不过：这次装出来的半成品版本目录不再留着，下一轮才不会撞到残缺目录。
             QString removed;
-            AgentLoaderInstall::discardHalfInstalled(expectedId, &removed);
+            if (mayOwnTarget && installedId == expectedId &&
+                AppPaths::versionDir(expectedId) == versionPath) {
+                AgentLoaderInstall::discardHalfInstalled(expectedId, &removed);
+            }
             AgentToolResult out = errorResult(
                 Agent::ErrorKind::ToolError,
                 verifyProblem.isEmpty()

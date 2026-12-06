@@ -907,9 +907,11 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             // 计划（或剩下的步骤）获批 = 用户重新给了执行许可：先前那几条封口作废，让新的步骤能跑。
             // 只清这一项：去重缓存与按状态计的预算照旧（它们说的是"同一状态下别重复做"）。
             m_hardFailures.clear();
-            // 新计划的 `$from` 只能指回本次计划里那几步：上一份计划的步骤结果整份作废，
-            // 否则引用会解析到早已结束的事务（#295）。
-            m_stepResults.clear();
+            // 新计划清掉旧步骤结果（#295）。修改剩余步骤时，已执行步骤仍可被引用。
+            if (internal == QStringLiteral("workflow.submitPlan") &&
+                !result.data.value(QStringLiteral("reusedRepeat")).toBool()) {
+                m_stepResults.clear();
+            }
             m_rewriteOrigin.clear();
         }
         if (internal == QStringLiteral("repair.verify") ||

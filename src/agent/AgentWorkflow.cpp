@@ -160,24 +160,28 @@ bool AgentWorkflow::isVerifyStep(const AgentPlanStep &step) const {
 }
 
 bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
-                                  QList<AgentPlanStep> *normalized, QString *problem) const {
+                                  QList<AgentPlanStep> *normalized, QString *problem,
+                                  int completedCount) const {
     const auto fail = [problem](const QString &message) {
         if (problem != nullptr) *problem = message;
         return false;
     };
     if (steps.isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "计划未包含任何步骤。"));
-    if (m_skill.maxSteps > 0 && steps.size() > m_skill.maxSteps) {
+    if (m_skill.maxSteps > 0 && steps.size() + completedCount > m_skill.maxSteps) {
         return fail(QCoreApplication::translate("AgentWorkflow", "计划步数超过上限（%1）。").arg(m_skill.maxSteps));
     }
     // 目标与步骤各自一条：只说“缺 goal”模型可能以为指的是 steps 里的字段名（#304 那次
     // `arguments is missing required field goal` 就是这么撞的），所以两句都把字段与模板给全。
     bool hasVerify = false;
     bool hasRepair = false;
+    for (int i = 0; i < completedCount; ++i) {
+        hasRepair |= isRepairStep(m_steps.at(i));
+    }
     normalized->clear();
     normalized->reserve(steps.size());
     for (int i = 0; i < steps.size(); ++i) {
         const AgentPlanStep &step = steps.at(i);
-        const QString label = QCoreApplication::translate("AgentWorkflow", "第 %1 步").arg(i + 1);
+        const QString label = QCoreApplication::translate("AgentWorkflow", "第 %1 步").arg(completedCount + i + 1);
         const AgentToolSpec toolSpec = AgentToolRegistry::find(step.tool);
         if (toolSpec.name.isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "%1 的工具 %2 不存在。").arg(label, step.tool));
         if (step.tool.startsWith(QStringLiteral("workflow."))) {
@@ -201,7 +205,7 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
             const int source = path.mid(int(qstrlen("step:")),
                                         path.indexOf(QLatin1Char('.')) - int(qstrlen("step:")))
                                    .toInt();
-            if (source >= i) {
+            if (source >= completedCount + i) {
                 return fail(QCoreApplication::translate(
                                 "AgentWorkflow",
                                 "%1 的参数 %2 引用了第 %3 步（或更后），只能引用前序步骤。")
@@ -217,8 +221,10 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
                                           problem.contains(QStringLiteral("workspaceId"));
             int beginAt = -1;
             if (wantsTransaction) {
-                for (int j = 0; j < i; ++j) {
-                    if (steps.at(j).tool == QStringLiteral("repair.begin")) {
+                for (int j = 0; j < completedCount + i; ++j) {
+                    const AgentPlanStep &prior = j < completedCount ? m_steps.at(j)
+                                                                  : steps.at(j - completedCount);
+                    if (prior.tool == QStringLiteral("repair.begin")) {
                         beginAt = j;
                         break;
                     }
@@ -235,7 +241,7 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
                        "{\"$from\":\"step:%5.result.data.transactionId\"}（workspaceId 同理）。")
                 .arg(label, problem)
                 .arg(beginAt + 1)
-                .arg(AgentToolRegistry::wireName(steps.at(beginAt).tool))
+                .arg(AgentToolRegistry::wireName(QStringLiteral("repair.begin")))
                 .arg(beginAt);
         };
         // 静态部分照旧逐个字段校：缺字段、多字段、类型不对都在提交时指出来。空参数也要校 ——
@@ -347,7 +353,7 @@ bool AgentWorkflow::amendPlan(const QList<AgentPlanStep> &remainingSteps, QStrin
         return false;
     }
     QList<AgentPlanStep> normalized;
-    if (!validateSteps(remainingSteps, &normalized, problem)) return false;
+    if (!validateSteps(remainingSteps, &normalized, problem, m_executedSteps)) return false;
     // 已执行的步数不动：改的只是排在这一步之后的那几格。
     m_steps = m_steps.mid(0, m_executedSteps) + normalized;
     m_planApproved = false;

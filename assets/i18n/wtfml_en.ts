@@ -3763,6 +3763,14 @@ Location: %4
             <source>这次模组任务已取消。</source>
             <translation>Mod task canceled.</translation>
         </message>
+        <message>
+            <source>无法替换旧模组 %1，已撤销本次安装。</source>
+            <translation>Could not replace mod %1. The installation was reverted.</translation>
+        </message>
+        <message>
+            <source>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</source>
+            <translation>Could not replace mod %1 or fully restore the workspace. Roll back the repair transaction.</translation>
+        </message>
     </context>
     <context>
         <name>AgentPage</name>

@@ -458,7 +458,31 @@ void runAgentLauncherToolsTests() {
         check(QFileInfo::exists(AppPaths::versionJsonPath(flatId)),
               "★ #303 loader.install：扁平目录不是自己造的半成品，原样留着不删");
 
-        // 缺库那一类核对不过：清掉这次建出来的半成品目录，下一轮不会撞上残缺目录。
+        const QString target = QStringLiteral("fabric-loader-0.20.1-26.2");
+        const auto writeIncomplete = [&](const QString &) {
+            QDir().mkpath(AppPaths::versionDir(target));
+            QFile json(AppPaths::versionJsonPath(target));
+            check(json.open(QIODevice::WriteOnly), "#303 缺库版本夹具可写");
+            json.write(R"({"id":"fabric-loader-0.20.1-26.2","inheritsFrom":"26.2","libraries":[{"path":"missing/library.jar"}]})");
+        };
+        const auto attempt = [&] {
+            const AgentToolResult card = tools.invoke(callFor(
+                QStringLiteral("loader.install"),
+                QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")},
+                            {QStringLiteral("loaderVersion"), QStringLiteral("0.20.1")}}));
+            return tools.resolveApproval(approvalIdOf(card), true);
+        };
+        host.loaderInstallFixture = writeIncomplete;
+        const auto fresh = attempt();
+        host.loaderInstallFixture = {};
+        check(fresh.data.value(QStringLiteral("removedVersionDir")).toString() == target &&
+                  !QFileInfo::exists(AppPaths::versionDir(target)),
+              "#303 本次新建且缺库的派生版本会清理", fresh.summary);
+        writeIncomplete(QString());
+        const auto existing = attempt();
+        check(existing.data.value(QStringLiteral("removedVersionDir")).isUndefined() &&
+                  QFileInfo::exists(AppPaths::versionJsonPath(target)),
+              "#303 安装前已存在的目录保留", existing.summary);
         AppPaths::setMinecraftDir(previousDir);
     }
 

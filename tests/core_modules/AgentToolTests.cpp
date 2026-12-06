@@ -11,6 +11,7 @@
 #include "agent/AgentCommandTools.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentRedaction.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
@@ -555,7 +556,8 @@ void runAgentToolTests() {
               artifactRead.status == AgentToolResult::Status::Error,
           "工具：artifact.read 读不到本地原始存档");
     QString modelId;
-    artifacts.putModelReadable(QStringLiteral("s1"), QStringLiteral("password=abc123456\nok"),
+    const QString modelText = QStringLiteral("password=abc123456\nok");
+    artifacts.putModelReadable(QStringLiteral("s1"), modelText,
                                &modelId, nullptr);
     const AgentToolResult modelRead = engine.invoke(callFor(
         QStringLiteral("artifact.read"), QJsonObject{{QStringLiteral("artifactId"), modelId}}));
@@ -564,8 +566,11 @@ void runAgentToolTests() {
                   QStringLiteral("abc123456")),
           "工具：artifact.read 每次重新脱敏");
     engine.setStrictEgress(true);
+    const int firstPageLength = int(AgentRedaction::redact(modelText).text.indexOf(QLatin1Char('\n'))) + 1;
     const AgentToolResult strictArtifact = engine.invoke(callFor(
-        QStringLiteral("artifact.read"), QJsonObject{{QStringLiteral("artifactId"), modelId}}));
+        QStringLiteral("artifact.read"),
+        QJsonObject{{QStringLiteral("artifactId"), modelId},
+                    {QStringLiteral("length"), firstPageLength}}));
     check(strictArtifact.status == AgentToolResult::Status::ApprovalRequired &&
               strictArtifact.approval.value(QStringLiteral("target")).toString() == modelId,
           "工具：严格外发模式下 artifact.read 需确认");
@@ -573,12 +578,18 @@ void runAgentToolTests() {
         strictArtifact.approval.value(QStringLiteral("approvalId")).toString(), true);
     check(strictArtifactApproved.ok() &&
               strictArtifactApproved.data.value(QStringLiteral("artifactId")).toString() == modelId &&
-              strictArtifactApproved.data.value(QStringLiteral("content")).toString().contains(
-                  QStringLiteral("ok")) &&
+              strictArtifactApproved.data.value(QStringLiteral("nextOffset")).toInt() == firstPageLength &&
               !strictArtifactApproved.data.value(QStringLiteral("content")).toString().contains(
                   QStringLiteral("abc123456")),
-          "工具：严格外发模式下 artifact.read 批准后返回脱敏内容");
+          "工具：严格外发模式下 artifact.read 批准后返回脱敏内容及存档偏移");
     engine.setStrictEgress(false);
+    const AgentToolResult lastPage = engine.invoke(callFor(
+        QStringLiteral("artifact.read"),
+        QJsonObject{{QStringLiteral("artifactId"), modelId},
+                    {QStringLiteral("offset"), strictArtifactApproved.data.value(QStringLiteral("nextOffset"))}}));
+    check(lastPage.ok() && lastPage.data.value(QStringLiteral("content")).toString() == QStringLiteral("ok") &&
+              lastPage.data.value(QStringLiteral("nextOffset")).isNull(),
+          "工具：按存档偏移续读，末页没有下一页");
 
     // ---------- 事务工作区里改已有文件：fs.read 带 workspaceId 拿副本的 token ----------
     {

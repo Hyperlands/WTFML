@@ -256,10 +256,13 @@ void runAgentContextTests() {
             const QList<Agent::Message> duplicated =
                 AgentContextBuilder::pairToolMessages(
                     {assistantFor(QStringLiteral("a1"), QString(),
-                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}}}),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}},
+                                   {QStringLiteral("c1"), QStringLiteral("fs_read"), {}}}),
                      toolFor(QStringLiteral("t1"), QStringLiteral("c1")),
                      toolFor(QStringLiteral("t2"), QStringLiteral("c1"))});
-            check(duplicated.size() == 2 && duplicated.constLast().id == QStringLiteral("t1"),
+            check(duplicated.size() == 2 && duplicated.constLast().id == QStringLiteral("t1") &&
+                      duplicated.constFirst().toolCalls.size() == 1 &&
+                      duplicated.constFirst().toolCalls.constFirst().name == QStringLiteral("fs_list"),
                   "#293-1 配对：同一 id 的重复结果只留第一条",
                   QString::number(duplicated.size()));
         }

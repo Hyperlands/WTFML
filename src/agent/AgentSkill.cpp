@@ -89,7 +89,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("crash_rescue"), true, mainTools(), false, false,
         {QStringLiteral("diagnostics.crash")},
         QStringLiteral("Plan approved; results for every step; at least one evidence item; verification step completed; report states rollback method and unresolved items."),  // i18n-ignore
-        17));
+        18));
 
     // 启动游戏：只由 HUD 发起，不进模式胶囊（方案 P4）。
     list.append(make(

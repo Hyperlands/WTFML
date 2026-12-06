@@ -268,14 +268,16 @@ bool discardHalfInstalled(const QString &targetVersionId, QString *removedOut) {
         return false;  // 不合法的一个路径段：不是目录名，不当成“自己建的”。
     }
     const QString dir = AppPaths::versionDir(targetVersionId);
-    if (!QFileInfo(dir).isDir()) return false;
-    // 版本 json 必须就是这一份、且没有 inheritsFrom：那正是“装了一半就停了”的形状。
-    QFile json(AppPaths::versionJsonPath(targetVersionId));
+    const QFileInfo directory(dir);
+    if (!directory.isDir() || directory.isSymLink() || directory.isJunction()) return false;
+    const QFileInfo metadata(AppPaths::versionJsonPath(targetVersionId));
+    if (!metadata.isFile() || metadata.isSymLink()) return false;
+    QFile json(metadata.filePath());
     if (!json.open(QIODevice::ReadOnly)) return false;
     const QJsonObject object = QJsonDocument::fromJson(json.readAll()).object();
     json.close();
     if (object.value(QStringLiteral("id")).toString() != targetVersionId ||
-        !object.value(QStringLiteral("inheritsFrom")).toString().isEmpty()) {
+        object.value(QStringLiteral("inheritsFrom")).toString().isEmpty()) {
         return false;
     }
     if (!QDir(dir).removeRecursively()) return false;

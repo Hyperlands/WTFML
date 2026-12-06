@@ -34,6 +34,10 @@
 #include <QTemporaryDir>
 #include <QThread>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 namespace {
 
 Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments = {}) {
@@ -2211,6 +2215,35 @@ displayName="Forge Example"
                   QByteArrayLiteral("old-bytes"));
         writeFile(replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled"),
                   QByteArrayLiteral("old-disabled-bytes"));
+#ifdef Q_OS_WIN
+        const auto blockedPath = QDir::toNativeSeparators(
+            replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled"));
+        const HANDLE held = CreateFileW(reinterpret_cast<LPCWSTR>(blockedPath.utf16()),
+                                        GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(held != INVALID_HANDLE_VALUE, "replace 夹具可占用第二个旧文件");
+        if (held != INVALID_HANDLE_VALUE) {
+            Collector failedCollector;
+            failedCollector.attach(&engine);
+            const auto blockedCard = engine.invoke(callFor(
+                QStringLiteral("mods.installFix"),
+                {{QStringLiteral("projectId"), QStringLiteral("proj-replace")},
+                 {QStringLiteral("versionId"), QStringLiteral("ver-2")},
+                 {QStringLiteral("expectedSha1"), sha1Of(body)},
+                 {QStringLiteral("workspaceId"), replaceWorkspace.id},
+                 {QStringLiteral("replace"), QJsonArray{QStringLiteral("oldmod-1.0.0.jar"),
+                                                         QStringLiteral("oldmod-1.0.0.jar.disabled")}}}));
+            const auto started = engine.resolveApproval(approvalIdOf(blockedCard), true);
+            check(started.status == AgentToolResult::Status::Pending && waitFor(failedCollector) &&
+                      failedCollector.result.status == AgentToolResult::Status::Error,
+                  "replace：第二个旧文件被占用时失败", failedCollector.result.summary);
+            CloseHandle(held);
+            check(QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar")) &&
+                      QFileInfo::exists(replaceMods + QStringLiteral("/oldmod-1.0.0.jar.disabled")) &&
+                      !QFileInfo::exists(replaceMods + QStringLiteral("/newmod-2.0.0.jar")),
+                  "replace：失败后两份旧文件仍在且没有遗留新文件");
+        }
+#endif
         Collector replaceCollector;
         replaceCollector.attach(&engine);
         AgentToolResult asked = engine.invoke(callFor(

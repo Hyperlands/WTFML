@@ -3732,6 +3732,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>这次模组任务已取消。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>无法替换旧模组 %1，已撤销本次安装。</source>
+            <translation>无法替换旧模组 %1，已撤销本次安装。</translation>
+        </message>
+        <message>
+            <source>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</source>
+            <translation>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</translation>
+        </message>
     </context>
     <context>
         <name>AgentPage</name>

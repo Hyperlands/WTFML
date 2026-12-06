@@ -93,14 +93,6 @@ void runAgentCompactionTests() {
         check(!orphan.valid(), "压缩：没有覆盖点的摘要按没压缩过处理");
     }
 
-    // 压缩请求的输出额度：摘要撞上单次输出上限就是整段截断；输入之外有余量才抬，抬不到不动。
-    check(AgentContextCompactor::compactionOutputTokens(128000, 4096, 60000) == 8192 &&
-              AgentContextCompactor::compactionOutputTokens(128000, 16384, 60000) == 16384 &&
-              AgentContextCompactor::compactionOutputTokens(1712, 200, 1500) == 200 &&
-              AgentContextCompactor::compactionOutputTokens(128000, 0, 60000) == 0,
-          "压缩：压缩请求的输出额度在输入有余量时抬到 8192，抬不到时不动",
-          QString::number(AgentContextCompactor::compactionOutputTokens(128000, 4096, 60000)));
-
     check(AgentContextCompactor::summaryFromReply(
               QStringLiteral("```\n交接摘要\n```")) == QStringLiteral("交接摘要"),
           "压缩：去掉模型包的代码块围栏");

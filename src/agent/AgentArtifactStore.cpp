@@ -121,7 +121,7 @@ bool AgentArtifactStore::put(const QString &sessionId, const QString &content, b
 }
 
 bool AgentArtifactStore::readModel(const QString &sessionId, const QString &artifactId, int offset,
-                                   int length, QString *content, QString *problem) {
+                                   int length, QString *content, QString *problem, int *nextOffset) {
     QString plain;
     if (!readEncrypted(sessionId, artifactId, true, &plain, problem)) return false;
     if (offset < 0 || length <= 0 || offset >= plain.size()) {
@@ -129,6 +129,10 @@ bool AgentArtifactStore::readModel(const QString &sessionId, const QString &arti
         return false;
     }
     const QString slice = plain.mid(offset, qMin(length, 1024 * 1024));
+    if (nextOffset != nullptr) {
+        const qsizetype end = offset + slice.size();
+        *nextOffset = end < plain.size() ? int(end) : -1;
+    }
     // 每次读取都重新过脱敏；之前审批过不豁免。
     const AgentRedaction::Result redacted = AgentRedaction::redact(slice);
     if (content != nullptr) *content = redacted.text;

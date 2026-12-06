@@ -454,16 +454,10 @@ void runAgentReliabilityTests() {
         check(!AgentLoaderInstall::verifyInstalled(record, &verifyProblem, &flatJson) &&
                   verifyProblem.contains(QStringLiteral("inheritsFrom")) && flatJson,
               "R6 核对：缺 inheritsFrom 时不算装好，但单独标出“扁平版本目录”", verifyProblem);
-        // #303 第 3 项：核对不过时清掉自己造出来的半成品目录（这里正是那个形状）。
         QString removed;
-        check(AgentLoaderInstall::discardHalfInstalled(target, &removed) &&
-                  removed == target && !QFileInfo::exists(versionDir),
-              "★ R6 清理：扁平半成品版本目录被清掉", removed);
-        check(!AgentLoaderInstall::discardHalfInstalled(target, &removed),
-              "★ R6 清理：目录已经不在了就不再报删过");
-        check(writeAll(AppPaths::versionJsonPath(target),
-                       QJsonDocument(half).toJson(QJsonDocument::Compact)),
-              "R6 夹具：重写那份半成品 json");
+        check(!AgentLoaderInstall::discardHalfInstalled(target, &removed) &&
+                  QFileInfo::exists(versionDir),
+              "R6 清理：保留扁平版本目录");
 
         QJsonObject library;
         library.insert(QStringLiteral("path"), QStringLiteral("net/fabricmc/missing-lib.jar"));
@@ -486,15 +480,11 @@ void runAgentReliabilityTests() {
               "R6 记录：失败记录能被“这个目标最近一条”找到，供下一次定向恢复");
         check(latest.stagingDir.isEmpty(), "R6 记录：没开始下载时不编造 staging 路径");
 
-        // #303：有 inheritsFrom 的目录不是自己造出来的半成品，那条判据不删它。
-        check(writeAll(AppPaths::versionJsonPath(target),
-                       QJsonDocument(complete).toJson(QJsonDocument::Compact)),
-              "R6 夹具：写一份带 inheritsFrom 的 json");
-        QString kept;
-        check(!AgentLoaderInstall::discardHalfInstalled(target, &kept) && kept.isEmpty() &&
-                  QFileInfo::exists(versionDir),
-              "★ R6 清理：带 inheritsFrom 的版本目录不删");
-        QDir(versionDir).removeRecursively();
+        check(AgentLoaderInstall::discardHalfInstalled(target, &removed) &&
+                  removed == target && !QFileInfo::exists(versionDir),
+              "R6 清理：允许清理已确认本次新建的缺库派生目录", removed);
+        check(!AgentLoaderInstall::discardHalfInstalled(target, &removed),
+              "R6 清理：目录不存在时返回失败");
     }
 
     // ---------------------------------------------------------------- R7：引用只认本次计划（#295）
@@ -547,7 +537,10 @@ void runAgentReliabilityTests() {
         const QList<AgentPlanStep> plan = planOf({
             stepFor(QStringLiteral("repair.begin"), scopesMods()),
             stepFor(QStringLiteral("mods.setEnabled"), setEnabledArgs, QStringLiteral("停用")),
-            stepFor(QStringLiteral("repair.verify"), QJsonObject(), QStringLiteral("验证"), true)});
+            stepFor(QStringLiteral("repair.verify"),
+                    QJsonObject{{QStringLiteral("transactionId"),
+                                 deferredRef(QStringLiteral("step:0.result.data.transactionId"))}},
+                    QStringLiteral("验证"), true)});
         check(workflow.submitPlan(QStringLiteral("第一份"), plan, &problem),
               "R7 夹具：计划 A 可提交", problem);
         workflow.approvePlan(true);
@@ -557,6 +550,7 @@ void runAgentReliabilityTests() {
         public:
             QList<Agent::ToolCall> calls;
             int begins = 0;
+            AgentWorkflowEngine *workflowEngine = nullptr;
             QJsonArray schemas() const override { return QJsonArray(); }
             bool handles(const QString &internalName) const override {
                 for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
@@ -565,12 +559,13 @@ void runAgentReliabilityTests() {
                 return false;
             }
             AgentToolResult invoke(const Agent::ToolCall &call) override {
+                const QString name = AgentToolRegistry::internalName(call.name);
+                if (name == QStringLiteral("workflow.amendPlan")) return workflowEngine->invoke(call);
                 calls.append(call);
                 AgentToolResult result;
                 result.status = AgentToolResult::Status::Ok;
                 result.summary = QStringLiteral("ok");
-                if (AgentToolRegistry::internalName(call.name) ==
-                    QStringLiteral("repair.begin")) {
+                if (name == QStringLiteral("repair.begin")) {
                     ++begins;
                     result.data.insert(QStringLiteral("workspaceId"),
                                        QStringLiteral("ws-%1").arg(begins));
@@ -579,13 +574,15 @@ void runAgentReliabilityTests() {
                 }
                 return result;
             }
-            AgentToolResult resolveApproval(const QString &, bool) override {
-                return AgentToolResult();
+            AgentToolResult resolveApproval(const QString &id, bool approved) override {
+                return workflowEngine->resolveApproval(id, approved);
             }
             void cancelPending() override {}
         };
 
+        AgentWorkflowEngine workflowEngine(&workflow);
         SequencedEngine engine;
+        engine.workflowEngine = &workflowEngine;
         AgentExecutionController controller;
         controller.setEngine(&engine);
         controller.setWorkflow(&workflow);
@@ -595,6 +592,26 @@ void runAgentReliabilityTests() {
         const AgentToolResult firstBegin = controller.invoke(beginCall);
         workflow.recordResult(beginCall, firstBegin);
         check(workflow.nextStepIndex() == 1, "R7 夹具：计划 A 推进到第 2 步");
+
+        QJsonObject changedArgs = setEnabledArgs;
+        changedArgs.insert(QStringLiteral("fileName"), QStringLiteral("b.jar"));
+        const QJsonArray amendedSteps{
+            stepFor(QStringLiteral("mods.setEnabled"), changedArgs).toJson(), plan.at(2).toJson()};
+        const AgentToolResult amendment = controller.invoke(callFor(
+            QStringLiteral("workflow.amendPlan"),
+            QJsonObject{{QStringLiteral("planSteps"), amendedSteps}}));
+        check(amendment.status == AgentToolResult::Status::ApprovalRequired,
+              "R7 改计划：保留指向已完成步骤的引用并请求批准", amendment.summary);
+        const AgentToolResult approved = controller.resolveApproval(
+            amendment.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(approved.status == AgentToolResult::Status::Ok, "R7 改计划：批准成功", approved.summary);
+        changedArgs.remove(QStringLiteral("workspaceId"));
+        const AgentToolResult amendedWrite =
+            controller.invoke(callFor(QStringLiteral("mods.setEnabled"), changedArgs));
+        check(amendedWrite.status == AgentToolResult::Status::Ok &&
+                  engine.calls.constLast().arguments.value(QStringLiteral("workspaceId")).toString() ==
+                      QStringLiteral("ws-1"),
+              "R7 改计划：执行时解析出已完成步骤的工作区", amendedWrite.summary);
 
         // 提交计划 B：工作流收下新计划，控制器看到一次成功的 submitPlan。
         check(workflow.submitPlan(QStringLiteral("第二份"), plan, &problem),

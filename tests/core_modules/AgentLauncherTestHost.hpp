@@ -234,6 +234,7 @@ public:
             return false;
         }
         installedLoader = loaderVersion;
+        if (loaderInstallFixture) loaderInstallFixture(loaderVersion);
         if (done) {
             done(loaderInstallOk,
                  QStringLiteral("fabric-loader-%1-26.2").arg(loaderVersion),
@@ -242,6 +243,7 @@ public:
         return true;
     }
     QString installedLoader;
+    std::function<void(const QString &)> loaderInstallFixture;
     bool loaderInstallStarts = true;
     bool loaderInstallOk = true;
     QString loaderInstallProblem;
