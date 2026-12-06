@@ -5,7 +5,7 @@
  *
  * 边界（D5 的例外，只在这个窗口里成立）：
  * - 只作用于当前锁定实例和它的事务工作区：放行的只有同一事务工作区里的 `fs.write`、
- *   `mods.setEnabled`、`mods.installFix`、带 `workspaceId` 的 `settings.set`（逐次清单里的键除外）、
+ *   `mods.setEnabled`、`mods.remove`、`mods.installFix`、带 `workspaceId` 的 `settings.set`（逐次清单里的键除外）、
  *   工作区内的 `instance.testLaunch` 与 `mods.bisect`，再加上不碰原实例的 `repair.begin` 与
  *   `backup.create`。其余写操作照旧逐次确认，`repair.finish commit` 也在其中（卡上是最终差异）；
  * - **开着就一直有效**：没有时长上限，也没有启动次数上限（2026-11-27 产品确认，D12 改口）。

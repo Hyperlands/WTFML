@@ -67,7 +67,7 @@ constexpr int kMaxPlayerReasons = 256;
 
 bool isWorkspaceBoundTool(const QString &name) {
     return name == QStringLiteral("fs.write") || name == QStringLiteral("mods.setEnabled") ||
-           name == QStringLiteral("mods.installFix");
+           name == QStringLiteral("mods.installFix") || name == QStringLiteral("mods.remove");
 }
 
 Tier tierOf(const QString &toolName, AgentRisk risk, const QString &workspaceId) {
@@ -319,7 +319,9 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                                            ? QCoreApplication::translate("AgentFileToolEngine", "修复事务进行中，不能直接写入原实例。请带 workspaceId 写入工作区。")
                                            : name == QStringLiteral("mods.setEnabled")
                                                ? QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。")
-                                               : QCoreApplication::translate("AgentModToolEngine", "模组修复只写事务工作区：先 repair.begin，再带 workspaceId 调这里。");
+                                               : name == QStringLiteral("mods.remove")
+                                                     ? QCoreApplication::translate("AgentLauncherTools", "删除只作用于事务工作区：先 repair.begin，再带 workspaceId 调用。")
+                                                     : QCoreApplication::translate("AgentModToolEngine", "模组修复只写事务工作区：先 repair.begin，再带 workspaceId 调这里。");
                 return block(BlockKind::Precondition, reason,
                              name == QStringLiteral("fs.write") || name == QStringLiteral("mods.setEnabled")
                                  ? QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能直接修改原实例。")
@@ -341,11 +343,12 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                              QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能修改共享文件。"));
             }
         }
-        // 模组修复与二分只写事务工作区：没有活动事务时在这里拒绝，不能落到 Auto-safe。
-        if ((name == QStringLiteral("mods.installFix") || name == QStringLiteral("mods.bisect")) &&
+        // 模组修复、二分与删除只写事务工作区：没有活动事务时在这里拒绝，不能落到 Auto-safe。
+        if ((name == QStringLiteral("mods.installFix") || name == QStringLiteral("mods.bisect") ||
+             name == QStringLiteral("mods.remove")) &&
             !context.hasActiveTransaction) {
             return block(BlockKind::Precondition,
-                         QCoreApplication::translate("AgentModToolEngine", "模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。"),
+                         QCoreApplication::translate("AgentModToolEngine", "模组修复、二分与删除只写事务工作区：先 repair.begin，再带 workspaceId 调用。",
                          QCoreApplication::translate("AgentApprovalPolicy", "修复尚未开始，暂时不能执行此修改。"));
         }
     }

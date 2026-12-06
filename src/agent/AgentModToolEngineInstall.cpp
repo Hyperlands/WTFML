@@ -218,6 +218,33 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
         copied.append(destination);
     }
     cleanupStaging(run.stagingDir);
+    // `replace`：装完新版本后把列出的旧文件从工作区里删掉 —— 换版本于是只占一步，
+    // 不必再单独发一次 `mods.remove`。复制全成功才删；刚装上的那份不许出现在清单里。
+    QStringList installedNames;
+    for (const auto &staged : run.staged) installedNames.append(staged.first.fileName);
+    QStringList replaced;
+    QStringList replaceSkipped;
+    for (const QString &name : run.pending.replaceFiles) {
+        if (installedNames.contains(name, Qt::CaseInsensitive)) {
+            replaceSkipped.append(name);
+            continue;
+        }
+        const QString path = modsDir + QLatin1Char('/') + name;
+        if (!QFileInfo(path).isFile()) {
+            replaceSkipped.append(name);  // 已经不在了：当作已完成，不算错
+            continue;
+        }
+        if (!QFile::remove(path)) {
+            finishWithError(run, Agent::ErrorKind::ToolError,
+                            QCoreApplication::translate(
+                                "AgentModToolEngine",
+                                "新版本已写进工作区，但旧文件 %1 删不掉（可能被占用）。"
+                                "提交前先用 repair.diff 看一眼，必要时改用 mods.remove。")
+                                .arg(name));
+            return;
+        }
+        replaced.append(name);
+    }
     QJsonArray installed;
     for (const auto &staged : run.staged) {
         const AgentHostModTarget &target = staged.first;
@@ -231,13 +258,21 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
     const QJsonObject data{{QStringLiteral("transactionId"), run.pending.transactionId},
                            {QStringLiteral("workspaceId"), run.pending.workspace.id},
                            {QStringLiteral("installed"), installed},
+                           {QStringLiteral("replaced"), QJsonArray::fromStringList(replaced)},
+                           {QStringLiteral("replaceSkipped"),
+                            QJsonArray::fromStringList(replaceSkipped)},
                            {QStringLiteral("dependenciesFetched"), int(run.targets.size()) - 1},
                            {QStringLiteral("note"),
                             QStringLiteral("Only modified the transaction workspace; inspect with repair.diff, "
                                            "verify with repair.verify, and commit or roll back with repair.finish.")}};
-    const QString summary = QCoreApplication::translate("AgentModToolEngine", "模组修复：%1 个文件已写进工作区（事务 %2）")
-                                .arg(run.staged.size())
-                                .arg(run.pending.transactionId);
+    const QString summary = replaced.isEmpty()
+                                ? QCoreApplication::translate("AgentModToolEngine", "模组修复：%1 个文件已写进工作区（事务 %2）")
+                                      .arg(run.staged.size())
+                                      .arg(run.pending.transactionId)
+                                : QCoreApplication::translate("AgentModToolEngine", "模组修复：%1 个文件已写进工作区，删掉 %2 个旧文件（事务 %3）")
+                                      .arg(run.staged.size())
+                                      .arg(replaced.size())
+                                      .arg(run.pending.transactionId);
     finishWithData(run, data, summary);
 }
 

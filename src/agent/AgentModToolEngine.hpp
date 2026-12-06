@@ -155,6 +155,9 @@ private:
         QString wantModId;        ///< 按 mod id 认（从本地 jar 的 fabric.mod.json）
         QString wantFileName;     ///< 按 mods/ 下的文件名认
         QString resolvedSha1;     ///< invoke 时本地算好的哈希（审批之后直接用它，不再重扫）
+        bool resolvedEnabled = true;  ///< 认领到的那个文件是否启用（点名 fileName 时可能是禁用的）
+        /// `mods.installFix` 的 `replace`：装完新版本后从工作区里删掉的旧文件名。
+        QStringList replaceFiles;
         // mods.resolveCompatibleSet
         QList<QPair<QString, QString>> targets;  ///< (projectId, modId)
         QStringList keep;         ///< 必须保留启用的 mod id
