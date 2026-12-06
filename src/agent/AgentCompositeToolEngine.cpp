@@ -7,6 +7,8 @@
 
 #include "AgentApprovalPolicy.hpp"
 
+#include <utility>
+
 #include <QCoreApplication>
 #include <QDateTime>
 
@@ -49,6 +51,12 @@ void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
             if (m_workflow != nullptr) m_workflow->recordResult(call, result);
             if (m_sink) m_sink(call, result);
         });
+    }
+}
+
+void AgentCompositeToolEngine::beginToolBatch() {
+    for (AgentToolEngine *engine : std::as_const(m_engines)) {
+        if (engine != nullptr) engine->beginToolBatch();
     }
 }
 

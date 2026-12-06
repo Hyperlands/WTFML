@@ -230,16 +230,18 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
             }
             return QCoreApplication::translate(
                        "AgentWorkflow",
-                       "%1 的参数无效：%2。transactionId 与 workspaceId 由第 %3 步 repair.begin "
-                       "执行后才产生，提交计划时写成 "
-                       "{\"$from\":\"step:%4.result.data.transactionId\"}（workspaceId 同理）。")
+                       "%1 的参数无效：%2。transactionId 与 workspaceId 由第 %3 步 %4 执行后才产生，"
+                       "提交计划时写成 "
+                       "{\"$from\":\"step:%5.result.data.transactionId\"}（workspaceId 同理）。")
                 .arg(label, problem)
                 .arg(beginAt + 1)
+                .arg(AgentToolRegistry::wireName(steps.at(beginAt).tool))
                 .arg(beginAt);
         };
-        // 静态部分照旧逐个字段校：缺字段、多字段、类型不对都在提交时指出来。
-        if (!staticArgs.isEmpty() &&
-            !AgentToolRegistry::validateArguments(toolSpec.schema, staticArgs, &schemaProblem)) {
+        // 静态部分照旧逐个字段校：缺字段、多字段、类型不对都在提交时指出来。空参数也要校 ——
+        // `repair.verify` 传 `{}` 少一个必填的 transactionId 时，原先因为 `staticArgs` 为空直接
+        // 跳过了校验，计划能提交、能进快照、能弹审批卡，直到执行时才失败（#294-4）。
+        if (!AgentToolRegistry::validateArguments(toolSpec.schema, staticArgs, &schemaProblem)) {
             const bool onlyDeferredMissing =
                 schemaProblem.contains(QStringLiteral("is missing required field"));
             if (!onlyDeferredMissing || deferred.isEmpty()) {

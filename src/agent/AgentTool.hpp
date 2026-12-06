@@ -87,6 +87,9 @@ public:
     /// 只有会回 `Pending` 的引擎需要接这条线；同步引擎忽略。
     virtual void setCompletionSink(AgentToolSink sink) { Q_UNUSED(sink); }
     virtual bool allowsResultReuse(const Agent::ToolCall &) const { return true; }
+    /// 一轮工具调用开始（模型刚回完一条带 `tool_calls` 的 assistant）。
+    /// 「同一批里同参只执行一次」那种去重只能在本批内有效，下一批必须重新执行。
+    virtual void beginToolBatch() {}
 };
 
 class AgentToolRegistry {

@@ -417,6 +417,61 @@ void runModpackExportPipelineTests(const QString &sandbox) {
               "V5o meta 里那个不像版本号的 realVersion 作废，clientVersion 顶上",
               vm.instanceGameVersion(idRealBad));
 
+        // ---- #294-2：合并型实例的目录名形如 `1.21.1-neoforge-21.1.172`、`1.21.1-ATM10` ----
+        // 目录名匹得上「点分版本号 + 横杠后缀」那个正则，但后半截是加载器/整合包名，
+        // 不是 Minecraft 版本。以前在线时因为清单里没有这串而提前返回空，根本走不到
+        // `clientVersion`；离线时直接把整个目录名当成版本号返回。
+        {
+            // 在线：清单里只有 `1.21.1`，实例目录名是合并后的名字。
+            QJsonArray versions;
+            for (const QString &id : {QStringLiteral("1.21.1"), QStringLiteral("1.21.4")}) {
+                versions.append(QJsonObject{{QStringLiteral("id"), id},
+                                            {QStringLiteral("type"), QStringLiteral("release")}});
+            }
+            vm.downloads()->parseVersionManifest(
+                QJsonDocument(QJsonObject{{QStringLiteral("versions"), versions}}));
+
+            const QString idNeo = QStringLiteral("1.21.1-neoforge-21.1.172");
+            writeJson(idNeo, QByteArrayLiteral("{\"id\":\"1.21.1-neoforge-21.1.172\","
+                                               "\"clientVersion\":\"1.21.1\"}"));
+            check(vm.instanceMinecraftVersion(idNeo) == QStringLiteral("1.21.1"),
+                  "#294-2 在线：`1.21.1-neoforge-21.1.172` 不顶成版本号，走 clientVersion",
+                  vm.instanceMinecraftVersion(idNeo));
+
+            const QString idAtm = QStringLiteral("1.21.1-ATM10");
+            writeJson(idAtm, QByteArrayLiteral("{\"id\":\"1.21.1-ATM10\","
+                                               "\"clientVersion\":\"1.21.4\"}"));
+            check(vm.instanceMinecraftVersion(idAtm) == QStringLiteral("1.21.4"),
+                  "#294-2 在线：`1.21.1-ATM10` 不顶成版本号，走 clientVersion",
+                  vm.instanceMinecraftVersion(idAtm));
+
+            // 没有 clientVersion 时宁可留空，也不把目录名当版本号。
+            const QString idBare = QStringLiteral("1.21.1-forge-47.2.0");
+            writeJson(idBare, QByteArrayLiteral("{\"id\":\"1.21.1-forge-47.2.0\"}"));
+            check(vm.instanceMinecraftVersion(idBare).isEmpty(),
+                  "#294-2 在线：合并型目录名且无 clientVersion ⇒ 留空",
+                  vm.instanceMinecraftVersion(idBare));
+
+            // clientVersion 写在链中间某一层：`instanceClientVersion()` 要沿 inheritsFrom 往上找。
+            const QString idChainClient = QStringLiteral("V5o-链上client");
+            writeJson(idChainClient,
+                      QByteArrayLiteral("{\"id\":\"V5o-链上client\",\"inheritsFrom\":"
+                                        "\"1.21.4-neoforge-21.1.172\"}"));
+            writeJson(QStringLiteral("1.21.4-neoforge-21.1.172"),
+                      QByteArrayLiteral("{\"id\":\"1.21.4-neoforge-21.1.172\","
+                                        "\"clientVersion\":\"1.21.4\"}"));
+            check(vm.instanceClientVersion(idChainClient) == QStringLiteral("1.21.4"),
+                  "#294-2 instanceClientVersion 沿 inheritsFrom 链读 clientVersion",
+                  vm.instanceClientVersion(idChainClient));
+
+            // 离线（清单没取到）：目录名仍然不许顶成版本号。
+            vm.downloads()->parseVersionManifest(QJsonDocument(QJsonObject{}));
+            const QString idOffline = QStringLiteral("1.21.1-ATM10-offline");
+            writeJson(idOffline, QByteArrayLiteral("{\"id\":\"1.21.1-ATM10-offline\"}"));
+            check(vm.instanceMinecraftVersion(idOffline).isEmpty(),
+                  "#294-2 离线：合并型目录名不顶成版本号", vm.instanceMinecraftVersion(idOffline));
+        }
+
         // ---- 加载器：从 libraries 的 maven 坐标认（形状都照真机上量过的那几种抄）----
         const auto loaderCase = [&](const QString &id, const QByteArray &libraries) {
             writeJson(id, QByteArrayLiteral("{\"id\":\"") + id.toUtf8() +

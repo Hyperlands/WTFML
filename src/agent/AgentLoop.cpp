@@ -147,35 +147,38 @@ void AgentLoop::setToolEngine(AgentToolEngine *engine) {
 }
 
 void AgentLoop::setHistory(const QList<Agent::Message> &history) {
+    // 补齐缺席的工具结果，跟 `AgentContextBuilder::pairToolMessages()` 同一种划批：
+    // 「一条 Assistant(tool_calls) + 紧跟的连续 Tool 段」才算一批。旧会话里某个调用没留下结果时
+    // 补一条错误结果（不推断真实结果），而不是把调用剪掉 —— 两边一个补一个剪，模型看到的
+    // 历史形状会不一样（#293-4）。
     m_history.clear();
     m_history.reserve(history.size());
-    QMap<QString, QString> pending;
-    const auto completeBatch = [&] {
-        // 旧会话可能缺少某次工具调用的回复。仅补请求投影，且不推断工具执行结果。
-        for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+    for (qsizetype i = 0; i < history.size(); ++i) {
+        const Agent::Message &message = history.at(i);
+        if (message.role == Agent::Role::Tool) continue;  // 位置不对的结果：下一轮由配对清洗丢掉
+        m_history.append(message);
+        if (message.role != Agent::Role::Assistant || message.toolCalls.isEmpty()) continue;
+        QSet<QString> answered;
+        while (i + 1 < history.size() && history.at(i + 1).role == Agent::Role::Tool) {
+            const Agent::Message &tool = history.at(i + 1);
+            ++i;
+            if (tool.toolCallId.isEmpty() || answered.contains(tool.toolCallId)) continue;
+            answered.insert(tool.toolCallId);
+            m_history.append(tool);
+        }
+        for (const Agent::ToolCall &call : std::as_const(message.toolCalls)) {
+            if (call.id.isEmpty() || answered.contains(call.id)) continue;
+            answered.insert(call.id);
             Agent::Message missing;
-            missing.id = QStringLiteral("missing-result:") + it.key();
+            missing.id = QStringLiteral("missing-result:") + call.id;
             missing.role = Agent::Role::Tool;
             missing.status = Agent::MessageStatus::Error;
-            missing.toolCallId = it.key();
-            missing.toolName = it.value();
+            missing.toolCallId = call.id;
+            missing.toolName = call.name;
             missing.content = QStringLiteral(R"({"ok":false,"summary":"Tool result unavailable in saved history."})");
             m_history.append(missing);
         }
-        pending.clear();
-    };
-    for (const Agent::Message &message : history) {
-        if (message.role == Agent::Role::Tool) {
-            if (pending.remove(message.toolCallId)) m_history.append(message);
-            continue;
-        }
-        if (message.role != Agent::Role::System) completeBatch();
-        m_history.append(message);
-        for (const Agent::ToolCall &call : message.toolCalls) {
-            if (!call.id.isEmpty() && message.role == Agent::Role::Assistant) pending.insert(call.id, call.name);
-        }
     }
-    completeBatch();
 }
 
 void AgentLoop::setRetryDelaysForTest(const QList<int> &delays) {
@@ -592,6 +595,8 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
         m_toolQueue = m_assistant.toolCalls;
         m_nextToolCall = 0;
         m_batchResults.clear();  // 新的一批：同参重复只在这一批里复用
+        // 引擎那边也有自己的同批复用表（执行控制器按 epoch 记），一并让它换代。
+        if (m_toolEngine != nullptr) m_toolEngine->beginToolBatch();
         processToolCalls();
         return;
     }
@@ -809,7 +814,12 @@ void AgentLoop::processToolCalls() {
             ++m_nextToolCall;
             continue;
         }
-        if (!reusable) m_recentResults.clear();
+        if (!reusable) {
+            // 写一类工具：最近调用窗口与同一批的复用表都作废 —— 「读→写→读」里的第二次读
+            // 不能拿到写之前的旧内容（#294-1）。
+            m_recentResults.clear();
+            m_batchResults.clear();
+        }
         const auto risk = AgentToolRegistry::find(AgentToolRegistry::internalName(call.name)).risk;
         if (risk != AgentRisk::ReadOnly && risk != AgentRisk::NetworkRead) {
             m_artifactPointers.clear();
@@ -944,11 +954,14 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
     toolMessage.content = content;
     m_history.append(toolMessage);
     m_sessionToolCalls += 1;
-    if (canReuseResult(call)) m_batchResults.insert(callSignature(call), result);
-    // 失败也占用最近调用窗口，重试时仍走工具执行；只有成功结果可以复用。
+    // 复用来的那一份不再写回两张表：否则下次复用会拿带着「已复用」前缀的摘要再叠一层（#294-1）。
     if (recordForReuse && canReuseResult(call)) {
+        m_batchResults.insert(callSignature(call), result);
         m_recentResults.append({callSignature(call), result});
         while (m_recentResults.size() > kRepeatReuseWindow) m_recentResults.removeFirst();
+    } else if (!canReuseResult(call)) {
+        m_recentResults.clear();
+        m_batchResults.clear();
     }
     emit messageAdded(toolMessage);
     emit toolCallFinished(call, result);
@@ -957,7 +970,9 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
 bool AgentLoop::canReuseResult(const Agent::ToolCall &call) {
     const QString name = AgentToolRegistry::internalName(call.name);
     const AgentToolSpec spec = AgentToolRegistry::find(name);
-    return !spec.name.isEmpty() && spec.risk == AgentRisk::ReadOnly &&
+    // 联网读（`mods.listVersions` 这类平台查询）同样值得去重：一轮里同参数问五次不划算。
+    return !spec.name.isEmpty() &&
+           (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
            name != QStringLiteral("artifact.read") &&
            !name.startsWith(QStringLiteral("workflow.")) &&
            name != QStringLiteral("launcher.openPage") && name != QStringLiteral("upgrade.openWizard");
@@ -980,6 +995,8 @@ bool AgentLoop::reuseRepeatedResult(const Agent::ToolCall &call) {
         if (entry->first != signature) continue;
         if (entry->second.status != AgentToolResult::Status::Ok) return false;
         AgentToolResult reused = entry->second;
+        // 两张表里存的一律是**原样**结果（只有 `recordForReuse` 那一发会写进去），所以这句
+        // 说明不会随「复用再被复用」一层层往上叠（#294-1）。
         reused.summary = tr("与上一次调用参数相同，已复用上次结果（没有重新执行）。") +
                          (reused.summary.isEmpty() ? QString() : QLatin1Char('\n') + reused.summary);
         reused.data.insert(QStringLiteral("reusedRepeat"), true);

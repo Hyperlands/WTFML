@@ -192,7 +192,7 @@ agent/
 
 内部消息转 OpenAI：system、user/assistant 文本、assistant `tool_calls`、tool 结果带 `tool_call_id`；工具结果是 JSON：`ok`、`summary`、`data`、`error?`，`data.evidence[]` 是证据。
 
-发给模型前统一做一次配对清洗（`AgentContextBuilder::pairToolMessages`，压缩投影共用同一个函数）：没有声明过的 `tool_call_id` 的工具结果丢掉，没有结果的 `tool_calls` 去掉（正文留着）。端点要求每个 `tool_call_id` 都有结果、每个结果都有调用，不配对会整轮被拒。
+发给模型前统一做一次配对清洗（`AgentContextBuilder::pairToolMessages`，压缩投影共用同一个函数）：按「一条 `Assistant(tool_calls)` + 紧跟的连续 Tool 段」逐批匹配。位置不对的 tool 结果（排在调用之前、中间夹了别的消息）、空 `tool_call_id`、同一个 id 的重复结果都丢掉；没有结果的 `tool_calls` 去掉（正文留着）；调用被剥光且没有正文的 assistant 整条不发。端点要求每个 `tool_call_id` 都有结果、每个结果都紧跟在它的调用后面、不出现空 assistant，不配对会整轮被拒。`AgentLoop::setHistory()` 用同一套划批：旧会话里缺席的结果补一条 `status=error` 的 tool 消息，不静默把调用剪掉。
 
 模组版本列表按会话、项目与实例的游戏版本和加载器缓存，版本类型筛选及分页在本地完成。已解析的版本号误填到项目号时，直接指出对应的项目号；平台找不到项目时返回可纠正的参数错误。依赖图按实例清单和目标环境复用，清单变化后重建。兼容性分析按排序、去重后的问题计数，优先返回前 20 条，文件清单通过 `filesArtifactId` 获取。问题分页省略 `offset` 时从最严重的问题开始。
 
@@ -213,10 +213,10 @@ agent/
 | 管什么 | 行为 |
 | --- | --- |
 | 状态机 | `collecting → diagnosing → solution_ready → (verifying) → completed`，另有 `blocked`（模型显式上报缺能力/权限/信息）与 `failed`；状态行跟着对话显示 |
-| 参数校验 | 派发前按注册表 JSON Schema 判；错误指出具体字段与允许值，不派发。`minItems` / `items` 也照判 |
+| 参数校验 | 派发前按注册表 JSON Schema 判；错误指出具体字段与允许值，不派发。`minItems` / `items` 也照判。计划提交时静态参数为空也要校（`repair.verify` 传 `{}` 缺 `transactionId` 时提交即被拒，不拖到执行期） |
 | 调用预算 | 按工具计次。按**故障事件**计的（`diagnostics.crashSnapshot` / `diagnostics.crash` / `crash.readFull`）整个处置只给一次；按**状态**计的（`mods.analyzeCompatibility`、`logs.*`、`instance.testLaunch` 等）在写盘/启动/事务之后回额度。用完回一条带 `workflow.requestBudget` 提示的错误，不是硬拒绝。`repair.verify` / `instance.testLaunch` 失败时自动给 `diagnostics.crashSnapshot` 追加 1 次（现场已被这一轮改动过，原来那份快照不再代表现在），不用再走 `workflow.requestBudget` |
 | 追加预算 | `workflow.requestBudget({tool, reason, extraCalls})`：写明理由才批，批多少记进审计 |
-| 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行。同一个 assistant 消息里（同一批）同参的重复调用也只执行一次：后发的直接复用本批上一条结果，**成功失败都算**，不把同一个错再撞一遍 |
+| 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行。同一个 assistant 消息里（同一批）同参的重复调用也只执行一次：后发的直接复用本批上一条结果，**成功失败都算**，不把同一个错再撞一遍。`missing_required_context` 例外（补上下文后要能重跑）；写工具一出现就清空本批复用表，`epoch` 变化时整表失效（读→写→读 不拿写之前的旧内容）。复用说明只带一句前缀，不随复用的复用一层层叠加 |
 | 状态失效 | 成功的写/启停/测试启动/事务开合让 `epoch` +1，同时清掉去重缓存与按状态计的预算 |
 | 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化。封口结果带回上一次的 `previousErrorCode` / `previousSummary`，模型分得清「同一个错」与「被同批兄弟调用连坐」；参数被 `$from` 改写过的那一发封的是**模型原始签名**，回 `invalid_arguments` 并带 `planStep` |
 | 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒。`mods.remove` 也只操作活动事务工作区。带上的 `workspaceId` 必须属于一个**还在活动**的事务：`mods.setEnabled` 与 `mods.installFix` 都查事务记录，已回滚 / 已提交 / 查不到时回 `transaction_conflict`，不再让旧计划里的引用把写操作派到早已结束的工作区（那里同名文件可能已是 `.disabled`，报出来的是一条指向文件名的 `not_found`） |
@@ -228,7 +228,7 @@ agent/
 | 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告；不可重试的错误（含本地校验失败）同样计入硬失败，同一份计划原样再交直接拒绝，不再派发 |
 | 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail, rootCause?, status?, evidenceIds?})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；可选带回 `rootCause` / `status`（仅 `needs_user`） / `evidenceIds`（核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`），记进状态与报告 |
 | 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `no_solution` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `verification_failed` / `timeout` / `transaction_conflict`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。`no_solution` 表示"这组候选里没有可行方案"，换候选可以再解，所以可重试且不终结；`verification_failed` 表示验证跑过了但没达到目标（不可重试、不终结，改了再验可以）；平台没接入、查询没能开始回 `missing_required_context`，不套 `network_error`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试 |
-| 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试。工具表里没有的名字会附带编辑距离最近的一个线上名（「是不是想用 X？」），差得远的只说「未知工具」 |
+| 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试。工具表里没有的名字会附带编辑距离最近的一个线上名（「是不是想用 X？」），差得远的只说「未知工具」；候选只取当前技能白名单放行、且复合引擎真能处理的工具（`play` 模式不推荐 `resources_search`，`general` 模式不推荐 `play_*`），MCP 工具也在候选里。这类失败同时带 `cardReason`，工具卡上不出现给模型的原句与 `rejectedBy` / `hint` 这些记账字段 |
 | 计划续做 | 一步失败后写工具全部被闸住，拒绝理由里写明「失败的是哪一步 + 失败摘要 + 现在能做什么」（`workflow.amendPlan` 改剩下的步骤，或 `repair.finish` 回滚）——只说「不能继续写入」模型只能重交整份计划（#304）。`workflow.amendPlan` 只换未执行的步骤：已执行步数与证据不动，改完回待批准，步号从停下的地方继续；`workflow.submitPlan`、`workflow.amendPlan` 与 `repair.finish` 不受「已失败」这条闸影响。|
 | 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
 | 处置状态 | `sessions/<id>.state.json` 是 schema 2 的统一任务状态：`incident`（id、起因 `reason`、开始时间、模式、`crashKey`）、阶段、诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照、撤销引用、本会话写入流水（`writes`：工具、相对路径、事务/工作区、撤销备份 id、时间）与 `mods.resolveProject` 认领记录（`resolvedProjects`：文件名、平台版本号、项目号）；`transaction.id` 只放 `tx-…`，工作区向 `AgentRepairTransactionStore` 现查，不存副本。所有新处置走同一入口（`AgentController::startIncident()`：作废计划、清执行账本、写一份带起因的 `fresh()` 状态），切回已有会话走 `AgentController::resumeIncident()`：没有状态文件、读坏了或换过实例都按 `fresh()` 重来，证据不跨会话沿用。起因记在 `incident.reason`，收成三种：`new_session`（新建会话、补建会话、HUD 新开会话）、`new_crash`（崩溃卡片转发、会话内发现更晚的新崩溃在回合结束自动开始）、`user_new_problem`（`workflow.startNewIncident`、会话内切换实例），旧档迁移过来的是 `legacy`。`crashKey` 由 `AgentCrashSnapshot::crashKey()` 统一算为 `instanceId + "|" + 报告文件名`（无报告时取 `"exit@" + 退出时间（UTC，秒）`）：崩溃卡片按同一 `(instanceId, crashKey)` 判重切回已有会话，卡片拿不到报告时用 `exit@` 建会话，会话内检测拿到报告文件名后补写，判重以补写后为准；`general` 会话首次发现锁定实例真实崩溃时并入当前处置切进 `crash-rescue`、保留计划与证据；发现更晚的新崩溃时先在结果标 `newCrash: true`，回合结束且本处置无活动事务时自动开始 `new_crash` 新处置；事务工作区里的测试启动崩溃不写 `crashKey`。同会话、同实例的 `new_crash` / `user_new_problem` 新处置保留 Auto-safe 并清空授权里的事务绑定，换会话或换实例照旧关闭。重启读回时按 `stage` 恢复执行阶段（映射不出时回退 `collecting`）；用户只说"继续"时把已知进度压成固定英文说明放进用户消息的 `modelContext`（不进 `content`），发一次就清。加密会话落盘时不写证据摘要原文与计划目标原文。旧档（schema 1）读取时自动迁移、不回写；坏档隔离为 `.state.json.corrupt`（只留最近一份）；更新的版本写的档本次运行内不覆盖 |
@@ -350,7 +350,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 四个 `fs.*` 与 `listNames` 共用同一个解析入口（`AgentFileTools::resolveInstancePath()`）：先剥模型多写的 `versions/<实例名>/` 前缀（#290），再按实例根做句柄级校验。根**只有一处**：锁定实例目录，不是游戏目录，所以 `versions`（游戏目录那一层）不在这些工具的范围里。路径类失败一律带上「解析到的相对路径 + 相对的是哪个实例目录」，`versions` 开头的路径额外说明实例根用 `.`；这条说法由 `AgentFileToolEngine::pathProblem()` 一处生成，四个工具不各写一套（#303）。
 
-路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。模型把路径写成启动器视角的 `versions/<实例名>/…` 时剥掉这一层前缀（工具的根就是实例目录本身，照原样拼会得到两层）；只认根目录自己的名字，别的 `versions/` 照旧。
+路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。模型把路径写成启动器视角的 `versions/<实例名>/…` 时剥掉这一层前缀（工具的根就是实例目录本身，照原样拼会得到两层）；只认根目录自己的名字，别的 `versions/` 照旧；根路径带尾分隔符（`D:/game/versions/atm10/`）与 Windows 上大小写不同（`versions/ATM10/…`）都照剥。
 
 报错只说结论，不回显主机路径：目标不存在回 `路径不存在…` 并标 `errorCode: not_found`，权限/占用回 `permission_denied`，写法本身不合法回 `invalid_arguments`。盘符与绝对路径不进模型上下文。
 
@@ -406,7 +406,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 #### 9.4.1 诊断结果字段白名单
 
-**实例版本字段分三样写**：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）→ 版本 json 自己写的 `clientVersion`（PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出基于哪个原版；判据与前一档同一套）。
+**实例版本字段分三样写**：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）→ 版本 json（含 `inheritsFrom` 链上每一层）自己写的 `clientVersion`（PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出基于哪个原版；判据与前一档同一套）。合并型实例的目录名 `1.21.1-neoforge-21.1.172` / `1.21.1-ATM10` 不是 Minecraft 版本：横杠后缀只认 `pre<数字>` / `rc<数字>`，这类名字不会被顶成版本号；链上没给出值时 `minecraftVersionSource` 记 `clientversion`，不标成 `inheritsfrom`。
 
 同一个对象里还带 `minecraftVersionSource`（`meta` / `inheritsfrom` / `manifest` / `clientversion` / `empty`）与可选的 `versionConflicts`（`{"meta":"26.2","inheritsfrom":"26.1"}`）。前面几档取值不一致时不再静默取第一档：这两个字段让调用方看见矛盾并决定报错；`mods.listVersions` / `mods.installFix` / `loader.inspect` 遇到冲突或版本为空直接回一句明确原因，不带着推错的版本去问平台。这句原因经宿主的 `problem` 出参一路原样回到模型（工具结果的 `summary` 与 `error.message`），不被换成一句笼统的「无法开始」。Minecraft 版本认不出来时兼容性分析**跳过**版本判断并记一条 `unknown`，不拿实例名去比。
 

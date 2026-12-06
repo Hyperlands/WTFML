@@ -847,12 +847,13 @@ public:
     QString instanceMinecraftVersion(const QString &instanceId) const;
 
     /**
-     * @brief 实例自己那份（**没合并过**的）json 里写的 `clientVersion`；没有就是空串。
+     * @brief 实例的 json（**没合并过**那一份）里写的 `clientVersion`；没有就是空串。
      *
      * PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出它基于哪个原版：
      * 它们的 `id` 是用户起的名字、`inheritsFrom` 是空的。`instanceMinecraftVersion()` 的
      * 最后一档读的就是它；调用方（智能体的实例事实）拿它区分版本是「清单认账的目录名」还是
-     * 「json 自己写的」。**这里不做清单校验**，只原样回读。
+     * 「json 自己写的」。合并型实例有时把这一格写在链中间：这里沿 `inheritsFrom` 往上找。
+     * **不做清单校验**，只原样回读。
      */
     QString instanceClientVersion(const QString &instanceId) const;
 

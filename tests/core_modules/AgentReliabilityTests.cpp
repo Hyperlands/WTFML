@@ -227,13 +227,32 @@ void runAgentReliabilityTests() {
         check(!workflow.submitPlan(QStringLiteral("事务修复"), forwardReference, &problem),
               "R2 提交：引用后面步骤时被拒", problem);
 
-        // 合法：第一步 repair.begin 产生 workspaceId，第二步引用它。
+        // 合法：第一步 repair.begin 产生 workspaceId 与 transactionId，后面两步分别引用。
         const QList<AgentPlanStep> valid{
             stepFor(QStringLiteral("repair.begin"), scopesMods()),
             stepFor(QStringLiteral("fs.write"),
                     writeArgs(QStringLiteral("step:0.result.data.workspaceId")),
                     QStringLiteral("写")),
-            stepFor(QStringLiteral("repair.verify"), QJsonObject(), QStringLiteral("验证"), true)};
+            stepFor(QStringLiteral("repair.verify"),
+                    QJsonObject{{QStringLiteral("transactionId"),
+                                 deferredRef(QStringLiteral("step:0.result.data.transactionId"))}},
+                    QStringLiteral("验证"), true)};
+        // #294-4：参数为空也要校 schema（repair.verify 缺 transactionId 的 {} 必须被拒）。
+        {
+            AgentWorkflow emptyVerify;
+            emptyVerify.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+            QString emptyProblem;
+            const QList<AgentPlanStep> missingTransaction{
+                stepFor(QStringLiteral("repair.begin"), scopesMods()),
+                stepFor(QStringLiteral("fs.write"),
+                        writeArgs(QStringLiteral("step:0.result.data.workspaceId")),
+                        QStringLiteral("写")),
+                stepFor(QStringLiteral("repair.verify"), QJsonObject(), QStringLiteral("验证"), true)};
+            check(!emptyVerify.submitPlan(QStringLiteral("事务修复"), missingTransaction, &emptyProblem),
+                  "#294-4 repair.verify 传空参数（缺 transactionId）时提交即被拒", emptyProblem);
+            check(emptyProblem.contains(QStringLiteral("transactionId")),
+                  "#294-4 拒绝原因点名 transactionId", emptyProblem);
+        }
         check(workflow.submitPlan(QStringLiteral("事务修复"), valid, &problem),
               "R2 提交：引用前一步 workspaceId 的合法计划一次通过", problem);
         const QList<AgentPlanStep> accepted = workflow.planSteps();
@@ -267,7 +286,10 @@ void runAgentReliabilityTests() {
         const QList<AgentPlanStep> plan{
             stepFor(QStringLiteral("repair.begin"), scopesMods()),
             stepFor(QStringLiteral("mods.setEnabled"), setEnabledArgs, QStringLiteral("停用")),
-            stepFor(QStringLiteral("repair.verify"), QJsonObject(), QStringLiteral("验证"), true)};
+            stepFor(QStringLiteral("repair.verify"),
+                    QJsonObject{{QStringLiteral("transactionId"),
+                                 deferredRef(QStringLiteral("step:0.result.data.transactionId"))}},
+                    QStringLiteral("验证"), true)};
         check(workflow.submitPlan(QStringLiteral("事务修复"), plan, &problem),
               "R2 执行：带引用的计划提交通过", problem);
         workflow.approvePlan(true);
@@ -303,7 +325,9 @@ void runAgentReliabilityTests() {
                   engine.calls.at(1).arguments.value(QStringLiteral("workspaceId")).toString());
         }
 
-        controller.invoke(callFor(QStringLiteral("repair.verify"), QJsonObject()));
+        controller.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-from-step")}}));
         // 记账用的是**派发出去的那一份**（`$from` 已解析）：参数与计划这一步一致才推进步号。
         QJsonObject resolvedArgs = modelArgs;
         resolvedArgs.insert(QStringLiteral("workspaceId"), QStringLiteral("ws-from-step"));

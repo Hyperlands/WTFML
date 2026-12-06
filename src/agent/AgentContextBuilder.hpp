@@ -37,8 +37,10 @@ public:
     /// 输入预算安全余量：max(512, ceil(W/100), ceil(E/20))，随窗口与估算输入增长。
     /// 预算与输入有效性共用这一公式（#311 / #291-4）。
     static int safetyMargin(int contextWindow, int estimatedInput);
-    /// 配对清洗：丢掉没有对应 `tool_calls` 的 tool 结果，去掉没有结果的 `tool_calls`。
-    /// 发给模型前的最后一道闸 —— 端点要求每个 `tool_call_id` 都有结果、每个结果都有调用。
+    /// 配对清洗：按「一条 Assistant(tool_calls) + 紧跟的连续 Tool 段」逐批匹配。
+    /// 丢掉位置不对的 tool 结果、空 id 和同一个 id 的重复结果，去掉没有结果的 `tool_calls`；
+    /// 调用被剥光且没有正文的 assistant 整条不发。发给模型前的最后一道闸 —— 端点要求
+    /// 每个 `tool_call_id` 都有结果、每个结果都紧跟在它的调用后面。
     static QList<Agent::Message> pairToolMessages(const QList<Agent::Message> &messages);
     /// 输入总预算 = 最大合法输入：满足
     /// E + safetyMargin(W, E) <= W - reservedOutputTokens(W, O) 的最大 E，整数闭式求解。

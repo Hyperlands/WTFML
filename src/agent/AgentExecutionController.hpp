@@ -148,7 +148,9 @@ public:
     bool committing() const override;
     bool handles(const QString &internalName) const override;
     void setCompletionSink(AgentToolSink sink) override;
-    /// 重复检测在这一层做（要按状态失效），所以不让 Loop 自己再缓存一份。
+    /// 新的一批工具调用：清掉上一批的同参复用表（模型下一轮再问同一个，必须真执行）。
+    void beginToolBatch() override;
+    /// 重复检测在这一层做（要按状态失效），所以让 Loop 别再自己缓存一份。
     bool allowsResultReuse(const Agent::ToolCall &) const override { return false; }
 
     static QString budgetToolName() { return QStringLiteral("workflow.requestBudget"); }
@@ -213,6 +215,11 @@ private:
 
     /// 签名 → 上一次成功结果（只在同一 epoch 里有效）。
     QHash<QString, AgentToolResult> m_cache;
+    /// 签名 → 这一批（同一 epoch）里该读类调用的结果，**含失败**。模型一轮里连发几个同参调用
+    /// 时从这里抄回，不真执行：失败也得复用，否则同一个错误会真跑五遍（#294-1）。
+    QHash<QString, AgentToolResult> m_batchCache;
+    /// `m_batchCache` 对应哪个 epoch；对不上就整表丢掉（`m_epoch` 在 `noteStateChange()` 里加）。
+    int m_batchEpoch = -1;
     QString m_sessionId;
     QSet<QString> m_resolvedProjects;
     QHash<QString, QString> m_resolvedVersions;
