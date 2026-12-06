@@ -779,6 +779,8 @@ private:
     qreal m_angle = 0.0;
 };
 
+/// 实例带从左缘排列等宽卡片，单卡达到上限后剩余空间留在右侧。
+/// 可用宽度过小时保留图标与播放钮，超出取景框的部分从右侧渐隐。
 class HomeStripRow final : public QWidget {
 public:
     explicit HomeStripRow(QWidget *parent) : QWidget(parent), m_content(new QWidget(this)) {
