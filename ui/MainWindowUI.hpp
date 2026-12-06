@@ -1679,15 +1679,15 @@ public:
     static QString agentTabName() { return QStringLiteral("agentPage"); }
     static QString skinViewerName() { return SkinViewer::viewerName(); }
     static QString skinHintLabelName() { return QStringLiteral("skinHintLabel"); }
-    /// 账号入口：主页右上那颗胶囊（圆头像 + 名字 + 一行小状态），点开账号弹层。
+    /// 账号入口：主页右上那颗圆头像（名字和账号类型在悬停提示里），点开账号弹层。
     static QString accountSkinButtonName() { return QStringLiteral("accountSkinButton"); }
-    /// 账号胶囊压在风景上时那层 heroVeil 底的浓度。按主题定：名字（heroInk，正文 14）在
-    /// 中间调的花背景上也要有 4.5:1 —— 暗色主题按灰 160 的亮块、浅色主题按灰 96 的暗块算，
-    /// 分别要 0.34 / 0.28，各留一点余量（ui_check 主题那一节按这个式子量）。
-    static constexpr double homeAccountPillVeilAlpha(bool dark) { return dark ? 0.36 : 0.30; }
-    /// 没登录时胶囊上那一个字（点开弹层再挑「登录」）。
+    /// 账号头像那层 heroVeil 淡底的浓度（没登录时的占位头像、悬停时头像外圈）。按主题定：占位头像上的
+    /// 人形线条（heroInk）在中间调的花背景上也要有 4.5:1 —— 暗色主题按灰 160 的亮块、浅色主题按灰 96
+    /// 的暗块算，分别要 0.34 / 0.28，各留一点余量（ui_check 主题那一节按这个式子量）。
+    static constexpr double homeAccountVeilAlpha(bool dark) { return dark ? 0.36 : 0.30; }
+    /// 没登录时头像的悬停提示（点开弹层再挑「登录」）。
     static QString homeAccountSignInText() { return QCoreApplication::translate("MainWindowUI", "登录"); }
-    /// 胶囊里那行小状态：微软正版账号 / 离线账号。
+    /// 账号头像悬停提示里的账号类型：微软正版账号 / 离线账号。
     static QString homeAccountMicrosoftText() { return QCoreApplication::translate("MainWindowUI", "微软账号"); }
     /// 进「账号与皮肤」那一页的说法（账号弹层末行、设置页那颗按钮共用）。和其它文案一样
     /// 做成静态访问器 —— 验证工程引它，产品里改一个字就不用两边各写一遍字面量。
@@ -3824,7 +3824,6 @@ public:
     // 所以它比别处多一层：界面只管把贴图喂进去，贴图从哪来是业务层的事。
     SkinViewer *getSkinViewer() const { return skinViewer; }
     QLabel *getSkinHintLabel() const { return skinHintLabel; }
-    QLabel *getHomeAccountLabel() const { return homeAccountLabel; }
     QLabel *getHomeAvatarLabel() const { return homeAvatarLabel; }
     /// 主页大标题下那一行「每日一言」。没有句子、或设置里关着时它是**隐藏的**（不占位）。
     QLabel *getHomeHeroQuote() const { return homeHeroQuote; }
@@ -3846,12 +3845,11 @@ public:
     /// 字体按 @p script 选（见 `Theme::quoteFamilies()`），字号随窄窗收一号。
     void setHomeHeroQuote(const QString &text, const QString &tooltip,
                           Theme::QuoteScript script);
-    QLabel *getHomeAccountTypeLabel() const { return homeAccountTypeLabel; }
-    /// 主页右上那颗账号胶囊（圆头像 + 名字 + 小状态）。**它是账号唯一的入口**：
+    /// 主页右上那颗账号头像（名字 + 账号类型在悬停提示里）。**它是账号唯一的入口**：
     /// 点一下在它下面弹出账号弹层（见 `toggleAccountsPanel()`）。导航轨上没有账号格。
     QPushButton *getAccountSkinButton() const { return accountSkinButton; }
 
-    /// 点一下主页账号胶囊：账号弹层开/收（毛玻璃，从胶囊下面弹出，见 MainWindowHomePopovers.cpp）。
+    /// 点一下主页账号头像：账号弹层开/收（毛玻璃，从头像下面弹出，见 MainWindowHomePopovers.cpp）。
     void toggleAccountsPanel();
 
     QTabWidget *getTabWidget() const { return tabWidget; }
@@ -3991,7 +3989,6 @@ private:
     QWidget *homeHeroArea = nullptr;
     QSpacerItem *homeLaunchSpacer = nullptr;
     QWidget *homeQuickSection = nullptr;
-    QPushButton *homeQuickToggle = nullptr;
     QWidget *homeQuickCards = nullptr;
     SettingsParts::FoldMotion *homeQuickFold = nullptr;
     void syncHomeQuickToggleText();
@@ -4005,13 +4002,11 @@ private:
     QHBoxLayout *homeFavoriteRow = nullptr;
     QHBoxLayout *homeQuickRecentRow = nullptr;
     QPushButton *accountSkinSettingsButton = nullptr;
-    QLabel *homeAccountLabel = nullptr;
     QLabel *homeAvatarLabel = nullptr;
     QLabel *homeHeroQuote = nullptr;
     QLabel *homeHeroTitle = nullptr;
     Theme::QuoteScript homeQuoteScript = Theme::QuoteScript::Han;
     bool homeQuoteNarrow = false;
-    QLabel *homeAccountTypeLabel = nullptr;
     QPushButton *addFolderButton = nullptr;
     QListWidget *folderList = nullptr;
     QTreeWidget *instanceList = nullptr;

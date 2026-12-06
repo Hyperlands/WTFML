@@ -78,12 +78,9 @@ int UiHomeGreetingShots(QApplication &app) {
                                     QStringLiteral("— 令《明日方舟》"), Theme::QuoteScript::Han);
                 ui.setHomeHeroTitle(sample.text, sample.name);
                 const bool named = !sample.name.isEmpty();
-                if (QLabel *pill = ui.getHomeAccountLabel())
-                    pill->setText(named ? sample.name : MainWindowUI::homeAccountSignInText());
-                if (QLabel *type = ui.getHomeAccountTypeLabel()) {
-                    type->setText(MainWindowUI::homeAccountMicrosoftText());
-                    type->setVisible(named);
-                }
+                if (QPushButton *entry = ui.getAccountSkinButton())
+                    entry->setToolTip(named ? sample.name + QLatin1Char('\n') + MainWindowUI::homeAccountMicrosoftText()
+                                            : MainWindowUI::homeAccountSignInText());
                 if (QLabel *face = ui.getHomeAvatarLabel()) {
                     QPixmap mark;
                     if (named) {

@@ -74,13 +74,15 @@ inline constexpr int kHomeSkinViewerHeight = 322;
 /// 主页两栏的左右页边距（相等），和左栏里再往里缩的那一截：合起来是设计稿标题 / 启动区离页左 44。
 inline constexpr int kHomeHeroMargin = 36;
 inline constexpr int kHomeHeroInset = 8;
-/// 右上账号胶囊的宽（设计稿按内容约 180；名字长了在里面省略）。
-inline constexpr int kHomeAccountPillWidth = 184;
-inline constexpr int kHomeAccountPillHeight = 44;
+/// 右上账号入口：圆头像 36，按钮 44 见方（悬停 / 弹层开着时头像外圈那一圈淡底）。
+inline constexpr int kHomeAccountButtonSize = 44;
+inline constexpr int kHomeAccountAvatarSize = 36;
 /// 实例带等分可用宽度。放不下名称和版本时切换为图标加播放钮。
 inline constexpr int kHomeTileMinTextWidth = 160;
 inline constexpr int kHomeTileMaxWidth = 320;
 inline constexpr int kHomeTileHeight = 64;
+/// 实例带页签那一行到卡片顶的间距（卡片槽 = 它 + kHomeTileHeight，常年留着）。
+inline constexpr int kHomeStripCardsGap = 6;
 /// 主页启动区卡片底下给「启动游戏」柔光留的余量（光晕向下偏 10、模糊 30）。
 inline constexpr int kHomeLaunchGlowRoom = 24;
 

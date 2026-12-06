@@ -101,16 +101,12 @@ int MwAccountAppearanceChecks() {
                 check(w10.findChild<AccountSkinDialog *>() == nullptr,
                       "Z2 没点之前那个窗**还没有**被建出来（懒建，不点不占内存）");
 
-                // Z1 刚把账号删光：胶囊写「登录」、小状态收起、头像是占位（没有脸）。
+                // Z1 刚把账号删光：头像是占位（没有脸），悬停提示「登录」。
                 {
-                    QLabel *pillName = w10.findChild<QLabel *>(QStringLiteral("homeAccountLabel"));
-                    QLabel *pillType = w10.findChild<QLabel *>(QStringLiteral("homeAccountTypeLabel"));
                     QLabel *pillFace = w10.findChild<QLabel *>(QStringLiteral("homeAvatarLabel"));
-                    check(pillName != nullptr && pillType != nullptr && pillFace != nullptr &&
-                              pillName->text() == MainWindowUI::homeAccountSignInText() && pillType->isHidden() &&
-                              pillFace->pixmap().isNull(),
-                          "Z2 未登录：主页胶囊写「登录」、小状态收起、头像画占位",
-                          pillName != nullptr ? pillName->text() : QString());
+                    check(pillFace != nullptr && pillFace->pixmap().isNull() &&
+                              entry->toolTip() == MainWindowUI::homeAccountSignInText(),
+                          "Z2 未登录：主页头像画占位、悬停提示「登录」", entry->toolTip());
                     QLabel *title = w10.findChild<QLabel *>(MainWindowUI::homeHeroTitleName());
                     check(title != nullptr && !title->text().isEmpty() &&
                               !title->text().contains(QLatin1Char(' ')),

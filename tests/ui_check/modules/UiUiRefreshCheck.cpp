@@ -5,6 +5,7 @@
 #include "ResourceDetailPage.hpp"
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
+#include <QElapsedTimer>
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QRegularExpression>
@@ -71,7 +72,7 @@ int UiUiRefreshCheck(QApplication &app) {
                "game logs and process priority belong to launch settings");
         expect(warningSettings && warningSettings->isAncestorOf(preview.findChild<QWidget *>(MainWindowUI::warnMissingDependenciesCheckName())),
                "dependency warning belongs to safety settings");
-        // 7a：实例带只剩「最近 / 收藏」两颗胶囊页签（设计稿 r2 .seg：28 高），「当前」是上面那块启动区。
+        // 7a：实例带只剩「最近 / 收藏」两颗页签（28 高，字压在风景上），「当前」是上面那块启动区。
         for (const QString &name : {QStringLiteral("homeQuickRecentTab"), QStringLiteral("homeQuickFavoriteTab")}) {
             auto *tab = preview.findChild<QPushButton *>(name);
             expect(tab && tab->minimumSizeHint().width() >= 48 && tab->sizeHint().height() >= 28,
@@ -939,53 +940,82 @@ int UiUiRefreshCheck(QApplication &app) {
             ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
             settle();
         }
+        // #316 实例带收起 / 展开：选中的页签兼做开合钮（箭头在它字后面）；开合时当前实例区、启动按钮、
+        // 立绘、账号头像、页签自己都不挪。默认窗口和 912×600 各量一次，动效开着，连动画中间帧一起量。
         {
-            auto *toggle = home->findChild<QPushButton *>(QStringLiteral("homeQuickToggle"));
             auto *cards = home->findChild<QWidget *>(QStringLiteral("homeQuickCards"));
             auto *favTab = home->findChild<QPushButton *>(QStringLiteral("homeQuickFavoriteTab"));
             auto *recentTab = home->findChild<QPushButton *>(QStringLiteral("homeQuickRecentTab"));
             auto *favSection = home->findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
             auto *recentSection = home->findChild<QWidget *>(QStringLiteral("homeQuickRecentSection"));
+            auto *current = home->findChild<QWidget *>(QStringLiteral("homeQuickCurrentSection"));
             auto *viewer = home->findChild<QWidget *>(MainWindowUI::skinViewerName());
             auto *launch = home->findChild<QWidget *>(QStringLiteral("homeCurrentLaunch"));
+            auto *account = home->findChild<QWidget *>(MainWindowUI::accountSkinButtonName());
             QList<bool> reported;
             ui.setHomeQuickCollapsedHandler([&reported](bool collapsed) { reported.append(collapsed); });
-            expect(toggle && cards && favTab && recentTab && favSection && recentSection && viewer && launch,
-                   "the strip exposes its toggle, card body, tabs and both pages");
-            if (toggle && cards && favTab && recentTab && favSection && recentSection && viewer && launch) {
-                const auto feetGap = [&] {
-                    return viewer->mapTo(&preview, QPoint(0, viewer->height())).y() -
-                           launch->mapTo(&preview, QPoint(0, launch->height())).y();
+            expect(home->findChild<QWidget *>(QStringLiteral("homeQuickToggle")) == nullptr,
+                   "the strip has no separate collapse arrow; the selected tab carries it");
+            expect(cards && favTab && recentTab && favSection && recentSection && current && viewer && launch && account,
+                   "the strip exposes its card body, tabs, both pages, and the home anchors to measure");
+            if (cards && favTab && recentTab && favSection && recentSection && current && viewer && launch && account) {
+                const auto run = [&app](int ms) {
+                    QElapsedTimer clock;
+                    clock.start();
+                    while (clock.elapsed() < ms) app.processEvents();
                 };
-                ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Recent);
-                settle();
-                expect(cards->isVisibleTo(&preview) && recentSection->isVisibleTo(&preview) &&
-                           toggle->toolTip() == QStringLiteral("收起最近与收藏") &&
-                           toggle->accessibleName() == toggle->toolTip(),
-                       "expanded strip shows its cards and the toggle offers to collapse");
-                const int gapBefore = feetGap();
-                const int tabsTop = recentTab->mapTo(&preview, QPoint(0, 0)).y();
-                toggle->click();
-                settle();
-                expect(ui.homeQuickCollapsed() && !cards->isVisibleTo(&preview) && !recentSection->isVisibleTo(&preview) &&
-                           recentTab->isVisibleTo(&preview) && favTab->isVisibleTo(&preview) &&
-                           toggle->toolTip() == QStringLiteral("展开最近与收藏") && reported == QList<bool>{true},
-                       "clicking the toggle hides the card row, keeps the tabs and reports the collapsed state");
-                expect(feetGap() == gapBefore && recentTab->mapTo(&preview, QPoint(0, 0)).y() > tabsTop,
-                       "collapsing moves the strip down while the figure's feet stay level with the launch button");
-                toggle->click();
-                settle();
-                expect(!ui.homeQuickCollapsed() && cards->isVisibleTo(&preview) && recentSection->isVisibleTo(&preview) &&
-                           reported == QList<bool>({true, false}) && feetGap() == gapBefore &&
-                           recentTab->mapTo(&preview, QPoint(0, 0)).y() == tabsTop,
-                       "clicking again restores the card row to exactly where it was");
-                toggle->click();
-                settle();
-                favTab->click();
-                settle();
-                expect(!ui.homeQuickCollapsed() && cards->isVisibleTo(&preview) && favSection->isVisibleTo(&preview) &&
-                           !recentSection->isVisibleTo(&preview) && reported == QList<bool>({true, false, true, false}),
-                       "clicking a tab while collapsed expands the strip and switches to that page");
+                const auto rectOf = [&preview](QWidget *w) { return QRect(w->mapTo(&preview, QPoint(0, 0)), w->size()); };
+                const auto anchors = [&] {
+                    return QList<QRect>{rectOf(current), rectOf(launch), rectOf(viewer), rectOf(account),
+                                        rectOf(recentTab), rectOf(favTab)};
+                };
+                const QSize previousSize = preview.size();
+                const bool animWas = Anim::enabled();
+                Anim::setEnabled(true);
+                for (const QSize size : {QSize(MainWindowPageLayout::kMainWindowDefaultWidth,
+                                               MainWindowPageLayout::kMainWindowDefaultHeight),
+                                         QSize(912, 600)}) {
+                    printf("  #316 strip at %dx%d\n", size.width(), size.height());
+                    preview.resize(size);
+                    ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Recent);
+                    run(300);
+                    reported.clear();
+                    expect(!ui.homeQuickCollapsed() && cards->isVisibleTo(&preview) && recentSection->isVisibleTo(&preview) &&
+                               recentTab->isChecked() && !favTab->isChecked() &&
+                               recentTab->toolTip() == QStringLiteral("收起最近与收藏") &&
+                               recentTab->accessibleName() == recentTab->toolTip() && favTab->toolTip().isEmpty(),
+                           "expanded strip shows its cards and the selected tab offers to collapse");
+                    const QList<QRect> before = anchors();
+                    recentTab->click();
+                    run(90);
+                    const QList<QRect> mid = anchors();
+                    run(300);
+                    expect(mid == before, "mid-collapse: current section, launch, figure, account and tabs stay put");
+                    expect(ui.homeQuickCollapsed() && !cards->isVisibleTo(&preview) && !recentSection->isVisibleTo(&preview) &&
+                               recentTab->isVisibleTo(&preview) && favTab->isVisibleTo(&preview) && recentTab->isChecked() &&
+                               recentTab->toolTip() == QStringLiteral("展开最近与收藏") && reported == QList<bool>{true},
+                           "clicking the selected tab hides the card row, keeps the tabs and reports the collapsed state");
+                    expect(anchors() == before, "collapsed: nothing above the card row moved");
+                    recentTab->click();
+                    run(90);
+                    const QList<QRect> midOpen = anchors();
+                    run(300);
+                    expect(midOpen == before && anchors() == before && !ui.homeQuickCollapsed() &&
+                               cards->isVisibleTo(&preview) && recentSection->isVisibleTo(&preview) &&
+                               reported == QList<bool>({true, false}),
+                           "clicking it again expands the card row in place; nothing above moved");
+                    recentTab->click();
+                    run(300);
+                    favTab->click();
+                    run(300);
+                    expect(!ui.homeQuickCollapsed() && cards->isVisibleTo(&preview) && favSection->isVisibleTo(&preview) &&
+                               !recentSection->isVisibleTo(&preview) && favTab->isChecked() && !recentTab->isChecked() &&
+                               favTab->toolTip() == QStringLiteral("收起最近与收藏") && recentTab->toolTip().isEmpty() &&
+                               reported == QList<bool>({true, false, true, false}) && anchors() == before,
+                           "clicking the other tab while collapsed expands, switches and moves the arrow there");
+                }
+                Anim::setEnabled(animWas);
+                preview.resize(previousSize);
                 // 启动时还原：不播动画，直接是收起的样子，也不再回调落盘。
                 ui.setHomeQuickCollapsedHandler(nullptr);
                 ui.setHomeQuickCollapsed(true, false);

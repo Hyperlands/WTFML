@@ -137,6 +137,9 @@ struct ShotOptions {
     /// `--n8`：#563 N8，智能体页三张工具卡（完成 / 规则拒绝的失败 / 用户点「取消」的已取消），
     /// 卡上的字走真实的 `AgentToolDetailText::cardText`；文件名 n8-<主题>-<宽>x<高>.png。开发用截图工具，不进启动器。
     bool n8 = false;
+    /// `--i316`：issue #316 主页实例带：默认窗口 / 912×600 × 收起 / 展开，只有最近、有收藏（停在收藏）各一组。
+    /// 开发用截图工具，不进启动器；文件名 i316-<语言>-<宽>x<高>-<recent|favorite>-<expanded|collapsed>.png。
+    bool i316 = false;
     /// `--site`：步骤 174（官网「功能详解」页候选截图），1120×760、默认暮色雪山，
     /// 一次跑完整张清单；文件名就按官网那一列（look-home-<主题> / install-* / inst-* / …）。
     bool site = false;
@@ -987,6 +990,54 @@ int shootR70Keyboard(QApplication &app, QMainWindow &window, MainWindowUI &ui, c
     return saved > 0 ? 0 : 1;
 }
 
+void fillSiteHome(MainWindowUI &ui);
+MainWindowUI::HomeQuickItem siteHomeItem(const QString &key, const QString &name, const QString &detail,
+                                         bool current, bool favorite, bool recent);
+QString siteDemoInstanceName(int index);
+
+/// `--i316`：主页实例带收起 / 展开前后各一张；人物、启动区、账号头像不该挪。
+int shootI316(QApplication &app, QMainWindow &window, MainWindowUI &ui, const ShotOptions &options) {
+    int saved = 0;
+    const auto pump = [&app] { for (int i = 0; i < 4; ++i) app.processEvents(); };
+    ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    fillSiteHome(ui);
+    const QString lang = isEnglishDemo() ? QStringLiteral("en") : QStringLiteral("zh");
+    const auto recentItem = [](int index, bool current) {
+        const QString name = siteDemoInstanceName(index);
+        return siteHomeItem(name, name, QStringLiteral("Minecraft 1.21.1 / Fabric 0.16.9"), current, false, true);
+    };
+    const QList<QSize> sizes{
+        QSize(MainWindowPageLayout::kMainWindowDefaultWidth, MainWindowPageLayout::kMainWindowDefaultHeight),
+        QSize(912, 600)};
+    for (const QSize size : sizes) {
+        window.resize(size);
+        for (const bool favorites : {false, true}) {
+            if (favorites) {
+                fillSiteHome(ui);
+            } else {
+                ui.setHomeQuickRows({recentItem(0, true)}, {},
+                                    {recentItem(0, true), recentItem(3, false), recentItem(4, false)});
+            }
+            ui.setHomeQuickMode(favorites ? MainWindowUI::HomeQuickMode::Favorite : MainWindowUI::HomeQuickMode::Recent);
+            for (const bool collapsed : {false, true}) {
+                ui.setHomeQuickCollapsed(collapsed, false);
+                pump();
+                saveShot(app, window, options.out,
+                         QStringLiteral("i316-%1-%2x%3-%4-%5")
+                             .arg(lang)
+                             .arg(window.width())
+                             .arg(window.height())
+                             .arg(favorites ? QStringLiteral("favorite") : QStringLiteral("recent"))
+                             .arg(collapsed ? QStringLiteral("collapsed") : QStringLiteral("expanded")),
+                         &saved);
+            }
+        }
+    }
+    ui.setHomeQuickCollapsed(false, false);
+    std::printf("\ni316 shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    return saved == 8 ? 0 : 1;
+}
+
 /// `--n8`：用户点「取消」的工具卡写「已取消」、不画成失败，规则拒绝的卡摘要是一句话、详情里没有字段名。
 int shootN8(QApplication &app, QMainWindow &window, MainWindowUI &ui, const ShotOptions &options) {
     int saved = 0;
@@ -1392,6 +1443,7 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     if (options.r179c) return shootR179c(app, window, ui, options);
     if (options.r70kbd) return shootR70Keyboard(app, window, ui, options);
     if (options.n8) return shootN8(app, window, ui, options);
+    if (options.i316) return shootI316(app, window, ui, options);
 
     // ---- 主页：零实例 / 有实例 ----
     ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
@@ -1795,11 +1847,8 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     ui.toggleAccountsPanel();
     pump();
 
-    if (ui.getHomeAccountLabel() != nullptr) ui.getHomeAccountLabel()->setText(QStringLiteral("Steve"));
-    if (ui.getHomeAccountTypeLabel() != nullptr) {
-        ui.getHomeAccountTypeLabel()->setText(MainWindowUI::accountTypeOnlineText());
-        ui.getHomeAccountTypeLabel()->show();
-    }
+    if (ui.getAccountSkinButton() != nullptr)
+        ui.getAccountSkinButton()->setToolTip(QStringLiteral("Steve\n") + MainWindowUI::accountTypeOnlineText());
     if (ui.getHomeAvatarLabel() != nullptr)
         ui.getHomeAvatarLabel()->setPixmap(faceMark(QColor(0x3c, 0x9e, 0x7a), QStringLiteral("S"), 32));
     ui.setBottomBarPanelContent(
@@ -2236,11 +2285,8 @@ void fillSiteHome(MainWindowUI &ui) {
         demoText("大鹏一日同风起，扶摇直上九万里。", "Imagination is more important than knowledge."),
         demoText("— 李白《上李邕》", "— Albert Einstein"),
         isEnglishDemo() ? Theme::QuoteScript::Latin : Theme::QuoteScript::Han);
-    if (ui.getHomeAccountLabel() != nullptr) ui.getHomeAccountLabel()->setText(QStringLiteral("Steve"));
-    if (ui.getHomeAccountTypeLabel() != nullptr) {
-        ui.getHomeAccountTypeLabel()->setText(MainWindowUI::accountTypeOnlineText());
-        ui.getHomeAccountTypeLabel()->show();
-    }
+    if (ui.getAccountSkinButton() != nullptr)
+        ui.getAccountSkinButton()->setToolTip(QStringLiteral("Steve\n") + MainWindowUI::accountTypeOnlineText());
     if (ui.getHomeAvatarLabel() != nullptr)
         ui.getHomeAvatarLabel()->setPixmap(faceMark(QColor(0x3c, 0x9e, 0x7a), QStringLiteral("S"), 32));
     if (ui.getAccountLabel() != nullptr) ui.getAccountLabel()->setText(QStringLiteral("Steve"));
@@ -3495,6 +3541,9 @@ int UiReviewShotsCheck(QApplication &app) {
             options.extended = true;
         } else if (arg == QLatin1String("--n8")) {
             options.n8 = true;
+            options.extended = true;
+        } else if (arg == QLatin1String("--i316")) {
+            options.i316 = true;
             options.extended = true;
         } else if (arg == QLatin1String("--site")) {
             options.site = true;
