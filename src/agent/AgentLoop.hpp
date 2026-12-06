@@ -77,6 +77,12 @@ public:
     /// 上一次压缩的摘要（会话里持久化的那份）。重启后由控制器灌回来，不重复压缩。
     void setCompaction(const AgentContextCompactor::State &state) { m_compaction = state; }
     AgentContextCompactor::State compaction() const { return m_compaction; }
+    /// 压缩时刻的程序状态块（#300）：控制器从会话锁、事务、计划、写入流水与封口签名现算一份。
+    /// 压缩那一刻取一次、存进摘要状态，之后两次压缩之间不再变（保住前缀缓存）。
+    using StateBlockProvider = std::function<QString()>;
+    void setStateBlockProvider(StateBlockProvider provider) {
+        m_stateBlockProvider = std::move(provider);
+    }
     QList<Agent::Message> history() const { return m_history; }
 
     void start();
@@ -177,7 +183,10 @@ private:
     Config m_config;
     QList<Agent::Message> m_history;
     AgentContextCompactor::State m_compaction;
+    StateBlockProvider m_stateBlockProvider;
     QString m_compactRequestId;
+    /// 本次压缩定稿的状态块：压缩请求里带一份，摘要生效后拼在摘要前面。
+    QString m_pendingStateBlock;
     qsizetype m_compactionStart = 0;
     int m_overflowCompactions = 0;
     QMap<QStringList, QStringList> m_toolInventories;

@@ -38,6 +38,8 @@ struct State {
     QString coveredThroughId;  ///< 摘要覆盖到哪一条消息（含）；之后的原始消息仍照常发送
     int compactCount = 0;      ///< 压缩过几次（界面提醒与会话日志用）
     QString summarizedAt;      ///< 最近一次压缩时间（ISO-8601）
+    /// 程序生成的固定状态块（#300）：压缩那一刻定稿，拼在摘要前面，不被截断、不进模型摘要。
+    QString stateBlock;
 
     /// 没有覆盖点的摘要不可用：落盘损坏或旧版本残留时按没压缩过处理。
     bool valid() const { return !summary.isEmpty() && !coveredThroughId.isEmpty(); }
@@ -47,6 +49,11 @@ struct State {
 
 /// 压缩请求的系统提示（`assets/agent/prompts/compaction.md`，带缓存）。
 QString systemPrompt(QString *problem = nullptr);
+
+/// 压缩请求的输出额度：摘要撞上单次输出上限就是整段截断（#300 第 3 项），给够。
+/// 在 @p inputTokens（本次压缩请求的输入占用估算）之外还有余量时抬到 8192；抬不到就按原额度，
+/// 绝不把输入预算挤没。`maxOutput <= 0`（端点不限输出）时原样回。
+int compactionOutputTokens(int contextWindow, int maxOutput, int inputTokens);
 
 /// 摘要覆盖点是否还在历史里。旧版本裁过历史、或换了会话时可能对不上。
 bool coverageFound(const QList<Agent::Message> &history, const State &state);
@@ -60,10 +67,12 @@ qsizetype compactionStart(const QList<Agent::Message> &history);
 
 /// 压缩请求要发的那一条 user 消息：上一份摘要（如有）+ `[retainedStart, startIndex)`
 /// 的对话文本记录。@param budgetTokens 本次请求可用的输入 token；放不进时返回空并写
-/// @p problem。
+/// @p problem。@param stateBlock 本次压缩时刻的程序状态块：原样带在记录最前面，模型照抄不了
+/// 机器状态，也不用自己重推。
 QList<Agent::Message> requestMessages(const QList<Agent::Message> &history, const State &state,
                                        qsizetype startIndex, int budgetTokens,
-                                       QString *problem = nullptr);
+                                       QString *problem = nullptr,
+                                       const QString &stateBlock = QString());
 
 /// 从压缩请求的回复里取摘要正文（去掉代码块围栏与首尾空白）。
 QString summaryFromReply(const QString &replyText);

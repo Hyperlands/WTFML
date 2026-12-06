@@ -2501,6 +2501,14 @@ Location: %4
             <translation>The install only writes to local folders</translation>
         </message>
         <message>
+            <source>修复事务 %1 进行中，不能直接往原实例装资源。请在事务里用 mods.installFix 并带 workspaceId。</source>
+            <translation>Repair transaction %1 in progress; install with mods.installFix inside the transaction and pass workspaceId instead of writing to the original instance.</translation>
+        </message>
+        <message>
+            <source>崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，再在事务里用 mods.installFix 并带 workspaceId。</source>
+            <translation>Crash Rescue mode can't install into the original instance: open a transaction with repair.begin, then use mods.installFix inside it with workspaceId.</translation>
+        </message>
+        <message>
             <source>安装已取消。</source>
             <translation>Installation canceled.</translation>
         </message>

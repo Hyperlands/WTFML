@@ -100,6 +100,48 @@ void splitCitedEvidence(const QJsonArray &requested, const QStringList &known,
     }
 }
 
+/// 写入流水与认领记录各留多少条：一轮长修复会写上百次，封顶免得状态文件无限长大。
+constexpr int kMaxWriteRecords = 200;
+constexpr int kMaxResolvedProjects = 200;
+
+void appendUniquePath(QStringList *paths, const QString &value) {
+    const QString text = value.trimmed();
+    if (text.isEmpty() || paths->contains(text)) return;
+    paths->append(text);
+}
+
+/// 写类工具成功一次写了哪些路径：结果里带路径的优先；结果里只有哈希的（`fs.write`）回参数取。
+QStringList writtenPaths(const Agent::ToolCall &call, const QJsonObject &data) {
+    QStringList paths;
+    for (const char *key : {"files", "changedFiles"}) {
+        for (const QJsonValue &value : data.value(QLatin1String(key)).toArray()) {
+            appendUniquePath(&paths, value.toString());
+        }
+    }
+    for (const QJsonValue &value : data.value(QStringLiteral("installed")).toArray()) {
+        appendUniquePath(&paths, value.toObject().value(QStringLiteral("fileName")).toString());
+    }
+    appendUniquePath(&paths, data.value(QStringLiteral("fileName")).toString());
+    appendUniquePath(&paths, data.value(QStringLiteral("path")).toString());
+    const QString settingKey = data.value(QStringLiteral("key")).toString().trimmed();
+    if (!settingKey.isEmpty()) appendUniquePath(&paths, QStringLiteral("settings:") + settingKey);
+    // `fs.write` 的结果只有哈希与备份 id，路径在参数里。
+    if (paths.isEmpty()) {
+        appendUniquePath(&paths, call.arguments.value(QStringLiteral("path")).toString());
+    }
+    return paths;
+}
+
+/// 真的动过盘、但结果里报不出路径的那几个：开事务、验证与测试启动不算。
+bool writesWithoutPath(const QString &internal) {
+    return internal == QStringLiteral("backup.restore") ||
+           internal == QStringLiteral("loader.attach") ||
+           internal == QStringLiteral("loader.install") ||
+           internal == QStringLiteral("loader.rollback") ||
+           internal == QStringLiteral("instance.repairCore") ||
+           internal == QStringLiteral("repair.finish");
+}
+
 QString sha256OfJson(const QJsonDocument &document) {
     return QString::fromLatin1(
         QCryptographicHash::hash(document.toJson(QJsonDocument::Compact), QCryptographicHash::Sha256)
@@ -791,6 +833,8 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         // 计划步骤的结果按步号存一份：后面步骤的 `$from` 从这里取值。
         recordStepResult(routed, result.data, planIndex);
         recordEvidence(routed, result, internal);
+        recordWrite(routed, result, internal, spec);
+        recordResolvedProject(result, internal);
         if (internal == QStringLiteral("repair.begin")) {
             // 只记事务 id：工作区不存副本，要它的时候向事务记录现查。
             noteTransaction(result.data.value(QStringLiteral("transactionId")).toString());
@@ -875,6 +919,54 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     recordOperation(routed, result);
     // 计划快照同理放在最后：提交、批准、拒绝、执行一步都经过这里。
     syncPlanRecord();
+}
+
+void AgentExecutionController::recordWrite(const Agent::ToolCall &call,
+                                          const AgentToolResult &result,
+                                          const QString &internal, const AgentToolSpec &spec) {
+    if (!isWriteRisk(spec.risk)) return;
+    AgentRepairState::WriteRecord record;
+    record.tool = internal;
+    record.paths = writtenPaths(call, result.data);
+    if (record.paths.isEmpty() && !writesWithoutPath(internal)) return;
+    record.transactionId = result.data.value(QStringLiteral("transactionId")).toString().trimmed();
+    if (record.transactionId.isEmpty()) {
+        record.transactionId =
+            call.arguments.value(QStringLiteral("transactionId")).toString().trimmed();
+    }
+    record.workspaceId = result.data.value(QStringLiteral("workspaceId")).toString().trimmed();
+    if (record.workspaceId.isEmpty()) {
+        record.workspaceId =
+            call.arguments.value(QStringLiteral("workspaceId")).toString().trimmed();
+    }
+    record.backupId = result.data.value(QStringLiteral("backupId")).toString().trimmed();
+    record.at = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    m_repairState.writes.append(record);
+    while (m_repairState.writes.size() > kMaxWriteRecords) m_repairState.writes.removeFirst();
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+}
+
+void AgentExecutionController::recordResolvedProject(const AgentToolResult &result,
+                                                     const QString &internal) {
+    if (internal != QStringLiteral("mods.resolveProject")) return;
+    AgentRepairState::ResolvedProject record;
+    record.fileName = result.data.value(QStringLiteral("fileName")).toString().trimmed();
+    record.versionNumber = result.data.value(QStringLiteral("versionNumber")).toString().trimmed();
+    record.projectId = result.data.value(QStringLiteral("projectId")).toString().trimmed();
+    if (record.fileName.isEmpty()) return;
+    record.at = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    for (qsizetype i = 0; i < m_repairState.resolvedProjects.size(); ++i) {
+        // 同一个文件重新认领一次：只留最新那一条。
+        if (m_repairState.resolvedProjects.at(i).fileName == record.fileName) {
+            m_repairState.resolvedProjects.removeAt(i);
+            break;
+        }
+    }
+    m_repairState.resolvedProjects.append(record);
+    while (m_repairState.resolvedProjects.size() > kMaxResolvedProjects) {
+        m_repairState.resolvedProjects.removeFirst();
+    }
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 
 void AgentExecutionController::syncPlanRecord() {

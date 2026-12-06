@@ -3185,7 +3185,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                         QDir(AppPaths::versionDir(instanceId)).removeRecursively();
                     }
 
-                    // ---- R19b-7 修复事务进行中调 install：transaction_active、不出卡 ----
+                    // ---- R19b-7 修复事务进行中调 install：transaction_conflict、不出卡 ----
                     {
                         const QString instanceId = QStringLiteral("r19b-tx");
                         const QString sessionId = QStringLiteral("r19b-session-7");
@@ -3223,9 +3223,9 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                               "★ R19b-7 修复事务进行中不出卡", refused.last.summary);
                         check(refused.last.status == AgentToolResult::Status::Error &&
                                   refused.last.data.value(QStringLiteral("errorCode")).toString() ==
-                                      QStringLiteral("transaction_active") &&
+                                      QStringLiteral("transaction_conflict") &&
                                   refused.last.summary.contains(QStringLiteral("mods.installFix")),
-                              "★ R19b-7 回 transaction_active 并指向 mods.installFix",
+                              "★ R19b-7 回 transaction_conflict 并指向 mods.installFix",
                               refused.last.summary);
                         check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty() &&
                                   !api.requests.contains(QStringLiteral("/files/r19b-tx.jar")),

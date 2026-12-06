@@ -128,6 +128,50 @@ ChangeRecord ChangeRecord::fromJson(const QJsonObject &object) {
     return change;
 }
 
+QJsonObject WriteRecord::toJson() const {
+    return QJsonObject{{QStringLiteral("tool"), tool},
+                       {QStringLiteral("paths"), QJsonArray::fromStringList(paths)},
+                       {QStringLiteral("transactionId"), transactionId},
+                       {QStringLiteral("workspaceId"), workspaceId},
+                       {QStringLiteral("backupId"), backupId},
+                       {QStringLiteral("at"), at}};
+}
+
+WriteRecord WriteRecord::fromJson(const QJsonObject &object) {
+    WriteRecord record;
+    record.tool = object.value(QStringLiteral("tool")).toString();
+    for (const QJsonValue &value : object.value(QStringLiteral("paths")).toArray()) {
+        const QString path = value.toString();
+        if (!path.isEmpty()) record.paths.append(path);
+    }
+    record.transactionId = object.value(QStringLiteral("transactionId")).toString();
+    record.workspaceId = object.value(QStringLiteral("workspaceId")).toString();
+    record.backupId = object.value(QStringLiteral("backupId")).toString();
+    record.at = object.value(QStringLiteral("at")).toString();
+    return record;
+}
+
+bool ResolvedProject::mismatched() const {
+    if (fileName.isEmpty() || versionNumber.isEmpty()) return false;
+    return !fileName.contains(versionNumber, Qt::CaseInsensitive);
+}
+
+QJsonObject ResolvedProject::toJson() const {
+    return QJsonObject{{QStringLiteral("fileName"), fileName},
+                       {QStringLiteral("versionNumber"), versionNumber},
+                       {QStringLiteral("projectId"), projectId},
+                       {QStringLiteral("at"), at}};
+}
+
+ResolvedProject ResolvedProject::fromJson(const QJsonObject &object) {
+    ResolvedProject record;
+    record.fileName = object.value(QStringLiteral("fileName")).toString();
+    record.versionNumber = object.value(QStringLiteral("versionNumber")).toString();
+    record.projectId = object.value(QStringLiteral("projectId")).toString();
+    record.at = object.value(QStringLiteral("at")).toString();
+    return record;
+}
+
 QJsonObject State::toJson() const {
     QJsonArray evidenceArray;
     QStringList keys = evidence.keys();
@@ -138,6 +182,14 @@ QJsonObject State::toJson() const {
     QJsonArray changeArray;
     for (const ChangeRecord &change : changes) {
         changeArray.append(change.toJson());
+    }
+    QJsonArray writeArray;
+    for (const WriteRecord &write : writes) {
+        writeArray.append(write.toJson());
+    }
+    QJsonArray resolvedArray;
+    for (const ResolvedProject &resolved : resolvedProjects) {
+        resolvedArray.append(resolved.toJson());
     }
     // 没有活动事务 / 没有计划时写 null，不写空对象：空对象读回来分不清"没有"和"有但为空"。
     const QJsonValue transactionValue =
@@ -164,7 +216,9 @@ QJsonObject State::toJson() const {
         {QStringLiteral("evidence"), evidenceArray},
         {QStringLiteral("transaction"), transactionValue},
         {QStringLiteral("plan"), planValue},
-        {QStringLiteral("changes"), changeArray}};
+        {QStringLiteral("changes"), changeArray},
+        {QStringLiteral("writes"), writeArray},
+        {QStringLiteral("resolvedProjects"), resolvedArray}};
 }
 
 State State::fromJson(const QJsonObject &object) {
@@ -217,6 +271,14 @@ State State::fromJson(const QJsonObject &object) {
     for (const QJsonValue &value : object.value(QStringLiteral("changes")).toArray()) {
         const ChangeRecord change = ChangeRecord::fromJson(value.toObject());
         if (!change.kind.isEmpty() || !change.id.isEmpty()) state.changes.append(change);
+    }
+    for (const QJsonValue &value : object.value(QStringLiteral("writes")).toArray()) {
+        const WriteRecord write = WriteRecord::fromJson(value.toObject());
+        if (!write.tool.isEmpty()) state.writes.append(write);
+    }
+    for (const QJsonValue &value : object.value(QStringLiteral("resolvedProjects")).toArray()) {
+        const ResolvedProject resolved = ResolvedProject::fromJson(value.toObject());
+        if (!resolved.fileName.isEmpty()) state.resolvedProjects.append(resolved);
     }
     for (const QJsonValue &value : object.value(QStringLiteral("evidence")).toArray()) {
         const Evidence evidence = Evidence::fromJson(value.toObject());
@@ -393,6 +455,16 @@ State stateForSession(const State &loaded, const QString &sessionId, const QStri
     return fresh(sessionId, instanceId, skill);
 }
 
+void carryOverSessionWrites(State *next, const State &previous) {
+    if (next == nullptr) return;
+    if (previous.sessionId.isEmpty() || next->sessionId.isEmpty() ||
+        previous.sessionId != next->sessionId) {
+        return;
+    }
+    next->writes = previous.writes;
+    next->resolvedProjects = previous.resolvedProjects;
+}
+
 bool hasResumeProgress(const State &state) {
     // 只看"有没有采到东西"。阶段（`stage`）只用来写说明文字，不参与判断：写状态的是执行器，
     // 阶段停在 `completed` 也可能是会话结束前最后一刻没落盘，用它当"已收尾"会漏掉真的要接着做的事。
@@ -465,6 +537,9 @@ State withoutEvidenceSummaries(const State &state) {
     }
     // 计划的目标文字也可能带模组名与路径，一起清掉；参数本来就只存哈希，不受影响。
     copy.plan.goal.clear();
+    // 写入流水与认领记录里的文件名同样带模组名与路径：加密会话落盘时只留工具名、事务与时间。
+    for (WriteRecord &write : copy.writes) write.paths.clear();
+    copy.resolvedProjects.clear();
     return copy;
 }
 

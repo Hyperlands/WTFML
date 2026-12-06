@@ -30,6 +30,9 @@ struct AgentToolContext {
     QString providerHost;
     bool strictEgress = false;
     QString sessionTitle;  ///< 写进备份清单，备份列表按它标明来自哪次会话
+    /// 当前内部模式（`general` / `crash-rescue` / `play`）；空 = 不知道，按主入口处理。
+    /// 只给工具做模式相关的拦截用，不进模型输出。
+    QString skillId;
 };
 
 struct AgentToolSpec {

@@ -160,6 +160,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         onCrashDetectedInSession(crashKey, isNew);
     };
     m_loop->setToolEngine(m_execution);
+    // 压缩那一刻由控制器现算一份程序状态块（#300）：工具层与事务记录都在它手里。
+    m_loop->setStateBlockProvider([this] { return stateBlockForCompaction(); });
     m_saveTimer = new QTimer(this);
     m_saveTimer->setSingleShot(true);
     m_saveTimer->setInterval(2000);
@@ -443,10 +445,11 @@ void AgentController::wirePage() {
                 }
                 AgentSessionLog::append(
                     m_session.meta.id, QStringLiteral("compaction"),
-                    QStringLiteral("summary chars=%1 compactCount=%2 covered=%3")
+                    QStringLiteral("summary chars=%1 compactCount=%2 covered=%3 stateBlock chars=%4")
                         .arg(state.summary.size())
                         .arg(state.compactCount)
-                        .arg(state.coveredThroughId));
+                        .arg(state.coveredThroughId)
+                        .arg(state.stateBlock.size()));
                 updateLongConversationHint();
                 flushSave(true);
                 refreshSessions();

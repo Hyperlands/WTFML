@@ -204,6 +204,7 @@ AgentToolContext AgentController::toolContext(QString *problem) {
     AgentToolContext context;
     context.sessionId = m_session.meta.id;
     context.sessionTitle = m_session.meta.title;
+    context.skillId = m_workflow.skill().id;
     context.providerHost = QUrl(m_profile.baseUrl).host();
     context.strictEgress = AgentSettings::strictEgress();
     if (context.sessionId.isEmpty()) {

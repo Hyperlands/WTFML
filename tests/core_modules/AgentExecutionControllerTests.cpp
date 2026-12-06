@@ -56,7 +56,10 @@ public:
                       QStringLiteral("workflow.finish"),
                       QStringLiteral("workflow.startNewIncident"),
                       QStringLiteral("mods.listVersions"),
-                      QStringLiteral("loader.inspect")};
+                      QStringLiteral("loader.inspect"),
+                      QStringLiteral("resources.install"),
+                      QStringLiteral("mods.installFix"),
+                      QStringLiteral("mods.resolveProject")};
 
     QJsonArray schemas() const override {
         QJsonArray result;
@@ -1912,4 +1915,95 @@ void runAgentExecutionControllerTests() {
               QString::number(inner.invokes));
     }
 
+    // ---------------------------------------------------------------- #299 / #300：写入流水、认领记录与封口签名
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        const AgentRepairState::State state = AgentRepairState::fresh(
+            QStringLiteral("session-writes"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewSession));
+        controller.setRepairState(state.sessionId, state, [] { return QString(); });
+        int saves = 0;
+        controller.onRepairStateChanged = [&saves](const AgentRepairState::State &) { ++saves; };
+
+        // 直写原实例：结果里带 files 与撤销备份 id，没有事务也没有工作区。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("files"),
+             QJsonArray{QStringLiteral("mods/sodium-fabric-0.9.2+mc26.2.jar")}},
+            {QStringLiteral("backupId"), QStringLiteral("backup-res-1")}};
+        controller.invoke(callFor(QStringLiteral("resources.install"),
+                                  {{QStringLiteral("kind"), QStringLiteral("mod")},
+                                   {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        // 事务里的一步：结果带事务与工作区，路径在 installed[].fileName 里。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("installed"),
+             QJsonArray{QJsonObject{{QStringLiteral("fileName"), QStringLiteral("mods/gca.jar")},
+                                    {QStringLiteral("versionNumber"), QStringLiteral("build.105")}}}},
+            {QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+            {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
+        controller.invoke(callFor(QStringLiteral("mods.installFix"),
+                                  {{QStringLiteral("projectId"), QStringLiteral("gca")},
+                                   {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+        // `fs.write` 的结果只有哈希：路径回参数取，工作区 id 也从参数取。
+        inner.extraData = QJsonObject{{QStringLiteral("sha256"), QStringLiteral("abc")}};
+        controller.invoke(callFor(QStringLiteral("fs.write"),
+                                  {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                                   {QStringLiteral("content"), QStringLiteral("body")},
+                                   {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+
+        const QList<AgentRepairState::WriteRecord> writes = controller.repairState().writes;
+        check(writes.size() == 3 && saves >= 3,
+              "★ 写入流水：三次写各记一条，状态跟着落盘", QString::number(writes.size()));
+        if (writes.size() == 3) {
+            check(writes.at(0).tool == QStringLiteral("resources.install") &&
+                      writes.at(0).paths ==
+                          QStringList{QStringLiteral("mods/sodium-fabric-0.9.2+mc26.2.jar")} &&
+                      writes.at(0).direct() &&
+                      writes.at(0).backupId == QStringLiteral("backup-res-1"),
+                  "★ 写入流水：直写原实例的一步带路径与撤销备份 id",
+                  writes.at(0).paths.join(QLatin1Char(',')));
+            check(writes.at(1).tool == QStringLiteral("mods.installFix") &&
+                      writes.at(1).paths == QStringList{QStringLiteral("mods/gca.jar")} &&
+                      !writes.at(1).direct() &&
+                      writes.at(1).transactionId == QStringLiteral("tx-1") &&
+                      writes.at(1).workspaceId == QStringLiteral("ws-1"),
+                  "★ 写入流水：事务里的一步带事务与工作区",
+                  writes.at(1).transactionId + QLatin1Char('/') + writes.at(1).workspaceId);
+            check(writes.at(2).tool == QStringLiteral("fs.write") &&
+                      writes.at(2).paths == QStringList{QStringLiteral("config/a.toml")} &&
+                      writes.at(2).workspaceId == QStringLiteral("ws-1"),
+                  "★ 写入流水：结果里没路径时回参数取",
+                  writes.at(2).paths.join(QLatin1Char(',')));
+        }
+
+        // `mods.resolveProject`：文件名与平台版本号对不上的一律记下来。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("fileName"),
+             QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar")},
+            {QStringLiteral("versionNumber"), QStringLiteral("0.9.4-beta.1")},
+            {QStringLiteral("projectId"), QStringLiteral("sodium")}};
+        controller.invoke(callFor(QStringLiteral("mods.resolveProject"),
+                                  {{QStringLiteral("fileName"),
+                                    QStringLiteral("[钠] sodium-fabric-0.9.1+mc26.2.jar")}}));
+        const QList<AgentRepairState::ResolvedProject> resolved =
+            controller.repairState().resolvedProjects;
+        check(resolved.size() == 1 && resolved.constFirst().mismatched() &&
+                  resolved.constFirst().projectId == QStringLiteral("sodium"),
+              "★ 认领记录：文件名与版本号不一致的条目记进状态",
+              resolved.isEmpty() ? QString() : resolved.constFirst().versionNumber);
+
+        // 封口签名：不可重试的错记一条，状态块里要能看见。
+        inner.extraData = {};
+        inner.failureCode = QStringLiteral("transaction_conflict");
+        controller.invoke(callFor(QStringLiteral("resources.install"),
+                                  {{QStringLiteral("kind"), QStringLiteral("mod")},
+                                   {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        const QStringList sealed = controller.sealedSignatures();
+        check(sealed.size() == 1 &&
+                  sealed.constFirst().contains(QStringLiteral("resources.install")) &&
+                  sealed.constFirst().contains(QStringLiteral("sodium")),
+              "★ 封口签名：不可重试的调用带工具名与参数", sealed.join(QLatin1Char(';')));
+    }
 }
