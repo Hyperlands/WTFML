@@ -45,6 +45,12 @@ void AgentController::applySkillToLoop() {
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
     config.commonPromptLength = m_workflow.skill().commonPromptLength;
+    // 已核实内置声明的单次输出硬上限（0 = 未知）。只认当前 baseUrl 精确匹配到的厂商目录条目；
+    // length 重发用它当候选上限，用户手调、接口给过或目录没有时按 profile.maxOutput（AgentLoop 内部判断）。
+    const AgentCatalogProvider matchedProvider = AgentProviderCatalog::matchBaseUrl(m_profile.baseUrl);
+    config.declaredMaxOutput = matchedProvider.id.isEmpty()
+                                   ? 0
+                                   : AgentProviderCatalog::findModel(matchedProvider.id, m_profile.model).maxOutput;
     m_loop->setConfig(config);
     m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
 }

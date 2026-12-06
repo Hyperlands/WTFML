@@ -34,10 +34,14 @@ public:
                                const QString &systemPrompt, const QJsonArray &tools,
                                bool echoReasoning = false);
     static int reservedOutputTokens(int contextWindow, int maxOutput);
+    /// 输入预算安全余量：max(512, ceil(W/100), ceil(E/20))，随窗口与估算输入增长。
+    /// 预算与输入有效性共用这一公式（#311 / #291-4）。
+    static int safetyMargin(int contextWindow, int estimatedInput);
     /// 配对清洗：丢掉没有对应 `tool_calls` 的 tool 结果，去掉没有结果的 `tool_calls`。
     /// 发给模型前的最后一道闸 —— 端点要求每个 `tool_call_id` 都有结果、每个结果都有调用。
     static QList<Agent::Message> pairToolMessages(const QList<Agent::Message> &messages);
-    /// 输入总预算（上下文窗口减去预留输出和 512 token 安全余量）。
+    /// 输入总预算 = 最大合法输入：满足
+    /// E + safetyMargin(W, E) <= W - reservedOutputTokens(W, O) 的最大 E，整数闭式求解。
     static int budgetFor(int contextWindow, int maxOutput);
     /// 输入总预算的占用百分比（0–100，向上取整）。
     static int usedPercent(int usedTokens, int contextWindow, int maxOutput);

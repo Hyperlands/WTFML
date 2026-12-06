@@ -231,6 +231,23 @@ void runAgentExecutionControllerTests() {
               QString::number(inner.invokes));
     }
 
+    {
+        FakeInnerEngine inner;
+        inner.tools.append(QStringLiteral("artifact.read"));
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.setSessionId(QStringLiteral("artifact-read-policy"));
+        const auto read = callFor(QStringLiteral("artifact_read"),
+                                  {{QStringLiteral("artifactId"), QStringLiteral("artifact-test")}});
+        const auto first = controller.invoke(read);
+        inner.approvalTools.append(QStringLiteral("artifact.read"));
+        auto nextRead = read;
+        nextRead.id = QStringLiteral("call-artifact-next");
+        const auto next = controller.invoke(nextRead);
+        check(first.ok() && next.status == AgentToolResult::Status::ApprovalRequired && inner.invokes == 2,
+              "#311 同参 artifact 回读重新派发，执行当前外发审批策略");
+    }
+
     // ---------------------------------------------------------------- 写操作必须有工作区
     {
         FakeInnerEngine inner;

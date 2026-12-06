@@ -7,6 +7,7 @@
 
 #include "AgentProviderAdapters.hpp"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -15,14 +16,15 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace {
 
-bool hasTrailingUserMessage(const QList<Agent::Message> &history) {
+bool canSendHistory(const QList<Agent::Message> &history, bool resumingToolRound) {
     for (auto it = history.crbegin(); it != history.crend(); ++it) {
         if (it->role == Agent::Role::System) continue;
-        return it->role == Agent::Role::User;
+        return it->role == Agent::Role::User || (resumingToolRound && it->role == Agent::Role::Tool);
     }
     return false;
 }
@@ -67,16 +69,20 @@ void AgentLoop::setClient(AgentModelClient *client) {
 }
 
 void AgentLoop::setConfig(const Config &config) {
-    if (!m_config.sessionId.isEmpty() && config.sessionId != m_config.sessionId) {
+    const bool sessionChanged = config.sessionId != m_config.sessionId;
+    if (sessionChanged) {
         m_compaction = {};
         m_compactionStart = 0;
     }
-    if (config.profile.id != m_config.profile.id ||
+    if (sessionChanged || config.profile.id != m_config.profile.id ||
         config.profile.baseUrl != m_config.profile.baseUrl ||
         config.profile.model != m_config.profile.model) {
-        // 换了端点或模型：之前那几次的比值是别家的，不拿来校正这一家。
+        if (busy()) cancel();
         m_estimateRatios.clear();
-        m_outputOverride = 0;
+        m_calibrationRejected = false;
+        m_hasArtifactRead = false;
+        m_artifactPointers.clear();
+        m_artifactOrder.clear();
     }
     m_config = config;
 }
@@ -87,12 +93,49 @@ double AgentLoop::estimateCalibration() const {
     return qMin(worst, 4.0);
 }
 
-int AgentLoop::toolResultTokenCap(int contextWindow, int maxOutput) {
+int AgentLoop::outputHardCap() const {
+    // 手调或接口给过上限时，配置值就是可信边界；只有纯内置声明才允许重发越过配置值。
+    if (m_config.declaredMaxOutput > 0 && !m_config.profile.modelLimitsManual &&
+        !m_config.profile.modelLimitsFromInterface) {
+        return m_config.declaredMaxOutput;
+    }
+    return m_config.profile.maxOutput;
+}
+
+bool AgentLoop::toolsIncludeArtifactRead(const QJsonArray &tools) {
+    for (const QJsonValue &tool : tools) {
+        const QString wire = tool.toObject().value(QStringLiteral("function")).toObject()
+                                 .value(QStringLiteral("name")).toString();
+        if (wire == QStringLiteral("artifact_read")) return true;
+    }
+    return false;
+}
+
+void AgentLoop::rememberArtifact(const QString &fingerprint, const QJsonObject &pointer) {
+    m_artifactOrder.append(fingerprint);
+    m_artifactPointers.insert(fingerprint, pointer);
+    while (m_artifactOrder.size() > kArtifactReuseWindow) {
+        m_artifactPointers.remove(m_artifactOrder.takeFirst());
+    }
+}
+
+int AgentLoop::toolResultTokenCap(int contextWindow, int maxOutput, double calibration) {
     const int budget = AgentContextBuilder::budgetFor(contextWindow, maxOutput);
-    return qBound(2000, budget / 8, 12000);
+    const int cap = qMin(budget, qBound(2000, budget / 8, 12000));
+    return qMax(1, int(double(cap) / qMax(1.0, calibration)));
+}
+
+void AgentLoop::setResultArtifactSink(ResultArtifactSink sink) {
+    m_artifactPointers.clear();
+    m_artifactOrder.clear();
+    m_resultArtifactSink = std::move(sink);
 }
 
 void AgentLoop::setToolEngine(AgentToolEngine *engine) {
+    if (engine != m_toolEngine) {
+        m_artifactPointers.clear();
+        m_artifactOrder.clear();
+    }
     m_toolEngine = engine;
     if (m_toolEngine != nullptr) {
         m_toolEngine->setCompletionSink(
@@ -186,7 +229,7 @@ Agent::Error AgentLoop::configurationError() const {
 
 void AgentLoop::start() {
     if (busy()) return;
-    if (!hasTrailingUserMessage(m_history)) {
+    if (!canSendHistory(m_history, m_calibrationRejected)) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
         error.message = tr("无可用用户消息。");
@@ -208,10 +251,10 @@ void AgentLoop::start() {
     m_compactionStart = 0;
     m_assistant = {};
     m_assistantAppended = false;
-    m_lastRawEstimate = 0;
-    m_lastEstimate = 0;
-    m_outputOverride = 0;
-    m_lengthRetries = 0;
+    m_lengthResent = false;
+    // 校准单因被拒后的新用户消息同样按原始估算再试一次，服务端回报后重新校准。
+    if (std::exchange(m_calibrationRejected, false)) m_estimateRatios.clear();
+    m_hasArtifactRead = false;
     beginRequest(false);
 }
 
@@ -220,7 +263,7 @@ void AgentLoop::retry() {
     if (!m_history.isEmpty() && m_history.constLast().role == Agent::Role::Assistant) {
         m_history.removeLast();
     }
-    if (!hasTrailingUserMessage(m_history)) {
+    if (!canSendHistory(m_history, m_calibrationRejected)) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
         error.message = tr("无可用重发用户消息。");
@@ -242,10 +285,9 @@ void AgentLoop::retry() {
     m_compactionStart = 0;
     m_assistant = {};
     m_assistantAppended = false;
-    m_lastRawEstimate = 0;
-    m_lastEstimate = 0;
-    m_outputOverride = 0;
-    m_lengthRetries = 0;
+    m_lengthResent = false;
+    m_hasArtifactRead = false;
+    if (std::exchange(m_calibrationRejected, false)) m_estimateRatios.clear();
     beginRequest(false);
 }
 
@@ -296,20 +338,35 @@ QJsonArray AgentLoop::requestTools() {
 void AgentLoop::startCompaction() {
     QString problem;
     const QString prompt = AgentContextCompactor::systemPrompt(&problem);
-    const int budget = AgentContextBuilder::budgetFor(m_config.profile.contextWindow,
-                                                      m_config.profile.maxOutput);
+    const int window = m_config.profile.contextWindow;
+    const int maxOutput = qMin(m_config.profile.maxOutput, outputHardCap());
+    const int budget = AgentContextBuilder::budgetFor(window, maxOutput);
+    const double calibration = estimateCalibration();
+    const int transcriptBudget = int(double(budget) / calibration);
     qsizetype start = 0;
     QList<Agent::Message> ask;
     if (problem.isEmpty()) {
         start = AgentContextCompactor::compactionStart(m_history);
         if (start > 0) {
-            ask = AgentContextCompactor::requestMessages(m_history, m_compaction, start, budget,
-                                                         &problem);
+            ask = AgentContextCompactor::requestMessages(m_history, m_compaction, start,
+                                                         transcriptBudget, &problem);
+            if (ask.isEmpty() && calibration > 1.0) {
+                const auto unscaled = AgentContextCompactor::requestMessages(
+                    m_history, m_compaction, start, budget);
+                m_calibrationRejected = !unscaled.isEmpty() &&
+                    AgentContextBuilder::estimateRequest(unscaled, prompt, {}) <= budget;
+            }
         } else {
             problem = QStringLiteral("没有可压缩的早期消息");  // i18n-ignore
         }
     }
     if (!problem.isEmpty() || ask.isEmpty()) {
+        failContextSize();
+        return;
+    }
+    const int rawEstimate = AgentContextBuilder::estimateRequest(ask, prompt, {});
+    if (std::ceil(double(rawEstimate) * calibration) > budget) {
+        m_calibrationRejected = rawEstimate <= budget;
         failContextSize();
         return;
     }
@@ -323,9 +380,8 @@ void AgentLoop::startCompaction() {
     request.apiKey = m_config.apiKey;
     request.messages = ask;
     request.systemPrompt = prompt;
-    request.contextWindow = m_config.profile.contextWindow;
-    request.maxOutput = AgentContextBuilder::reservedOutputTokens(
-        m_config.profile.contextWindow, m_config.profile.maxOutput);
+    request.contextWindow = window;
+    request.maxOutput = AgentContextBuilder::reservedOutputTokens(window, maxOutput);
     request.temperature = m_config.profile.temperature;
     request.timeoutSec = m_config.profile.timeoutSec;
     request.authMode = m_config.profile.authMode;
@@ -386,8 +442,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     const QJsonArray tools = requestTools();
     const QString sessionId = m_config.sessionId;
     const bool echoReasoning = m_config.profile.reasoningEcho == QLatin1String("send-back");
-    // 回复被截断后的重发用翻倍后的单次输出上限：预算也跟着按它算。
-    const int maxOutput = m_outputOverride > 0 ? m_outputOverride : m_config.profile.maxOutput;
+    const int maxOutput = qMin(m_config.profile.maxOutput, outputHardCap());
 
     // 摘要生效后，发给模型的是「摘要 + 覆盖点之后的原始消息」；覆盖点对不上就丢掉摘要。
     QList<Agent::Message> outgoing = m_history;
@@ -395,8 +450,11 @@ void AgentLoop::beginRequest(bool isRetry) {
         if (!AgentContextCompactor::coverageFound(m_history, m_compaction)) {
             m_compaction = {};
         } else {
-            const int inputBudget = AgentContextBuilder::budgetFor(
-                m_config.profile.contextWindow, maxOutput);
+            // 完整投影也按校准收紧预算：前缀（摘要 + 最近原话）不至于顶穿校正后的输入预算。
+            const int inputBudget = qMax(
+                1, int(double(AgentContextBuilder::budgetFor(m_config.profile.contextWindow,
+                                                             maxOutput)) /
+                       estimateCalibration()));
             const auto projection =
                 AgentContextCompactor::project(m_history, m_compaction, inputBudget);
             if (!projection.problem.isEmpty()) {
@@ -411,8 +469,6 @@ void AgentLoop::beginRequest(bool isRetry) {
     const QList<Agent::Message> context = AgentContextBuilder::build(
         outgoing, systemPrompt, m_config.profile.contextWindow, maxOutput,
         &report, tools, echoReasoning, estimateCalibration());
-    m_lastRawEstimate = report.rawEstimatedTokens;
-    m_lastEstimate = report.estimatedTokens;
 
     // 发送前估算达到输入预算的 85%：先压缩再发。还要有更早的消息可压，否则说明当前这一轮
     // 自己就放不下，交给下面的 overBudget 判断。
@@ -427,6 +483,10 @@ void AgentLoop::beginRequest(bool isRetry) {
         return;
     }
     if (report.overBudget) {
+        // 原始估算放得下、只有校正系数把它顶出去：拒绝记成「校准单因」，下一次显式重试可恢复。
+        if (report.rawEstimatedTokens > 0 && report.rawEstimatedTokens <= report.budgetTokens) {
+            m_calibrationRejected = true;
+        }
         failContextSize();
         return;
     }
@@ -453,7 +513,10 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.commonPromptLength = m_config.commonPromptLength;
     request.contextWindow = m_config.profile.contextWindow;
     // 请求的输出上限还受本轮输入长度约束，避免输入与声明的输出之和超过模型窗口。
-    request.maxOutput = qMin(maxOutput, m_config.profile.contextWindow - report.estimatedTokens - 512);
+    // 余量按窗口比例与输入估算留（#291-4）：首轮还没校准时，本机低估不至于让输入 + max_tokens 超窗。
+    const int safety = AgentContextBuilder::safetyMargin(m_config.profile.contextWindow,
+                                                         report.estimatedTokens);
+    request.maxOutput = qMin(maxOutput, m_config.profile.contextWindow - report.estimatedTokens - safety);
     request.temperature = m_config.profile.temperature;
     request.timeoutSec = m_config.profile.timeoutSec;
     request.authMode = m_config.profile.authMode;
@@ -465,6 +528,13 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.sendToolChoice = m_config.profile.sendToolChoice;
     request.tools = tools;
     request.purpose = QStringLiteral("chat");
+    sendChatRequest(request, report.rawEstimatedTokens);
+}
+
+void AgentLoop::sendChatRequest(const Agent::ModelRequest &request, int rawEstimate) {
+    m_sentRequest = request;
+    m_lastRawEstimate = rawEstimate;
+    m_hasArtifactRead = toolsIncludeArtifactRead(request.tools);
     m_requestId = request.requestId;
     setState(State::Requesting);
     if (m_requestId != request.requestId || m_state != State::Requesting) return;
@@ -485,53 +555,33 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
     // 在线校准：服务端回报的真实输入 token 与本机估算的比值，记最近几次里最坏的那一个。
-    // 压缩请求不走这里（它有自己的 id），不参与校准。
-    const int sentEstimate = m_lastEstimate;
-    if (reply.usage.promptTokens > 0 && m_lastRawEstimate > 0) {
-        m_estimateRatios.append(double(reply.usage.promptTokens) / double(m_lastRawEstimate));
-        while (m_estimateRatios.size() > kEstimateRatioWindow) m_estimateRatios.removeFirst();
+    // 压缩请求不走这里（它有自己的 id），不参与校准。短样本受固定开销支配、比值虚高，跳过。
+    const int sentRawEstimate = std::exchange(m_lastRawEstimate, 0);
+    auto sentRequest = std::exchange(m_sentRequest, {});
+    const qint64 promptTokens = reply.usage.estimated ? 0 : reply.usage.promptTokens;
+    if (promptTokens > 0 && sentRawEstimate >= kMinCalibrationSampleTokens) {
+        m_estimateRatios.append(double(promptTokens) / double(sentRawEstimate));
+        if (m_estimateRatios.size() > kEstimateRatioWindow) m_estimateRatios.removeFirst();
     }
-    m_lastRawEstimate = 0;
-    m_lastEstimate = 0;
-    // 回复撞到单次输出上限（finish_reason=length）：把上限翻倍重发一次。翻倍后装不下这一发
-    // （或者会触发压缩）就不重发，照收已到的部分并告诉控制器这一轮被截断。
     const bool truncated = reply.finishReason == QLatin1String("length");
-    if (truncated && m_lengthRetries < 1) {
-        const int raised = (m_outputOverride > 0 ? m_outputOverride : m_config.profile.maxOutput) * 2;
-        const int budget = AgentContextBuilder::budgetFor(m_config.profile.contextWindow, raised);
-        const int availableOutput = m_config.profile.contextWindow - sentEstimate - 512;
-        if (availableOutput > m_config.profile.maxOutput &&
-            raised < m_config.profile.contextWindow && budget > 0 && sentEstimate > 0 &&
-            qint64(sentEstimate) * 100 < qint64(budget) * AgentContextCompactor::triggerPercent()) {
-            ++m_lengthRetries;
-            m_outputOverride = raised;
-            m_assistant.content.clear();
-            m_assistant.reasoning.clear();
-            m_assistant.toolCalls.clear();
-            emit assistantUpdated(m_assistant);
-            beginRequest(false);
-            return;
-        }
+    if (truncated && !m_firstTruncatedReply.id.isEmpty()) {
+        m_assistant = std::exchange(m_firstTruncatedReply, {});
+    } else {
+        if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
+        if (!reply.message.reasoning.isEmpty()) m_assistant.reasoning = reply.message.reasoning;
+        if (!reply.message.toolCalls.isEmpty()) m_assistant.toolCalls = reply.message.toolCalls;
     }
-    if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
-    if (!reply.message.reasoning.isEmpty()) m_assistant.reasoning = reply.message.reasoning;
-    if (!reply.message.toolCalls.isEmpty()) m_assistant.toolCalls = reply.message.toolCalls;
+    if (truncated) {
+        if (!tryLengthResend(std::move(sentRequest), sentRawEstimate, promptTokens)) finishTruncatedReply();
+        return;
+    }
+    m_firstTruncatedReply = {};
     m_assistant.status = Agent::MessageStatus::Complete;
     m_assistant.errorText.clear();
     m_assistant.errorKind = Agent::ErrorKind::None;
     appendAssistantToHistory();
     emit assistantUpdated(m_assistant);
     emit messageAdded(m_assistant);
-    if (truncated) {
-        // 截断时 tool_calls 的参数可能只到一半：不执行，逐条回一个错误结果，模型下一轮自己重发。
-        if (!m_assistant.toolCalls.isEmpty()) {
-            closePendingToolCalls(tr("回复被单次输出上限截断，工具参数可能不完整。"));
-        }
-        emit replyTruncated(m_assistant);
-        setState(State::Completed);
-        emit turnFinished(m_assistant);
-        return;
-    }
     if (!m_assistant.toolCalls.isEmpty()) {
         m_toolQueue = m_assistant.toolCalls;
         m_nextToolCall = 0;
@@ -539,6 +589,43 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
         processToolCalls();
         return;
     }
+    setState(State::Completed);
+    emit turnFinished(m_assistant);
+}
+
+bool AgentLoop::tryLengthResend(Agent::ModelRequest request, int rawEstimate, qint64 promptTokens) {
+    const int sentOutput = request.maxOutput;
+    if (m_lengthResent || m_client == nullptr || sentOutput <= 0 || rawEstimate <= 0) return false;
+    // 以实际下发的投影为准，使用这次实测用量和更新后的校准估算中的较大者。
+    const auto calibrated = qint64(std::ceil(double(rawEstimate) * estimateCalibration()));
+    const qint64 estimated = qMax(calibrated, promptTokens);
+    const int window = request.contextWindow;
+    if (estimated >= window) return false;
+    const auto available = window - estimated - AgentContextBuilder::safetyMargin(window, int(estimated));
+    const qint64 raised = std::min({qint64(sentOutput) * 2, qint64(outputHardCap()), available});
+    if (raised <= sentOutput) return false;
+    const int budget = AgentContextBuilder::budgetFor(window, int(raised));
+    if (estimated * 100 >= qint64(budget) * AgentContextCompactor::triggerPercent()) return false;
+
+    m_lengthResent = true;
+    m_firstTruncatedReply = m_assistant;
+    m_assistant.content.clear();
+    m_assistant.reasoning.clear();
+    m_assistant.toolCalls.clear();
+    request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    request.maxOutput = int(raised);
+    sendChatRequest(request, rawEstimate);
+    return true;
+}
+
+void AgentLoop::finishTruncatedReply() {
+    m_assistant.status = Agent::MessageStatus::Complete;
+    appendAssistantToHistory();
+    emit assistantUpdated(m_assistant);
+    emit messageAdded(m_assistant);
+    // 截断时工具参数可能只到一半，逐条补错误结果，保持历史配对。
+    closePendingToolCalls(tr("回复被单次输出上限截断，工具参数可能不完整。"));
+    emit replyTruncated(m_assistant);
     setState(State::Completed);
     emit turnFinished(m_assistant);
 }
@@ -563,11 +650,20 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
     }
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
+    m_sentRequest = {};
+    m_lastRawEstimate = 0;
+    if (!m_firstTruncatedReply.id.isEmpty()) {
+        m_assistant = std::exchange(m_firstTruncatedReply, {});
+        if (error.kind != Agent::ErrorKind::Cancelled) {
+            finishTruncatedReply();
+            return;
+        }
+    }
     m_lastError = error;
     if (error.kind == Agent::ErrorKind::Cancelled) {
         m_assistant.status = Agent::MessageStatus::Interrupted;
-        closePendingToolCalls(error.message);
         appendAssistantToHistory();
+        closePendingToolCalls(error.message);
         setState(State::Cancelled);
         emit assistantUpdated(m_assistant);
         emit turnFinished(m_assistant);
@@ -707,6 +803,11 @@ void AgentLoop::processToolCalls() {
             continue;
         }
         if (!reusable) m_recentResults.clear();
+        const auto risk = AgentToolRegistry::find(AgentToolRegistry::internalName(call.name)).risk;
+        if (risk != AgentRisk::ReadOnly && risk != AgentRisk::NetworkRead) {
+            m_artifactPointers.clear();
+            m_artifactOrder.clear();
+        }
         emit toolCallStarted(call);
         if (m_toolEngine == nullptr) {
             AgentToolResult result;
@@ -719,7 +820,15 @@ void AgentLoop::processToolCalls() {
             continue;
         }
         setState(State::ExecutingTool);
-        const AgentToolResult result = m_toolEngine->invoke(call);
+        Agent::ToolCall routed = call;
+        if (AgentToolRegistry::internalName(call.name) == QStringLiteral("artifact.read") &&
+            !call.arguments.contains(QStringLiteral("length"))) {
+            const int cap = toolResultTokenCap(m_config.profile.contextWindow,
+                                               qMin(m_config.profile.maxOutput, outputHardCap()),
+                                               estimateCalibration());
+            routed.arguments.insert(QStringLiteral("length"), cap);
+        }
+        const AgentToolResult result = m_toolEngine->invoke(routed);
         if (result.status == AgentToolResult::Status::Pending) {
             // 异步工具（MCP）：等它自己回来，不推进 m_nextToolCall。
             m_asyncPending = true;
@@ -778,17 +887,45 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
                      {QStringLiteral("data"), result.data}};
     if (!result.error.isEmpty()) body.insert(QStringLiteral("error"), result.error.toJson());
     QString content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
-    // 超限：整份落成模型可读 artifact，上下文里只留摘要与引用，模型用 artifact.read 分页取。
+    // 超限：整份落成模型可读 artifact，上下文里只留摘要与引用，模型用 artifact_read 分页取。
+    // 只有本批实际下发的 tools 里有 artifact_read 才落盘（play 技能白名单没有它，模型读不回来）；
+    // artifact.read 自己的返回不再二次落盘，避免一层套一层永远拿不到原文。
     // 落不成（没接 sink、没会话、配额满）就照原样发：宁可大一点，也不把结果弄丢。
-    const int cap = toolResultTokenCap(m_config.profile.contextWindow, m_config.profile.maxOutput);
-    if (m_resultArtifactSink && AgentContextBuilder::estimateTokens(content) > cap) {
-        const QString artifactId = m_resultArtifactSink(call.name, content);
-        if (!artifactId.isEmpty()) {
-            const QJsonObject pointer{
-                {QStringLiteral("artifactId"), artifactId},
-                {QStringLiteral("chars"), content.size()},
-                {QStringLiteral("estimatedTokens"), AgentContextBuilder::estimateTokens(content)},
-                {QStringLiteral("hint"), QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：用 artifact.read 按 offset / length 分页读。")}};  // i18n-ignore
+    const int cap = toolResultTokenCap(m_config.profile.contextWindow,
+                                       qMin(m_config.profile.maxOutput, outputHardCap()),
+                                       estimateCalibration());
+    const bool isArtifactRead =
+        AgentToolRegistry::internalName(call.name) == QStringLiteral("artifact.read");
+    const int estimate = AgentContextBuilder::estimateTokens(content);
+    if (m_resultArtifactSink && m_hasArtifactRead && !isArtifactRead && estimate > cap) {
+        // 复用只认「同一调用 + 同一份稳定 payload」：reusedRepeat 等外围标记和当次 summary
+        // 不进指纹，控制器复用回来的结果照样命中同一个 artifact，但摘要保留本次的。
+        QJsonObject stableData = result.data;
+        stableData.remove(QStringLiteral("reusedRepeat"));
+        const QJsonObject stable{{QStringLiteral("data"), stableData},
+                                 {QStringLiteral("ok"), result.status == AgentToolResult::Status::Ok},
+                                 {QStringLiteral("error"), result.error.toJson()}};
+        const QByteArray payload = QJsonDocument(stable).toJson(QJsonDocument::Compact);
+        const QString fingerprint =
+            callSignature(call) + QLatin1Char('\n') +
+            QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
+        const bool reusableArtifact = !m_config.sessionId.isEmpty() &&
+            result.status == AgentToolResult::Status::Ok && result.error.isEmpty();
+        QJsonObject pointer = reusableArtifact ? m_artifactPointers.value(fingerprint) : QJsonObject{};
+        if (pointer.isEmpty()) {
+            const QString artifactId = m_resultArtifactSink(call.name, content);
+            if (!artifactId.isEmpty()) {
+                pointer = {{QStringLiteral("artifactId"), artifactId},
+                           {QStringLiteral("chars"), content.size()},
+                           {QStringLiteral("estimatedTokens"), estimate}};
+                if (reusableArtifact) rememberArtifact(fingerprint, pointer);
+            }
+        }
+        if (!pointer.isEmpty()) {
+            pointer.insert(QStringLiteral("tool"), QStringLiteral("artifact_read"));
+            pointer.insert(QStringLiteral("suggestedLength"), cap);
+            pointer.insert(QStringLiteral("hint"),  // i18n-ignore
+                           QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：用 artifact_read 按 offset / length 分页读，每页 length 建议不超过 %1。").arg(cap));  // i18n-ignore
             body = QJsonObject{{QStringLiteral("ok"), result.status == AgentToolResult::Status::Ok},
                                {QStringLiteral("summary"), result.summary},
                                {QStringLiteral("data"), pointer},
@@ -814,6 +951,7 @@ bool AgentLoop::canReuseResult(const Agent::ToolCall &call) {
     const QString name = AgentToolRegistry::internalName(call.name);
     const AgentToolSpec spec = AgentToolRegistry::find(name);
     return !spec.name.isEmpty() && spec.risk == AgentRisk::ReadOnly &&
+           name != QStringLiteral("artifact.read") &&
            !name.startsWith(QStringLiteral("workflow.")) &&
            name != QStringLiteral("launcher.openPage") && name != QStringLiteral("upgrade.openWizard");
 }
@@ -895,6 +1033,8 @@ void AgentLoop::resolveApproval(bool approved) {
 void AgentLoop::invalidateRequest() {
     m_generation += 1;
     m_compactionStart = 0;
+    m_sentRequest = {};
+    m_lastRawEstimate = 0;
     const QString requestId = std::exchange(m_requestId, {});
     if (!requestId.isEmpty() && m_client != nullptr) {
         m_client->cancel(requestId);
@@ -939,6 +1079,7 @@ void AgentLoop::cancel() {
     m_toolQueue.clear();
     m_nextToolCall = 0;
     invalidateRequest();
+    if (!m_firstTruncatedReply.id.isEmpty()) m_assistant = std::exchange(m_firstTruncatedReply, {});
     m_assistant.status = Agent::MessageStatus::Interrupted;
     appendAssistantToHistory();
     closePendingToolCalls({}, interruptedId);

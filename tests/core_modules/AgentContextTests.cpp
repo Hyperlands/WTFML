@@ -98,14 +98,53 @@ void runAgentContextTests() {
         check(window32k.overBudget && window32k.usedPercent == 100,
               "上下文：32K 窗口装不下时按超预算报告，不在这里裁",
               QString::number(window32k.usedPercent));
-        check(AgentContextBuilder::budgetFor(131072, 8192) ==
-                  131072 - 8192 - 512,
-              "上下文：预算 = 窗口 - 预留输出 - 512");
-        check(AgentContextBuilder::budgetFor(1048576, 384000) == 785920,
-              "上下文：超长输出最多预留窗口的四分之一");
+        check(AgentContextBuilder::budgetFor(131072, 8192) == 117028,
+              "上下文：预算 = 窗口 - 预留输出 - 随输入增长的安全余量（闭式）");
+        check(AgentContextBuilder::budgetFor(1048576, 384000) == 748982 &&
+                  AgentContextBuilder::reservedOutputTokens(1048576, 384000) == 262144,
+              "上下文：超长输出最多预留窗口四分之一，预算再扣安全余量");
         check(AgentContextBuilder::usedPercent(0, 131072, 8192) == 0 &&
                   AgentContextBuilder::usedPercent(131072, 131072, 8192) == 100,
               "上下文：占比在 0–100 之间");
+    }
+
+    {
+        // #311/#291-4 输入预算安全余量：纯函数边界回归。
+        check(AgentContextBuilder::safetyMargin(0, 0) == 512,
+              "#311 上下文：安全余量下限 512");
+        check(AgentContextBuilder::safetyMargin(100000, 0) == 1000 &&
+                  AgentContextBuilder::safetyMargin(0, 20000) == 1000,
+              "#311 上下文：余量取窗口 1% 与输入 5% 的较大者");
+        check(AgentContextBuilder::safetyMargin(51200, 0) == 512 &&
+                  AgentContextBuilder::safetyMargin(0, 10240) == 512 &&
+                  AgentContextBuilder::safetyMargin(51300, 0) == 513 &&
+                  AgentContextBuilder::safetyMargin(0, 10241) == 513,
+              "#311 上下文：1% / 5% 恰好跨越 512 的下界");
+        check(AgentContextBuilder::safetyMargin(2000000000, 2000000000) == 100000000,
+              "#311 上下文：大参数不溢出 int");
+
+        // 小窗口：预留输出后没有可用空间，预算为 0。
+        check(AgentContextBuilder::budgetFor(0, 0) == 0 &&
+                  AgentContextBuilder::budgetFor(100, 0) == 0,
+              "#311 上下文：小窗口预算为 0");
+        // 1024 窗口：余量下限 512 恰好主导，预算 = 1023 - 512。
+        check(AgentContextBuilder::budgetFor(1024, 0) == 511,
+              "#311 上下文：512 余量下限主导时预算 = 可用空间 - 512");
+
+        // 有效输入与预算共用同一公式：E 合法 ⟺ E <= budgetFor(W,O)，
+        // 且 budgetFor 是最大合法输入（无 off-by-one）。
+        const auto legalInput = [](int w, int o, int e) {
+            return qint64(e) <= qint64(w) - AgentContextBuilder::reservedOutputTokens(w, o) -
+                                    AgentContextBuilder::safetyMargin(w, e);
+        };
+        const int b128 = AgentContextBuilder::budgetFor(131072, 8192);
+        const int b1m = AgentContextBuilder::budgetFor(1048576, 384000);
+        check(legalInput(131072, 8192, b128) && !legalInput(131072, 8192, b128 + 1),
+              "#311 上下文：128K 预算即最大合法输入，无 off-by-one");
+        check(legalInput(1048576, 384000, b1m) && !legalInput(1048576, 384000, b1m + 1),
+              "#311 上下文：1M 窗口预算即最大合法输入，无 off-by-one");
+        check(legalInput(1024, 0, 511) && !legalInput(1024, 0, 512),
+              "#311 上下文：512 余量下界的合法边界");
     }
 
     {
