@@ -1110,19 +1110,14 @@ void runBottomBarPanelTests() {
     const int refreshedOnceBefore =
         countOccurrences(messagesSnapshot(), QStringLiteral("已自动更新"));
     {
-        // 胶囊本身：当前是离线账号 Alex ⇒ 名字 Alex、小状态「离线」、头像有脸。
+        // 头像本身：当前是离线账号 Alex ⇒ 一张脸，悬停提示「Alex」换行「离线」。
         {
-            QLabel *pillName = w.findChild<QLabel *>(QStringLiteral("homeAccountLabel"));
-            QLabel *pillType = w.findChild<QLabel *>(QStringLiteral("homeAccountTypeLabel"));
+            QPushButton *entry = byObjectName<QPushButton>(&w, MainWindowUI::accountSkinButtonName());
             QLabel *pillFace = w.findChild<QLabel *>(QStringLiteral("homeAvatarLabel"));
-            check(pillName != nullptr && pillType != nullptr && pillFace != nullptr &&
-                      pillName->text() == QStringLiteral("Alex") &&
-                      pillType->text() == MainWindowUI::accountTypeOfflineText() && !pillType->isHidden() &&
-                      !pillFace->pixmap().isNull(),
-                  "AH7 主页胶囊：名字 Alex + 小状态「离线」+ 一张脸",
-                  pillName != nullptr && pillType != nullptr
-                      ? pillName->text() + QStringLiteral(" / ") + pillType->text()
-                      : QString());
+            check(entry != nullptr && pillFace != nullptr && !pillFace->pixmap().isNull() &&
+                      entry->toolTip() == QStringLiteral("Alex\n") +MainWindowUI::accountTypeOfflineText(),
+                  "AH7 主页头像：一张脸，悬停提示名字 Alex + 「离线」",
+                  entry != nullptr ? entry->toolTip() : QString());
             // 有实例、今天打开过 ⇒ 按时段问候，名字和胶囊同一个。
             QLabel *title = w.findChild<QLabel *>(MainWindowUI::homeHeroTitleName());
             check(title != nullptr && title->text().endsWith(QStringLiteral(" Alex")),
@@ -1238,14 +1233,11 @@ void runBottomBarPanelTests() {
                   "AH8 切到那个账号了",
                   AccountStore::activeUuid());
             {
-                QLabel *pillName = w.findChild<QLabel *>(QStringLiteral("homeAccountLabel"));
-                QLabel *pillType = w.findChild<QLabel *>(QStringLiteral("homeAccountTypeLabel"));
-                check(pillName != nullptr && pillType != nullptr && pillName->text() == QStringLiteral("Carol") &&
-                          pillType->text() == MainWindowUI::homeAccountMicrosoftText() && !pillType->isHidden(),
-                      "AH8 主页胶囊跟着换成 Carol + 「微软账号」",
-                      pillName != nullptr && pillType != nullptr
-                          ? pillName->text() + QStringLiteral(" / ") + pillType->text()
-                          : QString());
+                QPushButton *entry = byObjectName<QPushButton>(&w, MainWindowUI::accountSkinButtonName());
+                check(entry != nullptr &&
+                          entry->toolTip() == QStringLiteral("Carol\n") +MainWindowUI::homeAccountMicrosoftText(),
+                      "AH8 主页头像的悬停提示跟着换成 Carol + 「微软账号」",
+                      entry != nullptr ? entry->toolTip() : QString());
                 QLabel *title = w.findChild<QLabel *>(MainWindowUI::homeHeroTitleName());
                 check(title != nullptr && title->text().endsWith(QStringLiteral(" Carol")),
                       "AH8 主页大标题问候跟着换成 Carol", title != nullptr ? title->text() : QString());

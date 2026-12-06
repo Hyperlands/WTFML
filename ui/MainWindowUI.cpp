@@ -321,7 +321,7 @@ private:
     QString m_name;
 };
 
-/// 主页压在风景上的那几颗"玻璃"按钮：账号胶囊、启动区的切换 / 设置、实例带上的卡片和那颗
+/// 主页压在风景上的那几颗"玻璃"按钮：启动区的切换 / 设置、实例带上的卡片和那颗
 /// 悬停才出来的播放钮。底色是场景暗角色（heroVeil）按设计稿的浓度叠上去，不描边（只有快速启动
 /// 空槽描虚线）；没有场景时退回中性淡底。
 /// 颜色在绘制时现取，换主题不必重挂样式表；尺寸仍归 QSS（min-height / max-height）。
@@ -618,7 +618,8 @@ private:
     }
 };
 
-/// 主页右上那颗账号胶囊里的圆头像（32，和胶囊两头的半圆同心）。没登录（pixmap 空）画淡底 + 人形线条。
+/// 主页右上那颗账号头像（kHomeAccountAvatarSize 见方，画成圆）。没登录（pixmap 空）画场景暗角色淡底 +
+/// 人形线条：只剩头像时靠它认出「还没登录」。
 class HomeAccountAvatar final : public QLabel {
 public:
     using QLabel::QLabel;
@@ -633,61 +634,54 @@ protected:
             return;
         }
         const Theme::Tokens t = Theme::tokens();
+        QColor disc = t.subtle;
+        if (Glass::sceneShown()) {
+            disc = t.heroVeil;
+            disc.setAlphaF(MainWindowUI::homeAccountVeilAlpha(Theme::isDark()));
+        }
         p.setPen(Qt::NoPen);
-        p.setBrush(t.subtle);
+        p.setBrush(disc);
         p.drawEllipse(box);
         const qreal side = box.width() * 0.5;
         VersionIcons::paintLine(p, QStringLiteral("user"),
-                                QRectF(box.center() - QPointF(side / 2, side / 2), QSizeF(side, side)), heroInk(true));
+                                QRectF(box.center() - QPointF(side / 2, side / 2), QSizeF(side, side)), heroInk(false));
     }
 };
 
-/// 主页右上的账号胶囊：圆头像 + 名字 + 一行很淡的小状态，点开账号弹层。
-/// 一直铺一层场景暗角色（heroVeil）的淡底、不描边 —— 风景再花，名字也压得住（浓度见
-/// `MainWindowUI::homeAccountPillVeilAlpha()`）；悬停 / 按下 / 弹层开着再浓一档。
-/// 宽度随内容走，封顶 kHomeAccountPillWidth（QPushButton 的 sizeHint 不看布局，这里改成看）。
-class HomeAccountPill final : public QPushButton {
+/// 主页右上的账号入口：只有一颗圆头像，不铺底；名字和账号类型写在悬停提示里
+/// （MainWindow::updateBottomBar() 灌）。悬停 / 按下 / 弹层开着时头像外圈铺一层场景暗角色淡底。
+class HomeAccountButton final : public QPushButton {
 public:
-    explicit HomeAccountPill(QWidget *parent) : QPushButton(parent) {
+    explicit HomeAccountButton(QWidget *parent) : QPushButton(parent) {
         setAttribute(Qt::WA_Hover, true);
         setCursor(Qt::PointingHandCursor);
+        // 高度归 QSS（全局按钮规则带 max-height，C++ 的定高会在 polish 时被冲掉），宽度这里钉。
+        setProperty("wtfmlAccountHeader", true);
+        setFixedSize(kHomeAccountButtonSize, kHomeAccountButtonSize);
     }
-    QSize sizeHint() const override {
-        const QSize s = layout() != nullptr ? layout()->sizeHint() : QSize();
-        return QSize(qMin(s.width(), kHomeAccountPillWidth), kHomeAccountPillHeight);
-    }
-    QSize minimumSizeHint() const override { return QSize(kHomeAccountPillHeight, kHomeAccountPillHeight); }
 
 protected:
-    bool event(QEvent *e) override {
-        // 名字换了 => 里面那套布局重算 => 让外面重新问一遍 sizeHint（宽度跟着名字走）。
-        if (e->type() == QEvent::LayoutRequest) updateGeometry();
-        return QPushButton::event(e);
-    }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         const Theme::Tokens t = Theme::tokens();
-        const bool hot = property("wtfmlOpen").toBool() || isDown() || underMouse();
         const QRectF box(rect());
-        const qreal radius = box.height() / 2;
-        QColor fill;
-        if (Glass::sceneShown()) {
-            fill = t.heroVeil;
-            fill.setAlphaF(qMin(1.0, MainWindowUI::homeAccountPillVeilAlpha(Theme::isDark()) +
-                                         (isDown() ? 0.18 : hot ? 0.10 : 0.0)));
-        } else {
-            fill = hot ? t.hover : t.subtle;
+        if (property("wtfmlOpen").toBool() || isDown() || underMouse()) {
+            QColor fill = t.hover;
+            if (Glass::sceneShown()) {
+                fill = t.heroVeil;
+                fill.setAlphaF(qMin(1.0, MainWindowUI::homeAccountVeilAlpha(Theme::isDark()) + (isDown() ? 0.12 : 0.0)));
+            }
+            p.setPen(Qt::NoPen);
+            p.setBrush(fill);
+            p.drawEllipse(box);
         }
-        p.setPen(Qt::NoPen);
-        p.setBrush(fill);
-        p.drawRoundedRect(box, radius, radius);
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
             ring.setWidthF(2.0);
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), radius - 1, radius - 1);
+            p.drawEllipse(box.adjusted(1, 1, -1, -1));
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -700,46 +694,14 @@ protected:
     }
 };
 
-/// 实例带上的「最近 / 收藏」页签（设计稿 r2 .htabs span）：系统字 14，28 高的小胶囊；
-/// 平时 heroInk2，选中铺弱强调底、字用强调色。
+/// 实例带上的「最近 / 收藏」页签：字直接压在风景上、不铺底（和「管理」同一路 ghost）。平时 heroInk2，
+/// 悬停 heroInk；选中的那颗 heroInk + 半粗，字后跟着收起 / 展开箭头，整颗是一个控件：点选中的那颗
+/// 开合，点另一颗切过去并展开（接线在 setupHomePage()）。两颗都按半粗字 + 箭头留宽，切页签时不挪。
+/// 展开时箭头朝上（点了往上收），收起时朝下；开合时箭头随之翻过去。
 class HomeStripTab final : public QPushButton {
 public:
-    using QPushButton::QPushButton;
-    QSize sizeHint() const override {
-        const QFontMetrics fm(font());
-        return QSize(fm.horizontalAdvance(text()) + 24, 28);
-    }
-    QSize minimumSizeHint() const override { return sizeHint(); }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        const Theme::Tokens t = Theme::tokens();
-        if (isChecked()) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(t.selected);
-            p.drawRoundedRect(QRectF(rect()), 9, 9);
-        }
-        p.setPen(isChecked() ? Theme::textTone(t.accentInk, t.deep) : heroInk(!underMouse()));
-        p.setFont(font());
-        p.drawText(rect(), Qt::AlignCenter, text());
-        if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
-            QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
-            p.setPen(ring);
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 8, 8);
-        }
-    }
-};
-
-/// 页签那一排里的「收起 / 展开」箭头：直接画在风景上，平时和悬停都不铺底，只在悬停时墨色从
-/// heroInk2 换成 heroInk（和 HomeStripTab 一致）。展开时箭头朝上（点了往上收），收起时朝下；
-/// 开合时箭头随折叠动画翻过去。
-class HomeStripToggle final : public QPushButton {
-public:
-    explicit HomeStripToggle(QWidget *parent) : QPushButton(parent) {
+    explicit HomeStripTab(const QString &text, QWidget *parent) : QPushButton(text, parent) {
+        setAttribute(Qt::WA_Hover, true);
         m_turn = new QVariantAnimation(this);
         m_turn->setDuration(200);
         m_turn->setEasingCurve(QEasingCurve::OutCubic);
@@ -751,7 +713,7 @@ public:
     void setCollapsed(bool collapsed, bool animate) {
         const qreal target = collapsed ? 180.0 : 0.0;
         m_turn->stop();
-        if (animate && Anim::enabled() && isVisible()) {
+        if (animate && Anim::enabled() && isVisible() && isChecked()) {
             m_turn->setStartValue(m_angle);
             m_turn->setEndValue(target);
             m_turn->start();
@@ -760,23 +722,33 @@ public:
             update();
         }
     }
-    QSize sizeHint() const override { return QSize(28, 28); }
+    QSize sizeHint() const override {
+        return QSize(kPad + QFontMetrics(activeFont()).horizontalAdvance(text()) + kGap + kChevron + kPad, 28);
+    }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        QPen pen(heroInk(!underMouse()));
-        pen.setWidthF(1.6);
-        pen.setCapStyle(Qt::RoundCap);
-        pen.setJoinStyle(Qt::RoundJoin);
-        p.setPen(pen);
-        p.translate(QRectF(rect()).center());
-        p.rotate(m_angle);
-        const QPointF chevron[] = {{-5.0, 2.5}, {0.0, -2.5}, {5.0, 2.5}};
-        p.drawPolyline(chevron, 3);
-        p.resetTransform();
+        const bool active = isChecked();
+        const QFont f = active ? activeFont() : font();
+        p.setFont(f);
+        p.setPen(heroInk(!active && !underMouse()));
+        p.drawText(rect().adjusted(kPad, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
+        if (active) {
+            QPen pen(heroInk(!underMouse()));
+            pen.setWidthF(1.6);
+            pen.setCapStyle(Qt::RoundCap);
+            pen.setJoinStyle(Qt::RoundJoin);
+            p.setPen(pen);
+            p.save();
+            p.translate(kPad + QFontMetrics(f).horizontalAdvance(text()) + kGap + kChevron / 2.0, height() / 2.0);
+            p.rotate(m_angle);
+            const QPointF chevron[] = {{-5.0, 2.5}, {0.0, -2.5}, {5.0, 2.5}};
+            p.drawPolyline(chevron, 3);
+            p.restore();
+        }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
             ring.setWidthF(2.0);
@@ -795,6 +767,14 @@ protected:
     }
 
 private:
+    static constexpr int kPad = 6;      ///< 左右各让一点，键盘焦点框不压字
+    static constexpr int kGap = 5;      ///< 字和箭头之间
+    static constexpr int kChevron = 10; ///< 箭头宽
+    QFont activeFont() const {
+        QFont f = font();
+        f.setWeight(QFont::DemiBold);
+        return f;
+    }
     QVariantAnimation *m_turn = nullptr;
     qreal m_angle = 0.0;
 };
@@ -1435,14 +1415,15 @@ QWidget *MainWindowUI::setupHomePage() {
     auto *homePageLayout = new QVBoxLayout(homeTab);
     homePageLayout->setContentsMargins(0, 0, 0, 0);
     homePageLayout->setSpacing(0);
-    // 设计稿 home.html 的版式（页面在 40 高的拖动条下面）：标题和启动区离页左 44，账号胶囊
-    // 离页右 28、离顶 12；启动区底到实例带顶留 70；实例带离页左 32、离页底 22。
+    // 设计稿 home.html 的版式（页面在 40 高的拖动条下面）：标题和启动区离页左 44，账号头像
+    // 离页右 28、离顶 12；实例带紧挨在启动区下面（中间只隔启动键柔光那一截 kHomeLaunchGlowRoom），
+    // 离页左 32、离页底 22。实例带的高度不随开合变（卡片那一格常年留着），上半区因此不挪。
     // 两栏的页边距左右相等（验收量这一条），取 kHomeHeroMargin，左栏里再缩 kHomeHeroInset。
     homeHeroArea = new QWidget(homeTab);
     homeHeroArea->setObjectName(QStringLiteral("homeHeroArea"));
     const TwoColumns home = buildTwoColumnPage(homeHeroArea, QStringLiteral("home"));
     if (QLayout *row = homeHeroArea->layout()) {
-        row->setContentsMargins(kHomeHeroMargin, 12, kHomeHeroMargin, 78 - kHomeLaunchGlowRoom);
+        row->setContentsMargins(kHomeHeroMargin, 12, kHomeHeroMargin, 0);
     }
     // 左栏不缩：启动区那块可点的面要往左多出 kHomeHeroInset 的悬停底，标题自己缩进这一截。
     home.left.layout->setContentsMargins(0, 0, 0, 0);
@@ -1577,7 +1558,8 @@ QWidget *MainWindowUI::setupHomePage() {
         quickColumn->setContentsMargins(0, 0, 0, 0);
         quickColumn->setSpacing(0);  // 页签与卡片的 6 px 放在折叠体顶边距里，收起时一起收走，落定那一下不跳
         auto *quickTabs = new QHBoxLayout;
-        quickTabs->setContentsMargins(12, 0, 24, 0);
+        // 左 6 + 页签自己的 6 = 12：「最近」的字和下面第一张卡的封面左缘对齐（HomeStripRow 4 + 卡内 8）。
+        quickTabs->setContentsMargins(6, 0, 24, 0);
         quickTabs->setSpacing(6);
         const auto makeQuickTab = [this, quickTabs](const QString &text, const QString &name,
                                                     HomeQuickMode mode) {
@@ -1590,8 +1572,13 @@ QWidget *MainWindowUI::setupHomePage() {
             QFont tabFont = button->font();
             tabFont.setPixelSize(14);
             button->setFont(tabFont);
-            // 收起时点页签：先展开再切过去。
-            QObject::connect(button, &QPushButton::clicked, button, [this, mode]() {
+            // 点选中的那颗：收起 / 展开；点另一颗：展开并切过去（箭头跟过去）。
+            QObject::connect(button, &QPushButton::clicked, button, [this, button, mode]() {
+                if (button->property("wtfmlHomeQuickTabActive").toBool()) {
+                    setHomeQuickCollapsed(!m_homeQuickCollapsed);
+                    setHomeQuickMode(m_homeQuickMode);  // 可勾选的钮点一下会去勾，按当前页再勾回来
+                    return;
+                }
                 setHomeQuickCollapsed(false);
                 setHomeQuickMode(mode);
             });
@@ -1610,14 +1597,6 @@ QWidget *MainWindowUI::setupHomePage() {
         homeQuickFavoriteTab = makeQuickTab(QCoreApplication::translate("MainWindowUI", "收藏"),
                                              QStringLiteral("homeQuickFavoriteTab"),
                                              HomeQuickMode::Favorite);
-        homeQuickToggle = new HomeStripToggle(homeQuickSection);
-        homeQuickToggle->setObjectName(QStringLiteral("homeQuickToggle"));
-        homeQuickToggle->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        homeQuickToggle->setCursor(Qt::PointingHandCursor);
-        QObject::connect(homeQuickToggle, &QPushButton::clicked, homeQuickToggle,
-                         [this]() { setHomeQuickCollapsed(!m_homeQuickCollapsed); });
-        quickTabs->addWidget(homeQuickToggle);
-        syncHomeQuickToggleText();
         quickTabs->addStretch(1);
         // 「管理 ›」：去实例页（导航，不在主页里展开列表）。
         homeInstanceSelectButton = new QPushButton(QCoreApplication::translate("MainWindowUI", "管理"), homeQuickSection);
@@ -1637,12 +1616,22 @@ QWidget *MainWindowUI::setupHomePage() {
         quickTabs->addWidget(homeInstanceSelectButton);
         quickColumn->addLayout(quickTabs);
         // 两排卡片装在同一个折叠体里（同一时间只显示其中一排）；收起 / 展开走 FoldMotion。
-        homeQuickCards = new QWidget(homeQuickSection);
+        // 折叠体放在一格定高的槽里：卡片那一排的高度常年留着（收起时空着露出风景），开合只在
+        // 这一格里进行，实例带总高不变 => 上面的标题、启动区、人物、账号都不挪。
+        auto *cardsSlot = new QWidget(homeQuickSection);
+        cardsSlot->setObjectName(QStringLiteral("homeQuickCardsSlot"));
+        cardsSlot->setFixedHeight(kHomeStripCardsGap + kHomeTileHeight);
+        auto *slotLayout = new QVBoxLayout(cardsSlot);
+        slotLayout->setContentsMargins(0, 0, 0, 0);
+        slotLayout->setSpacing(0);
+        homeQuickCards = new QWidget(cardsSlot);
         homeQuickCards->setObjectName(QStringLiteral("homeQuickCards"));
         auto *cardsLayout = new QVBoxLayout(homeQuickCards);
-        cardsLayout->setContentsMargins(0, 6, 0, 0);
+        cardsLayout->setContentsMargins(0, kHomeStripCardsGap, 0, 0);
         cardsLayout->setSpacing(0);
-        quickColumn->addWidget(homeQuickCards);
+        slotLayout->addWidget(homeQuickCards);
+        slotLayout->addStretch(1);
+        quickColumn->addWidget(cardsSlot);
         homeQuickFold = new SettingsParts::FoldMotion(homeQuickCards);
         const auto makeQuickPage = [cardsLayout, this](const QString &name, QWidget **sectionOut,
                                                        QHBoxLayout **rowOut) {
@@ -1659,8 +1648,8 @@ QWidget *MainWindowUI::setupHomePage() {
         homeLaunchLayout->addWidget(homeQuickSection);
         homeBottomLayout->addWidget(homeLaunchArea);
     }
-    // ---------- 主页右栏：账号胶囊 + 站在风景里的立绘 ----------
-    // 设计稿：账号胶囊贴右上（页面在 40 高的拖动条下面，窗口按钮压不到它）；立绘不进任何盒子，
+    // ---------- 主页右栏：账号头像 + 站在风景里的立绘 ----------
+    // 设计稿：账号头像贴右上（页面在 40 高的拖动条下面，窗口按钮压不到它）；立绘不进任何盒子，
     // 脚踩一圈落地影站在右下，脚底和启动按钮底边齐。
     {
         auto *profileCard = new QWidget(home.right.widget);
@@ -1670,44 +1659,21 @@ QWidget *MainWindowUI::setupHomePage() {
         profileLayout->setContentsMargins(0, 0, 0, 0);
         profileLayout->setSpacing(0);
 
-        // 账号唯一的入口。名字 / 小状态 / 头像由 MainWindow::updateBottomBar() 灌。
-        accountSkinButton = new HomeAccountPill(profileCard);
+        // 账号唯一的入口。头像 / 悬停提示（名字 + 账号类型，没登录写「登录」）由 MainWindow::updateBottomBar() 灌。
+        accountSkinButton = new HomeAccountButton(profileCard);
         accountSkinButton->setObjectName(accountSkinButtonName());
         accountSkinButton->setAccessibleName(QCoreApplication::translate("MainWindowUI", "账号"));
-        accountSkinButton->setToolTip(accountSkinButtonText());
+        // 业务层灌数据之前先按「没登录」摆。
+        accountSkinButton->setToolTip(homeAccountSignInText());
+        accountSkinButton->setAccessibleDescription(homeAccountSignInText());
         auto *accountRow = new QHBoxLayout(accountSkinButton);
-        accountRow->setContentsMargins(6, 0, 16, 0);
-        accountRow->setSpacing(10);
+        const int ring = (kHomeAccountButtonSize - kHomeAccountAvatarSize) / 2;
+        accountRow->setContentsMargins(ring, ring, ring, ring);
         homeAvatarLabel = new HomeAccountAvatar(accountSkinButton);
         homeAvatarLabel->setObjectName(QStringLiteral("homeAvatarLabel"));
-        homeAvatarLabel->setFixedSize(32, 32);
+        homeAvatarLabel->setFixedSize(kHomeAccountAvatarSize, kHomeAccountAvatarSize);
         homeAvatarLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
         accountRow->addWidget(homeAvatarLabel);
-        auto *identity = new QVBoxLayout;
-        identity->setContentsMargins(0, 0, 0, 0);
-        identity->setSpacing(0);
-        identity->addStretch(1);
-        homeAccountLabel = new ElidedLabel(accountSkinButton);
-        homeAccountLabel->setObjectName(QStringLiteral("homeAccountLabel"));
-        {
-            QFont nameFont = Theme::textFont(homeAccountLabel->font(), Theme::TextRole::Body);
-            nameFont.setWeight(QFont::DemiBold);
-            homeAccountLabel->setFont(nameFont);
-        }
-        homeAccountLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-        followHeroInk(homeAccountLabel, false);
-        identity->addWidget(homeAccountLabel);
-        homeAccountTypeLabel = new ElidedLabel(accountSkinButton);
-        homeAccountTypeLabel->setObjectName(QStringLiteral("homeAccountTypeLabel"));
-        homeAccountTypeLabel->setFont(Theme::textFont(homeAccountTypeLabel->font(), Theme::TextRole::Caption));
-        homeAccountTypeLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-        followHeroInk(homeAccountTypeLabel, true);
-        identity->addWidget(homeAccountTypeLabel);
-        // 业务层灌数据之前先按「没登录」摆：名字写「登录」、小状态收起。
-        homeAccountLabel->setText(homeAccountSignInText());
-        homeAccountTypeLabel->hide();
-        identity->addStretch(1);
-        accountRow->addLayout(identity, 1);
         QObject::connect(accountSkinButton, &QPushButton::clicked, accountSkinButton, [this]() { toggleAccountsPanel(); });
         profileLayout->addWidget(accountSkinButton, 0, Qt::AlignRight | Qt::AlignTop);
 
@@ -2681,19 +2647,24 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
 }
 
 void MainWindowUI::syncHomeQuickToggleText() {
-    if (homeQuickToggle == nullptr) return;
+    // 选中的页签兼做开合钮：悬停提示和无障碍名写它点下去做什么；另一颗只是页签，读自己的字。
     const QString text = m_homeQuickCollapsed
         ? QCoreApplication::translate("MainWindowUI", "展开最近与收藏")
         : QCoreApplication::translate("MainWindowUI", "收起最近与收藏");
-    homeQuickToggle->setToolTip(text);
-    homeQuickToggle->setAccessibleName(text);
+    for (QPushButton *tab : {homeQuickRecentTab, homeQuickFavoriteTab}) {
+        if (tab == nullptr) continue;
+        const bool active = tab->property("wtfmlHomeQuickTabActive").toBool();
+        tab->setToolTip(active ? text : QString());
+        tab->setAccessibleName(active ? text : QString());
+    }
 }
 
 void MainWindowUI::setHomeQuickCollapsed(bool collapsed, bool animate) {
     if (collapsed == m_homeQuickCollapsed) return;
     m_homeQuickCollapsed = collapsed;
     syncHomeQuickToggleText();
-    if (auto *toggle = dynamic_cast<HomeStripToggle *>(homeQuickToggle)) toggle->setCollapsed(collapsed, animate);
+    for (QPushButton *tab : {homeQuickRecentTab, homeQuickFavoriteTab})
+        if (auto *strip = dynamic_cast<HomeStripTab *>(tab)) strip->setCollapsed(collapsed, animate);
     if (homeQuickFold != nullptr) homeQuickFold->setOpen(!collapsed, animate);
     if (m_homeQuickCollapsedHandler) m_homeQuickCollapsedHandler(collapsed);
 }
@@ -2730,6 +2701,7 @@ void MainWindowUI::setHomeQuickMode(HomeQuickMode mode) {
     apply(homeQuickCurrentTab, nullptr, HomeQuickMode::Current);
     apply(homeQuickRecentTab, homeQuickRecentSection, HomeQuickMode::Recent);
     apply(homeQuickFavoriteTab, homeFavoriteSection, HomeQuickMode::Favorite);
+    syncHomeQuickToggleText();
 }
 
 void MainWindowUI::setLaunchCard(const LaunchCard &card) {

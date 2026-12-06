@@ -2499,7 +2499,7 @@ QString widgetStyleSheet() {
         "QPushButton[wtfmlQuickCardSize=\"normal\"] { min-height: 64px; max-height: 64px; }"
         "QPushButton[wtfmlQuickCardSize=\"compact\"] { min-height: 52px; max-height: 52px; }"
         "QPushButton[wtfmlQuickCardSize=\"icon\"] { min-height: 56px; max-height: 56px; }");
-    // 主页压在风景上的几颗（设计稿 home.html）：账号胶囊 44、启动区「启动游戏」52（.btn.lg）、
+    // 主页压在风景上的几颗（设计稿 home.html）：账号头像 44、启动区「启动游戏」52（.btn.lg）、
     // 卡片上那颗 30 的播放钮。底色由 HeroButton 自己画，这里只钉尺寸。
     qss += QStringLiteral(
         "QPushButton[wtfmlAccountHeader=\"true\"] { padding: 0px; border: none; min-height: 44px; max-height: 44px; }"

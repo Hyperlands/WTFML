@@ -2348,27 +2348,17 @@ int main(int argc, char *argv[]) {
                       ui.titleBar()->findChild<QPushButton *>(MainWindowUI::accountSkinButtonName()) == nullptr,
                   "导航轨底部没有账号格（头像 / 名字都不在轨上）");
             check(!entry->accessibleName().isEmpty(), "无障碍名不空", entry->accessibleName());
-            check(entry->height() == 44, "胶囊高 44（全局 QSS 的 min-height 没把它压扁）",
-                  QString::number(entry->height()));
-            QLabel *pillName = ui.getHomeAccountLabel();
-            QLabel *pillType = ui.getHomeAccountTypeLabel();
+            check(entry->width() == 44 && entry->height() == 44, "头像按钮 44 见方（全局 QSS 的 min-height 没把它压扁）",
+                  QStringLiteral("%1x%2").arg(entry->width()).arg(entry->height()));
             QLabel *pillFace = ui.getHomeAvatarLabel();
-            check(pillName != nullptr && pillType != nullptr && pillFace != nullptr &&
-                      pillName->parentWidget() == entry && pillType->parentWidget() == entry &&
-                      pillFace->parentWidget() == entry,
-                  "圆头像、名字、小状态都装在胶囊里");
-            if (pillName != nullptr && pillType != nullptr && pillFace != nullptr) {
-                check(pillName->text() == MainWindowUI::homeAccountSignInText() && !pillType->isVisibleTo(&window),
-                      "没登录（还没人灌数据）：胶囊写「登录」、小状态收起", pillName->text());
-                check(pillName->font().pixelSize() == Theme::textSize(Theme::TextRole::Body) &&
-                          pillType->font().pixelSize() == Theme::textSize(Theme::TextRole::Caption),
-                      "名字正文 14、小状态说明 13（26/16/14/13 四档里的两档）",
-                      QStringLiteral("%1 / %2").arg(pillName->font().pixelSize()).arg(pillType->font().pixelSize()));
-                check(pillFace->width() == 32 && pillFace->height() == 32, "头像 32 见方（画成圆）");
-            }
+            check(pillFace != nullptr && pillFace->parentWidget() == entry && pillFace->width() == 36 &&
+                      pillFace->height() == 36 && entry->findChildren<QLabel *>().size() == 1,
+                  "右上只有一颗 36 见方的圆头像，不带名字和小状态");
+            check(entry->toolTip() == MainWindowUI::homeAccountSignInText(),
+                  "没登录（还没人灌数据）：头像的悬停提示写「登录」", entry->toolTip());
             check(window.findChild<QWidget *>(QStringLiteral("homeHeroSubtitle")) == nullptr,
                   "主页没有英文副题「Your next world awaits.」");
-            // 两档窗口：胶囊整颗在窗里、不压拖动条（窗口按钮在那条上）、贴右上、不挤大标题。
+            // 两档窗口：头像整颗在窗里、不压拖动条（窗口按钮在那条上）、贴右上、不挤大标题。
             {
                 const QSize before = window.size();
                 QWidget *caption = ui.titleBar()->captionStrip();
@@ -2393,7 +2383,7 @@ int main(int argc, char *argv[]) {
                 window.resize(before);
                 QApplication::processEvents();
             }
-            // 底色浓度：名字（heroInk）压在「胶囊底 over 花背景」上要有 4.5:1。
+            // 淡底浓度：没登录时占位头像上的人形（heroInk）压在「淡底 over 花背景」上要有 4.5:1。
             // 暗色主题按灰 160 的亮块、浅色主题按灰 96 的暗块量（中间调的风景是最难压的那种）。
             {
                 const auto lum = [](const QColor &c) {
@@ -2405,14 +2395,14 @@ int main(int argc, char *argv[]) {
                 for (const QString &id : Theme::presetIds()) {
                     const Theme::Tokens t = Theme::tokens(id);
                     const bool dark = t.heroVeil.lightness() < 128;
-                    const double a = MainWindowUI::homeAccountPillVeilAlpha(dark);
+                    const double a = MainWindowUI::homeAccountVeilAlpha(dark);
                     const double bg = (dark ? 160 : 96) / 255.0;
                     const QColor under = QColor::fromRgbF(float(a * t.heroVeil.redF() + (1 - a) * bg),
                                                           float(a * t.heroVeil.greenF() + (1 - a) * bg),
                                                           float(a * t.heroVeil.blueF() + (1 - a) * bg));
                     const double l1 = lum(t.heroInk), l2 = lum(under);
                     const double ratio = (std::max(l1, l2) + 0.05) / (std::min(l1, l2) + 0.05);
-                    check(ratio >= 4.5 && a <= 0.40, "胶囊底极淡（≤ 0.40）但名字在花背景上仍有 4.5:1",
+                    check(ratio >= 4.5 && a <= 0.40, "头像淡底极淡（≤ 0.40）但人形在花背景上仍有 4.5:1",
                           QStringLiteral("%1 α=%2 对比 %3").arg(id).arg(a).arg(ratio, 0, 'f', 2));
                 }
             }
@@ -3188,7 +3178,8 @@ int main(int argc, char *argv[]) {
             const int secondLeft = wideCards.size() < 2 ? -1 : wideCards.at(1)->mapTo(&window, QPoint(0, 0)).x();
             const int gap = wideCards.size() < 2 ? -1 : secondLeft - (firstLeft + wideCards.first()->width());
             QWidget *tab = window.findChild<QWidget *>(QStringLiteral("homeQuickRecentTab"));
-            const int tabLeft = tab == nullptr ? -1 : tab->mapTo(&window, QPoint(0, 0)).x();
+            // 页签不铺底，左边让 6 才是字：封面和字的左缘对齐。
+            const int tabLeft = tab == nullptr ? -1 : tab->mapTo(&window, QPoint(0, 0)).x() + 6;
             check(cardsOk && firstLeft >= stripLeft && firstLeft - stripLeft <= 6 &&
                       qAbs(firstLeft + 8 - tabLeft) <= 2 && gap == 6,
                   "★★ U31b 1280 宽时实例带：卡片跟名字定宽（196~320）、从左缘一张挨一张摆、"

@@ -1,16 +1,13 @@
 #include "Support.hpp"
 #include "HomeQuickLimit.hpp"
-// 主页实例带的收起 / 展开：点箭头 → 设置里的 Home/QuickCollapsed 跟着变；两个数量的上限按新张数夹紧。
+// 主页实例带的收起 / 展开：开合 → 设置里的 Home/QuickCollapsed 跟着变；两个数量的上限按新张数夹紧。
+// 点选中的页签开合由 ui_check 的 ui-refresh 测；这里只管落盘。
 int MwHomeQuickCollapseChecks(MainWindow &window) {
-    auto *toggle = byObjectName<QPushButton>(&window, QStringLiteral("homeQuickToggle"));
-    check(toggle != nullptr, "主页实例带的收起 / 展开箭头按 objectName 找得到");
-    if (toggle == nullptr) return 0;
-
     check(!LauncherSettings().homeQuickCollapsed(), "收起状态默认是展开");
-    toggle->click();
+    window.ui()->setHomeQuickCollapsed(true);
     QApplication::processEvents();
-    check(LauncherSettings().homeQuickCollapsed(), "点箭头收起后，设置里记着「已收起」（另起一个读盘者读到的）");
-    toggle->click();
+    check(LauncherSettings().homeQuickCollapsed(), "收起后，设置里记着「已收起」（另起一个读盘者读到的）");
+    window.ui()->setHomeQuickCollapsed(false);
     QApplication::processEvents();
     check(!LauncherSettings().homeQuickCollapsed(), "再点一次展开，设置里的状态跟着回去");
 
