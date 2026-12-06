@@ -25,6 +25,7 @@
 #include "perf/PerfProbe.hpp"  // 测量构建专用；普通构建里 attach() 是内联空函数
 #include "../ui/ChromeDialog.hpp"
 #include "../ui/Animations.hpp"  // 按下按钮那一份动效（见下面那段 NOTE）
+#include "../ui/PreeditPlaceholderFilter.hpp"  // 多行输入框组字时让开占位提示
 #include "../ui/WheelFocusFilter.hpp"  // 下拉框、数字框没有焦点时不认滚轮
 #include "../ui/InlineMessage.hpp"
 #include "../ui/OverlayHost.hpp"
@@ -362,6 +363,8 @@ int main(int argc, char *argv[]) {
     Anim::installScrollBarAnimation(app);
     // 下拉框、数字框没有焦点时不认滚轮（全局，一处处理）。
     WheelFocusFilter::install(app);
+    // 多行输入框组字时占位提示让开（全局，一处处理，#314）。
+    PreeditPlaceholderFilter::install(app);
 
 
     // 旧版把智能体与下载缓存放在 `<LOCALAPPDATA>/WTFML/WTFML/...` 三层下面；启动时搬一次到

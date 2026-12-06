@@ -1,10 +1,12 @@
 // 设计系统默认生效（ui/DesignDefaults，步骤 120）：光秃秃的列表 / 树 / 表 / 文本框 / 栈
 // 什么都不接也拿到自家默认；退出口那个属性管用；手动接过换页的栈不会一次换页播两发。
 #include "Support.hpp"
+#include "AgentComposer.hpp"
 #include "DesignDefaults.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "PresetOptionsEditor.hpp"
 #include "SettingsPageParts.hpp"
+#include "PreeditPlaceholderFilter.hpp"
 #include "TitleBar.hpp"
 
 #include <QComboBox>
@@ -12,6 +14,7 @@
 #include <QEventLoop>
 #include <QHeaderView>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QLabel>
 #include <QListWidget>
 #include <QMainWindow>
@@ -19,6 +22,7 @@
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QStandardItemModel>
+#include <QTextEdit>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTimer>
@@ -398,9 +402,51 @@ void stackChecks() {
     check(c != nullptr && !c->isVisible(), "DD10 那一发照常收尾");
 }
 
+// #314：多行输入框组字时占位提示让开（应用级 PreeditPlaceholderFilter），组字结束后恢复。
+template <class Edit>
+void preeditPlaceholderCase(const char *label, Edit &edit) {
+    const QString name = QString::fromLatin1(label);
+    const QString hint = QStringLiteral("占位提示");
+    edit.setPlaceholderText(hint);
+    const auto send = [&](const QString &preedit, const QString &commit) {
+        QInputMethodEvent event(preedit, {});
+        event.setCommitString(commit);
+        QApplication::sendEvent(&edit, &event);
+    };
+    send(QStringLiteral("bang wo"), QString());
+    check(edit.placeholderText().isEmpty(), "PP " + name + " 空框里组字时不画占位提示");
+    // 组字期间换语言重设了占位文字：下一条事件把新文字换下来，结束后恢复新文字。
+    edit.setPlaceholderText(QStringLiteral("新语言提示"));
+    send(QStringLiteral("bang wo m"), QString());
+    check(edit.placeholderText().isEmpty(), "PP " + name + " 组字中重设占位文字后仍让开");
+    send(QString(), QString());
+    check(edit.placeholderText() == QStringLiteral("新语言提示"), "PP " + name + " 清空组字串后恢复成新文字", edit.placeholderText());
+
+    send(QStringLiteral("ni"), QString());
+    send(QString(), QStringLiteral("你"));
+    check(edit.placeholderText() == QStringLiteral("新语言提示"), "PP " + name + " 提交后恢复占位文字", edit.placeholderText());
+
+    edit.setPlainText(QStringLiteral("已有文字"));
+    send(QStringLiteral("ni"), QString());
+    check(edit.placeholderText() == QStringLiteral("新语言提示"), "PP " + name + " 文档有字时组字不动占位文字", edit.placeholderText());
+    send(QString(), QString());
+    check(edit.placeholderText() == QStringLiteral("新语言提示"), "PP " + name + " 文档有字时结束组字也不动", edit.placeholderText());
+}
+
+void preeditPlaceholderChecks() {
+    PreeditPlaceholderFilter::install(*qApp);
+    QPlainTextEdit plain;
+    preeditPlaceholderCase("QPlainTextEdit", plain);
+    QTextEdit rich;
+    preeditPlaceholderCase("QTextEdit", rich);
+    AgentComposer composer;
+    preeditPlaceholderCase("AgentComposer", composer);
+}
+
 }  // namespace
 
 int UiDesignDefaultsChecks(QApplication &app) {
+    preeditPlaceholderChecks();
     viewChecks();
     Anim::setEnabled(true);
     stackChecks();
