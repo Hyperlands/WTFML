@@ -139,6 +139,23 @@ void runAgentToolTests() {
                   AgentFileTools::relativeToInstanceRoot(root, QStringLiteral("mods/a.jar")) ==
                       QStringLiteral("mods/a.jar"),
               "#290 路径归一：剥完是空串 = 实例根，别的路径原样");
+        // #294-5：根目录带尾斜杠（启动器拼路径时常这么写）、Windows 上大小写不同，都要剥得掉。
+        const QString rootWithSlash = root + QStringLiteral("/");
+        check(AgentFileTools::relativeToInstanceRoot(rootWithSlash,
+                                                     QStringLiteral("versions/instance/config/a.toml")) ==
+                  QStringLiteral("config/a.toml"),
+              "#294-5 路径归一：根带尾斜杠时照旧剥前缀",
+              AgentFileTools::relativeToInstanceRoot(rootWithSlash,
+                                                     QStringLiteral("versions/instance/config/a.toml")));
+        check(AgentFileTools::relativeToInstanceRoot(root,
+                                                     QStringLiteral("versions/INSTANCE/config/a.toml")) ==
+                  QStringLiteral("config/a.toml"),
+              "#294-5 路径归一：Windows 上大小写不同也剥得掉",
+              AgentFileTools::relativeToInstanceRoot(root,
+                                                     QStringLiteral("versions/INSTANCE/config/a.toml")));
+        check(AgentFileTools::relativeToInstanceRoot(root + QStringLiteral("\\"),
+                                                     QStringLiteral("versions/instance")) == QString(),
+              "#294-5 路径归一：根带反斜杠尾分隔符时同样认");
     }
 
     // #290 进了 schema 的工具都得有引擎认：注册表里登记了、却没有任何引擎 handles() 的名字，

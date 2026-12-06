@@ -77,9 +77,22 @@ public:
             return;
         }
         const int mode = behaviours.isEmpty() ? 0 : behaviours.takeFirst();
+        if (!scriptedRounds.isEmpty()) {
+            const QList<Agent::ToolCall> calls = scriptedRounds.takeFirst();
+            QTimer::singleShot(0, this, [this, request, calls] {
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.status = Agent::MessageStatus::Complete;
+                reply.message.content = scriptedContent;
+                reply.message.toolCalls = calls;
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
         if (useTools && toolRounds < toolRoundLimit) {
             ++toolRounds;
-            QTimer::singleShot(0, this, [this, request] {
+            QTimer::singleShot(0, this, [this, request, mode] {
+                Q_UNUSED(mode);
                 Agent::ModelReply reply;
                 reply.message.role = Agent::Role::Assistant;
                 reply.message.content.clear();
@@ -148,6 +161,10 @@ public:
     int toolRoundLimit = 1;
     /// 一次回复里发几条工具调用（默认 1）；参数都一样，用来测同一批里的同参重复。
     int toolCallsPerRound = 1;
+    /// 按剧本一轮一轮发工具调用（每条回复用掉一份）。非空时优先于 `useTools`。
+    QList<QList<Agent::ToolCall>> scriptedRounds;
+    /// 剧本那一轮 assistant 的正文（和工具调用一起，用来测"正文 + 工具"的形状）。
+    QString scriptedContent;
     bool useTools = false;
     bool repeatArguments = false;
     bool holdCompaction = false;
@@ -370,6 +387,44 @@ void runAgentLoopTests() {
                   client.requests.constLast().messages.at(2).role == Agent::Role::Tool &&
                   client.requests.constLast().messages.at(2).toolCallId == QStringLiteral("legacy-call"),
               "Loop：发送旧会话时补齐缺失的工具结果，不重执行工具");
+
+        // #293-4：`setHistory()` 补出来的结果与 `pairToolMessages()` 的划批一致 ——
+        // 同一条 assistant 的两个调用只回来一个时，补一条错误结果，而**不是**把调用剪掉；
+        // 经配对清洗之后两个调用都还在，各有一条结果。
+        {
+            Agent::Message partial;
+            partial.role = Agent::Role::Assistant;
+            partial.id = QStringLiteral("legacy-partial");
+            partial.toolCalls = {{QStringLiteral("pc-1"), QStringLiteral("fs_list"), {}},
+                                 {QStringLiteral("pc-2"), QStringLiteral("fs_list"), {}}};
+            Agent::Message onlyFirst;
+            onlyFirst.id = QStringLiteral("pc-t1");
+            onlyFirst.role = Agent::Role::Tool;
+            onlyFirst.toolCallId = QStringLiteral("pc-1");
+            onlyFirst.toolName = QStringLiteral("fs_list");
+            onlyFirst.content = QStringLiteral("{}");
+            FakeModelClient partialClient;
+            AgentLoop partialLoop(&partialClient);
+            partialLoop.setHistory({user(QStringLiteral("before")), partial, onlyFirst,
+                                    user(QStringLiteral("continue"))});
+            const QList<Agent::Message> normalized = partialLoop.history();
+            int toolResults = 0;
+            for (const Agent::Message &message : normalized) {
+                if (message.role == Agent::Role::Tool) ++toolResults;
+            }
+            check(toolResults == 2, "#293-4 setHistory 给每个调用都补一条结果",
+                  QString::number(toolResults));
+            const QList<Agent::Message> paired =
+                AgentContextBuilder::pairToolMessages(normalized);
+            int keptCalls = 0;
+            for (const Agent::Message &message : paired) {
+                if (message.role != Agent::Role::System) {
+                    keptCalls += int(message.toolCalls.size());
+                }
+            }
+            check(keptCalls == 2, "#293-4 配对清洗之后两个调用都还在（与 setHistory 同一套划批）",
+                  QString::number(keptCalls));
+        }
     }
     {
         FakeModelClient client;
@@ -1416,8 +1471,11 @@ void runAgentLoopTests() {
                 check(done && sunk.size() == 1 && engine.invokeCount == 1 &&
                           toolContent.contains(QStringLiteral("artifact-1")) &&
                           toolContent.contains(QStringLiteral("truncated")) &&
+                          // #294-7：hint 里给模型的是线上名，不是内部点号名。
+                          toolContent.contains(QStringLiteral("artifact_read")) &&
+                          !toolContent.contains(QStringLiteral("artifact.read")) &&
                           toolContent.size() < 1000,
-                      "#288 超限的工具结果落成 artifact，上下文只留摘要与引用",
+                      "#288 超限的工具结果落成 artifact，上下文只留摘要与引用（hint 用线上名）",
                       QString("落盘 %1 / 上下文 %2 字符").arg(sunk.value(0)).arg(toolContent.size()));
             } else {
                 check(done && sunk.isEmpty() && toolContent.contains(QString(payload, QLatin1Char('x'))),
@@ -1457,6 +1515,89 @@ void runAgentLoopTests() {
                   .arg(engine.invokeCount)
                   .arg(toolMessages)
                   .arg(reused));
+    }
+    {
+        // #294-1 复用前缀不叠加：同一个参数在一批里出现三次，第三次的说明只能有一句前缀。
+        FakeModelClient client;
+        client.scriptedRounds.append(QList<Agent::ToolCall>{
+            {QStringLiteral("c1"), QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}},
+            {QStringLiteral("c2"), QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}},
+            {QStringLiteral("c3"), QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}}});
+        CountingEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        loop.setHistory({user(QStringLiteral("列目录"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        int prefixCount = 0;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role != Agent::Role::Tool) continue;
+            prefixCount += message.content.count(QStringLiteral("与本轮上一次调用参数相同"));
+        }
+        check(done && engine.invokeCount == 1 && prefixCount == 2,
+              "#294-1 复用说明不叠加（两条复用结果各一句前缀）",
+              QString("执行 %1 次 / 前缀 %2 句").arg(engine.invokeCount).arg(prefixCount));
+    }
+    {
+        // #294-1 读→写→读：同一批里写之后的读不能拿到写之前的旧内容。
+        FakeModelClient client;
+        client.scriptedRounds.append(QList<Agent::ToolCall>{
+            {QStringLiteral("c1"), QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral("mods")}}},
+            {QStringLiteral("c2"), QStringLiteral("mods.setEnabled"),
+             QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                         {QStringLiteral("enabled"), true}}},
+            {QStringLiteral("c3"), QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral("mods")}}}});
+        class ReadWriteEngine final : public AgentToolEngine {
+        public:
+            QJsonArray schemas() const override {
+                return QJsonArray{QJsonObject{
+                    {QStringLiteral("type"), QStringLiteral("function")},
+                    {QStringLiteral("function"),
+                     QJsonObject{{QStringLiteral("name"), QStringLiteral("fs_list")}}}}};
+            }
+            AgentToolResult invoke(const Agent::ToolCall &call) override {
+                ++invokes;
+                AgentToolResult result;
+                result.status = AgentToolResult::Status::Ok;
+                result.summary = QStringLiteral("ok");
+                result.data = QJsonObject{{QStringLiteral("invoke"), invokes}};
+                lastCall = call;
+                return result;
+            }
+            AgentToolResult resolveApproval(const QString &, bool) override {
+                AgentToolResult result;
+                result.status = AgentToolResult::Status::Ok;
+                result.summary = QStringLiteral("已批准");
+                return result;
+            }
+            void cancelPending() override {}
+            bool handles(const QString &internalName) const override {
+                return internalName == QStringLiteral("fs.list") ||
+                       internalName == QStringLiteral("mods.setEnabled");
+            }
+            int invokes = 0;
+            Agent::ToolCall lastCall;
+        } engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        loop.setHistory({user(QStringLiteral("读→写→读"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        check(done && engine.invokes >= 3,
+              "#294-1 读→写→读：写之后那一次读重新执行（不是复用写之前的旧结果）",
+              QStringLiteral("invokes=%1").arg(engine.invokes));
     }
 
 }

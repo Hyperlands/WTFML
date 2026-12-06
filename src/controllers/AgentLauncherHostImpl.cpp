@@ -419,18 +419,19 @@ AgentDiagnosticProjection::InstanceFacts AgentLauncherHostImpl::factsFor(
     // 分不清是用户确认过的还是从目录名猜的。
     const QString metaVersion = parts.realVersion.trimmed();
     const QString chainVersion = InstanceFiles::minecraftVersionOf(instanceId);
+    const QString clientVersion = m_owner->m_versionManager->instanceClientVersion(instanceId);
     if (!metaVersion.isEmpty()) {
         facts.minecraftVersionSource = QStringLiteral("meta");
-    } else if (!chainVersion.isEmpty()) {
+    } else if (!chainVersion.isEmpty() && facts.minecraftVersion == chainVersion) {
+        // 链上真的给出了这个值才算 `inheritsfrom`：链底认不出来（`1.21.1-neoforge-*` 那类
+        // 合并型实例）时链那一路是空的，值其实来自 `clientVersion`（#294-2）。
         facts.minecraftVersionSource = QStringLiteral("inheritsfrom");
     } else if (!facts.minecraftVersion.isEmpty()) {
         // 走到这里说明前两档都没给值：要么是 `instanceMinecraftVersion()` 的最后一档
         // （目录名像版本号且清单认账），要么是版本 json 自己写的 `clientVersion`
         // （PCL / HMCL 那类合并过的实例只有这一格说得出基于哪个原版）。
-        facts.minecraftVersionSource =
-            m_owner->m_versionManager->instanceClientVersion(instanceId).isEmpty()
-                ? QStringLiteral("manifest")
-                : QStringLiteral("clientversion");
+        facts.minecraftVersionSource = clientVersion.isEmpty() ? QStringLiteral("manifest")
+                                                               : QStringLiteral("clientversion");
     } else {
         facts.minecraftVersionSource = QStringLiteral("empty");
     }

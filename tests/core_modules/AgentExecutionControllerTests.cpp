@@ -15,6 +15,7 @@
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentRepairState.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentToolDetailText.hpp"
 #include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkflow.hpp"
 #include "agent/AgentWorkflowEngine.hpp"
@@ -690,14 +691,61 @@ void runAgentExecutionControllerTests() {
               "执行控制器：未知工具给出明确答复", unknown.summary);
 
         // #290：名字打错或写成下划线时，把最相近的线上名一起给出来。
+        // #294-3：建议只在**当前白名单里真有**的工具里挑（这份窄白名单只有 diagnostics.startup，
+        // logs.tail 被禁了就不该被推荐）。
         const AgentToolResult typo = controller.invoke(callFor(QStringLiteral("logs.taill")));
         check(typo.status == AgentToolResult::Status::Error &&
-                  typo.summary.contains(QStringLiteral("logs_tail")),
-              "#290 未知工具给出最相近的线上名", typo.summary);
+                  !typo.summary.contains(QStringLiteral("logs_tail")),
+              "#294-3 白名单外的工具不当拼写建议", typo.summary);
+        {
+            FakeInnerEngine wide;
+            wide.tools.append(QStringLiteral("logs.tail"));
+            AgentExecutionController open;
+            open.setEngine(&wide);
+            AgentWorkflow openWorkflow;
+            openWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+            open.setWorkflow(&openWorkflow);
+            open.beginIncident();
+            const AgentToolResult suggested = open.invoke(callFor(QStringLiteral("logs.taill")));
+            check(suggested.status == AgentToolResult::Status::Error &&
+                      suggested.summary.contains(QStringLiteral("logs_tail")),
+                  "#290/#294-3 白名单里的工具照旧给出最相近的线上名", suggested.summary);
+            // play 模式的白名单只有 play.*：不该推荐 general 那套里的工具。
+            AgentWorkflow playWorkflow;
+            playWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("play")));
+            AgentExecutionController play;
+            play.setEngine(&wide);
+            play.setWorkflow(&playWorkflow);
+            play.beginIncident();
+            const AgentToolResult playMiss = play.invoke(callFor(QStringLiteral("resources.searchs")));
+            check(playMiss.status == AgentToolResult::Status::Error &&
+                      !playMiss.summary.contains(QStringLiteral("resources_search")),
+                  "#294-3 play 模式不推荐被禁用的 resources_search", playMiss.summary);
+            const AgentToolResult playHit = play.invoke(callFor(QStringLiteral("play.launchh")));
+            check(playHit.status == AgentToolResult::Status::Error &&
+                      playHit.summary.contains(QStringLiteral("play_launch")),
+                  "#294-3 play 模式推荐白名单里的 play_launch", playHit.summary);
+        }
         const AgentToolResult far = controller.invoke(callFor(QStringLiteral("zzzzzzzzzz")));
         check(far.status == AgentToolResult::Status::Error &&
                   !far.summary.contains(QStringLiteral("是不是想用")),
               "#290 差得远的名字不给建议", far.summary);
+
+        // #294-6：未知工具也要按失败分类记账、并且带一句给玩家看的卡上说明；
+        // 详情文本不能用给模型的那句原话，也不露 `rejectedBy`。
+        check(unknown.data.contains(QStringLiteral("cardReason")) &&
+                  unknown.data.contains(QStringLiteral("retryable")) &&
+                  unknown.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation"),
+              "#294-6 未知工具：带 `cardReason` 与分类字段",
+              QString::fromUtf8(QJsonDocument(unknown.data).toJson(QJsonDocument::Compact)));
+        const AgentToolDetailText::CardText unknownCard = AgentToolDetailText::cardText(
+            QStringLiteral("command.run"), false, unknown.error.kind, unknown.summary,
+            unknown.data);
+        check(unknownCard.summary == unknown.data.value(QStringLiteral("cardReason")).toString() &&
+                  !unknownCard.detail.contains(QStringLiteral("executionController")),
+              "#294-6 未知工具：卡上不露内部原句与 rejectedBy",
+              unknownCard.summary + QLatin1Char('/') + unknownCard.detail);
     }
 
     // ---------------------------------------------------------------- R7/R12：证据仍有效
@@ -1888,6 +1936,38 @@ void runAgentExecutionControllerTests() {
                   !second.data.value(QStringLiteral("reusedEvidence")).toBool(),
               "C1-3 R4：现场指纹变更后同签名采集工具跳过旧缓存真执行",
               QString::number(inner.invokes));
+    }
+
+    // ---------------------------------------------------------------- #294-1 同一批同参失败也去重
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        inner.failureCode = QStringLiteral("network_error");
+        const Agent::ToolCall call = callFor(
+            QStringLiteral("mods.listVersions"),
+            {{QStringLiteral("projectId"), QStringLiteral("sodium")}});
+        const AgentToolResult first = controller.invoke(call);
+        check(first.status == AgentToolResult::Status::Error && inner.invokes == 1,
+              "#294-1 同批失败去重：第一次真的执行了", first.summary);
+        int reused = 0;
+        for (int i = 0; i < 4; ++i) {
+            const AgentToolResult again = controller.invoke(call);
+            if (again.data.value(QStringLiteral("reusedRepeat")).toBool()) ++reused;
+        }
+        check(inner.invokes == 1 && reused == 4,
+              "#294-1 同批失败去重：后 4 次同参调用复用那一条失败结果",
+              QStringLiteral("invokes=%1 reused=%2").arg(inner.invokes).arg(reused));
+
+        // 状态变了（写成功）之后同一份调用真的重跑，不能拿到写之前的旧结果。
+        controller.noteStateChange(QStringLiteral("write"));
+        inner.failureCode.clear();
+        const AgentToolResult afterWrite = controller.invoke(call);
+        check(inner.invokes == 2 && afterWrite.status == AgentToolResult::Status::Ok &&
+                  !afterWrite.data.value(QStringLiteral("reusedRepeat")).toBool(),
+              "#294-1 状态变化后同批缓存失效（读→写→读 不拿旧内容）",
+              QStringLiteral("invokes=%1").arg(inner.invokes));
     }
 
 }

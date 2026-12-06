@@ -305,6 +305,11 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         if (message.role == Agent::Role::Assistant) {
             // 带 tool_calls 的 assistant 终稿也在这里落一次：它后面紧跟着工具结果，只靠流式快照
             // （单槽，会被下一轮的流式更新盖掉）会把 tool_calls 丢在盘外（#289）。
+            // 终态这一份同样要收掉攒着的流式旧稿：几十毫秒后定时器到点，会把同一条消息再推一次，
+            // HUD 那边出字就收起工具状态小方，违背「整轮不中途收起」（#293-3）。
+            m_streamTimer->stop();
+            m_streamPendingValid = false;
+            m_streamPending = {};
             upsertAssistant(message);
         }
     });

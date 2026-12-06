@@ -206,6 +206,13 @@ bool AgentExecutionController::changesState(const QString &internal, AgentRisk r
     return isStateChangingTool(internal) || isWriteRisk(risk);
 }
 
+void AgentExecutionController::beginToolBatch() {
+    // 上一批的复用表作废：它记的是「模型这一轮里同参的调用」，下一轮模型再问同一个
+    // 说明它要的是新答案（比如刚写完盘）。跨批的去重交给 `m_cache`（按 epoch 失效）。
+    m_batchCache.clear();
+    if (m_inner != nullptr) m_inner->beginToolBatch();
+}
+
 void AgentExecutionController::recordOperation(const Agent::ToolCall &call,
                                                const AgentToolResult &result,
                                                const QString &extra) {
@@ -386,11 +393,33 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     if (!ownTool && (m_inner == nullptr || !m_inner->handles(internal))) {
         AgentToolResult unknown;
         unknown.status = AgentToolResult::Status::Error;
-        QStringList known;
-        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) known.append(spec.name);
-        known.append(budgetToolName());
-        known.append(blockedToolName());
-        const QString suggestion = closestWireToolName(internal, known);
+        // 候选取自**这次真下发了的**工具表：registry 里登记且技能白名单放行的，加上眼下
+        // 真可用的 MCP 工具（它们不在静态注册表里）。以前从注册表全量里挑，play 模式下会
+        // 推荐被禁用的 `resources_search`，也永远推荐不到 MCP 工具（#294-3）。
+        const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
+        const auto usable = [&skill](const QString &name) {
+            return skill.allowedTools.isEmpty() || skill.allows(name);
+        };
+        QStringList offered;
+        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+            if (usable(spec.name)) offered.append(spec.name);
+        }
+        if (usable(budgetToolName())) offered.append(budgetToolName());
+        if (usable(blockedToolName())) offered.append(blockedToolName());
+        if (m_inner != nullptr) {
+            for (const QJsonValue &value : m_inner->schemas()) {
+                const QString wire = value.toObject()
+                                         .value(QStringLiteral("function"))
+                                         .toObject()
+                                         .value(QStringLiteral("name"))
+                                         .toString();
+                const QString name = AgentToolRegistry::internalName(wire);
+                if (!wire.isEmpty() && usable(name) && !offered.contains(name)) {
+                    offered.append(name);
+                }
+            }
+        }
+        const QString suggestion = closestWireToolName(internal, offered);
         unknown.summary = suggestion.isEmpty()
                               ? QCoreApplication::translate("AgentExecutionController",
                                                            "未知工具：%1。")
@@ -401,9 +430,19 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         unknown.error.kind = Agent::ErrorKind::ToolError;
         unknown.error.message = unknown.summary;
         // 工具表里没有这个名字 = 能力不存在：换一条路，别重放同一个。
+        // 分类字段直接按 `unsupported_operation` 那张码铺开（`annotate()` 遇到已有的码会
+        // 原样保留，不会把这条改判成兜底码）。
         unknown.data = QJsonObject{
-            {QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
-            {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")}};
+            {QStringLiteral("rejectedBy"), QStringLiteral("executionController")}};
+        const QJsonObject classification = AgentToolError::toJson(
+            AgentToolError::infoFor(AgentToolError::Code::UnsupportedOperation));
+        for (auto it = classification.begin(); it != classification.end(); ++it) {
+            unknown.data.insert(it.key(), it.value());
+        }
+        // 卡上那句给玩家看，不能把给模型的原句（含内部工具名）原样搬上去（#294-6）。
+        unknown.data.insert(QStringLiteral("cardReason"),
+                            QCoreApplication::translate("AgentExecutionController",
+                                                        "这个模式没有这个工具，已跳过。"));
         recordOperation(call, unknown);
         return unknown;
     }
@@ -579,6 +618,27 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         if (ev != m_repairState.evidence.constEnd() && !ev->fingerprint.isEmpty()) {
             const QString currentFp = m_fingerprint();
             if (!currentFp.isEmpty() && currentFp != ev->fingerprint) staleFingerprint = true;
+        }
+    }
+    // 5a. 同一批里同参的调用已经执行过（**成功失败都算**）：直接抄回那一条。
+    //     模型一轮里连发 5 个同参数的 `mods.listVersions` 是常态，失败的那一份也得复用 ——
+    //     否则同一轮里同一个错真执行五次（#294-1）。
+    //     `missing_required_context` 除外：它本身就是「把缺的东西补上再来」，复用会把重试卡死。
+    if (!staleFingerprint && m_batchEpoch == m_epoch) {
+        if (auto batch = m_batchCache.find(signature);
+            dedupeEligible && batch != m_batchCache.end() &&
+            batch->data.value(QStringLiteral("errorCode")).toString() != QLatin1String("missing_required_context")) {
+            AgentToolResult reused = batch.value();
+            reused.summary = QCoreApplication::translate(
+                                 "AgentExecutionController",
+                                 "本轮同参数的调用已经跑过，已直接复用那一条结果（没有重新执行）。") +
+                             (reused.summary.isEmpty() ? QString()
+                                                       : QLatin1Char('\n') + reused.summary);
+            reused.data.insert(QStringLiteral("reusedRepeat"), true);
+            recordOperation(routed, reused, QStringLiteral("reused-batch"));
+            recordStepResult(routed, reused.data, planIndex);
+            if (m_workflow != nullptr) m_workflow->recordResult(routed, reused);
+            return reused;
         }
     }
     if (auto cached = m_cache.find(signature);
@@ -778,6 +838,24 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         if (info.code != AgentToolError::Code::MissingRequiredContext &&
             (AgentToolError::isTerminal(result) || !info.retryable)) {
             m_hardFailures.insert(signatureOf(routed));
+        }
+    }
+    // 同一批里同参的读类调用：成功失败都进这一批的复用表。写一类不进（写两次是两回事），
+    // 改了状态就在 `noteStateChange()` 里整表清掉。
+    if (result.status == AgentToolResult::Status::Ok ||
+        result.status == AgentToolResult::Status::Error ||
+        result.status == AgentToolResult::Status::Blocked) {
+        const AgentToolSpec spec = AgentToolRegistry::find(internal);
+        const bool batchEligible =
+            (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
+            internal != QStringLiteral("mods.dependencyGraph") &&
+            internal != QStringLiteral("mods.listIssues");
+        if (batchEligible) {
+            if (m_batchEpoch != m_epoch) {
+                m_batchCache.clear();
+                m_batchEpoch = m_epoch;
+            }
+            m_batchCache.insert(signatureOf(routed), result);
         }
     }
     if (wasBlocked) m_phase = Phase::Blocked;

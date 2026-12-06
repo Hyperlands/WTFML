@@ -316,6 +316,8 @@ void AgentExecutionController::beginIncident() {
     m_used.clear();
     m_usedIncident.clear();
     m_cache.clear();
+    m_batchCache.clear();
+    m_batchEpoch = -1;
     m_hardFailures.clear();
     m_planRejects = 0;
     m_planSynced = false;
@@ -367,6 +369,9 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     ++m_epoch;
     m_used.clear();  // 按故障事件计的那一份留着（`m_usedIncident`）
     m_cache.clear();
+    // 同一批的同参复用表跟着状态走：读→写→读 里的第二次读不能拿到写之前的旧内容（#294-1）。
+    m_batchCache.clear();
+    m_batchEpoch = -1;
     m_hardFailures.clear();
     m_lastStateChange = reason;
 }

@@ -262,9 +262,12 @@ namespace {
 
 /// 整串看起来就是一个版本号：`1.21.4` / `26.2` / `1.20.1-rc1` / `1.21.4+build`。
 /// `1.21.4-Fabric 0.19.5` 这种（目录名里揉了加载器）**不算** —— 那是实例名，不是版本。
+/// 横杠后缀只认 `pre<数字>` / `rc<数字>`（Mojang 自己那两种）：PCL / HMCL 合并过的实例
+/// 目录名 `1.21.1-neoforge-21.1.172`、`1.21.1-ATM10` 也匹得上前半截，把整个目录名当成
+/// Minecraft 版本会让兼容性分析对着不存在的版本号报假问题（#294-2）。
 bool looksLikeMinecraftVersion(const QString &text) {
     static const QRegularExpression pattern(
-        QStringLiteral(R"(^\d+(\.\d+)+([-+][0-9A-Za-z._-]+)?$)"));
+        QStringLiteral(R"(^\d+(\.\d+)+(?:-(?:pre|rc)\d+)?(?:\+[0-9A-Za-z._-]+)?$)"));
     return pattern.match(text.trimmed()).hasMatch();
 }
 
@@ -289,6 +292,8 @@ QString minecraftVersionOf(const QString &versionId) {
                 if (looksLikeMinecraftVersion(id)) fromJson = id.trimmed();
             }
             if (!fromJson.isEmpty()) return fromJson;
+            // 合并型实例的目录名（`1.21.1-neoforge-21.1.172`、`1.21.1-ATM10`）不是
+            // Minecraft 版本：认不出来就留空，往下由 `clientVersion` 那一档来答（#294-2）。
             return looksLikeMinecraftVersion(current) ? current : QString();
         }
         current = resolved.inheritsFrom.trimmed();

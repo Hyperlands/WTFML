@@ -191,8 +191,8 @@ void runAgentWorkflowTests() {
                   &hintProblem),
               "#290 缺 transactionId 的计划被拒");
         check(hintProblem.contains(QStringLiteral("step:0.result.data.transactionId")) &&
-                  hintProblem.contains(QStringLiteral("repair.begin")),
-              "#290 报错给出 $from 模板并指明是第 1 步 repair.begin", hintProblem);
+                  hintProblem.contains(QStringLiteral("repair_begin")),
+              "#290 报错给出 $from 模板并指明是第 1 步 repair_begin（线上名）", hintProblem);
     }
 
     check(!workflow.submitPlan(QStringLiteral("修一下"),
@@ -269,8 +269,11 @@ void runAgentWorkflowTests() {
                                     QJsonObject{{QStringLiteral("key"), QStringLiteral("java.path")},
                                                 {QStringLiteral("value"), QStringLiteral("java.exe")}}},
                                    {QStringLiteral("reason"), QStringLiteral("换 Java")}};
-        const QJsonObject backupStep{{QStringLiteral("tool"), QStringLiteral("backup.restore")},
-                                     {QStringLiteral("reason"), QStringLiteral("恢复备份")}};
+        const QJsonObject backupStep{
+            {QStringLiteral("tool"), QStringLiteral("backup.restore")},
+            {QStringLiteral("arguments"),
+             QJsonObject{{QStringLiteral("backupId"), QStringLiteral("bk-1")}}},
+            {QStringLiteral("reason"), QStringLiteral("恢复备份")}};
         const QJsonObject verifyStep{{QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
                                      {QStringLiteral("reason"), QStringLiteral("验证")},
                                      {QStringLiteral("verify"), true}};

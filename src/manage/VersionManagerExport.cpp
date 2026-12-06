@@ -425,7 +425,20 @@ bool loaderEvidenceFromJson(const QJsonObject &json, QString *keyOut, QString *v
 
 QString VersionManager::instanceClientVersion(const QString &instanceId) const {
     if (instanceId.trimmed().isEmpty()) return QString();
-    return rawVersionJson(instanceId).value(QStringLiteral("clientVersion")).toString().trimmed();
+    // 沿 `inheritsFrom` 链往上找：合并型实例有时把 `clientVersion` 写在链中间某一层，
+    // 只看实例自己那一份会什么都没有（#294-2）。从末端往前找与 `resolveInstanceGameVersion()`
+    // 同一个方向：链越靠末越接近原版。
+    QSet<QString> seen;
+    QString current = instanceId.trimmed();
+    for (int depth = 0; depth < VersionInheritance::maxDepth() && !current.isEmpty(); ++depth) {
+        if (seen.contains(current)) break;
+        seen.insert(current);
+        const QJsonObject json = rawVersionJson(current);
+        const QString clientVersion = json.value(QStringLiteral("clientVersion")).toString().trimmed();
+        if (!clientVersion.isEmpty()) return clientVersion;
+        current = VersionInheritance::parentIdOf(json);
+    }
+    return QString();
 }
 
 QString VersionManager::instanceMinecraftVersion(const QString &instanceId) const {
@@ -439,7 +452,11 @@ QString VersionManager::instanceMinecraftVersion(const QString &instanceId) cons
     const QString fromChain = InstanceFiles::minecraftVersionOf(instanceId);
     // ③ 在线清单在手就以它为准：`26.2hyperland` 这种"长得像但不存在的"会被挡掉。
     //    清单没取到（离线首启）时退回形状判据，那已经由 ② 做过一遍了。
-    if (!fromChain.isEmpty()) return known.isEmpty() || known.contains(fromChain) ? fromChain : QString();
+    //    清单在手但匹不上时**不提前返回**：往下还有 `clientVersion` 那一档，
+    //    这里返回空会让合并型实例明明读得到版本却报不知道（#294-2）。
+    if (!fromChain.isEmpty() && (known.isEmpty() || known.contains(fromChain))) {
+        return fromChain;
+    }
     // ②b 合并过的实例（PCL / HMCL 那类）只有 `clientVersion` 这一格说得出口：id 是用户起的
     //    名字、`inheritsFrom` 是空的，① ② 都走不动。判据与 ③ 同一套 —— 清单在手以清单为准，
     //    清单没取到看长相（`isKnownGameVersion()` 的空清单那一支）。

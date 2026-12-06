@@ -54,6 +54,8 @@ public:
     bool handles(const QString &internalName) const override;
     /// 异步子引擎（MCP）的结果先记进工作流账，再交给 Loop。
     void setCompletionSink(AgentToolSink sink) override;
+    /// 一轮工具调用开始：往下转给每个子引擎（执行控制器靠它清掉上一批的同参复用表）。
+    void beginToolBatch() override;
 
     /// 当前错误/拒绝对话用的一句人话（给 UI 的提示用）。
 private:

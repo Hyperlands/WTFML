@@ -162,6 +162,102 @@ void runAgentContextTests() {
             {assistant, answered, orphan}, QStringLiteral("system"), 4096, 512, &pairedReport);
         check(built.size() == 2 && pairedReport.messageCount == 2,
               "#289 上下文：build() 发出去的消息同样配对", QString::number(built.size()));
+
+        // #293-1：端点只认「一条 assistant + 紧跟的连续 tool 段」这种形状。下面四种以前
+        // 都能穿过去，每一种都会被严格网关整轮拒。
+        const auto toolFor = [](const QString &id, const QString &callId) {
+            Agent::Message tool;
+            tool.id = id;
+            tool.role = Agent::Role::Tool;
+            tool.toolCallId = callId;
+            tool.toolName = QStringLiteral("fs_list");
+            tool.content = QStringLiteral("{}");
+            return tool;
+        };
+        const auto assistantFor = [](const QString &id, const QString &content,
+                                     const QList<Agent::ToolCall> &calls) {
+            Agent::Message message;
+            message.id = id;
+            message.role = Agent::Role::Assistant;
+            message.content = content;
+            message.toolCalls = calls;
+            return message;
+        };
+        {
+            // 顺序倒过来：tool 在调用前面。两个都丢掉，不能只丢结果、留下没有响应的调用。
+            const QList<Agent::Message> reversed =
+                AgentContextBuilder::pairToolMessages(
+                    {toolFor(QStringLiteral("t1"), QStringLiteral("c1")),
+                     assistantFor(QStringLiteral("a1"), QStringLiteral("正文"),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}}})});
+            check(reversed.size() == 1 && reversed.constFirst().role == Agent::Role::Assistant &&
+                      reversed.constFirst().toolCalls.isEmpty() &&
+                      reversed.constFirst().content == QStringLiteral("正文"),
+                  "#293-1 配对：结果排在调用前面的整组丢掉（正文留着）",
+                  QString::number(reversed.size()));
+        }
+        {
+            // 中间夹一条 User：tool 不再紧跟 assistant，两边都丢掉。
+            Agent::Message user;
+            user.id = QStringLiteral("u1");
+            user.role = Agent::Role::User;
+            user.content = QStringLiteral("继续");
+            const QList<Agent::Message> separated =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QStringLiteral("正文"),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}}}),
+                     user, toolFor(QStringLiteral("t1"), QStringLiteral("c1"))});
+            check(separated.size() == 2 && separated.constFirst().toolCalls.isEmpty() &&
+                      separated.constLast().role == Agent::Role::User,
+                  "#293-1 配对：不相邻的结果不算配对",
+                  QString::number(separated.size()));
+        }
+        {
+            // 同一个 id 两条结果：只留第一条，不能两条都发。
+            const QList<Agent::Message> duplicated =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QString(),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}}}),
+                     toolFor(QStringLiteral("t1"), QStringLiteral("c1")),
+                     toolFor(QStringLiteral("t2"), QStringLiteral("c1"))});
+            check(duplicated.size() == 2 && duplicated.constLast().id == QStringLiteral("t1"),
+                  "#293-1 配对：同一 id 的重复结果只留第一条",
+                  QString::number(duplicated.size()));
+        }
+        {
+            // 空 id 不能当成合法配对。
+            const QList<Agent::Message> emptyIds =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QStringLiteral("正文"),
+                                  {{QString(), QStringLiteral("fs_list"), {}}}),
+                     toolFor(QStringLiteral("t1"), QString())});
+            check(emptyIds.size() == 1 && emptyIds.constFirst().toolCalls.isEmpty() &&
+                      emptyIds.constFirst().content == QStringLiteral("正文"),
+                  "#293-1 配对：空 id 的调用与结果都不发（正文留着）");
+        }
+        {
+            // #293-2：调用被剥光、正文也为空的 assistant 整条不发。
+            const QList<Agent::Message> emptyAssistant =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QString(),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}}})});
+            check(emptyAssistant.isEmpty(), "#293-2 配对：剥光后的空 assistant 整条丢掉",
+                  QString::number(emptyAssistant.size()));
+        }
+        {
+            // 正常的一批：base 正文 + 两个结果都在时形状不变。
+            const QList<Agent::Message> normal =
+                AgentContextBuilder::pairToolMessages(
+                    {assistantFor(QStringLiteral("a1"), QStringLiteral("查"),
+                                  {{QStringLiteral("c1"), QStringLiteral("fs_list"), {}},
+                                   {QStringLiteral("c2"), QStringLiteral("fs_list"), {}}}),
+                     toolFor(QStringLiteral("t1"), QStringLiteral("c2")),
+                     toolFor(QStringLiteral("t2"), QStringLiteral("c1"))});
+            check(normal.size() == 3 && normal.at(0).toolCalls.size() == 2 &&
+                      normal.at(1).toolCallId == QStringLiteral("c2") &&
+                      normal.at(2).toolCallId == QStringLiteral("c1"),
+                  "#293-1 配对：同一批里顺序不同的结果照样配对");
+        }
         // #288 在线校准：系数把占用放大，预算判断跟着变；小于 1 的系数不缩小。
         QList<Agent::Message> one;
         Agent::Message message;
