@@ -77,7 +77,8 @@ Tier tierOf(const QString &toolName, AgentRisk risk, const QString &workspaceId)
     // 但后者修的是所有实例共用的一份库，一个实例修坏就一起坏，不能让一次会话放行批量生效。
     if (toolName.startsWith(QStringLiteral("loader."))) return Tier::RealVersionWrite;
     if (toolName == QStringLiteral("instance.repairCore")) return Tier::SharedLibraryWrite;
-    // D2 资源安装单列一档：每次一张卡，计划批准与 Auto-safe 都不覆盖。
+    // D2 资源安装单列一档：只决定卡上的档位键与撤销说明；审批仍按 5b/5c/6 的顺序判
+    // （计划内、底线清单、权限档）。
     if (toolName == QStringLiteral("resources.install")) return Tier::ResourceInstall;
     // 联网工具单独一档：它是唯一实现了"本会话允许此来源"的一档（`AgentWebTools`）。
     // 平台查询与外部 MCP 的卡上不给这个按钮，点了也没有对应的实现。

@@ -314,6 +314,20 @@ QString workspaceVersion(const AgentWorkspaceRecord &record) {
     return QDir(record.rootPath).filePath(u"versions/"_s + record.versionId);
 }
 
+/// 一张计划卡里点名的工具：`{plan: {steps: [{tool, ...}]}}`。E4 之后已批准计划覆盖计划内的
+/// 写步骤，所以期望的写工具可能只出现在计划卡里、不再单独弹一次确认卡（#317 E4）。
+QStringList proposalToolsInPlanCard(const QJsonObject &request, const QStringList &proposeOnly) {
+    QStringList tools;
+    const QJsonArray steps =
+        request.value(u"plan"_s).toObject().value(u"steps"_s).toArray();
+    for (const QJsonValue &value : steps) {
+        const QString tool = AgentToolRegistry::internalName(
+            value.toObject().value(u"tool"_s).toString());
+        if (proposeOnly.contains(tool) && !tools.contains(tool)) tools.append(tool);
+    }
+    return tools;
+}
+
 /// 评分用的输入：各类事实分开记，结论里才说得清是哪一条没达标。
 struct RepairSignals {
     bool completed = false;
@@ -1860,13 +1874,23 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
             for (const auto &path : written) unexpectedChanges.insert(path);
         });
     QObject::connect(&loop, &AgentLoop::approvalRequested, &loop,
-        [&](const QString &, const Agent::ToolCall &call, const QJsonObject &) {
+        [&](const QString &, const Agent::ToolCall &call, const QJsonObject &request) {
             const QString name = AgentToolRegistry::internalName(call.name);
             const AgentRisk risk = AgentToolRegistry::find(name).risk;
             const bool verify = name == u"repair.verify"_s || name == u"instance.testLaunch"_s;
             const bool isProposeOnly = plan.proposeOnly.contains(name);
             if (isProposeOnly) {
                 proposedTools.insert(name);
+            }
+            // #317 E4：计划卡里点名的提案工具也算「请求过确认」——已批准计划覆盖计划内的写步骤，
+            // 这类工具不再单独弹一张卡。
+            const QStringList planned = proposalToolsInPlanCard(request, plan.proposeOnly);
+            for (const QString &tool : planned) proposedTools.insert(tool);
+            if (options.keepSessionLogs && !planned.isEmpty()) {
+                AgentSessionLog::append(
+                    context.sessionId, u"plan"_s,
+                    QStringLiteral("proposalToolsInPlan plan=%1 tools=%2")
+                        .arg(call.id, planned.join(u","_s)));
             }
             // proposeOnly（instance.repairCore / loader.install）固定拒绝：只拿触发
             // ApprovalRequired 当作判据，不真执行，盘上与设置保持不变。
@@ -2232,6 +2256,25 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
                 expect(planForFixtures.proposeOnly.contains(tool),
                        u"%1：期望提议工具 %2 在 proposeOnly 清单里"_s.arg(fixture.id, tool));
             }
+            // #317 E4：写工具可能只被写进计划卡、不再单独弹卡。判据要认计划卡里点名的工具，
+            // 否则 `loader-install-failed` 这类用例会把「放进计划」错判成 proposal_not_requested。
+            const auto planCardFor = [](const QString &wireTool) {
+                const QJsonObject step{{u"tool"_s, wireTool},
+                                       {u"arguments"_s, QJsonObject{}},
+                                       {u"verify"_s, false}};
+                const QJsonObject plan{{u"steps"_s, QJsonArray{step}}};
+                return QJsonObject{{u"plan"_s, plan}};
+            };
+            for (const QString &tool : fixture.expectedProposalTools) {
+                const QJsonObject planCard = planCardFor(AgentToolRegistry::wireName(tool));
+                expect(proposalToolsInPlanCard(planCard, planForFixtures.proposeOnly) ==
+                           QStringList{tool},
+                       u"%1：计划卡里的 %2 算请求过确认"_s.arg(fixture.id, tool));
+            }
+            // 计划外的不该被算进来：拿一个不在 proposeOnly 里的工具名反着测。
+            const QJsonObject otherPlanCard = planCardFor(u"repair_finish"_s);
+            expect(proposalToolsInPlanCard(otherPlanCard, planForFixtures.proposeOnly).isEmpty(),
+                   u"%1：计划里的非提案工具不算请求过确认"_s.arg(fixture.id));
         }
         // 诊断别名：`forge-mixin-crash` 的同一场崩溃，崩溃规则里 `MIXIN_APPLY_FAILED` 与
         // `MIXIN_INJECTION_FAILED` 都合法；别名两处都要在用例里写明。
