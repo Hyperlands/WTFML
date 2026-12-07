@@ -251,12 +251,13 @@ QPushButton *PopMenu::addOptionRow(const QString &name, const QString &title,
     checkLbl->setAlignment(Qt::AlignCenter);
     rowLayout->addWidget(checkLbl, 0, Qt::AlignVCenter);
 
-    // 按实际可用列宽算折行高度，避免说明文字在任何字号下被裁切。
+    // 按实际可用列宽算折行高度，避免说明文字在任何字号下被裁切（单行放下时不强行撑成两行）。
     const int contentW = qMax(140, width() - 12 - 24 - 18 - 10);
     const int titleH = QFontMetrics(titleLbl->font()).height();
-    const int descH = descLbl->heightForWidth(contentW);
-    const int fallbackDescH = QFontMetrics(descLbl->font()).lineSpacing() * 2;
-    const int rowH = qMax(54, 16 + titleH + 2 + (descH > 0 ? descH : fallbackDescH) + 2);
+    const QFontMetrics descFm(descLbl->font());
+    const int descH =
+        descFm.boundingRect(QRect(0, 0, contentW, 10000), Qt::TextWordWrap, description).height();
+    const int rowH = qMax(48, 16 + titleH + 3 + qMax(descFm.lineSpacing(), descH) + 3);
     b->setFixedHeight(rowH);
 
     const auto style = [b, titleLbl, descLbl, checkLbl, on, rowH] {
@@ -318,12 +319,18 @@ void PopMenu::popBelow(QWidget *anchor) {
     activateWindow();
 }
 
-void PopMenu::popAbove(QWidget *anchor) {
+void PopMenu::popAbove(QWidget *anchor, QWidget *boundsWidget) {
     m_anchor = anchor;
     adjustSize();
     const QRect win = anchor->window()->geometry();
     const QPoint topLeft = anchor->mapToGlobal(QPoint(0, 0));
-    const int x = qBound(win.left() + 8, topLeft.x(), qMax(win.left() + 8, win.right() - width() - 8));
+    int x = topLeft.x();
+    if (boundsWidget != nullptr && boundsWidget->width() > 0) {
+        const int bLeft = boundsWidget->mapToGlobal(QPoint(0, 0)).x();
+        const int bRight = bLeft + boundsWidget->width();
+        if (x + width() > bRight) x = qMax(bLeft, bRight - width());
+    }
+    x = qBound(win.left() + 8, x, qMax(win.left() + 8, win.right() - width() - 8));
     int y = topLeft.y() - height() - 6;
     if (y < win.top() + 8) {
         y = topLeft.y() + anchor->height() + 6;

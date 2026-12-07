@@ -368,6 +368,7 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
 
     // ---------- 输入岛 ----------
     auto *composerRow = new ComposerBox(chat);
+    m_composerRow = composerRow;
     composerRow->setObjectName(QStringLiteral("agentComposerRow"));
     composerRow->setMaximumWidth(kColumnMax);
     auto *composerLayout = new QVBoxLayout(composerRow);

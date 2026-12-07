@@ -497,10 +497,15 @@ void AgentController::onExport(const QString &sessionId) {
 
 QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
     QList<AgentView::ToolCard> cards;
+    QString lastVisibleMessageId;
     for (const Agent::Message &message : m_session.messages) {
-        if (message.role != Agent::Role::Tool) continue;
+        if (message.role != Agent::Role::Tool) {
+            lastVisibleMessageId = message.id;
+            continue;
+        }
         AgentView::ToolCard card;
         card.id = message.toolCallId.isEmpty() ? message.id : message.toolCallId;
+        card.afterMessageId = lastVisibleMessageId;
         card.title = toolCardTitle(message.toolName);
         QJsonObject body = QJsonDocument::fromJson(message.content.toUtf8()).object();
         const QJsonObject data = body.value(QStringLiteral("data")).toObject();

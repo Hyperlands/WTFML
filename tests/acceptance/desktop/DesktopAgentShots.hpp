@@ -712,10 +712,13 @@ inline QList<Shot> shots() {
                      [](MainWindow &w) { return hudFixIToolRaw(w, false); }});
         list.append({"i-2-tool-raw-expanded.png", QStringLiteral("dark"),
                      [](MainWindow &w) { return hudFixIToolRaw(w, true); }});
-        // #317 E5 权限档界面三张样张（浅色默认主题）。
+        // #317 E5 权限档界面三张样张（中文默认浅色主题）。
         list.append({"e5-1-composer-default.png", QStringLiteral("emerald"), e5ComposerDefault});
         list.append({"e5-2-permission-menu.png", QStringLiteral("emerald"), e5PermissionMenu});
         list.append({"e5-3-auto-executed-card.png", QStringLiteral("emerald"), e5AutoExecutedCard});
+    } else {
+        // #317 E5 英文界面菜单展开样张。
+        list.append({"e5-2en-permission-menu.png", QStringLiteral("emerald"), e5PermissionMenu});
     }
     return list;
 }

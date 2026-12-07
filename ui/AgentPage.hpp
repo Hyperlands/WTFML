@@ -162,6 +162,7 @@ private:
     void updateEmptyState();
     void updateComposerHint();
     void insertStreamWidget(QWidget *widget);
+    int anchoredInsertIndex(const QString &afterMessageId) const;
     AgentMessageView *viewFor(const QString &messageId);
     /// 长会话窗口：只渲染末尾一段，前面的用「显示更早的消息」按需补。
     int messageIndex(const QString &messageId) const;
@@ -225,6 +226,7 @@ private:
     QPushButton *m_reasoningChip = nullptr;
     QList<QPair<QString, QString>> m_reasoningLevels;
     int m_reasoningIndex = 0;
+    QWidget *m_composerRow = nullptr;
     QPushButton *m_permissionButton = nullptr;
     QLabel *m_permissionValue = nullptr;
     QString m_permissionMode = QStringLiteral("auto");

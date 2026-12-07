@@ -874,6 +874,14 @@ int UiAgentCheck() {
     check(optAsk != nullptr && optAuto != nullptr && optFull != nullptr &&
               optAuto->property("on").toBool() && !optAsk->property("on").toBool(),
           "智能体 UI：菜单含三档且当前档高亮");
+    if (permMenu != nullptr && permComposerRow != nullptr && permComposerRow->width() > 0) {
+        check(permMenu->width() <= permComposerRow->width(),
+              "智能体 UI：权限档菜单宽度不超过输入框宽度",
+              QStringLiteral("menu=%1 composer=%2").arg(permMenu->width()).arg(permComposerRow->width()));
+        check(permMenu->width() >= 420 || permMenu->width() == permComposerRow->width(),
+              "智能体 UI：中文说明行按最长文本给足宽度不拆词",
+              QStringLiteral("menu=%1").arg(permMenu->width()));
+    }
     if (optFull != nullptr) optFull->click();
     QApplication::processEvents();
     check(page->permissionMode() == QStringLiteral("full") &&

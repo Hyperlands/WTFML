@@ -214,7 +214,23 @@ void AgentPage::openPermissionMenu() {
         return;
     }
     if (m_permissionMenu != nullptr) m_permissionMenu->deleteLater();
-    auto *menu = new PopMenu(this, QStringLiteral("agentPermissionMenu"), 360);
+    const QList<PermissionOption> options = permissionOptions();
+    const QFontMetrics titleFm(pxFont(font(), 13.5, QFont::DemiBold));
+    const QFontMetrics descFm(pxFont(font(), 12));
+    int maxTextW = 0;
+    for (const PermissionOption &opt : options) {
+        maxTextW = qMax(maxTextW, titleFm.horizontalAdvance(opt.title));
+        maxTextW = qMax(maxTextW, descFm.horizontalAdvance(opt.description));
+    }
+    // 按最长说明行算宽（外边距 12 + 行边距 24 + 勾选与间距 28 + 字体渲染余量 10），上限取输入框宽度。
+    const int idealWidth = maxTextW + 74;
+    const int composerW =
+        (m_composerRow != nullptr && m_composerRow->width() > 0) ? m_composerRow->width() : kColumnMax;
+    const int winW =
+        (window() != nullptr && window()->width() > 32) ? window()->width() - 16 : kColumnMax;
+    const int maxWidth = qMax(260, qMin(composerW, winW));
+    const int menuWidth = qBound(260, idealWidth, maxWidth);
+    auto *menu = new PopMenu(this, QStringLiteral("agentPermissionMenu"), menuWidth);
     m_permissionMenu = menu;
     menu->setAttribute(Qt::WA_DeleteOnClose);
     connect(menu, &QObject::destroyed, this, [this, menu] {
@@ -222,7 +238,7 @@ void AgentPage::openPermissionMenu() {
         markOpen(m_permissionButton, false);
     });
     QPushButton *selectedRow = nullptr;
-    for (const PermissionOption &opt : permissionOptions()) {
+    for (const PermissionOption &opt : options) {
         const QString key = QString::fromLatin1(opt.key);
         const bool selected = key == m_permissionMode;
         QPushButton *row = menu->addOptionRow(
@@ -238,7 +254,7 @@ void AgentPage::openPermissionMenu() {
         });
     }
     markOpen(m_permissionButton, true);
-    menu->popAbove(m_permissionButton);
+    menu->popAbove(m_permissionButton, m_composerRow);
     menu->focusRow(selectedRow);
 }
 

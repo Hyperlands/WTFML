@@ -64,6 +64,40 @@
 
 using namespace AgentControllerInternals;
 
+namespace {
+
+QString latestVisibleMessageId(const QList<Agent::Message> &messages) {
+    for (qsizetype i = messages.size() - 1; i >= 0; --i) {
+        if (messages.at(i).role != Agent::Role::Tool && !messages.at(i).id.isEmpty()) {
+            return messages.at(i).id;
+        }
+    }
+    return QString();
+}
+
+/// 找出某次工具调用（call.id）归属的可见消息 id：先按 assistant.toolCalls / tool 消息精确匹配，找不到返回空。
+QString anchorForToolCall(const QList<Agent::Message> &messages, const QString &toolCallId) {
+    if (toolCallId.isEmpty()) return QString();
+    QString lastVisible;
+    for (const Agent::Message &message : messages) {
+        if (message.role != Agent::Role::Tool) {
+            lastVisible = message.id;
+            if (message.role == Agent::Role::Assistant) {
+                for (const Agent::ToolCall &call : message.toolCalls) {
+                    if (call.id == toolCallId) return message.id;
+                }
+            }
+            continue;
+        }
+        if (message.toolCallId == toolCallId || message.id == toolCallId) {
+            return lastVisible;
+        }
+    }
+    return QString();
+}
+
+}  // namespace
+
 AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject *parent)
     : QObject(parent),
       m_page(page),
@@ -333,6 +367,10 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         if (m_page == nullptr) return;
         AgentView::ToolCard card;
         card.id = call.id;
+        card.afterMessageId = anchorForToolCall(m_session.messages, call.id);
+        if (card.afterMessageId.isEmpty()) {
+            card.afterMessageId = latestVisibleMessageId(m_session.messages);
+        }
         card.title = toolCardTitle(call.name);
         card.summary = QCoreApplication::translate("AgentController", "参数已接收");
         card.detail = AgentToolDetailText::format(call.name, call.arguments);
@@ -347,6 +385,10 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 if (m_page == nullptr) return;
                 AgentView::ToolCard card;
                 card.id = call.id;
+                card.afterMessageId = anchorForToolCall(m_session.messages, call.id);
+                if (card.afterMessageId.isEmpty()) {
+                    card.afterMessageId = latestVisibleMessageId(m_session.messages);
+                }
                 card.title = toolCardTitle(call.name);
                 const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(
                     call.name, result.status == AgentToolResult::Status::Ok, result.error.kind,
@@ -698,6 +740,7 @@ AgentView::AutoExecutedCard viewAutoExecutedCard(const QJsonObject &entry) {
     card.canUndo = record.canUndo();
     card.undone = entry.value(QStringLiteral("undone")).toBool();
     card.errorText = entry.value(QStringLiteral("undoError")).toString();
+    card.afterMessageId = entry.value(QStringLiteral("afterMessageId")).toString();
     return card;
 }
 
@@ -718,11 +761,18 @@ void AgentController::recordAutoExecuted(const AgentApprovalPolicy::AutoExecuted
     QJsonObject entry = stored.toJson();
     entry.insert(QStringLiteral("undone"), false);
     entry.insert(QStringLiteral("undoError"), QString());
+    QString afterMsgId = anchorForToolCall(m_session.messages, stored.id);
+    if (afterMsgId.isEmpty()) afterMsgId = latestVisibleMessageId(m_session.messages);
+    if (!afterMsgId.isEmpty()) entry.insert(QStringLiteral("afterMessageId"), afterMsgId);
 
     bool replaced = false;
     for (int i = 0; i < m_session.autoExecuted.size(); ++i) {
-        if (m_session.autoExecuted.at(i).toObject().value(QStringLiteral("id")).toString() ==
-            stored.id) {
+        const QJsonObject existing = m_session.autoExecuted.at(i).toObject();
+        if (existing.value(QStringLiteral("id")).toString() == stored.id) {
+            if (afterMsgId.isEmpty() && existing.contains(QStringLiteral("afterMessageId"))) {
+                entry.insert(QStringLiteral("afterMessageId"),
+                             existing.value(QStringLiteral("afterMessageId")).toString());
+            }
             m_session.autoExecuted[i] = entry;
             replaced = true;
             break;
@@ -752,7 +802,10 @@ QList<AgentView::AutoExecutedCard> AgentController::autoExecutedCardsFromSession
     cards.reserve(m_session.autoExecuted.size());
     for (const QJsonValue &value : m_session.autoExecuted) {
         if (!value.isObject()) continue;
-        const AgentView::AutoExecutedCard card = viewAutoExecutedCard(value.toObject());
+        AgentView::AutoExecutedCard card = viewAutoExecutedCard(value.toObject());
+        if (card.afterMessageId.isEmpty()) {
+            card.afterMessageId = anchorForToolCall(m_session.messages, card.id);
+        }
         if (!card.id.isEmpty()) cards.append(card);
     }
     return cards;

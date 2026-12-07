@@ -2086,6 +2086,92 @@ int MwAgentChecks(QApplication &app) {
             QDir(targetLoaderDir).removeRecursively();
         }
 
+        // #317 E5 顺序：实时执行与重开会话后的消息、工具卡与「已自动执行」卡顺序完全一致；
+        // 「已自动执行」卡紧跟在同 call.id 的工具卡后，不再全部堆到会话末尾。
+        {
+            emit page->newSessionRequested();
+            QCoreApplication::processEvents();
+            controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+            controller->setPermissionMode(AgentPermissionMode::Full);
+
+            const auto captureStreamOrder = [page]() -> QStringList {
+                QStringList order;
+                const auto views = page->findChildren<AgentMessageView *>();
+                if (views.isEmpty()) return order;
+                QWidget *host = views.constFirst()->parentWidget();
+                auto *layout = host != nullptr ? qobject_cast<QVBoxLayout *>(host->layout()) : nullptr;
+                if (layout == nullptr) return order;
+                for (int i = 0; i < layout->count(); ++i) {
+                    QWidget *w = layout->itemAt(i) != nullptr ? layout->itemAt(i)->widget() : nullptr;
+                    if (auto *m = qobject_cast<AgentMessageView *>(w)) {
+                        order.append(QStringLiteral("msg:") + m->messageId());
+                    } else if (auto *t = qobject_cast<AgentToolCard *>(w)) {
+                        order.append(QStringLiteral("tool:") + t->cardId());
+                    } else if (auto *a = qobject_cast<AgentAutoExecutedCard *>(w)) {
+                        order.append(QStringLiteral("auto:") + a->cardId());
+                    }
+                }
+                return order;
+            };
+
+            // 第 1 轮：先只读取证，再在完全访问下自动批准计划，产出 toolCard + autoExecutedCard，随后模型给出回复。
+            Agent::ToolCall orderEvidence;
+            orderEvidence.id = QStringLiteral("mw-e5-order-ev");
+            orderEvidence.name = QStringLiteral("logs.tail");
+            orderEvidence.arguments = QJsonObject{{QStringLiteral("lines"), 5}};
+            Agent::ToolCall orderPlan;
+            orderPlan.id = QStringLiteral("mw-e5-order-plan");
+            orderPlan.name = QStringLiteral("workflow.submitPlan");
+            orderPlan.arguments = QJsonObject{
+                {QStringLiteral("goal"), QStringLiteral("检查顺序一致性")},
+                {QStringLiteral("steps"),
+                 QJsonArray{QJsonObject{{QStringLiteral("tool"), QStringLiteral("settings.set")},
+                                        {QStringLiteral("arguments"),
+                                         QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                                                     {QStringLiteral("value"), QStringLiteral("4096")}}},
+                                        {QStringLiteral("reason"), QStringLiteral("调内存")}},
+                            QJsonObject{{QStringLiteral("tool"), QStringLiteral("logs.tail")},
+                                        {QStringLiteral("arguments"), QJsonObject{}},
+                                        {QStringLiteral("reason"), QStringLiteral("查看日志")},
+                                        {QStringLiteral("verify"), true}}}}};
+            fake.script = {orderEvidence, orderPlan};
+            controller->sendForTest(QStringLiteral("第 1 轮：取证并给出修复计划"));
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "#317 E5 顺序：第 1 轮脚本化计划调用完成");
+
+            // 第 2 轮：普通只读工具调用 + 回复，用来验证第 1 轮的卡留在第 1 轮原位，不会沉到第 2 轮之后。
+            Agent::ToolCall orderLog;
+            orderLog.id = QStringLiteral("mw-e5-order-log");
+            orderLog.name = QStringLiteral("logs.tail");
+            orderLog.arguments = QJsonObject{{QStringLiteral("lines"), 10}};
+            fake.script = {orderLog};
+            controller->sendForTest(QStringLiteral("第 2 轮：再看日志"));
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "#317 E5 顺序：第 2 轮脚本化日志调用完成");
+            QCoreApplication::processEvents();
+
+            const QString orderSessionId = controller->currentSessionId();
+            const QStringList liveOrder = captureStreamOrder();
+            const qsizetype evToolIdx = liveOrder.indexOf(QStringLiteral("tool:mw-e5-order-ev"));
+            const qsizetype planToolIdx = liveOrder.indexOf(QStringLiteral("tool:mw-e5-order-plan"));
+            const qsizetype planAutoIdx = liveOrder.indexOf(QStringLiteral("auto:mw-e5-order-plan"));
+            const qsizetype logToolIdx = liveOrder.indexOf(QStringLiteral("tool:mw-e5-order-log"));
+            check(evToolIdx >= 0 && planToolIdx > evToolIdx && planAutoIdx == planToolIdx + 1 &&
+                      logToolIdx > planAutoIdx && logToolIdx < liveOrder.size() - 1,
+                  "#317 E5 顺序：实时流里已自动执行卡紧跟对应工具卡，且停在各自回合原位",
+                  liveOrder.join(QStringLiteral(" -> ")));
+
+            emit page->newSessionRequested();
+            QCoreApplication::processEvents();
+            controller->selectSessionForTest(orderSessionId);
+            QCoreApplication::processEvents();
+            const QStringList reloadedOrder = captureStreamOrder();
+            check(reloadedOrder == liveOrder,
+                  "#317 E5 顺序：重开会话后消息、工具卡与已自动执行卡的顺序与实时一致",
+                  QStringLiteral("live=[%1] reloaded=[%2]")
+                      .arg(liveOrder.join(QLatin1Char(',')), reloadedOrder.join(QLatin1Char(','))));
+        }
+
         QObject::disconnect(autoConn);
         controller->setPermissionMode(AgentPermissionMode::Auto);
 

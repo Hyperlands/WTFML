@@ -109,8 +109,8 @@ public:
     void addDivider();
     /// 贴在锚点下方 6px、右缘对齐锚点，出不了窗口。
     void popBelow(QWidget *anchor);
-    /// 贴在锚点上方 6px、左缘对齐锚点（上方放不下时自动翻到下方），出不了窗口。
-    void popAbove(QWidget *anchor);
+    /// 贴在锚点上方 6px、左缘对齐锚点（上方放不下时自动翻到下方）；传入 @p boundsWidget 时水平不超出该容器。
+    void popAbove(QWidget *anchor, QWidget *boundsWidget = nullptr);
     /// 把键盘焦点放到指定选项行（空则选第一条可用行）。
     void focusRow(QPushButton *row = nullptr);
 
