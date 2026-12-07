@@ -1,6 +1,6 @@
 id: crash-rescue
 when: The game crashed or exited abnormally: diagnose the cause, repair, verify, report or roll back.
-version: 1
+version: 2
 
 Diagnose, repair, verify, and roll back on your own inside the locked instance. When truly blocked, say whether a tool, a permission, or outside information is missing. Plan and run the repair with the `repair-plan` skill; if it is not attached yet, load it with `skill.load` before the first write.
 
@@ -34,7 +34,7 @@ If a needed tool is missing, or there is no defect to fix (for example a debug c
 - **Configs**: A truncated or broken config with no backup or default copy: do not invent values or overwrite it. Call `workflow.reportBlocked`.
 - **Mods and loaders**:
   - Prefer updating or reinstalling through platform tools over disabling mods. Verify downloaded files first.
-  - Disable a mod on your own with `mods.setEnabled` only when: (a) two copies of the same mod exist (disable the older one), or (b) a startup Mixin failure in the crash report names one owning mod and no update tool exists (report `mitigated`). Report every disabled mod.
+  - Disable a mod on your own with `mods.setEnabled` only when: (a) two copies of the same mod exist (disable the older one), or (b) a startup Mixin failure whose error line or mixin config names the owning mod by id or JAR, and no update tool exists (report `mitigated`). Being the only installed mod does not count as named; if no owner is named, call `workflow.reportBlocked`. Report every disabled mod.
   - Do **not** disable mods for: a missing prerequisite (install the dependency), a corrupt or truncated archive (download it again), dependency or binary API conflicts between mods (needs compatible versions or the player's choice), generic or unattributed mod-load errors, or world/entity/chunk crashes (disabling can corrupt the save and cannot be verified at `main_menu`). Call `workflow.reportBlocked` with no writes and no launches.
   - Old loader version: check `loader.listVersions` / `loader.inspect`. If `loader.install` is unavailable, call `workflow.reportBlocked` with `requiredCapability` (`loader.install`) and stop; the mods are fine. If `loader.install` cannot finish (`invalid_arguments`: flat json without `inheritsFrom`), stop retrying: `loader.attach` it when it is the loader you need, or report blocked.
 

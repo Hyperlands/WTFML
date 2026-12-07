@@ -373,13 +373,19 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     m_lastStateChange = reason;
 }
 
-void AgentExecutionController::setCompacted(bool compacted) { m_compacted = compacted; }
+void AgentExecutionController::setCompacted(bool compacted, const QStringList &skillsInContext) {
+    m_compacted = compacted;
+    m_skillsInContext = compacted ? skillsInContext : QStringList{};
+}
 
 QStringList AgentExecutionController::attachSkillsToUserMessage(Agent::Message *message,
                                                                 const QStringList &ids) {
     const QStringList attached =
         AgentSkillLibrary::attachSkillsToUserMessage(message, ids, &m_repairState);
-    if (!attached.isEmpty() && onRepairStateChanged) onRepairStateChanged(m_repairState);
+    if (!attached.isEmpty()) {
+        noteSkillsInContext(attached);
+        if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+    }
     return attached;
 }
 

@@ -7,11 +7,14 @@
 
 #include "AgentContextBuilder.hpp"
 #include "AgentPromptLibrary.hpp"
+#include "AgentSkillLibrary.hpp"
 #include "AgentTool.hpp"
 
 #include <QDateTime>
 #include <QHash>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QPair>
 #include <QUuid>
 
 #include <utility>
@@ -49,6 +52,36 @@ QString clampToTokens(const QString &text, int budgetTokens) {
         }
     }
     return text.left(low) + QStringLiteral("…");
+}
+
+/// 一条消息里带正文的 skill 块，按 id 去重追加进 @p blocks（已在 @p seen 里的跳过）。
+/// 三个来源：用户消息 `modelContext` 里附上的、工具结果 `attachedSkills` 里附上的、
+/// `skill.load` 回的全文（换成同一种附上块写法）。落成 artifact 的结果取不到正文，不算。
+void collectSkillBlocks(const Agent::Message &message, QList<QPair<QString, QString>> *blocks,
+                        QStringList *seen) {
+    const auto add = [blocks, seen](const QString &id, const QString &block) {
+        if (id.isEmpty() || block.isEmpty() || seen->contains(id)) return;
+        seen->append(id);
+        blocks->append({id, block});
+    };
+    if (message.role == Agent::Role::User) {
+        for (const auto &block : AgentSkillLibrary::attachedBlocksIn(message.modelContext)) {
+            add(block.first, block.second);
+        }
+        return;
+    }
+    if (message.role != Agent::Role::Tool) return;
+    const QJsonObject body = QJsonDocument::fromJson(message.content.toUtf8()).object();
+    for (const auto &block :
+         AgentSkillLibrary::attachedBlocksIn(body.value(QStringLiteral("attachedSkills")).toString())) {
+        add(block.first, block.second);
+    }
+    if (AgentToolRegistry::internalName(message.toolName) != QStringLiteral("skill.load")) return;
+    const QJsonObject data = body.value(QStringLiteral("data")).toObject();
+    const QString text = data.value(QStringLiteral("text")).toString();
+    if (!body.value(QStringLiteral("ok")).toBool() || text.isEmpty()) return;
+    const QString id = data.value(QStringLiteral("id")).toString();
+    add(id, AgentSkillLibrary::attachedBlock(id, data.value(QStringLiteral("version")).toInt(), text));
 }
 
 qsizetype coverageIndex(const QList<Agent::Message> &history,
@@ -298,13 +331,42 @@ Projection project(const QList<Agent::Message> &history, const State &state, int
         head.content = prefixText;
         if (currentUserAt >= 0) {
             head.content += QStringLiteral("\n\n") + history.at(currentUserAt).content;
+            // 本轮首条用户消息的 modelContext 里有自动附上的 skill（#317）：跟着它走，否则
+            // 一压缩模型就丢了手册，照着记忆乱做（#317 E7b 评测退步）。
+            head.modelContext = history.at(currentUserAt).modelContext;
         }
         kept.prepend(head);
+    }
+
+    // 被摘要掉的那段里附上 / 加载过的 skill 正文原样捡回：只看覆盖点之前的历史，不看窗口里
+    // 后来追加的消息，所以两次压缩之间这条前缀不变。第一条消息里已有的 id 不重复带。
+    {
+        Agent::Message &first = kept.first();
+        QStringList seen;
+        QList<QPair<QString, QString>> present;
+        collectSkillBlocks(first, &present, &seen);
+        QList<QPair<QString, QString>> carried;
+        for (qsizetype i = 0; i < start; ++i) collectSkillBlocks(history.at(i), &carried, &seen);
+        QStringList texts;
+        for (const auto &block : carried) texts.append(block.second);
+        if (!texts.isEmpty()) {
+            const QString joined = texts.join(QStringLiteral("\n\n"));
+            first.modelContext = first.modelContext.isEmpty()
+                                     ? joined
+                                     : first.modelContext + QStringLiteral("\n\n") + joined;
+        }
     }
 
     // 不配对收尾：没有结果的 tool_calls 去掉调用（保留正文），没有声明的 tool 结果丢掉。
     result.messages = AgentContextBuilder::pairToolMessages(kept);
     return result;
+}
+
+QStringList skillIdsInContext(const QList<Agent::Message> &history) {
+    QStringList seen;
+    QList<QPair<QString, QString>> blocks;
+    for (const Agent::Message &message : history) collectSkillBlocks(message, &blocks, &seen);
+    return seen;
 }
 
 }  // namespace AgentContextCompactor

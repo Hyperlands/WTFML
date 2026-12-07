@@ -485,8 +485,11 @@ void AgentController::wirePage() {
     connect(m_loop, &AgentLoop::compacted, this,
             [this](const AgentContextCompactor::State &state) {
                 m_session.summary = state.toJson();
-                // 压缩之后 skill 正文可能已经被摘要掉：允许 skill.load 同参再加载（#317 E1）。
-                if (m_execution != nullptr) m_execution->setCompacted(true);
+                // 压缩投影会捡回历史里的 skill 正文；没捡回来的才允许 skill.load 回全文（#317）。
+                if (m_execution != nullptr) {
+                    m_execution->setCompacted(
+                        true, AgentContextCompactor::skillIdsInContext(m_loop->history()));
+                }
                 // 端点返回 ContextOverflow 后触发压缩时，末尾可能留着上一趟的空流式占位气泡；
                 // 先移掉它再插压缩说明，保证说明行排在本轮助手消息之前（与 85% 主动压缩一致）。
                 while (!m_session.messages.isEmpty()) {

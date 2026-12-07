@@ -1462,12 +1462,16 @@ int MwAgentChecks(QApplication &app) {
                                                &hudProblem) &&
                   hudSession.meta.skill == QStringLiteral("general"),
               "HUD 会话在盘上记着唯一的会话定义", hudProblem);
-        check(!hudSession.messages.isEmpty() &&
-                  hudSession.messages.constFirst().modelContext.contains(
-                      QStringLiteral("Attached skill: play")),
-              "HUD 第一条消息附上 play 手册",
-              hudSession.messages.isEmpty() ? QString()
-                                            : hudSession.messages.constFirst().modelContext.left(80));
+        // HUD 跟随已有会话时，这条 HUD 消息排在旧消息后面，不是 messages.constFirst()。
+        QString firstHudContext;
+        for (const Agent::Message &m : hudSession.messages) {
+            if (m.role == Agent::Role::User && m.content == QStringLiteral("我想玩机械动力")) {
+                firstHudContext = m.modelContext;
+                break;
+            }
+        }
+        check(firstHudContext.contains(QStringLiteral("Attached skill: play")),
+              "HUD 第一条消息附上 play 手册", firstHudContext.left(80));
 
         // #317 E6：离开智能体页不再打断正在跑的回合（无论是 HUD 还是完整界面发起的）。
         fake.holdNext = true;

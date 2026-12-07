@@ -62,8 +62,14 @@ void AgentController::applySkillToLoop() {
     const AgentContextCompactor::State compaction =
         AgentContextCompactor::State::fromJson(m_session.summary);
     m_loop->setCompaction(compaction);
-    // 压缩过的会话里 skill 正文可能已经被摘要掉：`skill.load` 同参再加载不再回去重（#317 E1）。
-    if (m_execution != nullptr) m_execution->setCompacted(compaction.valid());
+    // 压缩过的会话：投影会捡回历史里的 skill 正文，只有没捡回来的才让 `skill.load` 回全文（#317）。
+    // 这里在 `setHistory(m_session.messages)` 之前调，按会话消息算。
+    if (m_execution != nullptr) {
+        m_execution->setCompacted(
+            compaction.valid(),
+            compaction.valid() ? AgentContextCompactor::skillIdsInContext(m_session.messages)
+                               : QStringList{});
+    }
 }
 
 void AgentController::refreshChipBar() {

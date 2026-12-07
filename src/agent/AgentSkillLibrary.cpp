@@ -12,6 +12,7 @@
 #include <QList>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QRegularExpression>
 #include <QStringList>
 
 namespace {
@@ -33,10 +34,6 @@ QMutex &registryMutex() {
 QHash<QString, QStringList> &registryCache() {
     static QHash<QString, QStringList> cache;
     return cache;
-}
-
-QString attachedBlock(const AgentSkillDoc &doc) {
-    return QStringLiteral("Attached skill: %1 (v%2)\n%3").arg(doc.id).arg(doc.version).arg(doc.text);
 }
 
 /// 文件头三行 + 一个空行；正文从第 5 行开始。@p text 是 `AgentPromptLibrary` 归一化后的全文。
@@ -213,6 +210,27 @@ QString AgentSkillLibrary::indexText() {
     return lines.join(QLatin1Char('\n'));
 }
 
+QString AgentSkillLibrary::attachedBlock(const QString &id, int version, const QString &text) {
+    return QStringLiteral("Attached skill: %1 (v%2)\n%3").arg(id).arg(version).arg(text);
+}
+
+QList<QPair<QString, QString>> AgentSkillLibrary::attachedBlocksIn(const QString &text) {
+    static const QRegularExpression header(
+        QStringLiteral("^Attached skill: ([a-z0-9_-]+) \\(v[0-9]+\\)$"),
+        QRegularExpression::MultilineOption);
+    QList<QRegularExpressionMatch> matches;
+    for (auto it = header.globalMatch(text); it.hasNext();) matches.append(it.next());
+    QList<QPair<QString, QString>> blocks;
+    for (qsizetype i = 0; i < matches.size(); ++i) {
+        const qsizetype from = matches.at(i).capturedStart();
+        const qsizetype to = i + 1 < matches.size() ? matches.at(i + 1).capturedStart() : text.size();
+        QString block = text.mid(from, to - from);
+        while (block.endsWith(QLatin1Char('\n'))) block.chop(1);  // 块与块之间的空行不算正文
+        blocks.append({matches.at(i).captured(1), block});
+    }
+    return blocks;
+}
+
 QStringList AgentSkillLibrary::attachSkillsToUserMessage(Agent::Message *message,
                                                          const QStringList &ids,
                                                          AgentRepairState::State *state) {
@@ -222,7 +240,7 @@ QStringList AgentSkillLibrary::attachSkillsToUserMessage(Agent::Message *message
     if (docs.isEmpty()) return attached;
     QStringList blocks;
     for (const AgentSkillDoc &doc : docs) {
-        blocks.append(attachedBlock(doc));
+        blocks.append(attachedBlock(doc.id, doc.version, doc.text));
         attached.append(doc.id);
     }
     const QString text = blocks.join(QStringLiteral("\n\n"));
@@ -242,7 +260,7 @@ QStringList AgentSkillLibrary::attachSkillsToToolResult(AgentToolResult *result,
     if (docs.isEmpty()) return attached;
     QStringList blocks;
     for (const AgentSkillDoc &doc : docs) {
-        blocks.append(attachedBlock(doc));
+        blocks.append(attachedBlock(doc.id, doc.version, doc.text));
         attached.append(doc.id);
     }
     const QString text = blocks.join(QStringLiteral("\n\n"));

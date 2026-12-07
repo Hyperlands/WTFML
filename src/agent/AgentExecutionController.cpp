@@ -714,16 +714,15 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 5. 重复检测：同一状态、同参数、上次成功过 → 直接回上次结果。
     //    只对读类（只读/联网读）成立 —— 写与启动每次都真执行，去重会让用户以为动过而其实没动。
     //    若采集工具的磁盘现场指纹已变化（例如会话外又崩了一次），不复用旧缓存。
-    //    压缩之后 skill 正文已经被摘要掉（状态块让模型按需重载）：`skill.load` 不再走去重。
-    const bool skillReloadAfterCompaction =
-        internal == QStringLiteral("skill.load") && m_compacted;
+    //    `skill.load` 不走这里：回全文还是短句由第 8 步按加载记账与压缩情况决定。走去重会把
+    //    上一次的全文原样再回一遍，或者压缩后把模型该拿到的全文挡成「已复用」。
     const bool dedupeEligible =
         (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
         internal != QStringLiteral("mods.dependencyGraph") &&
         internal != QStringLiteral("mods.listIssues") &&
         // artifact.read 每次都重新走外发确认（脱敏 + 严格模式逐次审批），不能用去重缓存绕过。
         internal != QStringLiteral("artifact.read") &&
-        !skillReloadAfterCompaction;
+        internal != QStringLiteral("skill.load");
     bool staleFingerprint = false;
     if (dedupeEligible && AgentRepairState::isCollectTool(internal) && m_fingerprint) {
         const auto ev = m_repairState.evidence.constFind(signature);
@@ -814,7 +813,13 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
 
     // 8. 派发。内层（复合引擎）还会判白名单、只读、已批准计划与 Auto-safe。
     //    `skill.load` 要按本会话的加载记账决定回全文还是只回摘要（#317 E5）：派发前推一份。
-    m_inner->setSkillLoadState(m_repairState.loadedSkills, m_compacted);
+    //    压缩之后：正文仍在上下文里的（窗口里原样发、或被压缩投影捡回）照旧算已加载、只回短句；
+    //    没捡回来的从清单里拿掉，让它回全文。已经按压缩筛过，所以 compacted 传 false。
+    QStringList skillsInContext;
+    for (const QString &id : m_repairState.loadedSkills) {
+        if (!skillLostToCompaction(id)) skillsInContext.append(id);
+    }
+    m_inner->setSkillLoadState(skillsInContext, false);
     AgentToolResult result = m_inner->invoke(routed);
     countUse(internal);
     if (result.status == AgentToolResult::Status::Pending) {
@@ -854,11 +859,11 @@ void AgentExecutionController::attachPlanSkillToRejectedResult(AgentToolResult *
         code != QLatin1String("missing_required_context")) {
         return;
     }
-    if (!AgentSkillLibrary::attachSkillsToToolResult(result, {QStringLiteral("repair-plan")},
-                                                     &m_repairState)
-             .isEmpty() &&
-        onRepairStateChanged) {
-        onRepairStateChanged(m_repairState);
+    const QStringList attached = AgentSkillLibrary::attachSkillsToToolResult(
+        result, {QStringLiteral("repair-plan")}, &m_repairState);
+    if (!attached.isEmpty()) {
+        noteSkillsInContext(attached);
+        if (onRepairStateChanged) onRepairStateChanged(m_repairState);
     }
 }
 
@@ -915,6 +920,10 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             if (!loaded.isEmpty() && !m_repairState.loadedSkills.contains(loaded)) {
                 m_repairState.loadedSkills.append(loaded);
                 if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+            }
+            // 回了全文：正文就在这条工具结果里，之后不再算「压缩丢掉的」。
+            if (!loaded.isEmpty() && result.data.contains(QStringLiteral("text"))) {
+                noteSkillsInContext({loaded});
             }
         }
         if ((spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
@@ -1035,12 +1044,13 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     // #317 E3：自动附上的 skill 正文放在这一层的两处复用缓存（`m_cache` / `m_batchCache`）之后：
     // 缓存里存的是原样结果，复用回来不会把同一段正文再带一次。
     if (firstCrash) {
-        const bool attached =
-            !AgentSkillLibrary::attachSkillsToToolResult(
-                 &result, {QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")},
-                 &m_repairState)
-                 .isEmpty();
-        if (attached && onRepairStateChanged) onRepairStateChanged(m_repairState);
+        const QStringList attached = AgentSkillLibrary::attachSkillsToToolResult(
+            &result, {QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")},
+            &m_repairState);
+        if (!attached.isEmpty()) {
+            noteSkillsInContext(attached);
+            if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+        }
     }
     if (internal == QStringLiteral("workflow.submitPlan") ||
         internal == QStringLiteral("workflow.amendPlan")) {
