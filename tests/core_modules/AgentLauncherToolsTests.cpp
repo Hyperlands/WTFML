@@ -1543,10 +1543,9 @@ void runAgentLauncherToolsTests() {
     // ---------- resources.install 不直写原实例（#299）----------
     {
         // 实例 id 用一个没人用过的：同一次运行里别的用例可能给「1.20.1-Fabric」留了事务记录。
-        const auto contextFor299 = [](const QString &skillId) {
+        const auto contextFor299 = [] {
             AgentToolContext context = contextFor();
             context.instanceId = QStringLiteral("inst-299");
-            context.skillId = skillId;
             return context;
         };
         const QJsonObject installArgs{{QStringLiteral("kind"), QStringLiteral("mod")},
@@ -1564,8 +1563,7 @@ void runAgentLauncherToolsTests() {
         host.discardedResourceTokens.clear();
         // 没有活动事务：照常出卡；事务在出卡之后才开，批准时再拦一次。
         QList<AgentToolResult> delivered;
-        AgentLauncherTools mainTools(
-            &host, [contextFor299](QString *) { return contextFor299(QString()); });
+        AgentLauncherTools mainTools(&host, [contextFor299](QString *) { return contextFor299(); });
         mainTools.setCompletionSink(
             [&delivered](const Agent::ToolCall &, const AgentToolResult &result) {
                 delivered.append(result);

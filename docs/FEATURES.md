@@ -613,7 +613,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
 - `web.fetch`：只抓 http/https 公网地址。解析目标 host 的全部 A/AAAA，任一为 loopback/私网/链路本地/组播/保留地址就整条拒绝；连接**已校验的 IP**，Host 头与 TLS 主机名校验仍用原 host；重定向最多 5 跳且每跳重新解析校验；强制直连不继承系统代理；只读文本类内容，响应 2 MB、正文 20 万字符封顶；HTML 转纯文本并遮凭据。
 - `web.search`：用设置里的 SearXNG 实例搜索，最多 20 条；每次调用都要审批（搜索词会发给第三方），摘要同样遮凭据。
 - `command.diagnose`：只执行固定诊断命令（`java -version`、`where java`、`ping <host>`、`nslookup <host>`、`netstat -ano`、`ipconfig /all`），host 参数只接受域名/IP 字面量；默认关闭，打开后每次执行仍要审批；进程树随超时/取消清理，输出 256 KB 封顶。
-- 任意可执行文件（`command.run`）不开放；联网与命令工具只在自由对话模式可用。
+- 任意可执行文件（`command.run`）不开放；联网与命令工具按设置下发（配了 SearXNG、打开「允许诊断命令」才进白名单）。
 
 **硬约束**
 

@@ -64,7 +64,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
     QList<AgentSkill> list;
     // 唯一的会话定义。id 仍是 `general`：旧会话（`crash-rescue` / `play`）读回落这里，免迁移。
     list.append(make(
-        QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "自由对话"),
+        QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "智能体"),
         QCoreApplication::translate("AgentSkill", "主入口：全部内置工具，写操作按权限档审批，多步修复可先提交计划一次批准。"),
         QStringLiteral("core"), allTools(), false, false, 11));
     return list;

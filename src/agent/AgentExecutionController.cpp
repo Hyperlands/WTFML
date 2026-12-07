@@ -490,7 +490,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         // 卡上那句给玩家看，不能把给模型的原句（含内部工具名）原样搬上去（#294-6）。
         unknown.data.insert(QStringLiteral("cardReason"),
                             QCoreApplication::translate("AgentExecutionController",
-                                                        "这个模式没有这个工具，已跳过。"));
+                                                        "这个会话没有这个工具，已跳过。"));
         recordOperation(call, unknown);
         return unknown;
     }

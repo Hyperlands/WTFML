@@ -669,6 +669,14 @@ void runAgentApprovalMatrixTests() {
                   callFor(QStringLiteral("repair.finish"),
                           {{QStringLiteral("action"), QStringLiteral("commit")}}),
                   failedStage);
+        // #317 E3：失败阶段只停「继续改这个实例」，`play.*` 不碰修复文件与事务，按档位判。
+        expectAsk("审批矩阵：失败阶段下 play.install 按档位判（不被失败闸拦）",
+                  callFor(QStringLiteral("play.install")), failedStage);
+        expectAllow("审批矩阵：失败阶段下 play.launch 仍自动",
+                    callFor(QStringLiteral("play.launch")), failedStage);
+        expectBlock("审批矩阵：失败阶段下别的写仍被拦住",
+                    callFor(QStringLiteral("fs.write"), writeArgs), failedStage,
+                    BlockKind::WorkflowGate);
         expectAllow("审批矩阵：计划外回滚收尾豁免",
                     callFor(QStringLiteral("repair.finish"),
                             {{QStringLiteral("action"), QStringLiteral("rollback")}}),

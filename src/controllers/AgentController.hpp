@@ -284,7 +284,7 @@ private:
     AgentView::McpServerDraft draftFrom(const McpServerConfig &server) const;
     McpServerConfig serverFrom(const AgentView::McpServerDraft &draft) const;
     void stopMcpServers();
-    /// 把当前模式的系统提示与工具闸同步给 Loop（切模式、换会话、发消息前都走它）。
+    /// 把当前会话的系统提示与工具闸同步给 Loop（换会话、发消息前都走它）。
     void applySkillToLoop();
     /// 实例现场的内容指纹（给证据新鲜度判据用）；空 = 不确定。
     QString instanceFingerprint() const;

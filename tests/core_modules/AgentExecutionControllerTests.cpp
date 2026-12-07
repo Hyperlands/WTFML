@@ -723,7 +723,7 @@ void runAgentExecutionControllerTests() {
                      {QStringLiteral("content"), QStringLiteral("body")},
                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
         check(write.status == AgentToolResult::Status::Error &&
-                  write.summary.contains(QStringLiteral("不允许")),
+                  write.summary.contains(QStringLiteral("在当前会话中不可用")),
               "执行控制器：白名单外的写在控制器这层就拒", write.summary);
         check(inner.invokes == 0, "执行控制器：白名单拒掉的没派发");
 

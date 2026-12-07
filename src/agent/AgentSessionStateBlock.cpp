@@ -13,10 +13,6 @@ constexpr int kMaxEvidenceIds = 20;
 constexpr int kMaxSealedCalls = 10;
 constexpr int kMaxResolved = 20;
 
-QString orNone(const QString &text) {
-    return text.isEmpty() ? QStringLiteral("none") : text;
-}
-
 QString instanceLine(const AgentSessionStateBlock::Input &input) {
     if (input.instanceId.isEmpty() && input.instanceName.isEmpty()) return QStringLiteral("none");
     if (input.instanceName.isEmpty()) return input.instanceId;
@@ -69,7 +65,6 @@ QString render(const Input &input) {
         "Machine state (written by the program at compaction time; authoritative; never restate, "
         "summarize or contradict it):"));
     lines.append(QStringLiteral("- locked instance: %1").arg(instanceLine(input)));
-    lines.append(QStringLiteral("- mode: %1").arg(orNone(input.skillId)));
     lines.append(QStringLiteral("- open repair transaction: %1").arg(transactionLine(input)));
     lines.append(QStringLiteral("- plan: %1").arg(planLine(input)));
 

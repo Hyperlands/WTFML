@@ -23,7 +23,6 @@ namespace AgentSessionStateBlock {
 struct Input {
     QString instanceId;
     QString instanceName;
-    QString skillId;
     /// 本处置的活动事务与它的工作区（现查出来的；没有就都空）。
     QString transactionId;
     QString workspaceId;

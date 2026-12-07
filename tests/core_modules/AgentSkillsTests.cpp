@@ -19,7 +19,7 @@ void runAgentSkillsTests() {
 
     const AgentSkill general = AgentSkillRegistry::find(QStringLiteral("general"));
     check(general.id == QStringLiteral("general"), "技能：general 可查");
-    check(general.name == QStringLiteral("自由对话"), "技能：名字是自由对话");
+    check(general.name == QStringLiteral("智能体"), "技能：名字是智能体");
     check(general.promptId == QStringLiteral("core"), "提示词：常驻段是 core.md");
     check(general.promptVersion == 11, "提示词：promptVersion 是 11",
           QString::number(general.promptVersion));
@@ -115,6 +115,62 @@ void runAgentSkillsTests() {
                   crash.text.contains(QStringLiteral("repair.verify")) &&
                   crash.text.contains(QStringLiteral("repair-plan")),
               "skill：崩溃手册指向诊断、计划与验证", problem);
+    }
+
+    // 提示词正文（#317 E3）：以前对 general / crash-rescue / play 整份提示词的断言，改成对
+    // 常驻 core.md 与各 skill 正文断言。正文一律用 `AgentSkillLibrary::load` 取。
+    {
+        QString coreProblem;
+        const AgentPrompt core = AgentPromptLibrary::load(QStringLiteral("core"), &coreProblem);
+        check(core.ok() &&
+                  core.text.contains(QStringLiteral("Never ask for or repeat credentials")),
+              "提示词：core 不索要、不复述凭据", coreProblem);
+        check(core.text.contains(
+                  QStringLiteral("Reply in the language of the player's most recent message")) &&
+                  core.text.contains(QStringLiteral("interface language")),
+              "提示词：core 要求按最新消息或界面语言回复");
+        check(core.text.contains(QStringLiteral("Cite an evidence id")) &&
+                  core.text.contains(QStringLiteral("cannot confirm")),
+              "提示词：core 要求证据编号，拿不到就写 cannot confirm");
+        check(core.text.contains(QStringLiteral("workflow.reportBlocked")) &&
+                  core.text.contains(QStringLiteral("missing_capability")) &&
+                  core.text.contains(QStringLiteral("missing_permission")) &&
+                  core.text.contains(QStringLiteral("missing_information")),
+              "提示词：core 写清 reportBlocked 与三种阻塞原因");
+    }
+    {
+        QString problem;
+        const AgentSkillDoc plan = AgentSkillLibrary::load(QStringLiteral("repair-plan"), &problem);
+        check(plan.ok() && plan.text.contains(QStringLiteral("$from")) &&
+                  plan.text.contains(QStringLiteral("step:0.result.data.workspaceId")) &&
+                  plan.text.contains(QStringLiteral("errorCode")),
+              "skill：repair-plan 写清 $from 引用与 errorCode", problem);
+        check(plan.text.contains(QStringLiteral("workflow.amendPlan")) &&
+                  plan.text.contains(QStringLiteral("Do not resubmit the whole plan")),
+              "skill：repair-plan 要求失败后改计划，不重交整份");
+    }
+    {
+        QString problem;
+        const AgentSkillDoc crash = AgentSkillLibrary::load(QStringLiteral("crash-rescue"), &problem);
+        check(crash.ok() && crash.text.contains(QStringLiteral("fixed_verified")) &&
+                  crash.text.contains(QStringLiteral("fixed_unverified")) &&
+                  crash.text.contains(QStringLiteral("mitigated")) &&
+                  crash.text.contains(QStringLiteral("not_fixed")) &&
+                  crash.text.contains(QStringLiteral("needs_user")),
+              "skill：崩溃手册写清五个报告状态", problem);
+        check(crash.text.contains(QStringLiteral("rollback")) &&
+                  crash.text.contains(QStringLiteral("rolled back")),
+              "skill：崩溃手册要求失败回滚（not_fixed 是回滚过的）");
+    }
+    {
+        QString problem;
+        const AgentSkillDoc play = AgentSkillLibrary::load(QStringLiteral("play"), &problem);
+        check(play.ok() && play.text.contains(QStringLiteral("`play.install` exactly once")),
+              "skill：启动游戏要求 play.install 恰好一次", problem);
+        check(play.text.contains(QStringLiteral("`queued`")) &&
+                  play.text.contains(
+                      QStringLiteral("do not call `play.launch` for an instance you just installed")),
+              "skill：排队成功后不再 play.launch，这一轮到此为止");
     }
 
     // 提示词里不许背崩溃类型表：知识库里的签名串一个都不能出现。

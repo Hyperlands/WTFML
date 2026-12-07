@@ -248,7 +248,7 @@
 | 依赖感知二分 | Dependency-aware bisect | 智能体模组排查 |
 | 事务工作区 | Transaction workspace | 智能体隔离修复工作区 |
 | 修复病例 | Repair cases | 智能体本机记忆（记住修复病例 → Remember repair cases） |
-| 自由对话 / 实例诊断 / 版本升级 / 移植 | Free chat / Instance diagnostics / Upgrade / migrate | 智能体技能模式名（与 Crash rescue / Mod maintenance 同套，均用 sentence case） |
+| 智能体 | Assistant | 智能体会话名（原来是「自由对话」，E3 去模式后改名） |
 | 修复事务 / 修复计划 / 完成报告 | Repair transaction / Repair plan / Completion report | 智能体工作流术语 |
 | 维护备份 / 恢复快照 | Maintenance backup / Recovery snapshot | 智能体备份与会话恢复 |
 | 诊断命令 / 允许诊断命令 | Diagnostic command / Allow diagnostic commands | 智能体固定诊断命令工具与设置项 |

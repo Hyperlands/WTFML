@@ -263,8 +263,8 @@ void runAgentToolDetailTextTests() {
                             {QStringLiteral("hint"), QStringLiteral("换一条路。")},
                             {QStringLiteral("hardFailure"), false},
                             {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")},
-                            {QStringLiteral("cardReason"), QStringLiteral("这个模式没有这个工具，已跳过。")}});
-            check(unknown.summary == QStringLiteral("这个模式没有这个工具，已跳过。") &&
+                            {QStringLiteral("cardReason"), QStringLiteral("这个会话没有这个工具，已跳过。")}});
+            check(unknown.summary == QStringLiteral("这个会话没有这个工具，已跳过。") &&
                       !unknown.detail.contains(QStringLiteral("executionController")) &&
                       !unknown.detail.contains(QStringLiteral("rejectedBy")) &&
                       !unknown.detail.contains(QStringLiteral("换一条路")),
