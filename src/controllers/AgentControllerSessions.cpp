@@ -114,7 +114,10 @@ void AgentController::loadInitialSession() {
 /// UTF-8 字节被当成 Latin-1，跟盘上读回的标题永远不相等，条件一次都没成立过（r109）。
 void AgentController::discardBlankCurrent(const QString &nextId) {
     const AgentSessionMeta &meta = m_session.meta;
-    if (meta.id.isEmpty() || meta.id == nextId || !m_session.messages.isEmpty()) return;
+    if (meta.id.isEmpty() || meta.id == nextId || !m_session.messages.isEmpty() ||
+        !m_session.autoExecuted.isEmpty()) {
+        return;
+    }
     if (meta.pinned || meta.encrypted || meta.instanceLock.isValid() ||
         !AgentSessionTitle::isDefault(meta.title)) {
         return;
@@ -190,6 +193,7 @@ void AgentController::updateHeader() {
     m_page->setTitle(m_session.meta.title);
     m_page->setMessages(viewMessages(m_session.messages));
     m_page->setToolCards(toolCardsFromHistory());
+    m_page->setAutoExecutedCards(autoExecutedCardsFromSession());
     if (!m_session.pendingApproval.isEmpty()) {
         showPageApproval(m_session.pendingApproval);
     } else {
@@ -306,7 +310,8 @@ bool AgentController::ensureBlankSession() {
     }
     // 空会话复用：当前这条还没内容就继续用它；否则盘上已有现成的空「新对话」就切过去，
     // 不再多建一条同名空会话。
-    if (m_session.meta.id.isEmpty() || !m_session.messages.isEmpty() || m_session.meta.instanceLock.isValid()) {
+    if (m_session.meta.id.isEmpty() || !m_session.messages.isEmpty() ||
+        !m_session.autoExecuted.isEmpty() || m_session.meta.instanceLock.isValid()) {
         QString reuseId;
         QList<AgentSessionMeta> metas;
         m_store.list(&metas, nullptr);
@@ -492,10 +497,15 @@ void AgentController::onExport(const QString &sessionId) {
 
 QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
     QList<AgentView::ToolCard> cards;
+    QString lastVisibleMessageId;
     for (const Agent::Message &message : m_session.messages) {
-        if (message.role != Agent::Role::Tool) continue;
+        if (message.role != Agent::Role::Tool) {
+            lastVisibleMessageId = message.id;
+            continue;
+        }
         AgentView::ToolCard card;
         card.id = message.toolCallId.isEmpty() ? message.id : message.toolCallId;
+        card.afterMessageId = lastVisibleMessageId;
         card.title = toolCardTitle(message.toolName);
         QJsonObject body = QJsonDocument::fromJson(message.content.toUtf8()).object();
         const QJsonObject data = body.value(QStringLiteral("data")).toObject();
