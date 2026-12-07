@@ -9,6 +9,7 @@
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentCommandTools.hpp"
+#include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentInstanceLock.hpp"
 #include "agent/AgentRedaction.hpp"
@@ -34,6 +35,8 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTranslator>
+
+#include <functional>
 
 namespace {
 Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments) {
@@ -254,6 +257,111 @@ void runAgentToolTests() {
         }
         check(unhandled.isEmpty(), "#290 注册表里的每个工具都有引擎认（未实现的不进 schema）",
               unhandled.join(QStringLiteral(", ")));
+
+        // #317 工具定义压缩：发给模型的那一份去掉纯校验用的长度/下限约束，本地校验照旧用完整
+        // schema。逐条查：建模模型视图里没有 maxLength / minLength，也没有 0/1 的 minimum。
+        QStringList leaked;
+        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+            const QJsonObject full = spec.schema;
+            const QJsonObject model = AgentToolRegistry::modelSchema(full);
+            const auto walk = [](const QJsonValue &value, const auto &self) -> QStringList {
+                QStringList names;
+                if (value.isObject()) {
+                    const QJsonObject object = value.toObject();
+                    for (auto it = object.begin(); it != object.end(); ++it) {
+                        const QString key = it.key();
+                        const bool number = it.value().isDouble() &&
+                                            (it.value().toDouble() == 0.0 ||
+                                             it.value().toDouble() == 1.0);
+                        if (key == QStringLiteral("maxLength") ||
+                            key == QStringLiteral("minLength") ||
+                            (number && (key == QStringLiteral("minimum") ||
+                                        key == QStringLiteral("minItems")))) {
+                            names.append(key);
+                        }
+                        names.append(self(it.value(), self));
+                    }
+                } else if (value.isArray()) {
+                    for (const QJsonValue &item : value.toArray()) {
+                        names.append(self(item, self));
+                    }
+                }
+                return names;
+            };
+            const QStringList left = walk(model, walk);
+            if (!left.isEmpty()) {
+                leaked.append(spec.name + QLatin1Char(':') + left.join(QLatin1Char(',')));
+            }
+            // 去掉约束不改变模型视图里真正决定怎么填的东西：required 与 enum 原样保留。
+            if (model.value(QStringLiteral("required")) != full.value(QStringLiteral("required"))) {
+                leaked.append(spec.name + QStringLiteral(":required"));
+            }
+        }
+        check(leaked.isEmpty(), "#317 模型视图的 schema 不含纯校验约束（maxLength / 0/1 minimum）",
+              leaked.join(QStringLiteral(", ")));
+
+        // 参数超长时本地校验仍然拒绝 —— 长度上限只是不发给模型，不是取消校验。
+        const AgentToolSpec fsReadSpec = AgentToolRegistry::find(QStringLiteral("fs.read"));
+        QString tooLongProblem;
+        check(fsReadSpec.schema.value(QStringLiteral("properties"))
+                  .toObject()
+                  .value(QStringLiteral("path"))
+                  .toObject()
+                  .contains(QStringLiteral("maxLength")),
+              "#317 fs.read 完整 schema 里仍有 path 的 maxLength");
+        check(!AgentToolRegistry::validateArguments(
+                  fsReadSpec.schema,
+                  QJsonObject{{QStringLiteral("path"), QString(2000, QLatin1Char('a'))}},
+                  &tooLongProblem),
+              "#317 参数超长时本地校验仍拒绝（模型视图删了 maxLength 不代表不校验）",
+              tooLongProblem);
+        check(tooLongProblem.contains(QStringLiteral("maxLength")),
+              "#317 超长的拒绝理由点名 maxLength", tooLongProblem);
+
+        // 复合引擎 `schemas()` 是实际发给模型的那一路：它也必须过滤，且只过滤内置工具
+        // （MCP 工具的 schema 由第三方服务器声明，原样下发）。
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&fileEngine);
+        composite.addEngine(&workflowEngine);
+        composite.addEngine(&skillEngine);
+        int compositeTools = 0;
+        QStringList compositeLeaked;
+        for (const QJsonValue &value : composite.schemas()) {
+            ++compositeTools;
+            const QJsonObject parameters = value.toObject()
+                                               .value(QStringLiteral("function"))
+                                               .toObject()
+                                               .value(QStringLiteral("parameters"))
+                                               .toObject();
+            const std::function<QStringList(const QJsonValue &)> scan =
+                [&scan](const QJsonValue &node) -> QStringList {
+                QStringList names;
+                if (node.isObject()) {
+                    const QJsonObject object = node.toObject();
+                    for (auto it = object.begin(); it != object.end(); ++it) {
+                        if (it.key() == QStringLiteral("maxLength") ||
+                            it.key() == QStringLiteral("minLength")) {
+                            names.append(it.key());
+                        }
+                        names.append(scan(it.value()));
+                    }
+                } else if (node.isArray()) {
+                    for (const QJsonValue &item : node.toArray()) names.append(scan(item));
+                }
+                return names;
+            };
+            const QStringList left = scan(parameters);
+            if (!left.isEmpty()) {
+                compositeLeaked.append(value.toObject()
+                                           .value(QStringLiteral("function"))
+                                           .toObject()
+                                           .value(QStringLiteral("name"))
+                                           .toString() +
+                                       QLatin1Char(':') + left.join(QLatin1Char(',')));
+            }
+        }
+        check(compositeTools > 0 && compositeLeaked.isEmpty(),
+              "#317 复合引擎下发的 schema 同样不含 maxLength", compositeLeaked.join(QStringLiteral(", ")));
     }
 
     const AgentToolResult names = engine.invoke(callFor(

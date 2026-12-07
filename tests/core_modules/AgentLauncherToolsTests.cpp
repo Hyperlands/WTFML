@@ -1099,16 +1099,17 @@ void runAgentLauncherToolsTests() {
         const AgentToolSpec searchSpec = AgentToolRegistry::find(QStringLiteral("resources.search"));
         const AgentToolSpec installSpec =
             AgentToolRegistry::find(QStringLiteral("resources.install"));
-        check(searchSpec.description.contains(QStringLiteral("当前会话锁定实例")) &&
-                  searchSpec.description.contains(QStringLiteral("不返回下载地址")),
-              "启动器工具：resources.search 说明写清当前实例过滤与不返回下载地址",
+        check(searchSpec.description.contains(QStringLiteral("锁定实例")) &&
+                  searchSpec.description.contains(QStringLiteral("不含下载地址")),
+              "启动器工具：resources.search 说明写清实例范围与不含下载地址",
               searchSpec.description);
-        check(installSpec.description.contains(QStringLiteral("当前会话锁定的实例")) &&
-                  installSpec.description.contains(QStringLiteral("每次都要玩家确认")) &&
+        // #317 工具定义压缩后描述变短，但「装进锁定实例 / 只新增 / 换版本走 mods.installFix /
+        // 结果带 backupId」这几条约束仍要写明；审批说明不再写进描述（模型视图不背审批矩阵）。
+        check(installSpec.description.contains(QStringLiteral("锁定实例")) &&
                   installSpec.description.contains(QStringLiteral("只新增文件")) &&
                   installSpec.description.contains(QStringLiteral("mods.installFix")) &&
                   installSpec.description.contains(QStringLiteral("backupId")),
-              "启动器工具：resources.install 说明写清实例范围、逐次确认、只新增、修复改用 mods.installFix 与 backupId",
+              "启动器工具：resources.install 说明写清实例范围、只新增、修复改用 mods.installFix 与 backupId",
               installSpec.description);
 
         QList<AgentToolResult> delivered;

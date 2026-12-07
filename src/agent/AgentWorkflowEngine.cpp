@@ -67,7 +67,7 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
     QList<AgentToolSpec> list;
     list.append(AgentToolSpec{
         QStringLiteral("workflow.submitPlan"), QCoreApplication::translate("AgentWorkflowEngine", "提交修复计划"),
-        QStringLiteral("Submit a structured repair plan for user approval. Auto-safe can authorize in-scope steps after the plan is approved."),
+        QStringLiteral("Submit a structured repair plan for user approval."),
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("goal"), QStringLiteral("steps")},
                      {{QStringLiteral("goal"),
@@ -78,11 +78,10 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
     list.append(AgentToolSpec{
         QStringLiteral("workflow.amendPlan"),
         QCoreApplication::translate("AgentWorkflowEngine", "修改剩余计划步骤"),
-        QStringLiteral("Replace only the plan steps that have not run yet, keeping the executed steps, "
-                       "the completed-step results and the open repair transaction. Pass planSteps for the "
-                       "remaining work (same step shape as workflow.submitPlan). The approved state is dropped: "
-                       "the user approves the new remaining steps once, and the step index continues from where "
-                       "it stopped. Use this instead of resubmitting the whole plan after one step fails."),
+        QStringLiteral("After a step fails, replace only the steps not yet run (planSteps, same "
+                       "shape as workflow.submitPlan). Executed steps, their results and the open "
+                       "transaction are kept; the new steps need one approval. Use this instead of "
+                       "resubmitting the whole plan."),
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("planSteps")},
                      {{QStringLiteral("planSteps"), stepsArraySchema()},
@@ -91,9 +90,9 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                                    {QStringLiteral("maxLength"), 300}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("workflow.finish"), QCoreApplication::translate("AgentWorkflowEngine", "提交完成报告"),
-        QStringLiteral("Submit the completion report after local checks (approved plan, verification step, and evidence). "
-                       "After workflow.reportBlocked, only non-empty report and unresolved are required with status needs_user. "
-                       "Optionally include rootCause (UPPER_SNAKE_CASE crash rule id or unknown), status, and evidenceIds."),
+        QStringLiteral("Submit the final report. Needs an approved plan, a verification step and "
+                       "evidence; after workflow.reportBlocked only report, unresolved and status "
+                       "needs_user. Optional: rootCause, status, evidenceIds."),
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("report")},
                      {{QStringLiteral("report"),
@@ -115,17 +114,13 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                                          QStringLiteral("fixed_unverified"),
                                          QStringLiteral("mitigated"),
                                          QStringLiteral("not_fixed"),
-                                         QStringLiteral("needs_user")})},
-                                   {QStringLiteral("description"),
-                                    QStringLiteral("Repair outcome status.")}}},
+                                         QStringLiteral("needs_user")})}}},
                       {QStringLiteral("evidenceIds"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
                                    {QStringLiteral("maxItems"), 64},
                                    {QStringLiteral("items"),
                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                                {QStringLiteral("maxLength"), 64}}},
-                                   {QStringLiteral("description"),
-                                    QStringLiteral("Evidence ids supporting the diagnosis and report.")}}}})});
+                                                {QStringLiteral("maxLength"), 64}}}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("workflow.startNewIncident"),
         QCoreApplication::translate("AgentWorkflowEngine", "开始新的处置"),

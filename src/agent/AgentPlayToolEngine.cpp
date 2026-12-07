@@ -180,7 +180,7 @@ QList<AgentToolSpec> AgentPlayToolEngine::specs() {
                  AgentRisk::NetworkRead, modpackVersions),
         makeSpec(QStringLiteral("play.install"),
                  QCoreApplication::translate("AgentPlayToolEngine", "安装并启动"),
-                 QStringLiteral("新建实例：原版、加载器或整合包；每次都要用户确认，批准后安装完自动启动。"),  // i18n-ignore
+                 QStringLiteral("新建实例（原版、加载器或整合包），装完自动启动。"),  // i18n-ignore
                  AgentRisk::Write, install),
     };
 }

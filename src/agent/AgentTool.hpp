@@ -116,4 +116,9 @@ public:
     /// JSON Schema 子集：type/required/properties/enum/maxLength/maximum/additionalProperties。
     static bool validateArguments(const QJsonObject &schema, const QJsonObject &arguments,
                                   QString *problem);
+
+    /// 发给模型的那一份 schema（#317 工具定义压缩）：去掉只用于本地校验的长度与下限约束
+    /// （`maxLength` / `minLength`、值为 0 或 1 的 `minimum`、值为 1 的 `minItems`）。
+    /// 本地校验一律用完整 schema（`validateArguments`），不受这里影响。
+    static QJsonObject modelSchema(const QJsonObject &schema);
 };

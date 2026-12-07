@@ -415,7 +415,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `mods.listIssues` | 自动（缓存 + 现算清单指纹，不解析 jar、不联网） | 按 `graphRef` 分页取 `mods.analyzeCompatibility` 的问题列表：`offset` 传上一页的 `nextOffset`（默认 0），`limit` 1–50（默认 20）；回 `issues` 那一页、`issueTotal`、`nextOffset`（没有下一页为 `null`）与 `graphRef`。`graphRef` 与当前缓存不符、还没分析过，或模组清单（文件名 + 大小 + 启停状态）与分析时不同时拒绝，要求重新运行 `mods.analyzeCompatibility`。顺序与去重规则见 §9.4.5 |
 | `mods.bisect` | 在事务工作区里反复启停模组并启动游戏，做依赖感知 delta debugging；默认 8 次启动（最多 20）、45 分钟；结束后恢复 mods/config/options 基线 |
 | `resources.search` | 平台查询（`自动审批`/`完全访问` 自动，`逐项确认` 询问并可本会话放行；严格外发下每次询问） | 按锁定实例的游戏版本与加载器搜模组/资源包/光影（`kind` 只收 `mod` / `resourcepack` / `shader`，`limit` 1–10 默认 5）；每条只回 `{source, projectId, title, summary, downloads, installed}`，`installed` 只对模组给；**不返回下载地址** |
-| `resources.install` | 写（`逐项确认`/`自动审批` 每次一张卡；`完全访问` 自动执行并生成带「还原」按钮的「已自动执行」卡） | 只装进会话锁定实例；参数 `{kind, projectId, source?, versionId?, installDependencies?}`，不收 `query` 与实例 id。先解析出计划（类型/版本/前置/下载大小/来源/已存在），放行后按同一份 plan 下载，不再重新挑版本；必需前置一并安装。结果带 `backupId`、`files`、`dependencies`、`skippedFiles`，可用 `backup.restore` 或卡片「还原」撤销。游戏运行中允许安装，结果提示重新启动。**修复事务进行中一律拒绝**（`transaction_conflict`）：这个工具没有 `workspaceId`，装下去就是直写原实例，绕开事务与 `repair.diff`、不能整体回滚；拒绝理由里写清先在事务里用 `mods.installFix` 带 `workspaceId`。出卡前与批准后各判一次（出卡到批准之间事务可能刚开起来），批准后拦下时宿主里那份 plan 一并丢掉。装成功的一步进会话的写入流水（见 §7.3） |
+| `resources.install` | 写（`逐项确认`/`自动审批` 计划外一张卡，计划内由已批准计划覆盖、参数完全一致才放行；`完全访问` 自动执行并生成带「还原」按钮的「已自动执行」卡） | 只装进会话锁定实例；参数 `{kind, projectId, source?, versionId?, installDependencies?}`，不收 `query` 与实例 id。先解析出计划（类型/版本/前置/下载大小/来源/已存在），放行后按同一份 plan 下载，不再重新挑版本；必需前置一并安装。结果带 `backupId`、`files`、`dependencies`、`skippedFiles`，可用 `backup.restore` 或卡片「还原」撤销。游戏运行中允许安装，结果提示重新启动。**修复事务进行中一律拒绝**（`transaction_conflict`）：这个工具没有 `workspaceId`，装下去就是直写原实例，绕开事务与 `repair.diff`、不能整体回滚；拒绝理由里写清先在事务里用 `mods.installFix` 带 `workspaceId`。出卡前与批准后各判一次（出卡到批准之间事务可能刚开起来），批准后拦下时宿主里那份 plan 一并丢掉。装成功的一步进会话的写入流水（见 §7.3） |
 
 只开页面：`upgrade.openWizard`、`launcher.openPage`（实例设置 / 日志 / 备份 / 完整性）。
 
@@ -567,10 +567,10 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | --- | --- | --- |
 | `loader.listVersions` | 只读（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则 |
 | `loader.inspect` | 只读（元数据） | 先回实例识别字段（`instanceId` / `minecraftVersion` / `minecraftVersionSource` / `loader`），再对比当前版本与可装列表：`available` / `candidateCount` / `canInstall` / `requiredCapability`。可传 `minecraftVersion` 显式指定要查的版本；版本认不出或来源冲突时回 `available=false` 与原因 |
-| `loader.install` | 写（`逐项确认`/`自动审批` 确认；`完全访问` 自动并生成带「撤销安装」按钮的「已自动执行」卡） | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完按 json 与 `libraries/` 核对。目标目录里已经是**扁平版本目录**（版本 json 没有 `inheritsFrom`、自带客户端与库）时回可行动的 `invalid_arguments`：它不能当加载器目录挂上去，要挂就直接 `loader.attach(loaderId=…)`，要一个继承原版的目录就清掉旧目录重装（#303）。其它核对失败时，只有安装前目标不存在、安装回报的 id 与目标一致、游戏根目录未变，才尝试清理本次创建的派生版本目录。清理要求目录及元数据无链接、json 的 id 与目录名一致且含 `inheritsFrom`。共享库和资源继续保留，清理成功在结果中给出 `removedVersionDir`。 |
-| `loader.attach` | 写（`逐项确认`/`自动审批` 确认；`完全访问` 自动并生成带「还原」按钮的「已自动执行」卡） | 先存可校验快照，再原子改写实例 json 的 `inheritsFrom`；写后回读核对 |
+| `loader.install` | 写（`逐项确认`/`自动审批` 计划外确认，计划内由已批准计划覆盖；`完全访问` 自动并生成带「撤销安装」按钮的「已自动执行」卡） | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完按 json 与 `libraries/` 核对。目标目录里已经是**扁平版本目录**（版本 json 没有 `inheritsFrom`、自带客户端与库）时回可行动的 `invalid_arguments`：它不能当加载器目录挂上去，要挂就直接 `loader.attach(loaderId=…)`，要一个继承原版的目录就清掉旧目录重装（#303）。其它核对失败时，只有安装前目标不存在、安装回报的 id 与目标一致、游戏根目录未变，才尝试清理本次创建的派生版本目录。清理要求目录及元数据无链接、json 的 id 与目录名一致且含 `inheritsFrom`。共享库和资源继续保留，清理成功在结果中给出 `removedVersionDir`。 |
+| `loader.attach` | 写（`逐项确认`/`自动审批` 计划外确认，计划内由已批准计划覆盖；`完全访问` 自动并生成带「还原」按钮的「已自动执行」卡） | 先存可校验快照，再原子改写实例 json 的 `inheritsFrom`；写后回读核对 |
 | `loader.verify` | 只读 | 实例挂在哪，目录在不在，与期望版本是否一致 |
-| `loader.rollback` | 写（`逐项确认`/`自动审批` 确认；`完全访问` 自动并生成带「还原」按钮的「已自动执行」卡） | 写前同样对当前实例 json 存一份快照，再恢复目标 json；幂等，支持从「已自动执行」卡撤销回滚 |
+| `loader.rollback` | 写（`逐项确认`/`自动审批` 计划外确认，计划内由已批准计划覆盖；`完全访问` 自动并生成带「还原」按钮的「已自动执行」卡） | 写前同样对当前实例 json 存一份快照，再恢复目标 json；幂等，支持从「已自动执行」卡撤销回滚 |
 
 设计要点：
 
@@ -595,7 +595,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `play.loaderVersions` | `{minecraftVersion, loader: fabric\|forge\|neoforge\|quilt}` | 只读，三档自动 | `{versions[], stable[], truncated}`，新到旧，≤40 |
 | `play.searchModpacks` | `{query, minecraftVersion?, loader?, source?: modrinth\|curseforge, limit ≤10 = 5}` | 平台查询（`自动审批`/`完全访问` 自动，`逐项确认` 或严格外发下询问） | `{hits[{source, projectId, title, summary, downloads, gameVersions[], loaders[], alsoOn?}], partial?}`；不含地址 |
 | `play.modpackVersions` | `{source, projectId, minecraftVersion?}` | 平台查询（同上） | ≤20 条 `{versionId, name, versionNumber, gameVersions[], loaders[], fileSize, published}`；完整的 `VersionEntry` 按 `(source, projectId, versionId)` 留在宿主的会话缓存里，下载地址不进模型 |
-| `play.install` | `{kind: vanilla\|loader\|modpack, instanceName, minecraftVersion?, loader?{type, version}, modpack?{source, projectId, versionId}}` | 写工具（`逐项确认`/`自动审批` 确认一次；`完全访问` 自动执行并生成带「删除此实例」按钮的「已自动执行」卡） | 放行后回 `{queued, taskId, instanceName, waiting}`；拒绝回 `denied` |
+| `play.install` | `{kind: vanilla\|loader\|modpack, instanceName, minecraftVersion?, loader?{type, version}, modpack?{source, projectId, versionId}}` | 写工具（`逐项确认`/`自动审批` 计划外确认一次，计划内由已批准计划覆盖；`完全访问` 自动执行并生成带「删除此实例」按钮的「已自动执行」卡） | 放行后回 `{queued, taskId, instanceName, waiting}`；拒绝回 `denied` |
 
 `play.searchModpacks` 不带 `source` 时两个源都搜（Modrinth 与 CurseForge），都回来之后按下载量降序合并：标题转小写、去掉非字母数字之后相同的几条只留下载量大的一条，另一家的来源写进 `alsoOn`，最后截到 `limit`。一个源失败时用另一个源的结果，`data.partial` 列出失败的源；两个都失败才按工具错误上报。同一组参数（`source`、`query`、`minecraftVersion`、`loader`）在一次运行里只发一次请求，再来一次直接回上次那份，摘要写「与上次相同的搜索，结果未变。」。
 

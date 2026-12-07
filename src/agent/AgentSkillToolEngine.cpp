@@ -22,10 +22,7 @@ QJsonObject objectSchema(const QStringList &required, const QJsonObject &propert
 
 QJsonObject idSchema() {
     QJsonObject schema{{QStringLiteral("type"), QStringLiteral("string")},
-                       {QStringLiteral("maxLength"), 64},
-                       {QStringLiteral("description"),
-                        QStringLiteral("Registered built-in skill id, exactly as listed in the "
-                                       "Skills index.")}};
+                       {QStringLiteral("maxLength"), 64}};
     const QStringList ids = AgentSkillLibrary::registeredIds();
     if (!ids.isEmpty()) {
         schema.insert(QStringLiteral("enum"), QJsonArray::fromStringList(ids));
@@ -39,10 +36,8 @@ QList<AgentToolSpec> AgentSkillToolEngine::specs() {
     return {AgentToolSpec{
         QStringLiteral("skill.load"),
         QCoreApplication::translate("AgentSkillToolEngine", "加载 skill 手册"),
-        QStringLiteral(
-            "Load one built-in skill playbook by id and return its full text. Call this before "
-            "acting on a task the Skills index lists; skip ids the launcher already attached "
-            "(they appear under an \"Attached skill:\" heading). Local read-only, no approval."),
+        QStringLiteral("Load a built-in skill playbook by id from the Skills index. Skip ids "
+                       "already attached under \"Attached skill:\"."),
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("id")}, {{QStringLiteral("id"), idSchema()}})}};
 }

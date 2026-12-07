@@ -64,11 +64,10 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     QList<AgentToolSpec> list;
     list.append(spec(
         QStringLiteral("mods.analyzeCompatibility"), QCoreApplication::translate("AgentModToolEngine", "模组兼容性分析"),
-        QStringLiteral("读每个模组 JAR 的本地声明（加载器/游戏版本/Java/前置），对照实例判断"  // i18n-ignore
-                       "加载器不匹配、版本不兼容、缺前置、重复、文件损坏；offline=false 时"  // i18n-ignore
-                       "经确认后把 SHA-1 发给 Modrinth 补平台结论。"  // i18n-ignore
-                       "issues 只返回前 20 条，其余用 mods.listIssues 按 nextOffset 取。"  // i18n-ignore
-                       "文件清单用 artifact.read 读取 filesArtifactId。"),  // i18n-ignore
+        QStringLiteral("读各模组 JAR 的本地声明，对照实例查加载器不匹配、版本不兼容、缺前置、"  // i18n-ignore
+                       "重复、损坏；offline=false 时把 SHA-1 发给 Modrinth 补平台结论。"  // i18n-ignore
+                       "issues 只回前 20 条，其余用 mods.listIssues；文件清单用 artifact.read "  // i18n-ignore
+                       "读 filesArtifactId。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({}, {{QStringLiteral("offline"), boolField()}})));
     list.append(spec(
@@ -80,10 +79,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.dependencyGraph"),
         QCoreApplication::translate("AgentModToolEngine", "模组依赖图"),
-        QStringLiteral("按需取依赖图：节点是哪个文件提供哪些 id（自己的 id + provides + 嵌套 JAR），"  // i18n-ignore
-                       "边带语义（depends / breaks / provides / nested）、声明原文的版本区间与本地判定"  // i18n-ignore
-                       "（yes / no / unknown）。可传 modIds + depth 只取子图。"  // i18n-ignore
-                       "graphRef 绑清单指纹：模组变了旧图就作废。"),  // i18n-ignore
+        QStringLiteral("取依赖图：节点是文件提供的 id（含 provides 与嵌套 JAR），"  // i18n-ignore
+                       "边是 depends/breaks/provides/nested，带版本区间与本地判定 yes/no/unknown。"  // i18n-ignore
+                       "传 modIds + depth 只取子图；模组变了 graphRef 作废。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({}, {{QStringLiteral("modIds"),
                            QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
@@ -96,10 +94,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.listIssues"),
         QCoreApplication::translate("AgentModToolEngine", "模组兼容性问题"),
-        QStringLiteral("按 graphRef 分页取 mods.analyzeCompatibility 的问题列表"  // i18n-ignore
-                       "（已按严重度排序并去重）。offset 默认 0，翻页取上一页的 nextOffset；"  // i18n-ignore
-                       "nextOffset 为 null 表示没有下一页。graphRef 绑清单指纹："  // i18n-ignore
-                       "模组变了需重新分析。"),  // i18n-ignore
+        QStringLiteral("按 graphRef 分页取 mods.analyzeCompatibility 的问题（按严重度排序、"  // i18n-ignore
+                       "已去重）。翻页传上一页的 nextOffset，null 表示没有下一页；"  // i18n-ignore
+                       "模组变了要重新分析。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("graphRef")},
                      {{QStringLiteral("graphRef"), stringField(QStringLiteral("string"), 40)},
@@ -113,10 +110,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.listVersions"),
         QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
-        QStringLiteral("列出这个项目在当前 Minecraft 版本与加载器下的可用版本（新到旧，最多 100 条）："  // i18n-ignore
-                       "versionId / 版本号 / 支持的游戏版本与加载器 / 文件（主文件、sha1、大小）/"  // i18n-ignore
-                       "依赖（required / optional / incompatible / embedded）。**不返回下载地址**，"  // i18n-ignore
-                       "地址由 mods.installFix 本地解析。"),  // i18n-ignore
+        QStringLiteral("列出项目在当前游戏版本与加载器下的可用版本（新到旧，最多 100 条）："  // i18n-ignore
+                       "versionId、版本号、支持版本、主文件 sha1 与大小、依赖类型。"  // i18n-ignore
+                       "不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("projectId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
@@ -131,9 +127,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.resolveProject"),
         QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
-        QStringLiteral("把本地模组文件解析成平台项目号：按 mod id 或文件名找到 mods/ 下的 jar，"  // i18n-ignore
-                       "算 SHA-1，再让 Modrinth 按哈希认领（**不按名字猜**）。"  // i18n-ignore
-                       "返回 modId / fileName / sha1 / projectId / versionId；认不出就明确说没认出。"),  // i18n-ignore
+        QStringLiteral("按 modId 或 fileName 找到 mods/ 下的 jar，用 SHA-1 让 Modrinth 认领平台项目，"  // i18n-ignore
+                       "不按名字猜。返回 modId、fileName、sha1、projectId、versionId；"  // i18n-ignore
+                       "认不出回 not_found。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({},
                      {{QStringLiteral("modId"), stringField(QStringLiteral("string"), 80)},
@@ -141,10 +137,10 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.resolveCompatibleSet"),
         QCoreApplication::translate("AgentModToolEngine", "求解兼容版本集"),
-        QStringLiteral("给定要装的模组（projectId + modId），拉每个项目的候选版本，再在本地"  // i18n-ignore
-                       "做确定性的约束求解：depends / breaks / 嵌套 provides / 游戏版本 / 加载器。"  // i18n-ignore
-                       "目标是少禁用、少改动；无解时回具体没满足的约束（errorCode=no_solution），不猜版本号。"  // i18n-ignore
-                       "换不出 mod id 的项目号记进 unknownMapping，按不认识处理，不当缺前置。"),  // i18n-ignore
+        QStringLiteral("给定要装的模组（projectId，可带 modId），拉候选版本后在本地按 "  // i18n-ignore
+                       "depends/breaks/provides/游戏版本/加载器求解，尽量少禁用、少改动。"  // i18n-ignore
+                       "无解回 errorCode=no_solution 并列出未满足的约束；对不上 mod id 的项目"  // i18n-ignore
+                       "记进 unknownMapping，不算缺前置。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("targets")},
                      {{QStringLiteral("targets"),
@@ -172,9 +168,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                       {QStringLiteral("allowDisable"), boolField()}})));
     list.append(spec(
         QStringLiteral("mods.installFix"), QCoreApplication::translate("AgentModToolEngine", "修复模组文件"),
-        QStringLiteral("只接受 projectId/versionId/expectedSha1：本地解析下载地址，下载到暂存目录，"  // i18n-ignore
-                       "校验大小和 SHA-1 后写进事务工作区（可补齐必需前置）；没有活动事务时拒绝。"  // i18n-ignore
-                       "replace 列出装完要删掉的旧文件名，换版本时与安装合成一步。"),  // i18n-ignore
+        QStringLiteral("按 projectId（可加 versionId、expectedSha1）下载平台文件，校验大小与 SHA-1 "  // i18n-ignore
+                       "后写进事务工作区，可补齐必需前置；不收下载地址，必须有活动事务。"  // i18n-ignore
+                       "replace 填装完要删的旧文件名，换版本一步完成。"),  // i18n-ignore
         AgentRisk::Write,
         objectSchema({QStringLiteral("projectId"), QStringLiteral("workspaceId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},

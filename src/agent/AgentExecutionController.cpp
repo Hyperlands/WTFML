@@ -216,7 +216,8 @@ QJsonArray AgentExecutionController::schemas() const {
         AgentToolSpec spec;
         spec.name = name;
         spec.description = description;
-        spec.schema = schema;
+        // 与复合引擎一致：发给模型的 schema 去掉纯校验用的长度/下限约束（#317 工具定义压缩）。
+        spec.schema = AgentToolRegistry::modelSchema(schema);
         result.append(toolSchemaShape(spec));
     };
     append(budgetToolName(),
@@ -224,9 +225,9 @@ QJsonArray AgentExecutionController::schemas() const {
                           "Use it only when you really need to look up the same thing again."),
            budgetSchema());
     append(blockedToolName(),
-           QStringLiteral("Mark the current subtask as blocked: a missing tool capability, missing permission, "
-                          "missing information, or a hard error on the last attempt. "
-                          "After marking it, do not keep retrying the same approach."),
+           QStringLiteral("Mark the current subtask blocked (missing tool, permission or "
+                          "information, or a non-retryable error); then stop retrying that "
+                          "approach."),
            blockedSchema());
     return result;
 }
