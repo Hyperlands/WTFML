@@ -7,6 +7,7 @@
   `AgentPromptLibrary` 里的 `Q_INIT_RESOURCE(agent)` 负责静态库场景的显式初始化。
 
   新增或改名提示词时，必须同时改这里和 `src/agent/AgentSkill.cpp` 的 prompt id；
+  内置 skill 放 `skills/<id>.md`，同样要登记在这里；
   `tools/check-agent-release.ps1` 会比对目录与清单。
 
   按需加载的内置 skill（#317 E1）放 `assets/agent/skills/<id>.md`，资源路径
@@ -16,12 +17,20 @@
 <RCC version="1.0">
     <qresource prefix="/agent">
         <file alias="prompts/common.md">prompts/common.md</file>
+        <file alias="prompts/core.md">prompts/core.md</file>
         <file alias="prompts/general.md">prompts/general.md</file>
         <file alias="prompts/crash_rescue.md">prompts/crash_rescue.md</file>
         <file alias="prompts/play.md">prompts/play.md</file>
         <file alias="prompts/repair_protocol.md">prompts/repair_protocol.md</file>
         <file alias="prompts/compaction.md">prompts/compaction.md</file>
         <file alias="prompts/README.md">prompts/README.md</file>
+        <file alias="skills/crash-rescue.md">skills/crash-rescue.md</file>
+        <file alias="skills/repair-plan.md">skills/repair-plan.md</file>
+        <file alias="skills/install-resources.md">skills/install-resources.md</file>
+        <file alias="skills/mod-maintenance.md">skills/mod-maintenance.md</file>
+        <file alias="skills/upgrade.md">skills/upgrade.md</file>
+        <file alias="skills/inspection.md">skills/inspection.md</file>
+        <file alias="skills/play.md">skills/play.md</file>
         <file alias="knowledge/crash_rules.json">knowledge/crash_rules.json</file>
         <file alias="knowledge/launch_milestones.json">knowledge/launch_milestones.json</file>
         <file alias="knowledge/README.md">knowledge/README.md</file>
