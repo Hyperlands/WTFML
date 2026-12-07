@@ -2,14 +2,17 @@
  * @file AgentSkillLibraryTests.cpp
  * @brief #317 E1 skill 底座：文件头校验、索引、skill.load、加载记账与自动附上。
  *
- * 正式 skill 文件由 E2 写；这里的 skill 全部落在临时目录，用
- * `AgentSkillLibrary::setResourceRootForTest()` 指过去，不进 `assets/agent/agent.qrc`。
+ * 底座用例的 skill 全部落在临时目录，用 `AgentSkillLibrary::setResourceRootForTest()` 指过去，
+ * 不进 `assets/agent/agent.qrc`；文件末尾 E2 一组用例改回默认根，查正式的 `assets/agent/skills/`。
  */
 
 #include "Support.hpp"
 
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentExecutionController.hpp"
+#include "agent/AgentKnowledgeRules.hpp"
+#include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentPromptLibrary.hpp"
 #include "agent/AgentRepairState.hpp"
 #include "agent/AgentSessionStateBlock.hpp"
 #include "agent/AgentSkill.hpp"
@@ -21,6 +24,7 @@
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QStringList>
 #include <QTemporaryDir>
 
@@ -43,6 +47,73 @@ Agent::ToolCall skillCall(const QString &id, const QString &callId = QStringLite
     call.name = QStringLiteral("skill.load");
     call.arguments = QJsonObject{{QStringLiteral("id"), id}};
     return call;
+}
+
+/// #317 E2：正式 skill（`assets/agent/skills/`，经 qrc 内嵌）与常驻段 `core.md`。
+void runOfficialSkillChecks() {
+    // 资源里登记的 skill 与源码目录里的文件一一对应（少登记、多登记都算错）。
+    QStringList onDisk = QDir(QStringLiteral(REPO_ROOT_PATH) + QStringLiteral("/assets/agent/skills"))
+                             .entryList(QStringList{QStringLiteral("*.md")}, QDir::Files, QDir::Name);
+    for (QString &name : onDisk) name.chop(3);
+    const QStringList registered = AgentSkillLibrary::registeredIds();
+    check(registered.size() == 7 && registered == onDisk, "正式 skill：注册表与 assets/agent/skills 一一对应",
+          registered.join(QLatin1Char(',')) + QStringLiteral(" vs ") + onDisk.join(QLatin1Char(',')));
+
+    // 反引号里 `ns.name` 形态的词：命名空间是工具命名空间的，必须是注册表里的工具；
+    // 设置键（`memory.xmx`）与文件名（`options.txt`）不算工具。
+    QStringList namespaces;
+    for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+        const QString ns = spec.name.section(QLatin1Char('.'), 0, 0);
+        if (!namespaces.contains(ns)) namespaces.append(ns);
+    }
+    const QStringList settingsKeys = AgentLauncherTools::settingsKeys();
+    const QRegularExpression toolRef(QStringLiteral("`([a-z]+)\\.([A-Za-z]+)`"));
+    const AgentKnowledge::CrashRuleSet rules = AgentKnowledge::loadCrashRules();
+    check(!rules.rules.isEmpty(), "正式 skill：崩溃规则可读（签名检查的前提）");
+
+    for (const QString &id : registered) {
+        QString problem;
+        const AgentSkillDoc doc = AgentSkillLibrary::load(id, &problem);
+        check(doc.ok() && doc.id == id && doc.version > 0 && !doc.when.isEmpty() &&
+                  !doc.when.contains(QLatin1Char('\n')),
+              QStringLiteral("正式 skill：%1 能加载、文件头合法").arg(id), problem);
+        if (!doc.ok()) continue;
+
+        QStringList unknown;
+        auto it = toolRef.globalMatch(doc.text);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch match = it.next();
+            const QString name = match.captured(1) + QLatin1Char('.') + match.captured(2);
+            if (!namespaces.contains(match.captured(1)) || settingsKeys.contains(name)) continue;
+            // 预算与受阻上报由执行控制器自己提供，不在 builtins() 里。
+            const bool controllerTool = name == AgentExecutionController::budgetToolName() ||
+                                        name == AgentExecutionController::blockedToolName();
+            if (!controllerTool && AgentToolRegistry::find(name).name != name && !unknown.contains(name)) {
+                unknown.append(name);
+            }
+        }
+        check(unknown.isEmpty(), QStringLiteral("正式 skill：%1 引用的工具都在注册表里").arg(id),
+              unknown.join(QStringLiteral(", ")));
+
+        // 沿用 AgentSkillsTests 的规则：知识库里 ≥ 8 字符的签名串不许出现在提示词里。
+        QStringList leaked;
+        for (const AgentKnowledge::CrashRule &rule : rules.rules) {
+            for (const QString &needle : rule.match) {
+                if (needle.size() >= 8 && doc.text.contains(needle)) leaked.append(needle);
+            }
+        }
+        check(leaked.isEmpty(), QStringLiteral("正式 skill：%1 没有崩溃签名").arg(id),
+              leaked.join(QStringLiteral("; ")));
+    }
+
+    // 常驻段预算：core.md + 一个空行 + 索引 ≤ 6 KB。
+    QString problem;
+    const AgentPrompt core = AgentPromptLibrary::load(QStringLiteral("core"), &problem);
+    const QString index = AgentSkillLibrary::indexText();
+    check(core.ok(), "常驻段：core.md 能加载", problem);
+    check(index.count(QStringLiteral("\n- ")) == registered.size(), "常驻段：索引每个 skill 一行", index);
+    const qsizetype resident = core.text.trimmed().toUtf8().size() + 2 + index.toUtf8().size();
+    check(core.ok() && resident <= 6144, "常驻段：core.md + 索引 ≤ 6 KB", QString::number(resident));
 }
 
 }  // namespace
@@ -268,4 +339,5 @@ void runAgentSkillLibraryTests() {
     }
 
     AgentSkillLibrary::resetResourceRoot();
+    runOfficialSkillChecks();
 }

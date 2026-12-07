@@ -287,8 +287,10 @@ $corePrompt = Join-Path $promptDir 'core.md'
 if (Test-Path -LiteralPath $corePrompt) {
     $coreBytes = [IO.File]::ReadAllBytes($corePrompt)
     if ([Array]::IndexOf($coreBytes, [byte]13) -ge 0) { $violations.Add('core.md 不是 LF 换行') }
-    # shortcut: 索引的标题与引导句由代码生成，这里按 400 字节预留；E1 定稿后改成照它的实际文本算。
-    $resident = $coreBytes.Length + 400 + $skillIndexBytes
+    # 索引标题与引导句照抄 AgentSkillLibrary::indexText()（改那里要同步这里）；core 与索引之间按一个空行算。
+    $indexHead = "## Skills`n" + 'Built-in playbooks. Load one with `skill.load` before acting on that kind of task. ' +
+                 'The launcher may already have attached one (under an "Attached skill:" heading); do not load it again.' + "`n"
+    $resident = $coreBytes.Length + 2 + [Text.Encoding]::UTF8.GetByteCount($indexHead) + $skillIndexBytes - 1
     if ($resident -gt 6144) {
         $violations.Add("常驻段（core.md + skill 索引）超过预算 6144 字节：$resident")
     }

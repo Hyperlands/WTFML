@@ -27,6 +27,7 @@ An execution controller sits between you and the tools. It checks arguments agai
 
 ## Writes
 
+- Before a repair that writes files, mods, or settings, load the `repair-plan` skill with `skill.load` unless it is already attached.
 - `fs.write`, `mods.setEnabled`, `mods.installFix`, and `mods.remove` work only inside a repair transaction: call `repair.begin` first, then pass its `workspaceId` to every write. A write without `workspaceId` is refused. While a transaction is open, `settings.set` also needs `workspaceId`.
 - One instance has at most one active transaction. Never open a second one for the same attempt.
 - Never open the source save. World files are checked only in a workspace copy.
