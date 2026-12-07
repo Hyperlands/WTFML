@@ -943,10 +943,6 @@ Select "Sign out" to try again.</translation>
             <translation>Couldn't save instance lock setting: %1</translation>
         </message>
         <message>
-            <source>崩溃急救模式的提示词不可用，请重启启动器后再试。</source>
-            <translation>The Crash rescue prompt isn't available; restart the launcher and try again.</translation>
-        </message>
-        <message>
             <source>「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
 
 %2</source>
@@ -963,12 +959,8 @@ Select "Sign out" to try again.</translation>
             <translation>Confirm each step</translation>
         </message>
         <message>
-            <source>「启动游戏」模式的提示词不可用，请重启启动器后再试。</source>
-            <translation>The Launch Game prompt is unavailable. Restart the launcher and try again.</translation>
-        </message>
-        <message>
-            <source>当前模式的提示词不可用，请重启启动器后再试。</source>
-            <translation>The prompt for the current mode isn't available; restart the launcher and try again.</translation>
+            <source>智能体提示词不可用，请重启启动器后再试。</source>
+            <translation>The Agent prompt isn't available; restart the launcher and try again.</translation>
         </message>
         <message>
             <source>是否开启 Auto-safe</source>
@@ -1163,10 +1155,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>崩溃急救 · %1</source>
             <translation>Crash rescue · %1</translation>
-        </message>
-        <message>
-            <source>Auto-safe 在启动游戏模式里不可用。</source>
-            <translation>Auto-safe is not available in Play mode.</translation>
         </message>
         <message>
             <source>等待事务</source>
@@ -2571,10 +2559,6 @@ Location: %4
         <message>
             <source>修复事务 %1 进行中，不能直接往原实例装资源。请在事务里用 mods.installFix 并带 workspaceId。</source>
             <translation>Repair transaction %1 in progress; install with mods.installFix inside the transaction and pass workspaceId instead of writing to the original instance.</translation>
-        </message>
-        <message>
-            <source>崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，再在事务里用 mods.installFix 并带 workspaceId。</source>
-            <translation>Crash Rescue mode can't install into the original instance: open a transaction with repair.begin, then use mods.installFix inside it with workspaceId.</translation>
         </message>
         <message>
             <source>安装已取消。</source>

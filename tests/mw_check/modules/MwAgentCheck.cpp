@@ -1455,6 +1455,12 @@ int MwAgentChecks(QApplication &app) {
         check(fake.lastRequest.messages.constLast().modelContext.contains(
                   QStringLiteral("Surface: HUD (small window). Keep replies to at most two short sentences.")),
               "HUD 消息带 Surface 一行（modelContext 随消息发出）");
+        // #317 E3：play 手册随第一条 HUD 消息附上，之后就靠 `loadedSkills` 去重。
+        // E6 之后 HUD 跟随智能体页当前会话，这条消息不一定是会话里的第一条，所以看**发出去的那一份**。
+        check(fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Attached skill: play")),
+              "HUD 第一条消息附上 play 手册",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
         // 去掉 `play` 模式后 HUD 也有工作流，状态行照常显示（#317 E3）。
         AgentSession hudSession;
         QString hudProblem;
@@ -1462,12 +1468,6 @@ int MwAgentChecks(QApplication &app) {
                                                &hudProblem) &&
                   hudSession.meta.skill == QStringLiteral("general"),
               "HUD 会话在盘上记着唯一的会话定义", hudProblem);
-        check(!hudSession.messages.isEmpty() &&
-                  hudSession.messages.constFirst().modelContext.contains(
-                      QStringLiteral("Attached skill: play")),
-              "HUD 第一条消息附上 play 手册",
-              hudSession.messages.isEmpty() ? QString()
-                                            : hudSession.messages.constFirst().modelContext.left(80));
 
         // #317 E6：离开智能体页不再打断正在跑的回合（无论是 HUD 还是完整界面发起的）。
         fake.holdNext = true;

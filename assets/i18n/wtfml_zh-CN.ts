@@ -863,10 +863,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>崩溃急救模式的提示词不可用，请重启启动器后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
 
 %2</source>
@@ -881,11 +877,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「启动游戏」模式的提示词不可用，请重启启动器后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前模式的提示词不可用，请重启启动器后再试。</source>
+            <source>智能体提示词不可用，请重启启动器后再试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1069,10 +1061,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>崩溃急救 · %1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 在启动游戏模式里不可用。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2471,10 +2459,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>修复事务 %1 进行中，不能直接往原实例装资源。请在事务里用 mods.installFix 并带 workspaceId。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，再在事务里用 mods.installFix 并带 workspaceId。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

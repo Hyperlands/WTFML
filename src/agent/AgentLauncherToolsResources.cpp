@@ -255,8 +255,8 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
         QCoreApplication::translate("AgentLauncherTools", "安装资源"),
         QStringLiteral("按 projectId 把模组、资源包或光影装进当前会话锁定的实例（按实例版本与"  // i18n-ignore
                        "加载器挑兼容版，必需前置一并安装，不收 query）；每次都要玩家确认，"  // i18n-ignore
-                       "计划批准也不覆盖；只新增文件、不覆盖或替换已装版本。修复事务进行中、或崩溃"  // i18n-ignore
-                       "急救模式下都直接拒绝（修复里补前置或换版本请先 repair.begin，再用事务内的"  // i18n-ignore
+                       "计划批准也不覆盖；只新增文件、不覆盖或替换已装版本。修复事务进行中直接"  // i18n-ignore
+                       "拒绝（修复里补前置或换版本请先 repair.begin，再用事务内的"  // i18n-ignore
                        "mods.installFix 带 workspaceId）；结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
         AgentRisk::Write,
         QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},

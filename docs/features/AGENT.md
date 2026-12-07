@@ -723,7 +723,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 
 提示词与知识分三层：常驻系统提示在 `assets/agent/prompts/core.md`，按需操作手册在 `assets/agent/skills/<id>.md`，诊断知识（崩溃签名、规则 id、置信度、建议验证、里程碑）在 `assets/agent/knowledge/*.json`。`compaction.md` 仅用于摘要压缩请求，不进主对话前缀。提示词不背崩溃类型表，只引用清单里存在的工具。
 
-`AgentPromptLibrary::composeCore()` 从 Qt 资源 `:/agent/prompts/core.md` 加载常驻段，空行后拼上 `AgentSkillLibrary::indexText()` 生成的 skill 索引；`AgentSkill.cpp` 只留唯一的 `general` 定义、工具白名单和 `promptVersion`。资源缺失、为空、不是 UTF-8 或超过预算时提示词不可用，发送前报错，不回退成空提示。这些校验针对编译进程序的资源，原文不翻译（行尾 `// i18n-ignore`）；界面上由控制器给兜底文案（「智能体的提示词不可用，请重启启动器后再试。」），细节写进启动器日志。
+`AgentPromptLibrary::composeCore()` 从 Qt 资源 `:/agent/prompts/core.md` 加载常驻段，空行后拼上 `AgentSkillLibrary::indexText()` 生成的 skill 索引；`AgentSkill.cpp` 只留唯一的 `general` 定义、工具白名单和 `promptVersion`。资源缺失、为空、不是 UTF-8 或超过预算时提示词不可用，发送前报错，不回退成空提示。这些校验针对编译进程序的资源，原文不翻译（行尾 `// i18n-ignore`）；界面上由控制器给兜底文案（「智能体提示词不可用，请重启启动器后再试。」），细节写进启动器日志。
 
 | 预算 | 上限 |
 | --- | --- |
