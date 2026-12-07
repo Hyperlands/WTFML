@@ -437,13 +437,13 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     ensureIncident();
     const QString internal = AgentToolRegistry::internalName(call.name);
 
-    // 0a. 工具根本不存在：这一条比"模式不允许"更准确，先判。
+    // 0a. 工具根本不存在：这一条比"权限档不允许"更准确，先判。
     const bool ownTool = internal == budgetToolName() || internal == blockedToolName();
     if (!ownTool && (m_inner == nullptr || !m_inner->handles(internal))) {
         AgentToolResult unknown;
         unknown.status = AgentToolResult::Status::Error;
         // 候选取自**这次真下发了的**工具表：registry 里登记且技能白名单放行的，加上眼下
-        // 真可用的 MCP 工具（它们不在静态注册表里）。以前从注册表全量里挑，play 模式下会
+        // 真可用的 MCP 工具（它们不在静态注册表里）。以前从注册表全量里挑，按 play 白名单时会
         // 推荐被禁用的 `resources_search`，也永远推荐不到 MCP 工具（#294-3）。
         const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
         const auto usable = [&skill](const QString &name) {
@@ -512,7 +512,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             denied.summary = verdict.reason;
             denied.error.kind = Agent::ErrorKind::ToolError;
             denied.error.message = denied.summary;
-            // 模式白名单拒绝：这个模式里根本不给这条能力，授权也解不开，只能换一条路。
+            // 技能白名单拒绝：这个会话里根本不给这条能力，授权也解不开，只能换一条路。
             denied.data = QJsonObject{
                 {QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
                 {QStringLiteral("cardReason"), verdict.playerReason},

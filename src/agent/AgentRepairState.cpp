@@ -242,7 +242,7 @@ State State::fromJson(const QJsonObject &object) {
         state.crashKey = nested.value(QStringLiteral("crashKey")).toString();
         state.crashAt = nested.value(QStringLiteral("crashAt")).toString();
     } else {
-        // schema 1 迁移：起因记 "legacy"，开始时间留空（旧档没记），模式取 `skill`。
+        // schema 1 迁移：起因记 "legacy"，开始时间留空（旧档没记），`mode` 取 `skill`。
         state.incidentId = object.value(QStringLiteral("incidentId")).toString();
         state.incidentReason = QString::fromLatin1(Reason::kLegacy);
         state.skill = object.value(QStringLiteral("skill")).toString();

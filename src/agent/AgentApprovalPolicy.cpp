@@ -261,7 +261,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     //    逐次确认（决定 2），见第 5b、5c 段。
     if (context.checkWorkflowGate) {
         if (!context.skill.allows(name)) {
-            // #317 E3：没有模式了。白名单外的原因按工具给 —— 两个例外是设置没开，其余是真没有。
+            // #317 E3：只剩一种会话。白名单外的原因按工具给 —— 两个例外是设置没开，其余是真没有。
             if (name == QStringLiteral("command.diagnose")) {
                 return block(BlockKind::WorkflowGate,
                              QCoreApplication::translate(
@@ -519,7 +519,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
 }
 
 Decision decide(const QString &toolName, AgentRisk risk, bool egressNeedsConfirmation) {
-    // 方案 P9/P10：`play.*` 只出现在 `play` 技能的白名单里，按工具名特判就等于按模式限定。
+    // 方案 P9/P10：`play.*` 只出现在 `play` 技能的白名单里，按工具名特判就等于按技能限定。
     // 启动已有实例与启动器自家的平台查询都自动；新建实例是「确认一次」，逐次审批。
     if (toolName.startsWith(QStringLiteral("play."))) {
         return toolName == QStringLiteral("play.install") ? Decision::PerAction : Decision::Auto;

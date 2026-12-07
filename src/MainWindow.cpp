@@ -414,7 +414,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_downloadQueue = new DownloadQueueController(*this);
     // #130：智能体控制器建得比任务中心早，账本在这里补接。
     if (m_agentController != nullptr) m_agentController->setTaskManager(m_activityCenter->tasks());
-    // 「启动游戏」模式（HUD 输入框交给 play 技能）：宿主接到实例清单、启动与那两条安装入口上；
+    // play 技能（「启动游戏」，HUD 输入框交给它）：宿主接到实例清单、启动与那两条安装入口上；
     // 「确认一次就装完再启动」那一条只放内存（方案 §6.1、§6.3）。
     m_playAfterInstall = new PlayAfterInstall(this);
     m_playAfterInstall->setTaskManager(m_activityCenter->tasks());

@@ -1,6 +1,6 @@
 /**
  * @file AgentPageBuild.cpp
- * @brief 智能体页的构造分段：页头、对话流、模式行、输入岛、会话抽屉与接线（见 AgentPage.hpp）。
+ * @brief 智能体页的构造分段：页头、对话流、胶囊行、输入岛、会话抽屉与接线（见 AgentPage.hpp）。
  *
  * 构造函数只按顺序调用这几个 build 函数；每段的父子关系、间距和先后与拆开前一致。
  */

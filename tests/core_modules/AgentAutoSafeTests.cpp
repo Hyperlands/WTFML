@@ -112,7 +112,7 @@ Agent::ToolCall workspaceWriteCall(const QString &workspaceId) {
                     {QStringLiteral("workspaceId"), workspaceId}});
 }
 
-/// 事务来源用例的夹具：崩溃急救模式下开着 Auto-safe，事务与工作区由外部来源提供
+/// 事务来源用例的夹具：崩溃处置（附 crash-rescue 技能）下开着 Auto-safe，事务与工作区由外部来源提供
 /// （#209 B2-3：不再由 `bindTransaction` 自己绑一份副本）。
 struct TransactionSourceRig {
     explicit TransactionSourceRig(bool withSource) {

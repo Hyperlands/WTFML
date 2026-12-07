@@ -312,7 +312,7 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
         if (problem != nullptr) *problem = message;
         return false;
     };
-    // 计划不再是写操作的前提：任何不是 `play` 的模式都可以提交，批准一次覆盖计划内多步。
+    // 计划不再是写操作的前提：任何会话都可以提交，批准一次覆盖计划内多步。
     if (goal.trimmed().isEmpty()) {
         // 模板给全：`goal` 是顶层字段，不在 steps 里。
         return fail(QCoreApplication::translate(

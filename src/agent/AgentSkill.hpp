@@ -29,7 +29,7 @@ struct AgentSkill {
     int promptVersion = 1;
     /// 非空 = 资源缺失/为空/超限/编码错误，技能不可用；调用方不要下发空提示。
     QString promptProblem;
-    /// 工具内部名白名单。空 = 不限制（只有"没有模式"的测试夹具会这样）；
+    /// 工具内部名白名单。空 = 不限制（只有不收窄白名单的测试夹具会这样）；
     /// 生产里是显式清单。末尾带 `*` 的条目按前缀放行（`mcp__*`）。
     QStringList allowedTools;
     bool readOnly = true;

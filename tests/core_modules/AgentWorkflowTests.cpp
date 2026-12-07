@@ -780,7 +780,7 @@ void runAgentWorkflowTests() {
               "工作流：自动认出的验证步回写进计划（计划卡上看得到）");
     }
 
-    // ---------- 只读模式禁止写 ----------
+    // ---------- 只读会话禁止写 ----------
     AgentWorkflow third;
     AgentSkill readOnlyVariant = AgentSkillRegistry::find(QStringLiteral("general"));
     readOnlyVariant.readOnly = true;  // 生产里没有只读技能了，这里直接构造覆盖这条分支
@@ -799,7 +799,7 @@ void runAgentWorkflowTests() {
           "工作流：只读模式拒绝写工具");
     check(writeStub.calls == 0, "工作流：只读模式下写工具没执行");
 
-    // ---------- 提交计划不再按模式拦：主入口里能走计划卡 ----------
+    // ---------- 提交计划不再按会话拦：主入口里能走计划卡 ----------
     {
         AgentWorkflow mainWorkflow;
         mainWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
@@ -880,14 +880,14 @@ void runAgentWorkflowTests() {
 
     // ---------- 复合闸的错误码：拦下来的原因决定码 ----------
     //
-    // 同一个 `gate()` 拦下有三类原因，给模型的下一步完全不同：模式不支持要换路，
+    // 同一个 `gate()` 拦下有三类原因，给模型的下一步完全不同：会话不支持要换路，
     // 计划没批 / 工作流已失败要先去补那一步。全落回 `unknown` 时模型只能盲猜。
     {
         const auto codeOf = [](const AgentToolResult &result) {
             return result.data.value(QStringLiteral("errorCode")).toString();
         };
 
-        // ① 白名单外没有这条路：去模式后白名单是全部内置工具，所以这里的「白名单外」
+        // ① 白名单外没有这条路：只剩一种会话后白名单是全部内置工具，所以这里的「白名单外」
         //    只剩只读变体那一种（见 ③）。原来用 `play.*` 构造，现在 `play.*` 也在白名单里了。
 
         // ② 计划外的写：缺的是「先提交计划等批准」这一步 —— 现在按逐次确认交出审批卡，
@@ -912,7 +912,7 @@ void runAgentWorkflowTests() {
             composite.cancelPending();
         }
 
-        // ③ 只读模式里的写：模式不支持，不是缺上下文。
+        // ③ 只读会话里的写：会话不支持，不是缺上下文。
         {
             AgentWorkflow wf;
             AgentSkill readOnlyVariant = AgentSkillRegistry::find(QStringLiteral("general"));

@@ -94,7 +94,7 @@ Context planContext() {
     return context;
 }
 
-/// 计划外：修复模式里计划没批准、不是当前这一步，或参数对不上。
+/// 计划外：修复处置里计划没批准、不是当前这一步，或参数对不上。
 Context planOutsideContext() {
     Context context = planContext();
     context.planCovers = false;
@@ -683,7 +683,7 @@ void runAgentApprovalMatrixTests() {
                     planOutsideContext());
     }
 
-    // 平台查询、联网、play 模式，以及 Auto-safe 覆盖不到的类型。
+    // 平台查询、联网、play 技能，以及 Auto-safe 覆盖不到的类型。
     {
         Context context = directContext();
         context.modPlatformSessionApproved = true;

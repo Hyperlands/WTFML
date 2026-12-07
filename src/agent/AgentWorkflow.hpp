@@ -54,7 +54,7 @@ public:
     QString stageName() const;
     /// 只供界面显示的阶段名；`stageName()` 是给模型和记录用的内部名。
     QString stageLabel() const;
-    /// 工作流一直在工作：只剩一种会话之后，没有「启动游戏」那种没有完成闸的模式。
+    /// 工作流一直在工作：只剩一种会话，没有哪一种会话缺完成闸。
     bool active() const { return true; }
     bool readOnly() const { return m_skill.readOnly; }
     bool requiresPlan() const { return m_skill.requiresPlan; }

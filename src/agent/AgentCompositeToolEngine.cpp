@@ -251,7 +251,7 @@ AgentApprovalPolicy::Context AgentCompositeToolEngine::policyContext(const Agent
 
 AgentCompositeToolEngine::GateDecision AgentCompositeToolEngine::gate(
     const Agent::ToolCall &call) const {
-    // 白名单、只读模式与失败阶段由统一审批入口判断；这里只保留结果映射。
+    // 白名单、只读与失败阶段由统一审批入口判断；这里只保留结果映射。
     // 顺手把判闸用的 `context` 交回调用方，`invoke()` 按它定错误码，不再重判一遍。
     GateDecision decision;
     Agent::ToolCall routed = call;
@@ -269,7 +269,7 @@ AgentCompositeToolEngine::GateDecision AgentCompositeToolEngine::gate(
 namespace {
 
 /// gate() 拦截按原因分码。拦与不拦由 `AgentApprovalPolicy::decide()` 决定，这里只挑码：
-/// 当前模式根本不支持（技能白名单外、只读模式里的写）→ `unsupported_operation`；
+/// 当前会话根本不支持（技能白名单外、只读会话里的写）→ `unsupported_operation`；
 /// 计划未批 / 步序不符 / 工作流已失败 → `missing_required_context`（补上下一步就能接着调）。
 QString workflowGateErrorCode(const QString &internalName,
                               const AgentApprovalPolicy::Context &context) {

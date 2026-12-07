@@ -419,7 +419,7 @@ void runAgentExecutionControllerTests() {
               badArgs.data.value(QStringLiteral("errorCode")).toString());
 
         AgentWorkflow workflow;
-        // 生产里没有只读模式了；把白名单收窄成一条，钉住「白名单拒掉的没派发」这条分支。
+        // 生产里没有只读会话了；把白名单收窄成一条，钉住「白名单拒掉的没派发」这条分支。
         AgentSkill restricted = AgentSkillRegistry::find(QStringLiteral("general"));
         restricted.allowedTools = QStringList{QStringLiteral("diagnostics.startup")};
         workflow.setSkill(restricted);
@@ -710,7 +710,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        // 生产里每个模式的白名单都不含这条以外的工具；把白名单收窄成一条，钉住控制器这层的拦截。
+        // 生产里那一份白名单不含这条以外的工具；把白名单收窄成一条，钉住控制器这层的拦截。
         AgentSkill narrow = AgentSkillRegistry::find(QStringLiteral("general"));
         narrow.allowedTools = QStringList{QStringLiteral("diagnostics.startup")};
         workflow.setSkill(narrow);
@@ -752,7 +752,7 @@ void runAgentExecutionControllerTests() {
             check(suggested.status == AgentToolResult::Status::Error &&
                       suggested.summary.contains(QStringLiteral("logs_tail")),
                   "#290/#294-3 白名单里的工具照旧给出最相近的线上名", suggested.summary);
-            // 去模式后白名单是全部内置工具：play.* 也能被推荐（#317 E3）。
+            // 只剩一种会话后白名单是全部内置工具：play.* 也能被推荐（#317 E3）。
             AgentExecutionController play;
             play.setEngine(&wide);
             play.setWorkflow(&openWorkflow);

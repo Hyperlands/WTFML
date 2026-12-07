@@ -1,6 +1,6 @@
 /**
  * @file AgentPlayToolEngine.hpp
- * @brief 「启动游戏」模式的 7 个工具：列实例、启动、查版本/整合包、确认一次后安装。
+ * @brief play 技能（「启动游戏」）的 7 个工具：列实例、启动、查版本/整合包、确认一次后安装。
  *
  * 只认 `AgentPlayHost`（B6 实现）；同步工具直接回结果，其余先回 `Status::Pending`，
  * 终态经 `AgentToolSink` 交回，写法照 `AgentTestLaunchToolEngine`。

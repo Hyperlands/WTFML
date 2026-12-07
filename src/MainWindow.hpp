@@ -216,7 +216,7 @@ public:
     QSystemTrayIcon *trayIcon() const { return m_tray; }
     /// 测试钩子：按"有 @p running 个游戏在跑"摆 HUD 置顶（真实入口是 LauncherManager 的开始 / 结束信号）。
     void syncHudPinnedForTest(int running) { syncHudPinned(running); }
-    /// 测试钩子：「启动游戏」模式的宿主（play.* 工具的实现），直接调它的 `launch()` 量 HUD 那一行。
+    /// 测试钩子：play 技能的宿主（play.* 工具的实现），直接调它的 `launch()` 量 HUD 那一行。
     AgentPlayHostImpl *agentPlayHostForTest() const { return m_agentPlayHost.get(); }
     /// 测试钩子：按设置里「启动后」那一档收窗（真实入口是启动成功那一刻）。
     void applyLauncherBehaviourAfterLaunchForTest() { applyLauncherBehaviourAfterLaunch(); }
@@ -1413,7 +1413,7 @@ protected:
 private:
     friend class InstanceDialogController;
     friend class AgentLauncherHostImpl;
-    /// 「启动游戏」模式那一层要读实例清单、点启动、排安装（方案 §5.1 的 B6）。
+    /// play 技能那一层要读实例清单、点启动、排安装（方案 §5.1 的 B6）。
     friend class AgentPlayHostImpl;
     friend class AgentTestLaunchRunner;
     friend class AgentRepairRunner;
@@ -2768,7 +2768,7 @@ private:
     LauncherSettings *m_settings;
     /// Stage 2：智能体启动器工具的能力宿主（生命周期跟着主窗口）。
     std::unique_ptr<AgentLauncherHostImpl> m_agentLauncherHost;
-    /// HUD「启动游戏」模式的宿主（play.* 工具），与上面那个并列、生命周期跟着主窗口。
+    /// HUD play 技能的宿主（play.* 工具），与上面那个并列、生命周期跟着主窗口。
     std::unique_ptr<AgentPlayHostImpl> m_agentPlayHost;
     /// play.install 装完就启动：只放内存，重启不接着启动（方案 §6.3）。
     PlayAfterInstall *m_playAfterInstall = nullptr;

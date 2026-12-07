@@ -157,7 +157,7 @@ struct State {
     QString crashKey;       ///< 「新的崩溃」的判据（`AgentCrashSnapshot::crashKey()`）
     QString crashAt;        ///< 当前崩溃时间（ISO-8601 UTC，可选；schema 不升）
     QString instanceId;
-    QString skill;          ///< 内部模式（C1 之后只剩程序内部含义），落盘时叫 `incident.mode`
+    QString skill;          ///< 旧的内部 `mode` 字段（只剩程序内部含义），落盘时叫 `incident.mode`
     QString stage;          ///< collecting / diagnosing / solution_ready / blocked / verifying / completed / failed
     /// 诊断结论的类型与证据哈希（`fabric_mod_resolution` 这类），决定验证目标。
     QJsonObject diagnosis;

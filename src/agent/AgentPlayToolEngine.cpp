@@ -733,7 +733,7 @@ AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
     m_pending.insert(approvalId, pending);
 
     // 审批卡的数据整块交出去，键照方案 §1 #7 那张表：卡片只在有 `play` 对象时才进
-    // play 模式（带标签的行），`preview` 与 `rows` 不再发。没有的行不写。
+    // play 技能（带标签的行），`preview` 与 `rows` 不再发。没有的行不写。
     QJsonObject play;
     const auto copyText = [&rows, &play](const QString &key) {
         const QString value = rows.value(key).toString();

@@ -46,7 +46,7 @@ void append(const QString &sessionId, const QString &category, const QString &te
 /// 追加 `request-usage` 类别的一行 JSON。入盘字段仅含模型 ID、哈希、计数和耗时。
 void appendRequestUsage(const QString &sessionId, const Agent::RequestUsage &record);
 
-/// 会话第一次写日志时打一行头（id / 模式 / 模型 / 运行时版本）。重复调用无副作用
+/// 会话第一次写日志时打一行头（id / skill / 模型 / 运行时版本）。重复调用无副作用
 /// （只在文件为空时写）。
 void begin(const QString &sessionId, const QString &skillId, const QString &model);
 

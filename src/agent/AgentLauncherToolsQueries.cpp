@@ -280,7 +280,7 @@ AgentToolResult AgentLauncherTools::handleOpenPage(const Agent::ToolCall &call,
     policy.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        // 打开页面在只读模式里也会被闸拦：当前模式不允许这个入口。
+        // 打开页面在只读会话里也会被闸拦：这个会话不给这个入口。
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
                            QStringLiteral("unsupported_operation"));
     }

@@ -131,7 +131,7 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_summary->setWordWrap(true);
     m_summary->setTextFormat(Qt::PlainText);
     layout->addWidget(m_summary);
-    // play 模式的几行「名称 值」（HUD「安装并启动」）；平时藏着。
+    // play 技能的几行「名称 值」（HUD「安装并启动」）；平时藏着。
     m_playRows = new QWidget(this);
     m_playRows->setObjectName(QStringLiteral("agentApprovalPlayRows"));
     m_playForm = new QFormLayout(m_playRows);

@@ -9,7 +9,7 @@
  *   工作区内的 `instance.testLaunch` 与 `mods.bisect`，再加上不碰原实例的 `repair.begin` 与
  *   `backup.create`。其余写操作照旧逐次确认，`repair.finish commit` 也在其中（卡上是最终差异）；
  * - **开着就一直有效**：没有时长上限，也没有启动次数上限（2026-11-27 产品确认，D12 改口）。
- *   失效只有这几条：用户手动关、换模式、换会话、换实例、关窗、实时复核失败；事务结束不关，
+ *   失效只有这几条：用户手动关、换会话、换实例、关窗、实时复核失败；事务结束不关，
  *   下一个 `repair.begin` 到来时换绑新事务；
  * - 逐次清单（`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、
  *   `loader.*` 的写）由审批矩阵在第 5b 段拦下，Auto-safe 覆盖不到；
@@ -48,7 +48,7 @@ public:
     bool adoptSession(const QString &sessionId);
     /// 首次实例工具调用锁上实例时认领（只在 instanceId 还空着时绑，不清空本次记账）。
     bool adoptInstance(const QString &instanceId);
-    /// @param reason 写进审计（用户关闭 / 换模式 / 换会话 / 过期 / 复核失败）。
+    /// @param reason 写进审计（用户关闭 / 换会话 / 过期 / 复核失败）。
     void disable(const QDateTime &now, const QString &reason = QString());
     bool enabled() const { return m_enabled; }
     /// 永远 false：不再有时效。保留这个函数是因为审计与界面还按「有没有到期」取一句话。

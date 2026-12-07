@@ -79,7 +79,7 @@ public:
     void setLimits(const Limits &limits) { m_limits = limits; }
     Limits limits() const { return m_limits; }
 
-    /// 新的一次故障处置开始（换会话/换模式/首次发送时调）：清计数、epoch+1、回到 Collecting。
+    /// 新的一次故障处置开始（换会话/换处置/首次发送时调）：清计数、epoch+1、回到 Collecting。
     void beginIncident();
     void setSessionId(const QString &id) {
         if (m_sessionId == id) return;

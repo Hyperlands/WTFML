@@ -134,7 +134,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         &m_files, &m_artifacts, [this](QString *problem) { return toolContext(problem); });
     m_toolEngine->setStrictEgress(AgentSettings::strictEgress());
     // Stage 2：文件工具 + 启动器工具 + 工作流工具合成一个引擎交给 Loop。技能白名单与
-    // “写步骤必须在已批准计划里”这两道闸在复合层，子引擎不知道当前是哪个模式。
+    // “写步骤必须在已批准计划里”这两道闸在复合层，子引擎不知道当前是哪个会话。
     m_workflow.setSkill(usableSkill(QStringLiteral("general")));
     m_launcherTools = new AgentLauncherTools(
         nullptr, [this](QString *problem) { return toolContext(problem); });

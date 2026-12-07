@@ -1,6 +1,6 @@
 /**
  * @file AgentPlayHostImpl.hpp
- * @brief `AgentPlayHost` 的产品实现：「启动游戏」模式的那 7 个工具接到启动器现成的流程上。
+ * @brief `AgentPlayHost` 的产品实现：play 技能（「启动游戏」）的那 7 个工具接到启动器现成的流程上。
  *
  * 依赖规则照 `AgentLauncherHostImpl`：这一层在 `src/controllers/`，可以 include `MainWindow`
  * 与业务层；`src/agent/` 只认 `AgentPlayHost` 那张纯虚表。

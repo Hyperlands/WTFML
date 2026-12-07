@@ -170,7 +170,7 @@ void AgentController::openSession(const QString &sessionId, bool resetHud) {
     m_saveTimer->stop();
     if (resetHud) emit hudConversationReset();
     updateHeader();
-    // 会话里记着它上一轮用哪个模式；换会话时工作流从头开始，旧计划不留。
+    // 会话里记着它上一轮挂在哪个处置上；换会话时工作流从头开始，旧计划不留。
     resumeIncident();
     // 会话日志文件名 = 会话 id，和 sessions/<id>.json 一一对应。
     AgentSessionLog::begin(m_session.meta.id, m_workflow.skill().id, m_profile.model);

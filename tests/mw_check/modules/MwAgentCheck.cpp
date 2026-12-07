@@ -581,7 +581,7 @@ int MwAgentChecks(QApplication &app) {
         QDir(root).removeRecursively();
     }
 
-    // Stage 2：模式切换 + 启动器工具（真 MainWindow 里的宿主）+ 计划闸。
+    // Stage 2：会话与技能 + 启动器工具（真 MainWindow 里的宿主）+ 计划闸。
     {
         // 宿主按 AppPaths::versionDir() 找实例目录，所以这里造在同一个位置 —— 真窗口里
         // 两条路（会话上下文 vs 启动器工具宿主）必须指向同一个实例。
@@ -597,7 +597,7 @@ int MwAgentChecks(QApplication &app) {
         info.gameRootId = AgentInstanceLocks::gameRootId(root);
         controller->setInstanceContextForTest(root, info);
 
-        // 先有一个会话：模式记在会话元数据里，工具也要有会话才能取上下文。
+        // 先有一个会话：技能记在会话元数据里，工具也要有会话才能取上下文。
         fake.toolCallNext = false;
         fake.toolRounds = 0;
         controller->sendForTest(QStringLiteral("Stage 2 模式测试"));
@@ -778,7 +778,7 @@ int MwAgentChecks(QApplication &app) {
         controller->compositeEngine()->cancelPending();
 
         // 权限档与 Auto-safe（#317 E4/E5）：旧 Auto-safe 胶囊已删除，输入框工具条放三档下拉选择器；
-        // 缺省 auto 档下 Auto-safe 常开，换模式不关，选三档落到 setPermissionMode。
+        // 缺省 auto 档下 Auto-safe 常开，选三档落到 setPermissionMode。
         check(page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr,
               "真窗口：旧 Auto-safe 胶囊已移除");
         auto *permButton =
@@ -1121,7 +1121,7 @@ int MwAgentChecks(QApplication &app) {
             check(controller->currentSessionId() == extra.meta.id,
                   "空会话：「+」复用盘上现成的空会话", controller->currentSessionId());
 
-            // ⑦ #209 决定 1：旧会话里记着已删除的模式（mods）时读回 general，Auto-safe 照样能开。
+            // ⑦ #209 决定 1：旧会话里记着已删除的技能 id（mods）时读回 general，Auto-safe 照样能开。
             plus->click();
             QCoreApplication::processEvents();
             const QString legacyId = controller->currentSessionId();
@@ -1318,7 +1318,7 @@ int MwAgentChecks(QApplication &app) {
               "HUD：既没有 Auto-safe 胶囊也没有权限档选择器");
 
         // 任务中心那一颗「询问智能体」走的是**同一条路**：先有一笔崩溃记录（带实例与退出码），
-        // 再从任务详情那一条动作进来；会话/模式/实例的结果必须和上面一模一样。
+        // 再从任务详情那一条动作进来；会话/处置/实例的结果必须和上面一模一样。
         auto *crashController = window.findChild<CrashReportController *>();
         auto *detail = window.findChild<TaskDetailController *>();
         check(crashController != nullptr && detail != nullptr,
@@ -1461,7 +1461,7 @@ int MwAgentChecks(QApplication &app) {
                   QStringLiteral("Attached skill: play")),
               "HUD 第一条消息附上 play 手册",
               fake.lastRequest.messages.constLast().modelContext.left(120));
-        // 去掉 `play` 模式后 HUD 也有工作流，状态行照常显示（#317 E3）。
+        // 去掉 `play` 技能后 HUD 也有工作流，状态行照常显示（#317 E3）。
         AgentSession hudSession;
         QString hudProblem;
         check(controller->sessionStore()->load(controller->currentSessionId(), &hudSession,
@@ -1717,7 +1717,7 @@ int MwAgentChecks(QApplication &app) {
                   newState.incidentReason == QStringLiteral("new_session"),
               "B2-4 P1：新会话的 state.json 记着 new_session", newState.incidentReason);
 
-        // (2) 崩溃转发：盘上记 new_crash 起因、crash-rescue 模式（P5 / C1-3）。
+        // (2) 崩溃转发：盘上记 new_crash 起因、附 crash-rescue 技能（P5 / C1-3）。
         QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
         const QString heapKey =
             AgentCrashSnapshot::crashKey(home.id, QStringLiteral("heap.txt"),

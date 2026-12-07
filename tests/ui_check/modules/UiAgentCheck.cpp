@@ -835,7 +835,7 @@ int UiAgentCheck() {
                          {QStringLiteral("egress"),
                           QJsonObject{{QStringLiteral("kind"), QStringLiteral("config-file")},
                                       {QStringLiteral("reason"), QStringLiteral("逐次确认")}}}};
-    // 胶囊行：没有模式按钮与旧 Auto-safe 胶囊，只剩思考强度；不显示时整行收起。
+    // 胶囊行：没有技能胶囊与旧 Auto-safe 胶囊，只剩思考强度；不显示时整行收起。
     check(page->findChildren<QPushButton *>(QRegularExpression(QStringLiteral("^agentSkill_"))).isEmpty(),
           "智能体 UI：没有模式胶囊（agentSkill_*）");
     check(page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr,

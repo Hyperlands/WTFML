@@ -292,8 +292,8 @@ private:
     void loadRepairState();
     /**
      * 新的一次处置（#209 B2-4）：清事务绑定、作废计划、清执行账本、写一份带 @p reason
-     * （`AgentRepairState::Reason::*`）的 fresh 状态并载入。新建会话、换实例、崩溃转发、
-     * play、换模式都只走这一个入口。Auto-safe 由当前权限档决定，不再随新处置关闭。
+     * （`AgentRepairState::Reason::*`）的 fresh 状态并载入。新建会话、换实例、崩溃转发
+     * 都只走这一个入口。Auto-safe 由当前权限档决定，不再随新处置关闭。
      */
     void startIncident(const char *reason, const QString &crashKey = QString());
     /// 会话内检测到崩溃时的处理：首次发现并入当前处置并切急救；更晚的新崩溃留到回合结束处理。

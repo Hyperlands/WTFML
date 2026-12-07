@@ -425,7 +425,7 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
         m_platformApproved.contains(context.sessionId + QLatin1Char('\n') + context.instanceId);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        // D11 的外发硬阻断与「当前模式不支持」分开报，其余一刀都不该在这里出现。
+        // D11 的外发硬阻断与「当前权限档不支持」分开报，其余一刀都不该在这里出现。
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
