@@ -74,7 +74,6 @@ static constexpr int kAutoStepMb = 256;
 static constexpr int kLargePackModCount = 128;
 static constexpr int kPackFitInterceptMb = 3840;
 static constexpr int kPackFitMbPerMod = 10;
-static constexpr int kPackAvailableReserveMb = 2048;
 
 /// 向下取整到步长的整数倍。
 int roundDownToStep(qint64 valueMb) {
@@ -1320,6 +1319,12 @@ void GlobalJavaSettings::setWarnVersionMismatch(bool warn) {
     save();
 }
 
+bool GlobalJavaSettings::usesDefaultMemory() const {
+    if (m_memoryAuto || m_xmx != kBuiltinXmxMb || m_xms != kBuiltinXmsMb) return false;
+    const QSettings settings;
+    return !settings.contains(kMemoryAuto) && !settings.contains(kXmx) && !settings.contains(kXms);
+}
+
 void GlobalJavaSettings::setAutoMemory(bool autoMemory) {
     // 只有"手动 → 自动"这一下要记现场。已经在自动档上再调一次 true 不能把现场覆盖成
     // 自动算出来的那个数 —— 用户切回手动时想拿回的是**开自动之前**的值。
@@ -1346,42 +1351,36 @@ void GlobalJavaSettings::restoreManualMemory() {
 int GlobalJavaSettings::recommendedPackXmxMb(qint64 totalMb, int modCount,
                                              int packRecommendedMb, int packMinimumMb) {
     const bool largePack = modCount >= kLargePackModCount;
-    if (totalMb <= 0 || (!largePack && packRecommendedMb <= 0 && packMinimumMb <= 0)) {
-        return 0;
-    }
-    qint64 budget = totalMb / 4 + (modCount >= 64 ? 512 : 0);
+    if (!largePack && packRecommendedMb <= 0 && packMinimumMb <= 0) return 0;
+
+    qint64 budget = qMax<qint64>(0, totalMb) / 4 + (modCount >= 64 ? 512 : 0);
     if (packRecommendedMb > 0) {
         budget = packRecommendedMb;
     } else if (largePack) {
         budget = qMax(budget, kPackFitInterceptMb + qint64(kPackFitMbPerMod) * modCount);
     }
+    if (packRecommendedMb <= 0) budget = qMin(budget, qint64(kAutoXmxMaxMb));
     budget = qBound(qint64(MemoryBudget::minimumPackLaunchMb), qMax(budget, qint64(packMinimumMb)),
-                    qint64(kAutoXmxMaxMb));
+                    qint64(MemoryBudget::maximumDeclaredPackHeapMb));
     return roundDownToStep(budget + kAutoStepMb - 1);
 }
 
 int GlobalJavaSettings::suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount,
                                       int packRecommendedMb, int packMinimumMb) {
-    if (totalMb <= 0) {
-        // 系统内存无法读取时使用内置默认值。
-        return kBuiltinXmxMb;
-    }
-
     const int packTarget = recommendedPackXmxMb(totalMb, modCount, packRecommendedMb, packMinimumMb);
-    qint64 budget = packTarget > 0 ? packTarget : totalMb / 4 + (modCount >= 64 ? 512 : 0);
-    budget = qBound(qint64(kAutoXmxMinMb), budget, qint64(kAutoXmxMaxMb));
-    // 再套物理内存一半的硬顶。这一条**排在下限之后**是有意的：小机器上它会压过下限
-    // （2 GB 的机器给 1024 已经是一半了，1 GB 的机器只该给 512）—— 在一条本来就紧张的
-    // 机器上按"最少 1 GB"硬凑，只会让 JVM 连堆都开不起来，比给个小值更糟。
-    budget = qMin(budget, totalMb / 2);
-    if (availableMb > 0) {
-        const qint64 halfAvailable = availableMb / 2;
-        // 平时至少留 2 GiB。余量紧张时退回旧的半量限制。
-        const qint64 availableCap = packTarget > 0
-            ? qMin(MemoryBudget::heapLimitMb(availableMb),
-                   qMax(halfAvailable, availableMb - kPackAvailableReserveMb))
-            : halfAvailable;
-        budget = qMin(budget, availableCap);
+    if (totalMb <= 0 && (availableMb <= 0 || packTarget <= 0)) return kBuiltinXmxMb;
+
+    const qint64 measuredAvailable = totalMb > 0 ? qMin(totalMb, availableMb) : availableMb;
+    qint64 budget = packTarget;
+    if (packTarget > 0) {
+        const qint64 cap = measuredAvailable >= 0 ? MemoryBudget::packHeapLimitMb(measuredAvailable)
+                                                  : totalMb / 2;
+        budget = qMin(budget, cap);
+    } else {
+        budget = qBound(qint64(kAutoXmxMinMb), totalMb / 4 + (modCount >= 64 ? 512 : 0),
+                        qint64(kAutoXmxMaxMb));
+        budget = qMin(budget, totalMb / 2);
+        if (measuredAvailable > 0) budget = qMin(budget, measuredAvailable / 2);
     }
     // 但绝不小于 JVM 侧的下限（setXmx 会钳到 256）：返回一个会被 setter 悄悄改掉的值，
     // 就是"界面显示的和实际用的不一致"。

@@ -11895,6 +11895,14 @@ Minecraft：%2%3
             <source>：%1</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>选择 Java…</source>
+            <translation>选择 Java…</translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (java);;所有文件 (*)</source>
+            <translation>Java 可执行文件 (java);;所有文件 (*)</translation>
+        </message>
     </context>
     <context>
         <name>InstalledModInventory</name>
@@ -16537,6 +16545,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>游戏进程未启动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。</source>
+            <translation>整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。</translation>
+        </message>
+        <message>
+            <source>为其他运行中的实例预留了约 %1 MiB 的堆增长空间。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

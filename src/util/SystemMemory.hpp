@@ -30,4 +30,7 @@ struct Usage {
  */
 Usage read();
 
+/// 进程当前的物理内存驻留量。查询失败时返回 -1。
+qint64 processResidentMb(qint64 pid);
+
 }  // namespace SystemMemory

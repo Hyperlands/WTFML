@@ -436,12 +436,16 @@ void ResumableDownload::probe(int attempt) {
 QString ResumableDownload::partPath(int index) const { return QDir(m_cache).filePath(QStringLiteral("part-%1.bin").arg(index)); }
 qint64 ResumableDownload::partLength(int index) const { return std::min(m_partSize, m_total - index * m_partSize); }
 qint64 ResumableDownload::completedBytes() const { qint64 result = 0; for (auto it = m_complete.cbegin(); it != m_complete.cend(); ++it) result += partLength(it.key()); return result; }
+qint64 ResumableDownload::receivedBytes() const {
+    qint64 result = completedBytes();
+    for (auto bytes : m_live) result += bytes;
+    return result;
+}
+
 void ResumableDownload::emitProgress() {
     // 有任何一段在动就算"有进展"：卡死兜底（checkStuck）看的是这个表。
     m_progressClock.restart();
-    qint64 result = completedBytes();
-    for (auto bytes : m_live) result += bytes;
-    emit progress(result, m_total);
+    emit progress(receivedBytes(), m_total);
 }
 
 void ResumableDownload::prepareCache() {
@@ -546,15 +550,13 @@ void ResumableDownload::maybeCompareSources() {
     const qint64 window = m_rateClock.elapsed();
     if (window < lowSpeedWindowMs()) return;
     const qint64 rate = m_rateBytes * 1000 / qMax<qint64>(1, window);
-    const qint64 remaining = m_total - completedBytes();
-    // 换源会把入口换成备用地址，而备用地址的 ETag 很可能和现在的不同 ——
-    // `prepareCache()` 认不出就整批作废旧分段。只有"前路还长"才值得冒这个险：
-    // 备用地址快三倍时，最坏情况（从零重下）也才和"照现在的速度下完剩下的"打平。
-    const bool worthSwitching = remaining > 0 && remaining * 3 > m_total;
-    const bool slow = SlowSourcePolicy::shouldCompare(window, m_rateBytes, remaining,
-                                                      m_speedLimitBytesPerSecond > 0,
-                                                      lowSpeedWindowMs());
-    if (!slow || !worthSwitching) {
+    const qint64 remaining = m_total - receivedBytes();
+    // 尾段即使不足 4 MiB，持续细流也可能拖上几分钟。根据尚未收到的字节判断是否取样。
+    const bool slow = remaining > m_total / 3
+        ? SlowSourcePolicy::shouldCompare(window, m_rateBytes, remaining, false, lowSpeedWindowMs())
+        : SlowSourcePolicy::shouldCompareTail(remaining, rate) &&
+              SlowSourcePolicy::slowRate(window, m_rateBytes);
+    if (!slow) {
         // 这一窗不算数：下一个窗口重新攒（速率是**窗口内**的合计，不能越拖越平均）。
         m_rateBytes = 0;
         m_rateClock.start();
@@ -600,8 +602,11 @@ void ResumableDownload::maybeCompareSources() {
         const bool sampled = (status == 200 || status == 206) &&
             (reply->error() == QNetworkReply::NoError ||
              reply->property("wtfmlSampleComplete").toBool());
-        const bool switchSource =
-            sampled && SlowSourcePolicy::better(rate, *bytes, qMax<qint64>(1, clock->elapsed()));
+        const qint64 elapsed = qMax<qint64>(1, clock->elapsed());
+        const qint64 remaining = m_total - receivedBytes();
+        const bool switchSource = sampled && SlowSourcePolicy::better(rate, *bytes, elapsed) &&
+            (remaining > m_total / 3 ||
+             SlowSourcePolicy::tailSwitchSavesTime(remaining, m_total, rate, *bytes, elapsed));
         if (DownloadDiag::enabled()) {
             DownloadDiag::line(QStringLiteral("resumable source comparison: status=%1 bytes=%2 elapsedMs=%3 currentBps=%4 switch=%5")
                                    .arg(status > 0 ? QString::number(status) : QStringLiteral("-"))

@@ -71,7 +71,7 @@ int runMemorySuggestionTests(const QString &sandbox) {
         {16384, 12288, 63, 4096, "不满一档（64）不加"},
         {16384, 12288, 64, 4608, "一档 → 4096 + 512"},
         {16384, 12288, 200, 5888, "按拟合估计后向上取整到 5888"},
-        {16384, 12288, 1000, 8192, "受物理内存一半限制"},
+        {16384, 12288, 1000, 9728, "大型整合包使用实测可用量与系统余量"},
         {32768, 32768, 1000, 12288, "机器够大时达到自动档上限"},
         {32768, 6144, 200, 4096, "留出 2 GiB 可用内存"},
         {4096, 3000, 128, 1280, "可用内存紧张时用半量限制并向下取整"},
@@ -89,13 +89,13 @@ int runMemorySuggestionTests(const QString &sandbox) {
               got == c.expect ? QString::fromUtf8(c.why)
                               : QStringLiteral("实际 %1（%2）").arg(got).arg(QString::fromUtf8(c.why)));
     }
-    // 同两条不变量，对有模组的那一档照样成立
+    // 原版、小型实例仍按物理内存的一半限制，大包依据实测余量。
     for (const ModCase &c : modCases) {
         const int got = GlobalJavaSettings::suggestXmxMb(c.total, c.available, c.mods);
         check(got % 256 == 0,
               QStringLiteral("L1b (%1, %2, mods=%3) 是 256 的整数倍").arg(c.total).arg(c.available).arg(c.mods),
               QString::number(got));
-        if (c.total > 0) {
+        if (c.total > 0 && c.mods < 128) {
             check(got <= c.total / 2 || got == 256,
                   QStringLiteral("L1b (%1, %2, mods=%3) 不会要超过一半物理内存")
                       .arg(c.total)
@@ -124,6 +124,20 @@ int runMemorySuggestionTests(const QString &sandbox) {
           "L1b 作者建议优先，内存紧张时分别计算预算内和推荐堆");
     check(GlobalJavaSettings::recommendedPackXmxMb(16384, 400, 4096, 6000) == 6144,
           "L1b 推荐堆至少达到作者声明的最低值");
+    check(GlobalJavaSettings::suggestXmxMb(16384, 13056, 352, 8932, 3000) == 8960 &&
+              GlobalJavaSettings::suggestXmxMb(32768, 12288, 352, 8932, 3000) == 8960,
+          "L1b BMC4 级别的推荐值在实测余量足够时完整采用");
+    check(GlobalJavaSettings::suggestXmxMb(16384, 9500, 352, 8932, 3000) == 7424 &&
+              GlobalJavaSettings::suggestXmxMb(16384, 0, 352, 8932, 3000) == 256 &&
+              GlobalJavaSettings::suggestXmxMb(16384, -1, 352, 8932, 3000) == 8192,
+          "L1b 内存紧张时保留系统余量，区分可用量归零与无法读取");
+    check(GlobalJavaSettings::recommendedPackXmxMb(0, 352, 8932, 3000) == 8960 &&
+              GlobalJavaSettings::suggestXmxMb(0, 13056, 352, 8932, 3000) == 8960 &&
+              GlobalJavaSettings::suggestXmxMb(0, -1, 352, 8932, 3000) == 4096,
+          "L1b 无总量读数仍保留整合包推荐，已知可用量时按实际预算分配");
+    check(GlobalJavaSettings::suggestXmxMb(65536, 49152, 600, 16384, 8192) == 16384 &&
+              GlobalJavaSettings::recommendedPackXmxMb(65536, 1000) == 12288,
+          "L1b 12 GiB 上限用于估算，作者建议可更高");
 
     // ---- L2: Xms 真值表 ----
     struct XmsCase {

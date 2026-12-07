@@ -22,6 +22,7 @@
  */
 
 #include "MainWindow.hpp"
+#include "controllers/InstallPageController.hpp"
 
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\InstanceFilesPage.hpp"
@@ -147,6 +148,7 @@ bool MainWindow::cancelWouldWork(const Tasks::TaskSnapshot &task) const {
         // 最长几分钟）就能取消 —— 点了之后流程在下一个检查点停下，不拉起游戏。
         return m_launchController != nullptr && m_launchController->isStarting();
     }
+    if (m_installPage && m_installPage->canCancelJavaPreparation(task.id)) return true;
     if (m_modTransferCancels.contains(task.id)) return true;
     // 智能体发起的那几项：停当前回复（`repair.finish` 写回那一段点不动）。和 `cancelTaskFromDetail()` 同口径。
     if (m_agentController != nullptr && m_agentController->ownsTask(task.id)) {
@@ -338,6 +340,8 @@ void MainWindow::cancelTaskFromDetail(const QString &key) {
         && transferId == m_updateFlowTask && m_updateFlowCancel && m_updateFlowCancel()) {
         return;
     }
+    if (transferParsed && m_installPage &&
+        m_installPage->cancelJavaPreparation(transferId)) return;
     if (transferParsed && m_modTransferCancels.contains(transferId)) {
         m_modTransferCancels.value(transferId)();
         return;

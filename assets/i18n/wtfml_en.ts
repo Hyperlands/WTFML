@@ -12193,6 +12193,14 @@ Instance folder: %1</translation>
             <source>：%1</source>
             <translation>: %1</translation>
         </message>
+        <message>
+            <source>选择 Java…</source>
+            <translation>Select Java…</translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (java);;所有文件 (*)</source>
+            <translation>Java executable (java);;All files (*)</translation>
+        </message>
     </context>
     <context>
         <name>InstalledModInventory</name>
@@ -16978,6 +16986,18 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>游戏进程未启动</source>
             <translation>Game process didn't start</translation>
+        </message>
+        <message>
+            <source>整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。</source>
+            <translation>The modpack recommends a heap of %1 MiB. Available system memory is unknown.</translation>
+        </message>
+        <message>
+            <source>为其他运行中的实例预留了约 %1 MiB 的堆增长空间。</source>
+            <translation>About %1 MiB is reserved for heap growth in other running instances.</translation>
+        </message>
+        <message>
+            <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
+            <translation>Allocating %1 MiB of heap for this modpack launch. The recommendation is %2 MiB.</translation>
         </message>
     </context>
     <context>

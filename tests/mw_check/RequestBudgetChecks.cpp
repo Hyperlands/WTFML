@@ -324,6 +324,11 @@ int runRequestBudgetChecks() {
            !SlowSourcePolicy::shouldCompare(35000, 100000, 8 * 1024 * 1024, true) &&
            !SlowSourcePolicy::shouldCompare(1000, 100000, 8 * 1024 * 1024, false),
            "the segmented comparison needs a full window, a real remainder and no local limit");
+    expect(SlowSourcePolicy::shouldCompareTail(2 * 1024 * 1024, 5 * 1024) &&
+           !SlowSourcePolicy::shouldCompareTail(128 * 1024, 5 * 1024) &&
+           SlowSourcePolicy::tailSwitchSavesTime(2 * 1024 * 1024, 41 * 1024 * 1024, 5 * 1024, 65536, 100) &&
+           !SlowSourcePolicy::tailSwitchSavesTime(2 * 1024 * 1024, 41 * 1024 * 1024, 5 * 1024, 65536, 1000),
+           "a slow final part switches only when the sample justifies redownloading the whole file");
     {
         DownloadManager download;
         download.setSegmentedDownloadEnabled(false);

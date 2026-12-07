@@ -25,6 +25,7 @@
 
 #include "..\ui\JavaMismatchDialog.hpp"
 #include "..\ui\OverlayHost.hpp"
+#include "manage/ModpackImport.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
@@ -132,20 +133,25 @@ void MainWindow::setInstanceHeapMb(const QString &versionId, int mb) {
 
 int MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
                                      const JavaSettingsOverride &override, qint64 availableMb) {
-    if (!io.autoMemory) {
-        // 手动档：io 里那两个数字是人定的值（可能来自全局、也可能来自这个实例
-        // 的覆盖），就是这次要用的值，一个都不许动。
-        return 0;
+    const SystemMemory::Usage usage = SystemMemory::read();
+    const bool defaultMemory = !override.xmx && !override.xms && m_javaSettings->usesDefaultMemory();
+    const int modCount = io.autoMemory || defaultMemory ? instanceModCount(versionId) : 0;
+    const QString gameDir = AppPaths::versionDir(versionId);
+    auto hints = MemoryBudget::modpackHints(gameDir, usage.totalMb);
+    if (hints.recommendedMb <= 0) {
+        const int imported = ModpackImport::readRecommendedMemoryMb(gameDir);
+        if (imported <= MemoryBudget::maximumDeclaredPackHeapMb) hints.recommendedMb = imported;
     }
-
-    const SystemMemory::Usage usage = override.autoMemory.has_value()
-        ? SystemMemory::read() : m_javaSettings->refreshSuggestedMemory();
-    const int modCount = instanceModCount(versionId);
-    const auto hints = MemoryBudget::modpackHints(AppPaths::versionDir(versionId), usage.totalMb);
-    io.xmx = GlobalJavaSettings::suggestXmxMb(
-        usage.totalMb, availableMb >= 0 ? availableMb : usage.availableMb,
-        modCount, hints.recommendedMb, hints.minimumMb);
-    io.xms = GlobalJavaSettings::suggestXmsMb(io.xmx);
-    return GlobalJavaSettings::recommendedPackXmxMb(
+    const int recommendedMb = GlobalJavaSettings::recommendedPackXmxMb(
         usage.totalMb, modCount, hints.recommendedMb, hints.minimumMb);
+    if (io.autoMemory || (defaultMemory && recommendedMb > 0)) {
+        io.autoMemory = true;
+        io.xmx = GlobalJavaSettings::suggestXmxMb(
+            usage.totalMb, availableMb >= 0 ? availableMb : (usage.totalMb > 0 ? usage.availableMb : -1),
+            modCount, hints.recommendedMb, hints.minimumMb);
+        io.xms = GlobalJavaSettings::suggestXmsMb(io.xmx);
+        return recommendedMb;
+    }
+    // 手动档的最低值确认保留原有行为。高于最低值但低于作者推荐时，允许临时选用推荐堆。
+    return hints.recommendedMb > 0 && io.xmx >= hints.minimumMb ? recommendedMb : 0;
 }

@@ -11,6 +11,13 @@ void runLaunchGuardTests() {
     QSettings sandbox;
     const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
     const QVariant currentBefore = sandbox.value(QStringLiteral("Launcher/CurrentFolder"));
+    const QStringList memoryKeys{QStringLiteral("Java/MemoryAuto"), QStringLiteral("Java/Xmx"),
+                                 QStringLiteral("Java/Xms")};
+    QVariantMap memoryBefore;
+    for (const QString &key : memoryKeys) {
+        if (sandbox.contains(key)) memoryBefore.insert(key, sandbox.value(key));
+        sandbox.remove(key);
+    }
     sandbox.setValue(QStringLiteral("Launcher/Folders"), QStringList({root.path()}));
     sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), root.path());
     sandbox.sync();
@@ -66,6 +73,13 @@ void runLaunchGuardTests() {
     bool ready = false;
     {
         MainWindow w;
+        // 多次启动会挤占共享账本的历史容量。用独立账本保存这组启动记录。
+        auto *activity = w.findChild<ActivityCenterController *>();
+        check(activity != nullptr, "AJ0 任务中心可隔离启动记录");
+        if (activity) {
+            activity->tasks()->setHistoryPath(root.filePath(QStringLiteral("launch-guard.tasks")));
+            activity->loadHistory();
+        }
         w.show();
         QApplication::processEvents();
         QComboBox *combo = comboByObjectName(&w, MainWindowUI::installedVersionComboName());
@@ -345,13 +359,59 @@ void runLaunchGuardTests() {
 
             if (auto *javaSettings = w.findChild<GlobalJavaSettings *>(); empty && javaSettings) {
                 const bool wasAuto = javaSettings->autoMemory();
-                javaSettings->setAutoMemory(true);
                 writeFileAt(instanceDir.filePath(QStringLiteral("mods/memorysettings-test.jar")), "stub");
+                const QString configPath = instanceDir.filePath(QStringLiteral("config/memorysettings.json"));
+                writeFileAt(configPath,
+                            R"json({"minimumClient":{"minimumClient":3000},
+                                    "recommendedMemory":{"memory values":["32000:8932"]}})json");
+                const QByteArray previousAvailable = qgetenv("WTFML_AVAILABLE_MB");
+                const QStringList memoryTitle{QStringLiteral("整合包内存分配偏低")};
+                const auto finishMemoryTestGame = [&] {
+                    for (const auto &game : manager->runningGames()) manager->stopGame(game.sessionId);
+                    return pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000);
+                };
+                check(javaSettings->usesDefaultMemory(), "AJ9 出厂内存设置可采用整合包推荐");
+                qputenv("WTFML_AVAILABLE_MB", "6144");
+                const auto constrained = startWith({1, 0});
+                const auto constrainedGames = manager->runningGames();
+                check(titlesOf(constrained) == memoryTitle &&
+                          constrained.value(0).text.contains(QStringLiteral("8960 MiB")) &&
+                          constrainedGames.size() == 1 && constrainedGames.first().xmxMb == 4096,
+                      "AJ9 余量只能分配 4 GiB 时列出完整推荐，经确认才按低值启动",
+                      constrained.value(0).text);
+                check(finishMemoryTestGame(), "AJ9 关闭低内存测试会话");
+
+                if (SystemMemory::read().totalMb >= 13056) {
+                    qputenv("WTFML_AVAILABLE_MB", "13056");
+                    const auto defaultAnswers = startWith({0});
+                    const auto defaultGames = manager->runningGames();
+                    check(defaultAnswers.isEmpty() && defaultGames.size() == 1 &&
+                              defaultGames.first().xmxMb == 8960 && javaSettings->usesDefaultMemory(),
+                          "AJ9 出厂 4096 在预算足够时直接按 8960 启动，保留全局设置");
+                    check(finishMemoryTestGame(), "AJ9 关闭默认分配测试会话");
+
+                    sandbox.setValue(QStringLiteral("Java/Xmx"), 4096);
+                    sandbox.sync();
+                    const auto manualAnswers = startWith({2, 0});
+                    const auto manualGames = manager->runningGames();
+                    const auto manualPrompt = manualAnswers.value(0);
+                    check(titlesOf(manualAnswers) == memoryTitle && manualPrompt.defaultButton == 2 &&
+                              manualPrompt.text.contains(QStringLiteral("4096 MiB")) &&
+                              manualGames.size() == 1 && manualGames.first().xmxMb == 8960,
+                          "AJ9 手动 4096 高于最低值时可临时按推荐内存启动",
+                          manualPrompt.text);
+                    const auto manualOverride = javaOverrideFromJson(QJsonDocument::fromJson(
+                        readBytesAt(instanceDir.filePath(QStringLiteral("wtfml.meta")))).object());
+                    check(!manualOverride.xmx && javaSettings->xmx() == 4096,
+                          "AJ9 推荐启动一次保留实例和全局手动配置");
+                    check(finishMemoryTestGame(), "AJ9 关闭手动分配测试会话");
+                    sandbox.remove(QStringLiteral("Java/Xmx"));
+                    sandbox.sync();
+                }
+                javaSettings->setAutoMemory(true);
                 writeFileAt(instanceDir.filePath(QStringLiteral("config/memorysettings.json")),
                             R"json({"recommendedMemory":{"memory values":["16000:8192"]}})json");
-                const QByteArray previousAvailable = qgetenv("WTFML_AVAILABLE_MB");
                 qputenv("WTFML_AVAILABLE_MB", "1536");
-                const QStringList memoryTitle{QStringLiteral("整合包内存分配偏低")};
                 const auto cancelled = startWith({0});
                 const PromptAnswerer::Answered prompt = cancelled.value(0);
                 check(titlesOf(cancelled) == memoryTitle && runningCount() == 0 &&
@@ -373,6 +433,18 @@ void runLaunchGuardTests() {
                     for (const auto &game : games) manager->stopGame(game.sessionId);
                     check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
                           "AJ9 关闭测试会话");
+                }
+                writeFileAt(instanceDir.filePath(QStringLiteral("config/memorysettings.json")),
+                            R"json({"recommendedMemory":{"memory values":["32000:8932"]}})json");
+                qputenv("WTFML_AVAILABLE_MB", "13056");
+                if (SystemMemory::read().totalMb >= 13056) {
+                    const auto plentyAnswered = startWith({0});
+                    const auto plentyGames = manager->runningGames();
+                    check(plentyAnswered.isEmpty() && plentyGames.size() == 1 && plentyGames.first().xmxMb == 8960,
+                          "AJ9 实测可用量足够时直接使用 BMC4 推荐堆内存");
+                    for (const auto &game : plentyGames) manager->stopGame(game.sessionId);
+                    check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                          "AJ9 关闭推荐内存测试会话");
                 }
                 qputenv("WTFML_AVAILABLE_MB", previousAvailable);
                 if (!wasAuto) javaSettings->restoreManualMemory();
@@ -446,6 +518,10 @@ void runLaunchGuardTests() {
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "AJ8 这一节加的账号清干净了（后面不该知道它存在过）");
 
+    for (const QString &key : memoryKeys) {
+        if (memoryBefore.contains(key)) sandbox.setValue(key, memoryBefore.value(key));
+        else sandbox.remove(key);
+    }
     sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
     sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
     sandbox.sync();
