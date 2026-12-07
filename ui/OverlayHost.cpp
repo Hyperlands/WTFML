@@ -27,6 +27,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QTabWidget>
 #include <QTimer>
@@ -48,6 +49,26 @@ QPixmap snapshot(QWidget *widget) {
     widget->render(&painter, QPoint(), QRegion(), QWidget::DrawChildren);
     return pixmap;
 }
+
+void paintPromptSurface(QPainter &painter, const QRectF &rect) {
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    QColor face = Theme::tokens().card;
+    face.setAlphaF(0.96);
+    painter.setBrush(face);
+    painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 16, 16);
+}
+
+class PromptSurface : public QWidget {
+public:
+    using QWidget::QWidget;
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        paintPromptSurface(painter, QRectF(rect()));
+    }
+};
 
 /// 提示开着时盖在整个窗口上的那层薄纱，只画「宿主那块以外」（宿主自己会压暗）。
 class ScrimVeil : public QWidget {
@@ -243,13 +264,13 @@ QRect OverlayHost::contentRect() const {
     // 内容区 = 锚点里**当前那一页**占的那块。取页控件自己的几何是公开 API ——
     // 不去掏 QTabWidget 内部那个堆叠控件的名字（`qt_tabwidget_stackedwidget` 是实现
     // 细节，抄它等于把 Qt 升级的风险引进界面布局）。
+    QWidget *source = m_anchor;
     if (auto *tabs = qobject_cast<QTabWidget *>(m_anchor)) {
-        if (QWidget *page = tabs->currentWidget()) {
-            return QRect(page->mapTo(host, QPoint(0, 0)), page->size());
-        }
-        // 一页都还没加（构造中途）：先按整个锚点算，第一次 relayout 就纠回来了。
+        if (QWidget *page = tabs->currentWidget()) source = page;
     }
-    return QRect(m_anchor->mapTo(host, QPoint(0, 0)), m_anchor->size());
+    const QPoint origin = host->isAncestorOf(source)
+        ? source->mapTo(host, QPoint()) : host->mapFromGlobal(source->mapToGlobal(QPoint()));
+    return QRect(origin, source->size());
 }
 
 OverlayHost *OverlayHost::forWidget(QWidget *widget) {
@@ -994,9 +1015,15 @@ int OverlayHost::execPromptOverTaskCenter(QDialog *dialog) {
     auto *layout = new QVBoxLayout(layer);
     layout->setContentsMargins(24, 24, 24, 24);
     layout->addStretch(1);
+    auto *surface = new PromptSurface(layer);
+    surface->setObjectName(QStringLiteral("taskCenterPromptSurface"));
+    auto *surfaceLayout = new QVBoxLayout(surface);
+    const int padding = promptPadding();
+    surfaceLayout->setContentsMargins(padding, padding, padding, padding);
     dialog->hide();
-    dialog->setParent(layer, Qt::Widget);
-    layout->addWidget(dialog, 0, Qt::AlignCenter);
+    dialog->setParent(surface, Qt::Widget);
+    surfaceLayout->addWidget(dialog);
+    layout->addWidget(surface, 0, Qt::AlignCenter);
     layout->addStretch(1);
     layer->show();
     layer->raise();
@@ -1226,6 +1253,14 @@ bool OverlayHost::eventFilter(QObject *watched, QEvent *event) {
         // NOTE：`openPrompt()` 返回之后内容才进去）。`relayout()` 只在尺寸真的变了的时候
         // 才动控件，所以这一条不会自己叫自己。
         switch (event->type()) {
+        case QEvent::Resize:
+            if (watched == m_promptCard) {
+                if (auto *layer = m_promptCard->findChild<QWidget *>(
+                        QStringLiteral("taskCenterPromptLayer"), Qt::FindDirectChildrenOnly)) {
+                    layer->setGeometry(QRect(QPoint(), static_cast<QResizeEvent *>(event)->size()));
+                }
+            }
+            break;
         case QEvent::ChildAdded:
         case QEvent::ChildRemoved:
         case QEvent::LayoutRequest:
@@ -1276,13 +1311,7 @@ void OverlayHost::paintEvent(QPaintEvent *event) {
         return;
     }
     // 对话框（tokens-extra §6）：玻璃面、圆角 16；不描亮边，靠卡面压在遮罩上分出来。
-    const QRectF card = QRectF(m_promptCard->geometry()).adjusted(0.5, 0.5, -0.5, -0.5);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(Qt::NoPen);
-    QColor face = Theme::tokens().card;
-    face.setAlphaF(0.96);
-    painter.setBrush(face);
-    painter.drawRoundedRect(card, 16, 16);
+    paintPromptSurface(painter, QRectF(m_promptCard->geometry()));
 }
 
 void OverlayHost::mousePressEvent(QMouseEvent *event) {

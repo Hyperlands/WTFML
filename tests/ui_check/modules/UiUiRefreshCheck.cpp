@@ -1180,6 +1180,24 @@ int UiUiRefreshCheck(QApplication &app) {
                    "over-page task center retains filtering and header actions");
             expect(!host->graphicsEffect() && !host->promptCardWidget()->graphicsEffect(),
                    "full-size task center avoids a second prompt opacity effect");
+            QDialog confirmation;
+            auto *confirmationLayout = new QVBoxLayout(&confirmation);
+            confirmationLayout->addWidget(new QLabel(QStringLiteral("Test confirmation"), &confirmation));
+            QTimer::singleShot(0, &confirmation, [&] {
+                QWidget *surface = confirmation.parentWidget();
+                QImage image(surface->size(), QImage::Format_ARGB32_Premultiplied);
+                image.fill(Qt::transparent);
+                surface->render(&image, QPoint(), QRegion(), QWidget::DrawChildren);
+                const QColor sampled = image.pixelColor(8, image.height() / 2);
+                const QColor expected = Theme::tokens().card;
+                expect(sampled.alpha() >= 240 && qAbs(sampled.red() - expected.red()) <= 2 &&
+                           qAbs(sampled.green() - expected.green()) <= 2 &&
+                           qAbs(sampled.blue() - expected.blue()) <= 2,
+                       "a confirmation over the task center paints the normal prompt surface");
+                confirmation.accept();
+            });
+            expect(host->execPromptOverTaskCenter(&confirmation) == QDialog::Accepted && host->promptOpen(),
+                   "closing a nested confirmation leaves the task center open");
             if (auto *close = host->findChild<QPushButton *>(QStringLiteral("taskCenterPromptClose"))) {
                 close->click();
                 QElapsedTimer closeWait2;
