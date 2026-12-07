@@ -330,13 +330,13 @@ int MwAgentChecks(QApplication &app) {
     check(fake.starts == 1, "真窗口：只发一次请求");
     check(!fake.lastRequest.apiKey.isEmpty() && fake.lastRequest.apiKey == secret,
           "真窗口：请求构造时带上 key（只在内存里）");
-// #317 E3：系统提示 = 常驻 core.md + skill 索引，修复协议改成按需加载的 repair-plan。
-check(fake.lastRequest.systemPrompt.startsWith(
-QStringLiteral("You are the assistant inside the WTFML Minecraft launcher.")) &&
-fake.lastRequest.systemPrompt.contains(QStringLiteral("## Skills")) &&
-fake.lastRequest.systemPrompt.contains(QStringLiteral("- repair-plan:")) &&
-!fake.lastRequest.systemPrompt.contains(QStringLiteral("repair transactions")),
-"真窗口：系统提示是常驻 core + skill 索引（不再带修复协议正文）");
+    // #317 E3：系统提示 = 常驻 core.md + skill 索引，修复协议改成按需加载的 repair-plan。
+    check(fake.lastRequest.systemPrompt.startsWith(
+              QStringLiteral("You are the assistant inside the WTFML Minecraft launcher.")) &&
+              fake.lastRequest.systemPrompt.contains(QStringLiteral("## Skills")) &&
+              fake.lastRequest.systemPrompt.contains(QStringLiteral("- repair-plan:")) &&
+              !fake.lastRequest.systemPrompt.contains(QStringLiteral("repair transactions")),
+          "真窗口：系统提示是常驻 core + skill 索引（不再带修复协议正文）");
 
     AgentSession loaded;
     QString problem;
@@ -862,10 +862,10 @@ fake.lastRequest.systemPrompt.contains(QStringLiteral("- repair-plan:")) &&
         fetchCall.name = QStringLiteral("web.fetch");
         fetchCall.arguments = QJsonObject{{QStringLiteral("url"),
                                            QStringLiteral("https://example.com/")}};
-const AgentToolResult fetchResult = controller->compositeEngine()->invoke(fetchCall);
-// #317 E3：`web.*` 只在配了 SearXNG 时下发；默认没配，这一发在白名单外被拒。
-check(fetchResult.status != AgentToolResult::Status::Ok,
-"真窗口：没配 SearXNG 时联网工具不下发", fetchResult.summary);
+        const AgentToolResult fetchResult = controller->compositeEngine()->invoke(fetchCall);
+        // #317 E3：`web.*` 只在配了 SearXNG 时下发；默认没配，这一发在白名单外被拒。
+        check(fetchResult.status != AgentToolResult::Status::Ok,
+              "真窗口：没配 SearXNG 时联网工具不下发", fetchResult.summary);
         controller->compositeEngine()->cancelPending();
     }
 
@@ -1266,12 +1266,12 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
         info.gameRootId = AgentInstanceLocks::gameRootId(root);
         controller->setInstanceContextForTest(root, info);
 
-        // 先备一条聊过两句的自由对话：转发必须另起一条，不往这条里续。
+        // 先备一条聊过两句的普通会话：转发必须另起一条，不往这条里续。
         fake.toolCallNext = false;
         fake.toolRounds = 0;
         controller->sendForTest(QStringLiteral("随便聊一句"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
-              "崩溃转发：先备一条自由对话会话");
+              "崩溃转发：先备一条普通会话");
         const QString chatted = controller->currentSessionId();
 
         // 生产里崩溃卡片会带来 crashKey（判重与 crashKey 记账都靠它）。这里用报告型的键：
@@ -1462,6 +1462,12 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
                                                &hudProblem) &&
                   hudSession.meta.skill == QStringLiteral("general"),
               "HUD 会话在盘上记着唯一的会话定义", hudProblem);
+        check(!hudSession.messages.isEmpty() &&
+                  hudSession.messages.constFirst().modelContext.contains(
+                      QStringLiteral("Attached skill: play")),
+              "HUD 第一条消息附上 play 手册",
+              hudSession.messages.isEmpty() ? QString()
+                                            : hudSession.messages.constFirst().modelContext.left(80));
 
         // #317 E6：离开智能体页不再打断正在跑的回合（无论是 HUD 还是完整界面发起的）。
         fake.holdNext = true;
@@ -1469,6 +1475,13 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
         controller->sendFromHud(QStringLiteral("再来一句"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Requesting; }),
               "HUD 第二轮进入 Requesting");
+        // 第二条 HUD 消息照旧带 Surface 一行，`play` 只在第一条附过一次（loadedSkills 去重）。
+        check(fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Surface: HUD (small window). Keep replies to at most two short sentences.")) &&
+                  !fake.lastRequest.messages.constLast().modelContext.contains(
+                      QStringLiteral("Attached skill: play")),
+              "HUD 第二条消息带 Surface 一行、不再附 play",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
         controller->onPageHidden();
         check(controller->loop()->busy() && fake.cancelled.size() == cancelledBefore,
               "离开智能体页不停正在进行的回合", QString::number(fake.cancelled.size()));
@@ -1678,8 +1691,10 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
         };
 
         // (1) 新建会话：计划已批准时点「+」→ 工作流回到 collect，盘上记 new_session（P1）。
+        // 当前会话先要有内容，否则「+」只是继续用这条空的、根本不会新建。
+        controller->sendForTest(QStringLiteral("先看崩溃日志"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
-              "B2-4：急救模式下当前会话先有内容，「+」才会真的新建");
+              "B2-4：当前会话先有内容，「+」才会真的新建");
         // 「+」优先复用盘上的空「新对话」：清掉别的空会话，这一下才一定新建。
         QList<AgentSessionMeta> metas;
         controller->sessionStore()->list(&metas, nullptr);
@@ -1761,12 +1776,21 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
               "B2-4：repair.begin 后授权器已绑定该事务",
               bound.first + QLatin1Char('/') + bound.second);
         auto *railStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
-        // #317 E3：前缀看 crashKey。换实例 = 新处置、crashKey 清空，状态行不再带急救前缀
-        //（前缀本身在崩溃转发那一节验过）。
+        // #317 E3 / C1-2：前缀看 crashKey，不看会话定义。换实例 = 新处置、crashKey 清空 → 不带前缀；
+        // 同一会话里再来一次带 crashKey 的处置 → 立刻带上前缀。
         check(railStatus != nullptr &&
                   !railStatus->text().startsWith(QStringLiteral("崩溃急救 · ")),
-              "C1-2：新处置（无 crashKey）的状态行不带急救前缀",
+              "C1-2：没有 crashKey 的会话，状态行不带急救前缀",
               railStatus != nullptr ? railStatus->text() : QString());
+        controller->beginCrashIncidentForTest(QStringLiteral("mw-c12|crash.txt"));
+        QCoreApplication::processEvents();
+        check(railStatus != nullptr &&
+                  railStatus->text().startsWith(QStringLiteral("崩溃急救 · ")),
+              "C1-2：有 crashKey 的会话，状态行带「崩溃急救 · 」前缀",
+              railStatus != nullptr ? railStatus->text() : QString());
+        // 换回一次不带 crashKey 的新处置，后面的用例照旧从「有活动事务」接着写。
+        controller->beginCrashIncidentForTest(QString());
+        QCoreApplication::processEvents();
 
         // #317 E4：会话内换实例不关闭 Auto-safe，而是按当前权限档重绑到新实例并清空旧事务绑定。
         answerNextPrompt(1);  // 「在本会话切换」
@@ -1776,9 +1800,181 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
                   controller->autoSafeTransactionForTest().first.isEmpty(),
               "#317 E4：会话内换实例保持 Auto-safe 开启并清空旧事务绑定");
 
-        // 收尾：切回自由对话，删掉两个实例目录。
+        // 收尾：删掉两个实例目录。
         QDir(AppPaths::versionDir(home.id)).removeRecursively();
         QDir(AppPaths::versionDir(other.id)).removeRecursively();
+    }
+
+    // #317 E3 修：切会话 = 新处置。计划、阶段与碰过的工具不能带进另一条会话；待附的 skill
+    // 也只属于上一条会话。
+    {
+        QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", true);
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
+        const QString instId = QStringLiteral("mw-e3-switch");
+        const QString instDir = AppPaths::versionDir(instId);
+        QDir().mkpath(instDir + QStringLiteral("/crash-reports"));
+        QDir().mkpath(instDir + QStringLiteral("/mods"));
+        {
+            QFile jar(instDir + QStringLiteral("/mods/sample.jar"));
+            if (jar.open(QIODevice::WriteOnly)) {
+                jar.write("jar");
+                jar.close();
+            }
+            QFile report(instDir + QStringLiteral("/crash-reports/crash-switch.txt"));
+            if (report.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                report.write("---- Minecraft Crash Report ----\n"
+                             "Description: Initializing game\n"
+                             "java.lang.OutOfMemoryError: Java heap space\n");
+                report.close();
+            }
+        }
+        AgentInstanceInfo inst;
+        inst.id = instId;
+        inst.name = QStringLiteral("E3 切换测试实例");
+        inst.gameRootId = AgentInstanceLocks::gameRootId(QDir::tempPath());
+        controller->setInstanceListProvider([inst] { return QList<AgentInstanceInfo>{inst}; });
+        controller->setInstanceContextProvider([inst] { return inst; });
+        fake.toolCallNext = false;
+        fake.toolRounds = 0;
+        fake.script.clear();
+
+        // 「+」优先复用盘上的空「新对话」：清掉别的空会话，这一下才一定新建。
+        const auto dropBlankSessions = [&] {
+            QList<AgentSessionMeta> metas;
+            controller->sessionStore()->list(&metas, nullptr);
+            for (const AgentSessionMeta &meta : metas) {
+                if (meta.id != controller->currentSessionId() && meta.messageCount == 0) {
+                    controller->deleteSessionForTest(meta.id);
+                }
+            }
+        };
+
+        const QString keyA =
+            AgentCrashSnapshot::crashKey(instId, QStringLiteral("crash-switch.txt"));
+        check(controller->askAboutCrash(QStringLiteral("E3 修：崩溃 A"), instId, keyA),
+              "切会话：A 会话由崩溃卡片建立");
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：A 会话第一轮跑完");
+        const QString sessionA = controller->currentSessionId();
+
+        // A：批准一份计划，再调一次 crashSnapshot（碰过的工具记进工作流）。
+        AgentPlanStep planBegin;
+        planBegin.tool = QStringLiteral("repair.begin");
+        planBegin.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        planBegin.reason = QStringLiteral("开一个事务");
+        AgentPlanStep planVerify;
+        planVerify.tool = QStringLiteral("logs.tail");
+        planVerify.arguments = QJsonObject{{QStringLiteral("lines"), 20}};
+        planVerify.reason = QStringLiteral("看日志");
+        planVerify.verify = true;
+        QString planProblem;
+        const bool planned = controller->workflow()->submitPlan(
+            QStringLiteral("E3 修：A 的计划"), {planBegin, planVerify}, &planProblem);
+        controller->workflow()->approvePlan(true);
+        check(planned && controller->workflow()->planApproved(),
+              "切会话：A 会话已批准一份计划", planProblem);
+        Agent::ToolCall snap;
+        snap.id = QStringLiteral("mw-e3-switch-snap");
+        snap.name = QStringLiteral("diagnostics.crashSnapshot");
+        snap.arguments =
+            QJsonObject{{QStringLiteral("reportId"), QStringLiteral("crash-switch.txt")}};
+        fake.script = {snap};
+        controller->sendForTest(QStringLiteral("A 会话看一眼崩溃快照"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：A 会话调过 crashSnapshot");
+        const QJsonObject stateA = controller->workflowStatusForTest();
+        check(stateA.value(QStringLiteral("steps")).toInt() == 2 &&
+                  stateA.value(QStringLiteral("planApproved")).toBool(),
+              "切会话：A 会话带着已批准的计划",
+              QString::fromUtf8(QJsonDocument(stateA).toJson(QJsonDocument::Compact)));
+
+        // B 会话：另起一条并且先有内容，免得切走时被当成空「新对话」丢掉。
+        dropBlankSessions();
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const QString sessionB = controller->currentSessionId();
+        controller->sendForTest(QStringLiteral("B 会话先聊一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：B 会话跑完一轮");
+        check(!sessionB.isEmpty() && sessionB != sessionA, "切会话：B 是另一条会话", sessionB);
+
+        // 切回 A：盘上的 crashKey 续上；计划与碰过的工具不跨会话。
+        controller->selectSessionForTest(sessionA);
+        QCoreApplication::processEvents();
+        QString gateProblem;
+        const bool aCanFinish = controller->workflow()->canFinish(&gateProblem);
+        check(controller->repairStateForTest().crashKey == keyA && !aCanFinish &&
+                  gateProblem.contains(QStringLiteral("diagnostics.crash")),
+              "切回 A：crashKey 从盘上续上，碰过的工具没带回来（完成闸重新要求拿现场）",
+              gateProblem);
+
+        // 切到 B：A 的计划、阶段与碰过的工具都不在，崩溃完成闸也不会因为 A 而放行。
+        controller->selectSessionForTest(sessionB);
+        QCoreApplication::processEvents();
+        const QJsonObject stateB = controller->workflowStatusForTest();
+        const bool bCanFinish = controller->workflow()->canFinish(&gateProblem);
+        check(controller->repairStateForTest().crashKey.isEmpty() &&
+                  stateB.value(QStringLiteral("stage")).toString() == QStringLiteral("collect") &&
+                  stateB.value(QStringLiteral("steps")).toInt() == 0 &&
+                  !stateB.value(QStringLiteral("planApproved")).toBool() && !bCanFinish &&
+                  !gateProblem.contains(QStringLiteral("现场")),
+              "切到 B：不带 A 的计划、阶段与碰过的工具",
+              QString::fromUtf8(QJsonDocument(stateB).toJson(QJsonDocument::Compact)) +
+                  QLatin1Char('/') + gateProblem);
+
+        // 回合结束排下的待附 skill 只对当时那条会话的下一条消息有效：换一条会话再发，不带 crash-rescue。
+        dropBlankSessions();
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const QString sessionC = controller->currentSessionId();
+        controller->sendForTest(QStringLiteral("C 会话先聊一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：C 会话跑完一轮");
+        check(!sessionC.isEmpty() && sessionC != sessionA && sessionC != sessionB,
+              "切会话：C 是第三条会话", sessionC);
+        controller->beginCrashIncidentForTest(QStringLiteral("mw-e3-switch|crash-pending.txt"));
+        QCoreApplication::processEvents();
+        controller->selectSessionForTest(sessionB);
+        QCoreApplication::processEvents();
+        controller->sendForTest(QStringLiteral("B 会话接着说一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：B 会话这一轮跑完");
+        check(!fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Attached skill: crash-rescue")),
+              "切会话：B 的第一条消息不带 C 排下的 crash-rescue",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
+
+        // 切回 C：盘上有 crashKey、手册还没加载过 → 续接的这条消息附上（旧崩溃会话续接）。
+        controller->selectSessionForTest(sessionC);
+        QCoreApplication::processEvents();
+        controller->sendForTest(QStringLiteral("C 会话接着修"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：C 会话续接这一轮跑完");
+        check(fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Attached skill: crash-rescue")),
+              "切回 C：旧崩溃会话续接时附上 crash-rescue",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
+
+        // 点「+」也一样：新会话的处置是新开的，第一条消息不带 crash-rescue。
+        controller->beginCrashIncidentForTest(QStringLiteral("mw-e3-switch|crash-plus.txt"));
+        QCoreApplication::processEvents();
+        dropBlankSessions();
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        check(controller->currentSessionId() != sessionC &&
+                  controller->currentSessionId() != sessionA,
+              "切会话：「+」建了另一条会话", controller->currentSessionId());
+        controller->sendForTest(QStringLiteral("新会话第一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：「+」出来的新会话第一轮跑完");
+        check(!fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Attached skill: crash-rescue")),
+              "「+」的新会话第一条消息不带 C 排下的 crash-rescue",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
+
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", false);
+        QDir(instDir).removeRecursively();
     }
 
     // #209 B2-4 + #317 E4：没有会话时在自动审批档下 Auto-safe 已开启（sessionId 为空），

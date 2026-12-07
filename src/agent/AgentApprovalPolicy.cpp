@@ -256,26 +256,43 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return verdict;
     };
 
-    // 1. 技能白名单、只读模式与失败阶段。计划不再在闸上拦：计划不覆盖的写操作落到后面的
+    // 1. 会话白名单、只读变体与失败阶段。计划不再在闸上拦：计划不覆盖的写操作落到后面的
     //    逐次确认（决定 2），见第 5b、5c 段。
     if (context.checkWorkflowGate) {
         if (!context.skill.allows(name)) {
+            // #317 E3：没有模式了。白名单外的原因按工具给 —— 两个例外是设置没开，其余是真没有。
+            if (name == QStringLiteral("command.diagnose")) {
+                return block(BlockKind::WorkflowGate,
+                             QCoreApplication::translate(
+                                 "AgentCompositeToolEngine",
+                                 "诊断命令未开启：需在智能体设置中打开「允许诊断命令」。"),
+                             QCoreApplication::translate("AgentApprovalPolicy", "诊断命令未开启。"));
+            }
+            if (name.startsWith(QLatin1String("web."))) {
+                return block(BlockKind::WorkflowGate,
+                             QCoreApplication::translate(
+                                 "AgentCompositeToolEngine",
+                                 "未配置联网搜索端点（SearXNG），联网工具不可用。"),
+                             QCoreApplication::translate("AgentApprovalPolicy", "未配置联网搜索。"));
+            }
             return block(BlockKind::WorkflowGate,
-                         QCoreApplication::translate("AgentCompositeToolEngine", "当前模式（%1）不允许调用 %2。")
-                             .arg(context.skill.name, name),
-                         QCoreApplication::translate("AgentApprovalPolicy", "当前模式下不能执行此操作。"));
+                         QCoreApplication::translate("AgentCompositeToolEngine",
+                                                     "此工具在当前会话中不可用。"),
+                         QCoreApplication::translate("AgentApprovalPolicy", "暂不支持此操作。"));
         }
         if (context.workflowActive) {
             if (context.skill.readOnly && isWriteRisk(risk)) {
                 return block(BlockKind::WorkflowGate,
-                             QCoreApplication::translate("AgentCompositeToolEngine", "当前模式（%1）为只读，不能执行写操作。")
-                                 .arg(context.skill.name),
-                             QCoreApplication::translate("AgentApprovalPolicy", "当前为只读模式，不能修改。"));
+                             QCoreApplication::translate("AgentCompositeToolEngine", "当前会话为只读，不能执行写操作。"),
+                             QCoreApplication::translate("AgentApprovalPolicy", "当前会话只读，不能修改。"));
             }
             // rollback 是失败后的收尾动作；commit 仍由工具自己要求和验证证据与逐次审批。
             if (name != QStringLiteral("repair.finish")) {
+                // `play.*` 不碰修复文件与事务：计划停在失败阶段只该停住"继续改这个实例"，
+                // 不该连启动/装个新实例也拦（#317 E3）。
                 if (context.workflowStage == AgentWorkflowStage::Failed &&
-                    name != QStringLiteral("workflow.finish") && isWriteRisk(risk)) {
+                    name != QStringLiteral("workflow.finish") &&
+                    !name.startsWith(QLatin1String("play.")) && isWriteRisk(risk)) {
                     // 只说“不能继续写入”模型只能重交整份计划（#304 那次会话交了 10 次）。
                     // 把失败的是哪一步、失败摘要、现在能做什么一起说清。
                     QString reason = QCoreApplication::translate(

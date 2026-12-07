@@ -153,6 +153,19 @@ void runAgentSkillAttachTests() {
                   result.attachedSkills.contains(QStringLiteral("Attached skill: repair-plan")),
               "系统提示：发现崩溃那条工具结果带上两份手册",
               result.attachedSkills.left(80));
+        // 第二次同参调用不会真执行（证据仍在 / 去重缓存命中，两条复用路都算）：复用出来的
+        // 那一份不带附过的正文，手册只在第一次附。
+        const AgentToolResult reused =
+            crashController.invoke(toolCall(QStringLiteral("c1"),
+                                            QStringLiteral("diagnostics.crashSnapshot")));
+        const bool reusedBeforeAttach =
+            reused.data.value(QStringLiteral("reusedRepeat")).toBool() ||
+            reused.data.value(QStringLiteral("reusedEvidence")).toBool();
+        check(reused.status == AgentToolResult::Status::Ok && reusedBeforeAttach &&
+                  reused.attachedSkills.isEmpty(),
+              "自动附：同参复用的崩溃快照不再重复附手册",
+              reusedBeforeAttach ? reused.attachedSkills.left(40)
+                                 : QStringLiteral("没有走到复用"));
         check(workflow.skill().systemPrompt == promptBefore &&
                   workflow.skill().promptHash == hashBefore &&
                   workflow.skill().id == QStringLiteral("general"),
@@ -204,6 +217,105 @@ void runAgentSkillAttachTests() {
                   again.attachedSkills.isEmpty(),
               "计划拒绝：同一个会话里手册只附一次",
               again.attachedSkills.left(40));
+    }
+
+    // ---------------------------------------------------------------- 引擎拒收：附 repair-plan
+    {
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        MinimalEngine engine(&workflow);
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&engine);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        const QString sessionId = QStringLiteral("session-plan-engine-reject");
+        controller.setRepairState(
+            sessionId,
+            AgentRepairState::fresh(sessionId, QStringLiteral("inst-1"),
+                                    QStringLiteral("general"),
+                                    QString::fromLatin1(AgentRepairState::Reason::kNewSession)),
+            [] { return QString(); });
+
+        // 参数过得了 schema，过不了 `AgentWorkflow::validateSteps`：只有一步只读的 `logs.tail`，
+        // 一个修复步都没有。这不是执行控制器那一层的参数校验，是工作流的本地校验。
+        const QJsonObject onlyReads{
+            {QStringLiteral("goal"), QStringLiteral("只看看日志")},
+            {QStringLiteral("steps"),
+             QJsonArray{QJsonObject{{QStringLiteral("tool"), QStringLiteral("logs.tail")},
+                                    {QStringLiteral("arguments"),
+                                     QJsonObject{{QStringLiteral("lines"), 200}}},
+                                    {QStringLiteral("reason"), QStringLiteral("看日志")}}}}};
+        const AgentToolResult engineRejected = controller.invoke(
+            toolCall(QStringLiteral("v1"), QStringLiteral("workflow.submitPlan"), onlyReads));
+        check(engineRejected.status == AgentToolResult::Status::Error &&
+                  engineRejected.data.value(QStringLiteral("errorCode")).toString() ==
+                      QLatin1String("invalid_arguments") &&
+                  engineRejected.summary.contains(QStringLiteral("修复步骤")),
+              "计划拒绝：`validateSteps` 拒收（缺修复步），不是控制器 schema 校验",
+              engineRejected.summary);
+        check(engineRejected.attachedSkills.contains(QStringLiteral("Attached skill: repair-plan")),
+              "计划拒绝：引擎拒收那条也附 repair-plan",
+              engineRejected.attachedSkills.left(80));
+    }
+
+    // ---------------------------------------------------------------- 旧崩溃会话续接 / 回合结束新崩溃
+    {
+        // 控制器 `onSend()` 走的就是这一条：状态里有 crashKey、`loadedSkills` 里没有手册 →
+        // 把两份正文并进 `modelContext`，并记进 `loadedSkills` 去重。
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentExecutionController controller;
+        controller.setWorkflow(&workflow);
+        const QString sessionId = QStringLiteral("session-old-crash");
+        AgentRepairState::State resumed = AgentRepairState::fresh(
+            sessionId, QStringLiteral("inst-1"), QStringLiteral("general"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
+        resumed.crashKey = QStringLiteral("inst-1|crash-old.txt");
+        controller.setRepairState(sessionId, resumed, [] { return QString(); });
+        check(!controller.repairState().crashKey.isEmpty() &&
+                  !controller.repairState().loadedSkills.contains(QStringLiteral("crash-rescue")),
+              "旧崩溃会话：读回来的状态有 crashKey、没加载过手册");
+
+        Agent::Message first;
+        first.role = Agent::Role::User;
+        first.content = QStringLiteral("继续修");
+        const QStringList firstAttached = controller.attachSkillsToUserMessage(
+            &first, {QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")});
+        check(firstAttached == QStringList({QStringLiteral("crash-rescue"),
+                                            QStringLiteral("repair-plan")}) &&
+                  first.modelContext.contains(QStringLiteral("Attached skill: crash-rescue")) &&
+                  first.modelContext.contains(QStringLiteral("Attached skill: repair-plan")),
+              "旧崩溃会话：续接的第一条消息附上两份手册", first.modelContext.left(80));
+        check(controller.repairState().loadedSkills.contains(QStringLiteral("crash-rescue")) &&
+                  controller.repairState().loadedSkills.contains(QStringLiteral("repair-plan")),
+              "旧崩溃会话：附上就记进 loadedSkills",
+              controller.repairState().loadedSkills.join(QLatin1Char(',')));
+
+        Agent::Message second;
+        second.role = Agent::Role::User;
+        second.content = QStringLiteral("接着说");
+        const QStringList secondAttached = controller.attachSkillsToUserMessage(
+            &second, {QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")});
+        check(secondAttached.isEmpty() &&
+                  !second.modelContext.contains(QStringLiteral("Attached skill:")),
+              "旧崩溃会话：第二条消息不再附同一份手册", second.modelContext.left(40));
+
+        // 回合结束发现新崩溃 = 一次新处置：`fresh()` 把 loadedSkills 清空，下一条消息重新附上。
+        AgentRepairState::State afterNewCrash = AgentRepairState::fresh(
+            sessionId, QStringLiteral("inst-1"), QStringLiteral("general"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
+        afterNewCrash.crashKey = QStringLiteral("inst-1|crash-newer.txt");
+        controller.setRepairState(sessionId, afterNewCrash, [] { return QString(); });
+        Agent::Message next;
+        next.role = Agent::Role::User;
+        next.content = QStringLiteral("新崩溃");
+        const QStringList nextAttached = controller.attachSkillsToUserMessage(
+            &next, {QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")});
+        check(nextAttached.size() == 2 &&
+                  next.modelContext.contains(QStringLiteral("Attached skill: crash-rescue")),
+              "新崩溃：新处置的下一条消息重新附上手册", next.modelContext.left(80));
     }
 
     // ---------------------------------------------------------------- 旧会话：meta.skill 读到 general

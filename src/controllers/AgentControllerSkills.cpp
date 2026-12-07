@@ -1,9 +1,10 @@
 /**
  * @file AgentControllerSkills.cpp
- * @brief `AgentController` 的技能切换、Auto-safe 与执行状态投影（见 .hpp）。
+ * @brief `AgentController` 的会话定义、处置入口（新处置/续接）、Auto-safe 与执行状态投影（见 .hpp）。
  *
- * 技能决定系统提示与工具白名单；Auto-safe 除启动游戏之外都能开，打开后隔离副本内的修改与
- * 测试启动不再逐步确认，改动落到原实例之前仍确认一次提交。开关只活在这次对话里：换模式、
+ * 只剩一种会话定义（#317 E3）：常驻 core.md + skill 索引，全部内置工具一个白名单，
+ * `command.diagnose` / `web.*` 按设置决定下发。Auto-safe 由全局权限档决定，打开后隔离副本内的
+ * 修改与测试启动不再逐步确认，改动落到原实例之前仍确认一次提交。它只活在这次会话里：换处置、
  * 换会话、换实例、关窗才关，事务收尾不关。
  */
 
@@ -168,7 +169,6 @@ QString AgentController::stateBlockForCompaction() const {
     const AgentInstanceLock &lock = m_session.meta.instanceLock;
     input.instanceId = lock.id;
     input.instanceName = lock.name;
-    input.skillId = m_workflow.skill().id;
     const QPair<QString, QString> transaction = incidentTransaction();
     input.transactionId = transaction.first;
     input.workspaceId = transaction.second;
@@ -189,6 +189,10 @@ QString AgentController::stateBlockForCompaction() const {
 
 void AgentController::startIncident(const char *reason, const QString &crashKey) {
     m_pendingNewCrashKey.clear();
+    // 待附的 skill 与 HUD 标记只对「下一条消息」有效，是上一条会话留下的：换处置就作废，
+    // 否则新会话的第一条消息会带上旧会话的 crash-rescue（#317 E3 修）。
+    m_pendingAttachSkills.clear();
+    m_pendingHudMessage = false;
     // 新处置只清空旧事务绑定，不关闭 Auto-safe：授权常驻状态由全局权限档决定。
     if (m_autoSafe.enabled()) {
         m_autoSafe.bindTransaction(QString(), QString());
@@ -212,9 +216,17 @@ void AgentController::startIncident(const char *reason, const QString &crashKey)
 
 void AgentController::resumeIncident() {
     m_pendingNewCrashKey.clear();
+    // 同 `startIncident()`：上一条会话排下的待附 skill 与 HUD 标记不能带进这一条。
+    m_pendingAttachSkills.clear();
+    m_pendingHudMessage = false;
     // 切回已有会话：清内存账本，按当前权限档重绑 Auto-safe 到新会话/实例，不关闭它。
     const AgentSkill skill = usableSkill(m_session.meta.skill);
     m_workflow.setSkill(skill);
+    // 只剩一种会话定义之后 `setSkill()` 遇到同 id 只换定义、不重置（#317 E3）。切会话时
+    // 计划、阶段与碰过的工具必须归零：否则 A 会话的计划会覆盖 B 会话里同参数的调用，
+    // A 调过的 `crashSnapshot` 也会让 B 的崩溃完成闸直接放行。按盘上状态续接由
+    // `loadRepairState()` 负责（它会重新同步 crashKey）。
+    m_workflow.reset();
     // 旧会话里的 `crash-rescue` / `play` 读回来都落到 general；顺手把盘上的值改过来。
     m_session.meta.skill = skill.id;
     m_taskLedger->onWorkflowReset();

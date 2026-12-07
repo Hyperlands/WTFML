@@ -400,7 +400,6 @@ void runAgentCompactionTests() {
         AgentSessionStateBlock::Input input;
         input.instanceId = QStringLiteral("inst-1");
         input.instanceName = QStringLiteral("整合包");
-        input.skillId = QStringLiteral("crash-rescue");
         input.transactionId = QStringLiteral("tx-1");
         input.workspaceId = QStringLiteral("ws-1");
         input.planApproved = true;
@@ -451,7 +450,8 @@ void runAgentCompactionTests() {
         const QString empty = AgentSessionStateBlock::render(AgentSessionStateBlock::Input{});
         check(empty.contains(QStringLiteral("- locked instance: none")) &&
                   empty.contains(QStringLiteral("- files written in this session: none")) &&
-                  empty.contains(QStringLiteral("- sealed calls (already failed, not retryable): none")),
-              "★ 状态块：空输入也出固定格式", empty);
+                  empty.contains(QStringLiteral("- sealed calls (already failed, not retryable): none")) &&
+                  !empty.contains(QStringLiteral("- mode:")),
+              "★ 状态块：空输入也出固定格式，不再有 `- mode:` 行", empty);
     }
 }

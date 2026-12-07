@@ -91,6 +91,8 @@ QJsonObject AgentPlanStep::toJson() const {
 }
 
 void AgentWorkflow::setSkill(const AgentSkill &skill) {
+    // 同 id 只换定义、不重置：发送前 `applySkillToLoop()` 每次都会调一遍，重置会把这一轮的
+    // 阶段与计划抹掉。换会话要归零的入口在控制器（`AgentController::resumeIncident()`）。
     if (m_skill.id == skill.id) {
         m_skill = skill;
         return;
@@ -189,10 +191,10 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
             return fail(QCoreApplication::translate("AgentWorkflow", "%1 不能为工作流工具本身。").arg(label));
         }
         if (!m_skill.allows(step.tool)) {
-            return fail(QCoreApplication::translate("AgentWorkflow", "%1 的工具 %2 不在当前模式白名单内。").arg(label, step.tool));
+            return fail(QCoreApplication::translate("AgentWorkflow", "%1 的工具 %2 在当前会话中不可用。").arg(label, step.tool));
         }
         if (m_skill.readOnly && isWriteRisk(toolSpec.risk)) {
-            return fail(QCoreApplication::translate("AgentWorkflow", "%1 为写操作，当前模式仅限只读。").arg(label));
+            return fail(QCoreApplication::translate("AgentWorkflow", "%1 为写操作，当前会话仅限只读。").arg(label));
         }
         // 引用与被引用都判：引用只能指前序步骤，往前指会让执行顺序无解。
         QJsonObject staticArgs;

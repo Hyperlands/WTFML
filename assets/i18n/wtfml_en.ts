@@ -483,12 +483,16 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentApprovalPolicy</name>
         <message>
-            <source>当前模式下不能执行此操作。</source>
-            <translation>This action isn't allowed in the current mode.</translation>
+            <source>诊断命令未开启。</source>
+            <translation>Diagnostic commands are off.</translation>
         </message>
         <message>
-            <source>当前为只读模式，不能修改。</source>
-            <translation>Changes aren't allowed in read-only mode.</translation>
+            <source>未配置联网搜索。</source>
+            <translation>Web search isn't configured.</translation>
+        </message>
+        <message>
+            <source>当前会话只读，不能修改。</source>
+            <translation>This session is read-only; changes aren't allowed.</translation>
         </message>
         <message>
             <source>前面的步骤已失败，暂时不能继续修改。</source>
@@ -720,12 +724,20 @@ Select "Sign out" to try again.</translation>
             <translation>Auto-safe denied: %1</translation>
         </message>
         <message>
-            <source>当前模式（%1）不允许调用 %2。</source>
-            <translation>Current mode (%1) doesn't allow calling %2.</translation>
+            <source>诊断命令未开启：需在智能体设置中打开「允许诊断命令」。</source>
+            <translation>Diagnostic commands are off: turn on Allow diagnostic commands in the assistant settings.</translation>
         </message>
         <message>
-            <source>当前模式（%1）为只读，不能执行写操作。</source>
-            <translation>Current mode (%1) is read-only; write actions aren't allowed.</translation>
+            <source>未配置联网搜索端点（SearXNG），联网工具不可用。</source>
+            <translation>No web search endpoint (SearXNG) is configured, so web tools aren't available.</translation>
+        </message>
+        <message>
+            <source>此工具在当前会话中不可用。</source>
+            <translation>This tool isn't available in this session.</translation>
+        </message>
+        <message>
+            <source>当前会话为只读，不能执行写操作。</source>
+            <translation>This session is read-only; write actions aren't allowed.</translation>
         </message>
         <message>
             <source>计划已停在这一步，不能再写入：%1</source>
@@ -5230,8 +5242,8 @@ Start a new chat for each separate problem.</translation>
     <context>
         <name>AgentSkill</name>
         <message>
-            <source>自由对话</source>
-            <translation>Free chat</translation>
+            <source>智能体</source>
+            <translation>Assistant</translation>
         </message>
         <message>
             <source>主入口：除启动游戏外的全部内置工具，写操作逐次确认，多步修复可先提交计划一次批准。</source>
@@ -5783,12 +5795,12 @@ Start a new chat for each separate problem.</translation>
             <translation>%1 cannot be a workflow tool.</translation>
         </message>
         <message>
-            <source>%1 的工具 %2 不在当前模式白名单内。</source>
-            <translation>%1 tool %2 isn't allowed in current mode.</translation>
+            <source>%1 的工具 %2 在当前会话中不可用。</source>
+            <translation>%1 tool %2 isn't available in this session.</translation>
         </message>
         <message>
-            <source>%1 为写操作，当前模式仅限只读。</source>
-            <translation>%1 is a write action; current mode is read-only.</translation>
+            <source>%1 为写操作，当前会话仅限只读。</source>
+            <translation>%1 is a write action; this session is read-only.</translation>
         </message>
         <message>
             <source>%1：%2</source>

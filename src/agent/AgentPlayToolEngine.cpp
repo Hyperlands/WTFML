@@ -830,6 +830,11 @@ AgentToolResult AgentPlayToolEngine::resolveApproval(const QString &approvalId, 
                 out.summary = QCoreApplication::translate("AgentPlayToolEngine", "已开始安装，完成后自动启动。");
             }
             out.data = result;
+            // 装完就启动由启动器自己接上（`PlayAfterInstall`）：排队成功这一轮到此为止，
+            // 别再叫模型调 `play.launch`（#317 E3）。
+            if (out.status == AgentToolResult::Status::Ok) {
+                out.data.insert(QStringLiteral("next"), QStringLiteral("end_turn"));
+            }
             deliver(call, out);
         },
         &problem);

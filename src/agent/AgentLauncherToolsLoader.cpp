@@ -146,7 +146,7 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
     data.insert(QStringLiteral("available"), available);
     data.insert(QStringLiteral("candidateCount"), int(versions.size()));
     data.insert(QStringLiteral("note"),
-                QStringLiteral("本模式只读：能查、能比，装/回滚要走启动器自己的安装流程。"));  // i18n-ignore
+                QStringLiteral("本会话只读：能查、能比，装/回滚要走启动器自己的安装流程。"));  // i18n-ignore
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("loader.inspect"),
                 QStringLiteral("target %1 available=%2")
