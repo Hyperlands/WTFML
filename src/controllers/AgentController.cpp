@@ -133,6 +133,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     // 「启动游戏」（HUD 的 play 技能）：7 个工具只认宿主那张表，宿主由主窗口事后接上
     // （`setPlayHost()`）。不接上时工具调用一律回「宿主未接入」，不会偷偷降级。
     m_playTools = new AgentPlayToolEngine(nullptr);
+    m_permissionMode = AgentSettings::permissionMode();
     m_compositeEngine = new AgentCompositeToolEngine;
     m_compositeEngine->addEngine(m_toolEngine);
     m_compositeEngine->addEngine(m_launcherTools);
@@ -145,13 +146,30 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->addEngine(m_commandTools);
     m_compositeEngine->addEngine(m_playTools);
     m_compositeEngine->setWorkflow(&m_workflow);
-    // Stage 5.7：Auto-safe 事务授权（默认关闭，不随会话记忆）。
+    m_compositeEngine->setStrictEgress(AgentSettings::strictEgress());
+    m_compositeEngine->setPermissionMode(m_permissionMode);
+    m_playTools->setStrictEgress(AgentSettings::strictEgress());
+    m_playTools->setPermissionMode(m_permissionMode);
+    // #317：Auto-safe 授权器由权限档驱动（auto / full 常开，继续负责事务绑定与 audit.json 审计）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
     // 事务工具读同一份授权：开关状态只有一个来源，验证失败自动回滚也看它。
     m_repairTools->setAutoSafe(&m_autoSafe);
     // #209 B2-3：Auto-safe 的事务与工作区不再自己留副本，每次工具调用前从本处置的任务状态现查。
     m_compositeEngine->setTransactionSource([this]() { return incidentTransaction(); });
-    syncAutoSafeContext();
+    m_compositeEngine->setAutoExecutedSink(
+        [this](const AgentApprovalPolicy::AutoExecutedRecord &record) {
+            AgentSessionLog::append(
+                m_session.meta.id, QStringLiteral("full-access"),
+                QStringLiteral("auto-executed id=%1 tool=%2 undo=%3")
+                    .arg(record.id, record.toolName,
+                         AgentApprovalPolicy::AutoExecutedRecord::undoKindKey(record.undoKind)));
+            emit autoExecuted(record);
+            if (isHudSession()) {
+                emit hudNotice(QCoreApplication::translate("AgentController", "已自动执行：%1")
+                                   .arg(record.summary));
+            }
+        });
+    syncAutoSafeForPermissionMode();
     // 模型 → 执行控制器 → 复合引擎 → 各工具。状态机、参数校验、预算、去重都在中间这一层。
     m_execution = new AgentExecutionController();
     m_execution->setEngine(m_compositeEngine);
@@ -373,6 +391,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             });
 
     loadInitialSession();
+    syncAutoSafeForPermissionMode();
+    refreshChipBar();
     refreshApiState();
 }
 

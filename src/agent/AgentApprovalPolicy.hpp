@@ -10,10 +10,12 @@
 #pragma once
 
 #include "AgentEgressPolicy.hpp"
+#include "AgentSettings.hpp"
 #include "AgentSkill.hpp"
 #include "AgentTool.hpp"
 #include "AgentWorkflow.hpp"
 
+#include <QDateTime>
 #include <QJsonObject>
 #include <QString>
 
@@ -63,16 +65,11 @@ bool allowsSessionApproval(const QString &toolName);
 
 Decision decide(const QString &toolName, AgentRisk risk, bool egressNeedsConfirmation);
 
-/// 决定 2：**计划内也逐次确认**的清单。计划批准覆盖不了这些，Auto-safe 也覆盖不了。
+/// 底线清单（#317）：**任何权限档与计划批准都不覆盖**，每次都逐次确认。
 ///
-/// 清单：`settings.set` 的 `java.path` / `args.extraJvm`、落在 `saves/` 的 `fs.write`、
-/// `backup.restore`、`instance.repairCore`、`loader.install/attach/rollback`；外加外部 MCP、
-/// `command.diagnose`（D9）与 `play.install`（D13）。
-///
-/// 平台查询、敏感读（D11）、联网与提交不走这张表：它们各自有专门的规则（平台查询与联网按
-/// 会话放行、敏感读看外发决策），而计划覆盖只作用于写类工具，所以照样逐次确认。
-///
-/// D2 的资源安装与撤销工具登记在这张表里（单列一档、每次一张卡）。
+/// 清单（6 项）：`saves/` 下的 `fs.write`、`instance.repairCore`、`settings.set` 的
+/// `java.path` / `args.extraJvm`、外部 MCP（`mcp__*`）、`command.diagnose`、`backup.restore`。
+/// `resources.install`、`play.install`、`loader.install/attach/rollback` 按权限档决定，不在此表。
 bool alwaysConfirm(const Agent::ToolCall &call);
 
 /// 统一决策的结果：所有引擎只解释这个结果，不再各自拼审批规则。
@@ -92,6 +89,8 @@ struct Context {
     QString sessionId;
     QString instanceId;
     bool strictEgress = false;
+    /// 权限档（#317）：ask / auto / full；缺省 Ask（未传档位的独立调用走最保守档）。
+    AgentPermissionMode permissionMode = AgentPermissionMode::Ask;
 
     // 技能与工作流/计划（复合层传入；直调子引擎时 checkWorkflowGate = false）
     AgentSkill skill;
@@ -133,6 +132,8 @@ struct Verdict {
     bool autoSafeApplied = false;
     /// 这一发放行是因为它在已批准的计划里（计划批准覆盖了这一步）。
     bool planApplied = false;
+    /// 这一发放行是因为处于「完全访问」档（完成后需产出 `AutoExecutedRecord` 通知与还原句柄）。
+    bool fullAccessApplied = false;
     int autoSafeLaunches = 0;
     /// 给模型看的拒绝原因：原样回给工具结果，模型靠它改调用，可以带参数名。
     QString reason;
@@ -167,6 +168,41 @@ QJsonObject requestForTool(const QString &toolName, const QString &workspaceId,
                           const QString &summary, const QString &preview, const QString &diff,
                           const QString &backupHint, const QJsonObject &egress,
                           bool strictEgress = false);
+
+/// 完全访问档自动执行后的还原方式。
+enum class UndoKind {
+    None,             ///< 无需还原（计划批准、空差异提交等未改盘操作）
+    BackupRestore,    ///< 按 `backupId` 恢复快照（`repair.finish commit`、`resources.install`）
+    LoaderRollback,   ///< 按 `recordId` 恢复 `versions/<id>/<id>.json`（`loader.attach`、`loader.rollback`）
+    DeleteInstance,   ///< 按 `instanceName` 删除新建实例，或按 `taskId` 取消排队（`play.install`）
+    DiscardLoaderDir, ///< 清理本次新建的独立加载器目录 `targetVersionId`（`loader.install`）
+};
+
+/// 完全访问档每次自动执行产出的只读记录，供会话「已自动执行」卡与 HUD 通知使用。
+struct AutoExecutedRecord {
+    QString id;           ///< 工具调用 id（`call.id`）
+    QString sessionId;
+    QString instanceId;
+    QString toolName;     ///< 内部工具名
+    QString displayName;  ///< 工具显示名
+    QString summary;      ///< 一句人话摘要
+    UndoKind undoKind = UndoKind::None;
+    /// 还原句柄（按 `undoKind` 存对应字段：`backupId` / `recordId` / `instanceName`+`taskId` / `targetVersionId`）。
+    QJsonObject undoHandle;
+    QDateTime executedAt;
+
+    bool canUndo() const { return undoKind != UndoKind::None && !undoHandle.isEmpty(); }
+    QJsonObject toJson() const;
+    static AutoExecutedRecord fromJson(const QJsonObject &object);
+    static QString undoKindKey(UndoKind kind);
+    static UndoKind undoKindFromKey(const QString &key);
+};
+
+/// 根据工具调用与执行结果构造「已自动执行」记录并提取还原句柄。
+AutoExecutedRecord buildAutoExecutedRecord(const Agent::ToolCall &call,
+                                           const AgentToolResult &result,
+                                           const QString &sessionId = QString(),
+                                           const QString &instanceId = QString());
 
 bool approvalRequestLooksPersisted(const QJsonObject &object);
 

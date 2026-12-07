@@ -128,6 +128,10 @@ public:
     void chooseInstanceForTest(const QString &instanceId) { onInstanceChosen(instanceId); }
     /// 测试专用：工作流此刻的阶段、计划步数与批准状态（`AgentWorkflow::statusJson()`）。
     QJsonObject workflowStatusForTest() const { return m_workflow.statusJson(); }
+    /// 全局权限档（#317：ask / auto / full，缺省 auto）。
+    AgentPermissionMode permissionMode() const { return m_permissionMode; }
+    void setPermissionMode(AgentPermissionMode mode);
+
     /// 测试专用：Auto-safe 授权器里此刻绑定的事务与工作区。
     QPair<QString, QString> autoSafeTransactionForTest() const {
         return {m_autoSafe.transactionId(), m_autoSafe.workspaceId()};
@@ -175,6 +179,10 @@ public:
 signals:
     /// 每次 `refreshApiState()` 算完都发（值可能没变）。
     void configuredChanged(bool configured);
+    /// 全局权限档变更（逐项确认 / 自动审批 / 完全访问）。
+    void permissionModeChanged(AgentPermissionMode mode);
+    /// 完全访问档自动执行一条操作后发出，供界面画「已自动执行」卡并带还原入口。
+    void autoExecuted(const AgentApprovalPolicy::AutoExecutedRecord &record);
 
     // ---------- HUD 的输出（与 `m_page->…` 并列发，只在当前会话是 HUD 会话时） ----------
     void hudMessage(AgentView::Message message);
@@ -234,11 +242,9 @@ private:
     /// 这次崩的实例：锁成会话实例（不在当前游戏目录就不锁，留给首次实例工具调用）。
     void lockCrashInstance(const QString &instanceId);
     QString crashInstanceLabel(const QString &instanceId) const;
-    /// 崩溃转发发出去之后，问一句要不要打开 Auto-safe（默认落在「逐步确认」）。
-    void offerAutoSafeForCrash();
-    /// 按当前模式/已锁实例打开 Auto-safe；不具备条件时复位开关并提示。
-    bool enableAutoSafeForCurrentSession();
-    /// 把当前会话与锁定实例告诉复合引擎：Auto-safe 每次工具调用前拿它俩复核，换了一个就失效。
+    /// 按当前权限档同步 Auto-safe 授权器：auto/full 常开并绑定当前会话与实例，ask 关闭。
+    void syncAutoSafeForPermissionMode();
+    /// 把当前会话与锁定实例告诉复合引擎。
     void syncAutoSafeContext();
     void onSend(const QString &text);
     void onStop();
@@ -256,7 +262,6 @@ private:
     void onApproval(bool approved);
     void onSessionApproval();
     void onAutoSafeToggled(bool enabled);
-    void disableAutoSafe(const QString &reason);
     void refreshAutoSafeUi();
     void refreshMcpPage();
     void onMcpConnect(const QString &serverId);
@@ -281,15 +286,11 @@ private:
      */
     void loadRepairState();
     /**
-     * 新的一次处置（#209 B2-4）：关 Auto-safe、作废计划、清执行账本、写一份带 @p reason
+     * 新的一次处置（#209 B2-4）：清事务绑定、作废计划、清执行账本、写一份带 @p reason
      * （`AgentRepairState::Reason::*`）的 fresh 状态并载入。新建会话、换实例、崩溃转发、
-     * play、换模式都只走这一个入口。
-     *
-     * @param keepAutoSafe 会话还没建出来、用户先打开的 Auto-safe 属于这一次处置，不要关。
-     * 只有「发第一条消息时补建会话」用得着它：那时没有上一次处置可以作废。
+     * play、换模式都只走这一个入口。Auto-safe 由当前权限档决定，不再随新处置关闭。
      */
-    void startIncident(const char *reason, bool keepAutoSafe = false,
-                       const QString &crashKey = QString());
+    void startIncident(const char *reason, const QString &crashKey = QString());
     /// 会话内检测到崩溃时的处理：首次发现并入当前处置并切急救；更晚的新崩溃留到回合结束处理。
     void onCrashDetectedInSession(const QString &crashKey, bool isNew);
     /// 回合结束时落地待处理的更晚新崩溃（本处置有活动事务时不自动开始）。
@@ -334,6 +335,7 @@ private:
     AgentRepairToolEngine *m_repairTools = nullptr;
     AgentModToolEngine *m_modTools = nullptr;
     AgentAutoSafe::Authorizer m_autoSafe;
+    AgentPermissionMode m_permissionMode = AgentPermissionMode::Auto;
     AgentCompositeToolEngine *m_compositeEngine = nullptr;
     /// 模型与工具之间那一层（状态机/校验/预算/去重/事务与证据）；Loop 直接接它。
     AgentExecutionController *m_execution = nullptr;

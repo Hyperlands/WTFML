@@ -277,6 +277,7 @@ AgentToolResult AgentLauncherTools::handleOpenPage(const Agent::ToolCall &call,
     policy.sessionId = context.sessionId;
     policy.instanceId = context.instanceId;
     policy.strictEgress = context.strictEgress || m_strictEgress;
+    policy.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
         // 打开页面在只读模式里也会被闸拦：当前模式不允许这个入口。

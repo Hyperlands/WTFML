@@ -169,30 +169,22 @@ bool allowsSessionApproval(const QString &toolName) {
 bool alwaysConfirm(const Agent::ToolCall &call) {
     const QString name = AgentToolRegistry::internalName(call.name);
     const AgentToolSpec spec = AgentToolRegistry::find(name);
-    // 外部 MCP：工具由第三方服务器声明，计划批准也不覆盖。注册表里查不到的工具不算这一类
+    // 外部 MCP：工具由第三方服务器声明，三档与计划批准都不覆盖。注册表里查不到的工具不算这一类
     // （`AgentToolSpec` 的默认风险就是 `ExternalMcp`），按名字前缀认。
     const bool unregistered = spec.name.isEmpty();
     if (name.startsWith(QStringLiteral("mcp__")) ||
         (!unregistered && spec.risk == AgentRisk::ExternalMcp)) {
         return true;
     }
-    // D9 诊断命令：默认关，开了也逐次确认。
+    // D9 诊断命令：默认关，开了也三档逐次确认。
     if (name == QStringLiteral("command.diagnose")) return true;
-    // D13 新建实例：每次一张卡。
-    if (name == QStringLiteral("play.install")) return true;
-    // D2 往锁定实例里装资源：每次一张卡（计划批准、会话允许、Auto-safe 都不覆盖）。
-    if (name == QStringLiteral("resources.install")) return true;
-    // 决定 2 的逐次清单。
+    // 底线清单：`java.path` / `args.extraJvm`、`saves/` 下写、`backup.restore`、`instance.repairCore`。
     if (name == QStringLiteral("settings.set")) {
         const QString key = argumentText(call, "key");
         return key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm");
     }
     if (name == QStringLiteral("fs.write")) return isWorldPath(argumentText(call, "path"));
-    if (name == QStringLiteral("backup.restore") || name == QStringLiteral("instance.repairCore")) {
-        return true;
-    }
-    return name == QStringLiteral("loader.install") || name == QStringLiteral("loader.attach") ||
-           name == QStringLiteral("loader.rollback");
+    return name == QStringLiteral("backup.restore") || name == QStringLiteral("instance.repairCore");
 }
 
 QString playerReason(const QString &modelReason) {
@@ -315,6 +307,14 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return block(BlockKind::Egress, context.egressReason);
     }
 
+    // 2b. `fs.write` 路径里带 `..` 越界：三档一律硬阻断。
+    if (name == QStringLiteral("fs.write") &&
+        argumentText(call, "path").contains(QStringLiteral(".."))) {
+        return block(BlockKind::AutoSafeDeny,
+                     QCoreApplication::translate("AgentAutoSafe", "路径里带 .. 不在授权范围"),
+                     QCoreApplication::translate("AgentApprovalPolicy", "路径超出允许范围。"));
+    }
+
     // 3. 工作区与事务前置条件。控制器只传 workflowActive，子引擎再补活动事务事实。
     if (context.workflowActive && isWorkspaceBoundTool(name) && workspaceId.isEmpty()) {
         return block(BlockKind::Precondition,
@@ -366,23 +366,24 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         }
     }
 
-    // 4. 文件/状态已经是目标态：noop 不是一次写，不弹卡，也不受 Auto-safe 硬禁止影响。
+    // 4. 文件/状态已经是目标态：noop 不是一次写，不弹卡，也不受硬禁止影响。
     if (context.operationNoop &&
         (name == QStringLiteral("mods.setEnabled") || name == QStringLiteral("loader.attach"))) {
         return allow();
     }
 
-    // 5. play 模式只有安装要卡；启动已有实例与平台查询都自动。限定在 play 技能下：
-    //    主入口就算下发了 `play.*`，也不能凭工具名自动放行（Q11）。
-    if (context.skill.id == QStringLiteral("play") &&
-        name.startsWith(QStringLiteral("play.")) && name != QStringLiteral("play.install")) {
-        return allow();
-    }
-
-    // 5b. 始终逐次确认（决定 2）：计划和 Auto-safe 都覆盖不了。
+    // 5b. 底线清单：三档与计划批准都不覆盖，每次都需确认。
     if (alwaysConfirm(call)) {
-        return ask(QCoreApplication::translate(
-            "AgentApprovalPolicy", "这个操作不在计划批准与 Auto-safe 的覆盖范围内，每次都要确认。"));
+        const QString reason =
+            context.permissionMode == AgentPermissionMode::Full
+                ? QCoreApplication::translate("AgentApprovalPolicy",
+                                              "此操作属于安全底线，完全访问档仍需逐次确认。")
+                : context.permissionMode == AgentPermissionMode::Auto
+                      ? QCoreApplication::translate("AgentApprovalPolicy",
+                                                    "此操作不在自动审批覆盖范围内，每次都需确认。")
+                      : QCoreApplication::translate("AgentApprovalPolicy",
+                                                    "此操作不在计划批准覆盖范围内，每次都需确认。");
+        return ask(reason);
     }
 
     // 5c. 计划内：计划已批准，而且这次调用的工具名与整份参数就是这一步 → 计划批准覆盖它。
@@ -392,17 +393,14 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return allow();
     }
 
-    // 6. Auto-safe：只担保「同一事务工作区里的改动」与「不碰原实例的事务操作」这两类。
-    //    逐次清单在第 5b 段已经变成逐次确认，这里不再判；提交（`repair.finish commit`）不在
-    //    其中 —— 没有计划覆盖时它落到第 7 段，弹一张卡，卡上是最终差异。
-    if (context.autoSafeEnabled) {
-        // `fs.write` 的路径里带 `..` 越出工作区，换参数也绕不过去（§2.1 的硬阻断）。
-        if (name == QStringLiteral("fs.write") &&
-            argumentText(call, "path").contains(QStringLiteral(".."))) {
-            return block(BlockKind::AutoSafeDeny,
-                         QCoreApplication::translate("AgentAutoSafe", "路径里带 .. 不在授权范围"),
-                         QCoreApplication::translate("AgentApprovalPolicy", "路径超出允许范围。"));
-        }
+    const bool platformAuto = context.permissionMode == AgentPermissionMode::Auto ||
+                              context.permissionMode == AgentPermissionMode::Full;
+    const bool autoWorkspace = platformAuto || context.autoSafeEnabled;
+    const bool fullTier = context.permissionMode == AgentPermissionMode::Full;
+
+    // 6. 自动审批 / Auto-safe：担保「同一事务工作区里的改动」与「不碰原实例的事务操作」。
+    //    底线清单在第 5b 段已转逐次确认；提交（`repair.finish commit`）在第 7 段按档判。
+    if (autoWorkspace) {
         // 工作区写入：必须落在本事务的工作区里，换个工作区就回到逐次确认（不再硬拒）。
         const bool sameWorkspace =
             !context.autoSafeWorkspaceId.isEmpty() && workspaceId == context.autoSafeWorkspaceId;
@@ -411,7 +409,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
             verdict.autoSafeApplied = true;
             return allow();
         }
-        // 工作区内的启动验证：计进启动次数；目标是原实例的不归 Auto-safe 管。
+        // 工作区内的启动验证：计进启动次数；目标是原实例的不归自动审批管。
         if (sameWorkspace &&
             (name == QStringLiteral("instance.testLaunch") || name == QStringLiteral("mods.bisect"))) {
             verdict.autoSafeApplied = true;
@@ -425,20 +423,52 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         }
     }
 
-    // 7. 其余工具前置条件与现行特例。
+    // 7. 按权限档与工具类别判定；严格外发（D11）与权限档正交，开着时外发确认一律逐次。
     if (name == QStringLiteral("repair.verify")) return allow();
     if (name == QStringLiteral("repair.finish")) {
-        return argumentText(call, "action") == QStringLiteral("rollback") ? allow() : ask();
+        if (argumentText(call, "action") == QStringLiteral("rollback")) return allow();
+        if (fullTier) {
+            verdict.fullAccessApplied = true;
+            return allow();
+        }
+        return ask();
     }
-    if (name == QStringLiteral("workflow.submitPlan")) return context.planReused ? allow() : ask();
-    // 改计划也是一张卡：批准的是“剩下这几步具体写什么”，与提交同一道。（#304）
-    if (name == QStringLiteral("workflow.amendPlan")) return ask();
+    if (name == QStringLiteral("workflow.submitPlan")) {
+        if (context.planReused) return allow();
+        if (fullTier) {
+            verdict.fullAccessApplied = true;
+            return allow();
+        }
+        return ask();
+    }
+    // 改计划与交计划同一道（#304）。
+    if (name == QStringLiteral("workflow.amendPlan")) {
+        if (fullTier) {
+            verdict.fullAccessApplied = true;
+            return allow();
+        }
+        return ask();
+    }
+    // 启动已有实例不改盘：三档都自动（不再按 play 技能特判）。
+    if (name == QStringLiteral("play.launch")) return allow();
+    // 落盘前有备份或新建独立目录的操作：逐项确认 / 自动审批问，完全访问自动并产出还原记录。
+    if (name == QStringLiteral("resources.install") || name == QStringLiteral("play.install") ||
+        name == QStringLiteral("loader.install") || name == QStringLiteral("loader.attach") ||
+        name == QStringLiteral("loader.rollback")) {
+        if (fullTier) {
+            verdict.fullAccessApplied = true;
+            return allow();
+        }
+        return ask();
+    }
     if (name == QStringLiteral("web.search") || name == QStringLiteral("web.fetch")) {
-        if (!context.strictEgress && context.webHostSessionAllowed) return allow();
+        if (!context.strictEgress && (fullTier || context.webHostSessionAllowed)) return allow();
         return ask();
     }
     if (name == QStringLiteral("resources.search")) {
-        if (!context.strictEgress && context.modPlatformSessionApproved) return allow();
+        if (!context.strictEgress && (platformAuto || context.modPlatformSessionApproved)) {
+            return allow();
+        }
         return ask();
     }
     if (name == QStringLiteral("mods.analyzeCompatibility") ||
@@ -448,12 +478,17 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                 ? !call.arguments.value(QStringLiteral("offline")).toBool(false)
                 : call.arguments.value(QStringLiteral("platform")).toBool(false);
         if (!platformQuery || !context.modHostAvailable) return allow();
-        if (!context.strictEgress && context.modPlatformSessionApproved) return allow();
+        if (!context.strictEgress && (platformAuto || context.modPlatformSessionApproved)) {
+            return allow();
+        }
         return ask();
     }
     if (name == QStringLiteral("mods.listVersions") ||
         name == QStringLiteral("mods.resolveProject") ||
-        name == QStringLiteral("mods.resolveCompatibleSet")) {
+        name == QStringLiteral("mods.resolveCompatibleSet") ||
+        name == QStringLiteral("play.searchModpacks") ||
+        name == QStringLiteral("play.modpackVersions")) {
+        if (!context.strictEgress && platformAuto) return allow();
         return ask();
     }
     if (name == QStringLiteral("fs.listNames")) return ask();
@@ -509,6 +544,125 @@ QJsonObject requestForTool(const QString &toolName, const QString &workspaceId,
         {QStringLiteral("batchForbidden"), tier.batchForbidden},
         {QStringLiteral("sessionAllowAvailable"), tier.sessionScoped},
     };
+}
+
+QString AutoExecutedRecord::undoKindKey(UndoKind kind) {
+    switch (kind) {
+    case UndoKind::None: return QStringLiteral("none");
+    case UndoKind::BackupRestore: return QStringLiteral("backup_restore");
+    case UndoKind::LoaderRollback: return QStringLiteral("loader_rollback");
+    case UndoKind::DeleteInstance: return QStringLiteral("delete_instance");
+    case UndoKind::DiscardLoaderDir: return QStringLiteral("discard_loader_dir");
+    }
+    return QStringLiteral("none");
+}
+
+UndoKind AutoExecutedRecord::undoKindFromKey(const QString &key) {
+    const QString normalized = key.trimmed().toLower();
+    if (normalized == QLatin1String("backup_restore")) return UndoKind::BackupRestore;
+    if (normalized == QLatin1String("loader_rollback")) return UndoKind::LoaderRollback;
+    if (normalized == QLatin1String("delete_instance")) return UndoKind::DeleteInstance;
+    if (normalized == QLatin1String("discard_loader_dir")) return UndoKind::DiscardLoaderDir;
+    return UndoKind::None;
+}
+
+QJsonObject AutoExecutedRecord::toJson() const {
+    return QJsonObject{{QStringLiteral("schema"), 1},
+                       {QStringLiteral("id"), id},
+                       {QStringLiteral("sessionId"), sessionId},
+                       {QStringLiteral("instanceId"), instanceId},
+                       {QStringLiteral("toolName"), toolName},
+                       {QStringLiteral("displayName"), displayName},
+                       {QStringLiteral("summary"), summary},
+                       {QStringLiteral("undoKind"), undoKindKey(undoKind)},
+                       {QStringLiteral("undoHandle"), undoHandle},
+                       {QStringLiteral("executedAt"), executedAt.toString(Qt::ISODate)}};
+}
+
+AutoExecutedRecord AutoExecutedRecord::fromJson(const QJsonObject &object) {
+    AutoExecutedRecord record;
+    record.id = object.value(QStringLiteral("id")).toString();
+    record.sessionId = object.value(QStringLiteral("sessionId")).toString();
+    record.instanceId = object.value(QStringLiteral("instanceId")).toString();
+    record.toolName = object.value(QStringLiteral("toolName")).toString();
+    record.displayName = object.value(QStringLiteral("displayName")).toString();
+    record.summary = object.value(QStringLiteral("summary")).toString();
+    record.undoKind = undoKindFromKey(object.value(QStringLiteral("undoKind")).toString());
+    record.undoHandle = object.value(QStringLiteral("undoHandle")).toObject();
+    record.executedAt = QDateTime::fromString(
+        object.value(QStringLiteral("executedAt")).toString(), Qt::ISODate);
+    return record;
+}
+
+AutoExecutedRecord buildAutoExecutedRecord(const Agent::ToolCall &call,
+                                           const AgentToolResult &result,
+                                           const QString &sessionId, const QString &instanceId) {
+    AutoExecutedRecord record;
+    const QString name = AgentToolRegistry::internalName(call.name);
+    const AgentToolSpec spec = AgentToolRegistry::find(name);
+    record.id = call.id;
+    record.sessionId = sessionId;
+    record.instanceId = instanceId;
+    record.toolName = name;
+    record.displayName = spec.displayName.isEmpty() ? name : spec.displayName;
+    record.summary = result.summary;
+    record.executedAt = QDateTime::currentDateTimeUtc();
+
+    if (name == QStringLiteral("repair.finish")) {
+        const QString backupId = result.data.value(QStringLiteral("backupId")).toString();
+        if (!backupId.isEmpty()) {
+            record.undoKind = UndoKind::BackupRestore;
+            record.undoHandle = QJsonObject{
+                {QStringLiteral("backupId"), backupId},
+                {QStringLiteral("transactionId"),
+                 result.data.value(QStringLiteral("transactionId")).toString()}};
+        }
+    } else if (name == QStringLiteral("resources.install")) {
+        const QString backupId = result.data.value(QStringLiteral("backupId")).toString();
+        if (!backupId.isEmpty()) {
+            record.undoKind = UndoKind::BackupRestore;
+            record.undoHandle = QJsonObject{{QStringLiteral("backupId"), backupId}};
+        }
+    } else if (name == QStringLiteral("play.install")) {
+        QString nameOut = result.data.value(QStringLiteral("instanceName")).toString();
+        if (nameOut.isEmpty()) {
+            nameOut = call.arguments.value(QStringLiteral("instanceName")).toString().trimmed();
+        }
+        if (!nameOut.isEmpty()) {
+            record.undoKind = UndoKind::DeleteInstance;
+            QJsonObject handle{{QStringLiteral("instanceName"), nameOut}};
+            if (result.data.contains(QStringLiteral("taskId"))) {
+                handle.insert(QStringLiteral("taskId"), result.data.value(QStringLiteral("taskId")));
+            }
+            record.undoHandle = handle;
+        }
+    } else if (name == QStringLiteral("loader.attach")) {
+        const QString recordId = result.data.value(QStringLiteral("recordId")).toString();
+        if (!recordId.isEmpty()) {
+            record.undoKind = UndoKind::LoaderRollback;
+            record.undoHandle = QJsonObject{{QStringLiteral("recordId"), recordId}};
+        }
+    } else if (name == QStringLiteral("loader.rollback")) {
+        const QString preId = result.data.value(QStringLiteral("preRollbackRecordId")).toString();
+        if (!preId.isEmpty()) {
+            record.undoKind = UndoKind::LoaderRollback;
+            record.undoHandle = QJsonObject{{QStringLiteral("recordId"), preId}};
+        }
+    } else if (name == QStringLiteral("loader.install")) {
+        const bool created = result.data.value(QStringLiteral("createdNewDir")).toBool(false);
+        QString targetId = result.data.value(QStringLiteral("installedLoaderId")).toString();
+        if (targetId.isEmpty()) {
+            targetId = result.data.value(QStringLiteral("targetVersionId")).toString();
+        }
+        if (created && !targetId.isEmpty()) {
+            record.undoKind = UndoKind::DiscardLoaderDir;
+            record.undoHandle = QJsonObject{
+                {QStringLiteral("targetVersionId"), targetId},
+                {QStringLiteral("installRecordId"),
+                 result.data.value(QStringLiteral("installRecordId")).toString()}};
+        }
+    }
+    return record;
 }
 
 bool approvalRequestLooksPersisted(const QJsonObject &object) {

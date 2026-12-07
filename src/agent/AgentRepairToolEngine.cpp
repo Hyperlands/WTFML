@@ -332,6 +332,7 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
@@ -445,6 +446,7 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     policyContext.hasEgressDecision = true;
     policyContext.egressDecision = egress.decision;
     policyContext.egressReason = egress.reason;
@@ -514,6 +516,7 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
@@ -711,6 +714,7 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
@@ -770,6 +774,7 @@ AgentToolResult AgentRepairToolEngine::handleStatus(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,

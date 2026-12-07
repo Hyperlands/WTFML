@@ -16,16 +16,23 @@
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentLoaderTransaction.hpp"
+#include "agent/AgentSettings.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentWorkflow.hpp"
+#include "agent/AgentWorkflowEngine.hpp"
+#include "util/AppPaths.hpp"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QSettings>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QUuid>
 
 namespace {
 
@@ -484,38 +491,41 @@ void runAgentApprovalMatrixTests() {
                                                             directContext());
         check(verdict.batchForbidden, "审批矩阵：MCP 不可批量放行");
     }
-    const QStringList playTools{QStringLiteral("play.instances"), QStringLiteral("play.launch"),
-                                QStringLiteral("play.gameVersions"), QStringLiteral("play.loaderVersions"),
-                                QStringLiteral("play.searchModpacks"),
-                                QStringLiteral("play.modpackVersions")};
-    // play 技能下才自动放行 `play.*`（Q11）：主入口就算下发了也不给。
-    for (const QString &name : playTools) {
-        expectAllow(QStringLiteral("审批矩阵：play 技能下 %1 自动").arg(name), callFor(name),
+    // 删掉 play 技能特判（#317 E4）：play.* 改为按工具类别与权限档判定。
+    const QStringList playReadTools{QStringLiteral("play.instances"),
+                                    QStringLiteral("play.gameVersions"),
+                                    QStringLiteral("play.loaderVersions"),
+                                    QStringLiteral("play.launch")};
+    for (const QString &name : playReadTools) {
+        expectAllow(QStringLiteral("审批矩阵：无技能上下文时 %1 仍自动").arg(name), callFor(name),
+                    directContext());
+        expectAllow(QStringLiteral("审批矩阵：play 上下文下 %1 自动").arg(name), callFor(name),
                     playContext());
     }
     {
-        // 白名单放开也不给：第 5 段只认 play 技能。
         Context general = generalContext();
         general.skill.allowedTools.append(QStringLiteral("play.launch"));
-        expectAsk("审批矩阵：general 下 play.launch 不自动", callFor(QStringLiteral("play.launch")),
-                  general);
-        Context noSkill = directContext();
-        expectAsk("审批矩阵：没有技能上下文时 play.launch 不自动",
-                  callFor(QStringLiteral("play.launch")), noSkill);
+        expectAllow("审批矩阵：general 白名单含 play.launch 时也自动",
+                    callFor(QStringLiteral("play.launch")), general);
     }
-    expectAsk("审批矩阵：play.install 异步校验后逐次", callFor(QStringLiteral("play.install")),
-              playContext());
-    // D2：往锁定实例里装资源，计划内、会话允许、Auto-safe 下都是逐次确认。
+    expectAsk("审批矩阵：逐项确认档下 play.searchModpacks 逐次",
+              callFor(QStringLiteral("play.searchModpacks")), directContext());
+    expectAsk("审批矩阵：逐项确认档下 play.modpackVersions 逐次",
+              callFor(QStringLiteral("play.modpackVersions")), directContext());
+    expectAsk("审批矩阵：play.install 异步校验后在逐项确认档逐次",
+              callFor(QStringLiteral("play.install")), playContext());
+    // #317 E4：resources.install 移出底线清单，改为按档决定（逐项/自动审批问，完全访问自动）。
     {
         const Agent::ToolCall installCall =
             callFor(QStringLiteral("resources.install"),
                     {{QStringLiteral("kind"), QStringLiteral("mod")},
                      {QStringLiteral("projectId"), QStringLiteral("sodium")}});
-        expectAsk("审批矩阵：resources.install 计划内仍逐次", installCall, planContext());
+        expectAsk("审批矩阵：resources.install 计划外在逐项确认档逐次", installCall,
+                  planOutsideContext());
         expectAsk("审批矩阵：resources.install Auto-safe 下仍逐次", installCall,
                   autoSafeContext());
-        expectAsk("审批矩阵：resources.install 主入口逐次", installCall, generalContext());
-        const Verdict verdict = AgentApprovalPolicy::decide(installCall, planContext());
+        expectAsk("审批矩阵：resources.install 主入口逐项确认档逐次", installCall, generalContext());
+        const Verdict verdict = AgentApprovalPolicy::decide(installCall, generalContext());
         check(verdict.batchForbidden &&
                   AgentApprovalPolicy::infoFor(verdict.tier).key ==
                       QStringLiteral("resource_install") &&
@@ -541,12 +551,14 @@ void runAgentApprovalMatrixTests() {
                   approved);
     }
     {
+        // 严格外发正交：外发策略若返回 Confirm，任何档都逐次确认。
         Context context = playContext();
+        context.permissionMode = AgentPermissionMode::Full;
         context.strictEgress = true;
         context.hasEgressDecision = true;
         context.egressDecision = AgentEgressPolicy::Decision::Confirm;
-        expectAllow("审批矩阵：play.instances 严格外发仍自动",
-                    callFor(QStringLiteral("play.instances")), context);
+        expectAsk("审批矩阵：完全访问档遇到严格外发 Confirm 仍逐次",
+                  callFor(QStringLiteral("play.instances")), context);
     }
 
     // 计划工具与工作流失败收尾。计划不再是写操作的前提，主入口里提交计划按逐次确认走。
@@ -900,5 +912,423 @@ void runAgentApprovalMatrixTests() {
         check(result.decision == AgentEgressPolicy::Decision::Auto,
               "外发：play.instances 仍然自动放行");
         check(!result.needsNotice, "外发：play.instances 不再要求外发提示");
+    }
+
+    // ---------------------------------------------------------------- #317 E4 三档权限矩阵
+    {
+        // 设置读写：缺省 auto，ask/auto/full 往返，非法值回退 auto。
+        QSettings settings;
+        settings.remove(AgentSettings::permissionModeSettingKey());
+        settings.sync();
+        check(AgentSettings::permissionMode() == AgentPermissionMode::Auto,
+              "权限档设置：缺省为 auto");
+        AgentSettings::setPermissionMode(AgentPermissionMode::Ask);
+        check(AgentSettings::permissionMode() == AgentPermissionMode::Ask &&
+                  settings.value(AgentSettings::permissionModeSettingKey()).toString() ==
+                      QStringLiteral("ask"),
+              "权限档设置：写入 ask 并读回");
+        AgentSettings::setPermissionMode(AgentPermissionMode::Full);
+        check(AgentSettings::permissionMode() == AgentPermissionMode::Full &&
+                  settings.value(AgentSettings::permissionModeSettingKey()).toString() ==
+                      QStringLiteral("full"),
+              "权限档设置：写入 full 并读回");
+        settings.setValue(AgentSettings::permissionModeSettingKey(), QStringLiteral("bogus"));
+        settings.sync();
+        check(AgentSettings::permissionMode() == AgentPermissionMode::Auto,
+              "权限档设置：未知键值回退 auto");
+        AgentSettings::setPermissionMode(AgentPermissionMode::Auto);
+    }
+
+    {
+        const QList<AgentPermissionMode> allModes{AgentPermissionMode::Ask,
+                                                  AgentPermissionMode::Auto,
+                                                  AgentPermissionMode::Full};
+        const auto modeLabel = [](AgentPermissionMode mode) {
+            return AgentSettings::permissionModeKey(mode);
+        };
+        const auto modeContext = [](AgentPermissionMode mode, bool withWorkspace = true) {
+            Context ctx = directContext();
+            ctx.permissionMode = mode;
+            if (withWorkspace) {
+                ctx.autoSafeWorkspaceId = QStringLiteral("ws-1");
+                ctx.hasActiveTransaction = true;
+            }
+            return ctx;
+        };
+
+        // 1. 底线 6 项：三档都 Ask（即使计划内也 Ask），且文案不再提 Auto-safe。
+        const QList<QPair<QString, Agent::ToolCall>> bottomLine{
+            {QStringLiteral("saves 写"),
+             callFor(QStringLiteral("fs.write"),
+                     {{QStringLiteral("path"), QStringLiteral("saves/world/level.dat")},
+                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})},
+            {QStringLiteral("instance.repairCore"), callFor(QStringLiteral("instance.repairCore"))},
+            {QStringLiteral("java.path"),
+             callFor(QStringLiteral("settings.set"),
+                     {{QStringLiteral("key"), QStringLiteral("java.path")},
+                      {QStringLiteral("value"), QStringLiteral("java.exe")},
+                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})},
+            {QStringLiteral("args.extraJvm"),
+             callFor(QStringLiteral("settings.set"),
+                     {{QStringLiteral("key"), QStringLiteral("args.extraJvm")},
+                      {QStringLiteral("value"), QStringLiteral("-Xmx2G")},
+                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})},
+            {QStringLiteral("mcp__*"), callFor(QStringLiteral("mcp__ext__run"))},
+            {QStringLiteral("command.diagnose"), callFor(QStringLiteral("command.diagnose"))},
+            {QStringLiteral("backup.restore"), callFor(QStringLiteral("backup.restore"))},
+        };
+        for (const AgentPermissionMode mode : allModes) {
+            Context ctx = modeContext(mode, false);
+            ctx.planCovers = true;
+            ctx.autoSafeWorkspaceId = QStringLiteral("ws-1");
+            for (const auto &entry : bottomLine) {
+                const Verdict v = AgentApprovalPolicy::decide(entry.second, ctx);
+                check(v.action == Action::AskUser && !v.reason.isEmpty() &&
+                          !v.reason.contains(QStringLiteral("Auto-safe")),
+                      QStringLiteral("三档底线[%1]：%2 逐次且文案按档")
+                          .arg(modeLabel(mode), entry.first),
+                      QStringLiteral("action=%1 reason=%2").arg(int(v.action)).arg(v.reason));
+            }
+        }
+
+        // 2. Block 段（1–4）+ 定案第 2 条：三档都 Block。
+        for (const AgentPermissionMode mode : allModes) {
+            const QString tag = modeLabel(mode);
+            // D11 外发硬阻断
+            {
+                Context ctx = modeContext(mode);
+                ctx.hasEgressDecision = true;
+                ctx.egressDecision = AgentEgressPolicy::Decision::Block;
+                ctx.egressReason = QStringLiteral("凭据");
+                expectBlock(QStringLiteral("三档阻断[%1]：外发硬阻断").arg(tag),
+                            callFor(QStringLiteral("fs.read"),
+                                    {{QStringLiteral("path"), QStringLiteral(".env")}}),
+                            ctx, BlockKind::Egress);
+            }
+            // .. 越界（三档一律 Block）
+            {
+                Context ctx = modeContext(mode);
+                expectBlock(QStringLiteral("三档阻断[%1]：.. 路径越界").arg(tag),
+                            callFor(QStringLiteral("fs.write"),
+                                    {{QStringLiteral("path"), QStringLiteral("config/../a.toml")},
+                                     {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}),
+                            ctx, BlockKind::AutoSafeDeny);
+            }
+            // 计划失败态下的写
+            {
+                Context ctx = planOutsideContext();
+                ctx.permissionMode = mode;
+                ctx.workflowStage = AgentWorkflowStage::Failed;
+                expectBlock(QStringLiteral("三档阻断[%1]：计划失败态下的写").arg(tag),
+                            callFor(QStringLiteral("fs.write"), writeArgs), ctx,
+                            BlockKind::WorkflowGate);
+            }
+            // 事务期间直写原实例
+            {
+                Context ctx = modeContext(mode);
+                ctx.hasActiveTransaction = true;
+                expectBlock(QStringLiteral("三档阻断[%1]：事务期间直写原实例").arg(tag),
+                            callFor(QStringLiteral("settings.set"), settingsArgs), ctx,
+                            BlockKind::Precondition);
+            }
+            // 诊断命令总开关关闭
+            {
+                Context ctx = modeContext(mode, false);
+                ctx.diagnoseCommandsEnabled = false;
+                expectBlock(QStringLiteral("三档阻断[%1]：诊断命令总开关关闭").arg(tag),
+                            callFor(QStringLiteral("command.diagnose")), ctx,
+                            BlockKind::Precondition);
+            }
+            // 定案第 2 条：工作流开着时，fs.write 等写工具缺 workspaceId 被 Block
+            {
+                Context ctx = generalContext();
+                ctx.permissionMode = mode;
+                ctx.workflowActive = true;
+                ctx.hasActiveTransaction = false;
+                expectBlock(QStringLiteral("三档阻断[%1]：工作流开着时 fs.write 缺 workspaceId 被拦")
+                                .arg(tag),
+                            callFor(QStringLiteral("fs.write"),
+                                    {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                                     {QStringLiteral("content"), QStringLiteral("{}")}}),
+                            ctx, BlockKind::Precondition);
+                expectBlock(QStringLiteral("三档阻断[%1]：工作流开着时 mods.setEnabled 缺 workspaceId 被拦")
+                                .arg(tag),
+                            callFor(QStringLiteral("mods.setEnabled"),
+                                    {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                     {QStringLiteral("enabled"), false}}),
+                            ctx, BlockKind::Precondition);
+            }
+        }
+
+        // 3. 三档按工具行为矩阵（含严格外发正交）。
+        const QList<QPair<QString, Agent::ToolCall>> platformQueries{
+            {QStringLiteral("resources.search"),
+             callFor(QStringLiteral("resources.search"),
+                     {{QStringLiteral("kind"), QStringLiteral("mod")},
+                      {QStringLiteral("query"), QStringLiteral("sodium")}})},
+            {QStringLiteral("mods.listVersions"), callFor(QStringLiteral("mods.listVersions"))},
+            {QStringLiteral("mods.resolveProject"), callFor(QStringLiteral("mods.resolveProject"))},
+            {QStringLiteral("mods.resolveCompatibleSet"),
+             callFor(QStringLiteral("mods.resolveCompatibleSet"))},
+            {QStringLiteral("mods.analyzeCompatibility"),
+             callFor(QStringLiteral("mods.analyzeCompatibility"),
+                     {{QStringLiteral("offline"), false}})},
+            {QStringLiteral("mods.verifyFiles"),
+             callFor(QStringLiteral("mods.verifyFiles"), {{QStringLiteral("platform"), true}})},
+            {QStringLiteral("play.searchModpacks"), callFor(QStringLiteral("play.searchModpacks"))},
+            {QStringLiteral("play.modpackVersions"),
+             callFor(QStringLiteral("play.modpackVersions"))},
+        };
+        const QList<QPair<QString, Agent::ToolCall>> autoWorkspaceOps{
+            {QStringLiteral("fs.write(ws)"), callFor(QStringLiteral("fs.write"), writeArgs)},
+            {QStringLiteral("mods.setEnabled(ws)"),
+             callFor(QStringLiteral("mods.setEnabled"), modArgs)},
+            {QStringLiteral("mods.remove(ws)"),
+             callFor(QStringLiteral("mods.remove"),
+                     {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})},
+            {QStringLiteral("mods.installFix(ws)"),
+             callFor(QStringLiteral("mods.installFix"), installFixArgs)},
+            {QStringLiteral("settings.set(ws)"),
+             callFor(QStringLiteral("settings.set"), workspaceSettingsArgs)},
+            {QStringLiteral("instance.testLaunch(ws)"),
+             callFor(QStringLiteral("instance.testLaunch"),
+                     {{QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})},
+            {QStringLiteral("mods.bisect(ws)"),
+             callFor(QStringLiteral("mods.bisect"),
+                     {{QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})},
+            {QStringLiteral("repair.begin"), callFor(QStringLiteral("repair.begin"))},
+            {QStringLiteral("backup.create"), callFor(QStringLiteral("backup.create"))},
+        };
+        const QList<QPair<QString, Agent::ToolCall>> fullOnlyOps{
+            {QStringLiteral("workflow.submitPlan"), callFor(QStringLiteral("workflow.submitPlan"))},
+            {QStringLiteral("workflow.amendPlan"), callFor(QStringLiteral("workflow.amendPlan"))},
+            {QStringLiteral("repair.finish commit"),
+             callFor(QStringLiteral("repair.finish"),
+                     {{QStringLiteral("action"), QStringLiteral("commit")}})},
+            {QStringLiteral("resources.install"), callFor(QStringLiteral("resources.install"))},
+            {QStringLiteral("play.install"), callFor(QStringLiteral("play.install"))},
+            {QStringLiteral("loader.install"), callFor(QStringLiteral("loader.install"))},
+            {QStringLiteral("loader.attach"), callFor(QStringLiteral("loader.attach"))},
+            {QStringLiteral("loader.rollback"), callFor(QStringLiteral("loader.rollback"))},
+        };
+
+        for (const AgentPermissionMode mode : allModes) {
+            const QString tag = modeLabel(mode);
+            const Action expectPlatform =
+                mode == AgentPermissionMode::Ask ? Action::AskUser : Action::Allow;
+            const Action expectAutoWs =
+                mode == AgentPermissionMode::Ask ? Action::AskUser : Action::Allow;
+            const Action expectFullOnly =
+                mode == AgentPermissionMode::Full ? Action::Allow : Action::AskUser;
+            const Action expectWeb =
+                mode == AgentPermissionMode::Full ? Action::Allow : Action::AskUser;
+
+            // 平台查询
+            for (const auto &entry : platformQueries) {
+                Context ctx = modeContext(mode, false);
+                expectVerdict(QStringLiteral("三档平台查询[%1]：%2").arg(tag, entry.first),
+                              entry.second, ctx, expectPlatform);
+                ctx.strictEgress = true;
+                expectAsk(QStringLiteral("三档平台查询严格外发[%1]：%2").arg(tag, entry.first),
+                          entry.second, ctx);
+            }
+            // web.*
+            for (const QString &webTool :
+                 {QStringLiteral("web.search"), QStringLiteral("web.fetch")}) {
+                Context ctx = modeContext(mode, false);
+                const Verdict v = AgentApprovalPolicy::decide(callFor(webTool), ctx);
+                check(v.action == expectWeb && v.sessionAllowAvailable,
+                      QStringLiteral("三档联网[%1]：%2").arg(tag, webTool));
+                ctx.strictEgress = true;
+                ctx.webHostSessionAllowed = true;
+                const Verdict sv = AgentApprovalPolicy::decide(callFor(webTool), ctx);
+                check(sv.action == Action::AskUser && !sv.sessionAllowAvailable,
+                      QStringLiteral("三档联网严格外发[%1]：%2 仍逐次且无会话放行")
+                          .arg(tag, webTool));
+            }
+            // 工作区写 / 启动 / begin / backup.create
+            for (const auto &entry : autoWorkspaceOps) {
+                Context ctx = modeContext(mode, true);
+                expectVerdict(QStringLiteral("三档工作区[%1]：%2").arg(tag, entry.first),
+                              entry.second, ctx, expectAutoWs);
+            }
+            // 完全访问放开的 8 项
+            for (const auto &entry : fullOnlyOps) {
+                Context ctx = modeContext(mode, false);
+                const Verdict v = AgentApprovalPolicy::decide(entry.second, ctx);
+                check(v.action == expectFullOnly &&
+                          v.fullAccessApplied == (mode == AgentPermissionMode::Full),
+                      QStringLiteral("三档完全访问项[%1]：%2").arg(tag, entry.first),
+                      QStringLiteral("action=%1 full=%2")
+                          .arg(int(v.action))
+                          .arg(v.fullAccessApplied));
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 完全访问自动执行记录 + loader.rollback 写前快照
+    {
+        // 同步：workflow.submitPlan 在完全访问下自动批准并产出 AutoExecutedRecord。
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentWorkflowEngine wfEngine(&wf);
+        AgentCompositeToolEngine fullComposite;
+        fullComposite.addEngine(&wfEngine);
+        fullComposite.setWorkflow(&wf);
+        fullComposite.setPermissionMode(AgentPermissionMode::Full);
+        fullComposite.setAutoSafeContext(QStringLiteral("sess-full"), QStringLiteral("inst-full"));
+        QList<AgentApprovalPolicy::AutoExecutedRecord> recorded;
+        fullComposite.setAutoExecutedSink(
+            [&recorded](const AgentApprovalPolicy::AutoExecutedRecord &rec) {
+                recorded.append(rec);
+            });
+        const QJsonObject submitArgs{
+            {QStringLiteral("goal"), QStringLiteral("修复配置")},
+            {QStringLiteral("steps"),
+             QJsonArray{QJsonObject{{QStringLiteral("tool"), QStringLiteral("settings.set")},
+                                    {QStringLiteral("arguments"), settingsArgs},
+                                    {QStringLiteral("reason"), QStringLiteral("改内存")}},
+                        QJsonObject{{QStringLiteral("tool"), QStringLiteral("logs.tail")},
+                                    {QStringLiteral("arguments"), QJsonObject{}},
+                                    {QStringLiteral("reason"), QStringLiteral("核对")},
+                                    {QStringLiteral("verify"), true}}}}};
+        const AgentToolResult planRes =
+            fullComposite.invoke(callFor(QStringLiteral("workflow.submitPlan"), submitArgs));
+        check(planRes.status == AgentToolResult::Status::Ok && wf.planApproved() &&
+                  recorded.size() == 1 &&
+                  recorded.constFirst().toolName == QStringLiteral("workflow.submitPlan") &&
+                  recorded.constFirst().undoKind == AgentApprovalPolicy::UndoKind::None,
+              "完全访问：workflow.submitPlan 自动批准并产出无还原句柄记录", planRes.summary);
+
+        // 记录序列化与各工具还原句柄提取。
+        {
+            AgentToolResult commitOk;
+            commitOk.status = AgentToolResult::Status::Ok;
+            commitOk.summary = QStringLiteral("修复已应用。");
+            commitOk.data = QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-9")},
+                                        {QStringLiteral("backupId"), QStringLiteral("bk-commit")}};
+            const auto rec = AgentApprovalPolicy::buildAutoExecutedRecord(
+                callFor(QStringLiteral("repair.finish"),
+                        {{QStringLiteral("action"), QStringLiteral("commit")}}),
+                commitOk, QStringLiteral("sess-1"), QStringLiteral("inst-1"));
+            const auto round = AgentApprovalPolicy::AutoExecutedRecord::fromJson(rec.toJson());
+            check(rec.canUndo() && rec.undoKind == AgentApprovalPolicy::UndoKind::BackupRestore &&
+                      round.undoHandle.value(QStringLiteral("backupId")).toString() ==
+                          QStringLiteral("bk-commit"),
+                  "完全访问记录：repair.finish commit 提取 backupId 且 JSON 往返一致");
+        }
+        {
+            AgentToolResult resOk;
+            resOk.status = AgentToolResult::Status::Ok;
+            resOk.summary = QStringLiteral("已安装 Sodium。");
+            resOk.data = QJsonObject{{QStringLiteral("backupId"), QStringLiteral("bk-res")}};
+            const auto rec = AgentApprovalPolicy::buildAutoExecutedRecord(
+                callFor(QStringLiteral("resources.install")), resOk);
+            check(rec.canUndo() && rec.undoKind == AgentApprovalPolicy::UndoKind::BackupRestore &&
+                      rec.undoHandle.value(QStringLiteral("backupId")).toString() ==
+                          QStringLiteral("bk-res"),
+                  "完全访问记录：resources.install 提取 backupId");
+        }
+        {
+            AgentToolResult playOk;
+            playOk.status = AgentToolResult::Status::Ok;
+            playOk.summary = QStringLiteral("已开始安装。");
+            playOk.data = QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("ATM10")},
+                                      {QStringLiteral("taskId"), 42}};
+            const auto rec = AgentApprovalPolicy::buildAutoExecutedRecord(
+                callFor(QStringLiteral("play.install")), playOk);
+            check(rec.canUndo() && rec.undoKind == AgentApprovalPolicy::UndoKind::DeleteInstance &&
+                      rec.undoHandle.value(QStringLiteral("instanceName")).toString() ==
+                          QStringLiteral("ATM10") &&
+                      rec.undoHandle.value(QStringLiteral("taskId")).toInt() == 42,
+                  "完全访问记录：play.install 提取 instanceName 与 taskId");
+        }
+
+        // loader.attach + loader.rollback 在完全访问下均自动执行、写前落快照并可一键还原。
+        const QString instanceId = QStringLiteral("matrix-loader-inst-") +
+                                   QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+        const QString loaderId = QStringLiteral("fabric-loader-0.16.0-1.20.1");
+        QDir().mkpath(AppPaths::versionDir(instanceId));
+        QDir().mkpath(AppPaths::versionDir(loaderId));
+        const QString instJsonPath = AppPaths::versionJsonPath(instanceId);
+        const QString loaderJsonPath = AppPaths::versionJsonPath(loaderId);
+        const QByteArray initialJson =
+            QJsonDocument(QJsonObject{{QStringLiteral("id"), instanceId},
+                                      {QStringLiteral("inheritsFrom"), QStringLiteral("1.20.1")},
+                                      {QStringLiteral("type"), QStringLiteral("release")}})
+                .toJson(QJsonDocument::Indented);
+        {
+            QFile f(instJsonPath);
+            check(f.open(QIODevice::WriteOnly), "完全访问 loader：创建实例 json");
+            f.write(initialJson);
+            f.close();
+            QFile lf(loaderJsonPath);
+            check(lf.open(QIODevice::WriteOnly), "完全访问 loader：创建目标加载器 json");
+            lf.write(R"({"id":"fabric-loader-0.16.0-1.20.1","inheritsFrom":"1.20.1"})");
+            lf.close();
+        }
+        AgentLauncherTestHost loaderHost;
+        AgentToolContext loaderCtx;
+        loaderCtx.sessionId = QStringLiteral("sess-loader");
+        loaderCtx.instanceId = instanceId;
+        loaderCtx.permissionMode = AgentPermissionMode::Full;
+        AgentLauncherTools loaderEngine(&loaderHost,
+                                        [loaderCtx](QString *) { return loaderCtx; });
+        AgentCompositeToolEngine loaderComposite;
+        loaderComposite.addEngine(&loaderEngine);
+        loaderComposite.setPermissionMode(AgentPermissionMode::Full);
+        loaderComposite.setAutoSafeContext(loaderCtx.sessionId, loaderCtx.instanceId);
+        QList<AgentApprovalPolicy::AutoExecutedRecord> loaderRecords;
+        loaderComposite.setAutoExecutedSink(
+            [&loaderRecords](const AgentApprovalPolicy::AutoExecutedRecord &rec) {
+                loaderRecords.append(rec);
+            });
+
+        const AgentToolResult attachRes = loaderComposite.invoke(
+            callFor(QStringLiteral("loader.attach"), {{QStringLiteral("loaderId"), loaderId}}));
+        const QString attachRecordId = attachRes.data.value(QStringLiteral("recordId")).toString();
+        check(attachRes.status == AgentToolResult::Status::Ok && !attachRecordId.isEmpty() &&
+                  loaderRecords.size() == 1 &&
+                  loaderRecords.last().undoKind ==
+                      AgentApprovalPolicy::UndoKind::LoaderRollback &&
+                  loaderRecords.last().undoHandle.value(QStringLiteral("recordId")).toString() ==
+                      attachRecordId,
+              "完全访问 loader.attach：自动执行、落盘前存快照并产出还原句柄", attachRes.summary);
+
+        const AgentToolResult rbRes = loaderComposite.invoke(
+            callFor(QStringLiteral("loader.rollback"),
+                    {{QStringLiteral("recordId"), attachRecordId}}));
+        const QString preRbId =
+            rbRes.data.value(QStringLiteral("preRollbackRecordId")).toString();
+        check(rbRes.status == AgentToolResult::Status::Ok && !preRbId.isEmpty() &&
+                  loaderRecords.size() == 2 &&
+                  loaderRecords.last().undoKind ==
+                      AgentApprovalPolicy::UndoKind::LoaderRollback &&
+                  loaderRecords.last().undoHandle.value(QStringLiteral("recordId")).toString() ==
+                      preRbId,
+              "完全访问 loader.rollback：回滚前存 pre_rollback 快照并产出还原句柄",
+              rbRes.summary);
+        // 核实 pre_rollback 快照真能把版本 json 还原回 attach 后的状态，且不污染 latestForInstance。
+        check(AgentLoaderTransaction::latestForInstance(instanceId).id.isEmpty(),
+              "loader.rollback：pre_rollback 记录不干扰 latestForInstance");
+        bool already = false;
+        QString restoreProblem;
+        check(AgentLoaderTransaction::restore(preRbId, &already, &restoreProblem) && !already,
+              "loader.rollback：按 preRollbackRecordId 一键还原回滚前状态", restoreProblem);
+        {
+            QFile checkFile(instJsonPath);
+            const QString restoredLoader =
+                checkFile.open(QIODevice::ReadOnly)
+                    ? QJsonDocument::fromJson(checkFile.readAll())
+                          .object()
+                          .value(QStringLiteral("inheritsFrom"))
+                          .toString()
+                    : QString();
+            check(restoredLoader == loaderId,
+                  "loader.rollback：一键还原后 inheritsFrom 回到回滚前目标", restoredLoader);
+        }
+        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+        QDir(AppPaths::versionDir(loaderId)).removeRecursively();
     }
 }

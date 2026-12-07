@@ -341,6 +341,7 @@ AgentToolResult AgentModToolEngine::requestRepairCore(const Agent::ToolCall &cal
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     policyContext.checkPreconditions = false;
     const AgentApprovalPolicy::Verdict verdict =
         AgentApprovalPolicy::decide(call, policyContext);

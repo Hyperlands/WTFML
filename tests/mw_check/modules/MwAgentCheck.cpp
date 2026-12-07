@@ -780,18 +780,25 @@ int MwAgentChecks(QApplication &app) {
               repairResult.summary);
         controller->compositeEngine()->cancelPending();
 
-        // Auto-safe（S5.7 + #209）：除启动游戏外的模式都能开；换模式/换会话照旧关掉。
+        // 权限档与 Auto-safe（#317 E4）：缺省 auto 档下 Auto-safe 常开；换模式不关，点胶囊在 auto/ask 间切换。
         controller->chooseSkillForTest(QStringLiteral("general"));
         auto *autoSafeButton =
             page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
         check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "真窗口：主入口里 Auto-safe 可见");
-        if (autoSafeButton != nullptr) autoSafeButton->click();
-        check(page->autoSafeEnabled(), "真窗口：点开 Auto-safe 后是勾选态");
+              "真窗口：主入口里 Auto-safe 胶囊可见");
+        check(controller->permissionMode() == AgentPermissionMode::Auto && page->autoSafeEnabled(),
+              "真窗口：默认自动审批档下 Auto-safe 常开");
         controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
         check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "真窗口：切到崩溃急救后 Auto-safe 仍在");
-        check(!page->autoSafeEnabled(), "真窗口：换模式关掉 Auto-safe（换的是新的一次处置）");
+              "真窗口：切到崩溃急救后胶囊仍在");
+        check(page->autoSafeEnabled() && controller->autoSafeEnabledForTest(),
+              "真窗口：换模式不关 Auto-safe（由权限档常驻控制）");
+        if (autoSafeButton != nullptr) autoSafeButton->click();
+        check(controller->permissionMode() == AgentPermissionMode::Ask && !page->autoSafeEnabled(),
+              "真窗口：切到逐项确认档后关闭 Auto-safe");
+        if (autoSafeButton != nullptr) autoSafeButton->click();
+        check(controller->permissionMode() == AgentPermissionMode::Auto && page->autoSafeEnabled(),
+              "真窗口：切回自动审批档后重新开启 Auto-safe");
         controller->chooseSkillForTest(QStringLiteral("general"));
 
         Agent::ToolCall fullCall;
@@ -1124,10 +1131,12 @@ int MwAgentChecks(QApplication &app) {
             auto *legacyAutoSafe =
                 page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
             check(legacyAutoSafe != nullptr && !legacyAutoSafe->isHidden(),
-                  "旧会话：general 里 Auto-safe 可见");
+                  "旧会话：general 里 Auto-safe 胶囊可见");
+            check(page->autoSafeEnabled() && controller->autoSafeEnabledForTest(),
+                  "旧会话：切换旧会话后自动审批档下 Auto-safe 仍常开");
             if (legacyAutoSafe != nullptr) legacyAutoSafe->click();
-            check(page->autoSafeEnabled(), "旧会话：general 里 Auto-safe 能开");
-            if (legacyAutoSafe != nullptr) legacyAutoSafe->click();  // 还原，别影响后面的用例
+            check(!page->autoSafeEnabled(), "旧会话：切到逐项确认档后关闭");
+            if (legacyAutoSafe != nullptr) legacyAutoSafe->click();  // 还原默认自动审批档
         }
     }
 
@@ -1731,34 +1740,35 @@ int MwAgentChecks(QApplication &app) {
         auto *autoSafeButton =
             page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
         check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "B2-4：急救模式下 Auto-safe 可见");
-        if (autoSafeButton != nullptr) autoSafeButton->click();
+              "B2-4：急救模式下 Auto-safe 胶囊可见");
+        check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
+              "B2-4：自动审批档下 Auto-safe 常开");
         const QPair<QString, QString> bound = controller->autoSafeTransactionForTest();
         check(bound.first == began.transactionId && !bound.second.isEmpty(),
-              "审查第 5 条：先 repair.begin 再开 Auto-safe，授权器当场绑上那个事务",
+              "B2-4：repair.begin 后授权器已绑定该事务",
               bound.first + QLatin1Char('/') + bound.second);
         auto *railStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
         check(railStatus != nullptr && railStatus->text().startsWith(QStringLiteral("崩溃急救 · Auto-safe")),
               "C1-2：开着 Auto-safe 时状态行仍带「崩溃急救 · 」前缀",
               railStatus != nullptr ? railStatus->text() : QString());
 
-        // C2-2 回归钉住：会话内换实例照旧关掉 Auto-safe（开关只活在打开时那台实例上）。
+        // #317 E4：会话内换实例不关闭 Auto-safe，而是按当前权限档重绑到新实例并清空旧事务绑定。
         answerNextPrompt(1);  // 「在本会话切换」
         controller->chooseInstanceForTest(home.id);
         QCoreApplication::processEvents();
-        check(!controller->autoSafeEnabledForTest() && !page->autoSafeEnabled(),
-              "C2-2：会话内换实例关掉 Auto-safe");
+        check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled() &&
+                  controller->autoSafeTransactionForTest().first.isEmpty(),
+              "#317 E4：会话内换实例保持 Auto-safe 开启并清空旧事务绑定");
 
-        // 收尾：关掉 Auto-safe（切回自由对话），删掉两个实例目录。
+        // 收尾：切回自由对话，删掉两个实例目录。
         controller->chooseSkillForTest(QStringLiteral("general"));
         QCoreApplication::processEvents();
         QDir(AppPaths::versionDir(home.id)).removeRecursively();
         QDir(AppPaths::versionDir(other.id)).removeRecursively();
     }
 
-    // #209 B2-4 修订：会话还没建出来时先打开的 Auto-safe 属于这一次处置。
-    // 发第一条消息会补建会话（走 startIncident(kNewSession)），这一步不能把开关关掉 ——
-    // 那时候没有「上一次处置」可以作废，关掉等于把用户刚点的设置吃了。
+    // #209 B2-4 + #317 E4：没有会话时在自动审批档下 Auto-safe 已开启（sessionId 为空），
+    // 发第一条消息补建会话后保持开启并认领新会话。
     {
         AgentRepairState::Store states;
         QList<AgentSessionMeta> metas;
@@ -1772,19 +1782,18 @@ int MwAgentChecks(QApplication &app) {
         auto *autoSafeButton =
             page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
         check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "B2-4：没有会话时急救模式下 Auto-safe 可见");
-        if (autoSafeButton != nullptr) autoSafeButton->click();
+              "B2-4：没有会话时急救模式下 Auto-safe 胶囊可见");
         check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
-              "B2-4：没有会话也能先打开 Auto-safe");
+              "B2-4：没有会话时自动审批档下 Auto-safe 已开启");
         check(controller->autoSafeSessionForTest().isEmpty(),
-              "C2-2 收养：没有会话时打开的授权 sessionId 为空",
+              "C2-2 收养：没有会话时授权 sessionId 为空",
               controller->autoSafeSessionForTest());
 
         controller->sendForTest(QStringLiteral("第一条消息：先看崩溃日志"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "B2-4：补建会话这一轮跑完");
         check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
-              "★ B2-4：补建会话不关掉会话建出来之前打开的 Auto-safe");
+              "★ B2-4：补建会话不关掉 Auto-safe");
         // C2-2 收养：补建会话之后授权绑到新会话上，否则复核会让它第一发工具调用就失效。
         check(controller->autoSafeSessionForTest() == controller->currentSessionId() &&
                   !controller->autoSafeSessionForTest().isEmpty(),
@@ -1795,6 +1804,41 @@ int MwAgentChecks(QApplication &app) {
         check(states.load(controller->currentSessionId(), &state) &&
                   state.incidentReason == QStringLiteral("new_session"),
               "B2-4：补建出来的会话仍记 new_session 起因", state.incidentReason);
+
+        // #317 E4：完全访问档自动批准计划并发出 autoExecuted 信号。
+        QList<AgentApprovalPolicy::AutoExecutedRecord> autoRecords;
+        const QMetaObject::Connection autoConn = QObject::connect(
+            controller, &AgentController::autoExecuted, controller,
+            [&autoRecords](const AgentApprovalPolicy::AutoExecutedRecord &rec) {
+                autoRecords.append(rec);
+            });
+        controller->setPermissionMode(AgentPermissionMode::Full);
+        check(controller->permissionMode() == AgentPermissionMode::Full &&
+                  AgentSettings::permissionMode() == AgentPermissionMode::Full &&
+                  controller->autoSafeEnabledForTest(),
+              "#317 E4：切到完全访问档并持久化、Auto-safe 保持开启");
+        Agent::ToolCall fullPlan;
+        fullPlan.id = QStringLiteral("mw-e4-full-plan");
+        fullPlan.name = QStringLiteral("workflow.submitPlan");
+        fullPlan.arguments = QJsonObject{
+            {QStringLiteral("goal"), QStringLiteral("验证完全访问自动审批计划")},
+            {QStringLiteral("steps"),
+             QJsonArray{QJsonObject{{QStringLiteral("tool"), QStringLiteral("settings.set")},
+                                    {QStringLiteral("arguments"),
+                                     QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                                                 {QStringLiteral("value"), QStringLiteral("4096")}}},
+                                    {QStringLiteral("reason"), QStringLiteral("调内存")}},
+                        QJsonObject{{QStringLiteral("tool"), QStringLiteral("logs.tail")},
+                                    {QStringLiteral("arguments"), QJsonObject{}},
+                                    {QStringLiteral("reason"), QStringLiteral("核对")},
+                                    {QStringLiteral("verify"), true}}}}};
+        const AgentToolResult fullPlanRes = controller->compositeEngine()->invoke(fullPlan);
+        check(fullPlanRes.status == AgentToolResult::Status::Ok &&
+                  controller->workflow()->planApproved() && autoRecords.size() == 1 &&
+                  autoRecords.constFirst().toolName == QStringLiteral("workflow.submitPlan"),
+              "#317 E4：完全访问档自动批准计划并触发 autoExecuted 信号", fullPlanRes.summary);
+        QObject::disconnect(autoConn);
+        controller->setPermissionMode(AgentPermissionMode::Auto);
 
         controller->chooseSkillForTest(QStringLiteral("general"));
         QCoreApplication::processEvents();

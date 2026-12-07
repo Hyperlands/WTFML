@@ -82,6 +82,12 @@ bool Authorizer::adoptSession(const QString &sessionId) {
     return true;
 }
 
+bool Authorizer::adoptInstance(const QString &instanceId) {
+    if (!m_enabled || !m_instanceId.isEmpty() || instanceId.isEmpty()) return false;
+    m_instanceId = instanceId;
+    return true;
+}
+
 void Authorizer::disable(const QDateTime &now, const QString &reason) {
     Q_UNUSED(now);
     if (!reason.isEmpty()) note(reason);
@@ -160,6 +166,7 @@ Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now
 
     // 授权判定收拢到统一入口；这里只补 Auto-safe 自己的状态，并保留原签名供审计与测试使用。
     AgentApprovalPolicy::Context context;
+    context.permissionMode = AgentPermissionMode::Auto;
     context.autoSafeEnabled = true;
     context.autoSafeWorkspaceId = m_workspaceId;
     context.modHostAvailable = true;
