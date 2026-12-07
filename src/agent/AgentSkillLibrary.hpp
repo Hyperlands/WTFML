@@ -31,6 +31,8 @@
 #include "AgentRepairState.hpp"
 #include "AgentTool.hpp"
 
+#include <QList>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 
@@ -70,6 +72,13 @@ public:
 
     /// 常驻提示词末尾那段索引。没有可用 skill 时返回空串（不注入空标题）。
     static QString indexText();
+
+    /// 附上块的固定写法：`Attached skill: <id> (v<version>)` 一行，接正文。自动附上与压缩后
+    /// 捡回（`AgentContextCompactor::project`）共用这一种写法。
+    static QString attachedBlock(const QString &id, int version, const QString &text);
+    /// 从 @p text 里切出附上块：每块从行首 `Attached skill: <id> (v<n>)` 起，到下一块或结尾。
+    /// 附上永远是拼消息的最后一步，块后面不会再跟别的内容。返回按出现顺序的 (id, 块全文)。
+    static QList<QPair<QString, QString>> attachedBlocksIn(const QString &text);
 
     /// 把 skill 正文并进用户消息的 `modelContext`（写法同 `AgentRepairState::attachResumeNotice`：
     /// `content` 一个字都不动，气泡里看不到）。没压缩过时同一条用户消息只带一次。

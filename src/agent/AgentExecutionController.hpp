@@ -101,9 +101,11 @@ public:
     /// 状态变了（写盘、启动、事务开合、用户改了实例）：清重复缓存、重置按状态计的预算。
     void noteStateChange(const QString &reason);
 
-    /// 会话压缩过一次之后调（`AgentLoop::compacted`）：skill 正文已经被摘要掉，`skill.load`
-    /// 同参再加载不能再被去重表挡住（#317 E1）。切到没压缩过的会话时传 false。
-    void setCompacted(bool compacted);
+    /// 会话压缩过一次之后调（`AgentLoop::compacted`），切到没压缩过的会话时传 false。
+    /// @p skillsInContext 是压缩后仍在模型上下文里的 skill id
+    /// （`AgentContextCompactor::skillIdsInContext()`）：这些照旧只回短句；已加载却不在里面的
+    /// 算被压缩丢掉，`skill.load` 回全文、不走同参去重（#317 E1 / 压缩保留 skill）。
+    void setCompacted(bool compacted, const QStringList &skillsInContext = {});
 
     /// 给界面/报告用：这一轮已经拿到的证据 id，与每次操作的账。
     QStringList evidenceIds() const;
@@ -233,8 +235,19 @@ private:
     /// `m_batchCache` 对应哪个 epoch；对不上就整表丢掉（`m_epoch` 在 `noteStateChange()` 里加）。
     int m_batchEpoch = -1;
     QString m_sessionId;
-    /// 这个会话压缩过（摘要覆盖了早先的 tool 结果）：`skill.load` 不再走同参去重。
+    /// 这个会话压缩过（摘要覆盖了早先的 tool 结果）。
     bool m_compacted = false;
+    /// 压缩后仍在上下文里的 skill id（见 `setCompacted`），压缩后再附上或回过全文的也补进来。
+    QStringList m_skillsInContext;
+    /// 加载过、但正文被压缩摘要掉又没捡回来：`skill.load` 要回全文。
+    bool skillLostToCompaction(const QString &id) const {
+        return m_compacted && !m_skillsInContext.contains(id);
+    }
+    void noteSkillsInContext(const QStringList &ids) {
+        for (const QString &id : ids) {
+            if (!id.isEmpty() && !m_skillsInContext.contains(id)) m_skillsInContext.append(id);
+        }
+    }
     QSet<QString> m_resolvedProjects;
     QHash<QString, QString> m_resolvedVersions;
     /// 上次回了不可重试错误的签名 → 那次的错误结果：不再执行第二次，回的时候把上一次的

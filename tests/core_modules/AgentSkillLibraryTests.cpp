@@ -249,11 +249,15 @@ void runAgentSkillLibraryTests() {
               "skill.load：加载记进 loadedSkills",
               controller.repairState().loadedSkills.join(QLatin1Char(',')));
 
+        // 同参再读：不走去重缓存（那会把全文原样再回一遍），由引擎按加载记账只回短句。
         const AgentToolResult again = controller.invoke(call);
-        check(again.data.value(QStringLiteral("reusedRepeat")).toBool(),
-              "skill.load：压缩前同参重复读回去重", again.summary);
+        check(again.status == AgentToolResult::Status::Ok &&
+                  again.data.value(QStringLiteral("alreadyLoaded")).toBool() &&
+                  !again.data.contains(QStringLiteral("text")) &&
+                  !again.data.contains(QStringLiteral("reusedRepeat")),
+              "skill.load：压缩前同参再读只回短句，不重复正文", again.summary);
 
-        // 压缩之后正文已经被摘要掉：同参再加载必须真的执行。
+        // 压缩之后正文没被捡回（skillsInContext 里没有）：同参再加载必须回全文。
         controller.setCompacted(true);
         const AgentToolResult afterCompaction = controller.invoke(call);
         check(afterCompaction.status == AgentToolResult::Status::Ok &&
@@ -261,6 +265,17 @@ void runAgentSkillLibraryTests() {
                   afterCompaction.data.value(QStringLiteral("text")).toString().contains(
                       QStringLiteral("Alpha body line one.")),
               "skill.load：压缩之后可以再加载", afterCompaction.summary);
+        // 刚回过全文，正文就在上下文里：再读又只回短句。
+        const AgentToolResult afterReload = controller.invoke(call);
+        check(afterReload.data.value(QStringLiteral("alreadyLoaded")).toBool() &&
+                  !afterReload.data.contains(QStringLiteral("text")),
+              "skill.load：压缩后重载过一次，再读只回短句", afterReload.summary);
+        // 压缩投影已经捡回了 alpha 的正文：只回短句。
+        controller.setCompacted(true, {QStringLiteral("alpha")});
+        const AgentToolResult carried = controller.invoke(call);
+        check(carried.data.value(QStringLiteral("alreadyLoaded")).toBool() &&
+                  !carried.data.contains(QStringLiteral("text")),
+              "skill.load：压缩后正文已被捡回的只回短句", carried.summary);
         check(controller.repairState().loadedSkills.size() == 1,
               "skill.load：loadedSkills 不重复记",
               QString::number(controller.repairState().loadedSkills.size()));
@@ -317,6 +332,29 @@ void runAgentSkillLibraryTests() {
                   QStringLiteral("Beta body line one.")) &&
                   !beta.data.contains(QStringLiteral("alreadyLoaded")),
               "skill.load 去重：没加载过的照旧回全文", beta.summary);
+
+        // 压缩过之后自动附上的新 skill（正文就在本条用户消息里）：紧接着 skill.load 只回短句。
+        AgentExecutionController postCompact;
+        postCompact.setEngine(&composite);
+        postCompact.setWorkflow(&workflow);
+        postCompact.setSessionId(QStringLiteral("skill-post-compact"));
+        postCompact.setRepairState(
+            QStringLiteral("skill-post-compact"),
+            AgentRepairState::fresh(QStringLiteral("skill-post-compact"), QString(),
+                                    QStringLiteral("general")),
+            {});
+        postCompact.setCompacted(true);
+        Agent::Message followUp;
+        followUp.role = Agent::Role::User;
+        const QStringList attachedBeta =
+            postCompact.attachSkillsToUserMessage(&followUp, {QStringLiteral("beta")});
+        check(attachedBeta == QStringList{QStringLiteral("beta")},
+              "skill.load 去重：压缩后新附上 beta", attachedBeta.join(QLatin1Char(',')));
+        const AgentToolResult betaRepeated = postCompact.invoke(skillCall(QStringLiteral("beta")));
+        check(betaRepeated.status == AgentToolResult::Status::Ok &&
+                  betaRepeated.data.value(QStringLiteral("alreadyLoaded")).toBool() &&
+                  !betaRepeated.data.contains(QStringLiteral("text")),
+              "skill.load 去重：压缩后刚附上的 beta 只回短句，不重复正文", betaRepeated.summary);
 
         // 引擎这一层自己也要认：加载过一次再问，回摘要。
         skillEngine.setSkillLoadState({QStringLiteral("beta")}, false);

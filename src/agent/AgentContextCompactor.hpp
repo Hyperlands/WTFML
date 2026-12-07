@@ -83,6 +83,15 @@ struct Projection {
 /// （窗口从 assistant 开始时另起一条用户消息）。其余历史由摘要代替。
 ///
 /// 不变式：不产生 system 消息；不出现连续两条 user 消息；没有不配对的工具结果。
+///
+/// #317：被摘要掉的那段历史里附上 / 加载过的 skill 正文（`Attached skill:` 块）原样捡回，
+/// 按 id 去重接到窗口第一条用户消息的 `modelContext` 末尾；只由被覆盖的历史决定，两次压缩
+/// 之间不变（前缀缓存放得住）。一轮中途补出的那条用户消息继承本轮首条用户消息的 `modelContext`。
 Projection project(const QList<Agent::Message> &history, const State &state, int budgetTokens);
+
+/// #317：`history` 里所有带正文的 skill id（用户消息 `modelContext` 与工具结果 `attachedSkills`
+/// 里附上的、`skill.load` 回了全文的），按出现顺序。压缩之后它们仍在模型上下文里：窗口里的原样
+/// 发送，覆盖点之前的由 `project()` 捡回。执行控制器据此决定 `skill.load` 回短句还是全文。
+QStringList skillIdsInContext(const QList<Agent::Message> &history);
 
 }  // namespace AgentContextCompactor
