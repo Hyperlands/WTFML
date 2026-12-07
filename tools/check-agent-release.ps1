@@ -86,7 +86,7 @@ foreach ($file in (Get-ProductFiles @('src', 'ui'))) {
 # --- 3. 技能提示词：外置、可加载、无正文回流 ---------------------------------
 $promptDir = Join-Path $repo 'assets/agent/prompts'
 $promptQrc = Join-Path $repo 'assets/agent/agent.qrc'
-$requiredPrompts = @('common.md', 'general.md', 'crash_rescue.md', 'play.md',
+$requiredPrompts = @('common.md', 'core.md', 'general.md', 'crash_rescue.md', 'play.md',
                      'repair_protocol.md', 'compaction.md', 'README.md')
 if (-not (Test-Path -LiteralPath $promptDir)) {
     $violations.Add('找不到 assets/agent/prompts（技能提示词必须外置）')
@@ -226,7 +226,10 @@ if ((Test-Path -LiteralPath $knowledgeRules) -and (Test-Path -LiteralPath $promp
                 if ($needle -is [string] -and $needle.Length -ge 8) { $signatures.Add($needle) }
             }
         }
-        foreach ($file in Get-ChildItem -LiteralPath $promptDir -File -Filter *.md) {
+        $skillFiles = if (Test-Path -LiteralPath (Join-Path $repo 'assets/agent/skills')) {
+            @(Get-ChildItem -LiteralPath (Join-Path $repo 'assets/agent/skills') -File -Filter *.md)
+        } else { @() }
+        foreach ($file in @(Get-ChildItem -LiteralPath $promptDir -File -Filter *.md) + $skillFiles) {
             $text = Get-Content -LiteralPath $file.FullName -Raw
             foreach ($needle in $signatures) {
                 if ($text.Contains($needle)) {
@@ -236,6 +239,58 @@ if ((Test-Path -LiteralPath $knowledgeRules) -and (Test-Path -LiteralPath $promp
         }
     } catch {
         $violations.Add('读不了崩溃规则，无法核对提示词里的签名清单')
+    }
+}
+
+# --- 3d. 内置 skill（#317）：登记、无 BOM、LF、≤8 KB、无密钥形态、文件头三行；常驻段预算 ---
+# 文件头固定三行 `id:` / `when:` / `version:`，接一个空行再是正文；id 必须和文件名一致。
+$skillDir = Join-Path $repo 'assets/agent/skills'
+$skillIndexBytes = 0
+if (-not (Test-Path -LiteralPath $skillDir)) {
+    $violations.Add('找不到 assets/agent/skills（内置 skill 必须外置）')
+} else {
+    $qrcText = if (Test-Path -LiteralPath $promptQrc) { Get-Content -LiteralPath $promptQrc -Raw } else { '' }
+    $skillFiles = @(Get-ChildItem -LiteralPath $skillDir -File -Filter *.md)
+    if ($skillFiles.Count -eq 0) { $violations.Add('assets/agent/skills 里没有 skill') }
+    foreach ($file in $skillFiles) {
+        $name = $file.Name
+        if ($qrcText -notmatch [regex]::Escape("skills/$name")) {
+            $violations.Add("skill 没有登记进 agent.qrc：$name")
+        }
+        $bytes = [IO.File]::ReadAllBytes($file.FullName)
+        if ($bytes.Length -gt 8192) { $violations.Add("skill 超过预算（8192 字节）：$name") }
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+            $violations.Add("skill 带 UTF-8 BOM：$name")
+        }
+        if ([Array]::IndexOf($bytes, [byte]13) -ge 0) { $violations.Add("skill 不是 LF 换行：$name") }
+        $text = [Text.Encoding]::UTF8.GetString($bytes)
+        foreach ($pattern in $secretPatterns) {
+            if ($text -match $pattern) { $violations.Add("skill 里出现密钥形态：$name") }
+        }
+        $lines = $text -split "`n"
+        $id = [IO.Path]::GetFileNameWithoutExtension($name)
+        $headerOk = $lines.Count -ge 5 -and
+                    $lines[0] -ceq "id: $id" -and $id -cmatch '^[a-z][a-z0-9-]{1,31}$' -and
+                    $lines[1] -cmatch '^when: \S.{9,199}$' -and
+                    $lines[2] -cmatch '^version: [1-9][0-9]*$' -and
+                    $lines[3] -eq '' -and
+                    ($lines[4..($lines.Count - 1)] -join '').Trim() -ne ''
+        if (-not $headerOk) {
+            $violations.Add("skill 文件头不合法（要 id 与文件名一致 / when 一行 / version 整数 / 空行 / 正文）：$name")
+            continue
+        }
+        # 索引一行：`- <id>: <when>`
+        $skillIndexBytes += [Text.Encoding]::UTF8.GetByteCount("- ${id}: $($lines[1].Substring(6))`n")
+    }
+}
+$corePrompt = Join-Path $promptDir 'core.md'
+if (Test-Path -LiteralPath $corePrompt) {
+    $coreBytes = [IO.File]::ReadAllBytes($corePrompt)
+    if ([Array]::IndexOf($coreBytes, [byte]13) -ge 0) { $violations.Add('core.md 不是 LF 换行') }
+    # shortcut: 索引的标题与引导句由代码生成，这里按 400 字节预留；E1 定稿后改成照它的实际文本算。
+    $resident = $coreBytes.Length + 400 + $skillIndexBytes
+    if ($resident -gt 6144) {
+        $violations.Add("常驻段（core.md + skill 索引）超过预算 6144 字节：$resident")
     }
 }
 
