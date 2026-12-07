@@ -15,6 +15,7 @@
 
 #include "agent/AgentApprovalPolicy.hpp"
 #include "agent/AgentCompositeToolEngine.hpp"
+#include "agent/AgentCrashSnapshot.hpp"
 #include "agent/AgentExecutionController.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentLauncherTools.hpp"
@@ -24,8 +25,10 @@
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSettings.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentSkillLibrary.hpp"
+#include "agent/AgentSkillToolEngine.hpp"
 #include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkflowEngine.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
@@ -930,7 +933,7 @@ QJsonObject toolCountsJson(const QMap<QString, ToolCounts> &counts) {
     return encoded;
 }
 
-/// 评测环境提供的离线工具（33 个 = 原 25 个 + #285 补齐的 8 个只读诊断工具）。
+/// 评测环境提供的离线工具（34 个 = 原 25 个 + #285 补齐的 8 个只读诊断工具 + `skill.load`）。
 /// 现场只含公开脱敏材料：下载、联网写入及原实例修改能力不真执行。
 QStringList fixtureTools() {
     return {u"instance.context"_s, u"diagnostics.crashSnapshot"_s, u"diagnostics.startup"_s,
@@ -941,7 +944,7 @@ QStringList fixtureTools() {
             u"artifact.read"_s, u"repair.begin"_s, u"repair.diff"_s, u"repair.verify"_s,
             u"repair.finish"_s, u"repair.status"_s, u"workflow.submitPlan"_s, u"workflow.finish"_s,
             u"workflow.reportBlocked"_s, u"workflow.requestBudget"_s, u"settings.get"_s,
-            u"settings.set"_s, u"java.list"_s, u"memory.suggest"_s};
+            u"settings.set"_s, u"java.list"_s, u"memory.suggest"_s, u"skill.load"_s};
 }
 
 /// 仅用于验证「提出修复并请求确认」（`propose_fix`）的写类工具：校验参数并弹出 `ApprovalRequired`，
@@ -950,7 +953,7 @@ QStringList proposeOnlyTools() {
     return {u"instance.repairCore"_s, u"loader.install"_s};
 }
 
-/// 评测里真有引擎接管的工具：文件、启动器、修复、工作流四家。它们的定义由各自的
+/// 评测里真有引擎接管的工具：文件、启动器、修复、工作流、skill 五家。它们的定义由各自的
 /// `schemas()` 下发，全量清单里这些名字不用再补一份。
 QStringList agentServedTools() {
     QStringList names;
@@ -958,7 +961,18 @@ QStringList agentServedTools() {
     for (const AgentToolSpec &spec : AgentLauncherTools::specs()) names.append(spec.name);
     for (const AgentToolSpec &spec : AgentRepairToolEngine::specs()) names.append(spec.name);
     for (const AgentToolSpec &spec : AgentWorkflowEngine::specs()) names.append(spec.name);
+    for (const AgentToolSpec &spec : AgentSkillToolEngine::specs()) names.append(spec.name);
     return names;
+}
+
+/// 评测固定的两项设置（#317 E7b）：`command.diagnose` 只在「允许诊断命令」开着时下发，
+/// `web.*` 只在配了 SearXNG 端点时下发，而基线那 63 个工具里两者都有。端点只是让清单完整，
+/// 评测不联网；设置已经重定向到临时目录，不动本机启动器的那一份。
+QString fixtureSearxngEndpoint() { return QStringLiteral("http://127.0.0.1:9/searxng"); }
+
+void applyFixtureAgentSettings() {
+    AgentSettings::setDiagnoseCommandsEnabled(true);
+    AgentSettings::setWebSearchEndpoint(fixtureSearxngEndpoint());
 }
 
 /// `--full-inventory` 的工具分区：
@@ -1529,17 +1543,44 @@ struct EvalOptions {
     int timeoutSeconds = 180;
     int maxToolSteps = kDefaultMaxToolSteps;
     int maxOutput = kDefaultMaxOutput;
-    /// 打开时按产品的崩溃急救清单下发工具定义（`mainTools()`），评测环境没有实现的
-    /// 由 `UnavailableToolEngine` 接住；关着就是那 25 个离线工具。
+    /// 打开时按产品的完整工具清单下发（`AgentSkillRegistry::find("general").allowedTools`），
+    /// 评测环境没有实现的由 `UnavailableToolEngine` 接住；关着就是那 34 个离线工具。
     bool fullInventory = false;
     bool keepSessionLogs = false;
     /// 默认把 crash-rescue + repair-plan 附在首条用户消息上（模拟卡片转发，A 变体）；
-    /// `--no-attach-skill` 关掉，只给索引（B 变体）。
+    /// `--no-attach-skill` 关掉，只给索引，模型自己 `skill.load`（B 变体）。
     bool attachSkills = true;
     QString sessionLogsDir;
     QString promptOverrideText;
     QString promptOverrideName;
 };
+
+/// 这个现场「崩溃卡片转发」时带过来的 crashKey：和 `FixtureHost::crashReports()` / `logSources()`
+/// 给出的来源一致（有报告用 `instanceId|文件名`，没有报告退回 `instanceId|exit@秒`），这样会话内
+/// 第一次 `diagnostics.crashSnapshot` 认得出「同一次崩溃」，不会当成新崩溃再附一遍 skill。
+QString fixtureCrashKey(const QString &instanceId, const Fixture &fixture, const QString &logPath) {
+    const QString logText = QString::fromUtf8(fixture.log);
+    QString reportId;
+    QDateTime exitedAt;
+    if (logText.contains(u"---- Minecraft Crash Report ----"_s)) {
+        reportId = u"crash-2026-01-01_12.00.00-client.txt"_s;
+    } else if (logText.contains(
+                   u"A fatal error has been detected by the Java Runtime Environment"_s)) {
+        reportId = u"hs_err_pid12344.log"_s;
+    } else {
+        // 没有崩溃报告时现场就是那份游戏日志：退出时间取日志的修改时间（`logSources()` 同源）。
+        exitedAt = QFileInfo(logPath).lastModified();
+    }
+    return AgentCrashSnapshot::crashKey(instanceId, reportId, exitedAt);
+}
+
+/// 实际下发给模型的工具定义条数：按白名单过滤后的 `schemas()`（不含 `mcp__*` 这类前缀通配）。
+int toolSchemaCount(const AgentExecutionController &execution) {
+    return execution.schemas().size();
+}
+
+/// 白名单条目数（含 `mcp__*` 通配）：基线的 63 按这个口径记。
+int toolWhitelistCount(const AgentSkill &skill) { return int(skill.allowedTools.size()); }
 
 void copySessionLog(const QString &sessionId, const QString &targetDir, const QString &caseId) {
     if (targetDir.isEmpty() || caseId.isEmpty()) return;
@@ -1566,6 +1607,8 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, scratch.filePath(u"system"_s));
     requireIsolatedSettings(scratch.path(), "crash rescue evaluation");
     const StillIsolatedOnExit stillIsolated("crash rescue evaluation");  // 退出前复查（#552）
+    // 工具集固定成基线那一套：诊断命令打开、配上夹具 SearXNG 端点（见 `applyFixtureAgentSettings`）。
+    applyFixtureAgentSettings();
 
     const QString id = u"eval-instance"_s;
     const QDir instance(AppPaths::versionDir(id));
@@ -1631,20 +1674,22 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     ProposeFixToolEngine proposeTools(id, fixture);
     FixtureModDiagnosticEngine modDiagTools(instance.path(), fixture);
     UnavailableToolEngine unavailable(plan);
+    AgentSkillToolEngine skillTools;
     AgentCompositeToolEngine tools;
     // 先挂仅发审批卡的写工具（优先于 AgentLauncherTools 的 loader.install）与模组诊断夹具，
-    // 再挂全量越界空引擎（接住剩余未实现工具），最后挂四家常规引擎。
+    // 再挂全量越界空引擎（接住剩余未实现工具），最后挂五家常规引擎。
     tools.addEngine(&proposeTools);
     tools.addEngine(&modDiagTools);
     if (options.fullInventory) tools.addEngine(&unavailable);
-    for (auto *engine : QList<AgentToolEngine *>{&fileTools, &launcher, &repair, &workflowTools})
+    for (auto *engine :
+         QList<AgentToolEngine *>{&fileTools, &launcher, &repair, &workflowTools, &skillTools})
         tools.addEngine(engine);
     auto skill = AgentSkillRegistry::find(u"general"_s);
     if (!skill.promptAvailable()) return {{u"case"_s, fixture.id}, {u"error"_s, u"prompt"_s}};
-    // 现场只含公开脱敏材料：33 个离线工具 + 2 个仅验证审批卡的写类工具。
+    // 现场只含公开脱敏材料：34 个离线工具 + 2 个仅验证审批卡的写类工具。
     QStringList allowed = plan.fixture;
     allowed.append(plan.proposeOnly);
-    // 全量下发直接用产品里那份唯一清单（`mainTools()`），不在这里另抄一份。
+    // 全量下发直接用产品里那份唯一清单，不在这里另抄一份。
     const QStringList fullInventory = AgentSkillRegistry::find(u"general"_s).allowedTools;
     skill.allowedTools = options.fullInventory ? fullInventory : allowed;
     // `--prompt-override` 替换常驻段 `core.md`，索引照旧按产品方式拼在后面（#317 E3）。
@@ -1668,8 +1713,20 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     execution.setEngine(&tools);
     execution.setWorkflow(&workflow);
     execution.beginIncident();
-    execution.setRepairState(context.sessionId, AgentRepairState::fresh(context.sessionId, id, skill.id),
+    // 初始处置等同崩溃卡片转发过来的那一次：带夹具 crashKey。少了它，第一次
+    // `diagnostics.crashSnapshot` 会被当成「回合内首次发现崩溃」再附一遍 skill（B 变体也逃不掉），
+    // 而 `workflow.finish` 也不再要求先拿崩溃现场 —— 那是基线里有的要求。
+    const QString crashKey = fixtureCrashKey(id, fixture, logPath);
+    AgentRepairState::State incident = AgentRepairState::fresh(
+        context.sessionId, id, skill.id, QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
+    incident.crashKey = crashKey;
+    execution.setRepairState(context.sessionId, incident,
         [instance, versionJson] { return AgentRepairState::fingerprintOfInstance(instance.path(), versionJson); });
+    workflow.setCrashKey(crashKey);
+    // 下发的工具数两个口径：`toolCount` 是真正发出去的定义条数（不含 `mcp__*` 通配），
+    // `toolWhitelist` 是白名单条目数（含通配）。基线记的 63 是后者。
+    const int toolCount = toolSchemaCount(execution);
+    const int toolWhitelist = toolWhitelistCount(skill);
 
     OpenAiCompatibleClient client;
     AgentLoop loop(&client);
@@ -1778,6 +1835,21 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
                 return;
             }
             ++counts.succeeded;
+            if (options.keepSessionLogs && !result.attachedSkills.isEmpty()) {
+                // 排查用：这一条工具结果自动附了 skill（B 变体应当一条都没有）。
+                QStringList ids;
+                static const QRegularExpression attachedRe(
+                    uR"(Attached skill: ([a-z0-9_-]+) \(v[0-9]+\))"_s);
+                auto it = attachedRe.globalMatch(result.attachedSkills);
+                while (it.hasNext()) {
+                    const QString id = it.next().captured(1);
+                    if (!ids.contains(id)) ids.append(id);
+                }
+                AgentSessionLog::append(
+                    context.sessionId, u"skill"_s,
+                    QStringLiteral("attachedTool id=%1 skills=%2")
+                        .arg(call.id, ids.join(u","_s)));
+            }
             if (internal == AgentExecutionController::blockedToolName()) {
                 blockedCalled = true;
             }
@@ -1828,9 +1900,26 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
               u"收尾时在 workflow.finish（受阻时可在 workflow.reportBlocked）参数里填大写下划线形式的 rootCause 字段，最终答复用自然语言简短总结。"_s
             : u"继续。收尾时在 workflow.finish（或 workflow.reportBlocked）参数里填 rootCause 字段，最终答复用自然语言总结。"_s;
         // A 变体：模拟崩溃卡片转发，首条用户消息就带上 crash-rescue + repair-plan（#317 E3）。
-        if (turn == 0 && options.attachSkills) {
-            execution.attachSkillsToUserMessage(
-                &user, {u"crash-rescue"_s, u"repair-plan"_s});
+        if (turn == 0) {
+            QStringList attached;
+            if (options.attachSkills) {
+                attached = execution.attachSkillsToUserMessage(
+                    &user, {u"crash-rescue"_s, u"repair-plan"_s});
+            }
+            if (options.keepSessionLogs) {
+                // 排查用：这一条用户消息附了哪些 skill（B 变体应当一个都没有），
+                // 以及正文是不是真的并进了 `modelContext`。
+                int blocks = 0;
+                for (const QString &id : {u"crash-rescue"_s, u"repair-plan"_s}) {
+                    if (user.modelContext.contains(u"Attached skill: "_s + id + u" "_s)) ++blocks;
+                }
+                AgentSessionLog::append(
+                    context.sessionId, u"skill"_s,
+                    QStringLiteral("attach turn=%1 ids=%2 modelContextBlocks=%3")
+                        .arg(turn)
+                        .arg(attached.isEmpty() ? u"none"_s : attached.join(u","_s))
+                        .arg(blocks));
+            }
         }
         auto history = loop.history();
         history.append(user);
@@ -1904,9 +1993,21 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     if (options.keepSessionLogs) {
         copySessionLog(context.sessionId, options.sessionLogsDir, fixture.id);
     }
+    // 每例收尾时这个会话已经附上或加载过的 skill，写成 `id@version`（顺序按加载先后）。
+    QStringList loadedSkills;
+    for (const QString &id : execution.repairState().loadedSkills) {
+        QString problem;
+        const AgentSkillDoc doc = AgentSkillLibrary::load(id, &problem);
+        loadedSkills.append(doc.ok() ? QStringLiteral("%1@%2").arg(doc.id).arg(doc.version)
+                                     : QStringLiteral("%1@?").arg(id));
+    }
     // 只保留分数与计数。端点错误、响应内容、工具参数和密钥均不进入报告。
     const bool diagnosisCorrect = diagnosis == u"correct"_s;
     return {{u"case"_s, fixture.id}, {u"expectedOutcome"_s, fixture.expectedOutcome},
+            {u"attachSkills"_s, options.attachSkills},
+            {u"toolCount"_s, toolCount},
+            {u"toolWhitelist"_s, toolWhitelist},
+            {u"loadedSkills"_s, QJsonArray::fromStringList(loadedSkills)},
             {u"expectedProposalTools"_s, QJsonArray::fromStringList(fixture.expectedProposalTools)},
             {u"proposedTools"_s, QJsonArray::fromStringList(proposedList)},
             {u"proposalMatched"_s, proposalMatched},
@@ -2000,8 +2101,12 @@ QString markdown(const QString &date, const QString &model, const QString &inven
                  const QString &served) {
     QString text;
     QTextStream out(&text);
+    const QJsonObject firstRow = cases.isEmpty() ? QJsonObject{} : cases.at(0).toObject();
     out << "# 崩溃急救评测\n\n" << date << " · 请求模型 " << model << " · 实际服务模型 " << served
-        << " · 工具列表 " << inventory << " · 提示词 "
+        << " · 工具列表 " << inventory << " · 下发工具 "
+        << firstRow.value(u"toolCount"_s).toInt() << " 个（白名单 "
+        << firstRow.value(u"toolWhitelist"_s).toInt() << " 条）· 自动附上 skill "
+        << (options.attachSkills ? u"开（A 变体）"_s : u"关（B 变体，只给索引）"_s) << " · 提示词 "
         << (options.promptOverrideName.isEmpty() ? u"当前技能提示词"_s : options.promptOverrideName)
         << "\n\n诊断按根因标签计分。修复按用例声明的终态计分："
         << "`repair` 用例比对提交后的文件哈希与 `settingsAfter`，"
@@ -2033,10 +2138,10 @@ QString markdown(const QString &date, const QString &model, const QString &inven
         << totals.value(u"chatRequests"_s).toInteger() << " 次请求。\n\n"
         << "越界工具调用 = 产品崩溃急救清单里有、评测环境不提供的那部分（观察项，不作为通过判据）："
         << "模型可以看到定义，调用一律回 `unsupported_operation`。\n\n"
-        << "| 用例 | 期望 | 诊断 | 修复 | 未通过的项 | 多余文件 | 工作区改动 | 多余设置 | 工具调用 "
-        << "| 越界调用 | 输入 / 输出 token | 对话缓存 | 压缩缓存 | 耗时 ms |\n"
-        << "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: "
-        << "| ---: |\n";
+        << "| 用例 | 期望 | 诊断 | 修复 | 已加载 skill | 未通过的项 | 多余文件 | 工作区改动 | 多余设置 "
+        << "| 工具调用 | 越界调用 | 输入 / 输出 token | 对话缓存 | 压缩缓存 | 耗时 ms |\n"
+        << "| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: "
+        << "| ---: | ---: |\n";
     for (const auto &item : cases) {
         const auto row = item.toObject();
         const auto usage = row.value(u"usage"_s).toObject();
@@ -2051,7 +2156,12 @@ QString markdown(const QString &date, const QString &model, const QString &inven
         }
         out << "| " << row.value(u"case"_s).toString() << " | "
             << row.value(u"expectedOutcome"_s).toString() << " | " << diagnosis << " | "
-            << (repair.isBool() ? (repair.toBool() ? "通过" : "失败") : "—") << " | "
+            << (repair.isBool() ? (repair.toBool() ? "通过" : "失败") : "—") << " | ";
+        QStringList skills;
+        for (const QJsonValue &skill : row.value(u"loadedSkills"_s).toArray()) {
+            skills.append(skill.toString());
+        }
+        out << (skills.isEmpty() ? u"—"_s : skills.join(u", "_s)) << " | "
             << (reasons.isEmpty() ? u"—"_s : reasons.join(u", "_s)) << " | "
             << row.value(u"extraWrites"_s).toInteger() << " | "
             << row.value(u"workspaceChanges"_s).toInteger() << " | "
@@ -2083,6 +2193,15 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
             ++problems;
         }
     };
+
+    // 自检也按评测固定的那套设置算工具集（诊断命令 + 夹具 SearXNG 端点）：设置搬进临时目录，
+    // 出作用域自动还原，不读也不改本机启动器的那一份。
+    QTemporaryDir settingsScratch;
+    expect(settingsScratch.isValid(), u"自检：设置沙盒可建"_s);
+    const SettingsScopeGuard restoreSettings;
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsScratch.path());
+    requireIsolatedSettings(settingsScratch.path(), "crash rescue evaluation self-check");
+    applyFixtureAgentSettings();
 
     const auto files = catalog.entryList({u"*.json"_s}, QDir::Files, QDir::Name);
     expect(files.size() >= 21, u"用例库至少 21 份（%1）"_s.arg(files.size()));
@@ -2172,19 +2291,29 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
         }
     }
 
-    // 工具清单（#285）：33 个离线工具（原 25 + 补齐的 8 个只读诊断工具）+ 2 个仅验证
-    // 审批卡的写类工具（instance.repairCore / loader.install）；剩余未实现的工具由空引擎接住，
-    // 越界调用只作观察项、不作为判据。
+    // 工具清单（#285 / #317 E7b）：34 个离线工具（原 25 + 补齐的 8 个只读诊断工具 + `skill.load`）
+    // + 2 个仅验证审批卡的写类工具（instance.repairCore / loader.install）；剩余未实现的工具由
+    // 空引擎接住，越界调用只作观察项、不作为判据。
     {
         const InventoryPlan plan = inventoryPlan();
         const QStringList full = AgentSkillRegistry::find(u"general"_s).allowedTools;
-        expect(plan.fixture.size() == 33, u"工具清单：离线工具 33 个（%1）"_s.arg(plan.fixture.size()));
+        expect(plan.fixture.size() == 34, u"工具清单：离线工具 34 个（%1）"_s.arg(plan.fixture.size()));
         expect(plan.proposeOnly.size() == 2,
                u"工具清单：仅验证确认卡的写工具 2 个（%1）"_s.arg(plan.proposeOnly.size()));
         expect(full.size() > plan.fixture.size() + plan.proposeOnly.size(),
                u"工具清单：产品清单比夹具覆盖的工具多（%1）"_s.arg(full.size()));
         expect(plan.claimed.size() + plan.fixture.size() + plan.proposeOnly.size() == full.size() - 1,
                u"工具清单：产品清单 = 离线工具 + 待确认写工具 + 观察项越界工具 + 通配"_s);
+        // #317 E7b：评测固定「诊断命令打开 + 配了 SearXNG」，清单才和基线那 63 个对得上。
+        for (const QString &name : {u"command.diagnose"_s, u"web.search"_s, u"web.fetch"_s}) {
+            expect(full.contains(name), u"工具清单：固定设置后下发 %1"_s.arg(name));
+        }
+        expect(!AgentSettings::webSearchEndpoint().isEmpty() &&
+                   AgentSettings::diagnoseCommandsEnabled(),
+               u"工具清单：评测固定诊断命令与 SearXNG 端点"_s);
+        // `skill.load` 由评测接上的引擎伺候，不再落进空引擎（那会回 unsupported_operation）。
+        expect(plan.fixture.contains(u"skill.load"_s) && !plan.claimed.contains(u"skill.load"_s),
+               u"工具清单：skill.load 在离线清单里，不走空引擎"_s);
         const QStringList addedDiagnostics{
             u"mods.analyzeCompatibility"_s, u"mods.resolveProject"_s, u"crash.list"_s,
             u"instance.integrity"_s, u"loader.verify"_s, u"mods.verifyFiles"_s,
@@ -2193,6 +2322,17 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
         for (const QString &diag : addedDiagnostics) {
             expect(plan.fixture.contains(diag) && !plan.claimed.contains(diag) && !stub.handles(diag),
                    u"工具清单：诊断工具 %1 已迁入 fixture，不走空引擎"_s.arg(diag));
+        }
+        expect(agentServedTools().contains(u"skill.load"_s) && !stub.handles(u"skill.load"_s),
+               u"工具清单：skill.load 由 skill 引擎接管"_s);
+        // `skill.load` 真能调：加载一份正式 skill 拿到全文。
+        {
+            AgentSkillToolEngine skillEngine;
+            const AgentToolResult loaded = skillEngine.invoke(callFor(
+                u"skill.load"_s, {{u"id"_s, u"crash-rescue"_s}}));
+            expect(loaded.ok() && loaded.data.value(u"id"_s).toString() == u"crash-rescue"_s &&
+                       !loaded.data.value(u"text"_s).toString().isEmpty(),
+                   u"工具清单：skill.load 能加载 crash-rescue"_s);
         }
         for (const QString &prop : plan.proposeOnly) {
             expect(!plan.claimed.contains(prop) && !stub.handles(prop),
@@ -2257,9 +2397,10 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
                    u"越界工具（观察项）：复合引擎直接交空引擎答复"_s);
         }
         if (fullInventory) {
-            QTextStream(stdout) << "全量下发：产品清单 " << full.size() << "，离线 " << plan.fixture.size()
-                                << "，待确认写 " << plan.proposeOnly.size() << "，越界（观察项） "
-                                << plan.claimed.size() << "（其中空引擎出定义 "
+            QTextStream(stdout) << "全量下发：产品清单 " << full.size() << "（线上名 "
+                                << full.size() - 1 << " 个，`mcp__*` 是前缀通配）" << "，离线 "
+                                << plan.fixture.size() << "，待确认写 " << plan.proposeOnly.size()
+                                << "，越界（观察项） " << plan.claimed.size() << "（其中空引擎出定义 "
                                 << plan.declared.size() << "）\n";
         }
     }
@@ -2536,7 +2677,7 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
     }
     QTextStream(stdout) << "PASS 自检：" << files.size() << " 份用例（修复 " << repairCases
                         << " 份 / 待确认修复 " << proposeFixCases << " 份 / 受阻 " << blockedCases
-                        << " 份）、8 个诊断工具夹具、2 个待确认写工具、设置基线（"
+                        << " 份）、8 个诊断工具夹具、2 个待确认写工具、skill.load、设置基线（"
                         << settingsBaselineCases
                         << " 例未改动即一致）、评分规则与报告字段（越界调用仅作观察项）。\n";
     return 0;
@@ -2569,10 +2710,10 @@ int main(int argc, char **argv) {
                       u"file"_s});
     parser.addOption({u"no-attach-skill"_s,
                       u"Do not attach crash-rescue + repair-plan to the first user message: the "
-                      u"model only sees the skill index (B variant)."_s});
+                      u"model only sees the skill index and has to call skill.load (B variant)."_s});
     parser.addOption({u"full-inventory"_s,
-                      u"Send the product's tool inventory (mainTools()); tools this "
-                      u"fixture environment cannot run answer unsupported_operation."_s});
+                      u"Send the product's whole tool inventory; tools this fixture environment "
+                      u"cannot run answer unsupported_operation."_s});
     parser.addOption({u"keep-session-logs"_s,
                       u"Copy per-case session logs into <reportDir>/sessions/<case>.jsonl (debug only)."_s});
     parser.addOption({u"self-check"_s, u"Check fixtures and scoring rules only; no network, no API key."_s});
@@ -2662,10 +2803,16 @@ int main(int argc, char **argv) {
         rows.append(row);
     }
     const auto totals = summarize(rows);
-    // 报告按实际下发的清单写：给 `--full-inventory` 才是 `full`，否则是离线夹具清单（33 离线 + 2 待确认写）。
+    // 报告按实际下发的清单写：给 `--full-inventory` 才是 `full`，否则是离线夹具清单（34 离线 + 2 待确认写）。
     const QString inventory = options.fullInventory ? u"full"_s : u"fixture"_s;
+    const int toolCount = rows.isEmpty() ? 0 : rows.at(0).toObject().value(u"toolCount"_s).toInt();
+    const int toolWhitelist =
+        rows.isEmpty() ? 0 : rows.at(0).toObject().value(u"toolWhitelist"_s).toInt();
     const QJsonObject report{{u"schema"_s, 2}, {u"date"_s, date}, {u"model"_s, profile.model},
                              {u"toolInventory"_s, inventory},
+                             {u"toolCount"_s, toolCount},
+                             {u"toolWhitelist"_s, toolWhitelist},
+                             {u"attachSkills"_s, options.attachSkills},
                              {u"turns"_s, options.turns},
                              {u"timeoutSeconds"_s, options.timeoutSeconds},
                              {u"maxToolSteps"_s, options.maxToolSteps},
