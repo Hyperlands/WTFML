@@ -987,6 +987,13 @@ void HudWindow::clearLaunchNeedsLogin() { m_conv->clearLaunchNeedsLogin(); }
 
 void HudWindow::showNotice(const QString &text) { m_conv->showNotice(text); }
 
+void HudWindow::resetConversation() {
+    m_autoCollapse->stop();
+    m_convCollapsed = false;
+    m_conv->reset();
+    fitPanel();
+}
+
 void HudWindow::showAnimated() {
     show();
     raise();

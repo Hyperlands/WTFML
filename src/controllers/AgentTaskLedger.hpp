@@ -36,8 +36,6 @@ public:
         QString sessionId;
         QString instanceId;
         QString instanceName;
-        /// 当前是不是 HUD 那一段（启动游戏）。HUD 会话不跟「离开智能体页」一起收尾（方案 §4.4）。
-        bool hudSession = false;
     };
 
     explicit AgentTaskLedger(AgentWorkflow *workflow, QObject *parent = nullptr);

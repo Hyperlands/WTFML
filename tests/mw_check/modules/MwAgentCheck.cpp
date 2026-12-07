@@ -1440,13 +1440,14 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
     }
 
     {
-        // 方案 §4.4：HUD 的输入框提交走智能体，并且这一段会话记成 HUD 会话（#317 E3 去模式）。
+        // #317 E6：HUD 跟随智能体页当前会话，不再另起独立 HUD 会话；离页也不停正在跑的回合。
         const QString previousSession = controller->currentSessionId();
         controller->sendFromHud(QStringLiteral("我想玩机械动力"));
         check(controller->workflow()->skill().id == QStringLiteral("general"),
               "HUD 提交后仍是唯一的会话定义", controller->workflow()->skill().id);
-        check(controller->isHudSession() && controller->currentSessionId() != previousSession,
-              "HUD 第一次提交另起一条会话", controller->currentSessionId());
+        check(!controller->currentSessionId().isEmpty() &&
+                  controller->currentSessionId() == previousSession,
+              "HUD 提交跟随智能体页当前会话，不另起新会话", controller->currentSessionId());
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "HUD 那一轮请求完成");
         check(fake.lastRequest.systemPrompt.contains(QStringLiteral("## Skills")),
@@ -1462,7 +1463,7 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
                   hudSession.meta.skill == QStringLiteral("general"),
               "HUD 会话在盘上记着唯一的会话定义", hudProblem);
 
-        // 离页不停 HUD 会话；换回非 HUD 会话之后离页照旧停（§4.4 第 4 条）。
+        // #317 E6：离开智能体页不再打断正在跑的回合（无论是 HUD 还是完整界面发起的）。
         fake.holdNext = true;
         const int cancelledBefore = fake.cancelled.size();
         controller->sendFromHud(QStringLiteral("再来一句"));
@@ -1470,10 +1471,9 @@ check(fetchResult.status != AgentToolResult::Status::Ok,
               "HUD 第二轮进入 Requesting");
         controller->onPageHidden();
         check(controller->loop()->busy() && fake.cancelled.size() == cancelledBefore,
-              "离开智能体页不停 HUD 会话", QString::number(fake.cancelled.size()));
-        controller->endHudSession();
-        controller->onPageHidden();
-        check(!controller->loop()->busy(), "非 HUD 会话离页照旧停");
+              "离开智能体页不停正在进行的回合", QString::number(fake.cancelled.size()));
+        controller->cancelForTest();
+        check(!controller->loop()->busy(), "显式停止可以取消进行中的回合");
     }
 
     // ---- #446 返工②：启动失败的原因只认「这次启动」建出来的任务 ----

@@ -767,6 +767,10 @@ Select "Sign out" to try again.</translation>
             <translation>Auto-executed: %1</translation>
         </message>
         <message>
+            <source>已新建对话。</source>
+            <translation>Started a new chat.</translation>
+        </message>
+        <message>
             <source>备份恢复入口不可用。</source>
             <translation>Backup restore isn't available.</translation>
         </message>

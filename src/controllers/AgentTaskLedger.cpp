@@ -261,9 +261,6 @@ void AgentTaskLedger::onLoopState(AgentLoop::State state) {
     case AgentLoop::State::Cancelled:
         m_awaitingApproval = false;
         m_committing = false;
-        // HUD 会话不记「离开智能体页 → 已取消」：它不随离页停止，启动游戏模式也没有账本里的
-        // 长任务（`play.install` 是下载队列里的普通任务，见 AGENT.md §8.6）。
-        if (context().hudSession) break;
         cancelWith(&m_standalone, tr("已离开智能体页或已停止，操作未继续。"));
         cancelWith(&m_planTask, tr("已离开智能体页或已停止，操作未继续。"));
         break;

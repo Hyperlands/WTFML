@@ -947,6 +947,12 @@ int UiHudChecks(QApplication &app) {
                   expand != nullptr && !expand->isVisible(),
               "Cancelled：「已取消安装。」，不带按钮", conv->endLine()->text());
 
+        // #317 E6：智能体页切会话/新建对话时 resetConversation() 清空浮层并回到 Idle。
+        hud.resetConversation();
+        pump();
+        check(hud.agentState() == State::Idle && !conv->hasContent() && !panel->isVisible(),
+              "resetConversation：清空浮层对话并回到 Idle");
+
         // 420 上限：长对话浮层不超过 420，滚动区出滚动条且停在底部
         submit(QStringLiteral("长对话"));
         hud.setAgentStreaming(true);  // 真流程里回车之后一定先来「忙」，再来「不忙」

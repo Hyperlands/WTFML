@@ -162,6 +162,8 @@ public slots:
     void clearLaunchNeedsLogin();
     /// 控制器的一行提示（如停止后「已停止生成，已保留收到的部分。」）：淡字一行，不是失败。HUD 不自己写文案。
     void showNotice(const QString &text);
+    /// 智能体页换会话或新建对话时清空浮层对话，不回放旧消息（#317 E6）。
+    void resetConversation();
 
 signals:
     /// 品牌标单击、失败行「展开」：回到完整界面。

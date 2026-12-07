@@ -3221,8 +3221,6 @@ private:
     /// HUD 是被主覆盖层的一次提示撑成完整界面的（#4）：提示收干净就回 HUD。
     /// `expandToFull()` 的其它入口（托盘、W 标、标题栏）会先把它清掉，不硬把人拉回去。
     bool m_expandedForPrompt = false;
-    /// HUD 对话这一段走到了终态（Done / Failed / Cancelled）：下一次提交先 `endHudSession()` 另起一条（§4.1）。
-    bool m_hudSegmentOver = false;
 };
 
 

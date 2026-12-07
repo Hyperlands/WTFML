@@ -397,6 +397,14 @@ void HudConversation::beginTurn() {
     }
 }
 
+void HudConversation::reset() {
+    clearSegment();
+    m_streaming = false;
+    m_stopRequested = false;
+    setState(HudAgentState::Idle);
+    touched();
+}
+
 void HudConversation::upsertMessage(const AgentView::Message &message) {
     const QString key = message.id.isEmpty() ? QStringLiteral("#%1").arg(m_bubbles.size()) : message.id;
     QLabel *label = m_bubbles.value(key);

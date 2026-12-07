@@ -107,7 +107,10 @@ public:
         }
         QTimer::singleShot(0, this, [this, request, hold] {
             emit textDelta(request.requestId, QStringLiteral("好的，"));
-            if (hold) return;
+            if (hold) {
+                heldRequestId = request.requestId;
+                return;
+            }
             emit textDelta(request.requestId, QStringLiteral("要装哪个版本？"));
             Agent::ModelReply reply;
             reply.message.role = Agent::Role::Assistant;
@@ -115,6 +118,16 @@ public:
             reply.message.status = Agent::MessageStatus::Complete;
             emit finished(request.requestId, reply);
         });
+    }
+    void finishHeld() {
+        if (heldRequestId.isEmpty()) return;
+        const QString id = std::exchange(heldRequestId, QString());
+        emit textDelta(id, QStringLiteral("要装哪个版本？"));
+        Agent::ModelReply reply;
+        reply.message.role = Agent::Role::Assistant;
+        reply.message.content = QStringLiteral("好的，要装哪个版本？");
+        reply.message.status = Agent::MessageStatus::Complete;
+        emit finished(id, reply);
     }
     void cancel(const QString &) override {}
     void testConnection(const Agent::ModelRequest &request) override {
@@ -125,6 +138,7 @@ public:
     bool holdNext = false;
     bool toolNext = false;
     QString toolNameNext;
+    QString heldRequestId;
     /// 同一轮里先吐正文再带一个工具调用（#293-3 的复现形状）。
     bool textToolNext = false;
 };
@@ -429,8 +443,8 @@ int MwHudChecks(QApplication &app) {
     // ---- 1. 提交 → sendFromHud；hudMessage / hudStreaming 回到 HUD ----
     model->holdNext = true;
     submitOnHud(hud, QStringLiteral("装一个整合包"));
-    check(loopIs(AgentLoop::State::Requesting) && agent->isHudSession(),
-          "B7-1 HUD 回车：控制器开了 HUD 会话并发出请求");
+    check(loopIs(AgentLoop::State::Requesting) && !agent->currentSessionId().isEmpty(),
+          "B7-1 HUD 回车：无会话时建出当前会话并发出请求");
     check(waitUntil([&] { return labelText(conv, QStringLiteral("hudAssistantLine")).contains(QStringLiteral("好的")); }),
           "B7-1 流式回话（hudMessage）显示在 HUD", labelText(conv, QStringLiteral("hudAssistantLine")));
     check(labelText(conv, QStringLiteral("hudUserLine")) == QStringLiteral("装一个整合包") &&
@@ -470,22 +484,26 @@ int MwHudChecks(QApplication &app) {
               endExpand != nullptr && endExpand->isHidden(),
           "B7-3 停止后显示控制器那句提示（hudNotice），不带「打开完整界面」", conv->endLine()->text());
 
-    // ---- 4. 终态之后再提交：另起一条会话；Asking 时提交接着用同一条 ----
+    // ---- 4. 终态之后再提交：续接当前会话（#317 E6）；Asking 时提交也继续用同一条 ----
     submitOnHud(hud, QStringLiteral("装 1.21 原版"));
     check(loopIs(AgentLoop::State::Completed), "B7-4 停止后再提交：请求跑完");
     const QString secondSession = agent->currentSessionId();
-    check(agent->isHudSession() && !secondSession.isEmpty() && secondSession != firstSession,
-          "B7-4 Cancelled 之后的提交另起一条 HUD 会话（endHudSession）", secondSession);
+    check(!secondSession.isEmpty() && secondSession == firstSession,
+          "B7-4 Cancelled 之后的提交续接同一会话（#317 E6）", secondSession);
     check(conv->state() == HudAgentState::Asking, "B7-4 只回了文字：Asking", QString::number(int(conv->state())));
     submitOnHud(hud, QStringLiteral("最新版"));
     check(waitUntil([&] { return model->starts >= 3; }) && loopIs(AgentLoop::State::Completed),
           "B7-4 Asking 时回答：请求跑完");
     check(agent->currentSessionId() == secondSession, "B7-4 Asking 时的提交接着用同一条会话");
 
-    // ---- 5. 展开：切到智能体页并选中 HUD 会话 ----
+    // ---- 5. 智能体页点新对话清空 HUD 浮层；展开直接切到智能体页且保持当前会话 ----
     if (auto *page = window.findChild<AgentPage *>(QStringLiteral("agentPage"))) emit page->newSessionRequested();
     settle();
-    check(!agent->isHudSession(), "B7-5 完整界面另开了一条新对话：当前不是 HUD 会话");
+    const QString newSession = agent->currentSessionId();
+    check(!newSession.isEmpty() && newSession != secondSession &&
+              conv->state() == HudAgentState::Idle && !conv->hasContent(),
+          "B7-5 完整界面另开新对话：HUD 浮层清空、回到 Idle",
+          QStringLiteral("state=%1 content=%2").arg(int(conv->state())).arg(conv->hasContent()));
     window.ui()->getTabWidget()->setCurrentIndex(0);
     window.showHud();
     settle();
@@ -493,8 +511,117 @@ int MwHudChecks(QApplication &app) {
     settle();
     check(window.isVisible() && window.ui()->getTabWidget()->currentIndex() == MainWindowUI::agentTabIndex(),
           "B7-5 展开：完整界面切到智能体页", QString::number(window.ui()->getTabWidget()->currentIndex()));
-    check(agent->currentSessionId() == secondSession && agent->isHudSession(), "B7-5 展开：选中 HUD 那条会话",
+    check(agent->currentSessionId() == newSession, "B7-5 展开：保持智能体页当前会话，不再切回旧 HUD 会话",
           agent->currentSessionId());
+
+    // ---- E6 补充：换会话清浮层、Done 终态续接、无会话新建、在飞切换窗口不停、不可用会话回退 ----
+    {
+        // (1) 智能体页换回旧会话 → HUD 浮层清空，不回放旧消息。
+        window.showHud();
+        settle();
+        submitOnHud(hud, QStringLiteral("先说一句"));
+        check(loopIs(AgentLoop::State::Completed), "E6-1 HUD 先跑完一句");
+        check(conv->hasContent(), "E6-1 HUD 浮层当前有内容");
+        agent->selectSessionForTest(secondSession);
+        settle();
+        check(agent->currentSessionId() == secondSession &&
+                  conv->state() == HudAgentState::Idle && !conv->hasContent(),
+              "E6-1 智能体页换会话后，HUD 浮层清空且不回放旧消息",
+              QStringLiteral("state=%1 content=%2").arg(int(conv->state())).arg(conv->hasContent()));
+
+        // (2) 一段到了 Done 终态之后再提交：续接同一会话，浮层开新段。
+        hud->setLaunchResult(true);
+        settle();
+        check(conv->state() == HudAgentState::Done, "E6-2 先进入 Done 终态");
+        const QString beforeDoneSubmit = agent->currentSessionId();
+        submitOnHud(hud, QStringLiteral("终态后续接"));
+        check(loopIs(AgentLoop::State::Completed), "E6-2 Done 终态后续接请求跑完");
+        check(agent->currentSessionId() == beforeDoneSubmit,
+              "E6-2 Done 终态后再提交仍是同一会话", agent->currentSessionId());
+
+        // (3) 回合在跑时在 HUD 与完整界面（及其他页签）之间切换：回合不停。
+        model->holdNext = true;
+        submitOnHud(hud, QStringLiteral("在飞切换测试"));
+        check(loopIs(AgentLoop::State::Requesting), "E6-3 回合进入 Requesting");
+        window.expandToFull();
+        window.ui()->getTabWidget()->setCurrentIndex(0);
+        settle();
+        check(agent->loop()->busy(), "E6-3 切到完整界面主页：回合不停");
+        window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+        settle();
+        window.showHud();
+        settle();
+        check(agent->loop()->busy(), "E6-3 再切回 HUD：回合仍不停");
+        model->finishHeld();
+        check(loopIs(AgentLoop::State::Completed), "E6-3 切换来回后回合正常跑完");
+
+        // (4) 没有会话时 HUD 提交会新建一条，并成为智能体页当前会话。
+        QList<AgentSessionMeta> allMetas;
+        agent->sessionStore()->list(&allMetas, nullptr);
+        for (const AgentSessionMeta &meta : allMetas) agent->deleteSessionForTest(meta.id);
+        settle();
+        check(agent->currentSessionId().isEmpty() && !conv->hasContent(),
+              "E6-4 清空全部会话后当前无会话且 HUD 浮层为空");
+        submitOnHud(hud, QStringLiteral("从零发起一句"));
+        check(loopIs(AgentLoop::State::Completed), "E6-4 无会话时 HUD 提交跑完");
+        const QString createdFromEmpty = agent->currentSessionId();
+        check(!createdFromEmpty.isEmpty() &&
+                  agent->page() != nullptr && agent->page()->currentSessionId() == createdFromEmpty,
+              "E6-4 无会话时 HUD 新建会话，且即为智能体页当前会话", createdFromEmpty);
+
+        // (5) 当前会话不可用（已归档）时：另建空会话并切过去，HUD 出一行「已新建对话。」。
+        {
+            const QString metaPath = agent->sessionStore()->sessionsDir() + QLatin1Char('/') +
+                                     createdFromEmpty + QStringLiteral(".meta.json");
+            QFile metaFile(metaPath);
+            if (metaFile.open(QIODevice::ReadOnly)) {
+                QJsonObject metaObj = QJsonDocument::fromJson(metaFile.readAll()).object();
+                metaFile.close();
+                metaObj.insert(QStringLiteral("archived"), true);
+                if (metaFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    metaFile.write(QJsonDocument(metaObj).toJson());
+                    metaFile.close();
+                }
+            }
+            agent->selectSessionForTest(createdFromEmpty);
+            settle();
+            submitOnHud(hud, QStringLiteral("归档会话上发一句"));
+            check(loopIs(AgentLoop::State::Completed), "E6-5 不可用会话回退后请求跑完");
+            check(!agent->currentSessionId().isEmpty() && agent->currentSessionId() != createdFromEmpty &&
+                      !conv->endLine()->isHidden() &&
+                      conv->endLine()->text() == QCoreApplication::translate("AgentController", "已新建对话。"),
+                  "E6-5 不可用会话自动新建并切换，HUD 提示「已新建对话。」",
+                  agent->currentSessionId() + QLatin1Char('|') + conv->endLine()->text());
+        }
+
+        // (6) autoExecuted → hudNotice 仅在 HUD 可见时显示。
+        {
+            window.expandToFull();
+            settle();
+            hud->resetConversation();
+            AgentApprovalPolicy::AutoExecutedRecord recHidden;
+            recHidden.id = QStringLiteral("e6-auto-hidden");
+            recHidden.toolName = QStringLiteral("workflow.submitPlan");
+            recHidden.displayName = QStringLiteral("提交修复计划");
+            recHidden.summary = QStringLiteral("隐藏时不提示");
+            agent->recordAutoExecutedForTest(recHidden);
+            settle();
+            check(conv->endLine()->isHidden() ||
+                      !conv->endLine()->text().contains(QStringLiteral("隐藏时不提示")),
+                  "E6-6 HUD 不可见时，autoExecuted 不在 HUD 显示通知", conv->endLine()->text());
+
+            window.showHud();
+            settle();
+            AgentApprovalPolicy::AutoExecutedRecord recVisible = recHidden;
+            recVisible.id = QStringLiteral("e6-auto-visible");
+            recVisible.summary = QStringLiteral("可见时才提示");
+            agent->recordAutoExecutedForTest(recVisible);
+            settle();
+            check(!conv->endLine()->isHidden() &&
+                      conv->endLine()->text().contains(QStringLiteral("可见时才提示")),
+                  "E6-6 HUD 可见时，autoExecuted 在 HUD 显示通知", conv->endLine()->text());
+        }
+    }
 
     // ---- U3（#557）：「忙」只有循环自己那一个定义，小方整轮不中途收起 ----
     {
@@ -502,7 +629,9 @@ int MwHudChecks(QApplication &app) {
         window.showHud();
         settle();
         conv->setStatusHoldMs(0);  // 停留时长由 UiHudChecks 验；这里不让它替「收起」打掩护
-        check(!agent->isHudSession(), "U3-0 另开新对话后当前不是 HUD 会话");
+        check(conv->state() == HudAgentState::Idle && !conv->hasContent(),
+              "U3-0 另开新对话后 HUD 浮层已清空");
+        const QString u3Session = agent->currentSessionId();
         bool shown = true;
         QList<bool> streaming;
         QList<AgentLoop::State> endedIn;
@@ -535,7 +664,8 @@ int MwHudChecks(QApplication &app) {
         submitOnHud(hud, QStringLiteral("有哪些实例"));
         // U3-1：回车后一个事件都不转，小方就已经亮着；新会话的 updateHeader() 那一发「不忙」不能把它收掉。
         shown = !conv->statusIndicator()->isHidden() && conv->state() == HudAgentState::Thinking;
-        check(shown && agent->isHudSession(), "U3-1 新 HUD 会话回车当下：小方亮着、状态 Thinking",
+        check(shown && agent->currentSessionId() == u3Session,
+              "U3-1 HUD 回车当下：小方亮着、状态 Thinking 且沿用当前会话",
               QStringLiteral("%1 / %2").arg(shown).arg(int(conv->state())));
         check(loopIs(AgentLoop::State::Completed) && model->starts >= 2, "U3-2 带工具的一轮：跑完（调一次工具、再回正文）",
               QString::number(model->starts));

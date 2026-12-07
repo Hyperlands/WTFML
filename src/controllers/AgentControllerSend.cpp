@@ -28,28 +28,29 @@
 
 using namespace AgentControllerInternals;
 
-bool AgentController::startHudSession() {
-    // 空会话复用与新建都走「新对话」那条路（`ensureBlankSession()`）；在飞的那一段先停。
-    if (!ensureBlankSession()) return false;
-    m_hudSessionId = m_session.meta.id;
-    updateHeader();
-    refreshSessions();
-    return true;
-}
-
 void AgentController::sendFromHud(const QString &text) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() || m_loop->busy()) return;
-    // 会话生命周期（§4.1）：HUD 这一段还活着就接着用，走到终态之后 B7 会 `endHudSession()`，
-    // 下一次提交因此另起一条。
-    if (!isHudSession() && !startHudSession()) return;
+    // #317 E6：HUD 跟随智能体页当前会话。无会话时新建一条；当前会话不可用（加密未解锁、
+    // 已归档、损坏等）时另建空会话并切过去，在 HUD 出一行「已新建对话。」。
+    if (m_session.meta.id.isEmpty()) {
+        if (!ensureBlankSession(/*resetHud=*/false)) return;
+        updateHeader();
+        refreshSessions();
+    } else if (!isCurrentSessionUsable()) {
+        m_session = {};
+        if (!ensureBlankSession(/*resetHud=*/false)) return;
+        updateHeader();
+        refreshSessions();
+        emit hudNotice(QCoreApplication::translate("AgentController", "已新建对话。"));
+    }
     // 去模式之后 HUD 不再切技能：同一套工具、同一份系统提示。常驻提示词不可用时照旧报错。
     if (!m_workflow.skill().promptAvailable()) {
         logPromptProblem(m_workflow.skill());
         const QString notice = QCoreApplication::translate(
             "AgentController", "智能体的提示词不可用，请重启启动器后再试。");
         if (m_page != nullptr) m_page->showNotice(notice);
-        if (isHudSession()) emit hudFailed(notice);  // 否则 HUD 停在「正在想」
+        emit hudFailed(notice);  // 否则 HUD 停在「正在想」
         return;
     }
     // HUD 的每条消息都带 Surface 提示；play 手册只在没加载过时附一次（#317 E3）。
@@ -71,7 +72,7 @@ void AgentController::onSend(const QString &text) {
     const QString problem = configurationProblem();
     if (!problem.isEmpty()) {
         if (m_page != nullptr) m_page->showNotice(problem);
-        if (isHudSession()) emit hudFailed(problem);
+        emit hudFailed(problem);
         openSettings();
         return;
     }
@@ -80,7 +81,7 @@ void AgentController::onSend(const QString &text) {
         const QString notice = QCoreApplication::translate(
             "AgentController", "当前模式的提示词不可用，请重启启动器后再试。");
         if (m_page != nullptr) m_page->showNotice(notice);
-        if (isHudSession()) emit hudFailed(notice);
+        emit hudFailed(notice);
         return;
     }
     if (m_session.meta.id.isEmpty()) {
@@ -191,7 +192,7 @@ void AgentController::onStop() {
     setPageStreaming(false);
     const QString notice = QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。");
     if (m_page != nullptr) m_page->showNotice(notice);
-    if (isHudSession()) emit hudNotice(notice);
+    emit hudNotice(notice);
     refreshSessions();
 }
 
@@ -221,15 +222,6 @@ void AgentController::notePlayOutcome(const QString &sessionId, const QString &t
     }
     upsertAssistant(note);
     flushSave(true);
-}
-
-bool AgentController::showHudSession() {
-    if (m_hudSessionId.isEmpty()) return false;
-    if (m_session.meta.id != m_hudSessionId) {
-        selectSession(m_hudSessionId);
-        refreshSessions();
-    }
-    return true;
 }
 
 void AgentController::onRetry(const QString &messageId) {

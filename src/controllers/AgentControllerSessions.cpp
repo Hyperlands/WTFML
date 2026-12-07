@@ -138,6 +138,10 @@ void AgentController::refreshSessions() {
 }
 
 void AgentController::selectSession(const QString &sessionId) {
+    openSession(sessionId, /*resetHud=*/true);
+}
+
+void AgentController::openSession(const QString &sessionId, bool resetHud) {
     if (sessionId.isEmpty()) return;
     // 上一会话还没排上去的那段正文先刷进它自己，再切换。
     flushAssistantUpdate();
@@ -164,6 +168,7 @@ void AgentController::selectSession(const QString &sessionId) {
     }
     m_savePending = false;
     m_saveTimer->stop();
+    if (resetHud) emit hudConversationReset();
     updateHeader();
     // 会话里记着它上一轮用哪个模式；换会话时工作流从头开始，旧计划不留。
     resumeIncident();
@@ -266,12 +271,11 @@ void AgentController::upsertPageMessage(const AgentView::Message &message) {
             m_page->upsertMessage(message);
         }
     }
-    if (isHudSession()) emit hudMessage(message);
+    emit hudMessage(message);
 }
 
 void AgentController::upsertPageToolCard(const AgentView::ToolCard &card) {
     if (m_page != nullptr) m_page->upsertToolCard(card);
-    if (!isHudSession()) return;
     // HUD 不画工具卡，只留一行状态（方案 §4.2）：进行中写「<显示名>…」，结束就收起这一行。
     const bool running = card.status == AgentView::ToolCardStatus::Running;
     emit hudToolStatus(running ? card.title + QStringLiteral("…") : QString(),
@@ -280,17 +284,30 @@ void AgentController::upsertPageToolCard(const AgentView::ToolCard &card) {
 
 void AgentController::showPageApproval(const QJsonObject &request) {
     if (m_page != nullptr) m_page->showApproval(request);
-    if (isHudSession()) emit hudApproval(request);
+    emit hudApproval(request);
 }
 
 void AgentController::hidePageApproval() {
     if (m_page != nullptr) m_page->hideApproval();
-    if (isHudSession()) emit hudApprovalHidden();
+    emit hudApprovalHidden();
 }
 
 void AgentController::setPageStreaming(bool streaming) {
     if (m_page != nullptr) m_page->setStreaming(streaming);
-    if (isHudSession()) emit hudStreaming(streaming);
+    emit hudStreaming(streaming);
+}
+
+bool AgentController::isCurrentSessionUsable() {
+    if (m_session.meta.id.isEmpty()) return false;
+    if (m_session.meta.corrupt || m_session.meta.archived ||
+        m_session.meta.deletionState != QLatin1String("none")) {
+        return false;
+    }
+    if (m_session.meta.encrypted) {
+        AgentSession probe;
+        if (!m_store.load(m_session.meta.id, &probe, nullptr)) return false;
+    }
+    return true;
 }
 
 void AgentController::removeTrailingFailedAssistant() {
@@ -303,15 +320,17 @@ void AgentController::removeTrailingFailedAssistant() {
     }
 }
 
-bool AgentController::ensureBlankSession() {
+bool AgentController::ensureBlankSession(bool resetHud) {
     if (m_loop->busy()) {
         m_loop->cancel();
         flushSave(true);
     }
-    // 空会话复用：当前这条还没内容就继续用它；否则盘上已有现成的空「新对话」就切过去，
+    // 空会话复用：当前这条还没内容且可用就继续用它；否则盘上已有现成的空「新对话」就切过去，
     // 不再多建一条同名空会话。
     if (m_session.meta.id.isEmpty() || !m_session.messages.isEmpty() ||
-        !m_session.autoExecuted.isEmpty() || m_session.meta.instanceLock.isValid()) {
+        !m_session.autoExecuted.isEmpty() || m_session.meta.instanceLock.isValid() ||
+        m_session.meta.corrupt || m_session.meta.archived ||
+        m_session.meta.deletionState != QLatin1String("none")) {
         QString reuseId;
         QList<AgentSessionMeta> metas;
         m_store.list(&metas, nullptr);
@@ -324,7 +343,7 @@ bool AgentController::ensureBlankSession() {
             }
         }
         if (!reuseId.isEmpty()) {
-            selectSession(reuseId);
+            openSession(reuseId, resetHud);
             if (m_session.meta.id == reuseId) return true;
         }
         AgentSession created;
@@ -342,7 +361,8 @@ bool AgentController::ensureBlankSession() {
 }
 
 void AgentController::onNewSession() {
-    if (!ensureBlankSession()) return;
+    if (!ensureBlankSession(/*resetHud=*/true)) return;
+    emit hudConversationReset();
     m_lastContextPercent = 0;
     updateLongConversationHint();
     refreshSessions();
@@ -412,6 +432,7 @@ void AgentController::onDelete(const QString &sessionId) {
             m_page->clearMessages();
             m_page->setTitle(QCoreApplication::translate("AgentController", "新对话"));
         }
+        emit hudConversationReset();
     } else {
         selectSession(metas.constFirst().id);
     }
@@ -463,6 +484,7 @@ bool AgentController::deleteSessionForTest(const QString &sessionId) {
             m_page->setCurrentSession(QString());
             m_page->clearMessages();
         }
+        emit hudConversationReset();
     } else {
         selectSession(metas.constFirst().id);
     }

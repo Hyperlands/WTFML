@@ -158,8 +158,8 @@ public:
     /// HUD 点只读输入框：打开 API 设置。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
     void openSettingsFromHud() { openSettings(); }
 
-    // ---------- HUD：输入框交给智能体（方案 §4.4，去模式后只剩一种会话） ----------
-    /// HUD 输入框提交：没有 HUD 会话就新开一条，然后走现有的 `onSend()`。
+    // ---------- HUD：输入框交给智能体（#317 E6：跟随智能体页当前打开的会话） ----------
+    /// HUD 输入框提交：直接续接当前会话（无会话或当前会话不可用时先建一条空会话），然后走现有的 `onSend()`。
     /// 每条消息带 Surface 提示，首条附 play skill（#317 E3）。
     void sendFromHud(const QString &text);
     /// HUD 的确认卡：批准/拒绝走同一个审批状态机（`onApproval()`）。
@@ -168,13 +168,6 @@ public:
     void approveSessionFromHud() { onSessionApproval(); }
     /// HUD 的「停止」：和智能体页的停止同一条路（`onStop()`）。
     void stopFromHud() { onStop(); }
-    /// 展开到完整界面：有 HUD 会话就选中它（已经在眼前就不动），返回有没有。
-    bool showHudSession();
-    /// 这一段 HUD 会话走完了（Done / Failed / Cancelled）：下一次提交另起一条（§4.1）。
-    /// HUD 的状态机在 HUD 那一侧（A3/B7），走到终态时由它叫这一声。
-    void endHudSession() { m_hudSessionId.clear(); }
-    /// 当前会话是不是 HUD 那一条（`hud*` 信号只对它发）。
-    bool isHudSession() const { return !m_hudSessionId.isEmpty() && m_session.meta.id == m_hudSessionId; }
 
     // ---------- 装完之后（HUD 修复单 B） ----------
     /// 装完就启动那一段的结果写进对话（#1）：本地助手消息，落盘，下一轮随历史发给模型。
@@ -192,7 +185,7 @@ signals:
     /// 完全访问档自动执行一条操作后发出，供界面画「已自动执行」卡并带还原入口。
     void autoExecuted(const AgentApprovalPolicy::AutoExecutedRecord &record);
 
-    // ---------- HUD 的输出（与 `m_page->…` 并列发，只在当前会话是 HUD 会话时） ----------
+    // ---------- HUD 的输出（无条件发出，HUD 不可见时只记状态；#317 E6） ----------
     void hudMessage(AgentView::Message message);
     /// 一行工具状态（「正在查看实例…」）；结束时发空串，表示这一行收起。
     /// @p mutating 为真表示该工具的风险不是 ReadOnly / NetworkRead（含 ExternalMcp）。
@@ -202,11 +195,13 @@ signals:
     void hudStreaming(bool streaming);
     /// 这一句没能发出去（提示词不可用、线路没配好）：HUD 收尾成失败，原因就是这句话。
     void hudFailed(const QString &reason);
-    /// 一行提示（停止后「已停止生成，已保留收到的部分。」），与智能体页的 `showNotice` 同一句。
+    /// 一行提示（停止后「已停止生成，已保留收到的部分。」、不可用会话回退「已新建对话。」等）。
     void hudNotice(const QString &text);
+    /// 智能体页切换会话、新建对话或删空会话时发出：通知 HUD 清空浮层，不回放旧消息。
+    void hudConversationReset();
 
 public slots:
-    /// 切到别的选项卡时调用：Stage 1A 选择取消不可见的后台请求，避免悄悄花钱。
+    /// 切到别的选项卡时调用（#317 E6：不再打断进行中的回合）。
     void onPageHidden();
     /// 切回智能体页：「跟随主页」的胶囊按主页此刻的实例重算（主页实例可能在别的页换过）。
     void onPageShown();
@@ -216,6 +211,8 @@ private:
     void loadInitialSession();
     void refreshSessions();
     void selectSession(const QString &sessionId);
+    void openSession(const QString &sessionId, bool resetHud);
+    bool isCurrentSessionUsable();
     void discardBlankCurrent(const QString &nextId);
     void updateHeader();
     void refreshApiState();
@@ -225,14 +222,12 @@ private:
     /// 流式增量的合并窗口（#240）：切会话、关窗、回合结束、回合失败时都要先刷出。
     void flushAssistantUpdate();
     void scheduleAssistantFlush();
-    // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完（只在 HUD 会话时发后者）。
+    // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完。
     void upsertPageMessage(const AgentView::Message &message);
     void upsertPageToolCard(const AgentView::ToolCard &card);
     void showPageApproval(const QJsonObject &request);
     void hidePageApproval();
     void setPageStreaming(bool streaming);
-    /// HUD 第一次提交：开一条空会话（复用现有的空「新对话」）并记成 HUD 会话。
-    bool startHudSession();
     void removeTrailingFailedAssistant();
     QString currentApiKey() const;
     QString configurationProblem() const;
@@ -244,7 +239,7 @@ private:
     void onSettingsDeleteProfile();
     void onNewSession();
     /// 切到一条没内容的会话（当前这条空着就继续用它）；在飞请求先停、内容保留。
-    bool ensureBlankSession();
+    bool ensureBlankSession(bool resetHud = true);
     /// 输入框上方的「对话已较长」提示：本会话压缩过，或上一次请求达到预算的 70%。
     void updateLongConversationHint();
     /// 这次崩的实例：锁成会话实例（不在当前游戏目录就不锁，留给首次实例工具调用）。
@@ -401,8 +396,6 @@ private:
     int m_lastContextTokens = 0;
     /// 输入框上方「对话已较长」提示的阈值（§7.3）。
     static constexpr int kLongConversationPercent = 70;
-    /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
-    QString m_hudSessionId;
     /// 合并窗口的间隔：与页面侧的「攒到下一帧再排字」一起，把长会话流式更新的开销
     /// 从「每行两次」降到「每帧一次」。
     static constexpr int kStreamFlushMs = 50;

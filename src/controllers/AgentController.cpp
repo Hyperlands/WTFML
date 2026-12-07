@@ -126,10 +126,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     });
     m_taskLedger = new AgentTaskLedger(&m_workflow, this);
     m_taskLedger->setContextProvider([this] {
-        AgentTaskLedger::Context context{m_session.meta.id, m_session.meta.instanceLock.id,
-                                         m_session.meta.instanceLock.name};
-        context.hudSession = isHudSession();
-        return context;
+        return AgentTaskLedger::Context{m_session.meta.id, m_session.meta.instanceLock.id,
+                                        m_session.meta.instanceLock.name};
     });
     m_taskLedger->attach(m_loop);
     m_toolEngine = new AgentFileToolEngine(
@@ -301,7 +299,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             "回复达到单次输出上限被截断，已保留收到的部分。"
             "可在「API 与模型设置」里调大「单次最多输出」后重试。");
         if (m_page != nullptr) m_page->showNotice(notice);
-        if (isHudSession()) emit hudNotice(notice);
+        emit hudNotice(notice);
     });
     connect(m_loop, &AgentLoop::turnFinished, this, [this](const Agent::Message &message) {
         // 收尾这一份就是终态：攒着的流式旧稿（状态还是 Streaming）一定得丢掉，
@@ -707,10 +705,7 @@ bool AgentController::openTaskSession(Tasks::TaskId id) {
 }
 
 void AgentController::onPageHidden() {
-    // HUD 会话不在这条页签上，离页不该停它（方案 §4.4 第 4 条）：HUD 收起、切页、
-    // 展开到完整界面都接着跑。
-    if (isHudSession()) return;
-    if (m_loop->busy()) onStop();
+    // #317 E6：回合在跑时在 HUD 与完整界面或各页签之间切换，不再打断正在进行的回合。
 }
 
 void AgentController::onPageShown() { updateInstanceChip(); }
@@ -799,10 +794,6 @@ void AgentController::recordAutoExecuted(const AgentApprovalPolicy::AutoExecuted
             .arg(stored.id, stored.toolName,
                  AgentApprovalPolicy::AutoExecutedRecord::undoKindKey(stored.undoKind)));
     emit autoExecuted(stored);
-    if (isHudSession()) {
-        emit hudNotice(QCoreApplication::translate("AgentController", "已自动执行：%1")
-                           .arg(stored.summary));
-    }
 }
 
 QList<AgentView::AutoExecutedCard> AgentController::autoExecutedCardsFromSession() const {

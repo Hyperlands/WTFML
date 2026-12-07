@@ -34,15 +34,11 @@ struct Rig {
     Tasks::TaskManager tasks;
     AgentWorkflow workflow;
     AgentTaskLedger ledger{&workflow};
-    /// 这一条会话是不是 HUD（启动游戏）那一段：账本据此不把「离开智能体页」当成已取消。
-    bool hud = false;
     Rig() {
         ledger.setTaskManager(&tasks);
-        ledger.setContextProvider([this] {
-            AgentTaskLedger::Context context{QStringLiteral("session-1"), QStringLiteral("demo"),
-                                             QStringLiteral("Demo")};
-            context.hudSession = hud;
-            return context;
+        ledger.setContextProvider([] {
+            return AgentTaskLedger::Context{QStringLiteral("session-1"), QStringLiteral("demo"),
+                                            QStringLiteral("Demo")};
         });
     }
     /// 真流程里复合引擎先记账、循环再发 toolCallFinished：这里照同一顺序喂。
@@ -243,24 +239,6 @@ void runAgentTaskLedgerTests() {
         check(rig.tasks.snapshot(plan).state == Tasks::TaskState::Cancelled &&
                   rig.tasks.snapshot(plan).detail == QStringLiteral("计划已作废。"),
               "AT4 换会话 / 换模式 → 计划已作废");
-    }
-
-    section("AT6. HUD 会话离页不记成已取消");
-    {
-        Rig rig;
-        rig.hud = true;
-        rig.ledger.onToolStarted(callOf(QStringLiteral("h1"), QStringLiteral("instance.integrity")));
-        const Tasks::TaskId hudTask = rig.ledger.standaloneTask();
-        check(rig.tasks.snapshot(hudTask).state == Tasks::TaskState::Running,
-              "AT6 HUD 会话里那一项照常记上进行中");
-        // HUD 收起 / 切页：控制器不再停它，账本也不能把这一项记成已取消。
-        rig.ledger.onLoopState(AgentLoop::State::Cancelled);
-        check(rig.tasks.snapshot(hudTask).state == Tasks::TaskState::Running,
-              "AT6 HUD 会话离页 → 任务照旧进行中", rig.tasks.snapshot(hudTask).detail);
-        rig.ledger.onToolFinished(callOf(QStringLiteral("h1"), QStringLiteral("instance.integrity")),
-                                  resultOf(true));
-        check(rig.tasks.snapshot(hudTask).state == Tasks::TaskState::Succeeded,
-              "AT6 那一项最后按工具自己的结果收尾");
     }
 
     section("AT5. 任务中心取消");

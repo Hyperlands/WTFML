@@ -62,12 +62,10 @@ bool anchorOnSomeScreen(const QPoint &anchor) {
 
 void MainWindow::setupHud() {
     m_hud = new HudWindow();
-    // 品牌标、失败行「打开完整界面」：有 HUD 会话就切到智能体页并选中它（§9 B7）。
+    // 品牌标、失败行「打开完整界面」：展开并切到智能体页（#317 E6：HUD 跟随当前会话）。
     connect(m_hud, &HudWindow::expandRequested, this, [this] {
         expandToFull();
-        if (m_agentController->showHudSession()) {
-            m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-        }
+        m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
     });
     connect(m_hud, &HudWindow::closeRequested, this, &MainWindow::quitFromSurface);
     connect(m_hud, &HudWindow::minimizeRequested, this, &MainWindow::minimizeToTray);
@@ -91,7 +89,7 @@ void MainWindow::setupHud() {
     m_hud->setAgentConfigured(m_agentController->isConfigured());
     connect(m_agentController, &AgentController::configuredChanged, m_hud, &HudWindow::setAgentConfigured);
 
-    // ---- 输入框交给「启动游戏」：控制器的 hud* 信号一一接到 HUD，HUD 的操作接回控制器 ----
+    // ---- 输入框交给智能体：HUD 跟随智能体页当前会话（#317 E6） ----
     AgentController *agent = m_agentController;
     connect(agent, &AgentController::hudMessage, m_hud, &HudWindow::showAgentMessage);
     connect(agent, &AgentController::hudToolStatus, m_hud, &HudWindow::showToolStatus);  // 空串收起
@@ -100,13 +98,16 @@ void MainWindow::setupHud() {
     connect(agent, &AgentController::hudStreaming, m_hud, &HudWindow::setAgentStreaming);
     connect(agent, &AgentController::hudNotice, m_hud, &HudWindow::showNotice);
     connect(agent, &AgentController::hudFailed, m_hud, &HudWindow::showAgentFailure);
-    connect(m_hud->conversation(), &HudConversation::stateChanged, this, [this](HudAgentState state) {
-        if (state != HudAgentState::Idle && hudAgentSegmentOver(state)) m_hudSegmentOver = true;
-    });
+    connect(agent, &AgentController::hudConversationReset, m_hud, &HudWindow::resetConversation);
+    connect(agent, &AgentController::autoExecuted, m_hud,
+            [this](const AgentApprovalPolicy::AutoExecutedRecord &record) {
+                if (m_hud != nullptr && m_hud->isVisible()) {
+                    m_hud->showNotice(
+                        QCoreApplication::translate("AgentController", "已自动执行：%1")
+                            .arg(record.summary));
+                }
+            });
     connect(m_hud, &HudWindow::submitted, this, [this](const QString &text) {
-        // 停止时 Cancelled 在提示之前就到了，所以不在进终态那一刻结束会话，等下一次提交再另起。
-        if (m_hudSegmentOver) m_agentController->endHudSession();
-        m_hudSegmentOver = false;
         m_agentController->sendFromHud(text);
     });
     connect(m_hud, &HudWindow::approvalAnswered, agent, &AgentController::approveFromHud);
