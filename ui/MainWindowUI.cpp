@@ -695,8 +695,8 @@ protected:
 };
 
 /// 实例带上的「最近 / 收藏」页签：字直接压在风景上、不铺底（和「管理」同一路 ghost）。平时 heroInk2，
-/// 悬停 heroInk；选中的那颗 heroInk + 半粗，字后跟着收起 / 展开箭头，整颗是一个控件：点选中的那颗
-/// 开合，点另一颗切过去并展开（接线在 setupHomePage()）。两颗都按半粗字 + 箭头留宽，切页签时不挪。
+/// 悬停 heroInk；选中的那颗 heroInk，字后跟着收起 / 展开箭头，整颗是一个控件：点选中的那颗
+/// 开合，点另一颗切过去并展开（接线在 setupHomePage()）。选中与否同一字重（不加粗，雅黑无半粗档会被渲染成粗体）。
 /// 展开时箭头朝上（点了往上收），收起时朝下；开合时箭头随之翻过去。
 class HomeStripTab final : public QPushButton {
 public:
@@ -723,7 +723,7 @@ public:
         }
     }
     QSize sizeHint() const override {
-        return QSize(kPad + QFontMetrics(activeFont()).horizontalAdvance(text()) + kGap + kChevron + kPad, 28);
+        return QSize(kPad + QFontMetrics(font()).horizontalAdvance(text()) + kGap + kChevron + kPad, 28);
     }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
@@ -732,7 +732,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         const bool active = isChecked();
-        const QFont f = active ? activeFont() : font();
+        const QFont f = font();
         p.setFont(f);
         p.setPen(heroInk(!active && !underMouse()));
         p.drawText(rect().adjusted(kPad, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
@@ -770,11 +770,6 @@ private:
     static constexpr int kPad = 6;      ///< 左右各让一点，键盘焦点框不压字
     static constexpr int kGap = 5;      ///< 字和箭头之间
     static constexpr int kChevron = 10; ///< 箭头宽
-    QFont activeFont() const {
-        QFont f = font();
-        f.setWeight(QFont::DemiBold);
-        return f;
-    }
     QVariantAnimation *m_turn = nullptr;
     qreal m_angle = 0.0;
 };
