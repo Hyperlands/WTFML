@@ -218,7 +218,8 @@ QJsonObject State::toJson() const {
         {QStringLiteral("plan"), planValue},
         {QStringLiteral("changes"), changeArray},
         {QStringLiteral("writes"), writeArray},
-        {QStringLiteral("resolvedProjects"), resolvedArray}};
+        {QStringLiteral("resolvedProjects"), resolvedArray},
+        {QStringLiteral("loadedSkills"), QJsonArray::fromStringList(loadedSkills)}};
 }
 
 State State::fromJson(const QJsonObject &object) {
@@ -279,6 +280,10 @@ State State::fromJson(const QJsonObject &object) {
     for (const QJsonValue &value : object.value(QStringLiteral("resolvedProjects")).toArray()) {
         const ResolvedProject resolved = ResolvedProject::fromJson(value.toObject());
         if (!resolved.fileName.isEmpty()) state.resolvedProjects.append(resolved);
+    }
+    for (const QJsonValue &value : object.value(QStringLiteral("loadedSkills")).toArray()) {
+        const QString id = value.toString();
+        if (!id.isEmpty() && !state.loadedSkills.contains(id)) state.loadedSkills.append(id);
     }
     for (const QJsonValue &value : object.value(QStringLiteral("evidence")).toArray()) {
         const Evidence evidence = Evidence::fromJson(value.toObject());
@@ -463,6 +468,8 @@ void carryOverSessionWrites(State *next, const State &previous) {
     }
     next->writes = previous.writes;
     next->resolvedProjects = previous.resolvedProjects;
+    // 已加载的 skill 也是「这个会话已经教过模型什么」：换一次事故不清，自动附上才继续去重。
+    next->loadedSkills = previous.loadedSkills;
 }
 
 bool hasResumeProgress(const State &state) {

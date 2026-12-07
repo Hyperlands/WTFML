@@ -8,6 +8,10 @@
 
   新增或改名提示词时，必须同时改这里和 `src/agent/AgentSkill.cpp` 的 prompt id；
   `tools/check-agent-release.ps1` 会比对目录与清单。
+
+  按需加载的内置 skill（#317 E1）放 `assets/agent/skills/<id>.md`，资源路径
+  `:/agent/skills/<id>.md`，同样在这里登记 `skills/<id>.md`。`AgentSkillLibrary` 按目录
+  列出注册表，文件名顺序就是索引顺序。E1 只搭机制，正文由 E2 写。
 -->
 <RCC version="1.0">
     <qresource prefix="/agent">

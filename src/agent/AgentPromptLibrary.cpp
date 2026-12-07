@@ -39,7 +39,7 @@ QString hashOf(const QString &text) {
         QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
-void ensureResources() {
+void ensureAgentPromptResources() {
     static const bool initialized = [] {
         initAgentPromptResources();
         return true;
@@ -48,6 +48,8 @@ void ensureResources() {
 }
 
 }  // namespace
+
+void AgentPromptLibrary::ensureResources() { ensureAgentPromptResources(); }
 
 bool AgentPromptLibrary::validId(const QString &id) {
     if (id.isEmpty() || id.size() > kMaxIdLength) return false;
@@ -81,23 +83,27 @@ AgentPrompt AgentPromptLibrary::load(const QString &id, QString *problem) {
         if (problem != nullptr) *problem = QStringLiteral("提示词 id 不合法：%1").arg(id);  // i18n-ignore
         return {};
     }
-    ensureResources();
+    const int budget = id == QStringLiteral("common") ? kMaxCommonBytes : kMaxSkillBytes;
+    return loadResource(resourcePath(id), budget, problem);
+}
+
+AgentPrompt AgentPromptLibrary::loadResource(const QString &path, int budget, QString *problem) {
+    if (problem != nullptr) problem->clear();
+    ensureAgentPromptResources();
 
     static QMutex cacheMutex;
     static QHash<QString, AgentPrompt> cache;
     {
         QMutexLocker locker(&cacheMutex);
-        const auto it = cache.constFind(id);
+        const auto it = cache.constFind(path);
         if (it != cache.constEnd()) return it.value();
     }
 
-    const QString path = resourcePath(id);
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         if (problem != nullptr) *problem = QStringLiteral("未找到技能提示词资源：%1").arg(path);  // i18n-ignore
         return {};
     }
-    const int budget = id == QStringLiteral("common") ? kMaxCommonBytes : kMaxSkillBytes;
     QByteArray bytes = file.read(budget + 1);
     if (bytes.size() > budget) {
         if (problem != nullptr) {
@@ -121,7 +127,7 @@ AgentPrompt AgentPromptLibrary::load(const QString &id, QString *problem) {
     const AgentPrompt prompt{text, hashOf(text)};
     {
         QMutexLocker locker(&cacheMutex);
-        cache.insert(id, prompt);
+        cache.insert(path, prompt);
     }
     return prompt;
 }

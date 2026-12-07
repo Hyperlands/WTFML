@@ -17,7 +17,8 @@ namespace {
 ///
 /// 从注册表现取而不是手写，是为了以后新加工具不会漏登记；`play.*` 只由 HUD 发起的启动游戏
 /// 用。执行控制器自己的两个工具（追加预算 / 上报阻塞）没有进注册表，得在这里显式列上，
-/// 否则下发时会被白名单过滤掉。
+/// 否则下发时会被白名单过滤掉。`skill.load`（#317 E1，按需加载内置 skill）在注册表里，
+/// 跟着全量进来。
 QStringList mainTools() {
     static const QStringList tools = [] {
         QStringList list;

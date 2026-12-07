@@ -381,6 +381,8 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     m_lastStateChange = reason;
 }
 
+void AgentExecutionController::setCompacted(bool compacted) { m_compacted = compacted; }
+
 QStringList AgentExecutionController::evidenceIds() const { return m_evidence; }
 
 QStringList AgentExecutionController::sealedSignatures() const {

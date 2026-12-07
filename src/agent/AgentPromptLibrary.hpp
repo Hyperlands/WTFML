@@ -25,6 +25,15 @@ public:
     /// 加载一份提示词；@p problem 非空表示失败。
     static AgentPrompt load(const QString &id, QString *problem = nullptr);
 
+    /// 从给定资源/文件路径加载，@p budget 是字节上限（超过即失败）。内置 skill 走这一条，
+    /// 免得另写一份 BOM/UTF-8/换行/哈希处理（`AgentSkillLibrary`）。缓存按路径分，
+    /// `prompts/x.md` 与 `skills/x.md` 不会串。
+    static AgentPrompt loadResource(const QString &path, int budget, QString *problem = nullptr);
+
+    /// 保证 `:/agent/…` 资源已注册：qrc 编进静态库时没人引用初始化函数会被链接器丢掉。
+    /// 产品里已自动初始化时再调用也无副作用。
+    static void ensureResources();
+
     /// 组合一份技能的完整系统提示；@p includeRepairProtocol 只在崩溃急救/模组维护为 true。
     static AgentPrompt compose(const QString &skillId, bool includeRepairProtocol,
                                QString *problem = nullptr);

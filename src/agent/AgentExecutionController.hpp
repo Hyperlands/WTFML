@@ -101,6 +101,10 @@ public:
     /// 状态变了（写盘、启动、事务开合、用户改了实例）：清重复缓存、重置按状态计的预算。
     void noteStateChange(const QString &reason);
 
+    /// 会话压缩过一次之后调（`AgentLoop::compacted`）：skill 正文已经被摘要掉，`skill.load`
+    /// 同参再加载不能再被去重表挡住（#317 E1）。切到没压缩过的会话时传 false。
+    void setCompacted(bool compacted);
+
     /// 给界面/报告用：这一轮已经拿到的证据 id，与每次操作的账。
     QStringList evidenceIds() const;
     /// 本会话已被封口的调用（工具名 + 截断后的参数）：压缩状态块用，不给模型自己猜。
@@ -221,6 +225,8 @@ private:
     /// `m_batchCache` 对应哪个 epoch；对不上就整表丢掉（`m_epoch` 在 `noteStateChange()` 里加）。
     int m_batchEpoch = -1;
     QString m_sessionId;
+    /// 这个会话压缩过（摘要覆盖了早先的 tool 结果）：`skill.load` 不再走同参去重。
+    bool m_compacted = false;
     QSet<QString> m_resolvedProjects;
     QHash<QString, QString> m_resolvedVersions;
     /// 上次回了不可重试错误的签名 → 那次的错误结果：不再执行第二次，回的时候把上一次的

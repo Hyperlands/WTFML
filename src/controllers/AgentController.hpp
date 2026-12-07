@@ -52,6 +52,7 @@ class AgentRepairToolEngine;
 class AgentModToolEngine;
 class AgentPlayHost;
 class AgentPlayToolEngine;
+class AgentSkillToolEngine;
 class AgentPage;
 class AgentSettingsPage;
 class AgentModelClient;
@@ -329,6 +330,8 @@ private:
     AgentLauncherHost *m_launcherHost = nullptr;
     AgentWorkflow m_workflow;
     AgentWorkflowEngine *m_workflowEngine = nullptr;
+    /// #317 E1：按需加载的内置 skill（`skill.load`）。
+    AgentSkillToolEngine *m_skillTools = nullptr;
     AgentLauncherTools *m_launcherTools = nullptr;
     AgentTestLaunchToolEngine *m_testLaunchTools = nullptr;
     AgentRepairToolEngine *m_repairTools = nullptr;

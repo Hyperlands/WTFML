@@ -73,6 +73,13 @@ QString render(const Input &input) {
     lines.append(QStringLiteral("- open repair transaction: %1").arg(transactionLine(input)));
     lines.append(QStringLiteral("- plan: %1").arg(planLine(input)));
 
+    // 只有加载过才出行：没加载过时不占行，前缀在两次压缩之间保持稳定（#317 E1）。
+    if (!input.loadedSkills.isEmpty()) {
+        lines.append(QStringLiteral("- Loaded skills: %1 (details were compacted; reload with "
+                                    "skill.load if needed)")
+                         .arg(input.loadedSkills.join(QStringLiteral(", "))));
+    }
+
     if (input.writes.isEmpty()) {
         lines.append(QStringLiteral("- files written in this session: none"));
     } else {

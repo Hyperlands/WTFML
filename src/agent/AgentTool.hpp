@@ -54,6 +54,10 @@ struct AgentToolResult {
     QJsonObject data;
     QJsonObject approval;
     Agent::Error error;
+    /// 附在模型可见正文末尾的 skill 正文（`AgentSkillLibrary::attachSkillsToToolResult`）。
+    /// 不进 `data`，所以不算进工具结果的大小上限；`AgentLoop` 在截断/落 artifact 之后才把它
+    /// 拼进正文，附上的内容不会被截掉。
+    QString attachedSkills;
 
     bool ok() const { return status == Status::Ok; }
 };

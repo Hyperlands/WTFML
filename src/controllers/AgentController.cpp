@@ -29,6 +29,7 @@
 #include "agent/AgentPlayHost.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentSkillToolEngine.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "agent/McpTypes.hpp"
 
@@ -115,6 +116,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_modTools->setArtifactStore(&m_artifacts);
     m_workflowEngine = new AgentWorkflowEngine(&m_workflow);
     m_workflowEngine->setInstanceNameProvider([this] { return m_session.meta.instanceLock.name; });
+    // #317 E1：按需加载的内置 skill（`skill.load`）。只读，不走审批。
+    m_skillTools = new AgentSkillToolEngine;
     // Stage 2A：MCP。确认闸在 McpTrustStore，生命周期在 McpManager；这里的引擎只管
     // 逐次审批与异步交付。配置读不出来就当作没有服务器，不阻断其它功能。
     QString mcpProblem;
@@ -140,6 +143,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->addEngine(m_repairTools);
     m_compositeEngine->addEngine(m_modTools);
     m_compositeEngine->addEngine(m_workflowEngine);
+    m_compositeEngine->addEngine(m_skillTools);
     m_compositeEngine->addEngine(m_mcpTools);
     m_compositeEngine->addEngine(m_webTools);
     m_compositeEngine->addEngine(m_commandTools);
@@ -424,6 +428,8 @@ void AgentController::wirePage() {
     connect(m_loop, &AgentLoop::compacted, this,
             [this](const AgentContextCompactor::State &state) {
                 m_session.summary = state.toJson();
+                // 压缩之后 skill 正文可能已经被摘要掉：允许 skill.load 同参再加载（#317 E1）。
+                if (m_execution != nullptr) m_execution->setCompacted(true);
                 // 端点返回 ContextOverflow 后触发压缩时，末尾可能留着上一趟的空流式占位气泡；
                 // 先移掉它再插压缩说明，保证说明行排在本轮助手消息之前（与 85% 主动压缩一致）。
                 while (!m_session.messages.isEmpty()) {
@@ -553,6 +559,8 @@ void AgentController::shutdown() {
         m_launcherTools = nullptr;
         delete m_workflowEngine;
         m_workflowEngine = nullptr;
+        delete m_skillTools;
+        m_skillTools = nullptr;
         delete m_mcpTools;
         m_mcpTools = nullptr;
         delete m_webTools;

@@ -212,6 +212,8 @@ set(HEADER_FILES
     src/agent/AgentLoop.hpp
     src/agent/AgentSkill.hpp
     src/agent/AgentPromptLibrary.hpp
+    src/agent/AgentSkillLibrary.hpp
+    src/agent/AgentSkillToolEngine.hpp
     src/agent/AgentWorkspaceStore.hpp
     src/agent/AgentLaunchHost.hpp
     src/agent/AgentPlayHost.hpp
@@ -605,6 +607,8 @@ set(SOURCE_FILES
     src/agent/AgentLoop.cpp
     src/agent/AgentSkill.cpp
     src/agent/AgentPromptLibrary.cpp
+    src/agent/AgentSkillLibrary.cpp
+    src/agent/AgentSkillToolEngine.cpp
     src/agent/AgentWorkspaceStore.cpp
     src/agent/AgentTestLaunch.cpp
     src/agent/AgentTestLaunchToolEngine.cpp

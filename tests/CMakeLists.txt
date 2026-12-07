@@ -139,6 +139,10 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentSkill.hpp
     ${REPO_ROOT}/src/agent/AgentPromptLibrary.cpp
     ${REPO_ROOT}/src/agent/AgentPromptLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentSkillLibrary.cpp
+    ${REPO_ROOT}/src/agent/AgentSkillLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentSkillToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentSkillToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentWorkspaceStore.cpp
     ${REPO_ROOT}/src/agent/AgentWorkspaceStore.hpp
     ${REPO_ROOT}/src/agent/AgentLaunchHost.hpp

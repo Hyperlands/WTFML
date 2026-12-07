@@ -707,12 +707,16 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 5. 重复检测：同一状态、同参数、上次成功过 → 直接回上次结果。
     //    只对读类（只读/联网读）成立 —— 写与启动每次都真执行，去重会让用户以为动过而其实没动。
     //    若采集工具的磁盘现场指纹已变化（例如会话外又崩了一次），不复用旧缓存。
+    //    压缩之后 skill 正文已经被摘要掉（状态块让模型按需重载）：`skill.load` 不再走去重。
+    const bool skillReloadAfterCompaction =
+        internal == QStringLiteral("skill.load") && m_compacted;
     const bool dedupeEligible =
         (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
         internal != QStringLiteral("mods.dependencyGraph") &&
         internal != QStringLiteral("mods.listIssues") &&
         // artifact.read 每次都重新走外发确认（脱敏 + 严格模式逐次审批），不能用去重缓存绕过。
-        internal != QStringLiteral("artifact.read");
+        internal != QStringLiteral("artifact.read") &&
+        !skillReloadAfterCompaction;
     bool staleFingerprint = false;
     if (dedupeEligible && AgentRepairState::isCollectTool(internal) && m_fingerprint) {
         const auto ev = m_repairState.evidence.constFind(signature);
@@ -879,6 +883,14 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             }
         }
         observeCrashDetection(internal, routed, result);
+        if (internal == QStringLiteral("skill.load")) {
+            // #317 E1：加载记账。压缩状态块与自动附上都靠这份去重；同一 id 只记一次。
+            const QString loaded = result.data.value(QStringLiteral("id")).toString();
+            if (!loaded.isEmpty() && !m_repairState.loadedSkills.contains(loaded)) {
+                m_repairState.loadedSkills.append(loaded);
+                if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+            }
+        }
         if ((spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
             internal != QStringLiteral("workflow.startNewIncident") &&
             internal != QStringLiteral("mods.dependencyGraph") &&

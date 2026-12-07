@@ -9,6 +9,7 @@
 #include "AgentLauncherTools.hpp"
 #include "AgentModToolEngine.hpp"
 #include "AgentPlayToolEngine.hpp"
+#include "AgentSkillToolEngine.hpp"
 #include "AgentTestLaunchToolEngine.hpp"
 #include "AgentRepairToolEngine.hpp"
 #include "AgentWebTools.hpp"
@@ -264,6 +265,8 @@ QList<AgentToolSpec> AgentToolRegistry::builtins() {
     list.append(AgentRepairToolEngine::specs());
     list.append(AgentModToolEngine::specs());
     list.append(AgentWorkflowEngine::specs());
+    // #317 E1：按需加载的内置 skill 手册。只读、自动执行，工具 id 的 enum 由注册表生成。
+    list.append(AgentSkillToolEngine::specs());
     list.append(AgentWebTools::specs());
     list.append(AgentCommandTools::specs());
     // 「启动游戏」（HUD 的 play 技能）：线上名 `play_*`，内部名 `play.*`。登记进这里才认得出

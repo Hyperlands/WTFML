@@ -53,7 +53,11 @@ void AgentController::applySkillToLoop() {
                                    ? 0
                                    : AgentProviderCatalog::findModel(matchedProvider.id, m_profile.model).maxOutput;
     m_loop->setConfig(config);
-    m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
+    const AgentContextCompactor::State compaction =
+        AgentContextCompactor::State::fromJson(m_session.summary);
+    m_loop->setCompaction(compaction);
+    // 压缩过的会话里 skill 正文可能已经被摘要掉：`skill.load` 同参再加载不再回去重（#317 E1）。
+    if (m_execution != nullptr) m_execution->setCompacted(compaction.valid());
 }
 
 void AgentController::refreshChipBar() {
@@ -164,6 +168,7 @@ QString AgentController::stateBlockForCompaction() const {
         input.planFailed = state.plan.failedSteps;
         input.writes = state.writes;
         input.resolvedProjects = state.resolvedProjects;
+        input.loadedSkills = state.loadedSkills;
         input.evidenceIds = m_execution->evidenceIds();
         input.sealedCalls = m_execution->sealedSignatures();
     }
