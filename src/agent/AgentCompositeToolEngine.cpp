@@ -198,9 +198,26 @@ QJsonArray AgentCompositeToolEngine::schemas() const {
     QJsonArray result;
     const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
     for (const QJsonValue &value : engineSchemas()) {
-        const QString wire = value.toObject().value(QStringLiteral("function")).toObject()
-                                 .value(QStringLiteral("name")).toString();
-        if (skill.allows(AgentToolRegistry::internalName(wire))) result.append(value);
+        const QJsonObject tool = value.toObject();
+        const QJsonObject function = tool.value(QStringLiteral("function")).toObject();
+        const QString wire = function.value(QStringLiteral("name")).toString();
+        const QString internal = AgentToolRegistry::internalName(wire);
+        if (!skill.allows(internal)) continue;
+        // #317 工具定义压缩：发给模型的那一份去掉纯校验用的长度/下限约束。
+        // 只改注册表里有的内置工具；MCP 工具的 schema 由第三方服务器声明，原样下发。
+        // 本地校验照旧用 `spec.schema`（完整），见 `AgentToolRegistry::validateArguments()`。
+        if (AgentToolRegistry::find(internal).name == internal) {
+            const QJsonObject parameters =
+                function.value(QStringLiteral("parameters")).toObject();
+            QJsonObject filteredFunction = function;
+            filteredFunction.insert(QStringLiteral("parameters"),
+                                    AgentToolRegistry::modelSchema(parameters));
+            QJsonObject filteredTool = tool;
+            filteredTool.insert(QStringLiteral("function"), filteredFunction);
+            result.append(filteredTool);
+            continue;
+        }
+        result.append(value);
     }
     return result;
 }

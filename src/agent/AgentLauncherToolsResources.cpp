@@ -232,9 +232,8 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
     list.append(resourceSpec(
         QStringLiteral("resources.search"),
         QCoreApplication::translate("AgentLauncherTools", "搜索资源"),
-        QStringLiteral("只按当前会话锁定实例的 Minecraft 版本与加载器，在 Modrinth / CurseForge "  // i18n-ignore
-                       "上搜模组、资源包或光影（不含整合包）；返回项目号、标题、简介、下载量"  // i18n-ignore
-                       "（模组另带是否已装），不返回下载地址。"),  // i18n-ignore
+        QStringLiteral("按锁定实例的游戏版本与加载器，在 Modrinth/CurseForge 搜模组、资源包或光影"  // i18n-ignore
+                       "（不含整合包），返回项目号、标题、简介、下载量与是否已装，不含下载地址。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                     {QStringLiteral("required"),
@@ -253,11 +252,9 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
     list.append(resourceSpec(
         QStringLiteral("resources.install"),
         QCoreApplication::translate("AgentLauncherTools", "安装资源"),
-        QStringLiteral("按 projectId 把模组、资源包或光影装进当前会话锁定的实例（按实例版本与"  // i18n-ignore
-                       "加载器挑兼容版，必需前置一并安装，不收 query）；每次都要玩家确认，"  // i18n-ignore
-                       "计划批准也不覆盖；只新增文件、不覆盖或替换已装版本。修复事务进行中、或崩溃"  // i18n-ignore
-                       "急救模式下都直接拒绝（修复里补前置或换版本请先 repair.begin，再用事务内的"  // i18n-ignore
-                       "mods.installFix 带 workspaceId）；结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
+        QStringLiteral("按 projectId 往锁定实例装模组、资源包或光影：自动挑兼容版本并装必需前置；"  // i18n-ignore
+                       "只新增文件，不替换已装版本。修复事务进行中会被拒（事务里换版本用 "  // i18n-ignore
+                       "mods.installFix）。结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
         AgentRisk::Write,
         QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                     {QStringLiteral("required"),

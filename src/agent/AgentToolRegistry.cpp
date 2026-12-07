@@ -205,8 +205,8 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                                    {QStringLiteral("maximum"), 2000}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("fs.read"), QCoreApplication::translate("AgentToolRegistry", "读取文本文件"),
-        QStringLiteral("读取锁定实例内的文本；默认 256 KB，最大 1 MB；二进制拒绝。"  // i18n-ignore
-                       "带 workspaceId 时读修复事务工作区里的副本，返回的 fileIdentityToken 属于副本。"),  // i18n-ignore
+        QStringLiteral("读锁定实例里的文本（默认 256 KB，最大 1 MB，拒绝二进制）；"  // i18n-ignore
+                       "带 workspaceId 读事务工作区副本。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("path")},
                      {{QStringLiteral("path"),
@@ -224,7 +224,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
     list.append(AgentToolSpec{
         QStringLiteral("fs.write"), QCoreApplication::translate("AgentToolRegistry", "写入文本配置"),
         QStringLiteral("只允许 config/**、defaultconfigs/**、options.txt；必须带旧内容哈希与身份 token；"  // i18n-ignore
-                       "每次审批，写前备份，原子写，写后校验。"),  // i18n-ignore
+                       "写前备份，原子写，写后校验。"),  // i18n-ignore
         AgentRisk::Write,
         objectSchema({QStringLiteral("path"), QStringLiteral("content")},
                      {{QStringLiteral("path"),
@@ -304,4 +304,42 @@ AgentToolSpec AgentToolRegistry::find(const QString &name) {
 bool AgentToolRegistry::validateArguments(const QJsonObject &schema, const QJsonObject &arguments,
                                           QString *problem) {
     return validateValue(schema, arguments, QStringLiteral("arguments"), problem);
+}
+
+namespace {
+
+/// `modelSchema()` 的实现。规则与 `AgentToolRegistry::modelSchema()` 的注释一一对应。
+QJsonValue stripLocalOnlyConstraints(const QJsonValue &value) {
+    if (value.isObject()) {
+        const QJsonObject object = value.toObject();
+        QJsonObject filtered;
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            const QString key = it.key();
+            if (key == QStringLiteral("maxLength") || key == QStringLiteral("minLength")) continue;
+            if (it.value().isDouble()) {
+                const double number = it.value().toDouble();
+                // 只去掉「本来就没什么可填」的那几档：minimum 0/1、minItems 1。
+                // 其它下限（以及 maximum、maxItems）会影响模型怎么填，留着。
+                const bool minimum = key == QStringLiteral("minimum");
+                const bool minItems = key == QStringLiteral("minItems");
+                if ((minimum || minItems) && (number == 0.0 || number == 1.0)) continue;
+            }
+            filtered.insert(key, stripLocalOnlyConstraints(it.value()));
+        }
+        return filtered;
+    }
+    if (value.isArray()) {
+        QJsonArray filtered;
+        for (const QJsonValue &item : value.toArray()) {
+            filtered.append(stripLocalOnlyConstraints(item));
+        }
+        return filtered;
+    }
+    return value;
+}
+
+}  // namespace
+
+QJsonObject AgentToolRegistry::modelSchema(const QJsonObject &schema) {
+    return stripLocalOnlyConstraints(schema).toObject();
 }
