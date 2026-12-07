@@ -11,6 +11,7 @@
 #include "AgentApprovalPolicy.hpp"
 #include "AgentCrashSnapshot.hpp"
 #include "AgentSessionLog.hpp"
+#include "AgentSkillLibrary.hpp"
 #include "AgentToolError.hpp"
 
 #include <QCoreApplication>
@@ -552,6 +553,12 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         }
         if (hard) sealHardFailure(routed, result);
         recordOperation(routed, result, hint);
+        // 计划校验被拒：把 repair-plan 附在这一条上，模型下一发按手册改（#317 E3）。
+        const QString failedTool = AgentToolRegistry::internalName(routed.name);
+        if (failedTool == QStringLiteral("workflow.submitPlan") ||
+            failedTool == QStringLiteral("workflow.amendPlan")) {
+            attachPlanSkillToRejectedResult(&result);
+        }
         return result;
     };
 
@@ -838,6 +845,21 @@ void AgentExecutionController::sealHardFailure(const Agent::ToolCall &routed,
     m_hardFailures.insert(m_rewriteOrigin.value(signature, signature), result);
 }
 
+void AgentExecutionController::attachPlanSkillToRejectedResult(AgentToolResult *result) {
+    if (result == nullptr || result->status == AgentToolResult::Status::Ok) return;
+    const QString code = result->data.value(QStringLiteral("errorCode")).toString();
+    if (code != QLatin1String("invalid_arguments") &&
+        code != QLatin1String("missing_required_context")) {
+        return;
+    }
+    if (!AgentSkillLibrary::attachSkillsToToolResult(result, {QStringLiteral("repair-plan")},
+                                                     &m_repairState)
+             .isEmpty() &&
+        onRepairStateChanged) {
+        onRepairStateChanged(m_repairState);
+    }
+}
+
 void AgentExecutionController::recordStepResult(const Agent::ToolCall &call,
                                                const QJsonObject &data, int planIndex) {
     if (planIndex < 0 || m_workflow == nullptr) return;
@@ -864,6 +886,8 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     const QString internal = AgentToolRegistry::internalName(routed.name);
     const AgentToolSpec spec = AgentToolRegistry::find(internal);
     const bool wasBlocked = m_phase == Phase::Blocked;
+    // 本处置首次发现崩溃：这条工具结果要附 crash-rescue + repair-plan（#317 E3）。
+    bool firstCrash = false;
 
     // 规则拒绝的结果：把卡上给玩家看的那句写进结果（落盘后重开会话也读得到）。给模型的原句不动。
     if (result.status != AgentToolResult::Status::Ok && result.status != AgentToolResult::Status::Pending &&
@@ -882,7 +906,7 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
                 if (!version.isEmpty()) m_resolvedVersions.insert(version, project);
             }
         }
-        observeCrashDetection(internal, routed, result);
+        firstCrash = observeCrashDetection(internal, routed, result);
         if (internal == QStringLiteral("skill.load")) {
             // #317 E1：加载记账。压缩状态块与自动附上都靠这份去重；同一 id 只记一次。
             const QString loaded = result.data.value(QStringLiteral("id")).toString();
@@ -1005,6 +1029,21 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             }
             m_batchCache.insert(signatureOf(routed), result);
         }
+    }
+    // #317 E3：自动附上的 skill 正文放在这一层的两处复用缓存（`m_cache` / `m_batchCache`）之后：
+    // 缓存里存的是原样结果，复用回来不会把同一段正文再带一次。
+    if (firstCrash) {
+        const bool attached =
+            !AgentSkillLibrary::attachSkillsToToolResult(
+                 &result, {QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")},
+                 &m_repairState)
+                 .isEmpty();
+        if (attached && onRepairStateChanged) onRepairStateChanged(m_repairState);
+    }
+    if (internal == QStringLiteral("workflow.submitPlan") ||
+        internal == QStringLiteral("workflow.amendPlan")) {
+        // 计划被本地校验拒收：把 repair-plan 附在这条工具结果上（同样在缓存之后）。
+        attachPlanSkillToRejectedResult(&result);
     }
     if (wasBlocked) m_phase = Phase::Blocked;
     else advancePhase(internal, result);

@@ -18,12 +18,11 @@ namespace {
 constexpr int kMaxGoalLength = 500;
 constexpr int kMaxReasonLength = 300;
 
-/// 必调工具的等价组：组里任一个碰过就算满足。
+/// 等价工具组：组里任一个碰过就算满足（#317 E3 起只用于「崩溃处置要先拿现场」）。
 ///
-/// 为什么要有组：`crash-rescue` 的必调工具原本硬绑 `diagnostics.crash`，可提示词让模型用
-/// `diagnostics.crashSnapshot` 开局，评测夹具也只开放后者 —— 那条路无论修得多好，
-/// `workflow.finish` 都会以「缺少必需的工具调用」失败。两个都是真工具（一个读最近一次
-/// 异常退出事实，一个解析崩溃报告），任一个都足以支撑结论。
+/// 为什么要有组：提示词让模型用 `diagnostics.crashSnapshot` 开局，评测夹具也只开放它 ——
+/// 只认 `diagnostics.crash` 的话，修得再好 `workflow.finish` 都会以「缺少必需的工具调用」失败。
+/// 两个都是真工具（一个读最近一次异常退出事实，一个解析崩溃报告），任一个都足以支撑结论。
 QStringList equivalentTools(const QString &tool) {
     if (tool == QStringLiteral("diagnostics.crash") ||
         tool == QStringLiteral("diagnostics.crashSnapshot")) {
@@ -100,8 +99,6 @@ void AgentWorkflow::setSkill(const AgentSkill &skill) {
     reset();
 }
 
-void AgentWorkflow::adoptSkill(const AgentSkill &skill) { m_skill = skill; }
-
 QString AgentWorkflow::stageName() const {
     switch (m_stage) {
     case AgentWorkflowStage::Collect: return QStringLiteral("collect");
@@ -140,7 +137,11 @@ void AgentWorkflow::reset(const QString &reason) {
     m_verified = false;
     m_failureReason = reason;
     m_blockedReason.clear();
+    // 换处置：崩溃要求跟着处置走，等控制器把新处置的 crashKey 同步过来。
+    m_hasCrash = false;
 }
+
+void AgentWorkflow::setCrashKey(const QString &crashKey) { m_hasCrash = !crashKey.isEmpty(); }
 
 bool AgentWorkflow::isRepairStep(const AgentPlanStep &step) const {
     const AgentToolSpec toolSpec = AgentToolRegistry::find(step.tool);
@@ -497,7 +498,6 @@ bool AgentWorkflow::canFinish(QString *problem) const {
     // 受阻是一条独立的终止路：已经上报“缺能力/权限/信息”，完成闸就不该再要求
     // 已批准的计划、全执行、已验证 —— 那些要求只会逼模型反复重提计划。
     if (m_stage == AgentWorkflowStage::Blocked) return true;
-    if (!active()) return true;  // 启动游戏没有完成闸
     // 计划是可选的，但一旦提交并批准了，完成闸就按计划验收：不能半途报完成。
     if (m_skill.requiresPlan || m_planApproved) {
         if (!m_planApproved) {
@@ -517,17 +517,20 @@ bool AgentWorkflow::canFinish(QString *problem) const {
                 "未执行验证步，不能标记完成。无法继续时，请先调用 workflow.reportBlocked 说明原因。"));
         }
     }
-    for (const QString &tool : m_skill.requiredTools) {
-        // 等价工具组里碰过任一个就够：两条路都能拿到支撑结论的现场。
-        bool touched = false;
-        for (const QString &equivalent : equivalentTools(tool)) {
+    // 崩溃处置：要求先拿到现场（#317 E3）。两个诊断工具任一个碰过就够：一个读最近一次异常
+    // 退出事实，一个解析崩溃报告，都足以支撑结论。
+    if (m_hasCrash) {
+        bool touchedCrash = false;
+        for (const QString &equivalent : equivalentTools(QStringLiteral("diagnostics.crash"))) {
             if (m_touchedTools.contains(equivalent)) {
-                touched = true;
+                touchedCrash = true;
                 break;
             }
         }
-        if (!touched) {
-            return fail(QCoreApplication::translate("AgentWorkflow", "缺少必需的工具调用：%1。").arg(tool));
+        if (!touchedCrash) {
+            return fail(QCoreApplication::translate(
+                "AgentWorkflow",
+                "本次处置从崩溃开始：收尾前先调用 diagnostics.crash 或 diagnostics.crashSnapshot 拿到现场。"));
         }
     }
     if (m_evidenceIds.isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "缺少证据 id，不能标记完成。"));

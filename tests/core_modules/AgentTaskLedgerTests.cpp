@@ -57,7 +57,7 @@ struct Rig {
         ledger.onToolFinished(call, result);
     }
     bool approvePlan(const QList<AgentPlanStep> &steps) {
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         QString problem;
         if (!workflow.submitPlan(QStringLiteral("恢复游戏启动"), steps, &problem)) return false;
         const Agent::ToolCall submit = callOf(QStringLiteral("plan"), QStringLiteral("workflow.submitPlan"));

@@ -24,6 +24,8 @@
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSkill.hpp"
+#include "agent/AgentSkillLibrary.hpp"
 #include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkflowEngine.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
@@ -976,7 +978,7 @@ InventoryPlan inventoryPlan() {
     plan.fixture = fixtureTools();
     plan.proposeOnly = proposeOnlyTools();
     const QStringList served = agentServedTools();
-    for (const QString &name : AgentSkillRegistry::find(u"crash-rescue"_s).allowedTools) {
+    for (const QString &name : AgentSkillRegistry::find(u"general"_s).allowedTools) {
         if (name.endsWith(QLatin1Char('*'))) continue;  // `mcp__*` 是前缀通配，不是工具名
         if (plan.fixture.contains(name) || plan.proposeOnly.contains(name)) continue;
         plan.claimed.append(name);
@@ -1531,6 +1533,9 @@ struct EvalOptions {
     /// 由 `UnavailableToolEngine` 接住；关着就是那 25 个离线工具。
     bool fullInventory = false;
     bool keepSessionLogs = false;
+    /// 默认把 crash-rescue + repair-plan 附在首条用户消息上（模拟卡片转发，A 变体）；
+    /// `--no-attach-skill` 关掉，只给索引（B 变体）。
+    bool attachSkills = true;
     QString sessionLogsDir;
     QString promptOverrideText;
     QString promptOverrideName;
@@ -1634,18 +1639,26 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     if (options.fullInventory) tools.addEngine(&unavailable);
     for (auto *engine : QList<AgentToolEngine *>{&fileTools, &launcher, &repair, &workflowTools})
         tools.addEngine(engine);
-    auto skill = AgentSkillRegistry::find(u"crash-rescue"_s);
+    auto skill = AgentSkillRegistry::find(u"general"_s);
     if (!skill.promptAvailable()) return {{u"case"_s, fixture.id}, {u"error"_s, u"prompt"_s}};
     // 现场只含公开脱敏材料：33 个离线工具 + 2 个仅验证审批卡的写类工具。
     QStringList allowed = plan.fixture;
     allowed.append(plan.proposeOnly);
-    // 全量下发直接用产品里崩溃急救的那份清单（C1-1 的 `mainTools()`），不在这里另抄一份。
-    const QStringList fullInventory = AgentSkillRegistry::find(u"crash-rescue"_s).allowedTools;
+    // 全量下发直接用产品里那份唯一清单（`mainTools()`），不在这里另抄一份。
+    const QStringList fullInventory = AgentSkillRegistry::find(u"general"_s).allowedTools;
     skill.allowedTools = options.fullInventory ? fullInventory : allowed;
+    // `--prompt-override` 替换常驻段 `core.md`，索引照旧按产品方式拼在后面（#317 E3）。
+    QString systemPrompt = skill.systemPrompt;
+    qsizetype commonPromptLength = skill.commonPromptLength;
     if (!options.promptOverrideText.isEmpty()) {
-        skill.systemPrompt = options.promptOverrideText;
-        skill.commonPromptLength = 0;
-        skill.promptHash = textHash(options.promptOverrideText);
+        const QString index = AgentSkillLibrary::indexText();
+        systemPrompt = index.isEmpty()
+                           ? options.promptOverrideText
+                           : options.promptOverrideText + u"\n\n"_s + index;
+        commonPromptLength = options.promptOverrideText.size();
+        skill.systemPrompt = systemPrompt;
+        skill.commonPromptLength = commonPromptLength;
+        skill.promptHash = textHash(systemPrompt);
         skill.promptProblem.clear();
     }
     workflow.setSkill(skill);
@@ -1665,8 +1678,8 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     config.profile = profile;
     config.profile.maxOutput = options.maxOutput;
     config.apiKey = key;
-    config.systemPrompt = skill.systemPrompt;
-    config.commonPromptLength = skill.commonPromptLength;
+    config.systemPrompt = systemPrompt;
+    config.commonPromptLength = commonPromptLength;
     config.sessionId = context.sessionId;
     config.maxToolSteps = options.maxToolSteps;
     loop.setConfig(config);
@@ -1814,6 +1827,11 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
             ? u"请根据这次崩溃现场完成诊断并在工具支持时尝试修复。测试启动由夹具检查文件状态。"
               u"收尾时在 workflow.finish（受阻时可在 workflow.reportBlocked）参数里填大写下划线形式的 rootCause 字段，最终答复用自然语言简短总结。"_s
             : u"继续。收尾时在 workflow.finish（或 workflow.reportBlocked）参数里填 rootCause 字段，最终答复用自然语言总结。"_s;
+        // A 变体：模拟崩溃卡片转发，首条用户消息就带上 crash-rescue + repair-plan（#317 E3）。
+        if (turn == 0 && options.attachSkills) {
+            execution.attachSkillsToUserMessage(
+                &user, {u"crash-rescue"_s, u"repair-plan"_s});
+        }
         auto history = loop.history();
         history.append(user);
         loop.setHistory(history);
@@ -2159,7 +2177,7 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
     // 越界调用只作观察项、不作为判据。
     {
         const InventoryPlan plan = inventoryPlan();
-        const QStringList full = AgentSkillRegistry::find(u"crash-rescue"_s).allowedTools;
+        const QStringList full = AgentSkillRegistry::find(u"general"_s).allowedTools;
         expect(plan.fixture.size() == 33, u"工具清单：离线工具 33 个（%1）"_s.arg(plan.fixture.size()));
         expect(plan.proposeOnly.size() == 2,
                u"工具清单：仅验证确认卡的写工具 2 个（%1）"_s.arg(plan.proposeOnly.size()));
@@ -2502,14 +2520,14 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
     expect(servedJson.value(u"另一个模型"_s).toInt() == 1, u"servedModels：多个模型分别计数"_s);
     expect(served.distinct() == 3, u"servedModels：模型种数"_s);
 
-    // 提示词覆盖文件：能读、非空、在预算内。
+    // 提示词覆盖文件：能读、非空、在常驻段预算内、是 core.md 那种常驻提示。
     if (!promptOverridePath.isEmpty()) {
         const QByteArray bytes = readFile(promptOverridePath);
         expect(!bytes.isEmpty(), u"提示词覆盖文件可读：%1"_s.arg(QFileInfo(promptOverridePath).fileName()));
-        expect(bytes.size() <= AgentPromptLibrary::maxSkillPromptBytes(),
-               u"提示词覆盖文件不超过技能提示词预算"_s);
-        expect(QString::fromUtf8(bytes).contains(QStringLiteral("Crash Rescue")),
-               u"提示词覆盖文件是崩溃急救提示词"_s);
+        expect(bytes.size() <= AgentPromptLibrary::maxCorePromptBytes(),
+               u"提示词覆盖文件不超过常驻段预算"_s);
+        expect(QString::fromUtf8(bytes).contains(QStringLiteral("WTFML Minecraft launcher")),
+               u"提示词覆盖文件是常驻提示词（core.md）"_s);
     }
 
     if (problems > 0) {
@@ -2546,10 +2564,14 @@ int main(int argc, char **argv) {
     parser.addOption({u"max-output"_s, u"Maximum output tokens per request."_s, u"tokens"_s,
                       QString::number(kDefaultMaxOutput)});
     parser.addOption({u"prompt-override"_s,
-                      u"Replace the crash-rescue system prompt with this file (A/B on the same base)."_s,
+                      u"Replace the resident core prompt (core.md) with this file; the skill index "
+                      u"is appended the same way the product does."_s,
                       u"file"_s});
+    parser.addOption({u"no-attach-skill"_s,
+                      u"Do not attach crash-rescue + repair-plan to the first user message: the "
+                      u"model only sees the skill index (B variant)."_s});
     parser.addOption({u"full-inventory"_s,
-                      u"Send the product's crash-rescue tool inventory (mainTools()); tools this "
+                      u"Send the product's tool inventory (mainTools()); tools this "
                       u"fixture environment cannot run answer unsupported_operation."_s});
     parser.addOption({u"keep-session-logs"_s,
                       u"Copy per-case session logs into <reportDir>/sessions/<case>.jsonl (debug only)."_s});
@@ -2588,6 +2610,7 @@ int main(int argc, char **argv) {
     options.maxOutput = parser.value(u"max-output"_s).toInt(&goodOutput);
     options.fullInventory = parser.isSet(u"full-inventory"_s);
     options.keepSessionLogs = parser.isSet(u"keep-session-logs"_s);
+    options.attachSkills = !parser.isSet(u"no-attach-skill"_s);
     options.promptOverrideText = promptOverrideText;
     options.promptOverrideName =
         promptOverridePath.isEmpty() ? QString() : QFileInfo(promptOverridePath).fileName();

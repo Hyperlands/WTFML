@@ -10,6 +10,7 @@
 
 #include "AgentCrashSnapshot.hpp"
 #include "AgentSkill.hpp"
+#include "AgentSkillLibrary.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -82,16 +83,16 @@ QString AgentExecutionController::crashNoticeText(bool isNew) {
     return QCoreApplication::translate("AgentController", "已按崩溃急救流程处理。");
 }
 
-void AgentExecutionController::observeCrashDetection(const QString &internal,
+bool AgentExecutionController::observeCrashDetection(const QString &internal,
                                                      const Agent::ToolCall &routed,
                                                      AgentToolResult &result) {
-    if (result.status != AgentToolResult::Status::Ok) return;
+    if (result.status != AgentToolResult::Status::Ok) return false;
     const bool isCrashDiag = internal == QStringLiteral("diagnostics.crash");
-    if (!isCrashDiag && internal != QStringLiteral("diagnostics.crashSnapshot")) return;
+    if (!isCrashDiag && internal != QStringLiteral("diagnostics.crashSnapshot")) return false;
     // 事务工作区里的测试启动/验证崩溃不写 crashKey、不算新的崩溃。
     if (!routed.arguments.value(QStringLiteral("workspaceId")).toString().trimmed().isEmpty() ||
         !result.data.value(QStringLiteral("workspaceId")).toString().trimmed().isEmpty()) {
-        return;
+        return false;
     }
     const QJsonObject source = result.data.value(QStringLiteral("source")).toObject();
     const bool crashDetected =
@@ -106,7 +107,7 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
                      !result.data.value(QStringLiteral("matchedRules")).toArray().isEmpty() ||
                      result.data.value(QStringLiteral("fabricResolution")).toObject()
                          .value(QStringLiteral("detected")).toBool());
-    if (!crashDetected) return;
+    if (!crashDetected) return false;
 
     QString instanceId = result.data.value(QStringLiteral("instanceId")).toString().trimmed();
     if (instanceId.isEmpty()) {
@@ -114,8 +115,8 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
                          .value(QStringLiteral("instanceId")).toString().trimmed();
     }
     if (instanceId.isEmpty()) instanceId = m_repairState.instanceId;
-    if (instanceId.isEmpty()) return;
-    if (!m_repairState.instanceId.isEmpty() && instanceId != m_repairState.instanceId) return;
+    if (instanceId.isEmpty()) return false;
+    if (!m_repairState.instanceId.isEmpty() && instanceId != m_repairState.instanceId) return false;
 
     QString reportId = source.value(QStringLiteral("reportId")).toString().trimmed();
     if (reportId.isEmpty()) reportId = result.data.value(QStringLiteral("reportId")).toString().trimmed();
@@ -131,22 +132,18 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
     }
     const QString key = AgentCrashSnapshot::crashKey(
         instanceId, reportId, crashTime.isValid() ? crashTime : QDateTime::currentDateTimeUtc());
-    if (key.isEmpty()) return;
+    if (key.isEmpty()) return false;
 
     if (m_repairState.crashKey.isEmpty()) {
-        // 会话内首次发现崩溃：并入当前处置、保留计划与证据，内部模式切进 crash-rescue。
+        // 会话内首次发现崩溃：并入当前处置、保留计划与证据。系统提示与工具列表不变，
+        // crash-rescue / repair-plan 由调用方附在这条工具结果上（#317 E3）。
         m_repairState.crashKey = key;
         if (crashTime.isValid()) m_repairState.crashAt = crashTime.toString(Qt::ISODate);
-        m_repairState.skill = QStringLiteral("crash-rescue");
-        if (m_workflow != nullptr && m_workflow->skill().id != QStringLiteral("crash-rescue")) {
-            const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
-            if (!crash.id.isEmpty() && crash.promptAvailable()) m_workflow->adoptSkill(crash);
-        }
         if (onRepairStateChanged) onRepairStateChanged(m_repairState);
         if (onCrashDetected) onCrashDetected(key, false);
-        return;
+        return true;
     }
-    if (m_repairState.crashKey == key) return;
+    if (m_repairState.crashKey == key) return false;
 
     const QDateTime incidentStart =
         QDateTime::fromString(m_repairState.incidentStartedAt, Qt::ISODate).toUTC();
@@ -161,7 +158,7 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
         // 不同且更晚的崩溃：本回合不重置，只标 newCrash=true，由外层在回合结束时处理。
         result.data.insert(QStringLiteral("newCrash"), true);
         if (onCrashDetected) onCrashDetected(key, true);
-        return;
+        return false;
     }
     // 卡片路径拿不到报告时用 `exit@` 建的会话，会话内检测拿到报告文件名后补写，判重以补写后为准。
     if (AgentCrashSnapshot::isExitFallbackKey(m_repairState.crashKey) &&
@@ -170,20 +167,15 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
         if (crashTime.isValid()) m_repairState.crashAt = crashTime.toString(Qt::ISODate);
         if (onRepairStateChanged) onRepairStateChanged(m_repairState);
     }
+    return false;
 }
 
 // 仅在没有 AgentController 的场合（核心测试、评测程序）起作用；
 // 主程序由 AgentController::applyNewIncidentFromTool() 先重置并清掉 m_pendingNewIncident。
 void AgentExecutionController::applyPendingNewIncident() {
     m_pendingNewIncident = false;
-    if (m_workflow != nullptr) {
-        if (m_workflow->skill().id == QStringLiteral("crash-rescue")) {
-            const AgentSkill general = AgentSkillRegistry::find(QStringLiteral("general"));
-            if (!general.id.isEmpty() && general.promptAvailable()) m_workflow->setSkill(general);
-        } else {
-            m_workflow->reset();
-        }
-    }
+    // 只有一种会话：`startNewIncident` 只重置处置，不再切技能（#317 E3）。
+    if (m_workflow != nullptr) m_workflow->reset();
     const QString sessionId = m_repairState.sessionId;
     const QString instanceId = m_repairState.instanceId;
     const QString skillId =
@@ -382,6 +374,14 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
 }
 
 void AgentExecutionController::setCompacted(bool compacted) { m_compacted = compacted; }
+
+QStringList AgentExecutionController::attachSkillsToUserMessage(Agent::Message *message,
+                                                                const QStringList &ids) {
+    const QStringList attached =
+        AgentSkillLibrary::attachSkillsToUserMessage(message, ids, &m_repairState);
+    if (!attached.isEmpty() && onRepairStateChanged) onRepairStateChanged(m_repairState);
+    return attached;
+}
 
 QStringList AgentExecutionController::evidenceIds() const { return m_evidence; }
 

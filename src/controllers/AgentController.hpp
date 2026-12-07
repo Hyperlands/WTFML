@@ -108,8 +108,8 @@ public:
 
     /// 测试专用：换掉真实网络客户端（不转移所有权；调用方负责活得比控制器久）。
     void setModelClientForTest(AgentModelClient *client);
-    /// 崩溃卡片上的「使用智能体询问」：另起一条会话、切到崩溃急救、锁住崩的那个实例，
-    /// 把崩溃摘要带进去直接开工，最后问一句要不要打开 Auto-safe。
+    /// 崩溃卡片上的「使用智能体询问」：另起一条会话、锁住崩的那个实例，把崩溃摘要带进去
+    /// 直接开工；首条用户消息附上 crash-rescue / repair-plan（#317 E3）。
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
     /// @param instanceId 崩的那个实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
     /// @param crashKey 此次崩溃的去重键（由 `AgentCrashSnapshot::crashKey()` 生成，可为空）。
@@ -123,8 +123,9 @@ public:
     void sendForTest(const QString &text) { onSend(text); }
     /// 测试专用：直接切会话（等价于点列表里那一行），不走界面、不经过事件循环。
     void selectSessionForTest(const QString &sessionId) { selectSession(sessionId); }
-    /// 测试专用：直接切内部模式并开始一次新处置（界面已没有模式入口）。
-    void chooseSkillForTest(const QString &skillId);
+    /// 测试专用：模拟一次崩溃处置（崩溃卡片转发 / 回合内发现崩溃）：新开一次处置、记下
+    /// crashKey，并把 crash-rescue + repair-plan 排进下一条用户消息（#317 E3）。
+    void beginCrashIncidentForTest(const QString &crashKey);
     /// 测试专用：直接选实例（等价于点实例下拉里的一项），跳过不了那个三岔口确认框。
     void chooseInstanceForTest(const QString &instanceId) { onInstanceChosen(instanceId); }
     /// 测试专用：工作流此刻的阶段、计划步数与批准状态（`AgentWorkflow::statusJson()`）。
@@ -152,8 +153,9 @@ public:
     /// HUD 点只读输入框：打开 API 设置。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
     void openSettingsFromHud() { openSettings(); }
 
-    // ---------- HUD：输入框交给「启动游戏」（方案 §4.4） ----------
-    /// HUD 输入框提交：没有 HUD 会话就新开一条并切到 `play`，然后走现有的 `onSend()`。
+    // ---------- HUD：输入框交给智能体（方案 §4.4，去模式后只剩一种会话） ----------
+    /// HUD 输入框提交：没有 HUD 会话就新开一条，然后走现有的 `onSend()`。
+    /// 每条消息带 Surface 提示，首条附 play skill（#317 E3）。
     void sendFromHud(const QString &text);
     /// HUD 的确认卡：批准/拒绝走同一个审批状态机（`onApproval()`）。
     void approveFromHud(bool approved) { onApproval(approved); }
@@ -348,6 +350,11 @@ private:
     AgentRepairTransactionStore m_transactions;
     /// 启动时读到的上一次状态：`onSend` 里判断"这是继续还是新的一次处置"。
     AgentRepairState::State m_pendingResume;
+    /// 下一条用户消息要自动附上的 skill id（崩溃卡片转发 / 新崩溃 / HUD / 旧会话续接，
+    /// #317 E3）。附完就清空；去重由 `AgentRepairState::loadedSkills` 负责。
+    QStringList m_pendingAttachSkills;
+    /// 下一条消息来自 HUD：`modelContext` 加一行 Surface 提示（#317 E3）。
+    bool m_pendingHudMessage = false;
     McpTrustStore m_mcpStore;
     McpManager *m_mcpManager = nullptr;
     AgentMcpToolEngine *m_mcpTools = nullptr;

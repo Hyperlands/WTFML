@@ -5,6 +5,8 @@
 
 #include "AgentPromptLibrary.hpp"
 
+#include "AgentSkillLibrary.hpp"
+
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QFile>
@@ -23,9 +25,9 @@ static void initAgentPromptResources() {
 namespace {
 
 constexpr int kMaxPromptBytes = 64 * 1024;
-constexpr int kMaxCommonBytes = 4 * 1024;
+constexpr int kMaxCoreBytes = 4 * 1024;
 constexpr int kMaxSkillBytes = 8 * 1024;
-constexpr int kMaxComposedBytes = 16 * 1024;
+constexpr int kMaxResidentBytes = 6 * 1024;
 constexpr int kMaxIdLength = 64;
 
 QString normalizedPrompt(QString text) {
@@ -71,11 +73,11 @@ int AgentPromptLibrary::maxPromptBytes() {
     return kMaxPromptBytes;
 }
 
-int AgentPromptLibrary::maxCommonPromptBytes() { return kMaxCommonBytes; }
+int AgentPromptLibrary::maxCorePromptBytes() { return kMaxCoreBytes; }
 
 int AgentPromptLibrary::maxSkillPromptBytes() { return kMaxSkillBytes; }
 
-int AgentPromptLibrary::maxComposedPromptBytes() { return kMaxComposedBytes; }
+int AgentPromptLibrary::maxResidentPromptBytes() { return kMaxResidentBytes; }
 
 AgentPrompt AgentPromptLibrary::load(const QString &id, QString *problem) {
     if (problem != nullptr) problem->clear();
@@ -83,7 +85,7 @@ AgentPrompt AgentPromptLibrary::load(const QString &id, QString *problem) {
         if (problem != nullptr) *problem = QStringLiteral("提示词 id 不合法：%1").arg(id);  // i18n-ignore
         return {};
     }
-    const int budget = id == QStringLiteral("common") ? kMaxCommonBytes : kMaxSkillBytes;
+    const int budget = id == QStringLiteral("core") ? kMaxCoreBytes : kMaxSkillBytes;
     return loadResource(resourcePath(id), budget, problem);
 }
 
@@ -132,36 +134,25 @@ AgentPrompt AgentPromptLibrary::loadResource(const QString &path, int budget, QS
     return prompt;
 }
 
-AgentPrompt AgentPromptLibrary::compose(const QString &skillId, bool includeRepairProtocol,
-                                        QString *problem) {
+AgentPrompt AgentPromptLibrary::composeCore(QString *problem) {
     if (problem != nullptr) problem->clear();
-    if (!validId(skillId)) {
-        if (problem != nullptr) *problem = QStringLiteral("技能提示词 id 不合法：%1").arg(skillId);  // i18n-ignore
-        return {};
-    }
-
-    QStringList ids{QStringLiteral("common"), skillId};
-    if (includeRepairProtocol) ids.append(QStringLiteral("repair_protocol"));
-
-    QStringList parts;
-    for (const QString &id : ids) {
-        QString localProblem;
-        const AgentPrompt prompt = load(id, &localProblem);
-        if (!localProblem.isEmpty()) {
-            if (problem != nullptr) {
-                *problem = QStringLiteral("技能提示词不可用（%1）：%2").arg(id, localProblem);  // i18n-ignore
-            }
-            return {};
-        }
-        parts.append(prompt.text);
-    }
-
-    QString text = parts.join(QStringLiteral("\n\n"));
-    if (text.toUtf8().size() > kMaxComposedBytes) {
+    QString localProblem;
+    const AgentPrompt core = load(QStringLiteral("core"), &localProblem);
+    if (!localProblem.isEmpty()) {
         if (problem != nullptr) {
-            *problem = QStringLiteral("技能提示词组合后超过预算（%1 字节）").arg(kMaxComposedBytes);  // i18n-ignore
+            *problem = QStringLiteral("常驻提示词不可用：%1").arg(localProblem);  // i18n-ignore
         }
         return {};
     }
-    return AgentPrompt{text, hashOf(text), parts.constFirst().size()};
+    // 索引按注册顺序生成，没有可用 skill 时为空：不加空标题，也不加多余空行。
+    const QString index = AgentSkillLibrary::indexText();
+    const QString text = index.isEmpty() ? core.text : core.text + QStringLiteral("\n\n") + index;
+    if (text.toUtf8().size() > kMaxResidentBytes) {
+        if (problem != nullptr) {
+            *problem = QStringLiteral("常驻提示词（core + skill 索引）超过预算（%1 字节）")  // i18n-ignore
+                           .arg(kMaxResidentBytes);
+        }
+        return {};
+    }
+    return AgentPrompt{text, hashOf(text), core.text.size()};
 }

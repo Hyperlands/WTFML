@@ -457,10 +457,12 @@ bool AgentController::deleteSessionForTest(const QString &sessionId) {
             m_page->clearMessages();
         }
     } else {
-        selectSession(metas.constFirst().id);
-    }
-    refreshSessions();
-    return true;
+selectSession(metas.constFirst().id);
+}
+refreshSessions();
+// 删掉当前会话之后没有可绑的会话：Auto-safe 按当前权限档重新认领（#317 E3）。
+syncAutoSafeForPermissionMode();
+return true;
 }
 
 void AgentController::onExport(const QString &sessionId) {

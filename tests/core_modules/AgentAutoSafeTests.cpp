@@ -118,7 +118,7 @@ struct TransactionSourceRig {
     explicit TransactionSourceRig(bool withSource) {
         authorizer.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
                           QDateTime::currentDateTimeUtc());
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         composite.addEngine(&engine);
         composite.setWorkflow(&workflow);
         composite.setAutoSafe(&authorizer);
@@ -393,7 +393,7 @@ void runAgentAutoSafeTests() {
         authorizer.bindTransaction(QStringLiteral("tx-1"), QStringLiteral("ws-1"));
 
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         QString planProblem;
         // 顺序就是执行顺序；step 带完整参数（计划校验按 schema 查）。
         QList<AgentPlanStep> verifiedPlan{
@@ -543,7 +543,7 @@ void runAgentAutoSafeTests() {
         AgentAutoSafe::Authorizer authorizer;
         authorizer.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"), baseTime());
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         const AgentPlanStep begin = stepFor(QStringLiteral("repair.begin"),
             {{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}});
         AgentPlanStep verify = stepFor(QStringLiteral("instance.testLaunch"));

@@ -258,7 +258,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -349,7 +349,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -492,7 +492,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -530,7 +530,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.approvalTools = {QStringLiteral("repair.begin")};
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentCompositeToolEngine composite;
         composite.addEngine(&inner);
         composite.setWorkflow(&workflow);
@@ -622,7 +622,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -752,21 +752,15 @@ void runAgentExecutionControllerTests() {
             check(suggested.status == AgentToolResult::Status::Error &&
                       suggested.summary.contains(QStringLiteral("logs_tail")),
                   "#290/#294-3 白名单里的工具照旧给出最相近的线上名", suggested.summary);
-            // play 模式的白名单只有 play.*：不该推荐 general 那套里的工具。
-            AgentWorkflow playWorkflow;
-            playWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("play")));
+            // 去模式后白名单是全部内置工具：play.* 也能被推荐（#317 E3）。
             AgentExecutionController play;
             play.setEngine(&wide);
-            play.setWorkflow(&playWorkflow);
+            play.setWorkflow(&openWorkflow);
             play.beginIncident();
-            const AgentToolResult playMiss = play.invoke(callFor(QStringLiteral("resources.searchs")));
-            check(playMiss.status == AgentToolResult::Status::Error &&
-                      !playMiss.summary.contains(QStringLiteral("resources_search")),
-                  "#294-3 play 模式不推荐被禁用的 resources_search", playMiss.summary);
             const AgentToolResult playHit = play.invoke(callFor(QStringLiteral("play.launchh")));
             check(playHit.status == AgentToolResult::Status::Error &&
                       playHit.summary.contains(QStringLiteral("play_launch")),
-                  "#294-3 play 模式推荐白名单里的 play_launch", playHit.summary);
+                  "#294-3 唯一会话也推荐 play_launch", playHit.summary);
         }
         const AgentToolResult far = controller.invoke(callFor(QStringLiteral("zzzzzzzzzz")));
         check(far.status == AgentToolResult::Status::Error &&
@@ -972,7 +966,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.approvalTools = {QStringLiteral("repair.begin")};
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentCompositeToolEngine composite;
         composite.addEngine(&inner);
         composite.setWorkflow(&workflow);
@@ -1321,7 +1315,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -1393,7 +1387,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.tools.removeAll(QStringLiteral("workflow.submitPlan"));
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentWorkflowEngine wfEngine(&workflow);
         AgentCompositeToolEngine composite;
         composite.addEngine(&wfEngine);
@@ -1544,7 +1538,7 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         controller.setWorkflow(&workflow);
 
         AgentRepairState::State restored = AgentRepairState::fresh(
@@ -1667,8 +1661,8 @@ void runAgentExecutionControllerTests() {
               "C1-3：工作区里的测试启动/验证崩溃不写 crashKey",
               controller.repairState().crashKey);
 
-        // 2) general 会话里 crashSnapshot 发现真实崩溃：写入 crashKey，切到 crash-rescue，
-        //    incidentId 不变，计划和证据都保留。
+        // 2) general 会话里 crashSnapshot 发现真实崩溃：写入 crashKey，incidentId 不变，
+        //    计划和证据都保留；crash-rescue / repair-plan 附在这条工具结果上（#317 E3）。
         inner.extraData = QJsonObject{
             {QStringLiteral("crashDetected"), true},
             {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
@@ -1683,13 +1677,19 @@ void runAgentExecutionControllerTests() {
               "C1-3：首次发现崩溃不标 newCrash");
         const AgentRepairState::State afterFirst = controller.repairState();
         check(afterFirst.crashKey == QStringLiteral("inst-1|crash-first.txt") &&
-                  afterFirst.skill == QStringLiteral("crash-rescue") &&
-                  workflow.skill().id == QStringLiteral("crash-rescue") &&
+                  afterFirst.skill == QStringLiteral("general") &&
+                  workflow.skill().id == QStringLiteral("general") &&
                   afterFirst.incidentId == originalIncidentId && workflow.planApproved() &&
                   workflow.planSteps().size() == 2 &&
                   controller.evidenceIds().contains(evidenceBefore.constFirst()),
-              "C1-3：general 首次发现崩溃 → 写 crashKey、切急救、incidentId 不变、计划与证据保留",
+              "C1-3：首次发现崩溃 → 写 crashKey、系统提示不换、incidentId 不变、计划与证据保留",
               afterFirst.crashKey + QLatin1Char('/') + afterFirst.skill);
+        check(firstSnap.attachedSkills.contains(QStringLiteral("Attached skill: crash-rescue")) &&
+                  firstSnap.attachedSkills.contains(QStringLiteral("Attached skill: repair-plan")) &&
+                  afterFirst.loadedSkills.contains(QStringLiteral("crash-rescue")) &&
+                  afterFirst.loadedSkills.contains(QStringLiteral("repair-plan")),
+              "C1-3：首次发现崩溃后那条工具结果带上 crash-rescue + repair-plan",
+              firstSnap.attachedSkills.left(80));
         check(detected.size() == 1 && detected.first().first == QStringLiteral("inst-1|crash-first.txt") &&
                   !detected.first().second,
               "C1-3：首次发现崩溃触发 onCrashDetected(isNew=false)");
@@ -1753,7 +1753,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.tools.removeAll(QStringLiteral("workflow.startNewIncident"));
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentWorkflowEngine wfEngine(&workflow);
         AgentCompositeToolEngine composite;
         composite.addEngine(&inner);
@@ -1950,9 +1950,10 @@ void runAgentExecutionControllerTests() {
             controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
         check(crashSnap.status == AgentToolResult::Status::Ok &&
                   crashSnap.data.value(QStringLiteral("crashDetected")).toBool() &&
-                  workflow.skill().id == QStringLiteral("crash-rescue") &&
+                  workflow.skill().id == QStringLiteral("general") &&
+                  crashSnap.attachedSkills.contains(QStringLiteral("Attached skill: crash-rescue")) &&
                   !controller.repairState().crashKey.isEmpty() && notified,
-              "C1-3 R3：异常退出后读游戏日志才切进急救并写 crashKey",
+              "C1-3 R3：异常退出后读游戏日志才写 crashKey 并附崩溃手册",
               controller.repairState().crashKey);
     }
 

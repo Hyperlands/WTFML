@@ -80,21 +80,18 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
     }
     // 其他情况另起一条会话：旧对话里的证据、计划和实例锁都属于另一次事故。
     if (!ensureBlankSession()) return false;
-    const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
-    if (crash.id.isEmpty() || !crash.promptAvailable()) {
-        logPromptProblem(crash);
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
         m_page->showNotice(QCoreApplication::translate(
-            "AgentController", "崩溃急救模式的提示词不可用，请重启启动器后再试。"));
+            "AgentController", "智能体的提示词不可用，请重启启动器后再试。"));
         return false;
     }
-    if (m_workflow.skill().id != crash.id) {
-        m_workflow.setSkill(crash);
-    }
-    m_session.meta.skill = crash.id;
     // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。
     lockCrashInstance(instanceId);
     // 崩溃转发是新的一次处置：盘上记 new_crash 起因并写入 crashKey，实例归属取刚锁上的那台。
     startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
+    // 首条用户消息附上崩溃手册（#317 E3）：系统提示不变，正文随这条消息进 modelContext。
+    m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     flushSave(true);
     refreshSessions();
     refreshChipBar();
@@ -361,9 +358,13 @@ void AgentController::loadRepairState() {
     m_execution->onRepairStateChanged = [this](const AgentRepairState::State &updated) {
         saveRepairState(updated);
     };
+    // 完成闸要知道这次处置是不是从崩溃开始（#317 E3：必调工具从技能挪到处置上）。
+    m_workflow.setCrashKey(state.crashKey);
 }
 
 void AgentController::saveRepairState(const AgentRepairState::State &state) {
+    // 崩溃处置的完成闸跟着处置走：状态每次变化都同步一次（新崩溃、补写 crashKey、换处置）。
+    m_workflow.setCrashKey(state.crashKey);
     // 加密会话落盘时不写证据摘要原文：摘要里可能带着模组名与路径（#221 第 9 项）。
     // 换成 DPAPI 要再引一套密钥流程，代价大，这里选择不存。
     m_repairState.save(m_session.meta.id,

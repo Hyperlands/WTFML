@@ -37,6 +37,10 @@ void AgentController::updateLongConversationHint() {
 }
 
 void AgentController::applySkillToLoop() {
+    // #317 E3：只剩一种会话。每次发送前按当前设置刷新一次白名单（`command.diagnose` /
+    // `web.*` 两个按配置下发的例外）；同 id 时 `setSkill()` 只换定义，不重置工作流。
+    const AgentSkill refreshed = AgentSkillRegistry::find(QStringLiteral("general"));
+    if (refreshed.promptAvailable()) m_workflow.setSkill(refreshed);
     if (m_execution != nullptr) {
         m_execution->setSessionId(m_session.meta.id);
         m_execution->ensureIncident();
@@ -83,18 +87,10 @@ void AgentController::refreshReasoningUi() {
     m_page->setReasoningLevels(levels, m_profile.reasoningEffort);
 }
 
-void AgentController::chooseSkillForTest(const QString &skillId) {
-    const AgentSkill skill = AgentSkillRegistry::find(skillId);
-    if (skill.id.isEmpty() || !skill.promptAvailable() || m_loop->busy()) return;
-    if (m_workflow.skill().id == skill.id) return;
-    m_workflow.setSkill(skill);
-    // 测试入口：换模式按「玩家换了问题」开始新处置，旧计划与旧证据不带过去。
-    startIncident(AgentRepairState::Reason::kUserNewProblem);
-    if (!m_session.meta.id.isEmpty()) {
-        m_session.meta.skill = skill.id;
-        flushSave(false);
-        refreshSessions();
-    }
+void AgentController::beginCrashIncidentForTest(const QString &crashKey) {
+    if (m_loop != nullptr && m_loop->busy()) return;
+    startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
+    m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     applySkillToLoop();
     refreshChipBar();
 }
@@ -217,7 +213,10 @@ void AgentController::startIncident(const char *reason, const QString &crashKey)
 void AgentController::resumeIncident() {
     m_pendingNewCrashKey.clear();
     // 切回已有会话：清内存账本，按当前权限档重绑 Auto-safe 到新会话/实例，不关闭它。
-    m_workflow.setSkill(usableSkill(m_session.meta.skill));
+    const AgentSkill skill = usableSkill(m_session.meta.skill);
+    m_workflow.setSkill(skill);
+    // 旧会话里的 `crash-rescue` / `play` 读回来都落到 general；顺手把盘上的值改过来。
+    m_session.meta.skill = skill.id;
     m_taskLedger->onWorkflowReset();
     if (m_execution != nullptr) m_execution->beginIncident();  // 换会话 = 新的一次故障处置
     loadRepairState();
@@ -229,15 +228,8 @@ void AgentController::onCrashDetectedInSession(const QString &crashKey, bool isN
         m_pendingNewCrashKey = crashKey;
         return;
     }
-    if (m_session.meta.skill == QStringLiteral("crash-rescue")) return;
-    const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
-    if (crash.id.isEmpty() || !crash.promptAvailable()) return;
-    // 不另开处置：工作流与证据保留，只换提示词那一段。
-    m_workflow.adoptSkill(crash);
-    m_session.meta.skill = crash.id;
-    applySkillToLoop();
-    scheduleSave();
-    refreshChipBar();
+    // 首次发现崩溃：执行控制器已经把 crash-rescue / repair-plan 附在那条工具结果上，
+    // 系统提示与工具列表不变；这里只出通知（#317 E3）。
     if (m_page != nullptr) {
         m_page->showNotice(AgentExecutionController::crashNoticeText(false));
     }
@@ -249,12 +241,9 @@ void AgentController::applyPendingNewCrash() {
     if (m_loop == nullptr || m_loop->state() != AgentLoop::State::Completed) return;
     // 本处置仍有活动事务（工作区没提交也没回滚）时不自动开始新处置、不出通知。
     if (!incidentTransaction().first.isEmpty()) return;
-    const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
-    if (!crash.id.isEmpty() && crash.promptAvailable()) {
-        m_workflow.setSkill(crash);
-        m_session.meta.skill = crash.id;
-    }
     startIncident(AgentRepairState::Reason::kNewCrash, nextKey);
+    // 下一条用户消息带上崩溃手册：本回合的上下文已经翻篇（#317 E3）。
+    m_pendingAttachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
     applySkillToLoop();
     flushSave(false);
     refreshChipBar();
@@ -264,11 +253,7 @@ void AgentController::applyPendingNewCrash() {
 }
 
 void AgentController::applyNewIncidentFromTool() {
-    if (m_workflow.skill().id == QStringLiteral("crash-rescue")) {
-        const AgentSkill general = usableSkill(QStringLiteral("general"));
-        m_workflow.setSkill(general);
-        m_session.meta.skill = general.id;
-    }
+    // 只剩一种会话：`workflow.startNewIncident` 只重置处置，不切技能（#317 E3）。
     startIncident(AgentRepairState::Reason::kUserNewProblem);
     applySkillToLoop();
     flushSave(false);
@@ -281,9 +266,7 @@ void AgentController::applyNewIncidentFromTool() {
 
 void AgentController::refreshAutoSafeUi() {
     if (m_page == nullptr) return;
-    const bool available = m_workflow.skill().id != QStringLiteral("play");
-    m_page->setAutoSafeVisible(available);
-    if (!available) return;
+    m_page->setAutoSafeVisible(true);
     if (!m_autoSafe.enabled()) {
         m_page->setAutoSafeEnabled(false);
         refreshExecutionUi();
@@ -297,7 +280,7 @@ void AgentController::refreshAutoSafeUi() {
                               : tx,
                  QString::number(m_autoSafe.launchesUsed()));
     // 开着 Auto-safe 时这一行盖住了工作流状态行，急救前缀要跟着带上。
-    if (m_workflow.skill().id == QStringLiteral("crash-rescue")) {
+    if (m_execution != nullptr && !m_execution->repairState().crashKey.isEmpty()) {
         line = QCoreApplication::translate("AgentController", "崩溃急救 · %1").arg(line);
     }
     m_page->setWorkflowStatus(line);
@@ -305,13 +288,10 @@ void AgentController::refreshAutoSafeUi() {
 
 void AgentController::refreshExecutionUi() {
     if (m_page == nullptr) return;
-    // 启动游戏模式没有工作流，也就不写「阶段：…」：那一行对玩家没用，只会一直挂着（#10）。
-    if (m_workflow.skill().id == QStringLiteral("play")) {
-        m_page->setWorkflowStatus(QString());
-        return;
-    }
     QString workflow = m_workflow.statusLine();
-    if (!workflow.isEmpty() && m_workflow.skill().id == QStringLiteral("crash-rescue")) {
+    if (!workflow.isEmpty() && m_execution != nullptr &&
+        !m_execution->repairState().crashKey.isEmpty()) {
+        // 「崩溃急救 · 」看处置是不是从崩溃开始，不再看技能 id（#317 E3）。
         workflow = QCoreApplication::translate("AgentController", "崩溃急救 · %1").arg(workflow);
     }
     m_page->setWorkflowStatus(m_execution != nullptr ? m_execution->statusLine(workflow) : workflow);

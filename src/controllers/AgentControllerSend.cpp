@@ -24,6 +24,8 @@
 #include <QTimer>
 #include <QUuid>
 
+#include <utility>
+
 using namespace AgentControllerInternals;
 
 bool AgentController::startHudSession() {
@@ -41,23 +43,18 @@ void AgentController::sendFromHud(const QString &text) {
     // 会话生命周期（§4.1）：HUD 这一段还活着就接着用，走到终态之后 B7 会 `endHudSession()`，
     // 下一次提交因此另起一条。
     if (!isHudSession() && !startHudSession()) return;
-    // HUD 的每一句话都走「启动游戏」：不进模式胶囊（P4），也不锁实例（§5.2）。
-    const AgentSkill play = AgentSkillRegistry::find(QStringLiteral("play"));
-    if (play.id.isEmpty() || !play.promptAvailable()) {
-        logPromptProblem(play);
+    // 去模式之后 HUD 不再切技能：同一套工具、同一份系统提示。常驻提示词不可用时照旧报错。
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
         const QString notice = QCoreApplication::translate(
-            "AgentController", "「启动游戏」模式的提示词不可用，请重启启动器后再试。");
+            "AgentController", "智能体的提示词不可用，请重启启动器后再试。");
         if (m_page != nullptr) m_page->showNotice(notice);
         if (isHudSession()) emit hudFailed(notice);  // 否则 HUD 停在「正在想」
         return;
     }
-    if (m_workflow.skill().id != play.id) {
-        m_workflow.setSkill(play);
-        // HUD 新开 play 会话归入 new_session：旧会话的计划与 Auto-safe 不带进来。
-        startIncident(AgentRepairState::Reason::kNewSession);
-    }
-    m_session.meta.skill = play.id;
-    applySkillToLoop();
+    // HUD 的每条消息都带 Surface 提示；play 手册只在没加载过时附一次（#317 E3）。
+    m_pendingHudMessage = true;
+    m_pendingAttachSkills.append(QStringLiteral("play"));
     refreshChipBar();
     onSend(trimmed);
 }
@@ -66,6 +63,9 @@ void AgentController::onSend(const QString &text) {
     if (m_loop->busy()) return;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) return;
+    // 这两个标记只对**这一条**消息有效：HUD 的 Surface 行与待附带的 skill（#317 E3）。
+    const bool fromHud = std::exchange(m_pendingHudMessage, false);
+    QStringList attachSkills = std::exchange(m_pendingAttachSkills, QStringList{});
 
     refreshApiState();
     const QString problem = configurationProblem();
@@ -129,6 +129,22 @@ void AgentController::onSend(const QString &text) {
         AgentRepairState::attachResumeNotice(&user, m_pendingResume, transaction.first,
                                              transaction.second);
         m_pendingResume = AgentRepairState::State{};
+    }
+    // HUD 的固定提示：只进 `modelContext`，不动系统提示，对前缀缓存无影响（#317 A.2）。
+    if (fromHud) {
+        user.modelContext += QStringLiteral(
+            "\nSurface: HUD (small window). Keep replies to at most two short sentences.");
+    }
+    // 旧会话：处置有 crashKey、但 crash-rescue 还没加载过（卡片转发前建的会话、或旧版本写下的
+    // 会话）。附一次就记进 loadedSkills，之后不再重复（#317 E3）。
+    const AgentRepairState::State repairState =
+        m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
+    if (!repairState.crashKey.isEmpty() &&
+        !repairState.loadedSkills.contains(QStringLiteral("crash-rescue"))) {
+        attachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
+    }
+    if (m_execution != nullptr && !attachSkills.isEmpty()) {
+        m_execution->attachSkillsToUserMessage(&user, attachSkills);
     }
     user.status = Agent::MessageStatus::Complete;
     user.createdAt = QDateTime::currentDateTimeUtc();

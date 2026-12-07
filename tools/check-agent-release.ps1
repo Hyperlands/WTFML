@@ -86,8 +86,7 @@ foreach ($file in (Get-ProductFiles @('src', 'ui'))) {
 # --- 3. 技能提示词：外置、可加载、无正文回流 ---------------------------------
 $promptDir = Join-Path $repo 'assets/agent/prompts'
 $promptQrc = Join-Path $repo 'assets/agent/agent.qrc'
-$requiredPrompts = @('common.md', 'core.md', 'general.md', 'crash_rescue.md', 'play.md',
-                     'repair_protocol.md', 'compaction.md', 'README.md')
+$requiredPrompts = @('core.md', 'compaction.md', 'README.md')
 if (-not (Test-Path -LiteralPath $promptDir)) {
     $violations.Add('找不到 assets/agent/prompts（技能提示词必须外置）')
 } else {
@@ -116,8 +115,8 @@ if (-not (Test-Path -LiteralPath $promptQrc)) {
             if ($bytes.Length -gt 65536) {
                 $violations.Add("技能提示词超过 64 KB：$($_.Name)")
             }
-            # S5.6 预算：common ≤4 KB、单个技能 ≤8 KB；超预算的规则进知识库或工具。
-            $budget = if ($_.Name -eq 'common.md') { 4096 } else { 8192 }
+            # 预算：常驻段 core ≤4 KB、其余单份 ≤8 KB；超预算的规则进知识库或工具。
+            $budget = if ($_.Name -eq 'core.md') { 4096 } else { 8192 }
             if ($bytes.Length -gt $budget) {
                 $violations.Add("技能提示词超过预算（${budget} 字节）：$($_.Name)")
             }
@@ -287,8 +286,9 @@ $corePrompt = Join-Path $promptDir 'core.md'
 if (Test-Path -LiteralPath $corePrompt) {
     $coreBytes = [IO.File]::ReadAllBytes($corePrompt)
     if ([Array]::IndexOf($coreBytes, [byte]13) -ge 0) { $violations.Add('core.md 不是 LF 换行') }
-    # shortcut: 索引的标题与引导句由代码生成，这里按 400 字节预留；E1 定稿后改成照它的实际文本算。
-    $resident = $coreBytes.Length + 400 + $skillIndexBytes
+    # 索引标题与引导句由代码生成（`AgentSkillLibrary::indexText()`），固定部分是 196 字节：
+    # `## Skills\n` + 一行引导句 + `\n`。改了那句就同步这个数。
+    $resident = $coreBytes.Length + 196 + $skillIndexBytes
     if ($resident -gt 6144) {
         $violations.Add("常驻段（core.md + skill 索引）超过预算 6144 字节：$resident")
     }

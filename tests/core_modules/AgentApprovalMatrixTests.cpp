@@ -66,9 +66,14 @@ Context generalContext() {
 }
 
 Context playContext() {
-    Context context = baseContext();
-    context.skill = AgentSkillRegistry::find(QStringLiteral("play"));
-    context.checkWorkflowGate = true;
+    // #317 E3：只剩一种会话。原来的 play 上下文改成同一个 general 白名单（含 play.*）。
+    return generalContext();
+}
+
+/// #317 E3：`web.*` 与 `command.diagnose` 只在对应设置打开时下发。测试里要把它们放进上下文白名单，
+/// 否则先被技能闸拦下，验不到审批档。
+Context withTools(Context context, const QStringList &tools) {
+    context.skill.allowedTools.append(tools);
     return context;
 }
 
@@ -81,7 +86,7 @@ Context directContext() {
 /// 计划内：计划已批准，而且这次调用就是当前这一步（工具名与整份参数都对得上）。
 Context planContext() {
     Context context = baseContext();
-    context.skill = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
+    context.skill = AgentSkillRegistry::find(QStringLiteral("general"));
     context.checkWorkflowGate = true;
     context.workflowActive = true;
     context.workflowStage = AgentWorkflowStage::Execute;
@@ -451,7 +456,8 @@ void runAgentApprovalMatrixTests() {
               directContext());
 
     // 联网、诊断命令、MCP 与 play。
-    expectAsk("审批矩阵：联网抓取逐次", callFor(QStringLiteral("web.fetch")), generalContext());
+    expectAsk("审批矩阵：联网抓取逐次", callFor(QStringLiteral("web.fetch")),
+              withTools(generalContext(), {QStringLiteral("web.fetch")}));
     {
         const Verdict verdict = AgentApprovalPolicy::decide(callFor(QStringLiteral("web.fetch")),
                                                             generalContext());
@@ -469,11 +475,11 @@ void runAgentApprovalMatrixTests() {
         expectAsk("审批矩阵：严格外发不消费会话放行", callFor(QStringLiteral("web.fetch")),
                   allowed);
     }
-    // 崩溃急救的工具集与主入口相同：联网、诊断命令、MCP 在主入口里怎么确认，急救里也一样。
-    expectAsk("审批矩阵：崩溃急救里联网照样逐次", callFor(QStringLiteral("web.fetch")),
-              planContext());
+    // 工具集只剩一份：联网、诊断命令、MCP 在普通处置与崩溃处置里怎么确认都一样（白名单见 AgentSkillsTests）。
+    expectAsk("审批矩阵：崩溃处置里联网照样逐次", callFor(QStringLiteral("web.fetch")),
+              withTools(planContext(), {QStringLiteral("web.fetch")}));
     {
-        Context context = generalContext();
+        Context context = withTools(generalContext(), {QStringLiteral("command.diagnose")});
         context.diagnoseCommandsEnabled = false;
         expectBlock("审批矩阵：诊断命令关闭前置拒绝", callFor(QStringLiteral("command.diagnose")),
                     context, BlockKind::Precondition);
@@ -481,8 +487,9 @@ void runAgentApprovalMatrixTests() {
         expectAsk("审批矩阵：诊断命令开启后逐次", callFor(QStringLiteral("command.diagnose")),
                   context);
     }
-    expectAsk("审批矩阵：崩溃急救里诊断命令照样逐次",
-              callFor(QStringLiteral("command.diagnose")), planContext());
+    expectAsk("审批矩阵：崩溃处置里诊断命令照样逐次",
+              callFor(QStringLiteral("command.diagnose")),
+              withTools(planContext(), {QStringLiteral("command.diagnose")}));
     expectAsk("审批矩阵：MCP 工具逐次", callFor(QStringLiteral("mcp__demo__read")), directContext());
     expectAsk("审批矩阵：崩溃急救里 MCP 也逐次",
               callFor(QStringLiteral("mcp__demo__read")), planContext());
@@ -491,7 +498,7 @@ void runAgentApprovalMatrixTests() {
                                                             directContext());
         check(verdict.batchForbidden, "审批矩阵：MCP 不可批量放行");
     }
-    // 删掉 play 技能特判（#317 E4）：play.* 改为按工具类别与权限档判定。
+    // #317 E4 删掉 play 技能特判、E3 去掉 play 技能：play.* 按工具类别与权限档判定。
     const QStringList playReadTools{QStringLiteral("play.instances"),
                                     QStringLiteral("play.gameVersions"),
                                     QStringLiteral("play.loaderVersions"),
@@ -499,15 +506,11 @@ void runAgentApprovalMatrixTests() {
     for (const QString &name : playReadTools) {
         expectAllow(QStringLiteral("审批矩阵：无技能上下文时 %1 仍自动").arg(name), callFor(name),
                     directContext());
-        expectAllow(QStringLiteral("审批矩阵：play 上下文下 %1 自动").arg(name), callFor(name),
+        expectAllow(QStringLiteral("审批矩阵：统一白名单下 %1 自动").arg(name), callFor(name),
                     playContext());
     }
-    {
-        Context general = generalContext();
-        general.skill.allowedTools.append(QStringLiteral("play.launch"));
-        expectAllow("审批矩阵：general 白名单含 play.launch 时也自动",
-                    callFor(QStringLiteral("play.launch")), general);
-    }
+    expectAllow("审批矩阵：统一白名单含 play.launch 时也自动",
+                callFor(QStringLiteral("play.launch")), generalContext());
     expectAsk("审批矩阵：逐项确认档下 play.searchModpacks 逐次",
               callFor(QStringLiteral("play.searchModpacks")), directContext());
     expectAsk("审批矩阵：逐项确认档下 play.modpackVersions 逐次",
@@ -634,7 +637,7 @@ void runAgentApprovalMatrixTests() {
     // 未注册工具先走白名单，白名单放行之后才按未知工具拒绝。
     expectBlock("审批矩阵：未注册工具直调按未知拒绝", callFor(QStringLiteral("custom.tool")),
                 directContext(), BlockKind::Precondition);
-    expectBlock("审批矩阵：未注册工具被 general 白名单拒绝",
+    expectBlock("审批矩阵：未注册工具被统一白名单拒绝",
                 callFor(QStringLiteral("custom.tool")), generalContext(),
                 BlockKind::WorkflowGate);
     expectBlock("审批矩阵：未注册工具被计划白名单拒绝",
@@ -653,11 +656,11 @@ void runAgentApprovalMatrixTests() {
     {
         expectAsk("审批矩阵：计划执行完之后再写逐次",
                   callFor(QStringLiteral("fs.write"), writeArgs), planOutsideContext());
-        // 生产里已经没有只读技能；直接构造一个只读技能，钉住策略里那条只读拦写分支。
+        // 生产里没有只读技能；直接构造一个只读变体，钉住策略里那条只读拦写分支。
         Context readOnly = planContext();
-        readOnly.skill = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
+        readOnly.skill = AgentSkillRegistry::find(QStringLiteral("general"));
         readOnly.skill.readOnly = true;
-        expectBlock("审批矩阵：只读模式工作流拒绝写",
+        expectBlock("审批矩阵：只读变体工作流拒绝写",
                     callFor(QStringLiteral("fs.write"), writeArgs), readOnly,
                     BlockKind::WorkflowGate);
         Context failedStage = planOutsideContext();
@@ -683,18 +686,15 @@ void runAgentApprovalMatrixTests() {
     }
     expectAsk("审批矩阵：resolveCompatibleSet 逐次",
               callFor(QStringLiteral("mods.resolveCompatibleSet")), directContext());
-    expectAsk("审批矩阵：崩溃急救里 resolveCompatibleSet 也逐次",
+    expectAsk("审批矩阵：崩溃处置里 resolveCompatibleSet 也逐次",
               callFor(QStringLiteral("mods.resolveCompatibleSet")), planContext());
     expectAsk("审批矩阵：联网搜索逐次", callFor(QStringLiteral("web.search")),
               directContext());
     {
-        Context play = baseContext();
-        play.skill = AgentSkillRegistry::find(QStringLiteral("play"));
-        play.checkWorkflowGate = true;
-        expectBlock("审批矩阵：play 模式拒绝文件读取", callFor(QStringLiteral("fs.read")), play,
-                    BlockKind::WorkflowGate);
-        expectAllow("审批矩阵：play 模式启动已有实例自动",
-                    callFor(QStringLiteral("play.launch")), play);
+        Context play = playContext();
+        // #317 E3：白名单是全部内置工具，文件读取不再被闸挡住。
+        expectAllow("审批矩阵：文件读取在白名单里自动", callFor(QStringLiteral("fs.read")), play);
+        expectAllow("审批矩阵：启动已有实例自动", callFor(QStringLiteral("play.launch")), play);
     }
     {
         // 这里只验 Auto-safe 不覆盖这两类，白名单闸不参与（否则先被技能闸拦）。
@@ -738,7 +738,7 @@ void runAgentApprovalMatrixTests() {
 
         // 计划外写：不再被闸拦下，落到逐次确认（真实文件引擎自己也要求审批）。
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentCompositeToolEngine planComposite;
         planComposite.addEngine(&fileEngine);
         planComposite.setWorkflow(&workflow);
@@ -754,7 +754,7 @@ void runAgentApprovalMatrixTests() {
 
         // 计划内的写：计划批准覆盖这一步，复合层替用户点「允许」，真的写进实例。
         AgentWorkflow planned;
-        planned.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        planned.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentLauncherTestHost host;
         AgentToolContext launcherContext;
         launcherContext.sessionId = QStringLiteral("session-1");
@@ -814,7 +814,7 @@ void runAgentApprovalMatrixTests() {
     // ---------------------------------------------------------------- 计划内 = 工具名 + 整份参数
     {
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         const QJsonObject writeStep{{QStringLiteral("path"), QStringLiteral("options.txt")},
                                     {QStringLiteral("content"), QStringLiteral("x")},
                                     {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
@@ -860,7 +860,7 @@ void runAgentApprovalMatrixTests() {
 
         // `$from` 字段由执行控制器解析后填进来：解析结果对上就算计划内。
         AgentWorkflow resolving;
-        resolving.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        resolving.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentPlanStep beginStep;
         beginStep.tool = QStringLiteral("repair.begin");
         beginStep.arguments = QJsonObject{{QStringLiteral("scopes"),

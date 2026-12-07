@@ -206,7 +206,7 @@ void runAgentReliabilityTests() {
     // ---------------------------------------------------------------- R2：提交期校验
     {
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         QString problem;
 
         // 引用写成工具名而不是路径：提交时就拒，不拖到执行期。
@@ -240,7 +240,7 @@ void runAgentReliabilityTests() {
         // #294-4：参数为空也要校 schema（repair.verify 缺 transactionId 的 {} 必须被拒）。
         {
             AgentWorkflow emptyVerify;
-            emptyVerify.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+            emptyVerify.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
             QString emptyProblem;
             const QList<AgentPlanStep> missingTransaction{
                 stepFor(QStringLiteral("repair.begin"), scopesMods()),
@@ -276,7 +276,7 @@ void runAgentReliabilityTests() {
     // ---------------------------------------------------------------- R2 + R3：执行期解析与受阻
     {
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         QString problem;
         QJsonObject setEnabledArgs;
         setEnabledArgs.insert(QStringLiteral("fileName"), QStringLiteral("a.jar"));
@@ -340,7 +340,9 @@ void runAgentReliabilityTests() {
     // ---------------------------------------------------------------- R3：受阻是合法终止
     {
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        // #317 E3：崩溃处置要先拿现场，这条要求挂在处置上（crashKey），不再挂在技能上。
+        workflow.setCrashKey(QStringLiteral("inst-1|crash.txt"));
         QString problem;
         QJsonObject installArgs;
         installArgs.insert(QStringLiteral("loaderVersion"), QStringLiteral("0.20.1"));
@@ -527,7 +529,7 @@ void runAgentReliabilityTests() {
         // 新计划提交后，上一份计划的步骤结果整份作废：`$from step:0` 必须指回本次的
         // repair.begin，而不是早已结束的那一次（否则写工具会打到旧工作区）。
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         QString problem;
         QJsonObject setEnabledArgs;
         setEnabledArgs.insert(QStringLiteral("fileName"), QStringLiteral("a.jar"));

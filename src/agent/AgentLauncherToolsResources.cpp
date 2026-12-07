@@ -110,9 +110,11 @@ QJsonObject installEgress() {
  *
  * `resources.install` 没有 `workspaceId`，装下去就是改原实例。修复事务开着时它绕开事务与
  * `repair.diff`、不能整体回滚，模型装完才发现装错了只能另开一轮事务去禁用旧的（#299）。
- * 崩溃急救模式下就算还没开事务也一样：先 `repair.begin`，再在事务里用 `mods.installFix`。
+ * 崩溃处置里装缺失前置本来就该走事务：活动事务那条判断已经挡住了事务内的直装，
+ * 不再按技能 id 另判一道（#317 E3 去模式）。
  */
-QString directInstallRefusal(const AgentToolContext &context) {    if (context.instanceId.isEmpty()) return {};  // 宿主那边按会话锁判，这里不重复报
+QString directInstallRefusal(const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) return {};  // 宿主那边按会话锁判，这里不重复报
     AgentRepairTransactionStore transactions;
     AgentRepairTransactionRecord active;
     QString problem;
@@ -122,12 +124,6 @@ QString directInstallRefusal(const AgentToolContext &context) {    if (context.i
                    "修复事务 %1 进行中，不能直接往原实例装资源。"
                    "请在事务里用 mods.installFix 并带 workspaceId。")
             .arg(active.id);
-    }
-    if (context.skillId == QStringLiteral("crash-rescue")) {
-        return QCoreApplication::translate(
-            "AgentLauncherTools",
-            "崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，"
-            "再在事务里用 mods.installFix 并带 workspaceId。");
     }
     return {};
 }

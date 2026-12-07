@@ -33,8 +33,8 @@ struct AgentToolContext {
     /// 当前权限档；缺省 Ask（未传上下文的独立单测走最保守档）。控制器填 `AgentSettings::permissionMode()`。
     AgentPermissionMode permissionMode = AgentPermissionMode::Ask;
     QString sessionTitle;  ///< 写进备份清单，备份列表按它标明来自哪次会话
-    /// 当前内部模式（`general` / `crash-rescue` / `play`）；空 = 不知道，按主入口处理。
-    /// 只给工具做模式相关的拦截用，不进模型输出。
+    /// 当前会话定义的 id（#317 E3 之后恒为 `general`）；空 = 不知道。只给工具做内部判断用，
+    /// 不进模型输出。
     QString skillId;
 };
 

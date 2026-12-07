@@ -1562,28 +1562,7 @@ void runAgentLauncherToolsTests() {
         host.resourceInstallResult.ok = true;
         host.resourceInstallResult.files = {QStringLiteral("mods/sodium.jar")};
         host.discardedResourceTokens.clear();
-
-        // (1) 崩溃急救、还没开事务：先 repair.begin，不给直写。
-        QList<AgentToolResult> rescueDelivered;
-        AgentLauncherTools rescueTools(
-            &host, [contextFor299](QString *) { return contextFor299(QStringLiteral("crash-rescue")); });
-        rescueTools.setCompletionSink(
-            [&rescueDelivered](const Agent::ToolCall &, const AgentToolResult &result) {
-                rescueDelivered.append(result);
-            });
-        const int previewBefore = host.previewCalls;
-        const AgentToolResult refused =
-            rescueTools.invoke(callFor(QStringLiteral("resources.install"), installArgs));
-        check(refused.status == AgentToolResult::Status::Error &&
-                  refused.data.value(QStringLiteral("errorCode")).toString() ==
-                      QStringLiteral("transaction_conflict") &&
-                  refused.summary.contains(QStringLiteral("repair.begin")) &&
-                  refused.summary.contains(QStringLiteral("mods.installFix")) &&
-                  host.previewCalls == previewBefore && rescueDelivered.isEmpty(),
-              "★ resources.install：崩溃急救模式下没开事务就拒绝，连预览都不发",
-              refused.summary);
-
-        // (2) 主入口、没有事务：照常出卡；事务在出卡之后才开，批准时再拦一次。
+        // 没有活动事务：照常出卡；事务在出卡之后才开，批准时再拦一次。
         QList<AgentToolResult> delivered;
         AgentLauncherTools mainTools(
             &host, [contextFor299](QString *) { return contextFor299(QString()); });

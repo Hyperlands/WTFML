@@ -107,6 +107,9 @@ public:
 
     /// 给界面/报告用：这一轮已经拿到的证据 id，与每次操作的账。
     QStringList evidenceIds() const;
+    /// #317 E3：把 skill 正文并进这条用户消息的 `modelContext`，按 `loadedSkills` 去重并记账。
+    /// 用户消息在控制器里拼，状态在这层，所以入口放这里；@return 本次真的附上的 id。
+    QStringList attachSkillsToUserMessage(Agent::Message *message, const QStringList &ids);
     /// 本会话已被封口的调用（工具名 + 截断后的参数）：压缩状态块用，不给模型自己猜。
     QStringList sealedSignatures() const;
     QJsonArray operations() const { return m_operations; }
@@ -187,8 +190,13 @@ private:
     /// `mods.resolveProject` 认领成功：记下文件名与平台版本号（#300 第 4 项）。
     void recordResolvedProject(const AgentToolResult &result, const QString &internal);
     void advancePhase(const QString &internal, const AgentToolResult &result);
-    void observeCrashDetection(const QString &internal, const Agent::ToolCall &routed,
+    /// @return 本处置首次发现崩溃时为 true：调用方据此把 crash-rescue / repair-plan 附到
+    /// 这条工具结果上（#317 E3）。更晚的新崩溃不算。
+    bool observeCrashDetection(const QString &internal, const Agent::ToolCall &routed,
                                AgentToolResult &result);
+    /// 计划校验被拒（`invalid_arguments` / `missing_required_context`）：把 repair-plan 附到
+    /// 这条工具结果上（#317 E3）。已经加载过就跳过。
+    void attachPlanSkillToRejectedResult(AgentToolResult *result);
     void applyPendingNewIncident();
     int budgetFor(const QString &internal) const;
     int usedFor(const QString &internal) const;
