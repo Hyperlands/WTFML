@@ -418,6 +418,9 @@ public:
     /// 老配置没有这个键时默认手动。
     bool autoMemory() const { return m_memoryAuto; }
 
+    /// 从未保存内存配置且仍使用出厂值。用于整合包的默认启动分配。
+    bool usesDefaultMemory() const;
+
     /// 设置自动档并立刻落盘。**不动** m_xmx/m_xms —— 值由 refreshSuggestedMemory() 管。
     ///
     /// 从手动切到自动的那一下会把当时的 Xmx/Xms 记成「上次手动档的现场」，
@@ -450,8 +453,8 @@ public:
      * @param packRecommendedMb 整合包为当前物理内存声明的推荐值，默认 0。
      * @param packMinimumMb 整合包声明的客户端最低值，默认 0。
      *
-     * 在 12 GiB 和物理内存一半的预算内分配。原版和小型实例按可用量的一半限制，
-     * 大包或声明了建议值的包保留可用量的 20%，一般至少留 2 GiB。
+     * 原版和小型实例按可用量的一半限制。大包或声明了建议值的包按实测可用量分配，
+     * 保留 20%，余量允许时也保留 2 GiB。查不到可用量时使用物理内存的一半。
      * 最终向下取整到 256 MiB，最低为 JVM 所需的 256 MiB。
      */
     static int suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount = 0,

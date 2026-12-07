@@ -16555,6 +16555,18 @@ Minecraft %2 / %3 %4</source>
             <source>游戏进程未启动</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。</source>
+            <translation>整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。</translation>
+        </message>
+        <message>
+            <source>为其他运行中的实例预留了约 %1 MiB 的堆增长空间。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>LaunchHistory</name>

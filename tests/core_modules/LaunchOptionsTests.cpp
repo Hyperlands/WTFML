@@ -25,6 +25,18 @@ void runLaunchOptionsTests(const QString &sandbox) {
           "MB2 低内存选项采用当前自动堆预算");
     check(MemoryBudget::lowPackLaunchMb(8448, 4096, 10752) == 4352,
           "MB2 低内存选项给已启动实例留预算");
+    const int remaining = MemoryBudget::remainingHeapMb(8192, 7168);
+    check(remaining == 1024 && MemoryBudget::packHeapLimitMb(13056, remaining) >= 8960 &&
+              MemoryBudget::remainingHeapMb(8192, -1) == 8192 &&
+              MemoryBudget::remainingHeapMb(8192, 9216) == 0,
+          "MB2 已驻留内存计入系统读数，超出上限或无法读取时保守处理");
+    check(MemoryBudget::lowMemory(2048, 0) && MemoryBudget::packHeapLimitMb(0, 1024) == 0,
+          "MB2 可用量读到零时给出内存警告");
+#ifdef Q_OS_WIN
+    check(SystemMemory::processResidentMb(QCoreApplication::applicationPid()) >= 0 &&
+              SystemMemory::processResidentMb(0) == -1,
+          "MB2 系统可以读取当前进程的物理内存占用");
+#endif
     const int lowMb = MemoryBudget::lowPackLaunchMb(768, 0, 1536);
     check(lowMb == 2048 && MemoryBudget::lowMemory(lowMb, 1536),
           "MB2 低内存选项最低 2 GiB，内存不足时仍触发警告");

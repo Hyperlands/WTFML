@@ -7,6 +7,7 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <psapi.h>
 #endif
 
 namespace SystemMemory {
@@ -37,6 +38,20 @@ Usage read() {
 #endif
 
     return usage;
+}
+
+qint64 processResidentMb(qint64 pid) {
+    if (pid <= 0) return -1;
+#ifdef Q_OS_WIN
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!process) return -1;
+    PROCESS_MEMORY_COUNTERS counters{};
+    const BOOL ok = K32GetProcessMemoryInfo(process, &counters, sizeof(counters));
+    CloseHandle(process);
+    return ok ? static_cast<qint64>(counters.WorkingSetSize / kBytesPerMb) : -1;
+#else
+    return -1;
+#endif
 }
 
 }  // namespace SystemMemory
