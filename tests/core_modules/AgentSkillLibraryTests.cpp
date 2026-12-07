@@ -266,6 +266,67 @@ void runAgentSkillLibraryTests() {
               QString::number(controller.repairState().loadedSkills.size()));
     }
 
+    // ---------------------------------------------------------------- 已附上/加载过的 skill 不再回全文（#317 E5）
+    {
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentSkillToolEngine skillEngine;
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&skillEngine);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.setSessionId(QStringLiteral("skill-reload"));
+        controller.setRepairState(
+            QStringLiteral("skill-reload"),
+            AgentRepairState::fresh(QStringLiteral("skill-reload"), QString(), QStringLiteral("general")),
+            {});
+
+        // 启动器已经附上（等同崩溃卡片转发）：加载记账里就有 alpha。
+        Agent::Message user;
+        user.role = Agent::Role::User;
+        const QStringList attached =
+            controller.attachSkillsToUserMessage(&user, {QStringLiteral("alpha")});
+        check(attached == QStringList{QStringLiteral("alpha")},
+              "skill.load 去重：先附上 alpha", attached.join(QLatin1Char(',')));
+
+        const Agent::ToolCall alphaCall = skillCall(QStringLiteral("alpha"));
+        const AgentToolResult repeated = controller.invoke(alphaCall);
+        check(repeated.status == AgentToolResult::Status::Ok &&
+                  repeated.data.value(QStringLiteral("alreadyLoaded")).toBool() &&
+                  repeated.data.value(QStringLiteral("id")).toString() == QStringLiteral("alpha") &&
+                  repeated.data.value(QStringLiteral("version")).toInt() == 3 &&
+                  !repeated.data.contains(QStringLiteral("text")) &&
+                  repeated.summary.contains(QStringLiteral("已经附上或加载过")),
+              "skill.load 去重：附上过的只回 {id, version, alreadyLoaded}，不回正文",
+              repeated.summary);
+
+        // 压缩过之后正文可能已经被摘要掉：照旧回全文，且不再标 alreadyLoaded。
+        controller.setCompacted(true);
+        const AgentToolResult afterCompaction = controller.invoke(alphaCall);
+        check(afterCompaction.status == AgentToolResult::Status::Ok &&
+                  !afterCompaction.data.contains(QStringLiteral("alreadyLoaded")) &&
+                  afterCompaction.data.value(QStringLiteral("text")).toString().contains(
+                      QStringLiteral("Alpha body line one.")),
+              "skill.load 去重：压缩过之后照旧回全文", afterCompaction.summary);
+
+        // 没附上也没加载过的：第一次照旧回全文。
+        const AgentToolResult beta = controller.invoke(skillCall(QStringLiteral("beta")));
+        check(beta.data.value(QStringLiteral("text")).toString().contains(
+                  QStringLiteral("Beta body line one.")) &&
+                  !beta.data.contains(QStringLiteral("alreadyLoaded")),
+              "skill.load 去重：没加载过的照旧回全文", beta.summary);
+
+        // 引擎这一层自己也要认：加载过一次再问，回摘要。
+        skillEngine.setSkillLoadState({QStringLiteral("beta")}, false);
+        const AgentToolResult betaAgain = skillEngine.invoke(skillCall(QStringLiteral("beta")));
+        check(betaAgain.data.value(QStringLiteral("alreadyLoaded")).toBool() &&
+                  !betaAgain.data.contains(QStringLiteral("text")) &&
+                  betaAgain.summary.contains(QStringLiteral("已经附上或加载过")),
+              "skill.load 去重：引擎按加载记账回摘要", betaAgain.summary);
+    }
+
     // ---------------------------------------------------------------- 自动附上
     {
         AgentRepairState::State state =

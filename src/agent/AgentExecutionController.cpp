@@ -813,6 +813,8 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
 
     // 8. 派发。内层（复合引擎）还会判白名单、只读、已批准计划与 Auto-safe。
+    //    `skill.load` 要按本会话的加载记账决定回全文还是只回摘要（#317 E5）：派发前推一份。
+    m_inner->setSkillLoadState(m_repairState.loadedSkills, m_compacted);
     AgentToolResult result = m_inner->invoke(routed);
     countUse(internal);
     if (result.status == AgentToolResult::Status::Pending) {
