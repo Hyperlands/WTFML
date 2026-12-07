@@ -44,8 +44,9 @@ bool parseHeader(const QString &text, const QString &expectedId, AgentSkillDoc *
                  QString *problem) {
     const QStringList lines = text.split(QLatin1Char('\n'));
     if (lines.size() < 5) {
-        *problem = QStringLiteral("skill 文件头不完整（需要 id / when / version 三行加一个空行）：%1")
-                       .arg(expectedId);  // i18n-ignore
+        // 标记写在这一行：i18n 检查按行认 `// i18n-ignore`，写在续行上不算。
+        *problem = QStringLiteral("skill 文件头不完整（需要 id / when / version 三行加一个空行）：%1")  // i18n-ignore
+                       .arg(expectedId);
         return false;
     }
     if (!lines.at(0).startsWith(QStringLiteral("id: "))) {

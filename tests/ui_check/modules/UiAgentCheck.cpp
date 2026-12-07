@@ -835,38 +835,127 @@ int UiAgentCheck() {
                          {QStringLiteral("egress"),
                           QJsonObject{{QStringLiteral("kind"), QStringLiteral("config-file")},
                                       {QStringLiteral("reason"), QStringLiteral("逐次确认")}}}};
-    // 胶囊行：没有模式按钮，只剩 Auto-safe 与思考强度；两颗都不显示时整行收起。
+    // 胶囊行：没有模式按钮与旧 Auto-safe 胶囊，只剩思考强度；不显示时整行收起。
     check(page->findChildren<QPushButton *>(QRegularExpression(QStringLiteral("^agentSkill_"))).isEmpty(),
           "智能体 UI：没有模式胶囊（agentSkill_*）");
+    check(page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr,
+          "智能体 UI：旧 Auto-safe 胶囊已移除");
     auto *chipBar = page->findChild<QWidget *>(QStringLiteral("agentChipBar"));
     check(chipBar != nullptr, "智能体 UI：胶囊行 agentChipBar 存在");
     QApplication::processEvents();
-    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：两颗胶囊都不显示时整行收起");
-    // Auto-safe（S5.7）：只在崩溃急救/模组维护显示；勾选后发信号、可外部复位。
-    auto *autoSafe = page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-    check(autoSafe != nullptr && autoSafe->isHidden(), "智能体 UI：Auto-safe 默认不出现");
-    page->setAutoSafeVisible(true);
+    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：思考胶囊不显示时整行收起");
+
+    // 权限档下拉选择器（#317 E5）：位于输入框工具条里，默认「自动审批」，支持点击与键盘选档。
+    auto *permComposerRow = page->findChild<QWidget *>(QStringLiteral("agentComposerRow"));
+    auto *permBtn = permComposerRow != nullptr
+                        ? permComposerRow->findChild<QPushButton *>(QStringLiteral("agentPermissionButton"))
+                        : nullptr;
+    check(permBtn != nullptr && !permBtn->isHidden(),
+          "智能体 UI：输入框里存在权限档下拉按钮 agentPermissionButton");
+    check(page->permissionMode() == QStringLiteral("auto") &&
+              page->permissionModeText() == QStringLiteral("自动审批"),
+          "智能体 UI：权限档默认自动审批", page->permissionModeText());
+    QStringList chosenModes;
+    QObject::connect(page, &AgentPage::permissionModeChosen, page,
+                     [&chosenModes](const QString &mode) { chosenModes.append(mode); });
+    if (permBtn != nullptr) permBtn->click();
     QApplication::processEvents();
-    check(autoSafe != nullptr && !autoSafe->isHidden(), "智能体 UI：修复模式下 Auto-safe 出现");
-    check(chipBar != nullptr && chipBar->isVisible(), "智能体 UI：Auto-safe 出现时胶囊行展开");
-    check(autoSafe != nullptr && !autoSafe->isChecked(), "智能体 UI：Auto-safe 默认关闭");
-    bool autoSafeSignal = false;
-    QObject::connect(page, &AgentPage::autoSafeToggled, page,
-                     [&autoSafeSignal](bool enabled) { autoSafeSignal = enabled; });
-    if (autoSafe != nullptr) autoSafe->click();
+    QWidget *permMenu = page->permissionMenu();
+    check(permMenu != nullptr && permMenu->isVisible(), "智能体 UI：点权限档按钮展开浮层菜单");
+    auto *optAsk = permMenu != nullptr
+                       ? permMenu->findChild<QPushButton *>(QStringLiteral("agentPermissionOption_ask"))
+                       : nullptr;
+    auto *optAuto = permMenu != nullptr
+                        ? permMenu->findChild<QPushButton *>(QStringLiteral("agentPermissionOption_auto"))
+                        : nullptr;
+    auto *optFull = permMenu != nullptr
+                        ? permMenu->findChild<QPushButton *>(QStringLiteral("agentPermissionOption_full"))
+                        : nullptr;
+    check(optAsk != nullptr && optAuto != nullptr && optFull != nullptr &&
+              optAuto->property("on").toBool() && !optAsk->property("on").toBool(),
+          "智能体 UI：菜单含三档且当前档高亮");
+    if (permMenu != nullptr && permComposerRow != nullptr && permComposerRow->width() > 0) {
+        check(permMenu->width() <= permComposerRow->width(),
+              "智能体 UI：权限档菜单宽度不超过输入框宽度",
+              QStringLiteral("menu=%1 composer=%2").arg(permMenu->width()).arg(permComposerRow->width()));
+        check(permMenu->width() >= 420 || permMenu->width() == permComposerRow->width(),
+              "智能体 UI：中文说明行按最长文本给足宽度不拆词",
+              QStringLiteral("menu=%1").arg(permMenu->width()));
+    }
+    if (optFull != nullptr) optFull->click();
     QApplication::processEvents();
-    check(autoSafeSignal && autoSafe != nullptr && autoSafe->isChecked(),
-          "智能体 UI：点 Auto-safe 发出开启信号");
-    page->setAutoSafeEnabled(false);
-    QApplication::processEvents();
-    check(autoSafe != nullptr && !autoSafe->isChecked(), "智能体 UI：外部可以复位 Auto-safe");
-    page->setAutoSafeEnabled(true);
-    check(page->autoSafeEnabled(), "智能体 UI：Auto-safe 勾选态可读");
-    page->setAutoSafeVisible(false);
-    QApplication::processEvents();
-    check(autoSafe != nullptr && autoSafe->isHidden() && !page->autoSafeEnabled(),
-          "智能体 UI：离开展示后 Auto-safe 收起并复位");
-    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：Auto-safe 收起后整行跟着收起");
+    check(page->permissionMode() == QStringLiteral("full") &&
+              page->permissionModeText() == QStringLiteral("完全访问") &&
+              chosenModes == QStringList{QStringLiteral("full")},
+          "智能体 UI：选中完全访问后更新按钮文案并发出信号", page->permissionModeText());
+    // 键盘交互：回车打开、方向键切换、Esc 关闭。
+    if (permBtn != nullptr) {
+        QKeyEvent enterKey(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(permBtn, &enterKey);
+        QApplication::processEvents();
+    }
+    check(page->permissionMenu() != nullptr && page->permissionMenu()->isVisible(),
+          "智能体 UI：权限档按钮按回车打开菜单");
+    if (page->permissionMenu() != nullptr) {
+        QKeyEvent escKey(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(page->permissionMenu(), &escKey);
+        QApplication::processEvents();
+    }
+    check(page->permissionMenu() == nullptr || !page->permissionMenu()->isVisible(),
+          "智能体 UI：权限档菜单按 Esc 关闭");
+    page->setPermissionMode(QStringLiteral("auto"));
+
+    // 「已自动执行」卡（#317 E5）：标题、工具名、摘要、还原按钮、已还原禁用态与错误提示。
+    {
+        QString undoneId;
+        QObject::connect(page, &AgentPage::autoExecutedUndoRequested, page,
+                         [&undoneId](const QString &id) { undoneId = id; });
+        AgentView::AutoExecutedCard card;
+        card.id = QStringLiteral("ui-auto-1");
+        card.toolName = QStringLiteral("resources.install");
+        card.displayName = QStringLiteral("安装资源");
+        card.summary = QStringLiteral("已安装 Sodium 0.5.8");
+        card.undoLabel = QStringLiteral("还原");
+        card.canUndo = true;
+        page->upsertAutoExecutedCard(card);
+        QApplication::processEvents();
+        auto *cardWidget = page->findChild<AgentAutoExecutedCard *>();
+        auto *undoBtn = cardWidget != nullptr
+                            ? cardWidget->findChild<QPushButton *>(
+                                  QStringLiteral("agentAutoExecutedUndoButton"))
+                            : nullptr;
+        auto *titleLbl = cardWidget != nullptr
+                             ? cardWidget->findChild<QLabel *>(
+                                   QStringLiteral("agentAutoExecutedTitle"))
+                             : nullptr;
+        check(cardWidget != nullptr && titleLbl != nullptr &&
+                  titleLbl->text() == QStringLiteral("已自动执行") && undoBtn != nullptr &&
+                  undoBtn->isEnabled() && undoBtn->text() == QStringLiteral("还原"),
+              "智能体 UI：已自动执行卡渲染标题与还原按钮");
+        if (undoBtn != nullptr) undoBtn->click();
+        QApplication::processEvents();
+        check(undoneId == QStringLiteral("ui-auto-1"),
+              "智能体 UI：点已自动执行卡还原按钮发出 undoRequested");
+        card.errorText = QStringLiteral("备份文件缺失");
+        page->upsertAutoExecutedCard(card);
+        QApplication::processEvents();
+        auto *errLbl = cardWidget != nullptr
+                           ? cardWidget->findChild<QLabel *>(
+                                 QStringLiteral("agentAutoExecutedError"))
+                           : nullptr;
+        check(errLbl != nullptr && !errLbl->isHidden() &&
+                  errLbl->text() == QStringLiteral("备份文件缺失"),
+              "智能体 UI：还原失败时在卡片上展示失败原因");
+        card.undone = true;
+        card.errorText.clear();
+        page->upsertAutoExecutedCard(card);
+        QApplication::processEvents();
+        check(undoBtn != nullptr && !undoBtn->isEnabled() &&
+                  undoBtn->text() == QStringLiteral("已还原"),
+              "智能体 UI：还原成功后按钮变成禁用的「已还原」");
+        page->clearAutoExecutedCards();
+    }
+
     page->setReasoningLevels({{QString(), QStringLiteral("不发送")}, {QStringLiteral("low"), QStringLiteral("低")}},
                              QString());
     QApplication::processEvents();

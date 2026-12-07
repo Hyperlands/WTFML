@@ -68,7 +68,7 @@ void AgentController::applySkillToLoop() {
 void AgentController::refreshChipBar() {
     if (m_page == nullptr) return;
     refreshReasoningUi();
-    refreshAutoSafeUi();
+    refreshPermissionModeUi();
     refreshExecutionUi();
 }
 
@@ -102,13 +102,13 @@ void AgentController::setPermissionMode(AgentPermissionMode mode) {
     syncAutoSafeForPermissionMode();
     AgentSessionLog::append(m_session.meta.id, QStringLiteral("permission"),
                             QStringLiteral("mode=%1").arg(AgentSettings::permissionModeKey(mode)));
-    refreshAutoSafeUi();
+    refreshPermissionModeUi();
     if (changed) emit permissionModeChanged(mode);
 }
 
-void AgentController::onAutoSafeToggled(bool enabled) {
-    // E4 过渡接线：智能体页胶囊在 E5 正式换成三档菜单，此处暂映射到 auto / ask。
-    setPermissionMode(enabled ? AgentPermissionMode::Auto : AgentPermissionMode::Ask);
+void AgentController::refreshPermissionModeUi() {
+    if (m_page == nullptr) return;
+    m_page->setPermissionMode(AgentSettings::permissionModeKey(m_permissionMode));
 }
 
 void AgentController::syncAutoSafeForPermissionMode() {
@@ -207,7 +207,7 @@ void AgentController::startIncident(const char *reason, const QString &crashKey)
     saveRepairState(state);
     loadRepairState();
     syncAutoSafeForPermissionMode();
-    refreshAutoSafeUi();
+    refreshExecutionUi();
 }
 
 void AgentController::resumeIncident() {
@@ -262,28 +262,6 @@ void AgentController::applyNewIncidentFromTool() {
         m_page->showNotice(QCoreApplication::translate(
             "AgentController", "已按新问题处理；之前的对话保留。"));
     }
-}
-
-void AgentController::refreshAutoSafeUi() {
-    if (m_page == nullptr) return;
-    m_page->setAutoSafeVisible(true);
-    if (!m_autoSafe.enabled()) {
-        m_page->setAutoSafeEnabled(false);
-        refreshExecutionUi();
-        return;
-    }
-    m_page->setAutoSafeEnabled(true);
-    const QString tx = m_autoSafe.transactionId();
-    QString line =
-        QCoreApplication::translate("AgentController", "Auto-safe：%1，已启动 %2 次")  // i18n-ignore
-            .arg(tx.isEmpty() ? QCoreApplication::translate("AgentController", "等待事务")
-                              : tx,
-                 QString::number(m_autoSafe.launchesUsed()));
-    // 开着 Auto-safe 时这一行盖住了工作流状态行，急救前缀要跟着带上。
-    if (m_execution != nullptr && !m_execution->repairState().crashKey.isEmpty()) {
-        line = QCoreApplication::translate("AgentController", "崩溃急救 · %1").arg(line);
-    }
-    m_page->setWorkflowStatus(line);
 }
 
 void AgentController::refreshExecutionUi() {

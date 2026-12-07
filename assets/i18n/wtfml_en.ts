@@ -751,6 +751,58 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentController</name>
         <message>
+            <source>还原</source>
+            <translation>Restore</translation>
+        </message>
+        <message>
+            <source>撤销安装</source>
+            <translation>Undo install</translation>
+        </message>
+        <message>
+            <source>删除此实例</source>
+            <translation>Delete instance</translation>
+        </message>
+        <message>
+            <source>已自动执行：%1</source>
+            <translation>Auto-executed: %1</translation>
+        </message>
+        <message>
+            <source>备份恢复入口不可用。</source>
+            <translation>Backup restore isn't available.</translation>
+        </message>
+        <message>
+            <source>缺少可还原的备份编号。</source>
+            <translation>Missing backup ID to restore.</translation>
+        </message>
+        <message>
+            <source>还原备份失败。</source>
+            <translation>Couldn't restore backup.</translation>
+        </message>
+        <message>
+            <source>缺少加载器快照记录。</source>
+            <translation>Missing loader snapshot record.</translation>
+        </message>
+        <message>
+            <source>还原加载器配置失败。</source>
+            <translation>Couldn't restore loader configuration.</translation>
+        </message>
+        <message>
+            <source>缺少要撤销的加载器目录。</source>
+            <translation>Missing loader folder to undo.</translation>
+        </message>
+        <message>
+            <source>无法撤销安装：目标加载器目录不存在或已变更。</source>
+            <translation>Can't undo install: target loader folder is missing or changed.</translation>
+        </message>
+        <message>
+            <source>缺少要删除的实例名称。</source>
+            <translation>Missing instance name to delete.</translation>
+        </message>
+        <message>
+            <source>实例删除入口不可用。</source>
+            <translation>Instance deletion isn't available.</translation>
+        </message>
+        <message>
             <source>回复达到单次输出上限被截断，已保留收到的部分。可在「API 与模型设置」里调大「单次最多输出」后重试。</source>
             <translation>The reply hit the max output limit and was cut off; the part received is kept. Raise "Max output tokens" in API and model settings, then retry.</translation>
         </message>
@@ -3773,7 +3825,50 @@ Location: %4
         </message>
     </context>
     <context>
+        <name>AgentAutoExecutedCard</name>
+        <message>
+            <source>已自动执行</source>
+            <translation>Auto-executed</translation>
+        </message>
+        <message>
+            <source>还原</source>
+            <translation>Restore</translation>
+        </message>
+        <message>
+            <source>已还原</source>
+            <translation>Restored</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentPage</name>
+        <message>
+            <source>逐项确认</source>
+            <translation>Ask every time</translation>
+        </message>
+        <message>
+            <source>除只读查询和已批准的计划外，每项操作都先询问。</source>
+            <translation>Ask before every action except read-only queries and approved plan steps.</translation>
+        </message>
+        <message>
+            <source>自动审批</source>
+            <translation>Auto-approve</translation>
+        </message>
+        <message>
+            <source>在隔离副本中修改、测试和查询平台时自动执行，改动原实例前询问。</source>
+            <translation>Run isolated copy edits, test launches, and platform queries automatically; ask before changing the original instance.</translation>
+        </message>
+        <message>
+            <source>完全访问</source>
+            <translation>Full access</translation>
+        </message>
+        <message>
+            <source>提交修改、安装资源、新建实例也自动执行；执行前自动备份，可随时还原。</source>
+            <translation>Also commit changes, install resources, and create instances automatically; back up beforehand so you can restore anytime.</translation>
+        </message>
+        <message>
+            <source>权限档：%1</source>
+            <translation>Permission tier: %1</translation>
+        </message>
         <message>
             <source>新建会话</source>
             <translation>New chat</translation>

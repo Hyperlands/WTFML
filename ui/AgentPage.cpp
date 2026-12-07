@@ -150,32 +150,112 @@ void AgentPage::openMoreMenu() {
 
 void AgentPage::refreshChipBar() {
     if (m_chipBar == nullptr) return;
-    // 两颗胶囊都不显示时整行收起，不留空白。
-    m_chipBar->setVisible(m_autoSafeButton->isVisibleTo(m_chipBar) ||
-                          m_reasoningChip->isVisibleTo(m_chipBar));
+    // 思考强度胶囊不显示时整行收起，不留空白。
+    m_chipBar->setVisible(m_reasoningChip->isVisibleTo(m_chipBar));
 }
 
-void AgentPage::setAutoSafeVisible(bool visible) {
-    if (m_autoSafeButton == nullptr) return;
-    m_autoSafeButton->setVisible(visible);
-    if (!visible) setAutoSafeEnabled(false);
-    refreshChipBar();
+namespace {
+
+struct PermissionOption {
+    const char *key;
+    QString title;
+    QString description;
+};
+
+QList<PermissionOption> permissionOptions() {
+    return {
+        {"ask", QCoreApplication::translate("AgentPage", "逐项确认"),
+         QCoreApplication::translate("AgentPage", "除只读查询和已批准的计划外，每项操作都先询问。")},
+        {"auto", QCoreApplication::translate("AgentPage", "自动审批"),
+         QCoreApplication::translate("AgentPage",
+                                     "在隔离副本中修改、测试和查询平台时自动执行，改动原实例前询问。")},
+        {"full", QCoreApplication::translate("AgentPage", "完全访问"),
+         QCoreApplication::translate(
+             "AgentPage", "提交修改、安装资源、新建实例也自动执行；执行前自动备份，可随时还原。")},
+    };
 }
 
-void AgentPage::setAutoSafeEnabled(bool enabled) {
-    if (m_autoSafeButton == nullptr) return;
-    QSignalBlocker blocker(m_autoSafeButton);
-    m_autoSafeButton->setChecked(enabled);
-    Theme::markButton(m_autoSafeButton, enabled ? Theme::ButtonKind::Primary
-                                               : Theme::ButtonKind::Ghost);
+QString normalizePermissionKey(const QString &modeKey) {
+    const QString key = modeKey.trimmed().toLower();
+    if (key == QLatin1String("ask") || key == QLatin1String("full")) return key;
+    return QStringLiteral("auto");
 }
 
-bool AgentPage::autoSafeEnabled() const {
-    return m_autoSafeButton != nullptr && m_autoSafeButton->isChecked();
+}  // namespace
+
+void AgentPage::setPermissionMode(const QString &modeKey) {
+    m_permissionMode = normalizePermissionKey(modeKey);
+    if (m_permissionButton == nullptr || m_permissionValue == nullptr) return;
+    QString title;
+    QString description;
+    for (const PermissionOption &opt : permissionOptions()) {
+        if (m_permissionMode == QLatin1String(opt.key)) {
+            title = opt.title;
+            description = opt.description;
+            break;
+        }
+    }
+    m_permissionValue->setText(title);
+    m_permissionButton->setAccessibleName(
+        QCoreApplication::translate("AgentPage", "权限档：%1").arg(title));
+    m_permissionButton->setToolTip(title + QLatin1Char('\n') + description);
+    m_permissionButton->setMinimumWidth(m_permissionButton->layout()->sizeHint().width());
 }
 
-QString AgentPage::autoSafeText() const {
-    return m_autoSafeButton != nullptr ? m_autoSafeButton->text() : QString();
+QString AgentPage::permissionModeText() const {
+    return m_permissionValue != nullptr ? m_permissionValue->text() : QString();
+}
+
+void AgentPage::openPermissionMenu() {
+    if (m_permissionButton == nullptr) return;
+    if (m_drawerOpen) closeSessionDrawer(false);
+    if (m_permissionMenu != nullptr && m_permissionMenu->isVisible()) {
+        m_permissionMenu->close();
+        return;
+    }
+    if (m_permissionMenu != nullptr) m_permissionMenu->deleteLater();
+    const QList<PermissionOption> options = permissionOptions();
+    const QFontMetrics titleFm(pxFont(font(), 13.5, QFont::DemiBold));
+    const QFontMetrics descFm(pxFont(font(), 12));
+    int maxTextW = 0;
+    for (const PermissionOption &opt : options) {
+        maxTextW = qMax(maxTextW, titleFm.horizontalAdvance(opt.title));
+        maxTextW = qMax(maxTextW, descFm.horizontalAdvance(opt.description));
+    }
+    // 按最长说明行算宽（外边距 12 + 行边距 24 + 勾选与间距 28 + 字体渲染余量 10），上限取输入框宽度。
+    const int idealWidth = maxTextW + 74;
+    const int composerW =
+        (m_composerRow != nullptr && m_composerRow->width() > 0) ? m_composerRow->width() : kColumnMax;
+    const int winW =
+        (window() != nullptr && window()->width() > 32) ? window()->width() - 16 : kColumnMax;
+    const int maxWidth = qMax(260, qMin(composerW, winW));
+    const int menuWidth = qBound(260, idealWidth, maxWidth);
+    auto *menu = new PopMenu(this, QStringLiteral("agentPermissionMenu"), menuWidth);
+    m_permissionMenu = menu;
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    connect(menu, &QObject::destroyed, this, [this, menu] {
+        if (m_permissionMenu == menu) m_permissionMenu = nullptr;
+        markOpen(m_permissionButton, false);
+    });
+    QPushButton *selectedRow = nullptr;
+    for (const PermissionOption &opt : options) {
+        const QString key = QString::fromLatin1(opt.key);
+        const bool selected = key == m_permissionMode;
+        QPushButton *row = menu->addOptionRow(
+            QStringLiteral("agentPermissionOption_") + key, opt.title, opt.description, selected);
+        if (selected) selectedRow = row;
+        connect(row, &QPushButton::clicked, this, [this, menu, key] {
+            menu->close();
+            setPermissionMode(key);
+            emit permissionModeChosen(key);
+            if (m_permissionButton != nullptr) {
+                m_permissionButton->setFocus(Qt::PopupFocusReason);
+            }
+        });
+    }
+    markOpen(m_permissionButton, true);
+    menu->popAbove(m_permissionButton, m_composerRow);
+    menu->focusRow(selectedRow);
 }
 
 void AgentPage::setReasoningLevels(const QList<QPair<QString, QString>> &levels,
@@ -233,7 +313,8 @@ void AgentPage::setLongConversationHint(bool visible) {
 void AgentPage::showEmptyState(bool empty) { m_emptyState->setVisible(empty); }
 
 void AgentPage::updateEmptyState() {
-    const bool empty = m_views.isEmpty() && m_toolCards.isEmpty() && m_approvalCard == nullptr;
+    const bool empty = m_views.isEmpty() && m_toolCards.isEmpty() &&
+                       m_autoExecutedCards.isEmpty() && m_approvalCard == nullptr;
     m_emptyState->setVisible(empty);
     m_emptyTitle->setText(m_configured ? QCoreApplication::translate("AgentPage", "开始对话") : QCoreApplication::translate("AgentPage", "请先配置 API"));
     m_emptyText->setText(
@@ -312,6 +393,14 @@ bool AgentPage::eventFilter(QObject *watched, QEvent *event) {
         auto *key = static_cast<QKeyEvent *>(event);
         if (key->key() == Qt::Key_End && (key->modifiers() & Qt::ControlModifier) != 0) {
             scrollToLatest();
+            return true;
+        }
+    }
+    if (watched == m_permissionButton && event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space ||
+            key == Qt::Key_Down || key == Qt::Key_Up) {
+            openPermissionMenu();
             return true;
         }
     }

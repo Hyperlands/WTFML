@@ -98,6 +98,9 @@ public:
     /// 当前游戏目录下的全部实例（「实例」下拉的选项；锁定的实例是否还在也按它判）。
     using InstanceListProvider = std::function<QList<AgentInstanceInfo>()>;
     void setInstanceListProvider(InstanceListProvider provider);
+    /// 删除新建实例的回调（#317 E5：必须走启动器现有删除实例流程，含确认框）。
+    using DeleteInstanceHandler = std::function<bool(const QString &instanceId)>;
+    void setDeleteInstanceHandler(DeleteInstanceHandler handler);
 
     /// 测试专用：固定实例根目录与实例信息，不经过主页。
     void setInstanceContextForTest(const QString &rootPath, const AgentInstanceInfo &info);
@@ -133,6 +136,8 @@ public:
     /// 全局权限档（#317：ask / auto / full，缺省 auto）。
     AgentPermissionMode permissionMode() const { return m_permissionMode; }
     void setPermissionMode(AgentPermissionMode mode);
+    /// 测试专用：注入一条完全访问自动执行记录，走与真实工具相同的入会话与画卡路径。
+    void recordAutoExecutedForTest(const AgentApprovalPolicy::AutoExecutedRecord &record);
 
     /// 测试专用：Auto-safe 授权器里此刻绑定的事务与工作区。
     QPair<QString, QString> autoSafeTransactionForTest() const {
@@ -264,8 +269,10 @@ private:
     AgentInstanceInfo lockedInstance() const;
     void onApproval(bool approved);
     void onSessionApproval();
-    void onAutoSafeToggled(bool enabled);
-    void refreshAutoSafeUi();
+    void refreshPermissionModeUi();
+    void recordAutoExecuted(const AgentApprovalPolicy::AutoExecutedRecord &record);
+    void onAutoExecutedUndo(const QString &recordId);
+    QList<AgentView::AutoExecutedCard> autoExecutedCardsFromSession() const;
     void refreshMcpPage();
     void onMcpConnect(const QString &serverId);
     void onMcpDisconnect(const QString &serverId);
@@ -367,6 +374,7 @@ private:
     AgentSession m_session;
     InstanceProvider m_instanceProvider;
     InstanceListProvider m_instanceListProvider;
+    DeleteInstanceHandler m_deleteInstanceHandler;
     AgentInstanceInfo m_testInstance;
     QString m_testRootPath;
     bool m_useTestInstance = false;
