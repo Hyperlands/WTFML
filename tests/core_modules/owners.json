@@ -120,6 +120,8 @@
   "AgentContextTests.cpp": "agent",
   "AgentLoopTests.cpp": "agent",
   "AgentSkillsTests.cpp": "agent",
+  "AgentSkillLibraryTests.cpp": "agent",
+  "AgentSkillAttachTests.cpp": "agent",
   "AgentWorkspaceStoreTests.cpp": "agent",
   "AgentTestLaunchTests.cpp": "agent",
   "AgentPlayToolsTests.cpp": "agent",
