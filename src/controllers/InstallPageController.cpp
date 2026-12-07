@@ -18,6 +18,7 @@
 #include "LoadingState.hpp"
 #include "presets/PresetStore.hpp"
 #include "VersionIcons.hpp"
+#include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadCompletionController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
@@ -1482,6 +1483,17 @@ bool InstallPageController::pickInstallerJava(const QString &gameVersion, int lo
     return promptInstallerJava(gameVersion, loaderIndex, out);
 }
 
+bool InstallPageController::canCancelJavaPreparation(Tasks::TaskId id) const {
+    return id == m_javaPreparationTask && m_javaPreparationCancel != nullptr &&
+           !m_javaPreparationCancel->load();
+}
+
+bool InstallPageController::cancelJavaPreparation(Tasks::TaskId id) {
+    if (!canCancelJavaPreparation(id)) return false;
+    m_javaPreparationCancel->store(true);
+    return true;
+}
+
 bool InstallPageController::promptInstallerJava(const QString &gameVersion, int loaderIndex,
                                                 QString *out) {
     VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
@@ -1496,7 +1508,7 @@ bool InstallPageController::promptInstallerJava(const QString &gameVersion, int 
     };
     std::atomic_bool cancelJavaDownload = false;
     const auto runJavaWork = [this, &interrupted, &cancelJavaDownload](
-                                 const QString &status, const std::function<bool()> &work) {
+                                 const QString &status, const std::function<bool(QEventLoop &)> &work) {
         m_owner.enterSyncWait(status);
         QEventLoop loop;
         QTimer interruptionCheck;
@@ -1506,8 +1518,8 @@ bool InstallPageController::promptInstallerJava(const QString &gameVersion, int 
         interruptionCheck.start(150);
         QFutureWatcher<bool> watcher;
         connect(&watcher, &QFutureWatcher<bool>::finished, &loop, &QEventLoop::quit);
-        watcher.setFuture(QtConcurrent::run(work));
-        loop.exec();
+        watcher.setFuture(QtConcurrent::run([&] { return work(loop); }));
+        if (!watcher.isFinished()) loop.exec();
         if (!watcher.isFinished()) cancelJavaDownload.store(true);
         watcher.waitForFinished();
         m_owner.leaveSyncWait();
@@ -1547,7 +1559,7 @@ bool InstallPageController::promptInstallerJava(const QString &gameVersion, int 
     const QString configuredJava = javaSettings->javaPath();
     EffectiveJavaSettings java = javaSettings->effective();
     QString javaReason;
-    const auto findJava = [&] {
+    const auto findJava = [&](QEventLoop &) {
         return GlobalJavaSettings::installerJavaFor(requiredJavaMajor, configuredJava,
                                                      &java.javaPath, &javaReason) ||
                javaSettings->ensureJavaForVersion(
@@ -1561,6 +1573,13 @@ bool InstallPageController::promptInstallerJava(const QString &gameVersion, int 
         m_owner.appendLog(MainWindow::tr("无法获取此版本所需的 Java：%1").arg(javaReason));
     }
     while (!ready) {
+#ifdef Q_OS_LINUX
+        const QString chooseJava = QCoreApplication::translate("InstallPageController", "选择 Java…");
+        const QString javaFilter = QCoreApplication::translate("InstallPageController", "Java 可执行文件 (java);;所有文件 (*)");
+#else
+        const QString chooseJava = QCoreApplication::translate("InstallPageController", "选择 java.exe…");
+        const QString javaFilter = QCoreApplication::translate("InstallPageController", "Java 可执行文件 (java.exe);;所有文件 (*)");
+#endif
         const int choice = InlineMessage::ask(
             m_owner.m_ui->overlay(), MessageKind::Question,
             QCoreApplication::translate("InstallPageController", "安装需要 Java"),
@@ -1569,31 +1588,43 @@ bool InstallPageController::promptInstallerJava(const QString &gameVersion, int 
                 .arg(VersionManager::loaderDisplayName(kind)).arg(requiredJavaMajor) +
                 QStringLiteral("\n\n") + javaReason,
             {QCoreApplication::translate("InstallPageController", "下载 Java 并继续"),
-             QCoreApplication::translate("InstallPageController", "选择 java.exe…"), MainWindow::tr("取消")}, 0);
+             chooseJava, MainWindow::tr("取消")}, 0);
         if (interrupted()) return false;
         if (choice == 0) {
-            // 弹窗期间用户可能已经在设置里补了 Java，或上一步下载刚落到 java/ 下；
-            // 先重扫一遍，避免明明已经有可用运行时还去下一个（Java 99 这类不存在
-            // 的版本更会一直等到超时）。
-            QString alreadyFound;
-            if (GlobalJavaSettings::installerJavaFor(requiredJavaMajor, javaSettings->javaPath(),
-                                                     &alreadyFound, &javaReason)) {
-                java.javaPath = alreadyFound;
-                ready = true;
-            } else {
-                ready = runJavaWork(QCoreApplication::translate("InstallPageController",
-                    "正在下载 Java %1 运行时…").arg(requiredJavaMajor), [&] {
-                    return javaSettings->ensureJavaForVersion(
-                        java, requiredJavaMajor, component, true, &javaReason, false, true, {},
-                        &cancelJavaDownload);
-                });
+            const QString status = QCoreApplication::translate("InstallPageController",
+                "正在下载 Java %1 运行时…").arg(requiredJavaMajor);
+            auto *tasks = m_owner.m_activityCenter->tasks();
+            m_javaPreparationTask = m_owner.beginTask(Tasks::TaskKind::Java, status);
+            m_javaPreparationCancel = &cancelJavaDownload;
+            const auto task = m_javaPreparationTask;
+            Tasks::TaskCapabilities capabilities;
+            capabilities.canCancel = true;
+            tasks->setCapabilities(task, capabilities);
+            const QString latestConfiguredJava = javaSettings->javaPath();
+            ready = runJavaWork(status, [&](QEventLoop &loop) {
+                if (GlobalJavaSettings::installerJavaFor(requiredJavaMajor, latestConfiguredJava,
+                                                        &java.javaPath, &javaReason)) return true;
+                return javaSettings->ensureJavaForVersion(
+                    java, requiredJavaMajor, component, true, &javaReason, false, true,
+                    [task, tasks, &loop](qint64 done, qint64 total) {
+                        QMetaObject::invokeMethod(&loop, [task, tasks, done, total] {
+                            tasks->setProgress(task, done, total);
+                            tasks->setBytes(task, done, total);
+                        }, Qt::QueuedConnection);
+                    }, &cancelJavaDownload);
+            });
+            m_javaPreparationCancel = nullptr;
+            m_javaPreparationTask = Tasks::invalidTaskId();
+            if (!ready && cancelJavaDownload.load()) {
+                tasks->cancel(task);
+                return false;
             }
+            m_owner.finishTask(task, ready, ready ? QString() : javaReason);
         } else if (choice == 1) {
             const QString picked = QFileDialog::getOpenFileName(
-                &m_owner, QCoreApplication::translate("InstallPageController", "选择 java.exe"), QString(),
-                QCoreApplication::translate("InstallPageController", "Java 可执行文件 (java.exe);;所有文件 (*)"));
+                &m_owner, chooseJava, QString(), javaFilter);
             if (picked.isEmpty()) continue;
-            ready = runJavaWork(checking, [&] {
+            ready = runJavaWork(checking, [&](QEventLoop &) {
                 return GlobalJavaSettings::probeJavaMajorVersion(picked) >= requiredJavaMajor;
             });
             if (ready) java.javaPath = picked;

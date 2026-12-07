@@ -12098,6 +12098,14 @@ Instance folder: %1</translation>
             <source>：%1</source>
             <translation>: %1</translation>
         </message>
+        <message>
+            <source>选择 Java…</source>
+            <translation>Select Java…</translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (java);;所有文件 (*)</source>
+            <translation>Java executable (java);;All files (*)</translation>
+        </message>
     </context>
     <context>
         <name>InstalledModInventory</name>

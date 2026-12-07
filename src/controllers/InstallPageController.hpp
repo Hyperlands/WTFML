@@ -41,6 +41,7 @@
 #include <QObject>
 #include <QPair>
 #include <QString>
+#include <atomic>
 #include <optional>
 
 class MainWindow;
@@ -154,6 +155,8 @@ public:
                               QString *problem);
     /// 弹窗版本：先走 `resolveInstallerJava()`，失败时提供下载 / 手选入口。
     bool pickInstallerJava(const QString &gameVersion, int loaderIndex, QString *out);
+    bool canCancelJavaPreparation(Tasks::TaskId id) const;
+    bool cancelJavaPreparation(Tasks::TaskId id);
 
     /// 安装页的交互补全：读取 Java 要求，允许下载或手动选择 java.exe。
     bool promptInstallerJava(const QString &gameVersion, int loaderIndex, QString *out);
@@ -283,4 +286,6 @@ private:
     bool m_fabricApiDeclined = false;
     /// Java 补全过程正在同步等待，避免重复弹框/重入。
     bool m_preparingInstallerJava = false;
+    Tasks::TaskId m_javaPreparationTask = Tasks::invalidTaskId();
+    std::atomic_bool *m_javaPreparationCancel = nullptr;
 };

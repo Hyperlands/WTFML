@@ -11911,6 +11911,14 @@ Minecraft：%2%3
             <source>：%1</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>选择 Java…</source>
+            <translation>选择 Java…</translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (java);;所有文件 (*)</source>
+            <translation>Java 可执行文件 (java);;所有文件 (*)</translation>
+        </message>
     </context>
     <context>
         <name>InstalledModInventory</name>
