@@ -117,4 +117,18 @@ struct ToolCard {
     bool mutating = false;
 };
 
+/// 完全访问档自动执行后的只读通知卡（#317 E5）：工具显示名、摘要、可选还原按钮与状态。
+struct AutoExecutedCard {
+    QString id;
+    QString toolName;
+    QString displayName;
+    QString summary;
+    /// 还原按钮文案（「还原」/「撤销安装」/「删除此实例」）；不可还原时为空。
+    QString undoLabel;
+    bool canUndo = false;
+    bool undone = false;
+    /// 还原失败时显示在卡片上的原因；空则隐藏。
+    QString errorText;
+};
+
 }  // namespace AgentView

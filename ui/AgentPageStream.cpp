@@ -114,6 +114,7 @@ void AgentPage::clearMessages() {
     m_allMessages.clear();
     m_visibleFrom = 0;
     clearToolCards();
+    clearAutoExecutedCards();
     hideApproval();
     updateLoadEarlier();
     updateEmptyState();
@@ -212,6 +213,39 @@ void AgentPage::clearToolCards() {
     m_toolCards.clear();
     for (AgentToolCard *card : cards) {
         m_messageLayout->removeWidget(card);
+        card->deleteLater();
+    }
+    updateEmptyState();
+}
+
+void AgentPage::setAutoExecutedCards(const QList<AgentView::AutoExecutedCard> &cards) {
+    clearAutoExecutedCards();
+    for (const AgentView::AutoExecutedCard &card : cards) upsertAutoExecutedCard(card);
+}
+
+void AgentPage::upsertAutoExecutedCard(const AgentView::AutoExecutedCard &card) {
+    if (card.id.isEmpty()) return;
+    AgentAutoExecutedCard *view = m_autoExecutedCards.value(card.id, nullptr);
+    if (view == nullptr) {
+        view = new AgentAutoExecutedCard(card, m_messageHost);
+        connect(view, &AgentAutoExecutedCard::undoRequested, this,
+                &AgentPage::autoExecutedUndoRequested);
+        m_autoExecutedCards.insert(card.id, view);
+        insertStreamWidget(view);
+    } else {
+        view->setCard(card);
+    }
+    updateEmptyState();
+    scrollToLatestIfSticky();
+}
+
+void AgentPage::clearAutoExecutedCards() {
+    const auto cards = m_autoExecutedCards;
+    m_autoExecutedCards.clear();
+    for (AgentAutoExecutedCard *card : cards) {
+        m_messageLayout->removeWidget(card);
+        card->hide();
+        card->setParent(nullptr);
         card->deleteLater();
     }
     updateEmptyState();

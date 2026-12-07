@@ -288,7 +288,7 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
 
 void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
     // ---------- 胶囊行 ----------
-    // 右对齐的 Auto-safe 与「思考：…」两颗胶囊；都不显示时整行收起（refreshChipBar）。
+    // 右对齐的「思考：…」胶囊；不显示时整行收起（refreshChipBar）。
     m_chipBar = new QWidget(chat);
     m_chipBar->setObjectName(QStringLiteral("agentChipBar"));
     m_chipBar->setMaximumWidth(kColumnMax);
@@ -303,16 +303,6 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
     m_workflowStatus->setAlignment(Qt::AlignHCenter);
     m_workflowStatus->setMaximumWidth(kColumnMax);
     m_workflowStatus->hide();
-    // Auto-safe：隔离副本里的改动自动走，提交前仍确认一次（S5.7）。除启动游戏外都出现。
-    m_autoSafeButton = new QPushButton(QStringLiteral("Auto-safe"), m_chipBar);
-    m_autoSafeButton->setObjectName(QStringLiteral("agentAutoSafeButton"));
-    m_autoSafeButton->setCheckable(true);
-    m_autoSafeButton->setCursor(Qt::PointingHandCursor);
-    m_autoSafeButton->setAccessibleName(QStringLiteral("Auto-safe"));
-    Theme::markButton(m_autoSafeButton, Theme::ButtonKind::Ghost);
-    connect(m_autoSafeButton, &QPushButton::toggled, this,
-            [this](bool checked) { emit autoSafeToggled(checked); });
-    m_autoSafeButton->hide();
     // 思考强度：一颗循环胶囊（和 pi 的 /thinking 同一个手感）——点一下换下一档。
     m_reasoningChip = new QPushButton(m_chipBar);
     m_reasoningChip->setObjectName(QStringLiteral("agentReasoningChip"));
@@ -328,7 +318,6 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
         emit reasoningLevelChosen(entry.first);
     });
     m_reasoningChip->hide();
-    chipLayout->addWidget(m_autoSafeButton);
     chipLayout->addWidget(m_reasoningChip);
     m_chipBar->hide();
     {
@@ -397,6 +386,45 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
     auto *composerBar = new QHBoxLayout;
     composerBar->setContentsMargins(0, 0, 0, 0);
     composerBar->setSpacing(6);
+
+    // 权限档选择器（#317 E5）：输入框底栏左侧，与页头胶囊同一套尺寸和圆角。
+    m_permissionButton = new QPushButton(composerRow);
+    m_permissionButton->setObjectName(QStringLiteral("agentPermissionButton"));
+    m_permissionButton->setFocusPolicy(Qt::StrongFocus);
+    m_permissionButton->setAutoDefault(false);
+    m_permissionButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    styleCapsule(
+        m_permissionButton, 30, [] { return Theme::tokens().hover; },
+        [] { return Theme::tokens().subtle; }, [] { return Theme::tokens().text; });
+    {
+        auto *row = new QHBoxLayout(m_permissionButton);
+        row->setContentsMargins(12, 0, 10, 0);
+        row->setSpacing(6);
+        m_permissionValue = new QLabel(m_permissionButton);
+        m_permissionValue->setObjectName(QStringLiteral("agentPermissionValue"));
+        m_permissionValue->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_permissionValue->setFont(pxFont(m_permissionValue->font(), 13, QFont::Medium));
+        auto *chevron = new QLabel(m_permissionButton);
+        chevron->setAttribute(Qt::WA_TransparentForMouseEvents);
+        chevron->setFixedSize(12, 12);
+        chevron->setAlignment(Qt::AlignCenter);
+        const auto tint = [value = m_permissionValue, chevron] {
+            const Theme::Tokens t = Theme::tokens();
+            value->setStyleSheet(
+                QStringLiteral("background: transparent; color: %1;").arg(t.text.name(QColor::HexArgb)));
+            chevron->setStyleSheet(QStringLiteral("background: transparent;"));
+            chevron->setPixmap(VersionIcons::chevron(true, 11, t.secondary));
+        };
+        tint();
+        Theme::follow(m_permissionButton, tint);
+        row->addWidget(m_permissionValue);
+        row->addWidget(chevron);
+    }
+    m_permissionButton->installEventFilter(this);
+    setPermissionMode(QStringLiteral("auto"));
+    composerBar->addWidget(m_permissionButton);
+    composerBar->addSpacing(4);
+
     m_keyHint = new QLabel(QCoreApplication::translate("AgentPage", "Enter 发送 · Shift+Enter 换行"), composerRow);
     m_keyHint->setObjectName(QStringLiteral("agentComposerHint"));
     m_keyHint->setFont(pxFont(m_keyHint->font(), 12.5));
@@ -510,6 +538,7 @@ void AgentPage::wire() {
         emit instanceChipRequested();
     });
     connect(m_moreButton, &QPushButton::clicked, this, &AgentPage::openMoreMenu);
+    connect(m_permissionButton, &QPushButton::clicked, this, &AgentPage::openPermissionMenu);
     connect(m_send, &QPushButton::clicked, this, [this] {
         if (!m_configured) return;
         scrollToLatest();

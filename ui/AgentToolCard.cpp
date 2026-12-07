@@ -14,6 +14,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QTextOption>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -128,5 +129,102 @@ void AgentToolCard::refresh() {
 }
 
 void AgentToolCard::paintEvent(QPaintEvent *) {
+    paintAgentSoftPanel(this, 10);
+}
+
+AgentAutoExecutedCard::AgentAutoExecutedCard(const AgentView::AutoExecutedCard &card,
+                                             QWidget *parent)
+    : QWidget(parent), m_card(card) {
+    setObjectName(QStringLiteral("agentAutoExecutedCard"));
+    setProperty("recordId", card.id);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(14, 10, 14, 10);
+    layout->setSpacing(4);
+
+    auto *header = new QHBoxLayout;
+    header->setContentsMargins(0, 0, 0, 0);
+    header->setSpacing(8);
+    m_heading = new QLabel(tr("已自动执行"), this);
+    m_heading->setObjectName(QStringLiteral("agentAutoExecutedTitle"));
+    QFont headingFont = Theme::textFont(m_heading->font(), Theme::TextRole::Caption);
+    headingFont.setWeight(QFont::DemiBold);
+    m_heading->setFont(headingFont);
+    header->addWidget(m_heading);
+    header->addStretch(1);
+
+    m_undoButton = new QPushButton(this);
+    m_undoButton->setObjectName(QStringLiteral("agentAutoExecutedUndoButton"));
+    m_undoButton->setCursor(Qt::PointingHandCursor);
+    Theme::markButton(m_undoButton, Theme::ButtonKind::Ghost);
+    connect(m_undoButton, &QPushButton::clicked, this, [this] {
+        if (!m_card.undone && m_card.canUndo) emit undoRequested(m_card.id);
+    });
+    header->addWidget(m_undoButton);
+    layout->addLayout(header);
+
+    m_tool = new QLabel(this);
+    m_tool->setObjectName(QStringLiteral("agentAutoExecutedTool"));
+    QFont toolFont = Theme::textFont(m_tool->font(), Theme::TextRole::Body);
+    toolFont.setWeight(QFont::DemiBold);
+    m_tool->setFont(toolFont);
+    m_tool->setWordWrap(true);
+    layout->addWidget(m_tool);
+
+    m_summary = new QLabel(this);
+    m_summary->setObjectName(QStringLiteral("agentAutoExecutedSummary"));
+    m_summary->setWordWrap(true);
+    m_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(m_summary);
+
+    m_error = new QLabel(this);
+    m_error->setObjectName(QStringLiteral("agentAutoExecutedError"));
+    m_error->setWordWrap(true);
+    m_error->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_error->hide();
+    layout->addWidget(m_error);
+
+    const auto applyTheme = [this] {
+        const Theme::Tokens t = Theme::tokens();
+        m_heading->setStyleSheet(
+            QStringLiteral("color: %1;")
+                .arg(Theme::textTone(t.accentInk, t.deep).name(QColor::HexArgb)));
+        m_tool->setStyleSheet(QStringLiteral("color: %1;").arg(t.text.name(QColor::HexArgb)));
+        m_summary->setStyleSheet(
+            QStringLiteral("color: %1;").arg(t.secondary.name(QColor::HexArgb)));
+        m_error->setStyleSheet(
+            QStringLiteral("color: %1;")
+                .arg(Theme::textTone(t.dangerInk, t.danger).name(QColor::HexArgb)));
+    };
+    applyTheme();
+    Theme::follow(this, applyTheme);
+    refresh();
+}
+
+void AgentAutoExecutedCard::setCard(const AgentView::AutoExecutedCard &card) {
+    m_card = card;
+    setProperty("recordId", card.id);
+    refresh();
+}
+
+void AgentAutoExecutedCard::refresh() {
+    m_tool->setText(m_card.displayName.isEmpty() ? m_card.toolName : m_card.displayName);
+    m_summary->setText(m_card.summary);
+    m_summary->setVisible(!m_card.summary.isEmpty());
+
+    const bool showButton = m_card.canUndo || m_card.undone;
+    m_undoButton->setVisible(showButton);
+    if (m_card.undone) {
+        m_undoButton->setText(tr("已还原"));
+        m_undoButton->setEnabled(false);
+    } else if (m_card.canUndo) {
+        m_undoButton->setText(m_card.undoLabel.isEmpty() ? tr("还原") : m_card.undoLabel);
+        m_undoButton->setEnabled(true);
+    }
+
+    m_error->setText(m_card.errorText);
+    m_error->setVisible(!m_card.errorText.isEmpty());
+}
+
+void AgentAutoExecutedCard::paintEvent(QPaintEvent *) {
     paintAgentSoftPanel(this, 10);
 }

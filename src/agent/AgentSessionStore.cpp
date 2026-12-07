@@ -166,6 +166,9 @@ bool AgentSessionStore::save(const AgentSession &session, bool snapshot, QString
                      {QStringLiteral("usage"), session.usage.toJson()},
                      {QStringLiteral("usageRequestCount"), session.usageRequestCount},
                      {QStringLiteral("pendingApproval"), session.pendingApproval}};
+    if (!session.autoExecuted.isEmpty()) {
+        body.insert(QStringLiteral("autoExecuted"), session.autoExecuted);
+    }
     QByteArray plain = QJsonDocument(body).toJson(QJsonDocument::Indented);
     if (plain.size() > maxBodyBytes()) {
         if (problem != nullptr) {
@@ -285,6 +288,7 @@ bool AgentSessionStore::load(const QString &sessionId, AgentSession *session, QS
     loaded.usage = Agent::Usage::fromJson(root.value(QStringLiteral("usage")).toObject());
     loaded.usageRequestCount = qMax(qint64{0}, root.value(QStringLiteral("usageRequestCount")).toInteger());
     loaded.pendingApproval = root.value(QStringLiteral("pendingApproval")).toObject();
+    loaded.autoExecuted = root.value(QStringLiteral("autoExecuted")).toArray();
 
     // 两次提交之间崩溃：正文是真相，元数据按正文重算（不删原文件）。
     const QString actualSha = sha256Hex(stored);

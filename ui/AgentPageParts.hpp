@@ -16,6 +16,8 @@
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QLineEdit>
+#include <QList>
+#include <QPointer>
 #include <QSize>
 #include <QStyledItemDelegate>
 
@@ -94,19 +96,35 @@ protected:
     void paintEvent(QPaintEvent *) override;
 };
 
-/// 右上角 ⋯ 菜单与实例下拉共用的小浮层：`Qt::Popup` 顶层窗，底是 Popups 那块磨砂面，
-/// 行是 34 高、圆角 8 的扁平按钮（选中 = 强调淡底 + 强调字，不打勾；危险项红字）。
+/// 右上角 ⋯ 菜单、实例下拉与权限档下拉共用的小浮层：`Qt::Popup` 顶层窗，底是 Popups 那块磨砂面，
+/// 支持单行按钮（34 高）与双行说明选项（标题 + 折行说明 + 选中勾选），并支持方向键/回车/Esc 键盘操作。
 class PopMenu final : public QFrame {
 public:
     explicit PopMenu(QWidget *owner, const QString &name, int width);
     QPushButton *addRow(const QString &name, const QString &icon, const QString &text, bool on = false,
                         bool danger = false);
+    QPushButton *addOptionRow(const QString &name, const QString &title, const QString &description,
+                              bool on = false);
     void addHead(const QString &text);
     void addDivider();
     /// 贴在锚点下方 6px、右缘对齐锚点，出不了窗口。
     void popBelow(QWidget *anchor);
+    /// 贴在锚点上方 6px、左缘对齐锚点（上方放不下时自动翻到下方），出不了窗口。
+    void popAbove(QWidget *anchor);
+    /// 把键盘焦点放到指定选项行（空则选第一条可用行）。
+    void focusRow(QPushButton *row = nullptr);
+
 protected:
     void paintEvent(QPaintEvent *) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    bool handleKey(QKeyEvent *event);
+    void moveFocus(int delta);
+
+    QList<QPushButton *> m_rows;
+    QPointer<QWidget> m_anchor;
 };
 
 /// 图标钮（新建 / ⋯ / ⚙）：Ghost、定边长、字进悬停提示。

@@ -369,6 +369,9 @@ MainWindow::MainWindow(QWidget *parent)
             }
             return list;
         });
+        // #317 E5：「已自动执行」卡的「删除此实例」必须走启动器现有删除流程（含确认框与占用闸）。
+        m_agentController->setDeleteInstanceHandler(
+            [this](const QString &instanceId) { return confirmDeleteInstance(instanceId); });
         connect(m_ui->getTabWidget(), &QTabWidget::currentChanged, m_agentController,
                 [this](int index) {
                     if (index != MainWindowUI::agentTabIndex()) {
