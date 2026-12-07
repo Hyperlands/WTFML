@@ -48,6 +48,10 @@ void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
                 if (result.status == AgentToolResult::Status::Pending) return;
             }
             observeResult(call, &result);
+            if (m_pendingAutoExecuted.remove(call.id) &&
+                result.status == AgentToolResult::Status::Ok) {
+                notifyAutoExecuted(call, result);
+            }
             if (m_workflow != nullptr) m_workflow->recordResult(call, result);
             if (m_sink) m_sink(call, result);
         });
@@ -95,28 +99,43 @@ void AgentCompositeToolEngine::observeResult(const Agent::ToolCall &call,
     }
 }
 
+void AgentCompositeToolEngine::notifyAutoExecuted(const Agent::ToolCall &call,
+                                                  const AgentToolResult &result) const {
+    if (!m_autoExecutedSink) return;
+    m_autoExecutedSink(AgentApprovalPolicy::buildAutoExecutedRecord(
+        call, result, m_autoSafeSessionId, m_autoSafeInstanceId));
+}
+
 AgentToolResult AgentCompositeToolEngine::applyAllowance(const Agent::ToolCall &call,
                                                          const AgentToolResult &result,
                                                          AgentToolEngine *engine) {
     if (engine == nullptr) return result;
-    const AgentToolSpec spec = AgentToolRegistry::find(call.name);
-    const bool approvable = spec.risk == AgentRisk::Write || spec.risk == AgentRisk::Destructive ||
+    const QString internal = AgentToolRegistry::internalName(call.name);
+    const AgentToolSpec spec = AgentToolRegistry::find(internal);
+    const bool planApproval = internal == QStringLiteral("workflow.submitPlan") ||
+                              internal == QStringLiteral("workflow.amendPlan");
+    const bool approvable = planApproval || spec.risk == AgentRisk::Write ||
+                            spec.risk == AgentRisk::Destructive ||
                             spec.risk == AgentRisk::Command;
-    // 只读、外发读与外部 MCP 不归计划/Auto-safe 管：它们各自要自己的确认。
+    // 只读（计划提交/修订除外）、外发读与外部 MCP 不归复合层替点「允许」：它们各自按策略判。
     if (!approvable) return result;
     const AgentApprovalPolicy::Context context = policyContext(call, false);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, context);
     if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         AgentToolResult pending = result;
-        // Auto-safe 的拒绝理由是卡上那句话；计划外逐次确认沿用工具自己的摘要。
-        if (!verdict.reason.isEmpty() && context.autoSafeEnabled) {
+        // 自动审批/完全访问下因底线或范围外退回逐次确认时，把原因附到卡上。
+        const bool showReason = context.autoSafeEnabled ||
+                                context.permissionMode != AgentPermissionMode::Ask;
+        if (!verdict.reason.isEmpty() && showReason) {
             pending.approval.insert(QStringLiteral("autoSafeReason"), verdict.reason);
         }
         return pending;
     }
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        // Auto-safe 是用户授权的范围：越出了就是「用户/策略拒绝」。计划覆盖与只读各自在那一边判。
-        if (!context.autoSafeEnabled) return result;
+        if (verdict.blockKind != AgentApprovalPolicy::BlockKind::AutoSafeDeny &&
+            !context.autoSafeEnabled) {
+            return result;
+        }
         const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
         if (!approvalId.isEmpty()) engine->discardApproval(approvalId);
         AgentToolResult denied;
@@ -131,7 +150,9 @@ AgentToolResult AgentCompositeToolEngine::applyAllowance(const Agent::ToolCall &
                                   {QStringLiteral("autoSafeDenied"), true},
                                   {QStringLiteral("cardReason"), verdict.playerReason},
                                   {QStringLiteral("autoSafeReason"), verdict.reason}};
-        m_autoSafe->record(call, denied, 0, QDateTime::currentDateTimeUtc());
+        if (m_autoSafe != nullptr && m_autoSafe->enabled()) {
+            m_autoSafe->record(call, denied, 0, QDateTime::currentDateTimeUtc());
+        }
         return denied;
     }
     const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
@@ -140,6 +161,13 @@ AgentToolResult AgentCompositeToolEngine::applyAllowance(const Agent::ToolCall &
         m_autoSafe->record(call, resolved, verdict.autoSafeLaunches, QDateTime::currentDateTimeUtc());
     }
     observeResult(call, &resolved);
+    if (verdict.fullAccessApplied) {
+        if (resolved.status == AgentToolResult::Status::Pending) {
+            if (!call.id.isEmpty()) m_pendingAutoExecuted.insert(call.id);
+        } else if (resolved.status == AgentToolResult::Status::Ok) {
+            notifyAutoExecuted(call, resolved);
+        }
+    }
     return resolved;
 }
 
@@ -176,6 +204,8 @@ AgentApprovalPolicy::Context AgentCompositeToolEngine::policyContext(const Agent
     AgentApprovalPolicy::Context context;
     context.sessionId = m_autoSafeSessionId;
     context.instanceId = m_autoSafeInstanceId;
+    context.strictEgress = m_strictEgress;
+    context.permissionMode = m_permissionMode;
     context.skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
     context.checkWorkflowGate = workflowGate;
     context.workflowActive = workflowGate && m_workflow != nullptr && m_workflow->active();
@@ -336,6 +366,7 @@ AgentToolResult AgentCompositeToolEngine::resolveApprovalInternal(const QString 
 void AgentCompositeToolEngine::cancelPending() {
     m_approvalOwner.clear();
     m_approvalCalls.clear();
+    m_pendingAutoExecuted.clear();
     for (AgentToolEngine *engine : m_engines) engine->cancelPending();
 }
 

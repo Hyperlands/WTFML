@@ -46,6 +46,8 @@ public:
     /// 没有会话时先打开、之后在 `onSend` 里补建出会话：只在 sessionId 还空着时认领新会话。
     /// @returns 认领了没有（已有会话时不动，返回 false）。
     bool adoptSession(const QString &sessionId);
+    /// 首次实例工具调用锁上实例时认领（只在 instanceId 还空着时绑，不清空本次记账）。
+    bool adoptInstance(const QString &instanceId);
     /// @param reason 写进审计（用户关闭 / 换模式 / 换会话 / 过期 / 复核失败）。
     void disable(const QDateTime &now, const QString &reason = QString());
     bool enabled() const { return m_enabled; }
@@ -59,6 +61,7 @@ public:
     /// 要延续它只能走 `adoptSession()`。
     bool revalidate(const QString &sessionId, const QString &instanceId);
     QString sessionId() const { return m_sessionId; }
+    QString instanceId() const { return m_instanceId; }
     QString transactionId() const { return m_transactionId; }
     QString workspaceId() const { return m_workspaceId; }
     /// 本次事务共启动了几次（只给审计与界面看，不参与判定）。

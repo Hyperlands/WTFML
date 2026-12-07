@@ -243,10 +243,17 @@ AgentToolResult AgentPlayToolEngine::invoke(const Agent::ToolCall &call) {
     Agent::ToolCall routed = call;
     routed.name = internal;
     if (internal != QStringLiteral("play.instances") && internal != QStringLiteral("play.install")) {
-        const AgentApprovalPolicy::Context policyContext;
+        AgentApprovalPolicy::Context policyContext;
+        policyContext.permissionMode = m_permissionMode;
+        policyContext.strictEgress = m_strictEgress;
         const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(routed, policyContext);
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
             return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
+        if (verdict.action == AgentApprovalPolicy::Action::AskUser &&
+            (internal == QStringLiteral("play.searchModpacks") ||
+             internal == QStringLiteral("play.modpackVersions"))) {
+            return platformQueryApproval(routed);
         }
     }
     if (internal == QStringLiteral("play.instances")) return handleInstances(routed);
@@ -289,6 +296,8 @@ AgentToolResult AgentPlayToolEngine::handleInstances(const Agent::ToolCall &call
     request.content = QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     AgentApprovalPolicy::Context policyContext;
+    policyContext.permissionMode = m_permissionMode;
+    policyContext.strictEgress = m_strictEgress;
     policyContext.hasEgressDecision = true;
     policyContext.egressDecision = egress.decision;
     policyContext.egressReason = egress.reason;
@@ -672,9 +681,46 @@ AgentToolResult AgentPlayToolEngine::handleInstall(const Agent::ToolCall &call) 
     return result;
 }
 
+AgentToolResult AgentPlayToolEngine::platformQueryApproval(const Agent::ToolCall &call) {
+    const bool isSearch = call.name == QStringLiteral("play.searchModpacks");
+    PendingInstall pending;
+    pending.kind =
+        isSearch ? PendingInstall::Kind::SearchModpacks : PendingInstall::Kind::ModpackVersions;
+    pending.call = call;
+    pending.arguments = call.arguments;
+    const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_pending.insert(approvalId, pending);
+    const QString displayName =
+        isSearch ? QCoreApplication::translate("AgentPlayToolEngine", "搜索整合包")
+                 : QCoreApplication::translate("AgentPlayToolEngine", "查看整合包版本");
+    const QString summary =
+        isSearch
+            ? QCoreApplication::translate("AgentPlayToolEngine", "向平台搜索整合包：%1")
+                  .arg(call.arguments.value(QStringLiteral("query")).toString().trimmed())
+            : QCoreApplication::translate("AgentPlayToolEngine", "向平台查询整合包版本：%1")
+                  .arg(call.arguments.value(QStringLiteral("projectId")).toString().trimmed());
+    QJsonObject request = AgentApprovalPolicy::request(
+        call.name, displayName, QString(), summary, QString(), QString(),
+        QCoreApplication::translate("AgentPlayToolEngine", "只做平台只读查询，不修改本地文件。"),
+        QJsonObject{{QStringLiteral("kind"), QStringLiteral("platform-query")},
+                    {QStringLiteral("decision"), QStringLiteral("confirm")},
+                    {QStringLiteral("reason"),
+                     QCoreApplication::translate("AgentPlayToolEngine", "向整合包平台发起查询")},
+                    {QStringLiteral("redactionHits"), 0}},
+        m_strictEgress);
+    request.insert(QStringLiteral("approvalId"), approvalId);
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::ApprovalRequired;
+    result.summary = summary;
+    result.approval = request;
+    return result;
+}
+
 AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
                                                     const QJsonObject &rows) {
-    const AgentApprovalPolicy::Context policyContext;
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.permissionMode = m_permissionMode;
+    policyContext.strictEgress = m_strictEgress;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
@@ -741,13 +787,22 @@ AgentToolResult AgentPlayToolEngine::resolveApproval(const QString &approvalId, 
     }
     const PendingInstall pending = m_pending.take(approvalId);
     if (!approved) {
-        AgentToolResult result =
-            errorResult(Agent::ErrorKind::ApprovalDenied, QCoreApplication::translate("AgentPlayToolEngine", "用户拒绝了本次安装。"));
+        AgentToolResult result = errorResult(
+            Agent::ErrorKind::ApprovalDenied,
+            pending.kind == PendingInstall::Kind::Install
+                ? QCoreApplication::translate("AgentPlayToolEngine", "用户拒绝了本次安装。")
+                : QCoreApplication::translate("AgentPlayToolEngine", "用户拒绝了本次查询。"));
         result.data = QJsonObject{{QStringLiteral("denied"), true}};
         return result;
     }
     if (m_host == nullptr) {
         return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentPlayToolEngine", "启动游戏宿主未接入。"));
+    }
+    if (pending.kind == PendingInstall::Kind::SearchModpacks) {
+        return handleSearchModpacks(pending.call);
+    }
+    if (pending.kind == PendingInstall::Kind::ModpackVersions) {
+        return handleModpackVersions(pending.call);
     }
     const Agent::ToolCall call = pending.call;
     m_async.insert(call.id, call);

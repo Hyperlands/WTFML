@@ -14,6 +14,13 @@
 #include <QList>
 #include <QString>
 
+/// 智能体权限档（#317）：全局一份，存在 `Agent/PermissionMode`，缺省 Auto。
+enum class AgentPermissionMode {
+    Ask,   ///< 逐项确认（"ask"）
+    Auto,  ///< 自动审批（"auto"，缺省）
+    Full,  ///< 完全访问（"full"）
+};
+
 struct AgentProviderProfile {
     QString id = QStringLiteral("default");
     QString name = QCoreApplication::translate("AgentSettings", "默认模型服务");
@@ -66,6 +73,11 @@ public:
     static AgentProviderProfile profile(const QString &profileId);
     static bool strictEgress();
     static void setStrictEgress(bool strict);
+    /// 全局权限档（`Agent/PermissionMode`：ask / auto / full，缺省 auto）。
+    static AgentPermissionMode permissionMode();
+    static void setPermissionMode(AgentPermissionMode mode);
+    static QString permissionModeKey(AgentPermissionMode mode);
+    static AgentPermissionMode permissionModeFromKey(const QString &key);
     static QString activeProfileId();
     static void setActiveProfileId(const QString &profileId);
 
@@ -86,4 +98,5 @@ public:
     static QString profilesKey() { return QStringLiteral("Agent/Profiles"); }
     static QString activeKey() { return QStringLiteral("Agent/ActiveProfile"); }
     static QString strictEgressKey() { return QStringLiteral("Agent/StrictEgress"); }
+    static QString permissionModeSettingKey() { return QStringLiteral("Agent/PermissionMode"); }
 };

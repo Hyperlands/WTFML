@@ -35,6 +35,7 @@ AgentApprovalPolicy::Context policyContext(const AgentToolContext &context, bool
     policy.sessionId = context.sessionId;
     policy.instanceId = context.instanceId;
     policy.strictEgress = strictEgress;
+    policy.permissionMode = context.permissionMode;
     policy.checkPreconditions = false;
     return policy;
 }

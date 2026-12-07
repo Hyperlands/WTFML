@@ -68,6 +68,7 @@ AgentApprovalPolicy::Context policyContext(const AgentToolContext &context,
     policy.sessionId = context.sessionId;
     policy.instanceId = context.instanceId;
     policy.strictEgress = strictEgress;
+    policy.permissionMode = context.permissionMode;
     policy.hasEgressDecision = true;
     policy.egressDecision = egress.decision;
     policy.egressReason = egress.reason;

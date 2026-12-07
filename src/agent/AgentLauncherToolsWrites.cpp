@@ -19,9 +19,11 @@
 #include "util/AppPaths.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
 
@@ -34,6 +36,7 @@ AgentApprovalPolicy::Context policyContext(const AgentToolContext &context, bool
     policy.sessionId = context.sessionId;
     policy.instanceId = context.instanceId;
     policy.strictEgress = strictEgress;
+    policy.permissionMode = context.permissionMode;
     policy.checkPreconditions = false;
     return policy;
 }
@@ -805,11 +808,14 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         out.summary = QCoreApplication::translate("AgentLauncherTools",
                                                   "已装好加载器 %1 %2；要用它请再调 loader.attach。")
                           .arg(pending.loaderKind, pending.loaderVersion);
+        const QString finalLoaderId = !installedId.isEmpty() ? installedId : expectedId;
         out.data = QJsonObject{
             {QStringLiteral("loaderKind"), pending.loaderKind},
             {QStringLiteral("loaderVersion"), pending.loaderVersion},
             {QStringLiteral("minecraftVersion"), pending.minecraftVersion},
             {QStringLiteral("targetVersionId"), expectedId},
+            {QStringLiteral("installedLoaderId"), finalLoaderId},
+            {QStringLiteral("createdNewDir"), mayOwnTarget},
             {QStringLiteral("installRecordId"), record.id},
             {QStringLiteral("verified"), verified},
             {QStringLiteral("attached"), false},
@@ -827,14 +833,59 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         return out;
     }
     case Pending::Kind::LoaderRollback: {
+        const AgentLoaderTransaction::Record record =
+            AgentLoaderTransaction::load(pending.recordId);
+        // 写回前先给当前 versions/<id>/<id>.json 存一份可校验快照，保证完全访问下可一键还原。
+        QString preRollbackRecordId;
+        if (!record.id.isEmpty() && !record.relativeJsonPath.isEmpty()) {
+            const QString target = AppPaths::minecraftDir() + QLatin1Char('/') +
+                                   record.relativeJsonPath;
+            QFile current(target);
+            const bool currentExists = current.open(QIODevice::ReadOnly);
+            const QByteArray currentBytes = currentExists ? current.readAll() : QByteArray();
+            if (currentExists) current.close();
+            const QString currentSha =
+                currentExists
+                    ? QString::fromLatin1(
+                          QCryptographicHash::hash(currentBytes, QCryptographicHash::Sha256)
+                              .toHex())
+                    : QString();
+            const bool willModify = record.oldSha256.isEmpty()
+                                        ? currentExists
+                                        : (!currentExists || currentSha != record.oldSha256);
+            if (willModify) {
+                QString currentLoaderId;
+                if (currentExists) {
+                    currentLoaderId = QJsonDocument::fromJson(currentBytes)
+                                          .object()
+                                          .value(QStringLiteral("inheritsFrom"))
+                                          .toString();
+                }
+                AgentLoaderTransaction::Record preRecord;
+                QString prepProblem;
+                if (!AgentLoaderTransaction::prepare(record.instanceId, record.relativeJsonPath,
+                                                     currentBytes, currentExists, currentLoaderId,
+                                                     record.oldLoaderId, &preRecord,
+                                                     &prepProblem)) {
+                    return errorResult(Agent::ErrorKind::ToolError, prepProblem,
+                                       QStringLiteral("integrity_failure"));
+                }
+                // 标为 pre_rollback：不干扰 latestForInstance()，但 restore(preRollbackRecordId) 可还原。
+                AgentLoaderTransaction::setState(preRecord.id, QStringLiteral("pre_rollback"),
+                                                 QString(), nullptr);
+                preRollbackRecordId = preRecord.id;
+            }
+        }
         bool already = false;
         QString problem;
         if (!AgentLoaderTransaction::restore(pending.recordId, &already, &problem)) {
+            if (!preRollbackRecordId.isEmpty()) {
+                AgentLoaderTransaction::setState(preRollbackRecordId, QStringLiteral("failed"),
+                                                 problem, nullptr);
+            }
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("not_found"));
         }
-        const AgentLoaderTransaction::Record record =
-            AgentLoaderTransaction::load(pending.recordId);
         AgentLoaderTransaction::setState(pending.recordId, QStringLiteral("rolled_back"), QString(),
                                          nullptr);
         AgentToolResult out;
@@ -855,6 +906,9 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                         QStringLiteral("libraries/")}},
             {QStringLiteral("cleanupRequired"), false},
             {QStringLiteral("recordId"), record.id}};
+        if (!preRollbackRecordId.isEmpty()) {
+            out.data.insert(QStringLiteral("preRollbackRecordId"), preRollbackRecordId);
+        }
         return out;
     }
     case Pending::Kind::ResourceInstall:

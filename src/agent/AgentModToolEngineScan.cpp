@@ -277,6 +277,7 @@ AgentToolResult AgentModToolEngine::deliverRead(const AgentToolContext &context,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     policyContext.hasEgressDecision = true;
     policyContext.egressDecision = egress.decision;
     policyContext.egressReason = egress.reason;

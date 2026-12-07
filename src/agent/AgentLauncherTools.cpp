@@ -426,6 +426,7 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     policy.sessionId = context.sessionId;
     policy.instanceId = context.instanceId;
     policy.strictEgress = context.strictEgress || m_strictEgress;
+    policy.permissionMode = context.permissionMode;
     policy.hasEgressDecision = true;
     policy.egressDecision = egress.decision;
     policy.egressReason = egress.reason;

@@ -18,6 +18,7 @@
 #include <QHash>
 #include <QList>
 #include <QPair>
+#include <QSet>
 #include <QString>
 
 #include <functional>
@@ -37,6 +38,13 @@ public:
         m_autoSafeSessionId = sessionId;
         m_autoSafeInstanceId = instanceId;
     }
+    /// 当前权限档（#317）：控制器从 `AgentSettings::permissionMode()` 同步。
+    void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
+    AgentPermissionMode permissionMode() const { return m_permissionMode; }
+    void setStrictEgress(bool strict) { m_strictEgress = strict; }
+    /// 完全访问档自动执行完成后的回调：产出工具名、摘要与还原句柄，供控制器发信号给界面。
+    using AutoExecutedSink = std::function<void(const AgentApprovalPolicy::AutoExecutedRecord &)>;
+    void setAutoExecutedSink(AutoExecutedSink sink) { m_autoExecutedSink = std::move(sink); }
     /// 本处置的活动事务 {transactionId, workspaceId}；没有就回 {}。由控制器从任务状态现查
     /// （#209 B2-3）：Auto-safe 不再自己留一份会和任务状态分叉的事务副本。
     using TransactionSource = std::function<QPair<QString, QString>()>;
@@ -83,14 +91,19 @@ private:
                                             bool sessionScope);
     /// 记审计需要的节点：repair.begin 绑事务、repair.verify 记验证、repair.finish 收尾写审计。
     void observeResult(const Agent::ToolCall &call, AgentToolResult *result);
+    void notifyAutoExecuted(const Agent::ToolCall &call, const AgentToolResult &result) const;
 
     QList<AgentToolEngine *> m_engines;
     AgentWorkflow *m_workflow = nullptr;
     AgentAutoSafe::Authorizer *m_autoSafe = nullptr;
     QString m_autoSafeSessionId;
     QString m_autoSafeInstanceId;
+    AgentPermissionMode m_permissionMode = AgentPermissionMode::Ask;
+    bool m_strictEgress = false;
     TransactionSource m_transactionSource;
+    AutoExecutedSink m_autoExecutedSink;
     QHash<QString, AgentToolEngine *> m_approvalOwner;
     QHash<QString, Agent::ToolCall> m_approvalCalls;
+    QSet<QString> m_pendingAutoExecuted;
     AgentToolSink m_sink;
 };

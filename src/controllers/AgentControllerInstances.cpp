@@ -94,7 +94,7 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
     // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。
     lockCrashInstance(instanceId);
     // 崩溃转发是新的一次处置：盘上记 new_crash 起因并写入 crashKey，实例归属取刚锁上的那台。
-    startIncident(AgentRepairState::Reason::kNewCrash, /*keepAutoSafe=*/false, crashKey);
+    startIncident(AgentRepairState::Reason::kNewCrash, crashKey);
     flushSave(true);
     refreshSessions();
     refreshChipBar();
@@ -105,9 +105,6 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
            "批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。"
            "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
             .arg(crashInstanceLabel(instanceId), context.left(6000));
-    // Auto-safe 那一问必须排在 onSend **之前**：onSend 一发出，Loop 立刻开始流式请求，
-    // 覆盖层随即被审批卡占住，这时候再 ask() 会直接返回 -1（用户看到的就是"弹了但开了没反应"）。
-    offerAutoSafeForCrash();
     m_page->composer()->setPlainText(prompt);
     m_page->composer()->setFocus(Qt::OtherFocusReason);
     onSend(prompt);
@@ -148,38 +145,6 @@ void AgentController::lockCrashInstance(const QString &instanceId) {
     }
 }
 
-void AgentController::offerAutoSafeForCrash() {
-    if (m_page == nullptr || m_overlay == nullptr) return;
-    // 验证工程会主动制造崩溃并点这条入口；那里只量会话/模式/实例，不等人点卡片。
-    if (qEnvironmentVariableIntValue("WTFML_SUPPRESS_AGENT_PROMPT") == 1
-        || (QCoreApplication::instance() != nullptr
-            && QCoreApplication::instance()->property("wtfml.suppressAgentPrompt").toBool())) {
-        return;
-    }
-    const QString skill = m_workflow.skill().id;
-    // 只有崩溃转发这条入口会问；那时技能一定是 crash-rescue（模组维护模式已随 #209 删除）。
-    if (skill != QStringLiteral("crash-rescue")) return;
-    if (m_autoSafe.enabled()) return;
-    const int choice = InlineMessage::ask(
-        m_overlay, MessageKind::Question,
-        QCoreApplication::translate("AgentController", "是否开启 Auto-safe"),
-        QCoreApplication::translate(
-            "AgentController",
-            "开启后，隔离副本内的修改与测试启动不再逐步确认，本次对话内持续有效；"
-            "验证失败将自动回滚，修复应用到原实例前仍需确认一次。\n\n"
-            "Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。\n\n"
-            "不开启也可修复：批准修复计划后，计划内的步骤不再逐一确认。"),
-        QStringList{QCoreApplication::translate("AgentController", "开启 Auto-safe"),
-                    QCoreApplication::translate("AgentController", "逐步确认")},
-        1 /* 默认落在「逐步确认」：这是 D12 的默认关 */, -1);
-    if (choice != 0) return;
-    if (!enableAutoSafeForCurrentSession()) {
-        // 开着没反应是最糟的反馈：失败原因已经在 showNotice 里写过，这里再进日志留一条。
-        AgentSessionLog::append(m_session.meta.id, QStringLiteral("autosafe"),
-                                QStringLiteral("enable failed (from crash prompt)"));
-    }
-}
-
 void AgentController::setInstanceContextProvider(InstanceProvider provider) {
     m_instanceProvider = std::move(provider);
     m_useTestInstance = false;
@@ -207,6 +172,7 @@ AgentToolContext AgentController::toolContext(QString *problem) {
     context.skillId = m_workflow.skill().id;
     context.providerHost = QUrl(m_profile.baseUrl).host();
     context.strictEgress = AgentSettings::strictEgress();
+    context.permissionMode = m_permissionMode;
     if (context.sessionId.isEmpty()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentController", "新建会话后再使用文件工具。");
@@ -276,8 +242,8 @@ AgentInstanceInfo AgentController::lockedInstance() const {
 }
 
 void AgentController::updateInstanceChip() {
-    // 会话或实例刚变过：把这两个值同步给 Auto-safe 的复核（换一个就失效）。
-    syncAutoSafeContext();
+    // 会话或实例变化后按当前权限档同步 Auto-safe 绑定与复合引擎上下文。
+    syncAutoSafeForPermissionMode();
     if (m_page == nullptr) return;
     const AgentInstanceLock &lock = m_session.meta.instanceLock;
     m_page->setInstanceChip(AgentInstanceLocks::chipText(lock, lock.isValid() ? lockedInstance() : homeInstance()),

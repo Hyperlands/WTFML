@@ -364,6 +364,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
 
     if (internal == QStringLiteral("mods.dependencyGraph")) {
         return handleDependencyGraph(call, context);
@@ -428,6 +429,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             if (const auto *versions = m_versions.object(pending.versionCacheKey)) {
                 return versionPage(pending, *versions);
             }
+        }
+        if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+            return startVersionList(pending);
         }
         return approvalRequired(pending, QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
                                 summary, summary, QString(), egress);
@@ -524,6 +528,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
             return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
         }
+        if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+            return startResolveProject(pending);
+        }
         return approvalRequired(pending,
                                 QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
                                 QCoreApplication::translate("AgentModToolEngine",
@@ -581,6 +588,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             AgentApprovalPolicy::decide(call, policyContext);
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
             return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
+        if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+            return startResolveSet(pending);
         }
         return approvalRequired(
             pending, QCoreApplication::translate("AgentModToolEngine", "求解兼容版本集"),
