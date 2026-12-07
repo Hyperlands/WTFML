@@ -42,4 +42,17 @@ inline bool better(qint64 currentBytesPerSecond, qint64 probeBytes, qint64 probe
            probeMs <= 6000 && double(probeBytes) * 1000 / probeMs >=
                                    qMax<qint64>(192 * 1024, currentBytesPerSecond * 3);
 }
+/// 只比较预计至少还要一分钟的尾段。
+inline bool shouldCompareTail(qint64 remaining, qint64 rate) {
+    return rate > 0 && remaining > 0 && remaining / rate >= 60;
+}
+
+/// 备用源即使需要重下整份文件，预计也要比继续等待快一倍才切换。
+inline bool tailSwitchSavesTime(qint64 remaining, qint64 total, qint64 currentRate,
+                                qint64 sampleBytes, qint64 sampleMs) {
+    if (!shouldCompareTail(remaining, currentRate) || sampleBytes <= 0 || sampleMs <= 0) return false;
+    const double currentSeconds = double(remaining) / currentRate;
+    const double alternateSeconds = double(total) * sampleMs / sampleBytes / 1000.0;
+    return 2 * (alternateSeconds + 6) < currentSeconds;
+}
 } // namespace SlowSourcePolicy

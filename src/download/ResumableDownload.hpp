@@ -88,6 +88,7 @@ private:
     QString partPath(int index) const;
     qint64 partLength(int index) const;
     qint64 completedBytes() const;
+    qint64 receivedBytes() const;
     void emitProgress();
     void clearCacheFiles() const;
     /// 最后一层兜底：探测/分段阶段**长时间一点进展都没有**时，先补一次缺的段，再不行就
