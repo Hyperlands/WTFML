@@ -68,6 +68,11 @@ bool AgentSkillToolEngine::handles(const QString &internalName) const {
     return isSkillTool(internalName);
 }
 
+void AgentSkillToolEngine::setSkillLoadState(const QStringList &loadedIds, bool compacted) {
+    m_loadedSkills = loadedIds;
+    m_compacted = compacted;
+}
+
 AgentToolResult AgentSkillToolEngine::errorResult(Agent::ErrorKind kind, const QString &message,
                                                   const QString &errorCode) {
     AgentToolResult result;
@@ -112,6 +117,18 @@ AgentToolResult AgentSkillToolEngine::invoke(const Agent::ToolCall &call) {
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
+    if (!m_compacted && m_loadedSkills.contains(doc.id)) {
+        // 这个对话里前面已经附上过或加载过：正文就在上文，再回一遍只是白花 token（#317 E5）。
+        // 压缩之后不算：那段正文可能已经被摘要掉，模型需要真的一份来照着做。
+        result.summary = QCoreApplication::translate(
+            "AgentSkillToolEngine", "skill %1（v%2）在本对话前面已经附上或加载过，见上文，不再重复正文。")
+                             .arg(doc.id)
+                             .arg(doc.version);
+        result.data = QJsonObject{{QStringLiteral("id"), doc.id},
+                                  {QStringLiteral("version"), doc.version},
+                                  {QStringLiteral("alreadyLoaded"), true}};
+        return result;
+    }
     result.summary = QCoreApplication::translate("AgentSkillToolEngine", "已加载 skill：%1（v%2）")
                          .arg(doc.id)
                          .arg(doc.version);

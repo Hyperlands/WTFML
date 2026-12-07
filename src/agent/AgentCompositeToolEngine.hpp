@@ -64,6 +64,8 @@ public:
     void setCompletionSink(AgentToolSink sink) override;
     /// 一轮工具调用开始：往下转给每个子引擎（执行控制器靠它清掉上一批的同参复用表）。
     void beginToolBatch() override;
+    /// 会话内的 skill 记账往下转（只有 `skill.load` 用，见 `AgentToolEngine`）。
+    void setSkillLoadState(const QStringList &loadedIds, bool compacted) override;
 
     /// 当前错误/拒绝对话用的一句人话（给 UI 的提示用）。
 private:

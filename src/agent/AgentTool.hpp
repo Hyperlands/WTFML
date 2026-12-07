@@ -97,6 +97,12 @@ public:
     /// 一轮工具调用开始（模型刚回完一条带 `tool_calls` 的 assistant）。
     /// 「同一批里同参只执行一次」那种去重只能在本批内有效，下一批必须重新执行。
     virtual void beginToolBatch() {}
+    /// 会话内的 skill 记账（#317 E5）：已经附上或加载过的 id，以及会话是否压缩过。
+    /// `skill.load` 据此在重复请求时只回摘要；执行控制器每次派发前推一份，其余引擎忽略。
+    virtual void setSkillLoadState(const QStringList &loadedIds, bool compacted) {
+        Q_UNUSED(loadedIds);
+        Q_UNUSED(compacted);
+    }
 };
 
 class AgentToolRegistry {

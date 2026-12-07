@@ -64,6 +64,12 @@ void AgentCompositeToolEngine::beginToolBatch() {
     }
 }
 
+void AgentCompositeToolEngine::setSkillLoadState(const QStringList &loadedIds, bool compacted) {
+    for (AgentToolEngine *engine : std::as_const(m_engines)) {
+        if (engine != nullptr) engine->setSkillLoadState(loadedIds, compacted);
+    }
+}
+
 void AgentCompositeToolEngine::observeResult(const Agent::ToolCall &call,
                                              AgentToolResult *result) {
     if (m_autoSafe == nullptr || result == nullptr) return;
