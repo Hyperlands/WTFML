@@ -111,9 +111,12 @@ public:
     QIconEngine *clone() const override { return new PanelActionIconEngine(m_action); }
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override {
         const auto colors = Theme::tokens();
-        const QColor ink = mode == QIcon::Disabled ? colors.disabled
-            : m_action == 5 ? Theme::textTone(colors.dangerInk, colors.danger)
+        QColor ink = m_action == 5 ? Theme::textTone(colors.dangerInk, colors.danger)
             : m_action == 2 ? Theme::textTone(colors.accentInk, colors.primary) : colors.text;
+        if (mode == QIcon::Disabled) {
+            ink = colors.text;
+            ink.setAlphaF(0.38);
+        }
         panelActionIcon(m_action, ink).paint(painter, rect, Qt::AlignCenter, QIcon::Normal, state);
     }
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override {

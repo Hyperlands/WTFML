@@ -1167,6 +1167,41 @@ int UiThemeCheck(QApplication &app) {
             Theme::setSpec(savedSpec);
             Theme::apply(app);
         }
+        // #322：不可用按钮一律实线框 + 低透明度前景，不得使用虚线框。
+        {
+            const Theme::Spec savedSpec = Theme::current();
+            for (const QString &preset : {QStringLiteral("emerald"), QStringLiteral("ocean"), QStringLiteral("dark")}) {
+                Theme::setSpec(Theme::presetSpec(preset));
+                Theme::apply(app);
+                const QString globalSheet = app.styleSheet();
+                const int disabledPos = globalSheet.indexOf(QStringLiteral(":disabled"));
+                bool globalDashedDisabled = false;
+                for (int pos = disabledPos; pos >= 0; pos = globalSheet.indexOf(QStringLiteral(":disabled"), pos + 9)) {
+                    const int open = globalSheet.indexOf(QLatin1Char('{'), pos);
+                    const int close = open >= 0 ? globalSheet.indexOf(QLatin1Char('}'), open) : -1;
+                    if (open >= 0 && close > open &&
+                        globalSheet.mid(open, close - open).contains(QStringLiteral("dashed"), Qt::CaseInsensitive)) {
+                        globalDashedDisabled = true;
+                        break;
+                    }
+                }
+                expect(!globalDashedDisabled,
+                       "#322 global stylesheet never paints :disabled buttons with a dashed border");
+                for (Theme::ButtonKind kind : {Theme::ButtonKind::Neutral, Theme::ButtonKind::Accent,
+                                               Theme::ButtonKind::Danger}) {
+                    QPushButton btn(QStringLiteral("启用"));
+                    btn.setProperty("wtfmlModAction", true);
+                    Theme::markButton(&btn, kind);
+                    btn.setEnabled(false);
+                    const QString sheet = btn.styleSheet();
+                    expect(!sheet.contains(QStringLiteral("dashed"), Qt::CaseInsensitive) &&
+                               sheet.contains(QStringLiteral("border: 1px solid ")),
+                           "#322 wtfmlModAction disabled button uses 1px solid border in all themes");
+                }
+            }
+            Theme::setSpec(savedSpec);
+            Theme::apply(app);
+        }
         printf("Theme check: %d failure(s)\n", failures);
         return failures == 0 ? 0 : 1;
     

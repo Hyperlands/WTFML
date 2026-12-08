@@ -2091,9 +2091,11 @@ void syncKindButtonStyle(QWidget *button) {
     if (button->property("wtfmlModAction").toBool()) {
         const Tokens t = tokens();
         QColor border = t.secondary;
-        border.setAlphaF(.38);
-        sheet += QStringLiteral("QPushButton:disabled { background-color: transparent; color: %1; border: 1px dashed %2; }")
-                     .arg(t.disabled.name(QColor::HexArgb), border.name(QColor::HexArgb));
+        border.setAlphaF(.26);
+        QColor disabledText = t.text;
+        disabledText.setAlphaF(.38);
+        sheet += QStringLiteral("QPushButton:disabled { background-color: transparent; color: %1; border: 1px solid %2; }")
+                     .arg(disabledText.name(QColor::HexArgb), border.name(QColor::HexArgb));
     }
     if (sheet.isEmpty()) {
         if (button->property(kButtonKindStyledProperty).toBool()) {

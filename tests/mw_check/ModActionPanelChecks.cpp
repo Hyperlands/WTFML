@@ -210,6 +210,46 @@ int runModActionPanelChecks() {
               headerFolder->parentWidget() == headerMore->parentWidget() && !headerFolder->text().isEmpty(),
           "common action page pairs install, folder and maintenance actions");
     {
+        // #322：多选后不可用的「启用」「更新」按钮使用实线框 + 低透明度文字/图标，不再画虚线框。
+        list->clearSelection();
+        for (int row = 0; row < list->count(); ++row) {
+            if (!list->item(row)->data(InstanceFilesPage::disabledRole()).toBool()) {
+                list->item(row)->setSelected(true);
+                break;
+            }
+        }
+        QApplication::processEvents();
+        auto *enableBtn = page.selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::Enable));
+        auto *disableBtn = page.selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::Disable));
+        auto *updateBtn = page.selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::Update));
+        check(enableBtn && disableBtn && updateBtn && !enableBtn->isEnabled() && !updateBtn->isEnabled() &&
+                  disableBtn->isEnabled(),
+              "#322 selecting only an enabled mod disables Enable and Update while keeping Disable enabled");
+        const auto maxAlpha = [](const QImage &img) {
+            int peak = 0;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x) peak = qMax(peak, qAlpha(img.pixel(x, y)));
+            return peak;
+        };
+        for (QPushButton *btn : {enableBtn, updateBtn}) {
+            const QString sheet = btn->styleSheet();
+            check(!sheet.contains(QStringLiteral("dashed"), Qt::CaseInsensitive) &&
+                      sheet.contains(QStringLiteral("QPushButton:disabled")) &&
+                      sheet.contains(QStringLiteral("border: 1px solid ")),
+                  "#322 disabled batch action button uses a solid border instead of dashed");
+            const QImage normalIcon = btn->icon().pixmap(QSize(18, 18), QIcon::Normal).toImage();
+            const QImage disabledIcon = btn->icon().pixmap(QSize(18, 18), QIcon::Disabled).toImage();
+            check(maxAlpha(disabledIcon) > 0 && maxAlpha(disabledIcon) < maxAlpha(normalIcon),
+                  "#322 disabled batch action icon lowers opacity relative to enabled state");
+        }
+        const QImage disabledShot = enableBtn->grab().toImage();
+        all->click();
+        QApplication::processEvents();
+        const QImage enabledShot = enableBtn->grab().toImage();
+        check(enableBtn->isEnabled() && disabledShot != enabledShot,
+              "#322 disabled and enabled states of Enable button are visually distinct");
+    }
+    {
         list->setFocus();
         QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QApplication::sendEvent(list, &esc);
