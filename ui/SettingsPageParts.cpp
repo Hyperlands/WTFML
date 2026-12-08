@@ -340,7 +340,7 @@ SlidingTabs::SlidingTabs(QWidget *parent) : QWidget(parent) {
     setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_anim = new QVariantAnimation(this);
-    m_anim->setDuration(200);
+    m_anim->setDuration(Theme::segmentSlideMs());
     m_anim->setEasingCurve(QEasingCurve::OutCubic);
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_indicator = v.toRectF();

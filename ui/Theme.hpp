@@ -658,8 +658,11 @@ void markBadge(QLabel *label, BadgeTone tone);
 
 /// 分段（设计稿 .seg）：容器 fill-hover 底、圆角 12、内边距 3；段是可勾选的 QPushButton，
 /// 30 高、圆角 9、霞鹜文楷 14；勾上 = accent-soft 底 + accent 字。样式在 `widgetStyleSheet()`
-/// 里按属性挂（`wtfmlSegmented` / `wtfmlSegment`），这里只打属性、定高、互斥。
+/// 里按属性挂（`wtfmlSegmented` / `wtfmlSegment`），这里打属性、互斥，并在容器里垫一块选中滑块
+/// （objectName `wtfmlSegmentSlider`）：换段时滑过去，动效与设置页 `SlidingTabs` 一致。
 void markSegmented(QWidget *container, const QList<QPushButton *> &segments);
+/// 分段条选中滑块的滑动时长（毫秒）。`markSegmented()` 里的滑块和设置页的 `SlidingTabs` 共用这一个数。
+constexpr int segmentSlideMs() { return 200; }
 /// 开关（设计稿 .switch）：40×22 胶囊，勾上 = 强调色底 + 右侧圆钮。控件仍是那个 QCheckBox
 /// （objectName、toggled、text 都不变，text 只当无障碍名，不画）；行名由设置行左侧那一格写。
 void markSwitch(QCheckBox *box);

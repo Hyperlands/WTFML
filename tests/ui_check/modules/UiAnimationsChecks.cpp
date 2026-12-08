@@ -1,5 +1,7 @@
 #include "Support.hpp"
+#include <QHBoxLayout>
 #include <QScrollBar>
+#include <QThread>
 #include <QScrollArea>
 #include <QDir>
 #include <QFile>
@@ -592,6 +594,48 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
             check(briefScroll != nullptr && briefScroll->verticalScrollBar() != nullptr &&
                       briefScroll->verticalScrollBar()->maximum() == 0,
                   "短提示不需要滚动（不会无端多一条滚动条）");
+        }
+
+        // 分段条（Theme::markSegmented）：勾选换段时选中滑块从旧段滑到新段，和设置页 SlidingTabs 同一套动效。
+        {
+            QWidget strip;
+            auto *layout = new QHBoxLayout(&strip);
+            layout->setContentsMargins(3, 3, 3, 3);
+            layout->setSpacing(2);
+            QList<QPushButton *> buttons;
+            for (const QString &text : {QStringLiteral("客户端"), QStringLiteral("服务端"), QStringLiteral("预设")}) {
+                auto *button = new QPushButton(text, &strip);
+                layout->addWidget(button);
+                buttons.append(button);
+            }
+            Theme::markSegmented(&strip, buttons);
+            buttons.first()->setChecked(true);
+            strip.show();
+            QApplication::processEvents();
+            auto *slider = strip.findChild<QWidget *>(QStringLiteral("wtfmlSegmentSlider"));
+            const auto targetOf = [&strip](QPushButton *b) { return QRect(b->mapTo(&strip, QPoint(0, 0)), b->size()); };
+            check(slider != nullptr && slider->isVisible() && slider->geometry() == targetOf(buttons.at(0)),
+                  "⑬ 分段条：选中滑块垫在勾选的那一段上（首次显示直接就位）");
+            Anim::setEnabled(true);
+            buttons.at(2)->setChecked(true);
+            const QRect from = targetOf(buttons.at(0));
+            const QRect to = targetOf(buttons.at(2));
+            bool sawBetween = false;
+            for (int i = 0; i < 60 && slider != nullptr && slider->geometry() != to; ++i) {
+                QApplication::processEvents();
+                const int x = slider->geometry().x();
+                sawBetween = sawBetween || (x > from.x() && x < to.x());
+                QThread::msleep(15);
+            }
+            Anim::setEnabled(false);
+            check(slider != nullptr && sawBetween && slider->geometry() == to,
+                  "⑬ 分段条：换段时滑块滑过去（经过中间位置，最后停在新段上）",
+                  slider != nullptr ? QStringLiteral("x=%1 目标 %2").arg(slider->geometry().x()).arg(to.x())
+                                    : QStringLiteral("无滑块"));
+            buttons.at(1)->setChecked(true);
+            QApplication::processEvents();
+            check(slider != nullptr && slider->geometry() == targetOf(buttons.at(1)),
+                  "⑬ 分段条：关着动效（测试 / 截图）时滑块直接跳到新段");
         }
 
         // 收尾：把开关摆回这个工程原来的样子（关着），别让后面留下一个半路的状态。

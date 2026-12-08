@@ -2071,6 +2071,96 @@ void markSwitch(QCheckBox *box) {
     box->installEventFilter(painter);
 }
 
+namespace {
+/// 分段条的选中滑块：垫在各段按钮底下（按钮自己的勾选底是透明的），勾选换段时从旧段滑到新段，
+/// 时长与缓动和设置页的 SlidingTabs 同一份（`segmentSlideMs()`、OutCubic）。
+class SegmentSlider final : public QWidget {
+public:
+    SegmentSlider(QWidget *container, const QList<QPushButton *> &segments)
+        : QWidget(container), m_container(container), m_segments(segments) {
+        setObjectName(QStringLiteral("wtfmlSegmentSlider"));
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_anim = new QVariantAnimation(this);
+        m_anim->setDuration(segmentSlideMs());
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) { setGeometry(v.toRect()); });
+        connect(m_anim, &QVariantAnimation::finished, this, [this] { if (!m_restarting) moveToChecked(false); });  // 动画途中布局变了，落点再校一次
+        container->installEventFilter(this);
+        for (QPushButton *segment : m_segments) {
+            segment->installEventFilter(this);
+            connect(segment, &QAbstractButton::toggled, this, [this] { moveToChecked(true); });
+        }
+        lower();
+        moveToChecked(false);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        switch (event->type()) {
+        case QEvent::Move:
+        case QEvent::Resize:
+        case QEvent::Show:
+        case QEvent::Hide:
+        case QEvent::EnabledChange:
+        case QEvent::LayoutRequest:
+            // 动画途中不抢：落点在动画结束时再校一次。
+            if (m_anim->state() != QAbstractAnimation::Running) moveToChecked(false);
+            break;
+        default:
+            break;
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(palette().color(QPalette::Highlight));  // 与样式表里 checked 原先的底同源
+        p.drawRoundedRect(QRectF(rect()), 9, 9);
+    }
+
+private:
+    /// 第一个勾上的、可用的那段在容器里的矩形；没有就返回空。
+    QRect checkedRect() const {
+        for (QPushButton *segment : m_segments) {
+            if (!segment->isChecked() || !segment->isEnabled() || !segment->isVisibleTo(m_container)
+                || !m_container->isAncestorOf(segment)) {
+                continue;
+            }
+            return QRect(segment->mapTo(m_container, QPoint(0, 0)), segment->size());
+        }
+        return {};
+    }
+    void moveToChecked(bool animate) {
+        const QRect target = checkedRect();
+        m_restarting = true;  // stop() 可能发 finished，别让它回头再进来
+        m_anim->stop();
+        m_restarting = false;
+        if (target.isEmpty()) {
+            hide();
+            m_placed = false;
+            return;
+        }
+        const bool slide = animate && m_placed && isVisible() && Anim::enabled() && geometry() != target;
+        m_placed = true;
+        if (slide) {
+            m_anim->setStartValue(geometry());
+            m_anim->setEndValue(target);
+            m_anim->start();
+        } else {
+            setGeometry(target);
+        }
+        show();
+        lower();
+    }
+    QWidget *m_container;
+    QList<QPushButton *> m_segments;
+    QVariantAnimation *m_anim = nullptr;
+    bool m_placed = false;
+    bool m_restarting = false;
+};
+}  // namespace
+
 void markSegmented(QWidget *container, const QList<QPushButton *> &segments) {
     if (container == nullptr) return;
     container->setAttribute(Qt::WA_StyledBackground, true);
@@ -2087,6 +2177,7 @@ void markSegmented(QWidget *container, const QList<QPushButton *> &segments) {
         segment->setCursor(Qt::PointingHandCursor);
         group->addButton(segment);
     }
+    new SegmentSlider(container, segments);
 }
 
 void markChipButton(QPushButton *button) {
@@ -2936,14 +3027,15 @@ QString widgetStyleSheet() {
         .arg(inputHeight() - 8)   // 同上，默认 36
         .arg(inputHeight() - 11)  // 数字框：再让 3px 给基样式多算的那一圈框
         .arg(inputHeight() + 4);  // 实例搜索框的布局高度下限
-    // 分段（设计稿 .seg）：容器 fill-hover；段 ink-2，悬停 fill-hover + ink，按下 fill-press，勾上 accent-soft + accent。
+    // 分段（设计稿 .seg）：容器 fill-hover；段 ink-2，悬停 fill-hover + ink，按下 fill-press，勾上 accent-soft + accent
+    // （勾上的底由 SegmentSlider 垫在按钮下面画，所以这里透明）。
     qss += QStringLiteral(
         "QWidget[wtfmlSegmented=\"true\"] { background-color: palette(light); border-radius: 12px; }"
         "QPushButton[wtfmlSegment=\"true\"] { min-height: 30px; max-height: 30px; padding: 0 14px; border: none;"
         " border-radius: 9px; background-color: transparent; color: palette(placeholder-text); }"
         "QPushButton[wtfmlSegment=\"true\"]:hover:enabled { background-color: palette(light); color: palette(window-text); }"
         "QPushButton[wtfmlSegment=\"true\"]:pressed:enabled { background-color: palette(midlight); color: palette(window-text); }"
-        "QPushButton[wtfmlSegment=\"true\"]:checked { background-color: palette(highlight); color: palette(link); }"
+        "QPushButton[wtfmlSegment=\"true\"]:checked { background-color: transparent; color: palette(link); }"
         "QPushButton[wtfmlSegment=\"true\"]:disabled { background-color: transparent; color: palette(link-visited); }");
     // 右键 / 「…」菜单：玻璃面、不描硬边、圆角，项悬停淡底（窗口透明由 ControlFocusVisibility 在 Polish 时打开）。
     // 菜单（右键 / 「…」）：一律走 palette(...)，**不写死颜色** —— 这一份应用级样式表换主题时
