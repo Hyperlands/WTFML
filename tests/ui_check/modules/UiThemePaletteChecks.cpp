@@ -1483,15 +1483,7 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   "★★ W13 下拉框：框里面是 `Base` 那一档、字是调色板 `Text` 那一支（和输入框同一组颜色）",
                   QStringLiteral("底色 %1")
                       .arg(dominantColor(comboShot, plainCombo->rect()).name()));
-            // #337：下拉框收起时要和输入框分得开 —— 底色同一族，但外圈多一道 `Dark`（stroke）那一档的
-            // 1px 细边（Theme.cpp ComboOutlinePainter）。细边落在 QSS 那圈 3px 透明边的最外一行上，
-            // 而 QSS 的底只铺到边框中线（QRenderRule::borderClip）—— 最后一行底下是**页面底**，不是
-            // `Base`：所以按「stroke 叠在页面底上」量。两边同一把尺子：下拉框要大半行都是（两头圆角
-            // 那一截不算），输入框那一行要几乎没有；再要这档色离页面底够远，没画边时这条才过不了。
-            //
-            // 细边现在收进底色区域的边缘（笔心离控件边 2.0px，外沿正好是底色边缘 1.5px），下拉框的可见外框
-            // 和输入框的可见外框重合：自上、自下数，第一行不是页面底的行两边一样；最外 1px 都还是页面底
-            // （那一圈留给键盘焦点环）；细边压在底色里，同一行上下拉框和输入框的像素不一样。
+            // 下拉框不描外圈 1px 细边（与输入框同一族底色、无描线；悬停与展开靠底色反馈，最外 1px 留给键盘焦点环）。
             const auto firstFilledRow = [&formBase](const QImage &image, int x, bool fromTop) {
                 for (int i = 0; i < image.height(); ++i) {
                     const int y = fromTop ? i : image.height() - 1 - i;
@@ -1505,12 +1497,12 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             const int editTop = firstFilledRow(editShot, editX, true);
             const int comboBottom = firstFilledRow(comboShot, comboX, false);
             const int editBottom = firstFilledRow(editShot, editX, false);
-            const bool outlineInside = colorDistance(QColor(comboShot.pixel(comboX, 2)),
-                                                     QColor(editShot.pixel(editX, 2))) > 10;
-            check(comboTop == editTop && comboBottom == editBottom && comboTop >= 1 && comboBottom >= 1 && outlineInside,
-                  "★★ #337 下拉框的 1px 细边收进底色边缘：可见外框和输入框重合、最外 1px 留给焦点环",
-                  QStringLiteral("下拉框 上%1 下%2 / 输入框 上%3 下%4 / 细边压在底色里 %5")
-                      .arg(comboTop).arg(comboBottom).arg(editTop).arg(editBottom).arg(outlineInside));
+            const int edgeDiff = colorDistance(QColor(comboShot.pixel(comboX, 2)),
+                                               QColor(editShot.pixel(editX, 2)));
+            check(comboTop == editTop && comboBottom == editBottom && comboTop >= 1 && comboBottom >= 1 && edgeDiff <= 6,
+                  "★★ 下拉框不描外圈 1px 细边：可见外框和输入框重合、底色边缘无额外描线、最外 1px 留给焦点环",
+                  QStringLiteral("下拉框 上%1 下%2 / 输入框 上%3 下%4 / 边缘色差 %5")
+                      .arg(comboTop).arg(comboBottom).arg(editTop).arg(editBottom).arg(edgeDiff));
             {
                 // #327：展开着的下拉框，鼠标停在框上时底色仍是展开色（强调淡底），不退回悬停色。
                 // 悬停那条 `:hover:enabled` 有两个伪类，`:on` 单写压不过它。取框右段没有字的一点量。

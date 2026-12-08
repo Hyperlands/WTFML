@@ -687,7 +687,7 @@ public:
             if (Anim::enabled()) {
                 m_popup->setWindowOpacity(0.0);  // 摆到位、起动效之前别在 Qt 摆的位置上闪一帧
             }
-            m_combo->update();  // 框换展开态（细边转强调色，Theme.cpp ComboOutlinePainter 画）
+            m_combo->update();  // 框换展开态（底色切为强调淡底）
             QTimer::singleShot(0, this, [this] {
                 if (m_popup.isNull() || !m_popup->isVisible()) return;
                 hideScrollers();

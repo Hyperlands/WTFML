@@ -987,8 +987,8 @@ QString accentSettingKey(const char *field) {
  * 那一格里补一个 V（7b 的规格）。8 号反馈之后那条规格撤了：`::drop-down` 宽度写 0，
  * 整块可点，右上角不再有任何箭头，那个过滤器连同它画的 V 一起删掉。
  *
- * 【下拉框外圈那道 1px 细边】（#337）由下面的 `ComboOutlinePainter` 在下拉框画完之后补，
- * `polish()` 挂上 —— 画在控件自己的绘制路径里，屏幕上和 `render()` 抓图是同一笔。
+ * 【下拉框不描外圈细边】下拉框和输入框同一族底色，悬停与展开反馈靠底色变化；
+ * 键盘焦点环（1.5px）由下面的 `FocusRingPainter` 统一画。
  */
 namespace {
 
@@ -1010,7 +1010,7 @@ void paintKeyboardFocusRing(QWidget *widget, qreal outerRadius)
     painter.drawRoundedRect(QRectF(widget->rect()).adjusted(half, half, -half, -half), radius, radius);
 }
 
-/// 输入框 / 数字框 / 多行框 / 普通按钮 / 工具钮的键盘焦点框：控件照常画完，再补一圈细环。
+/// 输入框 / 下拉框 / 数字框 / 多行框 / 普通按钮 / 工具钮的键盘焦点框：控件照常画完，再补一圈细环。
 /// 圆角默认取 `controlRadius()`（按钮 `buttonRadius()`）；形状不同的按钮（分段条的段、胶囊）挂 `wtfmlRingRadius`。
 class FocusRingPainter : public QObject
 {
@@ -1052,56 +1052,10 @@ bool wantsFocusRingPainter(QWidget *w)
             return false;
         return edit->metaObject() == &QLineEdit::staticMetaObject;
     }
+    if (qobject_cast<QComboBox *>(w) != nullptr) return true;
     if (qobject_cast<QAbstractSpinBox *>(w) != nullptr) return true;
     if (w->metaObject() == &QPlainTextEdit::staticMetaObject || w->metaObject() == &QTextEdit::staticMetaObject) return true;
     return w->metaObject() == &QPushButton::staticMetaObject || w->metaObject() == &QToolButton::staticMetaObject;
-}
-
-/// #337：收起态和输入框（同一族底色、不描线）分开的那一笔 —— 1px 细边。
-/// 悬停加深一档、展开着换强调色（PCL 同款三档），禁用不画（禁用那一档本来就不描线）。
-/// 不用 QSS 的 border 画：那 3px 透明边是键盘焦点环的槽，再加 1px 盒子就长大了。
-/// QSS 的底只铺到边框中线（离控件边 1.5px），细边也画在底色区域的边缘上（外沿正好 1.5px），
-/// 所以下拉框的可见外框和同高输入框的可见外框完全重合；键盘焦点环（1.5px）占外面那 1.5px 槽。
-class ComboOutlinePainter : public QObject
-{
-public:
-    using QObject::QObject;
-
-    bool eventFilter(QObject *obj, QEvent *event) override
-    {
-        auto *combo = qobject_cast<QComboBox *>(obj);
-        if (combo == nullptr || event->type() != QEvent::Paint) return false;
-        static_cast<QObject *>(combo)->event(event);  // 先让它照常画完（QObject::event 是公开的）
-        if (!combo->isEnabled()) return true;
-        const Tokens t = tokens();
-        QColor ink = t.stroke;
-        // 展开着 = 弹层容器（下拉框的直接子对象、自成一个顶层窗）正显示着；不调 view()，免得替没弹过的框造出容器。
-        bool open = false;
-        for (const QWidget *child : combo->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
-            if (child->isWindow() && child->isVisible()) open = true;
-        }
-        if (open) {
-            ink = t.focus;
-        } else if (combo->underMouse()) {
-            ink.setAlphaF(qMin(1.0f, ink.alphaF() * 2));
-        }
-        QPainter painter(combo);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setPen(QPen(ink, 1));
-        painter.setBrush(Qt::NoBrush);
-        // 底色边缘在 1.5px（3px 透明边的中线），1px 的笔压在它里侧：笔心 2.0px，圆角随之收 2.0。
-        const qreal radius = controlRadius() - 2.0;
-        painter.drawRoundedRect(QRectF(combo->rect()).adjusted(2.0, 2.0, -2.0, -2.0), radius, radius);
-        painter.end();
-        paintKeyboardFocusRing(combo, controlRadius());
-        return true;
-    }
-};
-
-ComboOutlinePainter *comboOutlinePainter()
-{
-    static auto *painter = new ComboOutlinePainter(qApp);
-    return painter;
 }
 
 }  // namespace
@@ -1118,11 +1072,8 @@ public:
         QProxyStyle::polish(w);
         // 设计系统默认生效（列表代理 / 视口透明 / 栈换页 / 文本框去框），见 DesignDefaults.hpp。
         DesignDefaults::apply(w);
-        if (qobject_cast<QComboBox *>(w) != nullptr) {
-            w->removeEventFilter(comboOutlinePainter());  // polish 会反复来，别装两份；重装也让它排在最前
-            w->installEventFilter(comboOutlinePainter());
-        } else if (wantsFocusRingPainter(w)) {
-            w->removeEventFilter(focusRingPainter());
+        if (wantsFocusRingPainter(w)) {
+            w->removeEventFilter(focusRingPainter());  // polish 会反复来，别装两份；重装也让它排在最前
             w->installEventFilter(focusRingPainter());
         }
         // #352：全启动器的竖向滚轮缓动从这一处接（列表、树、QScrollArea 页面、QTextEdit…）。
@@ -3145,7 +3096,7 @@ QString widgetStyleSheet() {
         // 鼠标焦点：底提亮一档，四边仍是透明（**不画线**）。
         "QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QComboBox:on"
         " { background-color: palette(shadow); border-color: transparent; }"
-        // 下拉展开着：框换强调淡底（和弹层里当前那一项同一档），细边换强调色（ComboOutlinePainter 画）。
+        // 下拉展开着：框换强调淡底（和弹层里当前那一项同一档），不另描外框细边。
         // 带 :enabled：悬停那条 `QComboBox:hover:enabled` 有两个伪类，只写 `:on` 压不过它，
         // 鼠标停在展开着的框上时底色会退回悬停色（issue #327）。
         "QComboBox:on:enabled { background-color: palette(highlight); }"

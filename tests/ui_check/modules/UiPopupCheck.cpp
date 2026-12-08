@@ -852,23 +852,20 @@ int UiPopupCheck(QApplication &app) {
                QStringLiteral("芯 %1 / 边 %2 / 差 %3")
                    .arg(fill.name(), edge.name())
                    .arg(colorDistance(edge, fill)));
-        // #337：可用的下拉框外圈有一圈 1px 细边（和不描线的输入框分开），禁用那一档才不画。
+        // 可用下拉框同样不描外圈 1px 细边：最外一行是页面底（留给键盘焦点环），底色边缘（第 2 行）与内部一致。
         auto *live = new QComboBox(&host);
         live->addItem(QStringLiteral("填充"));
         column->addWidget(live);
         QApplication::processEvents();
-        // 垫在页面底上量（底和细边都是半透明的，不垫的话深色那档两者同为白、只差 alpha）。
-        // 细边收进底色边缘（离控件边 1.5~2.5px，最外 1.5px 留给键盘焦点环）：最外一行仍是页面底，
-        // 第 2 行（细边所在）和底色里面（第 5 行）的颜色不一样 = 画了边。
         const QColor page = Theme::tokens().page;
         const QImage liveShot = captureWidgetOn(live, page);
         const int midX = liveShot.width() / 2;
         const QColor liveOuter = liveShot.pixelColor(midX, 0);
         const QColor liveEdge = liveShot.pixelColor(midX, 2);
         const QColor liveInner = liveShot.pixelColor(midX, 5);
-        expect(colorDistance(liveOuter, page) <= 6 && colorDistance(liveEdge, liveInner) > 8,
-               "可用下拉框底色边缘有细边（收起态和输入框分得开，最外一圈留给焦点环）",
-               QStringLiteral("最外 %1（页面底 %2）/ 细边行 %3 / 底色里 %4")
+        expect(colorDistance(liveOuter, page) <= 6 && colorDistance(liveEdge, liveInner) <= 6,
+               "可用下拉框不描外圈 1px 细边（底色边缘与内部一致，最外一圈留给焦点环）",
+               QStringLiteral("最外 %1（页面底 %2）/ 边缘行 %3 / 底色里 %4")
                    .arg(liveOuter.name(), page.name(), liveEdge.name(), liveInner.name()));
         host.hide();
         QApplication::processEvents();
