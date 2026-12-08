@@ -654,6 +654,8 @@ TaskCenterPanel::TaskCenterPanel(QWidget *anchor, const TaskCenter::ItemProvider
     setAutoFillBackground(false);
     if (!m_embedded) {
         Popups::preparePopup(this);
+        Popups::setCustomOpenAnimation(this, true);
+        Popups::setSlideOffset(this, Anim::panelSlideDistance());
         Popups::installOutsidePressPolicy(
             this, {onOutsidePress.claimed, onOutsidePress.dismissed, nullptr, true});
     }

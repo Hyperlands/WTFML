@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "AgentPageParts.hpp"
+#include "GlassPopover.hpp"
 #include "Popups.hpp"
 #include "ElidedLabel.hpp"
 #include "PresetManagePage.hpp"
@@ -1459,6 +1460,228 @@ int UiPopupCheck(QApplication &app) {
             expect(!menu->isVisible(),
                    "AgentPageParts::PopMenu：Esc 照旧收起");
             delete menu;
+        }
+
+        // 7) 第二批 #9：弹层展开与收起动效（PopMenu / QMenu / GlassPopover），且收起动画期间再点触发钮不重开不闪
+        {
+            const bool wasAnim = Anim::enabled();
+            Anim::setEnabled(true);
+            const auto waitMs = [&app](int ms) {
+                QElapsedTimer t;
+                t.start();
+                while (t.elapsed() < ms) app.processEvents(QEventLoop::AllEvents, 16);
+            };
+            const auto findTopGhost = []() -> QWidget * {
+                for (QWidget *w : QApplication::topLevelWidgets()) {
+                    if (w->objectName() == QLatin1String("wtfmlPopupCloseGhost") && w->isVisible()) return w;
+                }
+                return nullptr;
+            };
+
+            // 7a) PopMenu 打开有淡入过渡，收起有残影淡出，收起中再点锚点不重开，播完后可重开
+            {
+                auto *menu = new AgentPageParts::PopMenu(&host, QStringLiteral("animPopMenu"), 200);
+                menu->addRow(QStringLiteral("a1"), QString(), QStringLiteral("逐项确认"), true);
+                menu->addRow(QStringLiteral("a2"), QString(), QStringLiteral("自动审批"), false);
+                int openCount = 0;
+                QObject scope;
+                QObject::connect(trigger, &QPushButton::clicked, &scope, [&] {
+                    ++openCount;
+                    menu->popBelow(trigger);
+                });
+
+                clickAtGlobal(triggerCenter);
+                const qreal openStartOpacity = menu->windowOpacity();
+                waitMs(220);
+                const qreal openEndOpacity = menu->windowOpacity();
+                expect(menu->isVisible() && openCount == 1 && openStartOpacity < 0.85 && openEndOpacity > 0.98,
+                       "PopMenu 展开动效：起手半透明并在 150ms 后淡入到位",
+                       QStringLiteral("start=%1 end=%2").arg(openStartOpacity).arg(openEndOpacity));
+
+                clickAtGlobal(triggerCenter);
+                QWidget *ghost = findTopGhost();
+                expect(!menu->isVisible() && openCount == 1 && ghost != nullptr,
+                       "PopMenu 收起动效：真弹层立刻收起并挂出残影淡出窗",
+                       QStringLiteral("visible=%1 openCount=%2 ghost=%3")
+                           .arg(menu->isVisible()).arg(openCount).arg(ghost != nullptr));
+
+                // 收起动画尚未结束时再点触发按钮：不得重开或闪一下。
+                waitMs(30);
+                clickAtGlobal(triggerCenter);
+                expect(!menu->isVisible() && openCount == 1,
+                       "PopMenu 收起动画进行中再点触发按钮不重开、不闪",
+                       QStringLiteral("visible=%1 openCount=%2").arg(menu->isVisible()).arg(openCount));
+
+                // 等收起残影播完并清理后再点触发按钮：正常重新打开。
+                waitMs(220);
+                expect(findTopGhost() == nullptr, "PopMenu 收起残影播完后自动销毁");
+                clickAtGlobal(triggerCenter);
+                waitMs(220);
+                expect(menu->isVisible() && openCount == 2,
+                       "PopMenu 收起动效结束后再点触发按钮可正常重新打开",
+                       QStringLiteral("visible=%1 openCount=%2").arg(menu->isVisible()).arg(openCount));
+                menu->close();
+                waitMs(200);
+                delete menu;
+            }
+
+            // 7b) QMenu::popup() 打开与收起均走统一动效，收起中再点不重开
+            {
+                auto *menu = new QMenu(trigger);
+                menu->addAction(QStringLiteral("操作一"));
+                Popups::suppressAnchorReplay(menu, trigger);
+                int openCount = 0;
+                QObject scope;
+                QObject::connect(trigger, &QPushButton::clicked, &scope, [&] {
+                    ++openCount;
+                    menu->popup(trigger->mapToGlobal(QPoint(0, trigger->height() + 4)));
+                });
+                clickAtGlobal(triggerCenter);
+                const qreal startOp = menu->windowOpacity();
+                waitMs(220);
+                expect(menu->isVisible() && openCount == 1 && startOp < 0.85 && menu->windowOpacity() > 0.98,
+                       "QMenu 展开动效：起手半透明并平滑淡入",
+                       QStringLiteral("start=%1 end=%2").arg(startOp).arg(menu->windowOpacity()));
+                clickAtGlobal(triggerCenter);
+                QWidget *ghost = findTopGhost();
+                expect(!menu->isVisible() && openCount == 1 && ghost != nullptr,
+                       "QMenu 收起动效：生成残影淡出且不重开");
+                waitMs(30);
+                clickAtGlobal(triggerCenter);
+                expect(!menu->isVisible() && openCount == 1,
+                       "QMenu 收起动画进行中再点触发按钮不重开");
+                waitMs(220);
+                delete menu;
+            }
+
+            // 7c) GlassPopover 子类收起也有淡出残影且收起中再点锚点不重开
+            {
+                class TestGlassPopover final : public GlassPopover {
+                public:
+                    explicit TestGlassPopover(QWidget *anchor) : GlassPopover(anchor) {
+                        setObjectName(QStringLiteral("testGlassAnimPopover"));
+                        resize(160, 80);
+                    }
+                protected:
+                    void place() override {
+                        if (m_anchor) move(m_anchor->geometry().bottomLeft() + QPoint(0, 6));
+                    }
+                };
+                QPointer<TestGlassPopover> pop;
+                int openCount = 0;
+                QObject scope;
+                QObject::connect(trigger, &QPushButton::clicked, &scope, [&] {
+                    if (pop && pop->isVisible()) {
+                        pop->close();
+                        return;
+                    }
+                    ++openCount;
+                    pop = new TestGlassPopover(trigger);
+                    pop->popUp();
+                });
+                clickAtGlobal(triggerCenter);
+                waitMs(220);
+                expect(pop && pop->isVisible() && openCount == 1, "GlassPopover 打开到位");
+                clickAtGlobal(triggerCenter);
+                QWidget *glassGhost = host.findChild<QWidget *>(QStringLiteral("wtfmlGlassCloseGhost"));
+                expect((!pop || !pop->isVisible()) && openCount == 1 && glassGhost != nullptr,
+                       "GlassPopover 收起时生成窗口内淡出残影");
+                waitMs(30);
+                clickAtGlobal(triggerCenter);
+                expect((!pop || !pop->isVisible()) && openCount == 1,
+                       "GlassPopover 收起动画进行中再点触发按钮不重开");
+                waitMs(220);
+                expect(host.findChild<QWidget *>(QStringLiteral("wtfmlGlassCloseGhost")) == nullptr,
+                       "GlassPopover 收起残影播完后销毁");
+            }
+
+            Anim::setEnabled(wasAnim);
+        }
+
+        // 8) 第二批 #4：横向胶囊/页签条悬停滚轮转横向平滑滚动，滚到左右尽头时放给外层页面继续竖滚
+        {
+            const bool wasAnim = Anim::enabled();
+            Anim::setEnabled(true);
+            QScrollArea outer;
+            outer.setGeometry(120, 120, 320, 240);
+            outer.setWidgetResizable(true);
+            auto *page = new QWidget;
+            auto *pageLayout = new QVBoxLayout(page);
+            auto *chipScroll = new QScrollArea(page);
+            chipScroll->setFrameShape(QFrame::NoFrame);
+            chipScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            chipScroll->setFixedHeight(40);
+            auto *chipRow = new QWidget;
+            auto *chips = new QHBoxLayout(chipRow);
+            chips->setSizeConstraint(QLayout::SetFixedSize);
+            for (int i = 0; i < 12; ++i) {
+                auto *b = new QPushButton(QStringLiteral("分类 %1").arg(i), chipRow);
+                b->setFixedSize(76, 30);
+                chips->addWidget(b);
+            }
+            chipScroll->setWidget(chipRow);
+            Anim::installSmoothHorizontalWheel(chipScroll);
+            auto *topFiller = new QWidget(page);
+            topFiller->setFixedHeight(120);
+            pageLayout->addWidget(topFiller);
+            pageLayout->addWidget(chipScroll);
+            auto *filler = new QWidget(page);
+            filler->setFixedHeight(900);
+            pageLayout->addWidget(filler);
+            outer.setWidget(page);
+            outer.show();
+            outer.activateWindow();
+            app.processEvents();
+
+            QScrollBar *hbar = chipScroll->horizontalScrollBar();
+            QScrollBar *vbar = outer.verticalScrollBar();
+            const auto waitMs = [&app](int ms) {
+                QElapsedTimer t;
+                t.start();
+                while (t.elapsed() < ms) app.processEvents(QEventLoop::AllEvents, 16);
+            };
+            const auto wheelOverChips = [&outer, chipScroll, &app](int angleY) {
+                const QPoint localInOuter = chipScroll->viewport()->mapTo(&outer, QPoint(24, 16));
+                const QPoint globalPos = outer.mapToGlobal(localInOuter);
+                const qreal dpr = outer.windowHandle()->devicePixelRatio();
+                QWindowSystemInterface::handleWheelEvent(
+                    outer.windowHandle(), QPointF(localInOuter) * dpr, QPointF(globalPos) * dpr,
+                    QPoint(), QPoint(0, angleY));
+                for (int i = 0; i < 3; ++i) app.processEvents();
+            };
+
+            expect(hbar->maximum() > 0 && vbar->maximum() > 0,
+                   "横向条滚轮前提：横向条与外层页面均有可滚范围",
+                   QStringLiteral("hMax=%1 vMax=%2").arg(hbar->maximum()).arg(vbar->maximum()));
+
+            // 悬停横向条向下滚轮：横向向右平滑滚动，外层页面不动。
+            wheelOverChips(-120);
+            waitMs(220);
+            expect(hbar->value() > 0 && vbar->value() == 0,
+                   "横向条悬停竖滚轮转为横向平滑滚动，不惊动外层页面",
+                   QStringLiteral("h=%1/%2 v=%3").arg(hbar->value()).arg(hbar->maximum()).arg(vbar->value()));
+
+            // 滚到右尽头后再向下滚轮：放给外层页面继续竖向滚动。
+            hbar->setValue(hbar->maximum());
+            app.processEvents();
+            wheelOverChips(-120);
+            waitMs(220);
+            expect(hbar->value() == hbar->maximum() && vbar->value() > 0,
+                   "横向条滚到右尽头后继续滚轮，放给外层页面竖向滚动",
+                   QStringLiteral("h=%1/%2 v=%3").arg(hbar->value()).arg(hbar->maximum()).arg(vbar->value()));
+
+            // 滚回左尽头后向上滚轮：放给外层页面向上竖滚。
+            const int vBeforeUp = vbar->value();
+            hbar->setValue(0);
+            app.processEvents();
+            wheelOverChips(120);
+            waitMs(220);
+            expect(hbar->value() == 0 && vbar->value() < vBeforeUp,
+                   "横向条滚到左尽头后向上滚轮，放给外层页面向上竖滚",
+                   QStringLiteral("h=%1 v %2 -> %3").arg(hbar->value()).arg(vBeforeUp).arg(vbar->value()));
+
+            outer.hide();
+            Anim::setEnabled(wasAnim);
         }
 
         host.hide();

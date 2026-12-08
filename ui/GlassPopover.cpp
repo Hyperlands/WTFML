@@ -6,13 +6,16 @@
 
 #include "Animations.hpp"
 #include "Glass.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QGraphicsDropShadowEffect>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
 #include <QVariantAnimation>
 
 namespace {
@@ -23,6 +26,7 @@ namespace {
 class FadingShadow final : public QGraphicsDropShadowEffect {
 public:
     using QGraphicsDropShadowEffect::QGraphicsDropShadowEffect;
+    qreal fade() const { return m_fade; }
     void setFade(qreal fade) {
         m_fade = fade;
         update();
@@ -38,6 +42,65 @@ protected:
 
 private:
     qreal m_fade = 1.0;
+};
+
+/// 窗口内玻璃卡片收起时的点击穿透残影：真 `GlassPopover` 立即关闭（不干扰 `findChild` / toggle），
+/// 残影留在原位淡出 120ms 后自删；收起期间由 `Popups::guardClosingAnchor()` 护住触发按钮。
+class GlassCloseGhost final : public QWidget {
+public:
+    static GlassCloseGhost *spawn(GlassPopover *source, qreal startOpacity) {
+        QWidget *host = source != nullptr ? source->parentWidget() : nullptr;
+        if (host == nullptr || !host->isVisible() || !Anim::enabled() || QCoreApplication::closingDown()) {
+            return nullptr;
+        }
+        if (source->width() <= 0 || source->height() <= 0 || startOpacity <= 0.05) {
+            return nullptr;
+        }
+        const qreal dpr = qMax(1.0, source->devicePixelRatioF());
+        QPixmap snap(qMax(1, qRound(source->width() * dpr)), qMax(1, qRound(source->height() * dpr)));
+        snap.setDevicePixelRatio(dpr);
+        snap.fill(Qt::transparent);
+        source->render(&snap, QPoint(), QRegion(),
+                       QWidget::DrawWindowBackground | QWidget::DrawChildren);
+        auto *ghost = new GlassCloseGhost(host, std::move(snap), startOpacity);
+        ghost->setGeometry(source->geometry());
+        ghost->show();
+        ghost->raise();
+        auto *anim = new QVariantAnimation(ghost);
+        anim->setDuration(Popups::closeDurationMs());
+        anim->setStartValue(startOpacity);
+        anim->setEndValue(0.0);
+        anim->setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(anim, &QVariantAnimation::valueChanged, ghost, [ghost](const QVariant &v) {
+            ghost->m_opacity = v.toReal();
+            ghost->update();
+        });
+        QObject::connect(anim, &QVariantAnimation::finished, ghost, [ghost] {
+            ghost->hide();
+            ghost->deleteLater();
+        });
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+        return ghost;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setOpacity(m_opacity);
+        painter.drawPixmap(0, 0, m_pixmap);
+    }
+
+private:
+    GlassCloseGhost(QWidget *parent, QPixmap pixmap, qreal opacity)
+        : QWidget(parent), m_pixmap(std::move(pixmap)), m_opacity(opacity) {
+        setObjectName(QStringLiteral("wtfmlGlassCloseGhost"));
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_DeleteOnClose, true);
+        setFocusPolicy(Qt::NoFocus);
+    }
+
+    QPixmap m_pixmap;
+    qreal m_opacity = 1.0;
 };
 
 }  // namespace
@@ -149,5 +212,12 @@ void GlassPopover::paintEvent(QPaintEvent *) {
 void GlassPopover::closeEvent(QCloseEvent *event) {
     // 关了要等 deleteLater 才真删：先把名字摘掉，别让按名字找的人摸到这块残影。
     setObjectName(QString());
+    if (isVisible() && Anim::enabled()) {
+        auto *fade = dynamic_cast<FadingShadow *>(graphicsEffect());
+        const qreal currentFade = fade != nullptr ? fade->fade() : 1.0;
+        if (auto *ghost = GlassCloseGhost::spawn(this, currentFade)) {
+            Popups::guardClosingAnchor(m_anchor, ghost);
+        }
+    }
     QFrame::closeEvent(event);
 }

@@ -34,6 +34,8 @@
 #include <QLinearGradient>
 #include <QMenu>
 #include <QPainter>
+#include <QParallelAnimationGroup>
+#include <QPixmap>
 #include <QPointer>
 #include <QPropertyAnimation>
 #include <QScreen>
@@ -55,7 +57,9 @@ namespace {
 // 规格（`.tongxi/设计稿/r2`，tokens-r2 §3 / §6）
 constexpr qreal kTooltipRadius = 8;                       // 提示比弹层小一号
 constexpr qreal kPopupRadius = GlassPopover::kRadius;     // 14：和窗口里那些浮层卡片同一个圆角
-constexpr int kPopupFadeMs = GlassPopover::kFadeMs;       // 150ms：同上，同一个淡入时长
+constexpr int kPopupFadeMs = Popups::openDurationMs();    // 150ms：统一弹层打开淡入时长
+constexpr int kPopupCloseMs = Popups::closeDurationMs();  // 120ms：统一弹层收起淡出时长
+constexpr int kPopupSlidePx = Popups::slideDistancePx();  // 6px：统一弹层轻滑距
 constexpr int kPopupPadding = 6;        // 弹层内边距
 constexpr int kTooltipDelayMs = 500;    // 停 500ms 才出
 constexpr int kTooltipFadeMs = 120;     // 淡入时长（只动透明度）
@@ -216,9 +220,7 @@ protected:
             break;
         case QEvent::Hide:
         case QEvent::Close:
-            if (m_shadow != nullptr) {
-                m_shadow->hide();
-            }
+            hideShadow();
             break;
         default:
             break;
@@ -227,12 +229,44 @@ protected:
     }
 
 private:
+    void hideShadow() {
+        if (m_shadow == nullptr || !m_shadow->isVisible()) {
+            return;
+        }
+        if (!Anim::enabled()) {
+            m_shadow->hide();
+            return;
+        }
+        if (!m_hideAnim.isNull()) {
+            m_hideAnim->stop();
+            m_hideAnim->deleteLater();
+        }
+        auto *fade = new QPropertyAnimation(m_shadow, "windowOpacity", m_shadow);
+        fade->setDuration(kPopupCloseMs);
+        fade->setStartValue(m_shadow->windowOpacity());
+        fade->setEndValue(0.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(fade, &QPropertyAnimation::finished, m_shadow, [shadow = QPointer<PopupShadow>(m_shadow)] {
+            if (!shadow.isNull()) {
+                shadow->hide();
+                shadow->setWindowOpacity(1.0);
+            }
+        });
+        m_hideAnim = fade;
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
     void sync() {
         if (m_popup.isNull() || !m_popup->isVisible()) {
             return;
         }
         if (m_shadow == nullptr) {
             m_shadow = new PopupShadow;
+        }
+        if (!m_hideAnim.isNull()) {
+            m_hideAnim->stop();
+            m_hideAnim->deleteLater();
+            m_shadow->setWindowOpacity(1.0);
         }
         const QRect target = m_popup->geometry().adjusted(-kShadowSpread, -kShadowSpread, kShadowSpread, kShadowSpread);
         if (m_shadow->geometry() != target) {
@@ -255,6 +289,7 @@ private:
 
     QPointer<QWidget> m_popup;
     PopupShadow *m_shadow = nullptr;
+    QPointer<QPropertyAnimation> m_hideAnim;
 };
 
 // ---------------------------------------------------------------------------
@@ -659,6 +694,7 @@ public:
                 fitPopup();
                 if (m_search && m_search->isVisible()) m_search->setFocus(Qt::PopupFocusReason);
                 // 从框下沿往下滑出来（翻到上方时从框上沿往上），同时淡入。
+                Popups::setSlideOffset(m_popup.data(), m_above ? kPopupGap : -kPopupGap);
                 m_slide = fadeIn(m_popup.data(), kPopupFadeMs, m_above ? kPopupGap : -kPopupGap);
             });
         } else if (event->type() == QEvent::Hide) {
@@ -686,6 +722,7 @@ private:
             m_popup = popup;
             popup->installEventFilter(this);
             Popups::preparePopup(popup);  // 上屏了才挂得上 DWM 背板：每次换容器补一趟
+            Popups::setCustomOpenAnimation(popup, true);  // ComboDecorator 在 fitPopup() 后自己播滑入淡入
             popup->setAutoFillBackground(false);
             m_view->setFrameShape(QFrame::NoFrame);
             // 这一份只给弹层里那张表：底归玻璃给，别自己铺一块不透明的。
@@ -1082,7 +1119,7 @@ protected:
             // Polish 先于 HWND：旗标和半透明这时挂才算数（`preparePopup()` 的注释）。
             Popups::preparePopup(popup);
         } else if (type == QEvent::Show) {
-            fadeIn(popup, kPopupFadeMs, 4);
+            // 打开 / 收起动效由 preparePopup() 挂上的 PopupMotion 统一接管，这里只负责补全列表宽。
             if (qobject_cast<QMenu *>(watched) == nullptr) {
                 fitListWidthLater(static_cast<QAbstractItemView *>(popup));
             }
@@ -1118,6 +1155,124 @@ private:
     }
 };
 
+/// 收起动画期间护住触发控件 / 锚点矩形：动画还没播完时再点同一锚点只吞事件、不重开也不闪。
+/// 随 @p guardOwner（残影窗）一起析构，动画结束即自动撤掉。
+class ClosingAnchorGuard final : public QObject {
+public:
+    ClosingAnchorGuard(QWidget *anchor, QRect anchorGlobal, QWidget *replayHost, QObject *guardOwner)
+        : QObject(guardOwner), m_anchor(anchor), m_anchorGlobal(anchorGlobal), m_replayHost(replayHost) {
+        setObjectName(QStringLiteral("wtfmlClosingAnchorGuard"));
+        if (qApp != nullptr) qApp->installEventFilter(this);
+    }
+
+    ~ClosingAnchorGuard() override {
+        if (qApp != nullptr) qApp->removeEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        const QEvent::Type type = event->type();
+        if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
+            type != QEvent::MouseButtonDblClick) {
+            return false;
+        }
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (widget == nullptr) return false;
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (!m_anchor.isNull()) {
+            if (widget == m_anchor.data() || m_anchor->isAncestorOf(widget)) {
+                mouse->accept();
+                return true;
+            }
+            return false;
+        }
+        if (m_anchorGlobal.isValid() && m_anchorGlobal.contains(mouse->globalPosition().toPoint())) {
+            if (m_replayHost.isNull() || widget == m_replayHost.data() || m_replayHost->isAncestorOf(widget)) {
+                mouse->accept();
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    QPointer<QWidget> m_anchor;
+    QRect m_anchorGlobal;
+    QPointer<QWidget> m_replayHost;
+};
+
+/// 弹层收起时的点击穿透残影窗：真 `Qt::Popup` / `QMenu` 立刻隐藏并释放抓取（不阻塞 `exec()` 或模态窗），
+/// 残影窗在原位承接 120ms 淡出 + 轻滑回，完成后自删。
+class PopupCloseGhost final : public QWidget {
+public:
+    static PopupCloseGhost *spawn(QWidget *source, int slideToY) {
+        if (source == nullptr || !Anim::enabled() || QCoreApplication::closingDown()) return nullptr;
+        if (source->width() <= 0 || source->height() <= 0) return nullptr;
+        if (source->windowOpacity() <= 0.05) return nullptr;
+        if (QWidget *parent = source->parentWidget();
+            parent != nullptr && parent->window() != nullptr && !parent->window()->isVisible()) {
+            return nullptr;
+        }
+        const qreal dpr = qMax(1.0, source->devicePixelRatioF());
+        QPixmap snap(qMax(1, qRound(source->width() * dpr)), qMax(1, qRound(source->height() * dpr)));
+        snap.setDevicePixelRatio(dpr);
+        snap.fill(Qt::transparent);
+        source->render(&snap, QPoint(), QRegion(),
+                       QWidget::DrawWindowBackground | QWidget::DrawChildren);
+        auto *ghost = new PopupCloseGhost(std::move(snap));
+        const QPoint startPos = source->pos();
+        const qreal startOpacity = qBound(0.0, source->windowOpacity(), 1.0);
+        ghost->setGeometry(QRect(startPos, source->size()));
+        ghost->setWindowOpacity(startOpacity);
+        ghost->show();
+        auto *group = new QParallelAnimationGroup(ghost);
+        auto *fade = new QPropertyAnimation(ghost, "windowOpacity", group);
+        fade->setDuration(kPopupCloseMs);
+        fade->setStartValue(startOpacity);
+        fade->setEndValue(0.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        group->addAnimation(fade);
+        if (slideToY != 0) {
+            auto *slide = new QPropertyAnimation(ghost, "pos", group);
+            slide->setDuration(kPopupCloseMs);
+            slide->setStartValue(startPos);
+            slide->setEndValue(startPos + QPoint(0, slideToY));
+            slide->setEasingCurve(QEasingCurve::OutCubic);
+            group->addAnimation(slide);
+        }
+        QObject::connect(group, &QParallelAnimationGroup::finished, ghost, [ghost] {
+            ghost->hide();
+            ghost->deleteLater();
+        });
+        if (qApp != nullptr) {
+            QObject::connect(qApp, &QCoreApplication::aboutToQuit, ghost, &QObject::deleteLater);
+        }
+        group->start(QAbstractAnimation::DeleteWhenStopped);
+        return ghost;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.drawPixmap(0, 0, m_pixmap);
+    }
+
+private:
+    explicit PopupCloseGhost(QPixmap pixmap)
+        : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint |
+                               Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus),
+          m_pixmap(std::move(pixmap)) {
+        setObjectName(QStringLiteral("wtfmlPopupCloseGhost"));
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setAttribute(Qt::WA_ShowWithoutActivating, true);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_DeleteOnClose, true);
+        setFocusPolicy(Qt::NoFocus);
+    }
+
+    QPixmap m_pixmap;
+};
+
 class OutsidePressGuard final : public QObject {
 public:
     OutsidePressGuard(QWidget *popup, Popups::OutsidePressPolicy policy)
@@ -1127,6 +1282,19 @@ public:
     }
 
     void setPolicy(Popups::OutsidePressPolicy policy) { m_policy = std::move(policy); }
+    void setAnchorMeta(QWidget *anchor, const QRect &anchorGlobal, QWidget *replayHost) {
+        m_anchorWidget = anchor;
+        m_anchorGlobal = anchorGlobal;
+        m_anchorReplayHost = replayHost;
+    }
+    QWidget *anchorWidget() const { return m_anchorWidget.data(); }
+    QRect anchorGlobalRect() const {
+        if (!m_anchorWidget.isNull() && m_anchorWidget->isVisible()) {
+            return QRect(m_anchorWidget->mapToGlobal(QPoint(0, 0)), m_anchorWidget->size());
+        }
+        return m_anchorGlobal;
+    }
+    QWidget *anchorReplayHost() const { return m_anchorReplayHost.data(); }
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
@@ -1160,6 +1328,132 @@ protected:
 private:
     QPointer<QWidget> m_popup;
     Popups::OutsidePressPolicy m_policy;
+    QPointer<QWidget> m_anchorWidget;
+    QRect m_anchorGlobal;
+    QPointer<QWidget> m_anchorReplayHost;
+};
+
+/// 挂在所有 `Qt::Popup`（含 `QMenu`）上的统一开合动效：打开 150ms 淡入+轻滑，收起 120ms 残影淡出+轻滑回，
+/// 并在收起动画期间挂 `ClosingAnchorGuard` 护住触发按钮。
+class PopupMotion final : public QObject {
+public:
+    explicit PopupMotion(QWidget *popup) : QObject(popup), m_popup(popup) {
+        setObjectName(QStringLiteral("wtfmlPopupMotion"));
+        popup->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (m_popup.isNull() || watched != m_popup.data()) return false;
+        switch (event->type()) {
+        case QEvent::Show:
+            onShow();
+            return false;
+        case QEvent::Close:
+        case QEvent::Hide:
+            onCloseOrHide();
+            return false;
+        default:
+            return false;
+        }
+    }
+
+private:
+    OutsidePressGuard *anchorGuard() const {
+        return dynamic_cast<OutsidePressGuard *>(
+            m_popup->findChild<QObject *>(QStringLiteral("wtfmlPopupOutsidePressGuard"),
+                                          Qt::FindDirectChildrenOnly));
+    }
+
+    int resolveSlideOffset() const {
+        const QVariant explicitDy = m_popup->property("wtfmlPopupSlideOffset");
+        if (explicitDy.isValid()) return explicitDy.toInt();
+        if (const auto *guard = anchorGuard()) {
+            const QRect anchorRect = guard->anchorGlobalRect();
+            if (anchorRect.isValid()) {
+                // 弹层在锚点上方（如权限档下拉）则从下往上滑入（+dy），在下方则从上往下滑入（-dy）。
+                return m_popup->geometry().center().y() < anchorRect.center().y()
+                           ? kPopupSlidePx
+                           : -kPopupSlidePx;
+            }
+        }
+        return -kPopupSlidePx;
+    }
+
+    void onShow() {
+        m_closeSpawned = false;
+        if (!m_closeGhost.isNull()) {
+            m_closeGhost->hide();
+            m_closeGhost->deleteLater();
+            m_closeGhost.clear();
+        }
+        if (m_popup->property("wtfmlCustomOpenAnim").toBool()) {
+            return;
+        }
+        if (!m_openGroup.isNull()) {
+            m_openGroup->stop();
+            m_openGroup->deleteLater();
+            m_openGroup.clear();
+        }
+        if (!Anim::enabled()) {
+            m_popup->setWindowOpacity(1.0);
+            return;
+        }
+        const int dy = resolveSlideOffset();
+        m_lastSlideOffset = dy;
+        const QPoint target = m_popup->pos();
+        m_popup->setWindowOpacity(0.0);
+        auto *group = new QParallelAnimationGroup(m_popup);
+        auto *fade = new QPropertyAnimation(m_popup, "windowOpacity", group);
+        fade->setDuration(kPopupFadeMs);
+        fade->setStartValue(0.0);
+        fade->setEndValue(1.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        group->addAnimation(fade);
+        if (dy != 0) {
+            m_popup->move(target + QPoint(0, dy));
+            auto *slide = new QPropertyAnimation(m_popup, "pos", group);
+            slide->setDuration(kPopupFadeMs);
+            slide->setStartValue(target + QPoint(0, dy));
+            slide->setEndValue(target);
+            slide->setEasingCurve(QEasingCurve::OutCubic);
+            group->addAnimation(slide);
+        }
+        m_openGroup = group;
+        group->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
+    void onCloseOrHide() {
+        if (m_closeSpawned) return;
+        m_closeSpawned = true;
+        if (!m_openGroup.isNull()) {
+            m_openGroup->stop();
+            m_openGroup->deleteLater();
+            m_openGroup.clear();
+        }
+        const int dy = m_popup->property("wtfmlPopupSlideOffset").isValid()
+                           ? m_popup->property("wtfmlPopupSlideOffset").toInt()
+                           : m_lastSlideOffset;
+        PopupCloseGhost *ghost = PopupCloseGhost::spawn(m_popup, dy);
+        m_closeGhost = ghost;
+        if (ghost != nullptr) {
+            if (const auto *guard = anchorGuard()) {
+                if (QWidget *anchor = guard->anchorWidget()) {
+                    Popups::guardClosingAnchor(anchor, ghost);
+                } else if (const QRect rect = guard->anchorGlobalRect(); rect.isValid()) {
+                    Popups::guardClosingAnchorRect(rect, guard->anchorReplayHost(), ghost);
+                }
+            }
+        }
+        // 复位不透明度，确保同一弹层实例下次打开（或测试中关动效打开）不会残留中间透明值。
+        m_popup->setWindowOpacity(1.0);
+    }
+
+    QPointer<QWidget> m_popup;
+    QPointer<QParallelAnimationGroup> m_openGroup;
+    QPointer<PopupCloseGhost> m_closeGhost;
+    int m_lastSlideOffset = -kPopupSlidePx;
+    bool m_closeSpawned = false;
 };
 
 }  // namespace
@@ -1188,6 +1482,10 @@ void Popups::preparePopup(QWidget *popup) {
     if (shadowed && popup->findChild<QObject *>(QStringLiteral("wtfmlPopupShadowFollower"), Qt::FindDirectChildrenOnly) == nullptr) {
         new PopupShadowFollower(popup);
     }
+    if (popup->windowType() == Qt::Popup &&
+        popup->findChild<QObject *>(QStringLiteral("wtfmlPopupMotion"), Qt::FindDirectChildrenOnly) == nullptr) {
+        new PopupMotion(popup);
+    }
     if (!popup->windowFlags().testFlag(Qt::FramelessWindowHint)) {
         // 没上屏之前改旗标都算数（QMenu 在 Polish 时平台窗口已经建了，Qt 会按新旗标重建）；
         // 已经显示出来再改，Qt 要先藏起来销毁重建，弹层会闪没。
@@ -1205,6 +1503,32 @@ void Popups::preparePopup(QWidget *popup) {
     if (Glass::systemBackdrop() && popup->windowHandle() != nullptr) {
         applyTransientBackdrop(popup);
     }
+}
+
+void Popups::setSlideOffset(QWidget *popup, int dy) {
+    if (popup != nullptr) popup->setProperty("wtfmlPopupSlideOffset", dy);
+}
+
+void Popups::setCustomOpenAnimation(QWidget *popup, bool custom) {
+    if (popup != nullptr) popup->setProperty("wtfmlCustomOpenAnim", custom);
+}
+
+void Popups::animateOpen(QWidget *window, int slideFromY) {
+    fadeIn(window, kPopupFadeMs, slideFromY);
+}
+
+void Popups::animateClose(QWidget *window, int slideToY) {
+    PopupCloseGhost::spawn(window, slideToY);
+}
+
+void Popups::guardClosingAnchor(QWidget *anchor, QObject *guardOwner) {
+    if (anchor == nullptr || guardOwner == nullptr) return;
+    new ClosingAnchorGuard(anchor, QRect(), nullptr, guardOwner);
+}
+
+void Popups::guardClosingAnchorRect(const QRect &anchorGlobal, QWidget *replayHost, QObject *guardOwner) {
+    if (!anchorGlobal.isValid() || guardOwner == nullptr) return;
+    new ClosingAnchorGuard(nullptr, anchorGlobal, replayHost, guardOwner);
 }
 
 void Popups::installOutsidePressPolicy(QWidget *popup, OutsidePressPolicy policy) {
@@ -1228,6 +1552,11 @@ void Popups::suppressAnchorReplay(QWidget *popup, QWidget *anchor) {
     };
     policy.replayHost = anchor;
     installOutsidePressPolicy(popup, std::move(policy));
+    if (auto *guard = dynamic_cast<OutsidePressGuard *>(
+            popup->findChild<QObject *>(QStringLiteral("wtfmlPopupOutsidePressGuard"),
+                                        Qt::FindDirectChildrenOnly))) {
+        guard->setAnchorMeta(anchor, QRect(), anchor);
+    }
 }
 
 void Popups::suppressAnchorReplay(QWidget *popup, const QRect &anchorGlobal, QWidget *replayHost) {
@@ -1238,6 +1567,11 @@ void Popups::suppressAnchorReplay(QWidget *popup, const QRect &anchorGlobal, QWi
     };
     policy.replayHost = replayHost;
     installOutsidePressPolicy(popup, std::move(policy));
+    if (auto *guard = dynamic_cast<OutsidePressGuard *>(
+            popup->findChild<QObject *>(QStringLiteral("wtfmlPopupOutsidePressGuard"),
+                                        Qt::FindDirectChildrenOnly))) {
+        guard->setAnchorMeta(nullptr, anchorGlobal, replayHost);
+    }
 }
 
 void Popups::suppressOutsideReplay(QWidget *popup) {
