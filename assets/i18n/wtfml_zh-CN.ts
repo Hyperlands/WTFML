@@ -9219,7 +9219,7 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
     <context>
         <name>DownloadFilterController</name>
         <message>
-            <source>全部来源</source>
+            <source>全部</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

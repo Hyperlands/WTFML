@@ -259,7 +259,7 @@ void DownloadFilterController::refreshDownloadFilterOptions(ResourceCatalog::Kin
 void DownloadFilterController::fillDownloadFilters() {
     for (ResourceCatalog::Kind kind : ResourceCatalog::allKinds()) {
         const QString key = ResourceCatalog::kindKey(kind);
-        // 默认「全部来源」（两家一起搜）；也可只挑一家。
+        // 默认来源选「全部」（两家一起搜）；也可只挑一家。
         if (QComboBox *sourceCombo = m_owner.m_ui->getDownloadFilterSourceCombo(key)) {
             const QSignalBlocker blocker(sourceCombo);
             sourceCombo->clear();
@@ -267,7 +267,7 @@ void DownloadFilterController::fillDownloadFilters() {
                 sourceCombo->addItem(ResourceCatalog::sourceLabel(source),
                                      ResourceCatalog::sourceKey(source));
             }
-            sourceCombo->addItem(tr("全部来源"), QString(kAllResourceSources));
+            sourceCombo->addItem(tr("全部"), QString(kAllResourceSources));
             sourceCombo->setCurrentIndex(sourceCombo->findData(QString(kAllResourceSources)));
         }
         // 加载器 / 类型那两项跟着来源走，所以灌法是"按当前来源算一遍"。

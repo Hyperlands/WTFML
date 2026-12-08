@@ -9437,8 +9437,8 @@ Instance is ready; preset partially applied:
     <context>
         <name>DownloadFilterController</name>
         <message>
-            <source>全部来源</source>
-            <translation>All sources</translation>
+            <source>全部</source>
+            <translation>All</translation>
         </message>
         <message>
             <source>正在重新获取游戏版本列表…</source>

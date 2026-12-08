@@ -92,11 +92,12 @@ void runDownloadFilterTests() {
 
         check(sourceCombo->count() == ResourceCatalog::allSources().size() + 1 &&
                   sourceCombo->findData(QStringLiteral("all")) >= 0,
-              "ZI1 「来源」含两个单站入口和「全部来源」",
+              "ZI1 「来源」含两个单站入口和「全部」",
               QString::number(sourceCombo->count()));
-        check(sourceCombo->currentData().toString() == QStringLiteral("all"),
-              "ZI1 默认停在「全部来源」（#350：两家一起搜）",
-              sourceCombo->currentData().toString());
+        check(sourceCombo->currentData().toString() == QStringLiteral("all") &&
+                  sourceCombo->currentText() == QStringLiteral("全部"),
+              "ZI1 默认停在「全部」（#350：两家一起搜）",
+              QStringLiteral("%1 / %2").arg(sourceCombo->currentData().toString(), sourceCombo->currentText()));
         // 下面几条量的是单站那一套选项（类型框只在单站时有内容），先程序拨到 Modrinth
         // （setCurrentIndex 不发请求，见 ZI2）。
         sourceCombo->setCurrentIndex(
