@@ -168,6 +168,60 @@ int UiLifecycleCheck(QApplication &app) {
         expect(maintenanceKeys == QStringList{QStringLiteral("diagnosis"), QStringLiteral("logs"),
                    QStringLiteral("operationsmenu"), QStringLiteral("migration"), QStringLiteral("upgrade")},
                "maintenance has five functional entries without redundant pages");
+        {
+            // #323：版本不支持的功能在左侧导航隐藏，与「显示页面」勾选项一致；跳到被隐藏页回退到概览不崩溃。
+            const auto treeHasKey = [navigation](const QString &key) {
+                for (QTreeWidgetItemIterator it(navigation); navigation && *it; ++it) {
+                    if ((*it)->data(0, Qt::UserRole).toString() == key) return true;
+                }
+                return false;
+            };
+            const auto treeHasGroup = [navigation](const QString &id) {
+                for (QTreeWidgetItemIterator it(navigation); navigation && *it; ++it) {
+                    if ((*it)->data(0, Qt::UserRole + 1).toString() == id) return true;
+                }
+                return false;
+            };
+            dialog.setModUsable(false);
+            dialog.setDatapackUsable(false);
+            dialog.setShaderUsable(false);
+            dialog.setSchematicUsable(false);
+            bool matched = true;
+            for (const QString &key : Dlg::optionalPageKeys()) {
+                auto *chk = dialog.findChild<QCheckBox *>(Dlg::pageCheckName(key));
+                const bool active = chk != nullptr && chk->isEnabled() && chk->isChecked();
+                if (treeHasKey(key) != active) matched = false;
+            }
+            expect(matched && !treeHasKey(QStringLiteral("mod")) && !treeHasKey(QStringLiteral("datapack")) &&
+                       !treeHasKey(QStringLiteral("shader")) && !treeHasKey(QStringLiteral("schematic")) &&
+                       treeHasKey(QStringLiteral("resourcepack")) && treeHasKey(QStringLiteral("save")) &&
+                       treeHasKey(QStringLiteral("server")),
+                   "#323 unsupported features are hidden in navigation tree and match Show Pages checkboxes");
+            for (const QString &hiddenKey : {QStringLiteral("mod"), QStringLiteral("datapack"),
+                                             QStringLiteral("shader"), QStringLiteral("schematic")}) {
+                dialog.showPage(hiddenKey);
+                expect(dialog.currentPageKey() == Dlg::overviewCategoryKey() &&
+                           dialog.stack()->currentWidget() != nullptr && navigation->currentItem() != nullptr &&
+                           navigation->currentItem()->data(0, Qt::UserRole).toString() == Dlg::overviewCategoryKey(),
+                       "#323 showPage on unavailable page falls back cleanly to overview");
+            }
+            dialog.setPageChoices(QJsonObject{{QStringLiteral("resourcepack"), false}});
+            expect(!treeHasKey(QStringLiteral("resourcepack")) && !treeHasGroup(QStringLiteral("content")),
+                   "#323 manually hiding the last visible page in a group hides both leaf and empty group");
+            dialog.showPage(QStringLiteral("resourcepack"));
+            expect(dialog.currentPageKey() == Dlg::overviewCategoryKey() &&
+                       dialog.stack()->currentWidget() != nullptr,
+                   "#323 showPage on user-hidden page falls back cleanly to overview");
+            dialog.setPageChoices(QJsonObject{});
+            dialog.setModUsable(true);
+            dialog.setDatapackUsable(true);
+            dialog.setShaderUsable(true);
+            dialog.setSchematicUsable(true);
+            expect(treeHasGroup(QStringLiteral("content")) && treeHasKey(QStringLiteral("mod")) &&
+                       treeHasKey(QStringLiteral("datapack")) && treeHasKey(QStringLiteral("shader")) &&
+                       treeHasKey(QStringLiteral("schematic")),
+                   "#323 restoring feature support brings navigation items back");
+        }
         dialog.showPage(QStringLiteral("diagnosticsmenu"));
         expect(dialog.currentPageKey() == QStringLiteral("diagnosis"), "legacy diagnostics route opens actual report");
         expect(navigation->currentItem() && navigation->currentItem()->data(0, Qt::UserRole).toString() == QStringLiteral("diagnosis"),

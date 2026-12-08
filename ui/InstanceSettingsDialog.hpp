@@ -2133,7 +2133,13 @@ private:
     /// 越界 = 什么都不做（见 .cpp 里那段 NOTE）。
     void applyEntry(int row);
 
-    /// 把右栏摆到 @p key 那一页上（不管它在不在左栏里）。applyEntry() 与 showPage() 都落到
+    /// 与「显示页面」勾选项共用同一判据：版本支持且未被用户隐藏。
+    bool isPageShownInNavigation(const QString &key) const;
+
+    /// 将跳页目标解析到当前可访问的页键：若目标属于被隐藏的可选页，则回退到概览页。
+    QString resolveNavigablePageKey(const QString &requestedKey) const;
+
+    /// 把右栏摆到 @p key 那一页上。applyEntry() 与 showPage() 都落到
     /// 这儿，换页之后那两件事（重列目录、发 serverPageEntered）只写一遍。
     void applyPageKey(const QString &key);
 

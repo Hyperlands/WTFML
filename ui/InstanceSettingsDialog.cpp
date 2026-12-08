@@ -750,8 +750,20 @@ void InstanceSettingsDialog::applyEntry(int row) {
     applyPageKey(item->data(Qt::UserRole).toString());
 }
 
-void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
+bool InstanceSettingsDialog::isPageShownInNavigation(const QString &key) const {
+    return InstanceSettingsPageChoices::isShown(key, m_pageAvailable, m_pageOverrides);
+}
+
+QString InstanceSettingsDialog::resolveNavigablePageKey(const QString &requestedKey) const {
     const QString key = maintenancePageKey(requestedKey);
+    if (optionalPageKeys().contains(key) && !isPageShownInNavigation(key)) {
+        return overviewCategoryKey();
+    }
+    return key;
+}
+
+void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
+    const QString key = resolveNavigablePageKey(requestedKey);
     const int index = stackPageIndexOf(key);
     if (index < 0) {
         return;
@@ -937,7 +949,7 @@ void InstanceSettingsDialog::refreshPageChecks() {
         // 不可用的那一条**不勾且勾不上**，原因走 tooltip（悬停文本解释）。灰着而不是
         // 藏起来：用户得看得见"有这么一页、这个实例上用不上、为什么"。
         const QSignalBlocker checkBlocker(check);
-        check->setChecked(available && m_pageOverrides.value(key).toBool(true));
+        check->setChecked(isPageShownInNavigation(key));
         check->setEnabled(available);
         check->setToolTip(available ? pageShownHint() : pageUnavailableText(key));
     }
@@ -1807,7 +1819,7 @@ void InstanceSettingsDialog::showEvent(QShowEvent *event) {
 }
 
 void InstanceSettingsDialog::showPage(const QString &requestedKey) {
-    const QString key = maintenancePageKey(requestedKey);
+    const QString key = resolveNavigablePageKey(requestedKey);
     ensureFilePage(key);
     const int index = stackPageIndexOf(key);
     if (index < 0) {
@@ -1895,19 +1907,25 @@ void InstanceSettingsDialog::rebuildNavigationTree() {
     };
     leaf(nullptr, overviewCategoryKey());
     leaf(nullptr, launchCategoryKey());
-    auto *content = group(nullptr, tr("内容管理"), QStringLiteral("content"));
-    for (const QString &key : {QStringLiteral("mod"), QStringLiteral("resourcepack"),
-                               QStringLiteral("datapack"), QStringLiteral("shader")}) {
-        // 保留用户明确关闭页面的选择；可用性不足在既有页面里解释，不吞掉导航入口。
-        if (m_pageOverrides.value(key).toBool(true)) leaf(content, key);
-    }
-    auto *worlds = group(nullptr, tr("世界与联机"), QStringLiteral("worlds"));
-    for (const QString &key : {QStringLiteral("save"), QStringLiteral("server")})
-        if (m_pageOverrides.value(key).toBool(true)) leaf(worlds, key);
-    auto *creative = group(nullptr, tr("创作工具"), QStringLiteral("creative"));
-    for (const QString &key : {QStringLiteral("screenshots"), QStringLiteral("replay"),
-                               QStringLiteral("schematic"), QStringLiteral("structure")})
-        if (m_pageOverrides.value(key).toBool(true)) leaf(creative, key);
+    const auto addGroup = [this, &group, &leaf](const QString &title, const QString &id,
+                                                const QStringList &keys) {
+        QStringList shown;
+        for (const QString &key : keys) {
+            if (isPageShownInNavigation(key)) shown.append(key);
+        }
+        if (shown.isEmpty()) return;
+        auto *parent = group(nullptr, title, id);
+        for (const QString &key : shown) leaf(parent, key);
+    };
+    // 与「显示页面」勾选项共用同一判据（isPageShownInNavigation）：版本不支持或用户手动隐藏的页均不出现在左栏导航。
+    addGroup(tr("内容管理"), QStringLiteral("content"),
+             {QStringLiteral("mod"), QStringLiteral("resourcepack"),
+              QStringLiteral("datapack"), QStringLiteral("shader")});
+    addGroup(tr("世界与联机"), QStringLiteral("worlds"),
+             {QStringLiteral("save"), QStringLiteral("server")});
+    addGroup(tr("创作工具"), QStringLiteral("creative"),
+             {QStringLiteral("screenshots"), QStringLiteral("replay"),
+              QStringLiteral("schematic"), QStringLiteral("structure")});
     auto *maintenance = group(nullptr, tr("维护"), QStringLiteral("maintenance"));
     leaf(maintenance, QStringLiteral("diagnosis"));
     leaf(maintenance, QStringLiteral("logs"));
