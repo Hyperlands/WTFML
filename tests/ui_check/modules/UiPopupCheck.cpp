@@ -576,6 +576,102 @@ int UiPopupCheck(QApplication &app) {
         expect(allFiveOk && checkedPages == 5,
                "#339 模组/整合包/数据包/资源包/光影包五个下载页悬停换项均立刻更新、移出清空",
                QStringLiteral("pages=%1 %2").arg(checkedPages).arg(dlFail));
+
+        // 8) 经 QWindowSystemInterface 走真实窗口事件分发：验证等尺寸换字触发重绘 + 滚动列表清旧气泡。
+        {
+            struct PaintCounter : QObject {
+                int count = 0;
+                bool eventFilter(QObject *, QEvent *ev) override {
+                    if (ev->type() == QEvent::Paint) ++count;
+                    return false;
+                }
+            } paintCounter;
+
+            QWidget *tipWidget = nullptr;
+            for (QWidget *w : QApplication::topLevelWidgets()) {
+                if (w->objectName() == QStringLiteral("wtfmlTooltip")) {
+                    tipWidget = w;
+                    break;
+                }
+            }
+            if (tipWidget != nullptr) {
+                tipWidget->installEventFilter(&paintCounter);
+            }
+
+            const int shaderIdx = dlKeys.indexOf(QStringLiteral("shader"));
+            dlStack->setCurrentIndex(shaderIdx);
+            QTreeWidget *shaderTree = dlUi.getDownloadResourceTree(QStringLiteral("shader"));
+            const QString sameA = QStringLiteral(
+                "A good performing fantasy stylized shaderpack with colored lighting and fancy visuals");
+            const QString sameB = QStringLiteral(
+                "Transforming the visuals of Minecraft with crisp shadows and atmospheric lighting");
+            auto *s0 = new QTreeWidgetItem(shaderTree, QStringList{QStringLiteral("Solas Shader")});
+            s0->setToolTip(0, sameA);
+            auto *s1 = new QTreeWidgetItem(shaderTree, QStringList{QStringLiteral("MakeUp - Ultra Fast")});
+            s1->setToolTip(0, sameB);
+            for (int k = 2; k < 20; ++k) {
+                auto *extra = new QTreeWidgetItem(shaderTree, QStringList{QStringLiteral("Shader %1").arg(k)});
+                extra->setToolTip(0, QStringLiteral("Extra shader description #%1").arg(k));
+            }
+            QApplication::processEvents();
+
+            const auto moveViaWindow = [&](const QPoint &globalPos) {
+                QWindow *win = dlWindow.windowHandle();
+                const qreal dpr = win->devicePixelRatio();
+                const QPointF local = QPointF(win->mapFromGlobal(globalPos)) * dpr;
+                QWindowSystemInterface::handleMouseEvent(
+                    win, local, QPointF(globalPos) * dpr, Qt::NoButton, Qt::NoButton, QEvent::MouseMove);
+                for (int k = 0; k < 4; ++k) QApplication::processEvents();
+            };
+
+            QWidget *svp = shaderTree->viewport();
+            const QPoint g0 = svp->mapToGlobal(shaderTree->visualItemRect(s0).center());
+            const QPoint g1 = svp->mapToGlobal(shaderTree->visualItemRect(s1).center());
+            Popups::hideTooltip();
+            QApplication::processEvents();
+            moveViaWindow(g0);
+            QElapsedTimer waitShow;
+            waitShow.start();
+            while (waitShow.elapsed() < 700 && !Popups::tooltipVisible()) {
+                QApplication::processEvents(QEventLoop::AllEvents, 25);
+            }
+            for (int k = 0; k < 4; ++k) QApplication::processEvents();
+
+            const bool onS0 = Popups::tooltipVisible() && Popups::tooltipText() == sameA;
+            const QSize size0 = Popups::tooltipGeometry().size();
+            const int paintsBefore = paintCounter.count;
+
+            moveViaWindow(g1);
+            QElapsedTimer waitPaint;
+            waitPaint.start();
+            while (waitPaint.elapsed() < 80) {
+                QApplication::processEvents(QEventLoop::AllEvents, 16);
+            }
+            const bool onS1 = Popups::tooltipVisible() && Popups::tooltipText() == sameB;
+            const QSize size1 = Popups::tooltipGeometry().size();
+            const bool repainted = paintCounter.count > paintsBefore;
+            expect(onS0 && onS1 && size0 == size1 && repainted,
+                   "#339 真实窗口路由下等尺寸简介切换必须触发 TooltipBubble 重绘（避免画面停在上一项）",
+                   QStringLiteral("onS0=%1 onS1=%2 size0=%3x%4 size1=%5x%6 paints=%7->%8")
+                       .arg(onS0).arg(onS1).arg(size0.width()).arg(size0.height())
+                       .arg(size1.width()).arg(size1.height()).arg(paintsBefore).arg(paintCounter.count));
+
+            // 滚动列表（scrollbar 变化）后旧项气泡立刻收起，不滞留在滚上来的新行上。
+            shaderTree->verticalScrollBar()->setValue(shaderTree->verticalScrollBar()->value() + 3);
+            QApplication::processEvents();
+            expect(!Popups::tooltipVisible(),
+                   "#339 列表滚动时立刻收起旧条目气泡（不滞留在新滚入的行上）",
+                   QStringLiteral("vis=%1 text=%2").arg(Popups::tooltipVisible()).arg(Popups::tooltipText()));
+
+            expect(tipWidget != nullptr && tipWidget->windowFlags().testFlag(Qt::WindowTransparentForInput),
+                   "#339 TooltipBubble 启用 WindowTransparentForInput（斜向快移不抢视口鼠标事件）");
+
+            if (tipWidget != nullptr) {
+                tipWidget->removeEventFilter(&paintCounter);
+            }
+            shaderTree->clear();
+            Popups::hideTooltip();
+        }
         dlWindow.hide();
     }
 

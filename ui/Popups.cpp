@@ -305,7 +305,8 @@ private:
 class TooltipBubble : public QWidget {
 public:
     TooltipBubble()
-        : QWidget(nullptr, Qt::ToolTip | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
+        : QWidget(nullptr, Qt::ToolTip | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint |
+                               Qt::WindowTransparentForInput) {
         setObjectName(QStringLiteral("wtfmlTooltip"));
         Popups::preparePopup(this);
         setAttribute(Qt::WA_ShowWithoutActivating);
@@ -326,6 +327,9 @@ public:
             box.setWidth(oneLine <= maxWidth ? oneLine : maxWidth);
         }
         resize(box.width() + 20, box.height() + 12);  // 内边距 10 / 6
+        // 等尺寸换字时（例如连续两条折成 2 行、同为 440×46 的简介）resize() 是空操作，
+        // 不会自动发 PaintEvent；必须显式 update()，否则屏幕仍停留在上一项的旧位图。
+        update();
     }
 
     QString body() const { return m_text; }
@@ -476,13 +480,14 @@ public:
         if (view != nullptr && view->viewport() != nullptr) {
             m_activeView = view;
             m_activeIndex = view->indexAt(view->viewport()->mapFromGlobal(globalPos));
+            watchActiveView(view);
         } else {
-            m_activeView.clear();
-            m_activeIndex = QPersistentModelIndex();
+            noteHidden();
         }
     }
 
     void noteHidden() {
+        watchActiveView(nullptr);
         m_activeView.clear();
         m_activeIndex = QPersistentModelIndex();
     }
@@ -620,9 +625,13 @@ protected:
             clearPending();
             hideNow();
             return false;
+        case QEvent::Wheel:
+            clearPending();
+            // 滚轮滚动时不留 1 秒唤醒窗，避免滚动过程中划过的中间行闪现气泡或滞留在新行上。
+            hideNow(/*allowWake=*/false);
+            return false;
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
-        case QEvent::Wheel:
         case QEvent::KeyPress:
             clearPending();
             hideNow();
@@ -657,6 +666,64 @@ private:
         // 以命中时的精确 index 覆盖 noteShown 里的坐标反查，兼容离屏合成事件（真鼠标不在控件上）。
         m_activeView = view;
         m_activeIndex = index;
+        watchActiveView(view);
+    }
+
+    void watchActiveView(QAbstractItemView *view) {
+        if (m_watchedView == view) {
+            return;
+        }
+        QObject::disconnect(m_vScrollConn);
+        QObject::disconnect(m_hScrollConn);
+        QObject::disconnect(m_modelResetConn);
+        QObject::disconnect(m_rowsRemovedConn);
+        QObject::disconnect(m_rowsInsertedConn);
+        QObject::disconnect(m_layoutChangedConn);
+        m_watchedView = view;
+        if (view == nullptr) {
+            return;
+        }
+        const auto onScroll = [this, guard = QPointer<QAbstractItemView>(view)] {
+            if (m_activeView == guard) {
+                clearPending();
+                hideNow(/*allowWake=*/false);
+            }
+        };
+        if (QScrollBar *vsb = view->verticalScrollBar()) {
+            m_vScrollConn = QObject::connect(vsb, &QScrollBar::valueChanged, this, onScroll);
+        }
+        if (QScrollBar *hsb = view->horizontalScrollBar()) {
+            m_hScrollConn = QObject::connect(hsb, &QScrollBar::valueChanged, this, onScroll);
+        }
+        if (QAbstractItemModel *model = view->model()) {
+            const auto onModelReset = [this, guard = QPointer<QAbstractItemView>(view)] {
+                if (m_activeView == guard) {
+                    clearPending();
+                    hideNow(/*allowWake=*/false);
+                }
+            };
+            const auto onModelMutated = [this, guard = QPointer<QAbstractItemView>(view)] {
+                if (m_activeView != guard || guard.isNull()) {
+                    return;
+                }
+                if (!m_activeIndex.isValid()) {
+                    clearPending();
+                    hideNow(/*allowWake=*/false);
+                    return;
+                }
+                if (QWidget *vp = guard->viewport()) {
+                    const QPoint vpPos = vp->mapFromGlobal(QCursor::pos());
+                    if (vp->rect().contains(vpPos) && guard->indexAt(vpPos) != m_activeIndex) {
+                        clearPending();
+                        hideNow(/*allowWake=*/false);
+                    }
+                }
+            };
+            m_modelResetConn = QObject::connect(model, &QAbstractItemModel::modelReset, this, onModelReset);
+            m_rowsRemovedConn = QObject::connect(model, &QAbstractItemModel::rowsRemoved, this, onModelMutated);
+            m_rowsInsertedConn = QObject::connect(model, &QAbstractItemModel::rowsInserted, this, onModelMutated);
+            m_layoutChangedConn = QObject::connect(model, &QAbstractItemModel::layoutChanged, this, onModelMutated);
+        }
     }
 
     /// 列表/树视口内的悬停调度：同视口内换项不触发 Leave/Enter，必须按当前命中的 index 实时切字或清空。
@@ -741,14 +808,16 @@ private:
         }
     }
 
-    void hideNow() {
+    void hideNow(bool allowWake = true) {
         m_hideGuard.stop();
         noteHidden();
         TooltipBubble *tip = bubble();
         if (tip->isVisible()) {
             tip->stopFade();
             tip->hide();
-            m_lastHideMs = QDateTime::currentMSecsSinceEpoch();
+            m_lastHideMs = allowWake ? QDateTime::currentMSecsSinceEpoch() : 0;
+        } else if (!allowWake) {
+            m_lastHideMs = 0;
         }
     }
 
@@ -762,6 +831,13 @@ private:
     bool m_hasPendingPos = false;
     QPointer<QAbstractItemView> m_activeView;
     QPersistentModelIndex m_activeIndex;
+    QPointer<QAbstractItemView> m_watchedView;
+    QMetaObject::Connection m_vScrollConn;
+    QMetaObject::Connection m_hScrollConn;
+    QMetaObject::Connection m_modelResetConn;
+    QMetaObject::Connection m_rowsRemovedConn;
+    QMetaObject::Connection m_rowsInsertedConn;
+    QMetaObject::Connection m_layoutChangedConn;
     qint64 m_lastHideMs = 0;
 };
 
