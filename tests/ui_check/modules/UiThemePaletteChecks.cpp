@@ -1604,10 +1604,11 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                       sheet.contains(QLatin1String("border: 1px solid transparent")) &&
                       !sheet.contains(QLatin1String("wtfmlKeyboardFocus")),
                   "★★ 普通按钮默认没有深色框，透明边保住几何，键盘焦点环由 FocusRingPainter 画（样式表里不再有）");
-            check(sheet.contains(QLatin1String("QAbstractSpinBox QLineEdit")) &&
-                      sheet.contains(QLatin1String("QComboBox QLineEdit")) &&
+            check(sheet.contains(QLatin1String("QAbstractSpinBox > QLineEdit")) &&
+                      sheet.contains(QLatin1String("QComboBox > QLineEdit")) &&
+                      !sheet.contains(QLatin1String("QComboBox QLineEdit")) &&
                       sheet.contains(QLatin1String("border: none")),
-                  "★★ W13 数字框/下拉框里那颗输入框被**复位**掉了（不给它们套第二圈边）");
+                  "★★ W13 数字框/下拉框里那颗直接子输入框被**复位**掉了（不给它们套第二圈边，也不误伤弹层搜索框）");
 
             // ---------- 按钮状态体系：四档 × 状态，一条条点名 ----------
             //

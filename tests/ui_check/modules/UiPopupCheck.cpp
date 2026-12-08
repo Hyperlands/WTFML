@@ -30,6 +30,7 @@
 #include <QScreen>
 #include <QScrollBar>
 #include <QStyle>
+#include <QStyleOptionFrame>
 #include <QFrame>
 #include <QVBoxLayout>
 
@@ -549,6 +550,42 @@ int UiPopupCheck(QApplication &app) {
                "实例选择的下拉搜索框高于标准输入框",
                QStringLiteral("高度 %1 / 最小高度 %2").arg(search ? search->height() : 0)
                    .arg(search ? search->minimumHeight() : 0));
+        // 弹层搜索框是弹层容器的子控件（不是 QComboBox 直接子控件），必须保留普通输入框的底色与内边距，
+        // 不能被 `QComboBox > QLineEdit` 的透明/零边距规则误伤。
+        if (search != nullptr) {
+            const QColor pageBg = Theme::tokens().page;
+            QStyleOptionFrame sOpt;
+            sOpt.initFrom(search);
+            const QRect sContents = search->style()->subElementRect(QStyle::SE_LineEditContents, &sOpt, search);
+            const int sPadLeft = sContents.left();
+            const bool hadFocus = search->hasFocus();
+            if (hadFocus) search->clearFocus();
+            QApplication::processEvents();
+            const QImage sShot = captureWidgetOn(search, pageBg);
+            if (hadFocus) search->setFocus(Qt::PopupFocusReason);
+            QApplication::processEvents();
+
+            QLineEdit refEdit;
+            refEdit.setProperty("wtfmlLargeSearch", true);
+            refEdit.setFocusPolicy(Qt::NoFocus);
+            refEdit.resize(search->size());
+            refEdit.ensurePolished();
+            QStyleOptionFrame rOpt;
+            rOpt.initFrom(&refEdit);
+            const QRect rContents = refEdit.style()->subElementRect(QStyle::SE_LineEditContents, &rOpt, &refEdit);
+            const int rPadLeft = rContents.left();
+            const QImage rShot = captureWidgetOn(&refEdit, pageBg);
+
+            const QPoint sample(sShot.width() - 24, sShot.height() / 2);
+            const QColor sFill = sShot.pixelColor(sample);
+            const QColor rFill = rShot.pixelColor(sample);
+            const int fillDiff = colorDistance(sFill, rFill);
+            const int bgDiff = colorDistance(sFill, pageBg);
+            expect(sPadLeft == rPadLeft && sPadLeft >= 8 && fillDiff <= 4 && bgDiff > 6,
+                   "不可编辑长列表弹层搜索框保留普通输入框的底色与内边距（不透明、不贴边）",
+                   QStringLiteral("左内距 %1/%2 底色 %3(参考 %4 差 %5 离页底 %6)")
+                       .arg(sPadLeft).arg(rPadLeft).arg(sFill.name(), rFill.name()).arg(fillDiff).arg(bgDiff));
+        }
         // 45 项 > 8 项：弹层里必须能滚（滚轮 / 拖动 / 键盘），露出来的正好 8 行。
         const int longScrollMax =
             longView != nullptr ? longView->verticalScrollBar()->maximum() : 0;
