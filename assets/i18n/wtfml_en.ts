@@ -16690,6 +16690,14 @@ Re-import the modpack with the same instance name to resume downloading.</transl
             <translation>Could not refresh the sign-in token (%1); starting offline instead.</translation>
         </message>
         <message>
+            <source>确定</source>
+            <translation>OK</translation>
+        </message>
+        <message>
+            <source>去登录</source>
+            <translation>Sign in</translation>
+        </message>
+        <message>
             <source>登录缺失</source>
             <translation>Sign-in required</translation>
         </message>

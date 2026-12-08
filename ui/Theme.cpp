@@ -3146,7 +3146,9 @@ QString widgetStyleSheet() {
         "QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QComboBox:on"
         " { background-color: palette(shadow); border-color: transparent; }"
         // 下拉展开着：框换强调淡底（和弹层里当前那一项同一档），细边换强调色（ComboOutlinePainter 画）。
-        "QComboBox:on { background-color: palette(highlight); }"
+        // 带 :enabled：悬停那条 `QComboBox:hover:enabled` 有两个伪类，只写 `:on` 压不过它，
+        // 鼠标停在展开着的框上时底色会退回悬停色（issue #327）。
+        "QComboBox:on:enabled { background-color: palette(highlight); }"
         // 键盘焦点（只有 Tab / Backtab 到达才算）：1.5px 细环由 FocusRingPainter 画在最外 1.5px 里
         // （颜色 focusRingColor()），这里不再染 3px 边；那 3px 透明边只当槽位，盒子不长大。
         // 报错：淡环换危险色（下方那行小字仍由各页自己的报错展示给，这里只管这一圈）。

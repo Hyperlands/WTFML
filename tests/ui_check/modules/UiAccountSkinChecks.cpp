@@ -261,21 +261,56 @@ int UiAccountSkinChecks() {
                 QApplication::processEvents();
             }
 
-            // ---- X4 没有「当前」账号时选第一条 ----
-            // 凭据被清掉了（比如删了当前账号）但列表还在，这时不能一行都不选 ——
-            // 一行都不选的话三个按钮全是灰的，看着像坏了。
+            // ---- X4 没有「当前」账号时一条都不选（issue #326） ----
+            // 删掉当前账号后活动槽被清空：列表里剩下的账号都不是当前，选中谁都和页头 / 预览对不上。
+            // 硬选第一条会让强调底色落在一个用户没点过的账号上，看着像"选中延续到了下一个账号"。
             {
-                QList<AccountSkinDialog::AccountRow> noneCurrent;
-                noneCurrent.append(AccountSkinDialog::AccountRow{QStringLiteral("uuid-b"),
-                                                                 QStringLiteral("Bob"),
-                                                                 QString(), false});
-                noneCurrent.append(AccountSkinDialog::AccountRow{QStringLiteral("uuid-c"),
-                                                                 QStringLiteral("Carol"),
-                                                                 QString(), false});
-                dialog.setAccounts(noneCurrent);
+                const auto account = [](const QString &uuid, const QString &name, bool current) {
+                    AccountSkinDialog::AccountRow row;
+                    row.uuid = uuid;
+                    row.name = name;
+                    row.offline = true;
+                    row.current = current;
+                    return row;
+                };
+                const QList<AccountSkinDialog::AccountRow> all{account(QStringLiteral("u-a"), QStringLiteral("A"), false),
+                                                              account(QStringLiteral("u-b"), QStringLiteral("B"), false),
+                                                              account(QStringLiteral("u-c"), QStringLiteral("C"), false)};
+                // 第一个 / 中间 / 最后一个当前账号各删一次：删完重建的列表里没有当前账号。
+                for (int deleted = 0; deleted < 3; ++deleted) {
+                    QList<AccountSkinDialog::AccountRow> before = all;
+                    before[deleted].current = true;
+                    dialog.setAccounts(before);
+                    QApplication::processEvents();
+                    check(accountList->currentRow() == deleted && dialog.selectedUuid() == before[deleted].uuid,
+                          QStringLiteral("删除前选中的是当前账号（第 %1 条）").arg(deleted + 1),
+                          QString::number(accountList->currentRow()));
+                    QList<AccountSkinDialog::AccountRow> after = all;
+                    after.removeAt(deleted);
+                    dialog.setAccounts(after);
+                    QApplication::processEvents();
+                    check(accountList->currentRow() == -1 && accountList->selectedItems().isEmpty() &&
+                              dialog.selectedUuid().isEmpty(),
+                          QStringLiteral("删掉当前账号（第 %1 条）后列表里没有选中项，强调不延续到相邻账号")
+                              .arg(deleted + 1),
+                          QString::number(accountList->currentRow()));
+                    check(!switchBtn->isEnabled() && !removeBtn->isEnabled(),
+                          "没有选中项时「切换 / 删除」灰着，和列表外观一致");
+                }
+                // 选中的是**非当前**账号并删掉它：回到当前账号（和页头 / 预览同一个账号）。
+                QList<AccountSkinDialog::AccountRow> before = all;
+                before[0].current = true;
+                dialog.setAccounts(before);
                 QApplication::processEvents();
-                check(accountList->currentRow() == 0,
-                      "一个「当前」都没有时选中第一条",
+                accountList->setCurrentRow(2);
+                QApplication::processEvents();
+                QList<AccountSkinDialog::AccountRow> after = before;
+                after.removeAt(2);
+                dialog.setAccounts(after);
+                QApplication::processEvents();
+                check(accountList->currentRow() == 0 && dialog.selectedUuid() == QStringLiteral("u-a") &&
+                          accountList->selectedItems().size() == 1,
+                      "删掉选中的非当前账号后选中当前账号（唯一一条选中）",
                       QString::number(accountList->currentRow()));
             }
 
