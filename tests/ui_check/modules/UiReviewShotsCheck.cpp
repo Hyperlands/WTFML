@@ -1560,6 +1560,11 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     if (auto *search = ui.getDownloadSearchEdit(modKey)) search->setText(QStringLiteral("sodium"));
     fillResourceTree(ui, modKey);
     pump();
+    if (auto *search = ui.getDownloadSearchEdit(modKey)) {
+        std::printf("  download-mod: search h=%d, version h=%d loader h=%d source h=%d type h=%d\n", search->height(),
+                    ui.getDownloadFilterVersionCombo(modKey)->height(), ui.getDownloadFilterLoaderCombo(modKey)->height(),
+                    ui.getDownloadFilterSourceCombo(modKey)->height(), ui.getDownloadFilterTypeCombo(modKey)->height());
+    }
     saveShot(app, window, options.out, QStringLiteral("download-mod"), &saved);
 
     // ---- 设置：启动 / 提示 / 个性化（顶、背景图）/ 下载 / 关于 ----

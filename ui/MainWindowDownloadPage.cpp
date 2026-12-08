@@ -1090,6 +1090,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         auto *versionGroup = addFilterLabel(filterBottom, downloadFilterVersionLabel());
         QComboBox *versionCombo = makeFilterCombo(downloadFilterVersionComboName(categoryKey));
         versionCombo->setEditable(true);
+        versionCombo->setMinimumWidth(112);  // 行尾箭头占去一截，不留宽会把「全部版本」左边裁掉
         // NOTE: 可输入的框上**必须**把"回车就把框里的字追进清单"这条关掉（Qt 的默认是
         // `InsertAtBottom`，而且 duplicatesEnabled 默认开着 ⇒ 连重复项都照追）。
         // 这一格存在的理由正是"手打一个清单里没有的版本号"（版本号是自由输入），
