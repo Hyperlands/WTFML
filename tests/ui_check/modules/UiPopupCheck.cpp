@@ -858,16 +858,18 @@ int UiPopupCheck(QApplication &app) {
         column->addWidget(live);
         QApplication::processEvents();
         // 垫在页面底上量（底和细边都是半透明的，不垫的话深色那档两者同为白、只差 alpha）。
-        // 顶边那一行在 QSS 3px 透明边的最外侧，底只铺到边框中线 ⇒ 那一行底下是页面底：
-        // 有细边 = 「stroke 叠在页面底上」那一色；没画边就是页面底本身（所以不拿芯的底色比，那样没边也过）。
+        // 细边收进底色边缘（离控件边 1.5~2.5px，最外 1.5px 留给键盘焦点环）：最外一行仍是页面底，
+        // 第 2 行（细边所在）和底色里面（第 5 行）的颜色不一样 = 画了边。
         const QColor page = Theme::tokens().page;
         const QImage liveShot = captureWidgetOn(live, page);
-        const QColor liveEdge = liveShot.pixelColor(liveShot.width() / 2, 0);
-        const QColor edgeInk = overOpaque(Theme::tokens().stroke, page);
-        expect(colorDistance(liveEdge, edgeInk) <= 12 && colorDistance(edgeInk, page) > 24,
-               "可用下拉框最外一圈有细边（收起态和输入框分得开）",
-               QStringLiteral("顶边 %1 该是 %2（页面底 %3）")
-                   .arg(liveEdge.name(), edgeInk.name(), page.name()));
+        const int midX = liveShot.width() / 2;
+        const QColor liveOuter = liveShot.pixelColor(midX, 0);
+        const QColor liveEdge = liveShot.pixelColor(midX, 2);
+        const QColor liveInner = liveShot.pixelColor(midX, 5);
+        expect(colorDistance(liveOuter, page) <= 6 && colorDistance(liveEdge, liveInner) > 8,
+               "可用下拉框底色边缘有细边（收起态和输入框分得开，最外一圈留给焦点环）",
+               QStringLiteral("最外 %1（页面底 %2）/ 细边行 %3 / 底色里 %4")
+                   .arg(liveOuter.name(), page.name(), liveEdge.name(), liveInner.name()));
         host.hide();
         QApplication::processEvents();
     }

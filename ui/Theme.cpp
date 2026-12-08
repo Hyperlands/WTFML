@@ -291,10 +291,12 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         QPen pen(focusRingColor(palette()));
-        pen.setWidthF(2.0);
+        pen.setWidthF(focusRingWidth());
         painter.setPen(pen);
         painter.setBrush(Qt::NoBrush);
-        painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 8, 8);
+        const qreal half = focusRingWidth() / 2;
+        const qreal radius = qMax<qreal>(0, m_radius - half);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(half, half, -half, -half), radius, radius);
     }
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (watched == m_view->viewport() && (event->type() == QEvent::Paint || event->type() == QEvent::Resize) &&
@@ -318,13 +320,11 @@ private:
     void sync() {
         QRect target;
         if (m_view != nullptr && itemViewKeyboardFocus(m_view)) {
-            const QModelIndex current = m_view->currentIndex();
-            if (current.isValid()) {
-                QRect row = m_view->visualRect(current);
-                // 树的行要铺满视口宽（visualRect 只给第 0 列那一格）。
-                if (qobject_cast<QTreeView *>(m_view) != nullptr) row = QRect(0, row.y(), m_view->viewport()->width(), row.height());
-                target = row.adjusted(1, 0, -1, 0).intersected(m_view->viewport()->rect());
-            }
+            // 外框、圆角和左右内缩都问代理画选中底的那同一处（DesignDefaults::selectionBlock），
+            // 框才和选中块逐像素重合、也不会压到滚动条那一格（issue #328）。
+            const DesignDefaults::SelectionBlock block = DesignDefaults::selectionBlock(m_view, m_view->currentIndex());
+            m_radius = block.radius;
+            target = block.rect.toAlignedRect().intersected(m_view->viewport()->rect());
         }
         if (target.isEmpty()) {
             hide();
@@ -332,12 +332,14 @@ private:
         }
         const bool wasHidden = isHidden();
         if (geometry() != target) setGeometry(target);
+        update();
         if (wasHidden) {
             show();
             raise();
         }
     }
     QPointer<QAbstractItemView> m_view;
+    qreal m_radius = 0;
     bool m_pending = false;
 };
 
@@ -990,10 +992,76 @@ QString accentSettingKey(const char *field) {
  */
 namespace {
 
-/// #337：收起态和输入框（同一族底色、不描线）分开的那一笔 —— 最外 1px 一圈细边。
+/// 键盘焦点框（全应用统一 1.5px，颜色 focusRingColor()）：画在控件最外 1.5px 里，贴着可见外框。
+/// 输入框 / 下拉框 / 数字框 / 多行框那 3px（按钮 1px）透明边只当槽位，不再用 QSS 整圈染色。
+/// 只在键盘到达时画：`wtfmlKeyboardFocus` 由 ControlFocusVisibility 挂；焦点可能在里面那一格（可编辑下拉框 / 数字框）。
+/// `outerRadius` = 控件 QSS 的 border-radius。
+void paintKeyboardFocusRing(QWidget *widget, qreal outerRadius)
+{
+    if (!widget->isEnabled() || !widget->property("wtfmlKeyboardFocus").toBool()) return;
+    QWidget *focus = QApplication::focusWidget();
+    if (focus == nullptr || (focus != widget && !widget->isAncestorOf(focus))) return;
+    QPainter painter(widget);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(QPen(focusRingColor(widget->palette()), focusRingWidth()));
+    painter.setBrush(Qt::NoBrush);
+    const qreal half = focusRingWidth() / 2;
+    const qreal radius = qMax<qreal>(0, outerRadius - half);
+    painter.drawRoundedRect(QRectF(widget->rect()).adjusted(half, half, -half, -half), radius, radius);
+}
+
+/// 输入框 / 数字框 / 多行框 / 普通按钮 / 工具钮的键盘焦点框：控件照常画完，再补一圈细环。
+/// 圆角默认取 `controlRadius()`（按钮 `buttonRadius()`）；形状不同的按钮（分段条的段、胶囊）挂 `wtfmlRingRadius`。
+class FocusRingPainter : public QObject
+{
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject *obj, QEvent *event) override
+    {
+        auto *widget = qobject_cast<QWidget *>(obj);
+        if (widget == nullptr || event->type() != QEvent::Paint) return false;
+        // 先让它照常画完：重发一遍同一个绘制事件，让别的过滤器（如折叠卡片的底色 FoldCardFill）和控件本身都走到；
+        // 重发那一遍里本过滤器放行（用属性防重入，不动过滤器列表）。
+        if (widget->property("wtfmlRingPainting").toBool()) return false;
+        widget->setProperty("wtfmlRingPainting", true);
+        QCoreApplication::sendEvent(widget, event);
+        widget->setProperty("wtfmlRingPainting", QVariant());
+        const QVariant custom = widget->property("wtfmlRingRadius");
+        const bool button = qobject_cast<QAbstractButton *>(widget) != nullptr;
+        paintKeyboardFocusRing(widget, custom.isValid() ? custom.toReal()
+                                                          : (button ? buttonRadius() : controlRadius()));
+        return true;
+    }
+};
+
+FocusRingPainter *focusRingPainter()
+{
+    static auto *painter = new FocusRingPainter(qApp);
+    return painter;
+}
+
+/// 该不该挂 FocusRingPainter：只认类名精确是这几种的（自绘子类自己画环）；
+/// 可编辑下拉框 / 数字框里面那一格（border none）不挂。
+bool wantsFocusRingPainter(QWidget *w)
+{
+    if (w == nullptr) return false;
+    if (const auto *edit = qobject_cast<QLineEdit *>(w)) {
+        const QWidget *parent = edit->parentWidget();
+        if (qobject_cast<const QComboBox *>(parent) != nullptr || qobject_cast<const QAbstractSpinBox *>(parent) != nullptr)
+            return false;
+        return edit->metaObject() == &QLineEdit::staticMetaObject;
+    }
+    if (qobject_cast<QAbstractSpinBox *>(w) != nullptr) return true;
+    if (w->metaObject() == &QPlainTextEdit::staticMetaObject || w->metaObject() == &QTextEdit::staticMetaObject) return true;
+    return w->metaObject() == &QPushButton::staticMetaObject || w->metaObject() == &QToolButton::staticMetaObject;
+}
+
+/// #337：收起态和输入框（同一族底色、不描线）分开的那一笔 —— 1px 细边。
 /// 悬停加深一档、展开着换强调色（PCL 同款三档），禁用不画（禁用那一档本来就不描线）。
 /// 不用 QSS 的 border 画：那 3px 透明边是键盘焦点环的槽，再加 1px 盒子就长大了。
-/// 细边落在那圈透明边上（QSS 的底只铺到边框中线），所以屏幕上它是叠在页面底上的。
+/// QSS 的底只铺到边框中线（离控件边 1.5px），细边也画在底色区域的边缘上（外沿正好 1.5px），
+/// 所以下拉框的可见外框和同高输入框的可见外框完全重合；键盘焦点环（1.5px）占外面那 1.5px 槽。
 class ComboOutlinePainter : public QObject
 {
 public:
@@ -1021,8 +1089,11 @@ public:
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setPen(QPen(ink, 1));
         painter.setBrush(Qt::NoBrush);
-        const qreal radius = controlRadius() - 0.5;
-        painter.drawRoundedRect(QRectF(combo->rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+        // 底色边缘在 1.5px（3px 透明边的中线），1px 的笔压在它里侧：笔心 2.0px，圆角随之收 2.0。
+        const qreal radius = controlRadius() - 2.0;
+        painter.drawRoundedRect(QRectF(combo->rect()).adjusted(2.0, 2.0, -2.0, -2.0), radius, radius);
+        painter.end();
+        paintKeyboardFocusRing(combo, controlRadius());
         return true;
     }
 };
@@ -1050,6 +1121,9 @@ public:
         if (qobject_cast<QComboBox *>(w) != nullptr) {
             w->removeEventFilter(comboOutlinePainter());  // polish 会反复来，别装两份；重装也让它排在最前
             w->installEventFilter(comboOutlinePainter());
+        } else if (wantsFocusRingPainter(w)) {
+            w->removeEventFilter(focusRingPainter());
+            w->installEventFilter(focusRingPainter());
         }
         // #352：全启动器的竖向滚轮缓动从这一处接（列表、树、QScrollArea 页面、QTextEdit…）。
         // QPlainTextEdit（游戏日志、服务器控制台、配置编辑器）不接：它的滚动值按**行**计、
@@ -1234,6 +1308,9 @@ public:
             if (qobject_cast<const QAbstractButton *>(w) != nullptr &&
                 !w->property("wtfmlKeyboardFocus").toBool()) return;
             if (qobject_cast<const QAbstractItemView *>(w) != nullptr) return;
+            // 普通按钮 / 工具钮的键盘焦点框由 FocusRingPainter 画（和输入框同一种画法、同一个线宽）。
+            if (w != nullptr && (w->metaObject() == &QPushButton::staticMetaObject ||
+                                 w->metaObject() == &QToolButton::staticMetaObject)) return;
             if (w == nullptr || (opt->state & State_HasFocus) == 0) {
                 QProxyStyle::drawPrimitive(pe, opt, p, w);
                 return;
@@ -1252,13 +1329,13 @@ public:
             p->setRenderHint(QPainter::Antialiasing, true);
             p->setBrush(Qt::NoBrush);
             QPen pen(ring);
-            pen.setWidthF(2.0);
+            pen.setWidthF(focusRingWidth());
             p->setPen(pen);
-            // 内缩 1 px：两像素的笔有一半落在外面，贴着边缘画会被裁掉一半（看上去就成一像素了）。
-            // The inset focus ring shares the control's center of curvature.
+            // 内缩半个线宽：笔有一半落在外面，贴着边缘画会被裁掉一半。
+            const qreal half = focusRingWidth() / 2;
             const QRectF ringRect = wholeWidgetButton
-                ? QRectF(w->rect()).adjusted(1, 1, -1, -1)
-                : QRectF(opt->rect).adjusted(1, 1, -1, -1);
+                ? QRectF(w->rect()).adjusted(half, half, -half, -half)
+                : QRectF(opt->rect).adjusted(half, half, -half, -half);
             const int radius = qMax(0, (wholeWidgetButton ? buttonRadius() : controlRadius()) - 1);
             p->drawRoundedRect(ringRect, radius, radius);
             p->restore();
@@ -1989,20 +2066,19 @@ QString kindButtonStyleSheet(const QString &kind) {
         "QPushButton { background-color: %1; color: %2; border-color: transparent; }"
         "QPushButton:hover:enabled { background-color: %3; }"
         "QPushButton:pressed:enabled { background-color: %4; }"
-        "QPushButton[wtfmlKeyboardFocus=\"true\"]:focus { border-color: %5; }"
-        "QPushButton:disabled { background-color: %6; color: %7; border-color: transparent; }");
+        "QPushButton:disabled { background-color: %5; color: %6; border-color: transparent; }");
     const auto css = [](const QColor &c) { return c.name(QColor::HexArgb); };
     const auto alpha = [](QColor c, qreal a) { c.setAlphaF(a); return c; };
     if (kind == QLatin1String("primary")) {
         return block.arg(css(accentShade(AccentShade::Pure)), css(t.onPrimary), css(primaryHoverFill()),
-                         css(primaryPressedFill()), css(t.focus), css(t.subtle), css(t.disabled));
+                         css(primaryPressedFill()), css(t.subtle), css(t.disabled));
     }
     if (kind == QLatin1String("danger"))
         return block.arg(css(t.dangerSoft), css(textTone(t.dangerInk, t.danger)), css(alpha(t.danger, .22)), css(alpha(t.danger, .28)),
-                         css(t.danger), css(t.hover), css(t.disabled));
+                         css(t.hover), css(t.disabled));
     if (kind == QLatin1String("dangerSolid"))
         return block.arg(css(t.dangerSolid), css(t.onDanger), css(t.dangerSolidHover), css(t.dangerSolidPressed),
-                         css(t.focus), css(t.subtle), css(t.disabled));
+                         css(t.subtle), css(t.disabled));
     return QString();
 }
 
@@ -2206,8 +2282,9 @@ protected:
         p.drawEllipse(knob);
         if (box->hasFocus() && box->property("wtfmlKeyboardFocus").toBool()) {
             p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(t.focus, 2));
-            p.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+            p.setPen(QPen(focusRingColor(box->palette()), focusRingWidth()));
+            const qreal half = focusRingWidth() / 2;
+            p.drawRoundedRect(track.adjusted(half, half, -half, -half), 10, 10);
         }
         return true;
     }
@@ -2318,6 +2395,9 @@ void markSegmented(QWidget *container, const QList<QPushButton *> &segments) {
     if (container == nullptr) return;
     container->setAttribute(Qt::WA_StyledBackground, true);
     container->setProperty("wtfmlSegmented", true);
+    for (QPushButton *segment : segments) {
+        if (segment != nullptr) segment->setProperty("wtfmlRingRadius", 9);  // 和 QSS 里段的圆角一致
+    }
     auto *group = new QButtonGroup(container);
     group->setExclusive(true);
     QFont f = container->font();
@@ -2338,6 +2418,7 @@ void markChipButton(QPushButton *button) {
         return;
     }
     button->setFixedHeight(chipHeight());
+    button->setProperty("wtfmlRingRadius", chipHeight() / 2);  // 键盘焦点环的圆角随胶囊
     button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     markIconButton(button);
     button->setStyleSheet(chipStyleSheet(QApplication::palette()));
@@ -2613,19 +2694,18 @@ QString widgetStyleSheet() {
     constexpr int kButtonChrome = 2 * 6 + 2 * 1;
     QString qss = QStringLiteral(
                       "QPushButton {"
-                      " background-color: %3;"
+                      " background-color: %2;"
                       " color: %1;"
                       " border: 1px solid transparent;"
-                      " border-radius: %6px;"
-                      " min-height: %7px;"
+                      " border-radius: %5px;"
+                      " min-height: %6px;"
                       " padding: 6px; }"
                       // 默认那一颗（对话框里回车就按下去的那颗）：淡淡一层主题色的底。
                       // **不能跟悬停同色** —— 同色的话"鼠标停在哪儿"就看不出默认是哪一颗了。
-                      "QPushButton:default:enabled { background-color: %4; }"
-                      "QPushButton:hover:enabled { background-color: %4; }"
-                      "QPushButton:pressed:enabled { background-color: %5; }"
-                      "QPushButton[wtfmlKeyboardFocus=\"true\"]:focus { border-color: %2; }")
-                      .arg(ink, border, accentFill, hover, pressed)
+                      "QPushButton:default:enabled { background-color: %3; }"
+                      "QPushButton:hover:enabled { background-color: %3; }"
+                      "QPushButton:pressed:enabled { background-color: %4; }")
+                      .arg(ink, accentFill, hover, pressed)
                       .arg(buttonRadius())
                       .arg(actionHeight() - kButtonChrome);
     // 主动作是页面上唯一一颗实心按钮。悬停和按下都向更深处走，白字对比度不会因为交互
@@ -2657,7 +2737,6 @@ QString widgetStyleSheet() {
                               const QString &hoverFill, const QString &pressedFill) {
         return QStringLiteral("QPushButton[%1=\"%2\"] { color: %3; background-color: %4;"
                               " border-color: transparent; }"
-                              "QPushButton[%1=\"%2\"][wtfmlKeyboardFocus=\"true\"]:focus { border-color: %3; }"
                               "QPushButton[%1=\"%2\"]:hover:enabled { background-color: %5; }"
                               "QPushButton[%1=\"%2\"]:pressed:enabled { background-color: %6; }")
             .arg(QString::fromLatin1(kButtonKindProperty), key, color, fill, hoverFill, pressedFill);
@@ -2772,9 +2851,8 @@ QString widgetStyleSheet() {
                "QPushButton[wtfmlHomeAction=\"true\"] { background-color: %1; color: %2;"
                " border-color: transparent; }"
                "QPushButton[wtfmlHomeAction=\"true\"]:hover:enabled { background-color: %3; }"
-               "QPushButton[wtfmlHomeAction=\"true\"]:pressed:enabled { background-color: %4; }"
-               "QPushButton[wtfmlHomeAction=\"true\"][wtfmlKeyboardFocus=\"true\"]:focus { border-color: %5; }")
-               .arg(paletteRef("button"), ink, hover, pressed, border);
+               "QPushButton[wtfmlHomeAction=\"true\"]:pressed:enabled { background-color: %4; }")
+               .arg(paletteRef("button"), ink, hover, pressed);
 
     // -----------------------------------------------------------------------
     // 输入框
@@ -3023,7 +3101,6 @@ QString widgetStyleSheet() {
                ".QToolButton[autoRaise=\"true\"]:checked { background-color: palette(highlight); color: palette(link); }"
                ".QToolButton[autoRaise=\"true\"]:checked:hover:enabled { background-color: palette(highlight); color: palette(link); }"
                ".QToolButton[autoRaise=\"true\"]:checked:pressed:enabled { background-color: palette(midlight); color: palette(link); }"
-               ".QToolButton[autoRaise=\"true\"][wtfmlKeyboardFocus=\"true\"]:focus { border-color: palette(highlight); }"
                ".QToolButton[autoRaise=\"true\"]:disabled { background-color: transparent; color: palette(link-visited); }"
                // 挂了 neutral 的 QToolButton（「更改图标」浮层里图上字下那几格）与上面胶囊同一档；
                // 不挂就是原生白底，深色主题下字看不清。
@@ -3073,12 +3150,8 @@ QString widgetStyleSheet() {
         " { background-color: palette(shadow); border-color: transparent; }"
         // 下拉展开着：框换强调淡底（和弹层里当前那一项同一档），细边换强调色（ComboOutlinePainter 画）。
         "QComboBox:on { background-color: palette(highlight); }"
-        // 键盘焦点（只有 Tab / Backtab 到达才算）：3px 淡环。`highlight` = 选中淡底，
-        // 就是「强调色压在本程序底上」那一档，三套预设加换主题色都跟着走。
-        "QLineEdit[wtfmlKeyboardFocus=\"true\"]:focus,"
-        " QComboBox[wtfmlKeyboardFocus=\"true\"]:focus,"
-        " QAbstractSpinBox[wtfmlKeyboardFocus=\"true\"]:focus"
-        " { border-color: palette(highlight); }"
+        // 键盘焦点（只有 Tab / Backtab 到达才算）：1.5px 细环由 FocusRingPainter 画在最外 1.5px 里
+        // （颜色 focusRingColor()），这里不再染 3px 边；那 3px 透明边只当槽位，盒子不长大。
         // 报错：淡环换危险色（下方那行小字仍由各页自己的报错展示给，这里只管这一圈）。
         "QLineEdit[wtfmlError=\"true\"], QLineEdit[inputError=\"true\"]"
         " { border-color: palette(bright-text); }"
@@ -3094,8 +3167,6 @@ QString widgetStyleSheet() {
         // 原生框与视口底由 DesignDefaults 撤掉；自己挂了样式表的（聊天输入、日志）照旧以那份为准。
         "QPlainTextEdit, QTextEdit { background-color: palette(base); color: palette(text);"
         " border: 3px solid transparent; border-radius: %1px; padding: 2px 4px; }"
-        "QPlainTextEdit[wtfmlKeyboardFocus=\"true\"]:focus, QTextEdit[wtfmlKeyboardFocus=\"true\"]:focus"
-        " { border-color: palette(highlight); }"
         // 视口页里的多行文本框：滑条留在外框最右列，输入面由 applyViewportScrollGutter() 绘在内容右缘以内。
         "QPlainTextEdit[wtfmlViewportScrollGutter=\"true\"], QTextEdit[wtfmlViewportScrollGutter=\"true\"]"
         " { background-color: transparent; border: none; padding: 0px; }"
@@ -4305,10 +4376,11 @@ protected:
                 painter.setBrush(appPal.color(QPalette::Base));
                 painter.drawRoundedRect(box, radius, radius);
                 if (m_area->hasFocus() && m_area->property("wtfmlKeyboardFocus").toBool()) {
-                    QPen ring(appPal.color(QPalette::Highlight), 3.0);
+                    QPen ring(focusRingColor(appPal), focusRingWidth());
                     painter.setPen(ring);
                     painter.setBrush(Qt::NoBrush);
-                    painter.drawRoundedRect(box.adjusted(-1.5, -1.5, 1.5, 1.5), radius, radius);
+                    const qreal half = focusRingWidth() / 2;
+                    painter.drawRoundedRect(box.adjusted(-half, -half, half, half), radius, radius);
                 }
             }
             return true;

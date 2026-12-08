@@ -1,5 +1,6 @@
 #include "VersionTreeDelegate.hpp"
 #include "LoadingState.hpp"
+#include "DesignDefaults.hpp"
 #include "Popups.hpp"
 
 #include <QAbstractItemView>
@@ -12,6 +13,7 @@
 
 #include "MainWindowUI.hpp"
 #include "MotdText.hpp"
+#include "DesignDefaults.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 #include "Animations.hpp"
@@ -214,7 +216,8 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // Sidebar selection uses a rounded inset block (no rail), matching other navigation lists.
     // The platform Selected layer is suppressed above so it cannot paint another background.
     if (m_navRow && selected) {
-        const QRectF selectedRect = QRectF(option.rect.adjusted(3, 2, -3, -2));
+        const DesignDefaults::SelectionBlock block = DesignDefaults::navRowBlock(option.rect);
+        const QRectF selectedRect = block.rect;
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
         painter->setPen(Qt::NoPen);
@@ -223,7 +226,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         QColor fill = t.focus;
         fill.setAlpha(t.page.lightness() < 128 ? 34 : 30);
         painter->setBrush(fill);
-        painter->drawRoundedRect(selectedRect, Theme::controlRadius(), Theme::controlRadius());
+        painter->drawRoundedRect(selectedRect, block.radius, block.radius);
         painter->restore();
     }
 
@@ -485,7 +488,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         if (carrier != nullptr && carrier->hasFocus() && carrier->property("wtfmlKeyboardFocus").toBool()) {
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing, true);
-            painter->setPen(QPen(Theme::focusRingColor(option.palette), 2.0));
+            painter->setPen(QPen(Theme::focusRingColor(option.palette), Theme::focusRingWidth()));
             painter->setBrush(Qt::NoBrush);
             const QRectF band(0, row.top(), view->viewport()->width(), row.height());
             painter->drawRoundedRect(band.adjusted(2, 1, -2, -1), 8, 8);

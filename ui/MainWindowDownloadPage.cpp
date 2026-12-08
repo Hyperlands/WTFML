@@ -1031,7 +1031,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         // 要占满剩下的宽度才好打字。
         QWidget *filterRow = new QWidget(page);
         auto *filterLayout = new QVBoxLayout(filterRow);
-        filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
+        filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 6);  // 下沿多留一截，和列表分开
         filterLayout->setSpacing(kFilterRowSpacing);
         auto *filterTop = new QHBoxLayout;
         filterTop->setSpacing(kFilterRowSpacing);
@@ -1078,7 +1078,7 @@ void MainWindowUI::setupDownloadResourcePages() {
             group->setSpacing(4);
             auto *label = new QLabel(text, filterRow);
             label->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-            group->addWidget(label);
+            group->addWidget(label, 0, Qt::AlignVCenter);
             row->addLayout(group);
             return group;
         };

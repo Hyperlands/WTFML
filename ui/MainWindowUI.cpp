@@ -152,10 +152,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 13, 13);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 13, 13);
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -405,10 +405,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+            const QRectF r = QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset());
             p.drawRoundedRect(r, radius - 1, radius - 1);
         }
     }
@@ -462,10 +462,10 @@ protected:
         p.drawText(rect(), Qt::AlignCenter, text());
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 8, 8);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 8, 8);
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -678,10 +678,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawEllipse(box.adjusted(1, 1, -1, -1));
+            p.drawEllipse(box.adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()));
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -751,10 +751,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 8, 8);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 8, 8);
         }
     }
     void enterEvent(QEnterEvent *event) override {

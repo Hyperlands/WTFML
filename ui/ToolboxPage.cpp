@@ -851,10 +851,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 13, 13);
+            p.drawRoundedRect(box.adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 13, 13);
         }
         const QRect tile(14, (height() - 36) / 2, 36, 36);
         p.setPen(Qt::NoPen);

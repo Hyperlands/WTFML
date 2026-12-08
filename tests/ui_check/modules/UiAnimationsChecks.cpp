@@ -8,6 +8,11 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include "InlineMessage.hpp"
+#include "SettingsPageParts.hpp"
+#include <QComboBox>
+#include <QImage>
+#include <QLineEdit>
+#include <QVBoxLayout>
 int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
     // ---------- ⑬ 动效那一层 ----------
     // 要求：「接下来是制作动画，按下按钮，切换页面，展开/折叠的时候的动画，可以不那么
@@ -636,6 +641,79 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
             QApplication::processEvents();
             check(slider != nullptr && slider->geometry() == targetOf(buttons.at(1)),
                   "⑬ 分段条：关着动效（测试 / 截图）时滑块直接跳到新段");
+        }
+
+        // 键盘焦点框：各类控件的线宽一致，都是 1.5px（颜色 focusRingColor()），贴着控件外沿。
+        // 量法：同一个控件分别在「没有键盘焦点属性」和「有」两种状态下抓图，取中线上从左边数起 4 个像素，
+        // 把「相对没焦点时多出的环色」折成覆盖率再加起来 ≈ 线宽。
+        {
+            check(Theme::focusRingWidth() == 1.5, "键盘焦点框线宽统一为 1.5px（Theme::focusRingWidth）");
+            const auto ringWidthOf = [&app](const std::function<QWidget *(QWidget *)> &build) {
+                QWidget host;
+                host.setAutoFillBackground(true);
+                auto *vbox = new QVBoxLayout(&host);
+                vbox->setContentsMargins(14, 14, 14, 14);
+                QWidget *target = build(&host);
+                vbox->addWidget(target);
+                host.setFixedSize(host.sizeHint().expandedTo(QSize(160, 70)));
+                host.show();
+                host.activateWindow();
+                app.processEvents();
+                target->setFocus(Qt::TabFocusReason);
+                app.processEvents();
+                target->setProperty("wtfmlKeyboardFocus", false);
+                app.processEvents();
+                const QImage before = host.grab().toImage();
+                target->setProperty("wtfmlKeyboardFocus", true);
+                target->update();
+                app.processEvents();
+                const QImage after = host.grab().toImage();
+                const QRect box(target->mapTo(&host, QPoint(0, 0)), target->size());
+                const QColor ring = Theme::focusRingColor(target->palette());
+                const int y = box.center().y();
+                qreal sum = 0;
+                for (int dx = 0; dx < 4; ++dx) {
+                    const QColor b = before.pixelColor(box.left() + dx, y);
+                    const QColor a = after.pixelColor(box.left() + dx, y);
+                    // 环色可能带透明度：满覆盖时的像素 = 环色按 alpha 叠在没焦点时的像素上。
+                    const qreal al = ring.alphaF();
+                    const qreal full = al * (qAbs(ring.redF() - b.redF()) + qAbs(ring.greenF() - b.greenF()) +
+                                             qAbs(ring.blueF() - b.blueF()));
+                    const qreal got = qAbs(a.redF() - b.redF()) + qAbs(a.greenF() - b.greenF()) + qAbs(a.blueF() - b.blueF());
+                    if (full > 0.05) sum += qMin<qreal>(1.0, got / full);
+                }
+                return sum;
+            };
+            const auto widthOk = [](qreal w) { return w > 1.2 && w < 1.8; };
+            const qreal lineEdit = ringWidthOf([](QWidget *host) -> QWidget * { return new QLineEdit(QStringLiteral("输入"), host); });
+            const qreal combo = ringWidthOf([](QWidget *host) -> QWidget * {
+                auto *box = new QComboBox(host);
+                box->addItems({QStringLiteral("全部版本"), QStringLiteral("1.21.4")});
+                return box;
+            });
+            const qreal button = ringWidthOf([](QWidget *host) -> QWidget * { return new QPushButton(QStringLiteral("按钮"), host); });
+            const qreal segment = ringWidthOf([](QWidget *host) -> QWidget * {
+                auto *strip = new QPushButton(QStringLiteral("段"), host);
+                strip->setCheckable(true);
+                QWidget *holder = new QWidget(host);
+                auto *row = new QHBoxLayout(holder);
+                row->setContentsMargins(0, 0, 0, 0);
+                strip->setParent(holder);
+                row->addWidget(strip);
+                Theme::markSegmented(holder, {strip});
+                return strip;
+            });
+            const qreal tabs = ringWidthOf([](QWidget *host) -> QWidget * {
+                auto *t = new SettingsParts::SlidingTabs(host);
+                t->addTab(QStringLiteral("常规"));
+                t->addTab(QStringLiteral("高级"));
+                return t;
+            });
+            const QString detail = QStringLiteral("输入框 %1 下拉框 %2 按钮 %3 分段 %4 页签 %5")
+                                       .arg(lineEdit, 0, 'f', 2).arg(combo, 0, 'f', 2).arg(button, 0, 'f', 2)
+                                       .arg(segment, 0, 'f', 2).arg(tabs, 0, 'f', 2);
+            check(widthOk(lineEdit) && widthOk(combo) && widthOk(button) && widthOk(segment) && widthOk(tabs),
+                  "键盘焦点框：输入框 / 下拉框 / 按钮 / 分段条 / 设置页页签量出来的线宽都是 1.5px（±0.3）", detail);
         }
 
         // 收尾：把开关摆回这个工程原来的样子（关着），别让后面留下一个半路的状态。

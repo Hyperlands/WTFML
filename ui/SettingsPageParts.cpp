@@ -443,8 +443,9 @@ void SlidingTabs::paintEvent(QPaintEvent *) {
     // 鼠标点页签后焦点会被 Qt 从藏起来的那一页挪到这儿 —— 只认键盘到达，不然整条外面一圈绿框。
     if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(t.focus, 3));
-        p.drawRoundedRect(QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5), 11, 11);
+        p.setPen(QPen(Theme::focusRingColor(palette()), Theme::focusRingWidth()));
+        const qreal half = Theme::focusRingInset();
+        p.drawRoundedRect(QRectF(rect()).adjusted(half, half, -half, -half), 11, 11);
     }
 }
 

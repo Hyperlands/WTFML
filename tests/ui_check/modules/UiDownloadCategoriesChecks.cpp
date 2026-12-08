@@ -267,26 +267,50 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
                 versionArrowOk = false;
             }
 
-            // 筛选行和搜索栏同一套高度：四个下拉框与名称框一样高。
-            if (search != nullptr) {
+            // 筛选框和搜索栏一样高（可见外框的像素对齐在 UiThemePaletteChecks 里量）；标签和框垂直居中；
+            // 筛选行与下面的列表之间留得出间距。
+            if (search != nullptr && tree != nullptr) {
                 stack->setCurrentIndex(i);
                 QApplication::processEvents();
                 for (const QString &comboName : comboNames) {
                     QComboBox *combo = page->findChild<QComboBox *>(comboName);
                     if (combo == nullptr || combo->height() != search->height()) {
                         filterHeightOk = false;
-                        filterHeightProblem = QStringLiteral("%1 %2：框 %3、名称框 %4")
+                        filterHeightProblem = QStringLiteral("%1 %2：框 %3、搜索栏 %4")
                                                   .arg(key, comboName)
                                                   .arg(combo != nullptr ? combo->height() : -1)
                                                   .arg(search->height());
                     }
+                    // 标签和框垂直居中对齐：框左边紧挨着的那个 QLabel 与它同一条水平中线。
+                    if (combo != nullptr && combo->isVisible()) {
+                        const QPoint comboTop = combo->mapTo(page, QPoint());
+                        for (const QLabel *label : page->findChildren<QLabel *>()) {
+                            if (!label->isVisible()) continue;
+                            const QPoint labelTop = label->mapTo(page, QPoint());
+                            const int space = comboTop.x() - (labelTop.x() + label->width());
+                            if (space < 0 || space > 8 || qAbs(labelTop.y() - comboTop.y()) > 20) continue;
+                            if (qAbs((labelTop.y() + label->height() / 2) - (comboTop.y() + combo->height() / 2)) > 1) {
+                                filterHeightOk = false;
+                                filterHeightProblem = QStringLiteral("%1 %2 的标签没有和框垂直居中").arg(key, comboName);
+                            }
+                        }
+                    }
+                }
+                // 筛选框下沿到列表上沿至少留 16px（搜索栏到筛选行之间是 10px 间距 + 3px 透明边）。
+                const QComboBox *firstCombo = page->findChild<QComboBox *>(comboNames.first());
+                const int gap = firstCombo == nullptr ? -1
+                                                      : tree->mapTo(page, QPoint()).y() -
+                                                            (firstCombo->mapTo(page, QPoint()).y() + firstCombo->height());
+                if (gap < 16) {
+                    filterHeightOk = false;
+                    filterHeightProblem = QStringLiteral("%1 筛选框到列表的间距 %2").arg(key).arg(gap);
                 }
                 stack->setCurrentIndex(MainWindowUI::downloadCategoryGameIndex());
             }
 
             pagesOk = pagesOk && search != nullptr && tree != nullptr;
         }
-        check(filterHeightOk, "资源页筛选行：版本 / 加载器 / 来源 / 类型四个下拉框和名称框同高",
+        check(filterHeightOk, "资源页筛选行：版本 / 加载器 / 来源 / 类型四个下拉框和搜索栏同高、标签与框垂直居中、筛选行与列表之间有间距",
               filterHeightProblem);
         check(versionArrowOk, "资源页的「版本」框行尾有展开箭头，点它弹出版本清单（下拉 + 手输两样都行）");
         check(pagesOk, "其余几页每页都有一个搜索框 + 一棵资源树（点进去不是一片空白）");

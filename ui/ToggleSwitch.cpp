@@ -51,10 +51,10 @@ void ToggleSwitch::paintEvent(QPaintEvent *event) {
     if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
         painter.setRenderHint(QPainter::Antialiasing, true);
         QPen ring(Theme::focusRingColor(palette()));
-        ring.setWidthF(2.0);
+        ring.setWidthF(Theme::focusRingWidth());
         painter.setPen(ring);
         painter.setBrush(Qt::NoBrush);
-        const QRectF track = QRectF(rect()).adjusted(1, 1, -1, -1);
+        const QRectF track = QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset());
         painter.drawRoundedRect(track, track.height() / 2.0, track.height() / 2.0);
     }
 }

@@ -3,7 +3,10 @@
 #include "Glass.hpp"
 #include "InlineMessage.hpp"
 #include "TitleBar.hpp"
+#include "DesignDefaults.hpp"
 #include "ItemViewContextMenu.hpp"
+#include "MainWindowPageLayout.hpp"
+#include "VersionTreeDelegate.hpp"
 #include "ListRowDelegate.hpp"
 #include "MotdText.hpp"
 #include <QElapsedTimer>
@@ -347,7 +350,7 @@ int UiThemeCheck(QApplication &app) {
                 QApplication::sendEvent(&segments, &segTabIn);
                 const QImage segKeyboard = segments.grab().toImage();
                 expect(segments.property("wtfmlKeyboardFocus").toBool() &&
-                           segKeyboard.pixelColor(2, segKeyboard.height() / 2) != segMouse.pixelColor(2, segMouse.height() / 2),
+                           segKeyboard.pixelColor(1, segKeyboard.height() / 2) != segMouse.pixelColor(1, segMouse.height() / 2),
                        "segmented tabs: keyboard arrival still draws the focus ring (F1)");
             }
             // ---- 键盘走到的那一行露出行尾按钮（#70 第二批 ①）：判据 = 悬停，或（当前行且列表带键盘焦点）----
@@ -450,13 +453,14 @@ int UiThemeCheck(QApplication &app) {
                     return marked.viewport()->findChild<QWidget *>(QStringLiteral("wtfmlItemViewFocusMarker"));
                 };
                 const QRect row = marked.visualItemRect(marked.item(2));
+                const int ringX = int(DesignDefaults::selectionBlock(&marked, marked.model()->index(2, 0)).rect.left()) + 1;
                 // 焦点环色带透明度：量「左缘那一列和没有标记时不同」，不量等于令牌原值。
                 QImage plain;
-                const auto ringHits = [&marked, row, &plain]() {
+                const auto ringHits = [&marked, row, ringX, &plain]() {
                     const QImage shot = marked.viewport()->grab().toImage();
                     int hits = 0;
                     for (int y = row.top() + 10; y < row.bottom() - 10; ++y) {
-                        if (plain.isNull() || shot.pixelColor(row.left() + 2, y) != plain.pixelColor(row.left() + 2, y)) ++hits;
+                        if (plain.isNull() || shot.pixelColor(ringX, y) != plain.pixelColor(ringX, y)) ++hits;
                     }
                     return hits;
                 };
@@ -486,6 +490,84 @@ int UiThemeCheck(QApplication &app) {
                 QApplication::sendEvent(marked.viewport(), &press);
                 settle();
                 expect(markerOf() == nullptr || !markerOf()->isVisible(), "★ 列表标记：鼠标一点就收回");
+            }
+            // ---- 列表键盘焦点框和选中块重合（issue #328）----
+            // 选中块的外框 / 圆角由 DesignDefaults::selectionBlock 一处给出：代理画底、焦点框都取它。
+            // 这里量三件事：框的外沿 == 选中块；框不压到滚动条那一格；真画出来的选中底左右边 == 选中块。
+            {
+                struct Case {
+                    const char *name;
+                    std::function<void(QTreeWidget &)> setup;
+                };
+                const auto fillRows = [](QTreeWidget &tree) {
+                    for (int i = 0; i < 5; ++i) {
+                        auto *item = new QTreeWidgetItem(&tree);
+                        item->setText(0, QStringLiteral("条目 %1").arg(i));
+                        item->setData(0, ListRowDelegate::SubtitleRole, QStringLiteral("副标题"));
+                        item->setData(0, ListRowDelegate::CoverRole, QIcon());
+                    }
+                };
+                const QList<Case> cases{
+                    {"实例列表", [](QTreeWidget &tree) { tree.setItemDelegate(new InstanceGroupDelegate(&tree)); }},
+                    {"版本树", [](QTreeWidget &tree) { tree.setItemDelegate(new VersionTreeDelegate(&tree, true)); }},
+                    {"导航列", [](QTreeWidget &tree) {
+                         tree.setItemDelegate(new VersionTreeDelegate(&tree, false, 0, true));
+                     }},
+                };
+                for (const Case &testCase : cases) {
+                    QTreeWidget tree;
+                    tree.setHeaderHidden(true);
+                    tree.setRootIsDecorated(false);
+                    tree.setIndentation(0);
+                    tree.setUniformRowHeights(false);
+                    tree.setColumnCount(1);
+                    tree.resize(360, 320);
+                    tree.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+                    testCase.setup(tree);
+                    MainWindowPageLayout::reserveTreeScrollGap(&tree);
+                    fillRows(tree);
+                    tree.move(420, 260);
+                    tree.show();
+                    tree.activateWindow();
+                    tree.setFocus(Qt::OtherFocusReason);
+                    const auto settle = [&app] { for (int i = 0; i < 4; ++i) app.processEvents(); };
+                    settle();
+                    const QModelIndex index = tree.model()->index(2, 0);
+                    const QString label = QString::fromUtf8(testCase.name);
+                    // 先拍一张没有选中的底图。
+                    tree.setCurrentIndex(QModelIndex());
+                    tree.clearSelection();
+                    settle();
+                    const QImage plain = tree.viewport()->grab().toImage();
+                    tree.setCurrentIndex(index);
+                    tree.selectionModel()->select(index, QItemSelectionModel::ClearAndSelect);
+                    QKeyEvent anyKey(QEvent::KeyPress, Qt::Key_F13, Qt::NoModifier);
+                    QApplication::sendEvent(&tree, &anyKey);
+                    settle();
+                    auto *marker = tree.viewport()->findChild<QWidget *>(QStringLiteral("wtfmlItemViewFocusMarker"));
+                    const DesignDefaults::SelectionBlock block = DesignDefaults::selectionBlock(&tree, index);
+                    const QRect blockRect = block.rect.toAlignedRect();
+                    expect(marker != nullptr && marker->isVisible() && marker->geometry() == blockRect,
+                           qPrintable(QStringLiteral("★ #328 %1：键盘焦点框外沿 == 选中块外框").arg(label)));
+                    const int gap = tree.property("wtfmlScrollContentGap").toInt();
+                    expect(blockRect.right() < tree.viewport()->width() - gap + 1 &&
+                               (marker == nullptr || marker->geometry().right() < tree.viewport()->width() - gap + 1),
+                           qPrintable(QStringLiteral("★ #328 %1：焦点框不压到滚动条那一格").arg(label)));
+                    // 真画出来的选中底：中线上第一个 / 最后一个和底图不同的像素 == 选中块左 / 右边。
+                    if (marker != nullptr) marker->hide();
+                    const QImage painted = tree.viewport()->grab().toImage();
+                    const int y = blockRect.center().y();
+                    int first = -1, last = -1;
+                    for (int x = 0; x < painted.width(); ++x) {
+                        if (painted.pixelColor(x, y) != plain.pixelColor(x, y)) {
+                            if (first < 0) first = x;
+                            last = x;
+                        }
+                    }
+                    expect(first == blockRect.left() && last == blockRect.right(),
+                           qPrintable(QStringLiteral("★ #328 %1：画出来的选中底左右边 == 选中块（%2..%3 对 %4..%5）")
+                                          .arg(label).arg(first).arg(last).arg(blockRect.left()).arg(blockRect.right())));
+                }
             }
             // ---- 开关控件能用 Tab 到达，只在键盘焦点时画环（#70 第二批 ④）----
             {

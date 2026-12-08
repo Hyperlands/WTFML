@@ -51,6 +51,8 @@ public:
     /// （`instanceActionGlyphRects()` 里那句"用 `row.x() + row.width()` 当锚"），
     /// 横向一收整排就跟着飘。
     static QRect cardRect(const QRect &row);
+    /// 这一行是不是走 `ListRowDelegate` 那套整格圆角块（实例行）；否则是卡片行。
+    bool usesListRow(const QModelIndex &index) const;
 
     /// 行尾那颗**齿轮**的**命中格**占哪一格（`row` 是整行的矩形，视口坐标）。只有条目上
     /// `rowGroupGearRole()` 为真的行才画它、也只有那种行才有意义。
@@ -96,7 +98,6 @@ protected:
                      const QModelIndex &index) override;
 
 private:
-    bool usesListRow(const QModelIndex &index) const;
     /// 0 = 走 `MainWindowUI::instanceTreeRowHeight()`（实例页那一档）。
     int m_rowHeight = 0;
 

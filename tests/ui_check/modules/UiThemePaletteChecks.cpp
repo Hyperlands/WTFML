@@ -1409,10 +1409,8 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                       "★★ W13 焦点态 QSS 里**不再出现底部边线规则**（`border-bottom` 一条都没有）",
                       QStringLiteral("样式表里 %1 处 `border-bottom`")
                           .arg(sheetNow.count(QLatin1String("border-bottom"))));
-                check(sheetNow.contains(QLatin1String("QLineEdit[wtfmlKeyboardFocus=\"true\"]:focus")) &&
-                          sheetNow.contains(QLatin1String("border-color: palette(highlight);")),
-                      "★★ W13 键盘焦点那条 3px 淡环规则在：带 `wtfmlKeyboardFocus` 的输入框聚焦时换成 "
-                      "`palette(highlight)`（强调色淡底那一档，三套预设都跟着走）");
+                check(!sheetNow.contains(QLatin1String("wtfmlKeyboardFocus")),
+                      "★★ W13 键盘焦点环不再走样式表（不再整圈染 3px 边）：由 FocusRingPainter 画 1.5px 细环");
 
                 QWidget ringHost;
                 auto *ringEdit = new QLineEdit(QStringLiteral("1280"), &ringHost);
@@ -1427,8 +1425,9 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                     ringEdit->style()->unpolish(ringEdit);
                     ringEdit->style()->polish(ringEdit);
                 };
-                const QRect ringBand(ringEdit->width() / 5, 0, ringEdit->width() * 3 / 5, 3);
-                const QColor ring = overOpaque(app.palette().color(QPalette::Highlight), inputFill);
+                // 1.5px 的环落在最外 1.5px 里：第 0 行整行都是环色（第 1 行半个），量第 0 行。
+                const QRect ringBand(ringEdit->width() / 5, 0, ringEdit->width() * 3 / 5, 1);
+                const QColor ring = overOpaque(Theme::focusRingColor(app.palette()), formBase);
                 // ① 鼠标焦点：只有底提亮一档，顶边那一带还是 `Base` 底（一个环像素都不许有）。
                 ringEdit->setProperty("wtfmlKeyboardFocus", false);
                 repolish();
@@ -1442,10 +1441,10 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                 repolish();
                 const QImage keyboardShot = captureWidgetOn(ringEdit, formBase);
                 const int keyboardRing = countColorIn(keyboardShot, ringBand, ring, 24);
-                check(keyboardRing >= ringBand.width() * 3 * 6 / 10,
-                      "★★ W13 键盘焦点加那一圈 3px 淡环（顶边那一带是强调淡色，不是页底色）",
-                      QStringLiteral("环像素 %1 个 / 那一带 %2 个（该是 %3）")
-                          .arg(keyboardRing).arg(ringBand.width() * 3).arg(ring.name()));
+                check(keyboardRing >= ringBand.width() * 6 / 10,
+                      "★★ W13 键盘焦点加一圈 1.5px 细环（最外一行是环色 focusRingColor，不是页底色）",
+                      QStringLiteral("环像素 %1 个 / 那一行 %2 个（该是 %3）")
+                          .arg(keyboardRing).arg(ringBand.width()).arg(ring.name()));
                 ringEdit->setProperty("wtfmlKeyboardFocus", QVariant());
                 ringHost.hide();
             }
@@ -1489,22 +1488,29 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             // 而 QSS 的底只铺到边框中线（QRenderRule::borderClip）—— 最后一行底下是**页面底**，不是
             // `Base`：所以按「stroke 叠在页面底上」量。两边同一把尺子：下拉框要大半行都是（两头圆角
             // 那一截不算），输入框那一行要几乎没有；再要这档色离页面底够远，没画边时这条才过不了。
-            const QColor comboOutline = overOpaque(inputBorderToken, formBase);
-            const auto outlineHits = [&countColorIn, &comboOutline](const QImage &image, const QRect &area) {
-                return countColorIn(image, QRect(area.left(), area.bottom(), area.width(), 1), comboOutline, 12);
+            //
+            // 细边现在收进底色区域的边缘（笔心离控件边 2.0px，外沿正好是底色边缘 1.5px），下拉框的可见外框
+            // 和输入框的可见外框重合：自上、自下数，第一行不是页面底的行两边一样；最外 1px 都还是页面底
+            // （那一圈留给键盘焦点环）；细边压在底色里，同一行上下拉框和输入框的像素不一样。
+            const auto firstFilledRow = [&formBase](const QImage &image, int x, bool fromTop) {
+                for (int i = 0; i < image.height(); ++i) {
+                    const int y = fromTop ? i : image.height() - 1 - i;
+                    if (colorDistance(QColor(image.pixel(x, y)), formBase) > 6) return i;
+                }
+                return -1;
             };
-            const int comboBorderHits = outlineHits(comboShot, plainCombo->rect());
-            const int editOutlineHits = outlineHits(editShot, searchEdit->rect());
-            check(comboBorderHits >= plainCombo->width() / 2 &&
-                      editOutlineHits <= searchEdit->width() / 10 &&
-                      colorDistance(comboOutline, formBase) > 24,
-                  "★★ #337 下拉框外圈有一道 1px 细边（输入框没有）—— 收起时两者分得开",
-                  QStringLiteral("最后一行细边色 %1 个（输入框 %2 个 / 宽度 %3）/ 细边 %4 离页面底 %5")
-                      .arg(comboBorderHits)
-                      .arg(editOutlineHits)
-                      .arg(plainCombo->width())
-                      .arg(comboOutline.name())
-                      .arg(colorDistance(comboOutline, formBase)));
+            const int comboX = plainCombo->width() / 2;
+            const int editX = searchEdit->width() / 2;
+            const int comboTop = firstFilledRow(comboShot, comboX, true);
+            const int editTop = firstFilledRow(editShot, editX, true);
+            const int comboBottom = firstFilledRow(comboShot, comboX, false);
+            const int editBottom = firstFilledRow(editShot, editX, false);
+            const bool outlineInside = colorDistance(QColor(comboShot.pixel(comboX, 2)),
+                                                     QColor(editShot.pixel(editX, 2))) > 10;
+            check(comboTop == editTop && comboBottom == editBottom && comboTop >= 1 && comboBottom >= 1 && outlineInside,
+                  "★★ #337 下拉框的 1px 细边收进底色边缘：可见外框和输入框重合、最外 1px 留给焦点环",
+                  QStringLiteral("下拉框 上%1 下%2 / 输入框 上%3 下%4 / 细边压在底色里 %5")
+                      .arg(comboTop).arg(comboBottom).arg(editTop).arg(editBottom).arg(outlineInside));
             formHost.hide();
 
             // 数字框 / 下拉框里面**也**有一颗 QLineEdit（`QAbstractSpinBox` 的编辑区、
@@ -1538,8 +1544,8 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             }
             check(sheet.contains(QLatin1String("QPushButton { background-color:")) &&
                       sheet.contains(QLatin1String("border: 1px solid transparent")) &&
-                      sheet.contains(QLatin1String("QPushButton[wtfmlKeyboardFocus=\"true\"]:focus { border-color:")),
-                  "★★ 普通按钮默认没有深色框，透明边保住几何，只有键盘焦点显示主题色边界");
+                      !sheet.contains(QLatin1String("wtfmlKeyboardFocus")),
+                  "★★ 普通按钮默认没有深色框，透明边保住几何，键盘焦点环由 FocusRingPainter 画（样式表里不再有）");
             check(sheet.contains(QLatin1String("QAbstractSpinBox QLineEdit")) &&
                       sheet.contains(QLatin1String("QComboBox QLineEdit")) &&
                       sheet.contains(QLatin1String("border: none")),

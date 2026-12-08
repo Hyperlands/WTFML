@@ -425,10 +425,9 @@ void AgentApprovalCard::updatePreviewToggleStyle() {
         "QPushButton { border: none; border-radius: 6px; padding: 3px 6px; background: transparent;"
         " color: %1; text-align: left; }"
         "QPushButton:hover { background: %2; }"
-        "QPushButton[wtfmlKeyboardFocus=\"true\"]:focus { border: 2px solid %3; padding: 1px 4px; }")
-                                       .arg(ink.name(QColor::HexArgb),
-                                            t.hover.name(QColor::HexArgb),
-                                            Theme::focusRingColor(palette()).name(QColor::HexArgb)));
+        "")
+                                       .arg(ink.name(QColor::HexArgb), t.hover.name(QColor::HexArgb)));
+    m_previewToggle->setProperty("wtfmlRingRadius", 6);  // 键盘焦点环由 Theme 的 FocusRingPainter 画（1.5px）
 }
 
 void AgentApprovalCard::updatePreviewHeight() {

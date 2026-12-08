@@ -51,6 +51,7 @@
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "server/ServerModel.hpp"
+#include "SettingsPageParts.hpp"
 #include "ToolboxPage.hpp"
 #include "ToolboxSamples.hpp"
 #include "util/HomeGreeting.hpp"
@@ -134,6 +135,9 @@ struct ShotOptions {
     /// `--r70kbd`：#70 第二批（列表键盘可用性），实例页用键盘选中一行：行尾按钮露出、当前行有焦点标记。
     /// 开发用截图工具，不进启动器；文件名 r70kbd-<主题>-<宽>x<高>-<页面>.png。
     bool r70kbd = false;
+    /// `--focusrings`：键盘焦点框一组（按钮 / 输入框 / 下拉框 / 数字框 / 分段条 / 设置页页签 / 多行框 / 开关），
+    /// 每个控件单独拿一次键盘焦点后各拍一格、拼成 focus-rings.png（放大 3 倍看线宽）。
+    bool focusRings = false;
     /// `--n8`：#563 N8，智能体页三张工具卡（完成 / 规则拒绝的失败 / 用户点「取消」的已取消），
     /// 卡上的字走真实的 `AgentToolDetailText::cardText`；文件名 n8-<主题>-<宽>x<高>.png。开发用截图工具，不进启动器。
     bool n8 = false;
@@ -1413,6 +1417,124 @@ int shootLoading(QApplication &app, QMainWindow &window, MainWindowUI &ui, const
     return saved > 0 ? 0 : 1;
 }
 
+/// `--focusrings`：见 ShotOptions::focusRings。每格是一个控件拿到键盘焦点（真 Tab 键）后的样子。
+int shootFocusRings(QApplication &app, const ShotOptions &options) {
+    const auto pump = [&app] { for (int i = 0; i < 4; ++i) app.processEvents(); };
+    struct Cell { QString label; QImage image; };
+    QList<Cell> cells;
+    const auto capture = [&](const QString &label, const std::function<QWidget *(QWidget *)> &build) {
+        QWidget host;
+        host.setObjectName(QStringLiteral("focusFixtureHost"));
+        auto *layout = new QVBoxLayout(&host);
+        layout->setContentsMargins(14, 14, 14, 14);
+        QWidget *focusTarget = build(&host);
+        host.setAutoFillBackground(true);
+        host.setFixedSize(host.sizeHint().expandedTo(QSize(150, 60)));
+        host.show();
+        pump();
+        host.activateWindow();
+        if (focusTarget != nullptr) focusTarget->setFocus(Qt::TabFocusReason);
+        pump();
+        if (focusTarget != nullptr) sendTabKey(focusTarget);
+        if (focusTarget != nullptr) focusTarget->setFocus(Qt::TabFocusReason);
+        pump();
+        cells.append({label, host.grab().toImage()});
+        std::printf("  focus %s: 键盘焦点属性 %d\n", qPrintable(label),
+                    focusTarget != nullptr && focusTarget->property("wtfmlKeyboardFocus").toBool() ? 1 : 0);
+    };
+    capture(QStringLiteral("button"), [](QWidget *host) -> QWidget * {
+        auto *button = new QPushButton(QStringLiteral("普通按钮"), host);
+        Theme::markButton(button, Theme::ButtonKind::Neutral);
+        host->layout()->addWidget(button);
+        return button;
+    });
+    capture(QStringLiteral("accent"), [](QWidget *host) -> QWidget * {
+        auto *button = new QPushButton(QStringLiteral("主按钮"), host);
+        Theme::markButton(button, Theme::ButtonKind::Accent);
+        host->layout()->addWidget(button);
+        return button;
+    });
+    capture(QStringLiteral("lineedit"), [](QWidget *host) -> QWidget * {
+        auto *edit = new QLineEdit(QStringLiteral("输入框"), host);
+        host->layout()->addWidget(edit);
+        return edit;
+    });
+    capture(QStringLiteral("combo"), [](QWidget *host) -> QWidget * {
+        auto *combo = new QComboBox(host);
+        combo->addItems({QStringLiteral("全部版本"), QStringLiteral("1.21.4")});
+        host->layout()->addWidget(combo);
+        return combo;
+    });
+    capture(QStringLiteral("combo-edit"), [](QWidget *host) -> QWidget * {
+        auto *combo = new QComboBox(host);
+        combo->setEditable(true);
+        combo->addItems({QStringLiteral("全部版本"), QStringLiteral("1.21.4")});
+        host->layout()->addWidget(combo);
+        return combo;
+    });
+    capture(QStringLiteral("spin"), [](QWidget *host) -> QWidget * {
+        auto *spin = new QSpinBox(host);
+        spin->setRange(0, 99);
+        spin->setValue(12);
+        host->layout()->addWidget(spin);
+        return spin;
+    });
+    capture(QStringLiteral("segmented"), [](QWidget *host) -> QWidget * {
+        auto *strip = new QWidget(host);
+        auto *row = new QHBoxLayout(strip);
+        row->setContentsMargins(3, 3, 3, 3);
+        row->setSpacing(2);
+        QList<QPushButton *> segments;
+        for (const QString &text : {QStringLiteral("一档"), QStringLiteral("二档"), QStringLiteral("三档")}) {
+            auto *segment = new QPushButton(text, strip);
+            segment->setCheckable(true);
+            row->addWidget(segment);
+            segments.append(segment);
+        }
+        segments.first()->setChecked(true);
+        Theme::markSegmented(strip, segments);
+        host->layout()->addWidget(strip);
+        return segments.first();
+    });
+    capture(QStringLiteral("tabs"), [](QWidget *host) -> QWidget * {
+        auto *tabs = new SettingsParts::SlidingTabs(host);
+        tabs->addTab(QStringLiteral("常规"));
+        tabs->addTab(QStringLiteral("高级"));
+        host->layout()->addWidget(tabs);
+        return tabs;
+    });
+    capture(QStringLiteral("textedit"), [](QWidget *host) -> QWidget * {
+        auto *edit = new QPlainTextEdit(QStringLiteral("多行文本"), host);
+        edit->setFixedHeight(64);
+        host->layout()->addWidget(edit);
+        return edit;
+    });
+    capture(QStringLiteral("switch"), [](QWidget *host) -> QWidget * {
+        auto *box = new QCheckBox(host);
+        Theme::markSwitch(box);
+        host->layout()->addWidget(box);
+        return box;
+    });
+    const int columns = 5;
+    const int scale = 3;
+    int cellW = 0, cellH = 0;
+    for (const Cell &c : cells) { cellW = qMax(cellW, c.image.width()); cellH = qMax(cellH, c.image.height()); }
+    const int rows = (cells.size() + columns - 1) / columns;
+    QImage canvas(columns * cellW * scale, rows * cellH * scale, QImage::Format_ARGB32);
+    canvas.fill(QColor(30, 34, 44));
+    QPainter painter(&canvas);
+    for (int i = 0; i < cells.size(); ++i) {
+        const QImage big = cells[i].image.scaled(cells[i].image.size() * scale, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+        painter.drawImage((i % columns) * cellW * scale, (i / columns) * cellH * scale, big);
+    }
+    painter.end();
+    QDir().mkpath(options.out);
+    const QString file = QDir(options.out).filePath(QStringLiteral("focus-rings.png"));
+    const bool ok = canvas.save(file);
+    std::printf("  focus-rings  %dx%d -> %s (%s)\n", canvas.width(), canvas.height(), qPrintable(file), ok ? "ok" : "FAIL");
+    return ok ? 0 : 1;
+}
+
 int runExtended(QApplication &app, const ShotOptions &options) {
     Anim::setEnabled(false);
     QTemporaryDir settingsDir(QDir::current().filePath(QStringLiteral(".review-shots-XXXXXX")));
@@ -1452,6 +1574,7 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     if (options.r157) return shootR157(app, window, ui, options);
     if (options.i85) return shootI85(app, window, ui, options);
     if (options.r179c) return shootR179c(app, window, ui, options);
+    if (options.focusRings) return shootFocusRings(app, options);
     if (options.r70kbd) return shootR70Keyboard(app, window, ui, options);
     if (options.n8) return shootN8(app, window, ui, options);
     if (options.i316) return shootI316(app, window, ui, options);
@@ -3554,6 +3677,9 @@ int UiReviewShotsCheck(QApplication &app) {
             options.extended = true;
         } else if (arg == QLatin1String("--r179c")) {
             options.r179c = true;
+            options.extended = true;
+        } else if (arg == QLatin1String("--focusrings")) {
+            options.focusRings = true;
             options.extended = true;
         } else if (arg == QLatin1String("--r70kbd")) {
             options.r70kbd = true;

@@ -493,6 +493,12 @@ QColor disabledFillColor();
  */
 QColor focusRingColor(const QPalette &palette);
 
+/// 键盘焦点框的线宽（全应用统一 1.5px）。画在控件最外 1.5px 里（贴着控件可见外框），颜色走 `focusRingColor()`；
+/// 输入框 / 下拉框 / 按钮的那 3px（1px）透明边只当槽位留着、不再染色。
+constexpr qreal focusRingWidth() { return 1.5; }
+/// 笔心离控件外沿的距离（线宽的一半）：环的外沿正好贴着控件外沿。
+constexpr qreal focusRingInset() { return focusRingWidth() / 2; }
+
 /**
  * @brief 条目视图此刻带着**键盘焦点**（Tab / 方向键到达，不是鼠标点进来的）。
  *
