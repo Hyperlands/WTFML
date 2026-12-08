@@ -47,10 +47,13 @@
 #include <QScrollBar>
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QTimer>
 #include <QToolButton>
 #include <QVariantAnimation>
 #include <QWindow>
+#include <QtMath>
 
 #include <cstring>
 
@@ -315,19 +318,46 @@ public:
         setFont(Theme::textFont(font(), Theme::TextRole::Caption));
     }
 
-    /// @p maxWidth 正文最宽多少（已按屏幕可用区收过）；一行放不下就按它换行，放得下的框就跟着文字变窄。
+    /// @p maxWidth 正文最宽多少（已按屏幕可用区收过）；一行放不下就按词换行，仅单个超宽词/路径在词内断开。
     void setBody(const QString &text, int maxWidth) {
         m_text = text;
-        const QFontMetrics metrics(font());
-        QRect box = metrics.boundingRect(QRect(0, 0, maxWidth, 4000), kBodyFlags, text);
-        if (!text.contains(QLatin1Char('\n'))) {
-            // 一行放得下：框就是这一行的宽；放不下：撑到上限、按它换行（换行后的紧贴宽度比上限窄一个字，
-            // 别把它当成"一行放得下"又撑回整行宽）。
-            const int oneLine = metrics.horizontalAdvance(text) + 1;
-            box.setWidth(oneLine <= maxWidth ? oneLine : maxWidth);
+        QString normalized = text;
+        normalized.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+        normalized.replace(QLatin1Char('\n'), QChar::LineSeparator);
+
+        m_layout.setText(normalized);
+        m_layout.setFont(font());
+        QTextOption option(Qt::AlignLeft);
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        m_layout.setTextOption(option);
+
+        const qreal leading = qMax<qreal>(0.0, QFontMetricsF(font()).leading());
+        qreal maxLineWidth = 0.0;
+        qreal y = 0.0;
+        QStringList wrappedLines;
+        m_layout.beginLayout();
+        for (int lineIndex = 0;; ++lineIndex) {
+            QTextLine line = m_layout.createLine();
+            if (!line.isValid()) {
+                break;
+            }
+            line.setLineWidth(maxWidth);
+            if (lineIndex > 0) {
+                y += leading;
+            }
+            line.setPosition(QPointF(0.0, y));
+            maxLineWidth = qMax(maxLineWidth, line.naturalTextWidth());
+            y += line.height();
+            wrappedLines.append(normalized.mid(line.textStart(), line.textLength()).trimmed());
         }
-        resize(box.width() + 20, box.height() + 12);  // 内边距 10 / 6
-        // 等尺寸换字时（例如连续两条折成 2 行、同为 440×46 的简介）resize() 是空操作，
+        m_layout.endLayout();
+
+        m_contentHeight = y;
+        setProperty("wrappedLines", wrappedLines);
+        const int boxWidth = qBound(1, qCeil(maxLineWidth) + 1, maxWidth);
+        const int boxHeight = qMax(1, qCeil(y));
+        resize(boxWidth + 20, boxHeight + 12);  // 内边距 10 / 6
+        // 等尺寸换字时（例如连续两条折成 2 行、同尺寸的简介）resize() 是空操作，
         // 不会自动发 PaintEvent；必须显式 update()，否则屏幕仍停留在上一项的旧位图。
         update();
     }
@@ -368,13 +398,14 @@ protected:
         QPainter painter(this);
         Popups::paintSurface(painter, QRectF(rect()), kTooltipRadius);
         painter.setPen(Theme::tokens().text);
-        painter.drawText(rect().adjusted(10, 6, -10, -6), Qt::AlignLeft | Qt::AlignVCenter | kBodyFlags, m_text);
+        const qreal topOffset = qMax<qreal>(6.0, (height() - m_contentHeight) / 2.0);
+        m_layout.draw(&painter, QPointF(10.0, topOffset));
     }
 
 private:
-    // 词边界换行；整段没有空格的（路径、长英文串）也能在任意处断开。
-    static constexpr int kBodyFlags = Qt::TextWordWrap | Qt::TextWrapAnywhere;
     QString m_text;
+    QTextLayout m_layout;
+    qreal m_contentHeight = 0.0;
     QPointer<QPropertyAnimation> m_fade;
 };
 

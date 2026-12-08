@@ -162,10 +162,51 @@ int UiPopupCheck(QApplication &app) {
         expect(longTip.width() <= 420 + 20 && longTip.height() > mediumTip.height() * 2 && longTip.width() > 300,
                "UI问题 #10 长提示宽度到上限就换行（不是又窄又高）",
                QStringLiteral("长 %1x%2").arg(longTip.width()).arg(longTip.height()));
-        // 整段没有空格也能换行（路径、长英文串）。
-        Popups::showTooltip(QString(200, QLatin1Char('W')), mouse, nullptr);
-        expect(Popups::tooltipGeometry().width() <= 420 + 20 && Popups::tooltipGeometry().height() > mediumTip.height(),
-               "UI问题 #10 没有空格的长串也在宽度上限处断行");
+        // 整段没有空格也能换行（路径、长英文串），且不溢出气泡宽度上限。
+        const QString unbreakable = QStringLiteral("D:\\Games\\Minecraft\\") + QString(120, QLatin1Char('W'));
+        Popups::showTooltip(unbreakable, mouse, nullptr);
+        QWidget *tipForWrap = nullptr;
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            if (w->objectName() == QStringLiteral("wtfmlTooltip")) {
+                tipForWrap = w;
+                break;
+            }
+        }
+        const QStringList unbreakableLines =
+            tipForWrap != nullptr ? tipForWrap->property("wrappedLines").toStringList() : QStringList();
+        expect(Popups::tooltipGeometry().width() <= 420 + 20 &&
+                   Popups::tooltipGeometry().height() > mediumTip.height() &&
+                   unbreakableLines.size() >= 2 && unbreakableLines.join(QString()) == unbreakable,
+               "UI问题 #10 没有空格的长串也在宽度上限处断行且不溢出气泡",
+               QStringLiteral("w=%1 lines=%2").arg(Popups::tooltipGeometry().width()).arg(unbreakableLines.size()));
+
+        // 英文长简介必须按词换行（WrapAtWordBoundaryOrAnywhere），不能在单词中间断开（如 "th" / "e"）。
+        const QStringList englishSamples{
+            QStringLiteral("Enhances inventory management by adding various functions to the mouse buttons."),
+            QStringLiteral("Explore almost 100 new biomes consisting of both realism and light fantasy, "
+                           "using just Vanilla blocks. Complete with several immersive structures to "
+                           "compliment the overhauled terrain."),
+        };
+        bool allWordWrapped = tipForWrap != nullptr;
+        QString wrapFail;
+        for (const QString &sample : englishSamples) {
+            Popups::showTooltip(sample, mouse, nullptr);
+            const QStringList lines = tipForWrap != nullptr
+                ? tipForWrap->property("wrappedLines").toStringList()
+                : QStringList();
+            // 每个词都短于上限，按词换行时各行用单空格拼回必须与原文逐字相等（否则说明把某个单词拦腰劈开了）。
+            if (lines.size() < 2 || lines.join(QLatin1Char(' ')) != sample ||
+                Popups::tooltipGeometry().width() > 420 + 20) {
+                allWordWrapped = false;
+                wrapFail = QStringLiteral("lines=%1 w=%2 joined=\"%3\"")
+                               .arg(lines.size()).arg(Popups::tooltipGeometry().width())
+                               .arg(lines.join(QStringLiteral(" | ")));
+                break;
+            }
+        }
+        expect(allWordWrapped,
+               "#339 英文长简介按词换行，不在单词中间断开",
+               wrapFail);
 
         const QPoint corner = area.bottomRight() - QPoint(6, 6);
         Popups::showTooltip(longText, corner, nullptr);
@@ -601,10 +642,11 @@ int UiPopupCheck(QApplication &app) {
             const int shaderIdx = dlKeys.indexOf(QStringLiteral("shader"));
             dlStack->setCurrentIndex(shaderIdx);
             QTreeWidget *shaderTree = dlUi.getDownloadResourceTree(QStringLiteral("shader"));
+            // 两条 2 行英文简介首行同宽、次行较短且总行高相同，确保在按词紧贴换行下仍然触发等尺寸换字（size0 == size1）。
             const QString sameA = QStringLiteral(
-                "A good performing fantasy stylized shaderpack with colored lighting and fancy visuals");
+                "A good performing fantasy stylized shaderpack with colored lighting and fancy visuals.");
             const QString sameB = QStringLiteral(
-                "Transforming the visuals of Minecraft with crisp shadows and atmospheric lighting");
+                "A good performing fantasy stylized shaderpack with colored lighting and crisp shadows.");
             auto *s0 = new QTreeWidgetItem(shaderTree, QStringList{QStringLiteral("Solas Shader")});
             s0->setToolTip(0, sameA);
             auto *s1 = new QTreeWidgetItem(shaderTree, QStringList{QStringLiteral("MakeUp - Ultra Fast")});
