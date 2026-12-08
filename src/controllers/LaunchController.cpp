@@ -547,10 +547,20 @@ void LaunchController::onStartButtonClicked() {
                 return;
             }
 
+            // 「确定」收掉；「去登录」收掉后打开账号与皮肤页（和主页右栏同一个入口）。
+            // 关掉 / Esc 按「确定」算。
+            const auto warnWithLoginButton = [this](const QString &title, const QString &text) {
+                const int choice = InlineMessage::ask(m_owner->m_ui->overlay(), MessageKind::Warning,
+                                                      title, text, {tr("确定"), tr("去登录")}, 1);
+                if (choice == 1) {
+                    QTimer::singleShot(0, m_owner, [owner = m_owner] { owner->onAccountSkinButtonClicked(); });
+                }
+            };
+
             if (m_owner->m_authManager->loggedIn() &&
                 failureKind == AuthManager::RefreshFailureKind::ReloginRequired) {
-                InlineMessage::warning(
-                    m_owner->m_ui->overlay(), tr("需要重新登录"),
+                warnWithLoginButton(
+                    tr("需要重新登录"),
                     tokenError.isEmpty()
                         ? tr("登录凭据已失效，请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
                         : tr("%1\n\n请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
@@ -561,11 +571,11 @@ void LaunchController::onStartButtonClicked() {
 
             // NOTE: 这里的"离线"指的是**那一个动作**：在
             // 「账号与皮肤」那个窗里填个名字、点「添加离线账号」。
-            InlineMessage::warning(m_owner->m_ui->overlay(), tr("登录缺失"),
-                                 tokenError.isEmpty()
-                                     ? tr("请先登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
-                                     : tr("%1\n\n请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
-                                           .arg(tokenError));
+            warnWithLoginButton(tr("登录缺失"),
+                                tokenError.isEmpty()
+                                    ? tr("请先登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
+                                    : tr("%1\n\n请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
+                                          .arg(tokenError));
             failReason = m_owner->m_authManager->loggedIn()
                              ? tr("登录状态失效，请重新登录")
                              : tr("尚未登录账号。");

@@ -16265,6 +16265,14 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>确定</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>去登录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>登录缺失</source>
             <translation type="unfinished"></translation>
         </message>
