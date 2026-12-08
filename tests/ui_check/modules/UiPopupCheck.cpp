@@ -1762,6 +1762,70 @@ int UiPopupCheck(QApplication &app) {
             Anim::setEnabled(wasAnim);
         }
 
+        // ---------- ⑪ 换页幕布在奇数坐标（含 wtfml.popups-scale 的 1.25x 分数缩放）下收尾零像素跳变 ----------
+        {
+            const bool wasAnim = Anim::enabled();
+            Anim::setEnabled(true);
+            QWidget oddHost;
+            oddHost.resize(360, 160);
+            oddHost.setAutoFillBackground(true);
+            QPalette pal = oddHost.palette();
+            pal.setColor(QPalette::Window, Theme::tokens().page);
+            oddHost.setPalette(pal);
+            auto *oddPage = new QWidget(&oddHost);
+            oddPage->setGeometry(11, 13, 330, 130);
+            auto *oddLayout = new QVBoxLayout(oddPage);
+            oddLayout->setContentsMargins(0, 0, 0, 0);
+            auto *oddTree = new QTreeWidget(oddPage);
+            oddTree->setHeaderHidden(true);
+            oddTree->setFrameShape(QFrame::NoFrame);
+            oddTree->setRootIsDecorated(false);
+            oddTree->setColumnCount(1);
+            oddTree->setItemDelegate(new VersionTreeDelegate(oddTree, true));
+            auto *grp = new QTreeWidgetItem(oddTree);
+            grp->setText(0, QStringLiteral("最新版本"));
+            grp->setExpanded(true);
+            auto *leaf = new QTreeWidgetItem(grp);
+            leaf->setText(0, QStringLiteral("26.3"));
+            leaf->setData(0, MainWindowUI::rowSubTextRole(), QStringLiteral("最新正式版，发布于 2026-09-15"));
+            leaf->setData(0, MainWindowUI::rowIconRole(),
+                          VersionIcons::versionChannelMark(0, MainWindowUI::versionTreeIconSize()));
+            oddLayout->addWidget(oddTree);
+            oddHost.show();
+            app.processEvents();
+
+            // 纯快照模式（blendFinalFrame = false）验证亚像素相位对齐：收尾前最后一帧与真页面逐像素重合。
+            Anim::pageAppear(oddPage, /*blendFinalFrame=*/false);
+            if (QWidget *c = oddPage->findChild<QWidget *>(QStringLiteral("wtfmlPageCurtain"))) {
+                for (QVariantAnimation *a : c->findChildren<QVariantAnimation *>()) {
+                    a->pause();
+                    a->setCurrentTime(qMax(0, a->duration() - 1));
+                }
+            }
+            app.processEvents();
+            const QImage beforeFinish = oddHost.grab().toImage();
+            Anim::finishPageAppear(oddPage);
+            app.processEvents();
+            const QImage afterFinish = oddHost.grab().toImage();
+            int diffGt12 = 0, maxCh = 0;
+            for (int y = 0; y < beforeFinish.height() && y < afterFinish.height(); ++y) {
+                for (int x = 0; x < beforeFinish.width() && x < afterFinish.width(); ++x) {
+                    const QColor a = beforeFinish.pixelColor(x, y);
+                    const QColor b = afterFinish.pixelColor(x, y);
+                    const int m = qMax(qAbs(a.red() - b.red()),
+                                       qMax(qAbs(a.green() - b.green()), qAbs(a.blue() - b.blue())));
+                    if (m > 12) ++diffGt12;
+                    if (m > maxCh) maxCh = m;
+                }
+            }
+            oddHost.hide();
+            Anim::setEnabled(wasAnim);
+            expect(diffGt12 == 0 && maxCh <= 4,
+                   "换页幕布在奇数坐标与分数缩放下收尾前后零像素跳变",
+                   QStringLiteral("dpr=%1 >12=%2 maxCh=%3")
+                       .arg(oddHost.devicePixelRatioF(), 0, 'f', 2).arg(diffGt12).arg(maxCh));
+        }
+
         host.hide();
     }
 

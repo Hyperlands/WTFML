@@ -43,6 +43,7 @@
 #include <QWheelEvent>
 #include <QWidget>
 
+#include <cmath>
 #include <functional>
 #include <memory>
 
@@ -295,24 +296,45 @@ void dropEffect(QWidget *widget) {
  * 才重照。
  */
 /// 生成与 @p target 同 DPR 的透明 ARGB32_Premultiplied 画布。
-QImage blankImageFor(const QWidget *target, const QSize &size) {
+/// 当 @p originInWindow 非零时，按目标在顶层窗口里的设备坐标跨度 `[floor(dev), ceil(dev + size*dpr)]`
+/// 分配画布，保证渲染时的亚像素相位与真屏绘制完全一致，避免 125%/150% 分数缩放下收尾跳 1px。
+QImage blankImageFor(const QWidget *target, const QSize &size, const QPointF &phaseOffset = QPointF()) {
     if (target == nullptr || size.isEmpty()) return {};
     const qreal dpr = target->devicePixelRatioF();
-    const QSize pixelSize = (QSizeF(size) * dpr).toSize();
-    if (pixelSize.isEmpty()) return {};
-    QImage image(pixelSize, QImage::Format_ARGB32_Premultiplied);
+    const int pixelW = qMax(1, int(std::ceil((phaseOffset.x() + size.width()) * dpr)));
+    const int pixelH = qMax(1, int(std::ceil((phaseOffset.y() + size.height()) * dpr)));
+    QImage image(QSize(pixelW, pixelH), QImage::Format_ARGB32_Premultiplied);
     image.setDevicePixelRatio(dpr);
     image.fill(Qt::transparent);
     return image;
+}
+
+/// 计算 @p target 左上角在顶层窗口中的亚像素相位偏移（逻辑像素，范围 `[0, 1/dpr)`）。
+/// 渲染快照前 `painter.translate(phase)`、贴回窗口时画在 `-phase`，可把快照左上角钉在整设备像素上，
+/// 同时让快照内每个字形与图标的设备坐标与真屏实绘完全重合。
+QPointF windowPhaseOffsetOf(const QWidget *target) {
+    if (target == nullptr) return QPointF();
+    const qreal dpr = target->devicePixelRatioF();
+    if (dpr <= 1.0) return QPointF();
+    const QWidget *win = target->window();
+    if (win == nullptr || win == target) return QPointF();
+    const QPoint winPos = target->mapTo(win, QPoint(0, 0));
+    const qreal devX = winPos.x() * dpr;
+    const qreal devY = winPos.y() * dpr;
+    const qreal fracX = devX - std::floor(devX);
+    const qreal fracY = devY - std::floor(devY);
+    return QPointF(fracX > 1e-4 ? fracX / dpr : 0.0,
+                   fracY > 1e-4 ? fracY / dpr : 0.0);
 }
 
 /// 渲染 @p target 的局部区域 @p localArea 底下那层真实的底（从顶层窗口一路到它父亲，每一层
 /// 只画自己那一笔，含整窗磨砂的半透明着色层与真实 alpha）。若 @p includeSelfBackground 为真
 /// 且 `target->autoFillBackground()` 开启（如未走透明主题的独立控件），再补一层它自己的底色；
 /// 透明树视口绝不刷 `palette().base()`，避免在磨砂/深色底上闪白。
-QImage underlayRegionOf(QWidget *target, const QRect &localArea, bool includeSelfBackground = false) {
+QImage underlayRegionOf(QWidget *target, const QRect &localArea, bool includeSelfBackground = false,
+                        const QPointF &phaseOffset = QPointF()) {
     if (target == nullptr || localArea.isEmpty()) return {};
-    QImage plate = blankImageFor(target, localArea.size());
+    QImage plate = blankImageFor(target, localArea.size(), phaseOffset);
     if (plate.isNull()) return {};
     QList<QWidget *> chain;
     for (QWidget *w = target->parentWidget(); w != nullptr; w = w->parentWidget()) {
@@ -320,6 +342,7 @@ QImage underlayRegionOf(QWidget *target, const QRect &localArea, bool includeSel
         if (w->isWindow()) break;
     }
     QPainter painter(&plate);
+    if (!phaseOffset.isNull()) painter.translate(phaseOffset);
     QWidget *top = chain.isEmpty() ? target : chain.first();
     if (top != nullptr && top->isWindow() &&
         !top->testAttribute(Qt::WA_TranslucentBackground) &&
@@ -359,6 +382,7 @@ public:
         m_plate = QImage();
         m_finalBlend = 0.0;
         m_snapshotRect = QRect();
+        m_phaseOffset = QPointF();
         // 主页风景正在淡入 / 淡出（`Glass::Backdrop`）：底板里就有那一层，风景每变一拍就跟着重拍一次。
         // 挂在风景自己的信号上而不是幕布的节拍上 —— 幕布那一拍可能先走，拍到的是上一拍的风景，
         // 整块比四周慢一拍（亚克力 / 云母下没有糊风景垫着，看得出一个暗框）。内容那张照旧定住。
@@ -367,7 +391,7 @@ public:
         if (backdrop != nullptr)
             m_heroLink = connect(backdrop, &Glass::Backdrop::heroOpacityChanged, this, [this]() {
                 if (m_target == nullptr || m_grabbing || !isVisible()) return;
-                m_plate = underlayOf(m_target);
+                m_plate = underlayOf(m_target, m_phaseOffset);
                 update();
             });
         // 摆位置和照这一张都在 ensureSnapshot() 里；照这一张**必须**在 paintEvent 外面（理由见类头上 那一段）。
@@ -425,6 +449,7 @@ protected:
         const qreal dpr = m_content.devicePixelRatio() > 0.0 ? m_content.devicePixelRatio() : 1.0;
         const qreal shift = qRound(m_shift * dpr) / dpr;
         const qreal opacity = qBound(0.0, m_opacity, 1.0);
+        const QPointF drawOrigin = QPointF(inMe.topLeft()) - m_phaseOffset;
         if (m_finalBlend > 0.0 && !m_plate.isNull()) {
             // 先合成幕布这一帧，再按剩余比例混合到窗口实绘。Source 插值会同时混合 alpha。
             QImage frame = m_plate.copy();
@@ -435,16 +460,16 @@ protected:
             }
             painter.setCompositionMode(QPainter::CompositionMode_Source);
             painter.setOpacity(1.0 - m_finalBlend);
-            painter.drawImage(inMe.topLeft(), frame);
+            painter.drawImage(drawOrigin, frame);
             return;
         }
         if (m_underlay && !m_plate.isNull()) {
             painter.setCompositionMode(QPainter::CompositionMode_Source);
-            painter.drawImage(inMe.topLeft(), m_plate);
+            painter.drawImage(drawOrigin, m_plate);
             painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         }
         painter.setOpacity(opacity);
-        painter.drawImage(QPointF(0.0, shift), m_content);
+        painter.drawImage(drawOrigin + QPointF(0.0, shift), m_content);
     }
 
 private:
@@ -457,13 +482,15 @@ private:
         // 幕布跟着目标走：开窗浮入（riseIn）是首帧一画完就起的，那时业务数据还在往里灌，
         // 目标随后会被布局挪位、改尺寸（#171：立绘幕布停在旧框里，旧底板盖住挪过去的真控件）。
         const QRect at(m_target->mapTo(parentWidget(), QPoint(0, 0)), m_target->size());
-        if (!m_content.isNull() && m_snapshotRect == at) {
-            return;   // 已经照好了（位置和尺寸都没变），一个字节都不碰。
+        const QPointF phase = windowPhaseOffsetOf(m_target);
+        if (!m_content.isNull() && m_snapshotRect == at && m_phaseOffset == phase) {
+            return;   // 已经照好了（位置、尺寸和亚像素相位都没变），一个字节都不碰。
         }
         if (at.isEmpty()) {
             return;
         }
         setGeometry(at);
+        m_phaseOffset = phase;
         // NOTE: 照进 **QImage**，不用 `grab()`（QPixmap）：`Glass::Backdrop` 认"往 QPixmap 里画"
         // 为截图、按风景底画一张不透明的图（DWM 那层拍不进位图）；往 QImage 里画它走屏上那条路，
         // 只写半透明着色层 —— 照出来的就是屏上那一块真实的像素（连 alpha）。
@@ -472,12 +499,13 @@ private:
         m_grabbing = true;
         QElapsedTimer captureClock;
         captureClock.start();
-        m_content = blankImage(m_target);
+        m_content = blankImage(m_target, m_phaseOffset);
         {
             QPainter painter(&m_content);
+            if (!m_phaseOffset.isNull()) painter.translate(m_phaseOffset);
             m_target->render(&painter, QPoint(), QRegion(m_target->rect()), QWidget::DrawChildren);
         }
-        m_plate = m_underlay ? underlayOf(m_target) : QImage();
+        m_plate = m_underlay ? underlayOf(m_target, m_phaseOffset) : QImage();
         if (captureClock.elapsed() > 32)
             qInfo() << "[UI timing] slow page snapshot" << m_target->metaObject()->className()
                     << m_target->size() << captureClock.elapsed() << "ms";
@@ -485,18 +513,19 @@ private:
         m_grabbing = false;
     }
 
-    static QImage blankImage(const QWidget *target) {
-        return blankImageFor(target, target != nullptr ? target->size() : QSize());
+    static QImage blankImage(const QWidget *target, const QPointF &phaseOffset) {
+        return blankImageFor(target, target != nullptr ? target->size() : QSize(), phaseOffset);
     }
 
-    static QImage underlayOf(QWidget *target) {
-        return target != nullptr ? underlayRegionOf(target, target->rect(), false) : QImage();
+    static QImage underlayOf(QWidget *target, const QPointF &phaseOffset) {
+        return target != nullptr ? underlayRegionOf(target, target->rect(), false, phaseOffset) : QImage();
     }
 
     QPointer<QWidget> m_target;   ///< 要抬的那一块（照它、也按它的尺寸定位）。
     QImage m_content;             ///< 起手照的那一张内容（定住，不含底）。
     QImage m_plate;               ///< 它底下那层底（含整窗磨砂的着色层，连 alpha）。
     QRect m_snapshotRect;         ///< 照那一张时目标在父控件里的矩形（变了就跟过去重照）。
+    QPointF m_phaseOffset;        ///< 目标在顶层窗口中的亚像素相位（对齐 125%/150% 设备像素网格）。
     bool m_underlay = false;
     qreal m_shift = 0.0;
     qreal m_opacity = 1.0;

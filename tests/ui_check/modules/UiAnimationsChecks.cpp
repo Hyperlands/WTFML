@@ -406,6 +406,72 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                       .arg(opaque));
         }
 
+        // —— 换页收尾前后（含奇数坐标分数缩放）：快照亚像素相位对齐，图标与文字零跳变 ——
+        {
+            QWidget oddHost;
+            oddHost.resize(360, 160);
+            oddHost.setAutoFillBackground(true);
+            QPalette pal = oddHost.palette();
+            pal.setColor(QPalette::Window, Theme::tokens().page);
+            oddHost.setPalette(pal);
+            auto *oddPage = new QWidget(&oddHost);
+            oddPage->setGeometry(11, 13, 330, 130);  // 奇数坐标：在 125%/150% 缩放下落在小数设备像素上
+            auto *oddLayout = new QVBoxLayout(oddPage);
+            oddLayout->setContentsMargins(0, 0, 0, 0);
+            auto *oddTree = new QTreeWidget(oddPage);
+            oddTree->setHeaderHidden(true);
+            oddTree->setFrameShape(QFrame::NoFrame);
+            oddTree->setRootIsDecorated(false);
+            oddTree->setColumnCount(1);
+            oddTree->setItemDelegate(new VersionTreeDelegate(oddTree, true));
+            auto *grp = new QTreeWidgetItem(oddTree);
+            grp->setText(0, QStringLiteral("最新版本"));
+            grp->setExpanded(true);
+            auto *leaf = new QTreeWidgetItem(grp);
+            leaf->setText(0, QStringLiteral("26.3"));
+            leaf->setData(0, MainWindowUI::rowSubTextRole(), QStringLiteral("最新正式版，发布于 2026-09-15"));
+            leaf->setData(0, MainWindowUI::rowIconRole(),
+                          VersionIcons::versionChannelMark(0, MainWindowUI::versionTreeIconSize()));
+            oddLayout->addWidget(oddTree);
+            oddHost.show();
+            QApplication::processEvents();
+
+            bool alignedOk = true;
+            QString summary;
+            for (const bool blend : {false, true}) {
+                Anim::pageAppear(oddPage, blend);
+                QWidget *c = curtainOf(oddPage);
+                if (c != nullptr) {
+                    for (QVariantAnimation *a : c->findChildren<QVariantAnimation *>()) {
+                        a->pause();
+                        a->setCurrentTime(qMax(0, a->duration() - 1));
+                    }
+                }
+                QApplication::processEvents();
+                const QImage beforeFinish = oddHost.grab().toImage();
+                Anim::finishPageAppear(oddPage);
+                QApplication::processEvents();
+                const QImage afterFinish = oddHost.grab().toImage();
+                int diffGt12 = 0, maxCh = 0;
+                for (int y = 0; y < beforeFinish.height() && y < afterFinish.height(); ++y) {
+                    for (int x = 0; x < beforeFinish.width() && x < afterFinish.width(); ++x) {
+                        const QColor a = beforeFinish.pixelColor(x, y);
+                        const QColor b = afterFinish.pixelColor(x, y);
+                        const int m = qMax(qAbs(a.red() - b.red()),
+                                           qMax(qAbs(a.green() - b.green()), qAbs(a.blue() - b.blue())));
+                        if (m > 12) ++diffGt12;
+                        if (m > maxCh) maxCh = m;
+                    }
+                }
+                if (diffGt12 > 0 || maxCh > 4) alignedOk = false;
+                summary += QStringLiteral("blend=%1(>12:%2 max=%3) ").arg(blend ? 1 : 0).arg(diffGt12).arg(maxCh);
+            }
+            oddHost.hide();
+            check(alignedOk,
+                  "★★ ⑬ 奇数坐标换页收尾前后（纯快照与末段混合）图标与文字零跳变",
+                  QStringLiteral("dpr=%1 %2").arg(oddHost.devicePixelRatioF(), 0, 'f', 2).arg(summary.trimmed()));
+        }
+
         // —— 按下按钮那一下：装上过滤器，用真的鼠标事件走一趟 ——
         QPushButton *probe = new QPushButton(QStringLiteral("按下看看"), &host);
         probe->setGeometry(10, 10, 120, 30);
