@@ -867,6 +867,48 @@ int UiPopupCheck(QApplication &app) {
                "可用下拉框不描外圈 1px 细边（底色边缘与内部一致，最外一圈留给焦点环）",
                QStringLiteral("最外 %1（页面底 %2）/ 边缘行 %3 / 底色里 %4")
                    .arg(liveOuter.name(), page.name(), liveEdge.name(), liveInner.name()));
+
+        // 可编辑长列表（>15 项）：本身就能输入，弹层不加顶部搜索框；框里没值（currentIndex == -1）时，
+        // 展开后第一项不预先亮起底色。
+        auto *editableLong = new QComboBox(&host);
+        editableLong->setEditable(true);
+        for (int i = 0; i < 24; ++i) {
+            editableLong->addItem(QStringLiteral("1.21.%1").arg(24 - i));
+        }
+        editableLong->setCurrentIndex(-1);
+        editableLong->clearEditText();
+        column->addWidget(editableLong);
+        QApplication::processEvents();
+        editableLong->showPopup();
+        for (int i = 0; i < 4; ++i) QApplication::processEvents();
+        QAbstractItemView *editView = editableLong->view();
+        QWidget *editPopup = editView != nullptr ? editView->window() : nullptr;
+        auto *editSearch = editPopup != nullptr
+                               ? editPopup->findChild<QLineEdit *>(QStringLiteral("wtfmlPopupSearch"))
+                               : nullptr;
+        expect(editSearch == nullptr || !editSearch->isVisible(),
+               "可编辑长列表（24 项）展开弹层不加顶部搜索框");
+        const bool noSelection = editView != nullptr &&
+                                 editView->selectionModel()->selectedIndexes().isEmpty() &&
+                                 !editView->currentIndex().isValid();
+        bool row0Unlit = false;
+        QString rowDetail;
+        if (editPopup != nullptr && editView != nullptr) {
+            const QImage popShot = captureWidgetOn(editPopup, page);
+            const QRect r0 = editView->visualRect(editView->model()->index(0, 0));
+            const QRect r1 = editView->visualRect(editView->model()->index(1, 0));
+            const QPoint p0 = editView->viewport()->mapTo(editPopup, QPoint(r0.right() - 12, r0.center().y()));
+            const QPoint p1 = editView->viewport()->mapTo(editPopup, QPoint(r1.right() - 12, r1.center().y()));
+            const QColor c0 = popShot.pixelColor(p0);
+            const QColor c1 = popShot.pixelColor(p1);
+            const int d = colorDistance(c0, c1);
+            row0Unlit = d <= 4;
+            rowDetail = QStringLiteral("第0行 %1 / 第1行 %2 / 色差 %3").arg(c0.name(), c1.name()).arg(d);
+        }
+        expect(noSelection && row0Unlit,
+               "可编辑下拉框无选中值时展开不预先点亮第一项",
+               QStringLiteral("无选中=%1 %2").arg(noSelection ? 1 : 0).arg(rowDetail));
+        editableLong->hidePopup();
         host.hide();
         QApplication::processEvents();
     }

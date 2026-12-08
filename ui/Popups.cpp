@@ -600,9 +600,14 @@ public:
         const QRect box = row.adjusted(4, 1, -4, -1);  // 项之间留 2px：紧凑，但两块高亮不粘成一条
         const bool selected = (option.state & QStyle::State_Selected) != 0;
         const bool hover = (option.state & QStyle::State_MouseOver) != 0;
-        // ★ 下拉弹层里 Qt 让"选中"跟着鼠标 / ↑↓ 走，所以 State_Selected 是"指着的那一项"，
-        // 不是下拉框现在的值 —— 当前值要问下拉框自己。
-        const bool current = m_combo.isNull() ? selected : index.row() == m_combo->currentIndex();
+        // ★ 下拉弹层里只给两种底色：与框里当前值相同的那一行（current），以及鼠标悬停/键盘指着的那一行（pointed）。
+        // Qt 会让 State_Selected 跟着鼠标 / ↑↓ 走，所以当前值要问下拉框自己；可编辑框空着时任何一行都不是 current。
+        const bool current = m_combo.isNull()
+            ? selected
+            : (m_combo->isEditable()
+                   ? (!m_combo->currentText().trimmed().isEmpty() &&
+                      index.data(Qt::DisplayRole).toString() == m_combo->currentText().trimmed())
+                   : index.row() == m_combo->currentIndex());
         const bool pointed = m_combo.isNull() ? hover : (selected || hover);
         painter->setPen(Qt::NoPen);
         if (current) {
@@ -684,6 +689,7 @@ public:
             // Qt 每次弹出都会把那两块重新摆出来，而且在 show 之后还要再跑一趟
             // `updateScrollers()`：当场藏一次不够，排到下一拍再藏一次。
             hideScrollers();
+            syncInitialSelection();
             if (Anim::enabled()) {
                 m_popup->setWindowOpacity(0.0);  // 摆到位、起动效之前别在 Qt 摆的位置上闪一帧
             }
@@ -691,6 +697,7 @@ public:
             QTimer::singleShot(0, this, [this] {
                 if (m_popup.isNull() || !m_popup->isVisible()) return;
                 hideScrollers();
+                syncInitialSelection();
                 fitPopup();
                 if (m_search && m_search->isVisible()) m_search->setFocus(Qt::PopupFocusReason);
                 // 从框下沿往下滑出来（翻到上方时从框上沿往上），同时淡入。
@@ -931,12 +938,12 @@ private:
     }
 
     void ensureSearch() {
-        if (m_combo->count() <= kSearchAfterItems) {
+        if (m_combo->isEditable() || m_combo->count() <= kSearchAfterItems) {
             if (m_search) {
                 m_search->clear();
                 m_search->hide();
             }
-            return;  // 短列表不要搜索框
+            return;  // 可编辑框自己就能打字，短列表也不需要弹层搜索框
         }
         if (m_search.isNull()) {
             auto *popup = m_popup.data();
@@ -979,6 +986,23 @@ private:
         return false;
     }
 
+    /// 框里没有值（currentIndex == -1 或可编辑框为空）时，打开弹层不预先选中任何一行，
+    /// 避免第一项在没有悬停时就亮着底色。
+    void syncInitialSelection() {
+        if (m_combo.isNull() || m_view.isNull()) return;
+        int activeRow = m_combo->currentIndex();
+        if (m_combo->isEditable()) {
+            const QString text = m_combo->currentText().trimmed();
+            activeRow = text.isEmpty() ? -1 : m_combo->findText(text);
+        }
+        if (activeRow < 0) {
+            m_view->clearSelection();
+            m_view->setCurrentIndex(QModelIndex());
+        } else {
+            m_view->setCurrentIndex(m_combo->model()->index(activeRow, m_combo->modelColumn()));
+        }
+    }
+
     void applyFilter(const QString &query) {
         auto *list = qobject_cast<QListView *>(m_view.data());
         if (list == nullptr) {
@@ -994,8 +1018,10 @@ private:
                 firstVisible = row;
             }
         }
-        if (firstVisible >= 0) {
+        if (!needle.isEmpty() && firstVisible >= 0) {
             m_view->setCurrentIndex(m_combo->model()->index(firstVisible, m_combo->modelColumn()));
+        } else {
+            syncInitialSelection();
         }
         fitPopup();
         hideScrollers();
