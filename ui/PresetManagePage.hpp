@@ -388,6 +388,9 @@ private:
     QTreeWidget *m_detailNav = nullptr;
     QStackedWidget *m_detailPages = nullptr;
     PresetEditorPage *m_embeddedEditor = nullptr;
+    /// 刚离开编辑器，**这一下别自动再开一份**（见 requestOverviewEditor()）。
+    /// 用户亲手点一行预设 / 点左栏「概览」时清掉；换了一份预设也清掉。
+    bool m_overviewEditorSuppressed = false;
 
     friend class PresetCapturePanel;
     PresetCapturePanel *m_capturePanel = nullptr;
