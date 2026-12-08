@@ -22,9 +22,11 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include "download/ResourceCatalog.hpp"
 
 class MainWindow;
+struct MinecraftVersion;
 
 class DownloadFilterController final : public QObject {
     Q_OBJECT
@@ -47,6 +49,9 @@ public:
     QString downloadFilterGameVersion(ResourceCatalog::Kind kind) const;
     QString downloadFilterLoader(ResourceCatalog::Kind kind) const;
     QString downloadFilterCategory(ResourceCatalog::Kind kind) const;
+
+    static QStringList defaultVersionFilterOptions();
+    static QStringList buildVersionFilterOptions(const QList<MinecraftVersion> &availableVersions);
 
     void fillDownloadFilterVersionOptions();
     void refreshDownloadFilterOptions(ResourceCatalog::Kind kind);

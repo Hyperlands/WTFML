@@ -147,8 +147,7 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
             searchEditsOk = searchEditsOk && search != nullptr && !hint.isEmpty() &&
                             search->placeholderText() == hint && versionCombo != nullptr &&
                             versionCombo->isEditable() && versionCombo->lineEdit() != nullptr &&
-                            versionCombo->placeholderText() ==
-                                MainWindowUI::downloadFilterVersionPlaceholder() &&
+                            versionCombo->placeholderText().isEmpty() &&
                             // 可输入的框上"回车就把框里的字追进清单"这条**必须**关掉
                             // （Qt 的默认 InsertAtBottom：手打一个版本号按一次回车就多一条，
                             // 而追进去的那一项永远也搜不出东西来）。行为那一半在

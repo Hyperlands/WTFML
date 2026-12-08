@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
+#include "controllers/DownloadFilterController.hpp"
 #include <QScopeGuard>
 void runDownloadFilterTests() {
     FakeResourceApi api;
@@ -110,6 +111,63 @@ void runDownloadFilterTests() {
         check(loaderCombo->count() > 0 && loaderCombo->itemData(0).toString().isEmpty() &&
                   loaderCombo->currentIndex() == 0,
               "ZI1 「模组加载器」框也一样（第一项「全部」）");
+
+        // 版本清单（PCL 规则）：固定 12 项常用正式版 + 在线最高正式版（不在表里才置顶），不列快照/pre/rc/远古/愚人节版，
+        // 不设占位灰字、不加「全部」项。
+        {
+            const QStringList fixed = DownloadFilterController::defaultVersionFilterOptions();
+            const QStringList expectedFixed{
+                QStringLiteral("26.2"),    QStringLiteral("26.1"),    QStringLiteral("1.21.11"),
+                QStringLiteral("1.21.8"),  QStringLiteral("1.21.4"),  QStringLiteral("1.21.1"),
+                QStringLiteral("1.20.1"),  QStringLiteral("1.19.2"),  QStringLiteral("1.18.2"),
+                QStringLiteral("1.16.5"),  QStringLiteral("1.12.2"),  QStringLiteral("1.7.10"),
+            };
+            check(fixed == expectedFixed, "ZI1 版本固定表顺序与 12 项常用正式版一致", fixed.join(u','));
+            check(DownloadFilterController::buildVersionFilterOptions({}) == expectedFixed,
+                  "ZI1 在线清单未返回时仅显示 12 项固定版本表");
+
+            const auto makeVer = [](const char *id, const char *type) {
+                MinecraftVersion v;
+                v.id = QString::fromLatin1(id);
+                v.type = QString::fromLatin1(type);
+                return v;
+            };
+            const QList<MinecraftVersion> withNewRelease{
+                makeVer("26.4-rc-2", "snapshot"),
+                makeVer("26.4-pre-1", "snapshot"),
+                makeVer("26.4-snapshot-10", "snapshot"),
+                makeVer("24w14potato", "snapshot"),
+                makeVer("26.3", "release"),
+                makeVer("26.2", "release"),
+                makeVer("b1.7.3", "old_beta"),
+                makeVer("a1.2.6", "old_alpha"),
+            };
+            QStringList expectedWithNew = expectedFixed;
+            expectedWithNew.prepend(QStringLiteral("26.3"));
+            const QStringList builtNew = DownloadFilterController::buildVersionFilterOptions(withNewRelease);
+            check(builtNew == expectedWithNew,
+                  "ZI1 在线最高正式版不在固定表时置顶，快照/pre/rc/远古/愚人节版均不进表",
+                  builtNew.join(u','));
+
+            const QList<MinecraftVersion> withExistingRelease{
+                makeVer("26.3-snapshot-1", "snapshot"),
+                makeVer("26.2", "release"),
+                makeVer("26.1", "release"),
+            };
+            const QStringList builtDup = DownloadFilterController::buildVersionFilterOptions(withExistingRelease);
+            check(builtDup == expectedFixed,
+                  "ZI1 在线最高正式版已在固定表内时不重复插入",
+                  builtDup.join(u','));
+
+            QStringList comboItems;
+            for (int i = 0; i < versionCombo->count(); ++i) comboItems << versionCombo->itemText(i);
+            check(comboItems == expectedFixed && versionCombo->currentIndex() == -1 &&
+                      versionCombo->currentText().isEmpty() && versionCombo->placeholderText().isEmpty(),
+                  "ZI1 启动时版本下拉框灌入固定 12 项、无选中、无占位灰字",
+                  QStringLiteral("count=%1 cur=%2 text=%3 ph=%4")
+                      .arg(versionCombo->count()).arg(versionCombo->currentIndex())
+                      .arg(versionCombo->currentText(), versionCombo->placeholderText()));
+        }
 
         // ---- ZI2. 换来源 = 换一份选项，而且**不搜索**（程序改的那一下不算"用户挑的"）----
         const int cfIndex = sourceCombo->findData(

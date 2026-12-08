@@ -930,9 +930,6 @@ public:
     /// NOTE: 清完**重搜一发**。清完不动的话，界面和列表对不上：六个框全空着，底下还摆着
     /// 上一批按老条件筛出来的结果，而那正是用户点这颗键要摆脱的东西。
     static QString downloadFilterResetText() { return QCoreApplication::translate("MainWindowUI", "清空条件"); }
-    /// 版本那一格空着时里面的灰字。**必须 ≤ `downloadFilterMinimumContentsLength()` 个字符**，
-    /// 否则一个空框就被它顶宽了（宽度按内容算，见下）。
-    static QString downloadFilterVersionPlaceholder() { return QCoreApplication::translate("MainWindowUI", "全部版本"); }
     /// 四个筛子下拉框的 `minimumContentsLength`。宽度现在按**内容**算（`AdjustToContents`，
     /// 见 .cpp 里 makeFilterCombo 那一段）：框里最长那一项要整句放得下，`88` 那一档会把
     /// 「全部加载器」最后一个字裁掉。这一位留着当"一个空框至少多宽"的地板，也是验证工程

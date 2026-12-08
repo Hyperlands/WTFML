@@ -21449,10 +21449,6 @@ You can undo the last update in "Update center".</translation>
             <translation>Clear filters</translation>
         </message>
         <message>
-            <source>全部版本</source>
-            <translation>All versions</translation>
-        </message>
-        <message>
             <source>实例</source>
             <translation>Instances</translation>
         </message>

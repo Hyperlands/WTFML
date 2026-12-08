@@ -20881,10 +20881,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>全部版本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>实例</source>
             <translation type="unfinished"></translation>
         </message>

@@ -162,10 +162,41 @@ QString DownloadFilterController::downloadFilterCategory(ResourceCatalog::Kind k
     return combo == nullptr ? QString() : combo->currentData().toString();
 }
 
+// shortcut: 资源页版本下拉框固定 12 项常用正式版需随 Minecraft 大版本更新手动增补，待官方/镜像清单提供常用版本推荐后升级为动态获取。
+QStringList DownloadFilterController::defaultVersionFilterOptions() {
+    return {
+        QStringLiteral("26.2"),    QStringLiteral("26.1"),    QStringLiteral("1.21.11"),
+        QStringLiteral("1.21.8"),  QStringLiteral("1.21.4"),  QStringLiteral("1.21.1"),
+        QStringLiteral("1.20.1"),  QStringLiteral("1.19.2"),  QStringLiteral("1.18.2"),
+        QStringLiteral("1.16.5"),  QStringLiteral("1.12.2"),  QStringLiteral("1.7.10"),
+    };
+}
+
+QStringList DownloadFilterController::buildVersionFilterOptions(
+    const QList<MinecraftVersion> &availableVersions) {
+    QStringList options = defaultVersionFilterOptions();
+    for (const VersionManager::LatestVersion &entry : VersionManager::latestVersions(availableVersions)) {
+        if (entry.channel == VersionCategory::Channel::Release && !entry.version.id.isEmpty()) {
+            if (!options.contains(entry.version.id)) {
+                options.prepend(entry.version.id);
+            }
+            break;
+        }
+    }
+    return options;
+}
+
 void DownloadFilterController::fillDownloadFilterVersionOptions() {
-    // 版本那一格：**一整份在线清单**，没有「全部」那一项 —— 这一格是可输入的，
-    // "不筛"就是框里空着（那时框里显示灰字「全部版本」，见 downloadFilterVersionPlaceholder）。
-    const QStringList versions = m_owner.m_versionManager->availableVersions();
+    // 版本那一格：常用正式版固定表 + 在线清单里的最高正式版（不在表里则置顶），不含快照/pre/rc/远古/愚人节版。
+    // 没有「全部」项，也不设占位灰字；空着就是不筛，用户仍可手打任意版本号。
+    QList<MinecraftVersion> releaseVersions;
+    for (const VersionManager::VersionChannel &group : m_owner.m_versionManager->availableVersionChannels()) {
+        if (group.channel == VersionCategory::Channel::Release) {
+            releaseVersions = group.versions;
+            break;
+        }
+    }
+    const QStringList versions = buildVersionFilterOptions(releaseVersions);
     for (ResourceCatalog::Kind kind : ResourceCatalog::allKinds()) {
         QComboBox *combo = m_owner.m_ui->getDownloadFilterVersionCombo(ResourceCatalog::kindKey(kind));
         if (combo == nullptr) {
@@ -181,7 +212,8 @@ void DownloadFilterController::fillDownloadFilterVersionOptions() {
         if (!current.isEmpty()) {
             combo->setCurrentText(current);
         } else {
-            combo->setCurrentIndex(-1);  // addItems 会自动选中第一项；空着才是「不筛」，框里露占位字
+            combo->setCurrentIndex(-1);  // addItems 会自动选中第一项；空着才是「不筛」
+            combo->clearEditText();
         }
     }
 }
