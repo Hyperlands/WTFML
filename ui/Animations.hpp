@@ -55,6 +55,7 @@ class QAbstractScrollArea;
 class QApplication;
 class QColor;
 class QProgressBar;
+class QScrollBar;
 class QTreeView;
 class QWidget;
 
@@ -327,6 +328,13 @@ constexpr int wheelEaseMs() { return 150; }
  * 过滤器挂在视口上、随滚动区销毁。
  */
 void installSmoothWheel(QAbstractScrollArea *area, int lineStepPx = 0);
+
+/// 横向条（关闭竖条、允许横滚）的鼠标滚轮转横向平滑滚动：到左右尽头时不吞事件，交回外层页面继续竖滚。
+/// `installSmoothWheel()` 已对所有「竖条 AlwaysOff 且有横向范围」的滚动区自动生效；这里提供显式入口与步长覆盖。
+void installSmoothHorizontalWheel(QAbstractScrollArea *area, int lineStepPx = 0);
+
+/// 把任意滚动条平滑滚到 @p target（`OutCubic`、`durationMs` 毫秒）；用户手动拖动或动效关闭时立刻让位 / 一步到位。
+void smoothScrollTo(QScrollBar *bar, int target, int durationMs = wheelEaseMs());
 
 }  // namespace Anim
 
