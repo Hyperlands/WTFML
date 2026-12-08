@@ -35,6 +35,7 @@
 #include <functional>
 
 class QApplication;
+class QObject;
 class QPainter;
 class QWidget;
 
@@ -46,13 +47,30 @@ void install(QApplication &app);
 /// 浮层面：磨砂底 + 1px 亮边，无硬描边。半径按规格给（tooltip 8 / 下拉与菜单 14）。
 void paintSurface(QPainter &painter, const QRectF &rect, qreal radius);
 
+/// 弹层打开 / 收起动效时长（ms）与默认纵向滑距（px），全仓浮层共用同一套节奏。
+constexpr int openDurationMs() { return 150; }
+constexpr int closeDurationMs() { return 120; }
+constexpr int slideDistancePx() { return 6; }
+
 /// 建弹层窗的唯一入口：自造的顶层浮层（`Qt::Popup` / `Qt::ToolTip`）一律在构造里、第一次
 /// `show()` 之前调一次，接着在 `paintEvent` 里用 `paintSurface()` 画底。
-/// 它做三件事：无边框、半透明（两样齐了 Windows 才建分层窗口，圆角外不露直角黑框）、
-/// HWND 已在时挂 Win11 瞬态亚克力。幂等，上屏后再调只补背板。
+/// 它做四件事：无边框、半透明（两样齐了 Windows 才建分层窗口，圆角外不露直角黑框）、
+/// HWND 已在时挂 Win11 瞬态亚克力、以及给 `Qt::Popup` 统一挂开合动效。幂等，上屏后再调只补背板。
 /// 注意：旗标要在显示之前改；已经显示了才来补无边框时只打一条警告，
 /// ui_check 的弹层守卫（`PopupWindowGuard`）会把这块窗报成 FAIL。
 void preparePopup(QWidget *popup);
+
+/// 指定弹层打开时的起手纵向偏移（正数 = 从下往上滑入，如在锚点上方弹出；负数 = 从上往下滑入；0 = 仅淡入）。
+/// 不显式设时按锚点相对位置自动判断，无锚点默认 `-slideDistancePx()`。
+void setSlideOffset(QWidget *popup, int dy);
+/// 标记弹层自己接管打开动效（如下拉框、底栏上拉面板），`preparePopup()` 的动效只负责其收起淡出，不叠播打开动画。
+void setCustomOpenAnimation(QWidget *popup, bool custom = true);
+/// 顶层浮层共用的打开（淡入 + 滑入）与收起（点击穿透残影淡出 + 滑回）动效，供 `Qt::Tool` 等非 Popup 浮层复用。
+void animateOpen(QWidget *window, int slideFromY = -slideDistancePx());
+void animateClose(QWidget *window, int slideToY = -slideDistancePx());
+/// 收起动画期间护住触发控件（或全局锚点矩形）：在 @p guardOwner 销毁前再点触发按钮只吞事件、不重开也不闪。
+void guardClosingAnchor(QWidget *anchor, QObject *guardOwner);
+void guardClosingAnchorRect(const QRect &anchorGlobal, QWidget *replayHost, QObject *guardOwner);
 
 /// 弹层外部按下的处理策略（由 `installOutsidePressPolicy()` 挂在 `Qt::Popup` 上）。
 ///

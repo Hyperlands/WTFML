@@ -357,6 +357,8 @@ void PresetManagePage::buildListLayer() {
     m_chipRow->setSpacing(kCategoryChipSpacing);
     m_chipRow->setSizeConstraint(QLayout::SetFixedSize);
     chipScroll->setWidget(chipRow);
+    // 分类胶囊条只能横向滚动：悬停时竖滚轮转为平滑横滚，滚到尽头交回外层页面继续竖滚。
+    Anim::installSmoothHorizontalWheel(chipScroll);
     filterLayout->addWidget(chipScroll, 1);
 
     // 横向有溢出时才给滚动条留高度，分类按钮和搜索框仍在同一水平线上。

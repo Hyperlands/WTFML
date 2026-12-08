@@ -58,31 +58,6 @@ QFont pixelFont(QFont font, int px) {
     font.setPixelSize(px);
     return font;
 }
-
-/// 淡入 + 朝 @p from 反方向滑 kPopupSlide（下拉弹层那一套；动效关着时直接落到位）。
-void popIn(QWidget *window, int from) {
-    if (!Anim::enabled()) {
-        window->setWindowOpacity(1.0);
-        return;
-    }
-    const QPoint target = window->pos();
-    window->setWindowOpacity(0.0);
-    window->move(target + QPoint(0, from));
-    auto *group = new QParallelAnimationGroup(window);
-    auto *fade = new QPropertyAnimation(window, "windowOpacity", group);
-    fade->setDuration(GlassPopover::kFadeMs);
-    fade->setStartValue(0.0);
-    fade->setEndValue(1.0);
-    fade->setEasingCurve(QEasingCurve::OutCubic);
-    auto *slide = new QPropertyAnimation(window, "pos", group);
-    slide->setDuration(GlassPopover::kFadeMs);
-    slide->setStartValue(target + QPoint(0, from));
-    slide->setEndValue(target);
-    slide->setEasingCurve(QEasingCurve::OutCubic);
-    group->addAnimation(fade);
-    group->addAnimation(slide);
-    group->start(QAbstractAnimation::DeleteWhenStopped);
-}
 }  // namespace
 
 /// 圆形小按钮的公共部分：悬停 / 按下重画、键盘焦点才画焦点圈。
@@ -777,6 +752,7 @@ void HudWindow::expandList() {
     }
     for (int i = 0; i < m_rows.size(); ++i) m_rows.at(i)->setKeyHot(i == highlight);
     m_popup->setProperty("hudHighlight", highlight);
+    Popups::setSlideOffset(m_popup, m_popup->above ? kPopupSlide : -kPopupSlide);
     m_popup->show();
     m_popup->raise();
     m_popup->activateWindow();
@@ -788,8 +764,6 @@ void HudWindow::expandList() {
     };
     reveal();
     QTimer::singleShot(0, this, reveal);
-    // 从输入条那一侧滑出来（在上方时往上滑），同时淡入。
-    popIn(m_popup, m_popup->above ? kPopupSlide : -kPopupSlide);
 }
 
 void HudWindow::collapseList() {
@@ -911,6 +885,9 @@ void HudWindow::fitPanel() {
     }
     const bool content = conv || prompt || !m_failRow->isHidden();
     if (!content || !isVisible() || isMinimized()) {
+        if (m_panel->isVisible() && isVisible() && !isMinimized()) {
+            Popups::animateClose(m_panel, m_panel->above ? kPopupSlide : -kPopupSlide);
+        }
         m_panel->hide();
         settleBack();
         return;
@@ -931,7 +908,7 @@ void HudWindow::fitPanel() {
     m_panel->setFixedHeight(height);
     m_panel->show();
     m_panel->raise();
-    if (appearing) popIn(m_panel, m_panel->above ? kPopupSlide : -kPopupSlide);
+    if (appearing) Popups::animateOpen(m_panel, m_panel->above ? kPopupSlide : -kPopupSlide);
 }
 
 void HudWindow::queueFitPanel() {

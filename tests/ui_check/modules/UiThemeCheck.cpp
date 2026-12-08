@@ -6,7 +6,14 @@
 #include "ItemViewContextMenu.hpp"
 #include "ListRowDelegate.hpp"
 #include "MotdText.hpp"
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QHoverEvent>
 #include <QMouseEvent>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QStyleOptionButton>
+#include <QStyleOptionToolButton>
 #include <QToolButton>
 #include <QSpinBox>
 #include <QTreeWidget>
@@ -975,6 +982,108 @@ int UiThemeCheck(QApplication &app) {
             editor.setRoleColor(-1, Qt::red);
             editor.setPartColor(Theme::partCount(), false, Qt::red);
             expect(emitted == before, "invalid role and part cannot alter spec");
+        }
+        // ---- 第二批 #8：所有可点击按钮按下时文字不位移（PM_ButtonShiftHorizontal/Vertical = 0）----
+        {
+            QWidget host;
+            host.resize(260, 120);
+            auto *push = new QPushButton(QStringLiteral("测试按钮"), &host);
+            push->setGeometry(20, 20, 120, 36);
+            auto *tool = new QToolButton(&host);
+            tool->setText(QStringLiteral("工具"));
+            tool->setGeometry(150, 20, 80, 36);
+            host.show();
+            app.processEvents();
+            QStyleOptionButton btnOpt;
+            btnOpt.initFrom(push);
+            QStyleOptionToolButton toolOpt;
+            toolOpt.initFrom(tool);
+            expect(push->style()->pixelMetric(QStyle::PM_ButtonShiftHorizontal, &btnOpt, push) == 0 &&
+                       push->style()->pixelMetric(QStyle::PM_ButtonShiftVertical, &btnOpt, push) == 0 &&
+                       tool->style()->pixelMetric(QStyle::PM_ButtonShiftHorizontal, &toolOpt, tool) == 0 &&
+                       tool->style()->pixelMetric(QStyle::PM_ButtonShiftVertical, &toolOpt, tool) == 0,
+                   "button press shift metrics are zero for QPushButton and QToolButton");
+            // 像素级核对：固定同底同字色，比对常规态与按下态字形包围盒零位移。
+            push->setStyleSheet(QStringLiteral(
+                "QPushButton { background: #101018; color: #ffffff; border: none; padding: 0px; }"
+                "QPushButton:pressed { background: #101018; color: #ffffff; border: none; padding: 0px; }"));
+            app.processEvents();
+            const auto glyphBounds = [](const QImage &img) {
+                int minX = img.width(), minY = img.height(), maxX = -1, maxY = -1;
+                for (int y = 0; y < img.height(); ++y) {
+                    for (int x = 0; x < img.width(); ++x) {
+                        const QColor c = img.pixelColor(x, y);
+                        if (c.red() > 160 && c.green() > 160 && c.blue() > 160) {
+                            minX = qMin(minX, x);
+                            minY = qMin(minY, y);
+                            maxX = qMax(maxX, x);
+                            maxY = qMax(maxY, y);
+                        }
+                    }
+                }
+                return QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+            };
+            const QRect normalBox = glyphBounds(push->grab().toImage());
+            push->setDown(true);
+            app.processEvents();
+            const QRect pressedBox = glyphBounds(push->grab().toImage());
+            push->setDown(false);
+            expect(normalBox.isValid() && normalBox == pressedBox,
+                   "button text glyph box does not shift when pressed");
+        }
+        // ---- 第二批 #3：滚动条悬停/按下加深收淡且横竖均有平滑渐变 ----
+        {
+            const Theme::Spec savedSpec = Theme::current();
+            Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+            Theme::apply(app);
+            const int normalA = Theme::scrollHandleColor().alpha();
+            const int hoverA = Theme::scrollHandleHoverColor().alpha();
+            const int pressA = Theme::scrollHandlePressedColor().alpha();
+            expect(normalA < hoverA && hoverA < pressA && hoverA <= 110 && pressA <= 140,
+                   "scrollbar hover/press alpha deepened softly instead of harsh jump");
+
+            const bool wasAnim = Anim::enabled();
+            Anim::setEnabled(true);
+            QWidget host;
+            host.resize(260, 180);
+            auto *scroll = new QScrollArea(&host);
+            scroll->setGeometry(0, 0, 260, 180);
+            scroll->setFrameShape(QFrame::NoFrame);
+            auto *content = new QWidget(scroll);
+            content->setFixedSize(700, 700);
+            scroll->setWidget(content);
+            host.show();
+            app.processEvents();
+            const auto waitMs = [&app](int ms) {
+                QElapsedTimer t;
+                t.start();
+                while (t.elapsed() < ms) app.processEvents(QEventLoop::AllEvents, 16);
+            };
+            for (QScrollBar *bar : {scroll->verticalScrollBar(), scroll->horizontalScrollBar()}) {
+                const bool vertical = bar->orientation() == Qt::Vertical;
+                const QPointF center = QRectF(bar->rect()).center();
+                QHoverEvent enter(QEvent::HoverEnter, center, bar->mapToGlobal(center), center);
+                QApplication::sendEvent(bar, &enter);
+                app.processEvents();
+                const qreal atStart = bar->property("wtfmlScrollHoverLevel").toReal();
+                waitMs(70);
+                const qreal atMid = bar->property("wtfmlScrollHoverLevel").toReal();
+                waitMs(220);
+                const qreal atEnd = bar->property("wtfmlScrollHoverLevel").toReal();
+                QHoverEvent leave(QEvent::HoverLeave, QPointF(-10, -10), bar->mapToGlobal(QPoint(-10, -10)), center);
+                QApplication::sendEvent(bar, &leave);
+                waitMs(70);
+                const qreal leaveMid = bar->property("wtfmlScrollHoverLevel").toReal();
+                waitMs(220);
+                const qreal leaveEnd = bar->property("wtfmlScrollHoverLevel").toReal();
+                expect(atStart < 0.8 && atMid > 0.0 && atMid < 0.99 && atEnd >= 0.98 &&
+                           leaveMid < 0.99 && leaveEnd <= 0.02,
+                       vertical ? "vertical scrollbar fades smoothly on hover enter and leave"
+                                : "horizontal scrollbar fades smoothly on hover enter and leave");
+            }
+            Anim::setEnabled(wasAnim);
+            Theme::setSpec(savedSpec);
+            Theme::apply(app);
         }
         printf("Theme check: %d failure(s)\n", failures);
         return failures == 0 ? 0 : 1;

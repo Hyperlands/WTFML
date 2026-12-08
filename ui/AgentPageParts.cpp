@@ -310,6 +310,7 @@ void PopMenu::addDivider() {
 void PopMenu::popBelow(QWidget *anchor) {
     m_anchor = anchor;
     Popups::suppressAnchorReplay(this, anchor);
+    Popups::setSlideOffset(this, -Popups::slideDistancePx());
     adjustSize();
     const QRect win = anchor->window()->geometry();
     QPoint at = anchor->mapToGlobal(QPoint(anchor->width() - width(), anchor->height() + 6));
@@ -323,6 +324,7 @@ void PopMenu::popBelow(QWidget *anchor) {
 void PopMenu::popAbove(QWidget *anchor, QWidget *boundsWidget) {
     m_anchor = anchor;
     Popups::suppressAnchorReplay(this, anchor);
+    Popups::setSlideOffset(this, Popups::slideDistancePx());
     adjustSize();
     const QRect win = anchor->window()->geometry();
     const QPoint topLeft = anchor->mapToGlobal(QPoint(0, 0));

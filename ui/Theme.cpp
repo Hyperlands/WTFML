@@ -39,6 +39,7 @@
 #include <QCheckBox>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
@@ -55,6 +56,7 @@
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QStyleOptionComboBox>
+#include <QStyleOptionSlider>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
@@ -1103,6 +1105,15 @@ public:
     /// 下拉框弹层**挂在框正下方**，不是 Fusion 那种"当前项对齐、整张表盖在框上"（Fusion 对不可编辑的
     /// 下拉框回 true —— 用户说"不像下拉框、难操作"的主因，`setMaxVisibleItems()` 也因它失效）。
     /// 具体落点（贴框下沿、左缘对齐、放不下才翻上去）由 `Popups.cpp` 的 ComboDecorator 摆。
+    int pixelMetric(PixelMetric metric, const QStyleOption *option,
+                    const QWidget *widget) const override
+    {
+        // 所有可点击按钮按下时不偏移文字或图标（Fusion 默认横向/纵向各挪 1px）；按下底色照旧保留。
+        if (metric == PM_ButtonShiftHorizontal || metric == PM_ButtonShiftVertical)
+            return 0;
+        return QProxyStyle::pixelMetric(metric, option, widget);
+    }
+
     int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
                   QStyleHintReturn *returnData) const override
     {
@@ -1697,14 +1708,15 @@ QColor scrollHandleAt(int alpha) {
     return color;
 }
 
-/// QSS 里那个 `rgba(...)`。**不写 `#AARRGGBB`**：Qt 样式表认的是 `#RRGGBB` 和 `rgba()`
-/// 两种，八位的十六进制进到那边是"认不出就忽略"，静默退成没有这一条。
-QString rgbaCss(const QColor &color) {
-    return QStringLiteral("rgba(%1, %2, %3, %4)")
-        .arg(color.red())
-        .arg(color.green())
-        .arg(color.blue())
-        .arg(color.alpha());
+/// 滚动条把手悬停 / 按下颜色过渡时长（ms），温和渐变、不瞬间跳变。
+constexpr int kScrollHandleFadeMs = 200;
+
+QColor lerpColor(const QColor &a, const QColor &b, qreal t) {
+    const qreal k = qBound(0.0, t, 1.0);
+    return QColor(qRound(a.red() + (b.red() - a.red()) * k),
+                  qRound(a.green() + (b.green() - a.green()) * k),
+                  qRound(a.blue() + (b.blue() - a.blue()) * k),
+                  qRound(a.alpha() + (b.alpha() - a.alpha()) * k));
 }
 
 }  // namespace
@@ -1717,20 +1729,31 @@ QColor scrollHandleColor() {
 }
 
 QColor scrollHandleHoverColor() {
-    return scrollHandleAt(165);
+    if (current().presetId != QLatin1String("system")) {
+        QColor color = tokens().thumb;
+        // 92/255 ≈ 36%：相对常态 20%–22% 温和加深，不再瞬间跳成刺眼的 65%。
+        color.setAlpha(92);
+        return color;
+    }
+    return scrollHandleAt(138);
 }
 
 QColor scrollHandlePressedColor() {
-    return scrollHandleAt(205);
+    if (current().presetId != QLatin1String("system")) {
+        QColor color = tokens().thumb;
+        // 128/255 ≈ 50%：拖动时比悬停再沉一档，避免原 80% 的实白/实黑条观感。
+        color.setAlpha(128);
+        return color;
+    }
+    return scrollHandleAt(165);
 }
 
 namespace {
 
 /// 滚动条那两段规则的**唯一模板**（竖的 + 横的，同一串参数）。
 ///
-/// 应用级样式表那一份用 `palette(...)` 当占位（换配色不用重挂整份表），
-/// 每一根真滚动条身上那一份用 `rgba(...)` 精确色（`scrollHandleColor()` 那三档带 alpha）。
-/// 两份用同一个模板，免得"竖的改了、横的没改"那种漂。
+/// 几何与无箭头规矩走样式表，把手颜色由 `ScrollBarFade` 渐变绘制，保证横竖滚动条
+/// 在悬停进入/离开和按下/松开时平滑过渡而不跳变。
 QString scrollBarRules(const QString &handle, const QString &handleHover,
                        const QString &handlePressed) {
     return QStringLiteral(
@@ -1757,6 +1780,136 @@ QString scrollBarRules(const QString &handle, const QString &handleHover,
              QString::number(scrollBarHandleMargin()), handleHover, handlePressed);
 }
 
+/// 给任意横竖 `QScrollBar` 接管把手绘制与悬停/按下平滑渐变（0 = 常态，1 = 悬停，2 = 按下）。
+class ScrollBarFade final : public QObject {
+public:
+    explicit ScrollBarFade(QScrollBar *bar) : QObject(bar), m_bar(bar) {
+        setObjectName(QStringLiteral("wtfmlScrollBarFade"));
+        bar->setAttribute(Qt::WA_Hover, true);
+        bar->setProperty("wtfmlScrollHoverLevel", 0.0);
+        m_anim.setDuration(kScrollHandleFadeMs);
+        m_anim.setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(&m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_level = v.toReal();
+            if (!m_bar.isNull()) {
+                m_bar->setProperty("wtfmlScrollHoverLevel", m_level);
+                m_bar->update();
+            }
+        });
+        bar->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (m_bar.isNull() || watched != m_bar.data()) return false;
+        switch (event->type()) {
+        case QEvent::HoverEnter:
+        case QEvent::Enter:
+            m_hovered = true;
+            syncTarget();
+            return false;
+        case QEvent::HoverLeave:
+        case QEvent::Leave:
+            m_hovered = false;
+            syncTarget();
+            return false;
+        case QEvent::MouseButtonPress: {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                m_pressed = true;
+                syncTarget();
+            }
+            return false;
+        }
+        case QEvent::MouseButtonRelease:
+            if (m_pressed) {
+                m_pressed = false;
+                syncTarget();
+            }
+            return false;
+        case QEvent::Hide:
+            m_hovered = false;
+            m_pressed = false;
+            m_anim.stop();
+            m_level = 0.0;
+            m_bar->setProperty("wtfmlScrollHoverLevel", 0.0);
+            return false;
+        case QEvent::Paint:
+            paintHandle();
+            return true;
+        default:
+            return false;
+        }
+    }
+
+private:
+    void syncTarget() {
+        if (m_bar.isNull()) return;
+        const qreal target = !m_bar->isEnabled() ? 0.0 : m_pressed ? 2.0 : m_hovered ? 1.0 : 0.0;
+        if (qAbs(target - m_target) < 0.001 && m_anim.state() == QAbstractAnimation::Running) return;
+        m_target = target;
+        m_anim.stop();
+        if (!Anim::enabled() || !m_bar->isVisible()) {
+            m_level = target;
+            m_bar->setProperty("wtfmlScrollHoverLevel", m_level);
+            m_bar->update();
+            return;
+        }
+        const qreal span = qAbs(target - m_level);
+        if (span < 0.001) return;
+        // 半路折返按剩余幅度按比例缩时长，进出速度一致。
+        m_anim.setDuration(qMax(60, qRound(kScrollHandleFadeMs * qMin(1.0, span))));
+        m_anim.setStartValue(m_level);
+        m_anim.setEndValue(target);
+        m_anim.start();
+    }
+
+    QColor currentColor() const {
+        const QColor normal = scrollHandleColor();
+        const QColor hover = scrollHandleHoverColor();
+        if (m_level <= 1.0) return lerpColor(normal, hover, m_level);
+        return lerpColor(hover, scrollHandlePressedColor(), m_level - 1.0);
+    }
+
+    void paintHandle() const {
+        if (m_bar.isNull()) return;
+        if (m_bar->property("wtfmlIdle").toBool() || m_bar->maximum() <= m_bar->minimum()) {
+            return;
+        }
+        QStyleOptionSlider opt;
+        opt.initFrom(m_bar);
+        opt.orientation = m_bar->orientation();
+        opt.minimum = m_bar->minimum();
+        opt.maximum = m_bar->maximum();
+        opt.sliderPosition = m_bar->sliderPosition();
+        opt.sliderValue = m_bar->value();
+        opt.pageStep = m_bar->pageStep();
+        const QRect slider =
+            m_bar->style()->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, m_bar);
+        if (!slider.isValid() || slider.isEmpty()) return;
+        const int m = scrollBarHandleMargin();
+        const QRectF handleRect =
+            m_bar->orientation() == Qt::Vertical
+                ? QRectF(m, slider.top() + m, qMax(1, m_bar->width() - 2 * m),
+                         qMax(1, slider.height() - 2 * m))
+                : QRectF(slider.left() + m, m, qMax(1, slider.width() - 2 * m),
+                         qMax(1, m_bar->height() - 2 * m));
+        const qreal radius = scrollBarHandleRadius();
+        QPainter painter(m_bar);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(currentColor());
+        painter.drawRoundedRect(handleRect, radius, radius);
+    }
+
+    QPointer<QScrollBar> m_bar;
+    QVariantAnimation m_anim;
+    qreal m_level = 0.0;
+    qreal m_target = 0.0;
+    bool m_hovered = false;
+    bool m_pressed = false;
+};
+
 /// 每一根滚动条自己那一份"主题代数"（见 `styleScrollBar()`）。
 int &scrollBarThemeGeneration() {
     static int generation = 0;
@@ -1765,12 +1918,7 @@ int &scrollBarThemeGeneration() {
 
 constexpr const char kScrollBarThemeProperty[] = "wtfmlScrollTheme";
 
-/// 把**当前**那一支滚动条样式挂到 @p bar 身上（控件级样式表，压过应用级那一份）。
-///
-/// 为什么滚动条要单独走控件级：它那三档是**带 alpha 的中性灰**（`scrollHandleColor()`），
-/// 而 `palette(...)` 只能给出一个实色角色；把它塞进调色板又会占掉别的语义档。
-/// 滚动条的数量是两位数，换主题时挨个重挂一遍不贵（按钮 / 输入框那几千个走的是
-/// 调色板 + 一次 `repolishWidgets()`）。
+/// 把**当前**那一支滚动条样式挂到 @p bar 身上（控件级样式表管粗细与无箭头，`ScrollBarFade` 管平滑着色）。
 ///
 /// 新生出来的滚动条（换页之后冒出来那一根）由 `ScrollBarStyler` 在 `Show` 上补一次。
 void styleScrollBar(QScrollBar *bar) {
@@ -1783,9 +1931,14 @@ void styleScrollBar(QScrollBar *bar) {
         return;
     }
     bar->setProperty(kScrollBarThemeProperty, generation);
-    bar->setStyleSheet(scrollBarRules(rgbaCss(scrollHandleColor()),
-                                      rgbaCss(scrollHandleHoverColor()),
-                                      rgbaCss(scrollHandlePressedColor())));
+    if (bar->findChild<QObject *>(QStringLiteral("wtfmlScrollBarFade"), Qt::FindDirectChildrenOnly) == nullptr) {
+        new ScrollBarFade(bar);
+    }
+    if (bar->styleSheet().isEmpty()) {
+        const QString clear = QStringLiteral("transparent");
+        bar->setStyleSheet(scrollBarRules(clear, clear, clear));
+    }
+    bar->update();
 }
 
 /// 新滚动条一露头就补上当前那一份样式（应用级那份只是个 `palette(...)` 的近似值）。

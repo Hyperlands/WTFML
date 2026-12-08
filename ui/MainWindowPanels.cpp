@@ -275,6 +275,8 @@ public:
         // 主题换了之后下一次打开自然就是新的（`Theme::follow()` 的 NOTE 那一段）。
         // 圆角面：窗口本身透明，面在 paintEvent 里画（四角才是圆的）。
         Popups::preparePopup(this);
+        Popups::setCustomOpenAnimation(this, true);
+        Popups::setSlideOffset(this, dropDown ? -Anim::panelSlideDistance() : Anim::panelSlideDistance());
         Popups::installOutsidePressPolicy(
             this, {onOutsidePress.claimed, onOutsidePress.dismissed, nullptr, true});
         QPalette panelPalette = QApplication::palette();
