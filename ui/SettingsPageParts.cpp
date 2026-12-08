@@ -27,6 +27,8 @@
 #include <QTextDocument>
 #include <QPropertyAnimation>
 #include <QResizeEvent>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTimer>
@@ -457,10 +459,50 @@ void settleLayouts() {
     for (int i = 0; i < 4; ++i) QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
 }
 
+/// 找包含 @p widget 的最近外层竖向滚动区（且开启了竖向滚动条）。
+QScrollArea *enclosingScrollArea(QWidget *widget) {
+    for (QWidget *p = widget != nullptr ? widget->parentWidget() : nullptr; p != nullptr; p = p->parentWidget()) {
+        if (auto *scroll = qobject_cast<QScrollArea *>(p)) {
+            QWidget *content = scroll->widget();
+            if (content != nullptr && (content == widget || content->isAncestorOf(widget)) &&
+                scroll->verticalScrollBarPolicy() != Qt::ScrollBarAlwaysOff &&
+                scroll->verticalScrollBar() != nullptr) {
+                return scroll;
+            }
+        }
+    }
+    return nullptr;
+}
+
+/// 折叠块展开后要把内容露出来所需的目标滚动值；内容本已完全在视口内时返回 -1（不滚）。
+/// 整块比视口高时把标题行顶到视口上沿，否则把整块底边带 16px 余量滚进视口。
+int revealScrollTarget(QScrollArea *scroll, QWidget *header, QWidget *body, int expectedBodyHeight) {
+    if (scroll == nullptr || body == nullptr || expectedBodyHeight <= 0) return -1;
+    QWidget *content = scroll->widget();
+    QWidget *viewport = scroll->viewport();
+    QScrollBar *vbar = scroll->verticalScrollBar();
+    if (content == nullptr || viewport == nullptr || vbar == nullptr) return -1;
+    const int viewH = viewport->height();
+    if (viewH <= 0) return -1;
+    const int viewTop = vbar->value();
+    const int viewBottom = viewTop + viewH;
+    QWidget *topAnchor = header != nullptr ? header : body;
+    const int headerTop = topAnchor->mapTo(content, QPoint(0, 0)).y();
+    const int bodyTop = body->mapTo(content, QPoint(0, 0)).y();
+    const int fullBottom = bodyTop + expectedBodyHeight;
+    constexpr int kRevealMargin = 16;
+    if (headerTop >= viewTop && fullBottom <= viewBottom) return -1;  // 本来就完全看得见：不滚
+    if (fullBottom <= viewBottom) return -1;
+    const int sectionHeight = (fullBottom + kRevealMargin) - headerTop;
+    const int target = sectionHeight <= viewH ? (fullBottom + kRevealMargin) - viewH
+                                              : qMax(0, headerTop - kRevealMargin);
+    return target > viewTop ? target : -1;
+}
+
 } // namespace
 
-FoldMotion::FoldMotion(QWidget *body, bool fillsSpace)
-    : QObject(body), m_body(body), m_open(!body->isHidden()), m_fillsSpace(fillsSpace) {
+FoldMotion::FoldMotion(QWidget *body, bool fillsSpace, QWidget *header)
+    : QObject(body), m_body(body), m_header(header), m_open(!body->isHidden()), m_fillsSpace(fillsSpace) {
     m_anim = new QPropertyAnimation(m_body, "maximumHeight", this);
     m_anim->setDuration(200);
     m_anim->setEasingCurve(QEasingCurve::OutCubic);
@@ -471,10 +513,18 @@ void FoldMotion::setOpen(bool open, bool animate) {
     m_open = open;
     m_anim->stop();
     m_anim->disconnect(this);
-    const auto settle = [this, open] {
+    const QPointer<QScrollArea> scroll = open && animate ? enclosingScrollArea(m_body) : nullptr;
+    const auto settle = [this, open, animate, scroll] {
         m_body->setMaximumHeight(QWIDGETSIZE_MAX);
         m_body->setVisible(open);
         settleLayouts();
+        if (open && animate && !scroll.isNull() && scroll->isVisible()) {
+            const int target = revealScrollTarget(scroll, m_header, m_body, m_body->height());
+            QScrollBar *vbar = scroll->verticalScrollBar();
+            if (target > vbar->value()) {
+                Anim::smoothScrollTo(vbar, target, 120);
+            }
+        }
         emit settled(open);
     };
     QWidget *host = m_body->parentWidget();
@@ -500,12 +550,29 @@ void FoldMotion::setOpen(bool open, bool animate) {
     const int to = open ? full : 0;
     m_body->setMaximumHeight(from);
     m_body->show();
+    if (open) {
+        // 先让 body 以 0 高度落位，这样 bodyTop 就是展开后真实的起点坐标。
+        settleLayouts();
+    }
+    const int startScroll = !scroll.isNull() ? scroll->verticalScrollBar()->value() : 0;
+    const int desiredScroll =
+        open && !scroll.isNull() ? revealScrollTarget(scroll, m_header, m_body, full) : -1;
     m_anim->setStartValue(from);
     m_anim->setEndValue(to);
     // 每一帧改完 body 高度，当场把版面排完：滚动区的内容窗口要晚一个事件轮才被撑高，
     // 这一轮里表单按旧高度排版，标题行被压上去，下一轮才排回来，两轮之间会画一次，
-    // 展开时就是标题行每帧往上闪一下。
-    connect(m_anim, &QVariantAnimation::valueChanged, this, [] { settleLayouts(); });
+    // 展开时就是标题行每帧往上闪一下；若展开区落出视口底边，同步平滑上推滚动区露出内容。
+    connect(m_anim, &QVariantAnimation::valueChanged, this,
+            [scroll, open, full, startScroll, desiredScroll](const QVariant &v) {
+                settleLayouts();
+                if (!open || scroll.isNull() || desiredScroll <= startScroll || full <= 0) return;
+                QScrollBar *vbar = scroll->verticalScrollBar();
+                if (vbar == nullptr) return;
+                const qreal progress = qBound(0.0, v.toReal() / qreal(full), 1.0);
+                const int stepTarget =
+                    qMin(vbar->maximum(), qRound(startScroll + (desiredScroll - startScroll) * progress));
+                if (stepTarget > vbar->value()) vbar->setValue(stepTarget);
+            });
     connect(m_anim, &QPropertyAnimation::finished, this, settle);
     m_anim->start();
 }
@@ -536,7 +603,7 @@ ExpandSection::ExpandSection(const QString &title, QWidget *parent) : QWidget(pa
     m_bodyLayout->setSpacing(22);
     m_body->hide();
     layout->addWidget(m_body);
-    m_motion = new FoldMotion(m_body);
+    m_motion = new FoldMotion(m_body, /*fillsSpace=*/false, header);
     connect(header, &QAbstractButton::toggled, this, [this](bool open) { setExpanded(open); });
 }
 

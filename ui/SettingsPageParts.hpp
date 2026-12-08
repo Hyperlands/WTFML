@@ -141,7 +141,8 @@ private:
 class FoldMotion : public QObject {
     Q_OBJECT
 public:
-    explicit FoldMotion(QWidget *body, bool fillsSpace = false);
+    /// @p header 折叠标题行（展开后需要把折叠块滚进视口时作为顶部锚点，可空）。
+    explicit FoldMotion(QWidget *body, bool fillsSpace = false, QWidget *header = nullptr);
     bool open() const { return m_open; }
     /// 开合 body。已经在目标状态时什么也不做。
     void setOpen(bool open, bool animate = true);
@@ -152,6 +153,7 @@ signals:
 
 private:
     QWidget *m_body = nullptr;
+    QPointer<QWidget> m_header;
     QPropertyAnimation *m_anim = nullptr;
     bool m_open = false;
     bool m_fillsSpace = false;

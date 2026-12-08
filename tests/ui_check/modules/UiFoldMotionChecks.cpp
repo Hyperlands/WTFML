@@ -124,10 +124,14 @@ Run clickAndRecord(QWidget *toggle, QWidget *body, QScrollArea *scroll, int ms =
     return run;
 }
 
-/// 点开再点收，逐次判：标题行不位移、body 有过渡、终态对。
+/// 点开再点收，逐次判：
+/// - 折叠区展开后若超出所在 QScrollArea 视口底边：滚动区自动平滑下滑把展开内容露出来（标题单调上移、无下跳抖动），
+///   终态要么整块底边在视口内、要么比视口高时标题靠视口上沿；
+/// - 展开后本就在视口内（或无滚动区）时：不滚、标题行每一帧都在原位；
+/// - 收起时无向下抖动，body 高度确有过渡、终态显隐正确。
 void checkFold(const QString &tag, QWidget *toggle, QWidget *body, QScrollArea *scroll, bool dump) {
     for (const bool open : {true, false}) {
-        const Run run = clickAndRecord(toggle, body, scroll);
+        const Run run = clickAndRecord(toggle, body, scroll, 420);
         if (dump) {
             std::printf("--- %s %s\n", qPrintable(tag), open ? "open" : "close");
             for (const Frame &f : run.frames)
@@ -152,8 +156,42 @@ void checkFold(const QString &tag, QWidget *toggle, QWidget *body, QScrollArea *
         const QString what = QStringLiteral("%1 %2").arg(tag, open ? QStringLiteral("展开") : QStringLiteral("收起"));
         check(body->isVisible() == open, what + QStringLiteral("：终态显隐正确"));
         check(mid >= 2, what + QStringLiteral("：body 高度有过渡（不是一步到位）"), QStringLiteral("过渡帧 %1").arg(mid));
-        check(minY == maxY, what + QStringLiteral("：标题行每一帧（含真画出来的）都在原位"),
-              QStringLiteral("y 在 %1..%2").arg(minY).arg(maxY));
+
+        const int startScroll = run.frames.first().scroll;
+        const int endScroll = run.frames.last().scroll;
+        if (open && scroll != nullptr && endScroll > startScroll) {
+            // 展开时页面自动往上滑（滚动值增大、标题 y 单调不增，不允许上下抖动）。
+            bool monotonic = true;
+            for (int i = 1; i < run.frames.size(); ++i) {
+                if (run.frames.at(i).y > run.frames.at(i - 1).y + 1) monotonic = false;
+            }
+            check(monotonic, what + QStringLiteral("：自动上滑露出内容时标题单调上移不抖动"),
+                  QStringLiteral("scroll %1 -> %2, y 在 %3..%4").arg(startScroll).arg(endScroll).arg(minY).arg(maxY));
+            QWidget *vp = scroll->viewport();
+            const int vpTop = vp->mapToGlobal(QPoint(0, 0)).y();
+            const int vpBottom = vpTop + vp->height();
+            const int headerTop = toggle->mapToGlobal(QPoint(0, 0)).y();
+            const int bodyBottom = body->mapToGlobal(QPoint(0, body->height())).y();
+            const bool revealedAll = bodyBottom <= vpBottom + 2;
+            const bool headerAtTop = headerTop <= vpTop + 28 && headerTop >= vpTop - 2;
+            const bool atScrollEnd = scroll->verticalScrollBar()->value() >= scroll->verticalScrollBar()->maximum() - 1;
+            check(revealedAll || headerAtTop || atScrollEnd,
+                  what + QStringLiteral("：展开完成后内容露进视口（过长时标题顶到上沿）"),
+                  QStringLiteral("vp %1..%2 / headerTop=%3 bodyBottom=%4 scroll=%5/%6")
+                      .arg(vpTop).arg(vpBottom).arg(headerTop).arg(bodyBottom)
+                      .arg(scroll->verticalScrollBar()->value()).arg(scroll->verticalScrollBar()->maximum()));
+        } else if (!open && scroll != nullptr && endScroll < startScroll) {
+            // 收起时若滚动条位于底端附近，随着内容缩短滚动上限回落，标题单调下移归位、无反向抖动。
+            bool monotonic = true;
+            for (int i = 1; i < run.frames.size(); ++i) {
+                if (run.frames.at(i).y < run.frames.at(i - 1).y - 1) monotonic = false;
+            }
+            check(monotonic, what + QStringLiteral("：收起回落时标题单调归位不抖动"),
+                  QStringLiteral("scroll %1 -> %2, y 在 %3..%4").arg(startScroll).arg(endScroll).arg(minY).arg(maxY));
+        } else {
+            check(minY == maxY, what + QStringLiteral("：标题行每一帧（含真画出来的）都在原位"),
+                  QStringLiteral("y 在 %1..%2").arg(minY).arg(maxY));
+        }
     }
 }
 
@@ -264,6 +302,18 @@ int UiFoldMotionChecks(QApplication &app) {
                 for (const bool atBottom : {false, true}) {
                     scroll->verticalScrollBar()->setValue(atBottom ? scroll->verticalScrollBar()->maximum() : 0);
                     wait(20);
+                    const int beforeAtBottom = scroll->verticalScrollBar()->value();
+                    if (atBottom && key == QLatin1String("look")) {
+                        // 个性化页滚到底时「高级」贴在视口底边，展开后必须自动上滑露出内容。
+                        const Run openRun = clickAndRecord(section->header(), section->body(), scroll, 420);
+                        check(openRun.frames.last().scroll > beforeAtBottom,
+                              QStringLiteral("%1×%2 设置·%3 滚到底展开：自动上滑露出展开内容")
+                                  .arg(size.width()).arg(size.height()).arg(key),
+                              QStringLiteral("scroll %1 -> %2").arg(beforeAtBottom).arg(openRun.frames.last().scroll));
+                        clickAndRecord(section->header(), section->body(), scroll, 420);
+                        scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+                        wait(20);
+                    }
                     checkFold(QStringLiteral("%1×%2 设置·%3 %4")
                                   .arg(size.width())
                                   .arg(size.height())
