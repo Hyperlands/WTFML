@@ -810,15 +810,22 @@ void AccountSkinDialog::setAccounts(const QList<AccountRow> &rows) {
     m_accountList->setVisible(m_accountList->count() > 0);
     relayoutNow(m_accountList);
     if (m_accountList->count() > 0) {
-        // 选中"当前"那一条；没有当前账号（凭据被清了）就选第一条。
-        int index = 0;
+        // 选中"当前"那一条，和右侧预览 / 页头显示的是同一个账号。没有当前账号（删掉了当前账号、
+        // 或凭据被清了）就一条都不选：硬选第一条会让强调底色落在一个既不是当前、用户也没点过的
+        // 账号上（issue #326）。
+        int index = -1;
         for (int i = 0; i < m_accountList->count(); ++i) {
             if (m_accountList->item(i)->data(Qt::UserRole + 1).toBool()) {
                 index = i;
                 break;
             }
         }
-        m_accountList->setCurrentRow(index);
+        if (index >= 0) {
+            m_accountList->setCurrentRow(index);
+        } else {
+            m_accountList->setCurrentRow(-1);
+            m_accountList->clearSelection();
+        }
     }
     refreshButtonStates();
     placeRowActions();  // 末尾会顺带摆「重新登录」
