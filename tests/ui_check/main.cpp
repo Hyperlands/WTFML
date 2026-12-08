@@ -3094,10 +3094,10 @@ int main(int argc, char *argv[]) {
             }
         }
         check(requests.size() == 2 && requests.at(0).first == real.key &&
-                  requests.at(0).second == MainWindowUI::HomeQuickAction::Select &&
+                  requests.at(0).second == MainWindowUI::HomeQuickAction::Edit &&
                   requests.at(1).first == real.key &&
                   requests.at(1).second == MainWindowUI::HomeQuickAction::Launch,
-              "★★ U31b 点卡片只发「设为当前」（Select），点卡上那颗 ▶ 才发「启动」（Launch）",
+              "★★ U31b 点卡片发「开实例设置」（Edit），点卡上那颗 ▶ 才发「启动」（Launch）",
               QStringLiteral("收到 %1 次").arg(requests.size()));
 
         // 「当前」那枚小字只给 `item.current` 那一张：一排里同时摆着"当前"和别的实例时，

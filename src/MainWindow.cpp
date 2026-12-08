@@ -1094,10 +1094,6 @@ MainWindow::MainWindow(QWidget *parent)
                 launchInstance(key);
                 return;
             }
-            // Select = 设为当前实例。
-            QComboBox *combo = m_ui->getInstalledVersionCombo();
-            const int row = combo == nullptr ? -1 : combo->findData(key);
-            if (row >= 0) combo->setCurrentIndex(row);
         });
     // ---------- 主页「每日一言」 ----------
     // 建在 setupConnections() 之前：设置页那个开关的槽要它。取句全在后台异步，

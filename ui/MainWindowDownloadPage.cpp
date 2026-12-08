@@ -20,6 +20,7 @@
 #include "WindowChrome.hpp"
 #include "RowActivation.hpp"
 #include "AutoHeight.hpp"
+#include <QAction>
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QPointer>
@@ -327,37 +328,6 @@ void MainWindowUI::setupDownloadGamePage() {
     // 设计稿 download：搜索框定宽靠左，不再横贯整行。
     versionFilterEdit->setMaximumWidth(360);
     fitSearchWidth(versionFilterEdit, 0, 360);
-    {
-        // 分段：全部 / 正式版 / 快照 / 远古版（设计稿 download）。只藏 / 露那几条分类，
-        // 和筛选框叠着生效（见 applyVersionFilter()）。各段的版本数在 tooltip 里。
-        auto *segment = new QWidget(versionFilterBar);
-        auto *segmentLayout = new QHBoxLayout(segment);
-        segmentLayout->setContentsMargins(3, 3, 3, 3);
-        segmentLayout->setSpacing(2);
-        const QList<QPair<QString, QString>> channels = {
-            {QString(), QCoreApplication::translate("MainWindowUI", "全部")},
-            {QStringLiteral("release"), QCoreApplication::translate("MainWindowUI", "正式版")},
-            {QStringLiteral("snapshot"), QCoreApplication::translate("MainWindowUI", "快照")},
-            {QStringLiteral("old"), QCoreApplication::translate("MainWindowUI", "远古版")}};
-        for (const auto &channel : channels) {
-            auto *button = new QPushButton(channel.second, segment);
-            button->setObjectName(versionChannelButtonName(channel.first));
-            button->setCheckable(true);
-            button->setChecked(channel.first.isEmpty());
-            button->setProperty("wtfmlChannelKey", channel.first);
-            segmentLayout->addWidget(button);
-            versionChannelButtons.append(button);
-            const QString key = channel.first;
-            QObject::connect(button, &QPushButton::clicked, versionFilterBar, [this, key] {
-                versionChannelFilter = key;
-                for (QPushButton *other : std::as_const(versionChannelButtons))
-                    other->setChecked(other->property("wtfmlChannelKey").toString() == key);
-                applyVersionFilter();
-            });
-        }
-        Theme::markSegmented(segment, versionChannelButtons);
-        versionFilterLayout->addWidget(segment);
-    }
     // 原来那段弹簧换成一个空标签：占的还是那块剩余空地（横向不报尺寸，不挤搜索框），
     // 刷新在线清单时上面挂一行加载态，版本树本身不动。
     versionRefreshStatus = new QLabel(versionFilterBar);
@@ -1096,6 +1066,8 @@ void MainWindowUI::setupDownloadResourcePages() {
             combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
             combo->setMinimumContentsLength(downloadFilterMinimumContentsLength());
             combo->setMaximumWidth(downloadFilterComboMaxWidth());
+            // 和上一行的搜索框 / 按钮同高（输入类控件统一的 inputHeight）：下拉框自己算出来会高出几像素。
+            combo->setMaximumHeight(Theme::inputHeight());
             WheelGuard::install(combo);
             return combo;
         };
@@ -1125,6 +1097,18 @@ void MainWindowUI::setupDownloadResourcePages() {
         // 也搜不出东西来（它不在任何一家接口的版本表里）。
         versionCombo->setInsertPolicy(QComboBox::NoInsert);
         versionCombo->setPlaceholderText(downloadFilterVersionPlaceholder());
+        // 样式表把下拉框的 drop-down 宽度设成 0（普通下拉框点框内任何位置都弹），可编辑的这一格点框内
+        // 是在输入，所以在行尾补一个箭头，点它展开版本清单。
+        {
+            QAction *arrow = versionCombo->lineEdit()->addAction(QIcon(), QLineEdit::TrailingPosition);
+            arrow->setToolTip(downloadFilterVersionLabel());
+            const auto tint = [arrow] {
+                arrow->setIcon(QIcon(VersionIcons::chevron(true, 14, Theme::tokens().secondary)));
+            };
+            tint();
+            Theme::follow(versionCombo, tint);
+            QObject::connect(arrow, &QAction::triggered, versionCombo, [versionCombo] { versionCombo->showPopup(); });
+        }
         versionGroup->addWidget(versionCombo);
 
         // 模组加载器：**只有模组那一页有**（模组加载器只在模组那一栏存在）。
@@ -1319,12 +1303,7 @@ void MainWindowUI::applyVersionFilter() {
                 matchedIds.insert(id);
             }
         }
-        if (!versionChannelFilter.isEmpty() && key != versionChannelFilter) {
-            top->setHidden(true);  // 分段只看一类：别的分类（含「最新版本」）整条收起
-        } else if (!versionChannelFilter.isEmpty()) {
-            top->setHidden(active && visibleChildren == 0);
-            top->setExpanded(true);
-        } else if (active) {
+        if (active) {
             // 有命中的分类自动撑开（不然"找到 2 个"却还藏在收着的分类里，等于没找到）；
             // 一个都不命中的分类整条收起来 —— 留一行空分类在结果里只是噪音。
             top->setHidden(visibleChildren == 0);
@@ -1340,21 +1319,6 @@ void MainWindowUI::applyVersionFilter() {
         versionFilterExpandedBefore.clear();
     }
     versionFilterActive = active;
-    // 分段上的计数（tooltip）：每类多少个版本；「全部」不算「最新版本」那几条重复的。
-    int total = 0;
-    QHash<QString, int> counts;
-    for (int i = 0; i < versionTree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *top = versionTree->topLevelItem(i);
-        const QString key = top->data(column, Qt::UserRole).toString();
-        counts.insert(key, top->childCount());
-        if (key != QStringLiteral("latest")) total += top->childCount();
-    }
-    for (QPushButton *button : std::as_const(versionChannelButtons)) {
-        const QString key = button->property("wtfmlChannelKey").toString();
-        button->setToolTip(QCoreApplication::translate("MainWindowUI", "%1 个版本")
-                               .arg(key.isEmpty() ? total : counts.value(key)));
-    }
-
     if (versionFilterHint != nullptr) {
         versionFilterHint->setVisible(active);
         if (active) {

@@ -37869,6 +37869,22 @@ Install incomplete; check folder permissions and retry.</translation>
             <source>最新版本</source>
             <translation>Latest</translation>
         </message>
+        <message>
+            <source>最新正式版</source>
+            <translation>Latest release</translation>
+        </message>
+        <message>
+            <source>最新快照版</source>
+            <translation>Latest snapshot</translation>
+        </message>
+        <message>
+            <source>最新正式版，发布于 %1</source>
+            <translation>Latest release, published %1</translation>
+        </message>
+        <message>
+            <source>最新快照版，发布于 %1</source>
+            <translation>Latest snapshot, published %1</translation>
+        </message>
     </context>
     <context>
         <name>VersionTreeDelegate</name>

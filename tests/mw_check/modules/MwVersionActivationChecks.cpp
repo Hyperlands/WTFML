@@ -194,8 +194,14 @@ int MwVersionActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QS
                           ? latestTop->data(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole)
                                 .toString()
                           : QStringLiteral("<没有第 0 条>"));
-                check(latestTop != nullptr && latestTop->isExpanded(),
-                      "「最新版本」那一组**默认展开**（用户原话：「默认展开」）");
+                // 清单为空时那一组没有子条目、Qt 记不住它的展开状态；等清单到了（里面有条目）再摆展开。
+                check(latestTop != nullptr && (latestTop->childCount() == 0 || latestTop->isExpanded()),
+                      "「最新版本」那一组**默认展开**（用户原话：「默认展开」；里面有条目时）");
+                int expandedOthers = 0;
+                for (int i = 1; i < versionTree->topLevelItemCount(); ++i) {
+                    if (versionTree->topLevelItem(i)->isExpanded()) ++expandedOthers;
+                }
+                check(expandedOthers == 0, "初始只展开「最新版本」，四条分类都收着", QString::number(expandedOthers));
                 check(latestRows <= 2,
                       "那一组里最多两条（一个最新正式版、一个最新快照）",
                       QString::number(latestRows));
@@ -287,6 +293,41 @@ int MwVersionActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QS
                               : (afterExpand->isExpanded() ? QStringLiteral("展开着")
                                                            : QStringLiteral("收着")));
                 }
+            }
+            // 版本树的标题行（最新版本 / 四条分类）是开关行：选中状态不能落到它们身上，
+            // 不然收起分类时 Qt 把选中从子条目挪给标题行，那一行就一直亮着。
+            {
+                int selectableTops = 0;
+                for (int i = 0; i < versionTree->topLevelItemCount(); ++i) {
+                    if (versionTree->topLevelItem(i)->flags().testFlag(Qt::ItemIsSelectable)) ++selectableTops;
+                }
+                check(selectableTops == 0, "版本树的标题行都不可选中（收起分类后标题行不会常亮）",
+                      QString("%1 条可选中").arg(selectableTops));
+                QTreeWidgetItem *channelTop = nullptr;
+                for (int i = 1; i < versionTree->topLevelItemCount() && channelTop == nullptr; ++i) {
+                    if (versionTree->topLevelItem(i)->childCount() > 0) channelTop = versionTree->topLevelItem(i);
+                }
+                if (channelTop != nullptr) {
+                    versionTree->expandItem(channelTop);
+                    versionTree->setCurrentItem(channelTop->child(0));
+                    versionTree->collapseItem(channelTop);
+                    QApplication::processEvents();
+                    check(!versionTree->selectionModel()->isSelected(versionTree->model()->index(
+                              versionTree->indexOfTopLevelItem(channelTop), 0)),
+                          "选中一个版本后收起它所在的分类，选中不会落到分类标题行上");
+                }
+            }
+            // 「最新版本」两条的说明：类别 + 发布日期。
+            {
+                QTreeWidgetItem *latestTop = versionTree->topLevelItem(0);
+                int badNotes = 0;
+                for (int j = 0; latestTop != nullptr && j < latestTop->childCount(); ++j) {
+                    const QString note = latestTop->child(j)
+                                             ->data(MainWindowUI::versionTreeKeyColumn(), MainWindowUI::rowSubTextRole())
+                                             .toString();
+                    if (!note.startsWith(QStringLiteral("最新正式版")) && !note.startsWith(QStringLiteral("最新快照版"))) ++badNotes;
+                }
+                check(badNotes == 0, "「最新版本」每条的说明以「最新正式版」或「最新快照版」起头", QString::number(badNotes));
             }
             check(!versionTree->rootIsDecorated(),
                   "树上左边那个系统三角不画（展开/收起的提示只在右边那个箭头上）");

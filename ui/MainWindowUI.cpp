@@ -2518,7 +2518,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
 
     // ---------- 实例带（设计稿 .strip .card）----------
     // 封面 48 + 名字 / 版本两行；平时无底，悬停（或键盘焦点）铺一层玻璃底并在右边出一颗
-    // 播放钮。点卡片 = 设为当前实例；点播放钮 = 直接启动它。实例带不摆空卡。
+    // 播放钮。点卡片（含紧凑态下的封面）= 打开该实例的设置；点播放钮 = 直接启动它。实例带不摆空卡。
     const auto rebuildRow = [this, &clearRow](QHBoxLayout *row, const QList<HomeQuickItem> &items) {
         if (row == nullptr) return;
         clearRow(row);
@@ -2622,7 +2622,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             content->addWidget(play, 0, Qt::AlignVCenter);
             card->setRevealOnHover(play);
             QObject::connect(card, &QPushButton::clicked, card, [this, key = item.key]() {
-                if (m_homeQuickActionHandler) m_homeQuickActionHandler(key, HomeQuickAction::Select);
+                if (m_homeQuickActionHandler) m_homeQuickActionHandler(key, HomeQuickAction::Edit);
             });
             // 紧凑态仍给固定尺寸的封面与播放钮留足空间。
             const int compactWidth = content->contentsMargins().left() + content->contentsMargins().right()

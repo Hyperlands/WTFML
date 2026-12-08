@@ -180,6 +180,8 @@ void DownloadFilterController::fillDownloadFilterVersionOptions() {
         combo->addItems(versions);
         if (!current.isEmpty()) {
             combo->setCurrentText(current);
+        } else {
+            combo->setCurrentIndex(-1);  // addItems 会自动选中第一项；空着才是「不筛」，框里露占位字
         }
     }
 }

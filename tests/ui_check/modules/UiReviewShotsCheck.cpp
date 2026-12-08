@@ -337,8 +337,9 @@ void fillInstanceTree(MainWindowUI &ui) {
     if (other->childCount() > 0) tree->setCurrentItem(other->child(0));
 }
 
-/// 下载·游戏：最新版本 + 四栏，正式版展开（照 MainWindow::refreshAvailableVersions() 的行形状）。
-void fillVersionTree(MainWindowUI &ui) {
+/// 下载·游戏：最新版本 + 四栏（照 MainWindow::refreshAvailableVersions() 的行形状）。
+/// @p initial 为真是刚打开时的样子：只展开「最新版本」；否则「正式版」也展开。
+void fillVersionTree(MainWindowUI &ui, bool initial = false) {
     QTreeWidget *tree = ui.getVersionTree();
     if (tree == nullptr) return;
     tree->clear();
@@ -355,8 +356,17 @@ void fillVersionTree(MainWindowUI &ui) {
     auto *latest = new QTreeWidgetItem(tree);
     latest->setData(column, Qt::UserRole, QStringLiteral("latest"));
     latest->setText(column, QStringLiteral("最新版本"));
-    addLeaf(latest, QStringLiteral("1.21.4"), QStringLiteral("2025-12-09"), 0);
-    addLeaf(latest, QStringLiteral("25w50a"), QStringLiteral("2025-12-11"), 1);
+    latest->setFlags(latest->flags() & ~Qt::ItemIsSelectable);
+    const auto note = [](VersionCategory::Channel channel, const QString &time) {
+        VersionManager::LatestVersion entry;
+        entry.channel = channel;
+        entry.version.releaseTime = time;
+        return VersionManager::latestVersionNote(entry);
+    };
+    addLeaf(latest, QStringLiteral("1.21.4"),
+            note(VersionCategory::Channel::Release, QStringLiteral("2025-12-09T10:00:00+00:00")), 0);
+    addLeaf(latest, QStringLiteral("25w50a"),
+            note(VersionCategory::Channel::Snapshot, QStringLiteral("2025-12-11T10:00:00+00:00")), 1);
     latest->setExpanded(true);
 
     const QList<QPair<QString, QString>> channels{
@@ -374,12 +384,13 @@ void fillVersionTree(MainWindowUI &ui) {
         {QStringLiteral("15w14a"), QStringLiteral("3D Shareware v1.34")}};
     for (int c = 0; c < channels.size(); ++c) {
         auto *top = new QTreeWidgetItem(tree);
+        top->setFlags(top->flags() & ~Qt::ItemIsSelectable);
         top->setData(column, Qt::UserRole, channels.at(c).first);
         top->setText(column, channels.at(c).second);
         top->setData(column, MainWindowUI::rowIconRole(),
                      VersionIcons::versionChannelMark(c, MainWindowUI::versionTreeIconSize()));
         for (const QString &id : ids.at(c)) addLeaf(top, id, QStringLiteral("2025-12-09"), c);
-        top->setExpanded(c == 0);  // 只要「正式版」那一组展开
+        top->setExpanded(c == 0 && !initial);  // 只要「正式版」那一组展开
     }
 }
 
@@ -1523,6 +1534,9 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     fillVersionTree(ui);
     pump();
     saveShot(app, window, options.out, QStringLiteral("download-game-release"), &saved);
+    fillVersionTree(ui, /*initial=*/true);
+    pump();
+    saveShot(app, window, options.out, QStringLiteral("download-game-initial"), &saved);
 
     ui.getDownloadCategoryList()->setCurrentRow(MainWindowUI::downloadCategoryModIndex());
     ui.setDownloadHeaderRow(MainWindowUI::downloadCategoryModIndex());

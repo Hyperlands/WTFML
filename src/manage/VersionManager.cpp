@@ -384,6 +384,17 @@ QList<VersionManager::LatestVersion> VersionManager::latestVersions(
     return latest;
 }
 
+QString VersionManager::latestVersionNote(const LatestVersion &entry) {
+    const bool release = entry.channel == VersionCategory::Channel::Release;
+    const QString date = releaseDateText(entry.version.releaseTime);
+    if (date.isEmpty()) {
+        return release ? QCoreApplication::translate("VersionManager", "最新正式版")
+                       : QCoreApplication::translate("VersionManager", "最新快照版");
+    }
+    return release ? QCoreApplication::translate("VersionManager", "最新正式版，发布于 %1").arg(date)
+                   : QCoreApplication::translate("VersionManager", "最新快照版，发布于 %1").arg(date);
+}
+
 QList<VersionManager::LatestVersion> VersionManager::availableLatestVersions() const {
     return latestVersions(downloadManager->getAvailableVersions());
 }

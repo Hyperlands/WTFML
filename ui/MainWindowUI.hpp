@@ -337,10 +337,6 @@ public:
     static QString versionRefreshingText() {
         return QCoreApplication::translate("MainWindowUI", "正在刷新版本列表…");
     }
-    /// 版本树上方那排分段（设计稿 download）：全部 / 正式版 / 快照 / 远古版。键 = 分类键，「全部」= 空串。
-    static QString versionChannelButtonName(const QString &key) {
-        return QStringLiteral("versionChannel_") + (key.isEmpty() ? QStringLiteral("all") : key);
-    }
     /// 下载页右上角「下载源 …」：点开是设置页那只下拉框的同一份选项，选了就改那只下拉框。
     static QString downloadSourceButtonName() { return QStringLiteral("downloadSourceButton"); }
     static QString versionFilterPlaceholderText() {
@@ -1710,8 +1706,8 @@ public:
     /// 账号弹层（毛玻璃，从主页右上那颗账号胶囊下面弹出、右边对齐）。
     static QString accountPopoverName() { return QStringLiteral("accountPopover"); }
 
-    /// 主页启动区 / 实例带上的动作：启动、开实例设置、打开实例切换弹层、设为当前实例。
-    enum class HomeQuickAction { Launch, Edit, SwitchInstance, Select };
+    /// 主页启动区 / 实例带上的动作：启动、开实例设置、打开实例切换弹层。
+    enum class HomeQuickAction { Launch, Edit, SwitchInstance };
     enum class HomeQuickMode { Current, Recent, Favorite };
     struct HomeQuickItem {
         QString key;
@@ -4098,9 +4094,6 @@ private:
     /// 上一趟过滤是不是"真的在筛"（空串 / 纯空白 = 没在筛）。
     /// 用来判"要不要先把展开状态记下来"，以及"这一趟是不是第一次生效"。
     bool versionFilterActive = false;
-    /// 分段选中的分类键（空串 = 全部）。
-    QString versionChannelFilter;
-    QList<QPushButton *> versionChannelButtons;
     QLabel *installTargetLabel = nullptr;
     QLineEdit *installNameEdit = nullptr;
     QLabel *installNameError = nullptr;

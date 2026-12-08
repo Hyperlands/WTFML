@@ -37060,6 +37060,22 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <source>最新版本</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>最新正式版</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最新快照版</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最新正式版，发布于 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最新快照版，发布于 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>VersionTreeDelegate</name>

@@ -144,6 +144,10 @@ public:
      */
     static QList<LatestVersion> latestVersions(const QList<MinecraftVersion> &versions);
 
+    /// 「最新版本」里一条的说明（第二行小字）：「最新正式版，发布于 2026-09-15」；
+    /// 清单里没有发布时间就只写类别。
+    static QString latestVersionNote(const LatestVersion &entry);
+
     /// 走 downloadManager 手上那份（界面用的）。
     QList<LatestVersion> availableLatestVersions() const;
 

@@ -601,7 +601,10 @@ void MainWindow::refreshAvailableVersions() {
     // ⇒ 不加这一格它从一开始就是收着的。而"树是不是空的"这个判据不能当替身 ——
     // refreshAvailableVersions() 之外还有别人能清这棵树（那样用户收起来的东西会被
     // 又撑开一次），用成员就与"谁清了树"无关。
-    if (!mLatestGroupExpandSeeded) {
+    // 清单没拉回来之前那一发里「最新版本」是空的，Qt 不会把没有子条目的条目记成展开；
+    // 那一发不算「摆过」，等里面真有条目的那一发再摆，否则启动后它一直是收着的。
+    const QList<VersionManager::LatestVersion> latestEntries = m_versionManager->availableLatestVersions();
+    if (!mLatestGroupExpandSeeded && !latestEntries.isEmpty()) {
         expandedKeys.insert(VersionManager::latestGroupKey());
         mLatestGroupExpandSeeded = true;
     }
@@ -627,12 +630,15 @@ void MainWindow::refreshAvailableVersions() {
     latestTop->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole,
                        VersionManager::latestGroupKey());
     latestTop->setText(MainWindowUI::versionTreeKeyColumn(), VersionManager::latestGroupText());
-    for (const VersionManager::LatestVersion &entry : m_versionManager->availableLatestVersions()) {
+    // 分组标题行是开关行，不是能选中的条目：不清掉 ItemIsSelectable 的话，收起分类时
+    // Qt 会把选中从被收起的子条目挪到标题行上，标题行就一直亮着。
+    latestTop->setFlags(latestTop->flags() & ~Qt::ItemIsSelectable);
+    for (const VersionManager::LatestVersion &entry : latestEntries) {
         auto *child = new QTreeWidgetItem(latestTop);
         child->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole, entry.version.id);
         child->setText(MainWindowUI::versionTreeKeyColumn(), entry.version.id);
         child->setData(MainWindowUI::versionTreeKeyColumn(), MainWindowUI::rowSubTextRole(),
-                       releaseDateText(entry.version.releaseTime));
+                       VersionManager::latestVersionNote(entry));
         const QPixmap mark =
             VersionIcons::versionChannelMark(VersionCategory::channelIndex(entry.channel),
                                              MainWindowUI::versionTreeIconSize());
@@ -646,6 +652,7 @@ void MainWindow::refreshAvailableVersions() {
 
     for (const VersionManager::VersionChannel &channel : channels) {
         auto *top = new QTreeWidgetItem(tree);
+        top->setFlags(top->flags() & ~Qt::ItemIsSelectable);  // 同「最新版本」那一行
         // 身份在 userData（= 分类键），文字只是给人看的 —— 和左栏那列分类同一个约定。
         top->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole, channel.key);
         top->setText(MainWindowUI::versionTreeKeyColumn(),
