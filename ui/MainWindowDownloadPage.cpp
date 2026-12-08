@@ -8,6 +8,7 @@
 #include "MemorySlider.hpp"
 #include "OverlayHost.hpp"
 #include "PopupPlacement.hpp"
+#include "Popups.hpp"
 #include "SkinModel.hpp"
 #include "TaskProgressBar.hpp"
 #include "Theme.hpp"
@@ -114,6 +115,7 @@ QWidget *MainWindowUI::setupDownloadPage() {
             QObject::connect(source, &QPushButton::clicked, source, [this, source, sync] {
                 if (downloadSourceCombo == nullptr || downloadSourceCombo->count() == 0) return;
                 QMenu menu(source);
+                Popups::suppressAnchorReplay(&menu, source);
                 for (int i = 0; i < downloadSourceCombo->count(); ++i) {
                     QAction *action = menu.addAction(downloadSourceCombo->itemText(i));
                     action->setCheckable(true);

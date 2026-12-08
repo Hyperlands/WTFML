@@ -235,8 +235,6 @@ public:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
@@ -261,8 +259,6 @@ private:
     std::function<void()> rowActivate(const QString &key);
     /// 摆到 anchor 正上方。@p animate true = 从下面滑上来（第一次），false = 直接挪过去。
     void place(bool animate);
-    /// 点在面板外面那一下。返回 true = 这一下已经办完了。
-    bool handleOutsidePress(QMouseEvent *event);
 
     QWidget *m_anchor = nullptr;
     TaskCenter::ItemProvider m_provider;
@@ -271,7 +267,6 @@ private:
     std::function<void(const QString &key)> m_onRowActivated;
     /// 行尾那颗小按钮被点了（见 `RowActionHandler`）。空 = 行尾什么都不长。
     TaskCenter::RowActionHandler m_onRowAction;
-    OutsidePressHandler m_onOutsidePress;
     /// 内容都装在这里面（面板本身只有一个滚动区 + 它的边距）。
     QWidget *m_content = nullptr;
     QWidget *m_toolbar = nullptr;

@@ -26,9 +26,11 @@
 
 #include <QObject>
 #include <QPoint>
+#include <QRect>
 #include <QString>
 
 class MainWindow;
+class QWidget;
 
 class ServerMenuController final : public QObject {
 public:
@@ -39,7 +41,9 @@ public:
     void showAt(const QPoint &pos);
 
     /// 在 @p globalPos 处给 @p serverId 摆菜单（行尾「更多」与右键共用）。
-    void showFor(const QString &serverId, const QPoint &globalPos);
+    /// @p anchorGlobal 有效时再点该区域只收起、不重放给 @p replayHost。
+    void showFor(const QString &serverId, const QPoint &globalPos,
+                 const QRect &anchorGlobal = QRect(), QWidget *replayHost = nullptr);
 
     /// 菜单里摆不摆「修复」：没装好的摆；装好了、但记录里随它装的附带文件（如 Fabric API，
     /// #167）在 `mods/` 里缺着（且没有别的 `fabric-api*`）的也摆 —— 附带文件下载失败那句话指向它。

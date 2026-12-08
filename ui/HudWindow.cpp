@@ -347,8 +347,6 @@ public:
         Popups::preparePopup(this);
         setFrameShape(QFrame::NoFrame);
     }
-    /// 点在这块矩形（实例图标）上 = 再点一次收回：关掉，并且别把这一下重放给图标（否则又开了）。
-    QRect toggleArea;
     bool above = true;
 
 protected:
@@ -360,15 +358,6 @@ protected:
     void showEvent(QShowEvent *event) override {
         QFrame::showEvent(event);
         Popups::preparePopup(this);  // 上屏了才挂得上 DWM 背板
-    }
-    void mousePressEvent(QMouseEvent *event) override {
-        if (toggleArea.contains(event->globalPosition().toPoint())) {
-            setAttribute(Qt::WA_NoMouseReplay, true);
-            close();
-            event->accept();
-            return;
-        }
-        QFrame::mousePressEvent(event);
     }
 };
 
@@ -532,6 +521,7 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
 
     // ---- 实例列表弹层 ----
     m_popup = new InstancePopup(this);
+    Popups::suppressAnchorReplay(m_popup, m_chip);
     m_popup->installEventFilter(this);
     auto *popupLayout = new QVBoxLayout(m_popup);
     popupLayout->setContentsMargins(kPopupPadding, kPopupPadding, kPopupPadding, kPopupPadding);
@@ -764,12 +754,10 @@ void HudWindow::placePopup() {
     const QSize size(kWidth, rows * kRowH + 2 * kPopupPadding);  // 和胶囊同宽、左右对齐
     m_popup->setFixedSize(size);
     nudgeInside(size.height());
-    const QRect chip(m_chip->mapToGlobal(QPoint(0, 0)), m_chip->size());
     const QRect bar = geometry();
     QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
     const QRect placed = PopupPlacement::around(bar, size, where->availableGeometry());
     m_popup->above = placed.top() < bar.top();
-    m_popup->toggleArea = chip;
     m_popup->move(placed.topLeft());
     // 第 0 行（当前实例）贴着输入条：列表在上方时倒着摆，在下方时正着摆。
     for (InstanceRow *row : std::as_const(m_rows)) m_rowsLayout->removeWidget(row);

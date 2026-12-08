@@ -1767,12 +1767,17 @@ QWidget *MainWindowUI::setupInstancePage() {
     // 文件夹浮层：和其他浮层同一张磨砂面（原先铺的是一块不透明卡片色）。
     auto *folderPopup = new FolderPopupSurface(instanceTab);
     folderPopup->setObjectName(instanceFolderPopupName());
+    Popups::suppressAnchorReplay(folderPopup, folderPill);
     auto *popupLayout = new QVBoxLayout(folderPopup);
     popupLayout->setContentsMargins(12, 12, 12, 12);
     popupLayout->setSpacing(8);
     instance.left.layout = popupLayout;
     instance.left.surface = folderPopup;
     QObject::connect(folderPill, &QPushButton::clicked, folderPopup, [folderPill, folderPopup]() {
+        if (folderPopup->isVisible()) {
+            folderPopup->close();
+            return;
+        }
         folderPopup->setFixedWidth(qMax(360, folderPill->width()));
         folderPopup->adjustSize();
         folderPopup->move(folderPill->mapToGlobal(QPoint(0, folderPill->height() + 6)));

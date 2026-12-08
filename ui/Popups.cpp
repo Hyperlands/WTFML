@@ -1118,6 +1118,50 @@ private:
     }
 };
 
+class OutsidePressGuard final : public QObject {
+public:
+    OutsidePressGuard(QWidget *popup, Popups::OutsidePressPolicy policy)
+        : QObject(popup), m_popup(popup), m_policy(std::move(policy)) {
+        setObjectName(QStringLiteral("wtfmlPopupOutsidePressGuard"));
+        popup->installEventFilter(this);
+    }
+
+    void setPolicy(Popups::OutsidePressPolicy policy) { m_policy = std::move(policy); }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (m_popup.isNull() || watched != m_popup.data()) return false;
+        const QEvent::Type type = event->type();
+        if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonDblClick) return false;
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (m_popup->rect().contains(mouse->position().toPoint())) return false;
+        const QPoint global = mouse->globalPosition().toPoint();
+        const bool suppress =
+            m_policy.shouldSuppressReplay && m_policy.shouldSuppressReplay(global);
+        if (!suppress && !m_policy.closeOnUnclaimed) return false;
+        // 拷贝回调与宿主：WA_DeleteOnClose 弹层在 close() 后若立刻处理事件可能析构本对象。
+        auto afterDismiss = m_policy.afterDismiss;
+        const QPointer<QWidget> replayHost = m_policy.replayHost;
+        if (suppress) {
+            // **必须赶在 close() 之前**：Qt 是在关窗（hide_helper / closePopup）那一刻读这个属性的。
+            m_popup->setAttribute(Qt::WA_NoMouseReplay, true);
+            if (!replayHost.isNull()) {
+                replayHost->setAttribute(Qt::WA_NoMouseReplay, true);
+            }
+        }
+        m_popup->close();
+        if (suppress && afterDismiss) {
+            afterDismiss(global);
+        }
+        mouse->accept();
+        return true;
+    }
+
+private:
+    QPointer<QWidget> m_popup;
+    Popups::OutsidePressPolicy m_policy;
+};
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -1161,6 +1205,46 @@ void Popups::preparePopup(QWidget *popup) {
     if (Glass::systemBackdrop() && popup->windowHandle() != nullptr) {
         applyTransientBackdrop(popup);
     }
+}
+
+void Popups::installOutsidePressPolicy(QWidget *popup, OutsidePressPolicy policy) {
+    if (popup == nullptr) return;
+    if (auto *existing = dynamic_cast<OutsidePressGuard *>(
+            popup->findChild<QObject *>(QStringLiteral("wtfmlPopupOutsidePressGuard"),
+                                        Qt::FindDirectChildrenOnly))) {
+        existing->setPolicy(std::move(policy));
+        return;
+    }
+    new OutsidePressGuard(popup, std::move(policy));
+}
+
+void Popups::suppressAnchorReplay(QWidget *popup, QWidget *anchor) {
+    if (popup == nullptr || anchor == nullptr) return;
+    const QPointer<QWidget> anchorGuard(anchor);
+    OutsidePressPolicy policy;
+    policy.shouldSuppressReplay = [anchorGuard](const QPoint &globalPos) {
+        if (anchorGuard.isNull() || !anchorGuard->isVisible()) return false;
+        return anchorGuard->rect().contains(anchorGuard->mapFromGlobal(globalPos));
+    };
+    policy.replayHost = anchor;
+    installOutsidePressPolicy(popup, std::move(policy));
+}
+
+void Popups::suppressAnchorReplay(QWidget *popup, const QRect &anchorGlobal, QWidget *replayHost) {
+    if (popup == nullptr || !anchorGlobal.isValid()) return;
+    OutsidePressPolicy policy;
+    policy.shouldSuppressReplay = [anchorGlobal](const QPoint &globalPos) {
+        return anchorGlobal.contains(globalPos);
+    };
+    policy.replayHost = replayHost;
+    installOutsidePressPolicy(popup, std::move(policy));
+}
+
+void Popups::suppressOutsideReplay(QWidget *popup) {
+    if (popup == nullptr) return;
+    OutsidePressPolicy policy;
+    policy.shouldSuppressReplay = [](const QPoint &) { return true; };
+    installOutsidePressPolicy(popup, std::move(policy));
 }
 
 void Popups::showTooltip(const QString &text, const QPoint &globalPos, const QWidget *anchor) {

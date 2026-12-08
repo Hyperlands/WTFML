@@ -1680,6 +1680,10 @@ void InstanceSettingsDialog::popUpMenuBelow(QWidget *menu, const QWidget *anchor
     if (menu == nullptr || anchor == nullptr) {
         return;
     }
+    if (menu->isVisible()) {
+        menu->close();
+        return;
+    }
     // 只有 MenuPopup 知道怎么摆（贴着按钮下边缘、超出屏幕往里收）。这一句是"两个成员在
     // .hpp 里是 QWidget*"和"那个类是 .cpp 里的实现细节"之间的桥。
     //

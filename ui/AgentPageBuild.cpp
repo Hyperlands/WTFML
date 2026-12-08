@@ -536,6 +536,10 @@ void AgentPage::wire() {
     });
     connect(m_instanceChip, &QPushButton::clicked, this, [this] {
         if (m_drawerOpen) closeSessionDrawer(false);
+        if (m_instanceMenu != nullptr && m_instanceMenu->isVisible()) {
+            m_instanceMenu->close();
+            return;
+        }
         emit instanceChipRequested();
     });
     connect(m_moreButton, &QPushButton::clicked, this, &AgentPage::openMoreMenu);

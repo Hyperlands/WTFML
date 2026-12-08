@@ -139,6 +139,10 @@ void AgentPage::showInstanceMenu(const QList<AgentView::InstanceOption> &instanc
 
 void AgentPage::openMoreMenu() {
     if (m_drawerOpen) closeSessionDrawer(false);
+    if (m_moreMenu != nullptr && m_moreMenu->isVisible()) {
+        m_moreMenu->close();
+        return;
+    }
     const bool has = !m_currentSessionId.isEmpty();
     for (QPushButton *b : {m_renameAction, m_pinAction, m_exportAction, m_deleteAction}) b->setEnabled(has);
     m_encryptCheck->parentWidget()->setEnabled(has);

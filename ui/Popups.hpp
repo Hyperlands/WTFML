@@ -27,9 +27,12 @@
 
 #include <QColor>
 #include <QPoint>
+#include <QPointer>
 #include <QRect>
 #include <QRectF>
 #include <QString>
+
+#include <functional>
 
 class QApplication;
 class QPainter;
@@ -50,6 +53,33 @@ void paintSurface(QPainter &painter, const QRectF &rect, qreal radius);
 /// 注意：旗标要在显示之前改；已经显示了才来补无边框时只打一条警告，
 /// ui_check 的弹层守卫（`PopupWindowGuard`）会把这块窗报成 FAIL。
 void preparePopup(QWidget *popup);
+
+/// 弹层外部按下的处理策略（由 `installOutsidePressPolicy()` 挂在 `Qt::Popup` 上）。
+///
+/// 根因：Qt 关掉 `Qt::Popup` 时会把框外那记按下重放给光标底下的控件；落回触发按钮就会
+/// 「刚关掉又被 clicked 重开」（闪一下）。必须在 `close()` 之前钉 `Qt::WA_NoMouseReplay`
+///（Qt 关窗那一刻读它，且控件之后收到鼠标事件会清掉，挂在构造里没用）。
+struct OutsidePressPolicy {
+    /// 命中这一下时压掉重放并由本守卫关闭弹层；返回 false 则不压重放。
+    std::function<bool(const QPoint &globalPos)> shouldSuppressReplay;
+    /// 命中并关掉弹层之后再跑的动作（如底栏点另一颗钮时切换面板；可空）。
+    std::function<void(const QPoint &globalPos)> afterDismiss;
+    /// 需要一并钉 `Qt::WA_NoMouseReplay` 的底层承接控件（如委托自绘按钮所在的 viewport；可空）。
+    QPointer<QWidget> replayHost;
+    /// 未命中 `shouldSuppressReplay` 的框外按下是否仍由守卫直接 `close()`（不压重放）。
+    /// 底栏面板等需兼顾直接 sendEvent 的场景传 true；普通弹层/菜单留 false，交回 Qt 照旧关 + 重放。
+    bool closeOnUnclaimed = false;
+};
+
+/// 给 `Qt::Popup`（含 `QMenu`）挂「再点触发控件只收起、不重开」守卫。
+/// 幂等：同一个弹层重复调用时只更新策略，不叠装过滤器。
+void suppressAnchorReplay(QWidget *popup, QWidget *anchor);
+/// 同上，用于委托自绘按钮等没有真实控件的锚点：按全局矩形命中，并对 @p replayHost 一并压重放。
+void suppressAnchorReplay(QWidget *popup, const QRect &anchorGlobal, QWidget *replayHost = nullptr);
+/// 框外任意按下都只关弹层、不重放到底下控件（如覆盖层里的菜单，防止误点返回钮）。
+void suppressOutsideReplay(QWidget *popup);
+/// 通用入口：自定义外部按下命中判据与关后回调（如底栏多面板切换）。
+void installOutsidePressPolicy(QWidget *popup, OutsidePressPolicy policy);
 
 /// 自己弹一条提示（列表代理那种 `QToolTip::showText` 的去处用它）。
 /// 落在 @p globalPos（鼠标）右下方，放不下翻到另一侧；`anchor` 不参与定位，只为调用方不用改。

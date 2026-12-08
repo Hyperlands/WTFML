@@ -11,6 +11,7 @@
 // WheelGuard 住在 MainWindowUI.hpp 里（和 InstanceSettingsDialog.cpp 一样，直接引那一份，
 // 不另外抄一个防护类）。它护的是下面那个「模型」下拉框。
 #include "MainWindowUI.hpp"
+#include "Popups.hpp"
 #include "RoundAvatar.hpp"
 #include "SkinModel.hpp"
 #include "Theme.hpp"
@@ -419,6 +420,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_addAccountButton->setProperty("wtfmlDialogActions", true);
     m_addAccountMenu = new QMenu(m_addAccountButton);
     m_addAccountMenu->setObjectName(addAccountMenuName());
+    Popups::suppressAnchorReplay(m_addAccountMenu, m_addAccountButton);
     m_addAccountMenu->setToolTipsVisible(true);
     m_addMicrosoftAction = m_addAccountMenu->addAction(microsoftAccountText());
     m_addMicrosoftAction->setObjectName(addMicrosoftActionName());
@@ -622,6 +624,10 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     // ---------- 接线 ----------
     connect(m_closeButton, &QPushButton::clicked, this, &QDialog::close);
     connect(m_addAccountButton, &QPushButton::clicked, this, [this] {
+        if (m_addAccountMenu->isVisible()) {
+            m_addAccountMenu->close();
+            return;
+        }
         m_addAccountMenu->popup(m_addAccountButton->mapToGlobal(QPoint(0, m_addAccountButton->height() + 4)));
     });
     connect(m_addMicrosoftAction, &QAction::triggered, this, &AccountSkinDialog::loginRequested);

@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "AgentPageParts.hpp"
 #include "Popups.hpp"
 #include "ElidedLabel.hpp"
 #include "PresetManagePage.hpp"
@@ -1224,6 +1225,243 @@ int UiPopupCheck(QApplication &app) {
             }
         }
         overlay.closeOverlay();
+    }
+
+    // ---------- 弹层再点触发按钮只收起、不重开（Popups::suppressAnchorReplay / suppressOutsideReplay / installOutsidePressPolicy） ----------
+    {
+        QWidget host;
+        host.setGeometry(100, 100, 460, 260);
+        auto *trigger = new QPushButton(QStringLiteral("触发按钮"), &host);
+        trigger->setGeometry(20, 20, 120, 34);
+        auto *other = new QPushButton(QStringLiteral("其他按钮"), &host);
+        other->setGeometry(220, 20, 120, 34);
+        host.show();
+        host.activateWindow();
+        app.processEvents();
+
+        // 走窗口系统路径投递按下 + 松开：覆盖 Qt 真实的 activePopupWidget 关闭与鼠标重放链路。
+        // QWindowSystemInterface 处于 QPA 层，接收的是物理（设备）坐标，缩放比不为 1 时需乘以 DPR。
+        const auto clickAtGlobal = [&](const QPoint &globalPos) {
+            QWindow *pressWin = nullptr;
+            if (QWidget *activePopup = QApplication::activePopupWidget();
+                activePopup != nullptr && activePopup->windowHandle() != nullptr) {
+                pressWin = activePopup->windowHandle();
+            } else {
+                pressWin = host.windowHandle();
+            }
+            const qreal pressDpr = pressWin->devicePixelRatio();
+            const QPointF pressLocal = QPointF(pressWin->mapFromGlobal(globalPos)) * pressDpr;
+            QWindowSystemInterface::handleMouseEvent(
+                pressWin, pressLocal, QPointF(globalPos) * pressDpr, Qt::LeftButton, Qt::LeftButton,
+                QEvent::MouseButtonPress);
+            for (int i = 0; i < 3; ++i) app.processEvents();
+
+            QWindow *releaseWin = host.windowHandle();
+            if (QWidget *activePopup = QApplication::activePopupWidget();
+                activePopup != nullptr && activePopup->windowHandle() != nullptr) {
+                releaseWin = activePopup->windowHandle();
+            }
+            const qreal releaseDpr = releaseWin->devicePixelRatio();
+            const QPointF releaseLocal = QPointF(releaseWin->mapFromGlobal(globalPos)) * releaseDpr;
+            QWindowSystemInterface::handleMouseEvent(
+                releaseWin, releaseLocal, QPointF(globalPos) * releaseDpr, Qt::NoButton, Qt::LeftButton,
+                QEvent::MouseButtonRelease);
+            for (int i = 0; i < 3; ++i) app.processEvents();
+        };
+
+        const QPoint triggerCenter = trigger->mapToGlobal(trigger->rect().center());
+        const QPoint otherCenter = other->mapToGlobal(other->rect().center());
+
+        // 1) 普通 Qt::Popup + suppressAnchorReplay(popup, button)
+        {
+            auto *popup = new QFrame(&host, Qt::Popup);
+            Popups::preparePopup(popup);
+            Popups::suppressAnchorReplay(popup, trigger);
+            popup->resize(180, 100);
+            int openCount = 0;
+            QObject scope;
+            QObject::connect(trigger, &QPushButton::clicked, &scope, [&] {
+                ++openCount;
+                popup->move(trigger->mapToGlobal(QPoint(0, trigger->height() + 6)));
+                popup->show();
+            });
+
+            clickAtGlobal(triggerCenter);
+            expect(popup->isVisible() && openCount == 1,
+                   "suppressAnchorReplay(Qt::Popup)：首次点击触发按钮打开弹层",
+                   QStringLiteral("visible=%1 openCount=%2").arg(popup->isVisible()).arg(openCount));
+
+            clickAtGlobal(triggerCenter);
+            expect(!popup->isVisible() && openCount == 1,
+                   "suppressAnchorReplay(Qt::Popup)：弹层开着时再点触发按钮只收起、不重开",
+                   QStringLiteral("visible=%1 openCount=%2").arg(popup->isVisible()).arg(openCount));
+
+            clickAtGlobal(triggerCenter);
+            expect(popup->isVisible() && openCount == 2,
+                   "suppressAnchorReplay(Qt::Popup)：收起后再点触发按钮可正常重新打开",
+                   QStringLiteral("visible=%1 openCount=%2").arg(popup->isVisible()).arg(openCount));
+
+            // 快速双击事件同样压重放、只收起。
+            QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(popup->mapFromGlobal(triggerCenter)),
+                            QPointF(triggerCenter), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(popup, &dbl);
+            app.processEvents();
+            expect(!popup->isVisible() && openCount == 2,
+                   "suppressAnchorReplay(Qt::Popup)：快速双击锚点只收起、不重开",
+                   QStringLiteral("visible=%1 openCount=%2").arg(popup->isVisible()).arg(openCount));
+
+            // 点别处照旧关闭弹层。
+            clickAtGlobal(triggerCenter);
+            expect(popup->isVisible() && openCount == 3,
+                   "suppressAnchorReplay(Qt::Popup)：重新打开后准备验点别处关闭");
+            clickAtGlobal(otherCenter);
+            expect(!popup->isVisible(),
+                   "suppressAnchorReplay(Qt::Popup)：点弹层外其他位置照旧关闭");
+            delete popup;
+        }
+
+        // 2) QMenu::popup() + suppressAnchorReplay(menu, button)
+        {
+            auto *menu = new QMenu(trigger);
+            menu->addAction(QStringLiteral("条目一"));
+            menu->addAction(QStringLiteral("条目二"));
+            Popups::suppressAnchorReplay(menu, trigger);
+            int openCount = 0;
+            QObject scope;
+            QObject::connect(trigger, &QPushButton::clicked, &scope, [&] {
+                ++openCount;
+                menu->popup(trigger->mapToGlobal(QPoint(0, trigger->height() + 4)));
+            });
+
+            clickAtGlobal(triggerCenter);
+            expect(menu->isVisible() && openCount == 1,
+                   "suppressAnchorReplay(QMenu)：首次点击触发按钮弹出菜单",
+                   QStringLiteral("visible=%1 openCount=%2").arg(menu->isVisible()).arg(openCount));
+
+            clickAtGlobal(triggerCenter);
+            expect(!menu->isVisible() && openCount == 1,
+                   "suppressAnchorReplay(QMenu)：菜单开着时再点触发按钮只收起、不重开",
+                   QStringLiteral("visible=%1 openCount=%2").arg(menu->isVisible()).arg(openCount));
+
+            clickAtGlobal(triggerCenter);
+            expect(menu->isVisible() && openCount == 2,
+                   "suppressAnchorReplay(QMenu)：收起后再点触发按钮可重新打开",
+                   QStringLiteral("visible=%1 openCount=%2").arg(menu->isVisible()).arg(openCount));
+            menu->close();
+            app.processEvents();
+            delete menu;
+        }
+
+        // 3) 矩形锚点 + replayHost（委托自绘按钮场景）
+        {
+            auto *popup = new QFrame(&host, Qt::Popup);
+            Popups::preparePopup(popup);
+            const QRect anchorRect(trigger->mapToGlobal(QPoint(0, 0)), trigger->size());
+            Popups::suppressAnchorReplay(popup, anchorRect, trigger);
+            popup->resize(160, 80);
+            int triggerClicks = 0;
+            QObject scope;
+            QObject::connect(trigger, &QPushButton::clicked, &scope, [&] { ++triggerClicks; });
+            popup->move(trigger->mapToGlobal(QPoint(0, trigger->height() + 6)));
+            popup->show();
+            app.processEvents();
+
+            clickAtGlobal(triggerCenter);
+            expect(!popup->isVisible() && triggerClicks == 0,
+                   "suppressAnchorReplay(QRect, replayHost)：命中锚点矩形只收起、不重放到底层控件",
+                   QStringLiteral("visible=%1 clicks=%2").arg(popup->isVisible()).arg(triggerClicks));
+            delete popup;
+        }
+
+        // 4) suppressOutsideReplay（覆盖层内菜单：点框外别处也只关弹层、不误触底下按钮）
+        {
+            auto *popup = new QFrame(&host, Qt::Popup);
+            Popups::preparePopup(popup);
+            Popups::suppressOutsideReplay(popup);
+            popup->resize(160, 80);
+            int otherClicks = 0;
+            QObject scope;
+            QObject::connect(other, &QPushButton::clicked, &scope, [&] { ++otherClicks; });
+            popup->move(trigger->mapToGlobal(QPoint(0, trigger->height() + 6)));
+            popup->show();
+            app.processEvents();
+
+            clickAtGlobal(otherCenter);
+            expect(!popup->isVisible() && otherClicks == 0,
+                   "suppressOutsideReplay：点框外按钮只关弹层、不重放到底下按钮",
+                   QStringLiteral("visible=%1 otherClicks=%2").arg(popup->isVisible()).arg(otherClicks));
+            delete popup;
+        }
+
+        // 5) installOutsidePressPolicy（底栏多面板切换：命中后压重放并在 close 后跑 afterDismiss）
+        {
+            auto *popup = new QFrame(&host, Qt::Popup);
+            Popups::preparePopup(popup);
+            int otherClicks = 0;
+            int dismissedCount = 0;
+            bool visibleInDismissed = true;
+            Popups::installOutsidePressPolicy(
+                popup,
+                {
+                    [other](const QPoint &g) { return other->rect().contains(other->mapFromGlobal(g)); },
+                    [&](const QPoint &) {
+                        ++dismissedCount;
+                        visibleInDismissed = popup->isVisible();
+                    },
+                    other,
+                    true,
+                });
+            popup->resize(160, 80);
+            QObject scope;
+            QObject::connect(other, &QPushButton::clicked, &scope, [&] { ++otherClicks; });
+            popup->move(trigger->mapToGlobal(QPoint(0, trigger->height() + 6)));
+            popup->show();
+            app.processEvents();
+
+            clickAtGlobal(otherCenter);
+            expect(!popup->isVisible() && dismissedCount == 1 && !visibleInDismissed && otherClicks == 0,
+                   "installOutsidePressPolicy：命中另一锚点时先关弹层再调 afterDismiss 且不重放",
+                   QStringLiteral("visible=%1 dismissed=%2 visInCb=%3 otherClicks=%4")
+                       .arg(popup->isVisible()).arg(dismissedCount)
+                       .arg(visibleInDismissed).arg(otherClicks));
+            delete popup;
+        }
+
+        // 6) 智能体页共用 PopMenu：再点锚点只收起、不重开；Esc 关并把焦点还给锚点
+        {
+            auto *menu = new AgentPageParts::PopMenu(&host, QStringLiteral("testPopMenu"), 200);
+            menu->addRow(QStringLiteral("r1"), QString(), QStringLiteral("选项一"), true);
+            menu->addRow(QStringLiteral("r2"), QString(), QStringLiteral("选项二"), false);
+            int openCount = 0;
+            QObject scope;
+            QObject::connect(trigger, &QPushButton::clicked, &scope, [&] {
+                ++openCount;
+                menu->popBelow(trigger);
+                menu->focusRow();
+            });
+
+            clickAtGlobal(triggerCenter);
+            expect(menu->isVisible() && openCount == 1,
+                   "AgentPageParts::PopMenu：首次点击触发按钮打开",
+                   QStringLiteral("visible=%1 openCount=%2").arg(menu->isVisible()).arg(openCount));
+
+            clickAtGlobal(triggerCenter);
+            expect(!menu->isVisible() && openCount == 1,
+                   "AgentPageParts::PopMenu：开着时再点触发按钮只收起、不重开",
+                   QStringLiteral("visible=%1 openCount=%2").arg(menu->isVisible()).arg(openCount));
+
+            clickAtGlobal(triggerCenter);
+            expect(menu->isVisible() && openCount == 2,
+                   "AgentPageParts::PopMenu：收起后再点可重新打开");
+            QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(menu, &esc);
+            app.processEvents();
+            expect(!menu->isVisible(),
+                   "AgentPageParts::PopMenu：Esc 照旧收起");
+            delete menu;
+        }
+
+        host.hide();
     }
 
     printf("%s %d 项失败\n", failures == 0 ? "PASS" : "FAIL", failures);

@@ -7,6 +7,7 @@
 #include "MainWindowUI.hpp"
 #include "SettingsPageParts.hpp"
 #include "OverlayHost.hpp"
+#include "Popups.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceFilesPage.hpp"
 #include "TaskCenterPanel.hpp"
@@ -198,8 +199,10 @@ void ConnectionsController::setup() {
                     } else {
                         const QRect more = ListRowDelegate::actionRect(serverList->visualRect(index),
                                                                        ListRowDelegate::Action::More);
+                        const QRect moreGlobal(serverList->viewport()->mapToGlobal(more.topLeft()), more.size());
                         m_owner->m_serverMenu->showFor(
-                            id, serverList->viewport()->mapToGlobal(more.bottomLeft()));
+                            id, serverList->viewport()->mapToGlobal(more.bottomLeft()),
+                            moreGlobal, serverList->viewport());
                     }
                 });
             }
@@ -396,6 +399,8 @@ void ConnectionsController::setup() {
             menu->addAction(MainWindowUI::rowDeleteInstanceTipText(), m_owner,
                             [this, id] { m_owner->confirmDeleteInstance(id); });
             const QRect more = ListRowDelegate::actionRect(tree->visualRect(index), ListRowDelegate::Action::More);
+            const QRect moreGlobal(tree->viewport()->mapToGlobal(more.topLeft()), more.size());
+            Popups::suppressAnchorReplay(menu, moreGlobal, tree->viewport());
             menu->popup(tree->viewport()->mapToGlobal(more.bottomLeft()));
         });
     }
