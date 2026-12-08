@@ -2275,6 +2275,10 @@ void tabularDigits(QWidget *widget) {
 
 void markFoldCard(QPushButton *button) {
     button->setProperty("wtfmlFoldCard", true);
+    QFont font = button->font();
+    font.setPixelSize(textSize(TextRole::Body));
+    font.setWeight(QFont::Normal);
+    button->setFont(font);
     button->installEventFilter(new FoldCardFill(button));
 }
 
@@ -2881,15 +2885,17 @@ QString widgetStyleSheet() {
         "QPushButton[wtfmlFoldRow=\"true\"]:checked { background-color: transparent; color: palette(window-text); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:hover:enabled { background-color: palette(light); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:pressed:enabled { background-color: palette(midlight); }"
-        // 「高级」这种主折叠入口再包一层卡片：细边框 + 强调色标题，和普通设置行区分开。
+        // 「高级」这种主折叠入口再包一层卡片：细边框 + 与同页设置行标题一致的正文字样（14px 常规 + 正文色），
+        // 右侧「展开 / 收起」状态字保持原样。
         // 底色是设置卡片那份半透明白，分深浅色，由 `markFoldCard()` 画（这份样式表必须与主题无关），
         // 这里各档一律透明，免得落回上面折叠行的悬停 / 按下底色。
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"] {"
         " background-color: transparent; border: 1px solid palette(mid); border-radius: 10px;"
-        " color: palette(link); padding-left: 14px; padding-right: 14px;"
+        " color: palette(window-text); font-size: 14px; font-weight: 400;"
+        " padding-left: 14px; padding-right: 14px;"
         " min-height: 42px; max-height: 42px; }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:checked {"
-        " background-color: transparent; color: palette(link); }"
+        " background-color: transparent; color: palette(window-text); }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:hover:enabled {"
         " background-color: transparent; }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:pressed:enabled {"

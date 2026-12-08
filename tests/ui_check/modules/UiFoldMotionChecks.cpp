@@ -161,7 +161,10 @@ void checkFold(const QString &tag, QWidget *toggle, QWidget *body, QScrollArea *
 /// 当前深浅色），不再是不透明的 palette(base)。取卡片上沿往下一点、横向正中那一格（避开标题和右侧状态字）。
 void checkFoldCardLook(const QString &what, QWidget *card) {
     card->ensurePolished();
-    check(card->font().weight() < QFont::DemiBold, what + QStringLiteral("：卡片标题不加粗"),
+    check(card->font().pixelSize() == Theme::textSize(Theme::TextRole::Body),
+          what + QStringLiteral("：卡片标题字号与同级设置行一致（14px）"),
+          QStringLiteral("pixelSize %1").arg(card->font().pixelSize()));
+    check(card->font().weight() == QFont::Normal, what + QStringLiteral("：卡片标题常规字重（400，不加粗）"),
           QStringLiteral("weight %1").arg(int(card->font().weight())));
     const QImage image = captureWidget(card);
     const QColor got = image.pixelColor(image.width() / 2, 5);
