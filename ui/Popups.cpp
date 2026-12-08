@@ -30,13 +30,16 @@
 #include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QHelpEvent>
+#include <QHoverEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QListView>
 #include <QLinearGradient>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QParallelAnimationGroup>
+#include <QPersistentModelIndex>
 #include <QPixmap>
 #include <QPointer>
 #include <QPropertyAnimation>
@@ -423,15 +426,37 @@ bool hitsTip(const QWidget *widget, const QPoint &globalPos) {
 // tooltip 的调度：进控件 500ms 才出、离开后延一拍收、1 秒内换到相邻控件不等
 // ---------------------------------------------------------------------------
 
+class TooltipDriver;
+QPointer<TooltipDriver> g_tooltipDriver;
+
 class TooltipDriver : public QObject {
 public:
     explicit TooltipDriver(QApplication &app) : QObject(&app) {
         setObjectName(QStringLiteral("wtfmlTooltipDriver"));
+        g_tooltipDriver = this;
         app.installEventFilter(this);
         m_delay.setSingleShot(true);
         m_delay.setInterval(kTooltipDelayMs);
         QObject::connect(&m_delay, &QTimer::timeout, this, [this] {
             if (m_pending.isNull()) {
+                return;
+            }
+            if (!m_pendingView.isNull()) {
+                if (!m_pendingView->isVisible() || !m_pendingView->viewport()->isVisible()) {
+                    return;
+                }
+                const QModelIndex current = m_hasPendingPos
+                    ? m_pendingView->indexAt(m_pendingViewportPos)
+                    : QModelIndex(m_pendingIndex);
+                if (!current.isValid()) {
+                    return;
+                }
+                const QString text = current.data(Qt::ToolTipRole).toString();
+                if (text.isEmpty()) {
+                    return;
+                }
+                const QPoint globalPos = m_hasPendingPos ? m_pendingGlobalPos : QCursor::pos();
+                showItemTip(m_pendingView.data(), current, text, globalPos);
                 return;
             }
             // 等的这 500ms 里鼠标可能已经挪开了（挪到文字之外）：那一刻再量一次。
@@ -445,13 +470,56 @@ public:
         QObject::connect(&m_hideGuard, &QTimer::timeout, this, [this] { hideNow(); });
     }
 
+    /// 供 `Popups::showTooltip()` 登记当前气泡归属的视图条目（包括代理在 helpEvent 里直接弹出的）。
+    void noteShown(const QWidget *anchor, const QPoint &globalPos) {
+        QAbstractItemView *view = itemViewFor(const_cast<QWidget *>(anchor));
+        if (view != nullptr && view->viewport() != nullptr) {
+            m_activeView = view;
+            m_activeIndex = view->indexAt(view->viewport()->mapFromGlobal(globalPos));
+        } else {
+            m_activeView.clear();
+            m_activeIndex = QPersistentModelIndex();
+        }
+    }
+
+    void noteHidden() {
+        m_activeView.clear();
+        m_activeIndex = QPersistentModelIndex();
+    }
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         switch (event->type()) {
+        case QEvent::HoverMove: {
+            auto *widget = qobject_cast<QWidget *>(watched);
+            if (widget == nullptr || !widget->isVisible() || widget == bubble()) {
+                return false;
+            }
+            if (QAbstractItemView *view = itemViewFor(widget)) {
+                auto *hover = static_cast<QHoverEvent *>(event);
+                const QPoint localPos = hover->position().toPoint();
+                handleItemViewHover(view, widget, localPos, widget->mapToGlobal(localPos));
+            }
+            return false;
+        }
         case QEvent::Enter:
         case QEvent::MouseMove: {
             auto *widget = qobject_cast<QWidget *>(watched);
             if (widget == nullptr || !widget->isVisible() || widget == bubble()) {
+                return false;
+            }
+            if (QAbstractItemView *view = itemViewFor(widget)) {
+                if (event->type() == QEvent::MouseMove) {
+                    auto *mouse = static_cast<QMouseEvent *>(event);
+                    handleItemViewHover(view, widget, mouse->position().toPoint(),
+                                        mouse->globalPosition().toPoint());
+                } else if (view->viewport() != nullptr) {
+                    const QPoint globalPos = QCursor::pos();
+                    const QPoint vpPos = view->viewport()->mapFromGlobal(globalPos);
+                    if (view->viewport()->rect().contains(vpPos)) {
+                        handleItemViewHover(view, view->viewport(), vpPos, globalPos);
+                    }
+                }
                 return false;
             }
             // 提示亮着时跟着鼠标走（只挪位置，文字不变）：停在哪就出现在哪。
@@ -467,14 +535,14 @@ protected:
             }
             if (!hitsTip(widget, QCursor::pos())) {
                 // 落在画出来的那截字之外：这一格现在不算悬停（等着的计时也作废）。
-                m_delay.stop();
-                m_pending.clear();
+                clearPending();
                 hideSoon();
                 return false;
             }
             if (event->type() == QEvent::MouseMove && m_pending == widget) {
                 return false;  // 已经在这颗上等着了：别把 500ms 从头再数一遍
             }
+            clearPending();
             m_pending = widget;
             m_hideGuard.stop();
             if (bubble()->isVisible() ||
@@ -495,8 +563,19 @@ protected:
                 return true;
             }
             auto *help = static_cast<QHelpEvent *>(event);
-            const QString text = textAt(widget, help->pos());
+            QAbstractItemView *view = itemViewFor(widget);
+            const QModelIndex itemIndex = view != nullptr
+                ? view->indexAt(viewportPosFor(view, widget, help->pos()))
+                : QModelIndex();
+            const QString text = view != nullptr
+                ? (itemIndex.isValid() ? itemIndex.data(Qt::ToolTipRole).toString() : QString())
+                : widget->toolTip();
             if (text.isEmpty()) {
+                if (view != nullptr && bubble()->isVisible() && m_activeView == view &&
+                    itemIndex != m_activeIndex) {
+                    clearPending();
+                    hideNow();
+                }
                 return false;  // 条目自带的提示由代理自己叫 `showTooltip()`，这里别抢
             }
             if (!hitsTip(widget, help->globalPos())) {
@@ -504,24 +583,48 @@ protected:
             }
             m_delay.stop();
             m_hideGuard.stop();
-            m_pending = widget;
+            m_pending = view != nullptr ? view->viewport() : widget;
             // 位置只看鼠标：`help->globalPos()` 是 Qt 起计时那一刻的坐标，鼠标早挪走了，
             // 照它摆就是提示往回跳一下。
-            Popups::showTooltip(text, QCursor::pos(), widget);
+            if (view != nullptr) {
+                m_pendingView = view;
+                m_pendingIndex = itemIndex;
+                m_pendingViewportPos = viewportPosFor(view, widget, help->pos());
+                m_pendingGlobalPos = help->globalPos();
+                m_hasPendingPos = true;
+                showItemTip(view, itemIndex, text, QCursor::pos());
+            } else {
+                m_pendingView.clear();
+                m_pendingIndex = QPersistentModelIndex();
+                m_hasPendingPos = false;
+                Popups::showTooltip(text, QCursor::pos(), widget);
+            }
             return true;
         }
         case QEvent::Leave:
-            m_delay.stop();
-            m_pending.clear();
-            hideSoon();  // 延一拍：从这一格挪到紧挨着的那一格时，提示原地换字、不收起重弹
+        case QEvent::HoverLeave: {
+            clearPending();
+            auto *widget = qobject_cast<QWidget *>(watched);
+            if (QAbstractItemView *view = itemViewFor(widget);
+                view != nullptr && m_activeView == view) {
+                hideNow();  // 移出列表视口立刻清空条目描述，不留残影
+            } else {
+                hideSoon();  // 延一拍：从这一格挪到紧挨着的那一格时，提示原地换字、不收起重弹
+            }
             return false;
+        }
         case QEvent::Hide:
+            if (watched == bubble()) {
+                return false;
+            }
+            clearPending();
+            hideNow();
+            return false;
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
         case QEvent::Wheel:
         case QEvent::KeyPress:
-            m_delay.stop();
-            m_pending.clear();
+            clearPending();
             hideNow();
             return false;
         default:
@@ -530,22 +633,105 @@ protected:
     }
 
 private:
-    /// 这一格现在该说哪句：条目看 `ToolTipRole`，别的控件看 `toolTip`。
-    static QString textAt(QWidget *widget, const QPoint &pos) {
+    static QAbstractItemView *itemViewFor(QWidget *widget) {
         if (auto *view = qobject_cast<QAbstractItemView *>(widget)) {
-            const QModelIndex index = view->indexAt(pos);
-            return index.isValid() ? index.data(Qt::ToolTipRole).toString() : QString();
+            return view;
         }
-        // 列表 / 树的视口：事件打在 viewport 上，条目要从父级那只 view 问。
-        if (widget->parentWidget() != nullptr) {
+        if (widget != nullptr && widget->parentWidget() != nullptr) {
             if (auto *view = qobject_cast<QAbstractItemView *>(widget->parentWidget())) {
                 if (widget == view->viewport()) {
-                    const QModelIndex index = view->indexAt(pos);
-                    return index.isValid() ? index.data(Qt::ToolTipRole).toString() : QString();
+                    return view;
                 }
             }
         }
-        return widget->toolTip();
+        return nullptr;
+    }
+
+    static QPoint viewportPosFor(QAbstractItemView *view, QWidget *widget, const QPoint &widgetPos) {
+        return widget == view->viewport() ? widgetPos : view->viewport()->mapFrom(widget, widgetPos);
+    }
+
+    void showItemTip(QAbstractItemView *view, const QModelIndex &index, const QString &text,
+                     const QPoint &globalPos) {
+        Popups::showTooltip(text, globalPos, view->viewport());
+        // 以命中时的精确 index 覆盖 noteShown 里的坐标反查，兼容离屏合成事件（真鼠标不在控件上）。
+        m_activeView = view;
+        m_activeIndex = index;
+    }
+
+    /// 列表/树视口内的悬停调度：同视口内换项不触发 Leave/Enter，必须按当前命中的 index 实时切字或清空。
+    void handleItemViewHover(QAbstractItemView *view, QWidget *widget,
+                             const QPoint &localPos, const QPoint &globalPos) {
+        if (view->viewport() == nullptr) {
+            return;
+        }
+        const QPoint vpPos = viewportPosFor(view, widget, localPos);
+        const QModelIndex index = view->indexAt(vpPos);
+        const QString text = index.isValid() ? index.data(Qt::ToolTipRole).toString() : QString();
+
+        if (bubble()->isVisible() && m_activeView == view) {
+            if (!index.isValid() || index != m_activeIndex) {
+                if (text.isEmpty()) {
+                    clearPending();
+                    hideNow();
+                    return;
+                }
+                m_delay.stop();
+                m_hideGuard.stop();
+                m_pending = view->viewport();
+                m_pendingView = view;
+                m_pendingIndex = index;
+                m_pendingViewportPos = vpPos;
+                m_pendingGlobalPos = globalPos;
+                m_hasPendingPos = true;
+                showItemTip(view, index, text, globalPos);
+                return;
+            }
+            if (!text.isEmpty() && bubble()->body() != text) {
+                showItemTip(view, index, text, globalPos);
+            } else {
+                Popups::moveTooltipTo(globalPos);
+            }
+            m_hideGuard.stop();
+            return;
+        }
+
+        if (text.isEmpty()) {
+            if (m_pendingView == view) {
+                clearPending();
+            }
+            return;
+        }
+
+        if (m_pendingView == view && m_pendingIndex == index) {
+            m_pendingViewportPos = vpPos;
+            m_pendingGlobalPos = globalPos;
+            m_hasPendingPos = true;
+            return;
+        }
+
+        m_pending = view->viewport();
+        m_pendingView = view;
+        m_pendingIndex = index;
+        m_pendingViewportPos = vpPos;
+        m_pendingGlobalPos = globalPos;
+        m_hasPendingPos = true;
+        m_hideGuard.stop();
+        if (bubble()->isVisible() ||
+            QDateTime::currentMSecsSinceEpoch() - m_lastHideMs < kTooltipWakeMs) {
+            m_delay.stop();
+            showItemTip(view, index, text, globalPos);
+        } else {
+            m_delay.start();
+        }
+    }
+
+    void clearPending() {
+        m_delay.stop();
+        m_pending.clear();
+        m_pendingView.clear();
+        m_pendingIndex = QPersistentModelIndex();
+        m_hasPendingPos = false;
     }
 
     /// 延一拍再收（见 `kTooltipSwapMs`）。下一格马上出提示的话会把它取消。
@@ -557,6 +743,7 @@ private:
 
     void hideNow() {
         m_hideGuard.stop();
+        noteHidden();
         TooltipBubble *tip = bubble();
         if (tip->isVisible()) {
             tip->stopFade();
@@ -568,6 +755,13 @@ private:
     QTimer m_delay;
     QTimer m_hideGuard;
     QPointer<QWidget> m_pending;
+    QPointer<QAbstractItemView> m_pendingView;
+    QPersistentModelIndex m_pendingIndex;
+    QPoint m_pendingViewportPos;
+    QPoint m_pendingGlobalPos;
+    bool m_hasPendingPos = false;
+    QPointer<QAbstractItemView> m_activeView;
+    QPersistentModelIndex m_activeIndex;
     qint64 m_lastHideMs = 0;
 };
 
@@ -1629,6 +1823,9 @@ void Popups::showTooltip(const QString &text, const QPoint &globalPos, const QWi
     if (!wasVisible) {
         tip->fadeIn(kTooltipFadeMs);
     }
+    if (!g_tooltipDriver.isNull()) {
+        g_tooltipDriver->noteShown(anchor, globalPos);
+    }
 }
 
 void Popups::moveTooltipTo(const QPoint &globalPos) {
@@ -1639,6 +1836,9 @@ void Popups::moveTooltipTo(const QPoint &globalPos) {
 }
 
 void Popups::hideTooltip() {
+    if (!g_tooltipDriver.isNull()) {
+        g_tooltipDriver->noteHidden();
+    }
     TooltipBubble *tip = bubble();
     if (tip->isVisible()) {
         tip->stopFade();

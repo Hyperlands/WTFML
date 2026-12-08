@@ -14,6 +14,7 @@
 #include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QHelpEvent>
+#include <QHoverEvent>
 #include <QInputMethodEvent>
 #include <QPushButton>
 #include <QToolButton>
@@ -347,6 +348,235 @@ int UiPopupCheck(QApplication &app) {
 
         Popups::hideTooltip();
         host.hide();
+    }
+
+    // ---------- ①e #339 列表/树（五个下载页共用层）同视口内连续换悬停项，描述实时跟随、移出清空 ----------
+    {
+        QWidget host;
+        auto *layout = new QVBoxLayout(&host);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *tree = new QTreeWidget(&host);
+        tree->setHeaderHidden(true);
+        tree->setRootIsDecorated(false);
+        tree->setColumnCount(1);
+        tree->setUniformRowHeights(true);
+        auto *delegate = new VersionTreeDelegate(tree, /*leafArrow=*/true, MainWindowUI::resourceTreeIconSize());
+        delegate->setResourceRows(true);
+        tree->setItemDelegate(delegate);
+        tree->setMouseTracking(true);
+        layout->addWidget(tree);
+
+        const QString descA = QStringLiteral("光影 A：柔和体素光照");
+        const QString descB = QStringLiteral("光影 B：高动态泛光");
+        const QString descD = QStringLiteral("光影 D：轻量低配高帧");
+        auto *itemA = new QTreeWidgetItem(tree, QStringList{QStringLiteral("Shader A")});
+        itemA->setToolTip(0, descA);
+        auto *childVer = new QTreeWidgetItem(itemA, QStringList{QStringLiteral("1.21")});  // 子行无描述
+        Q_UNUSED(childVer);
+        auto *itemB = new QTreeWidgetItem(tree, QStringList{QStringLiteral("Shader B")});
+        itemB->setToolTip(0, descB);
+        auto *itemEmpty = new QTreeWidgetItem(tree, QStringList{QStringLiteral("Shader Empty")});
+        Q_UNUSED(itemEmpty);
+        auto *itemD = new QTreeWidgetItem(tree, QStringList{QStringLiteral("Shader D")});
+        itemD->setToolTip(0, descD);
+
+        host.resize(360, 320);
+        host.move(QCursor::pos() + QPoint(200, 200));  // 躲开真鼠标：全程用合成事件
+        host.show();
+        QApplication::processEvents();
+        Popups::hideTooltip();
+        QApplication::processEvents();
+
+        QWidget *vp = tree->viewport();
+        const auto sendMove = [vp](const QPoint &pos) {
+            QMouseEvent ev(QEvent::MouseMove, QPointF(pos), QPointF(vp->mapToGlobal(pos)),
+                           Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(vp, &ev);
+            QApplication::processEvents();
+        };
+        const auto sendHover = [vp](const QPoint &pos) {
+            QHoverEvent ev(QEvent::HoverMove, QPointF(pos), QPointF(vp->mapToGlobal(pos)), QPointF(pos));
+            QApplication::sendEvent(vp, &ev);
+            QApplication::processEvents();
+        };
+        const auto centerOf = [tree](QTreeWidgetItem *it) {
+            return tree->visualItemRect(it).center();
+        };
+
+        expect(tree->hasMouseTracking() && vp->hasMouseTracking(),
+               "#339 资源树及其视口均开启 mouseTracking");
+
+        // 1) 冷启动悬停未满 500ms 时快速换到另一项：到点出的是新项描述，不是旧项。
+        {
+            QElapsedTimer cool;
+            cool.start();
+            while (cool.elapsed() < 1100) {
+                QApplication::processEvents(QEventLoop::AllEvents, 50);
+            }
+            sendMove(centerOf(itemA));
+            const bool early = Popups::tooltipVisible();
+            QElapsedTimer wait;
+            wait.start();
+            while (wait.elapsed() < 150) {
+                QApplication::processEvents(QEventLoop::AllEvents, 30);
+            }
+            sendMove(centerOf(itemB));
+            const bool stillEarly = Popups::tooltipVisible();
+            wait.restart();
+            while (wait.elapsed() < 650) {
+                QApplication::processEvents(QEventLoop::AllEvents, 40);
+            }
+            expect(!early && !stillEarly && Popups::tooltipVisible() && Popups::tooltipText() == descB,
+                   "#339 冷启动 500ms 内快速换项：到点显示新项描述而非旧项",
+                   QStringLiteral("early=%1 stillEarly=%2 vis=%3 text=%4")
+                       .arg(early).arg(stillEarly).arg(Popups::tooltipVisible()).arg(Popups::tooltipText()));
+        }
+
+        // 2) 同视口内不离开、不等 Qt ToolTip 延迟，连续快速换项：描述每步立刻跟随当前项。
+        sendMove(centerOf(itemA));
+        const bool stepA = Popups::tooltipVisible() && Popups::tooltipText() == descA;
+        sendMove(centerOf(itemB));
+        const bool stepB = Popups::tooltipVisible() && Popups::tooltipText() == descB;
+        sendMove(centerOf(itemD));
+        const bool stepD = Popups::tooltipVisible() && Popups::tooltipText() == descD;
+        sendHover(centerOf(itemA));
+        const bool stepHoverA = Popups::tooltipVisible() && Popups::tooltipText() == descA;
+        expect(stepA && stepB && stepD && stepHoverA,
+               "#339 同视口内连续快速切换悬停项（MouseMove / HoverMove）：描述立刻跟随当前项",
+               QStringLiteral("A=%1 B=%2 D=%3 hoverA=%4 cur=%5")
+                   .arg(stepA).arg(stepB).arg(stepD).arg(stepHoverA).arg(Popups::tooltipText()));
+
+        // 3) 移到无描述项 / 展开的子版本行 / 列表底部空白处：立刻清掉上一项的描述，不再卡死残留。
+        sendMove(centerOf(itemEmpty));
+        const bool clearedOnEmpty = !Popups::tooltipVisible() && Popups::tooltipText().isEmpty();
+        // 1 秒唤醒窗口内再划到有描述的 D：无需再等 500ms，立刻切出 D。
+        sendMove(centerOf(itemD));
+        const bool wokeOnD = Popups::tooltipVisible() && Popups::tooltipText() == descD;
+        itemA->setExpanded(true);
+        QApplication::processEvents();
+        sendMove(centerOf(itemA));
+        sendMove(centerOf(childVer));
+        const bool clearedOnChild = !Popups::tooltipVisible();
+        sendMove(centerOf(itemB));
+        const QPoint blankPos(vp->width() / 2, vp->height() - 6);
+        sendMove(blankPos);
+        const bool clearedOnBlank = !Popups::tooltipVisible();
+        expect(clearedOnEmpty && wokeOnD && clearedOnChild && clearedOnBlank,
+               "#339 移到无描述项、子版本行或列表空白处立刻清空旧描述，再划回有描述项即时恢复",
+               QStringLiteral("empty=%1 woke=%2 child=%3 blank=%4")
+                   .arg(clearedOnEmpty).arg(wokeOnD).arg(clearedOnChild).arg(clearedOnBlank));
+
+        // 4) 通过 QEvent::ToolTip 弹出旧项后，再收到无描述项的 QEvent::ToolTip：旧描述同样收掉。
+        {
+            const QPoint posA = centerOf(itemA);
+            QHelpEvent helpA(QEvent::ToolTip, posA, vp->mapToGlobal(posA));
+            QApplication::sendEvent(vp, &helpA);
+            QApplication::processEvents();
+            const bool shownViaHelp = Popups::tooltipVisible() && Popups::tooltipText() == descA;
+            const QPoint posEmpty = centerOf(itemEmpty);
+            QHelpEvent helpEmpty(QEvent::ToolTip, posEmpty, vp->mapToGlobal(posEmpty));
+            QApplication::sendEvent(vp, &helpEmpty);
+            QApplication::processEvents();
+            expect(shownViaHelp && !Popups::tooltipVisible(),
+                   "#339 ToolTip 事件落到无描述项时清掉上一项已显示的气泡",
+                   QStringLiteral("shown=%1 afterVis=%2").arg(shownViaHelp).arg(Popups::tooltipVisible()));
+        }
+
+        // 5) 移出列表视口：立刻清空。
+        sendMove(centerOf(itemB));
+        const bool beforeLeave = Popups::tooltipVisible() && Popups::tooltipText() == descB;
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(vp, &leave);
+        QApplication::processEvents();
+        expect(beforeLeave && !Popups::tooltipVisible() && Popups::tooltipText().isEmpty(),
+               "#339 移出列表后悬停描述立刻清空",
+               QStringLiteral("before=%1 afterVis=%2 text=%3")
+                   .arg(beforeLeave).arg(Popups::tooltipVisible()).arg(Popups::tooltipText()));
+
+        // 6) 列表清空后鼠标仍在视口内移动：旧描述清空，不残留在已销毁条目上。
+        sendMove(centerOf(itemA));
+        const bool beforeClear = Popups::tooltipVisible() && Popups::tooltipText() == descA;
+        tree->clear();
+        QApplication::processEvents();
+        sendMove(QPoint(20, 20));
+        expect(beforeClear && !Popups::tooltipVisible(),
+               "#339 列表清空后在视口内移动立刻清掉旧条目描述",
+               QStringLiteral("before=%1 afterVis=%2").arg(beforeClear).arg(Popups::tooltipVisible()));
+
+        Popups::hideTooltip();
+        host.hide();
+
+        // 7) 端到端覆盖五个真实下载页（模组 / 整合包 / 数据包 / 资源包 / 光影包）的 downloadResourceTrees。
+        QMainWindow dlWindow;
+        MainWindowUI dlUi(&dlWindow);
+        dlWindow.resize(1100, 720);
+        dlWindow.move(QCursor::pos() + QPoint(200, 200));
+        dlWindow.show();
+        if (QTabWidget *tabs = dlUi.getTabWidget()) {
+            tabs->setCurrentIndex(MainWindowUI::downloadTabIndex());
+        }
+        QApplication::processEvents();
+
+        QStackedWidget *dlStack = dlUi.getDownloadStack();
+        const QStringList dlKeys = MainWindowUI::downloadCategoryKeys();
+        int checkedPages = 0;
+        bool allFiveOk = dlStack != nullptr;
+        QString dlFail;
+        for (int i = 0; allFiveOk && i < dlKeys.size(); ++i) {
+            if (i == MainWindowUI::downloadCategoryGameIndex() ||
+                i == MainWindowUI::downloadCategoryServerIndex()) {
+                continue;
+            }
+            const QString key = dlKeys.at(i);
+            QTreeWidget *pageTree = dlUi.getDownloadResourceTree(key);
+            if (pageTree == nullptr || pageTree->viewport() == nullptr) {
+                allFiveOk = false;
+                dlFail = key + QStringLiteral(" 缺树");
+                break;
+            }
+            dlStack->setCurrentIndex(i);
+            QApplication::processEvents();
+            auto *r1 = new QTreeWidgetItem(pageTree, QStringList{key + QStringLiteral("-1")});
+            const QString t1 = key + QStringLiteral(" 第一项简介");
+            r1->setToolTip(0, t1);
+            auto *r2 = new QTreeWidgetItem(pageTree, QStringList{key + QStringLiteral("-2")});
+            const QString t2 = key + QStringLiteral(" 第二项简介");
+            r2->setToolTip(0, t2);
+            QApplication::processEvents();
+
+            QWidget *pvp = pageTree->viewport();
+            const QPoint p1 = pageTree->visualItemRect(r1).center();
+            const QPoint p2 = pageTree->visualItemRect(r2).center();
+            Popups::hideTooltip();
+            QHelpEvent h1(QEvent::ToolTip, p1, pvp->mapToGlobal(p1));
+            QApplication::sendEvent(pvp, &h1);
+            QApplication::processEvents();
+            const bool ok1 = Popups::tooltipVisible() && Popups::tooltipText() == t1;
+
+            QMouseEvent m2(QEvent::MouseMove, QPointF(p2), QPointF(pvp->mapToGlobal(p2)),
+                           Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(pvp, &m2);
+            QApplication::processEvents();
+            const bool ok2 = Popups::tooltipVisible() && Popups::tooltipText() == t2;
+
+            QEvent lv(QEvent::Leave);
+            QApplication::sendEvent(pvp, &lv);
+            QApplication::processEvents();
+            const bool okLeave = !Popups::tooltipVisible() && Popups::tooltipText().isEmpty();
+
+            pageTree->clear();
+            Popups::hideTooltip();
+            if (!ok1 || !ok2 || !okLeave) {
+                allFiveOk = false;
+                dlFail = QStringLiteral("%1 ok1=%2 ok2=%3 leave=%4").arg(key).arg(ok1).arg(ok2).arg(okLeave);
+                break;
+            }
+            ++checkedPages;
+        }
+        expect(allFiveOk && checkedPages == 5,
+               "#339 模组/整合包/数据包/资源包/光影包五个下载页悬停换项均立刻更新、移出清空",
+               QStringLiteral("pages=%1 %2").arg(checkedPages).arg(dlFail));
+        dlWindow.hide();
     }
 
     // ---------- ② 文字按钮不出提示 ----------
