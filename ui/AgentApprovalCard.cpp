@@ -158,7 +158,6 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     layout->addWidget(m_preview);
     m_previewToggle = new QPushButton(tr("展开全文"), this);
     m_previewToggle->setObjectName(QStringLiteral("agentApprovalPreviewToggle"));
-    m_previewToggle->setCursor(Qt::PointingHandCursor);
     m_previewToggle->setFocusPolicy(Qt::StrongFocus);
     m_previewToggle->setAutoDefault(false);
     m_previewToggle->setDefault(false);

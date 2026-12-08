@@ -2299,7 +2299,6 @@ void markSwitch(QCheckBox *box) {
     box->setProperty("wtfmlSwitch", true);
     if (box->accessibleName().isEmpty()) box->setAccessibleName(box->text());
     box->setFixedSize(40, 22);
-    box->setCursor(Qt::PointingHandCursor);
     box->installEventFilter(painter);
 }
 
@@ -2409,7 +2408,6 @@ void markSegmented(QWidget *container, const QList<QPushButton *> &segments) {
         segment->setProperty("wtfmlSegment", true);
         segment->setCheckable(true);
         segment->setFont(f);
-        segment->setCursor(Qt::PointingHandCursor);
         group->addButton(segment);
     }
     new SegmentSlider(container, segments);
@@ -2472,7 +2470,6 @@ void markColorSwatch(QPushButton *button, const QColor &color) {
     markIconButton(button);
     const QSize pinned = button->minimumSize() == button->maximumSize() ? button->minimumSize()
                                                                        : QSize();
-    button->setCursor(Qt::PointingHandCursor);
     button->setProperty(kSwatchColorProperty, color);
     button->setStyleSheet(swatchStyleSheet(color));
     if (pinned.isValid() && pinned.width() < QWIDGETSIZE_MAX && pinned.height() < QWIDGETSIZE_MAX) {
@@ -2502,7 +2499,6 @@ void markColorSwatch(QPushButton *button, const QColor &color) {
 QPushButton *makeFoldRow(QWidget *parent, const QString &title) {
     auto *button = new QPushButton(title, parent);
     button->setCheckable(true);
-    button->setCursor(Qt::PointingHandCursor);
     button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     // 属性选择器把这一颗从通用 QPushButton 那几档里摘出来（那几档的圆角淡底 / 勾上铺色不合折叠行）。
     button->setProperty("wtfmlFoldRow", true);
@@ -2624,7 +2620,6 @@ QWidget *makeNumberStepper(QWidget *parent, QAbstractSpinBox *spin, int spinWidt
     const auto step = [field](const QString &text, const QString &tip) {
         auto *button = new QPushButton(text, field);
         button->setFocusPolicy(Qt::NoFocus);  // Tab 只停在数字框上，−/+ 是它的附件
-        button->setCursor(Qt::PointingHandCursor);
         button->setToolTip(tip);
         button->setAccessibleName(tip);
         button->setFixedWidth(30);

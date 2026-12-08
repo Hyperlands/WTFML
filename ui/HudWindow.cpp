@@ -65,7 +65,6 @@ class RoundButton : public QAbstractButton {
 public:
     explicit RoundButton(int side, QWidget *parent) : QAbstractButton(parent) {
         setFixedSize(side, side);
-        setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
         setFocusPolicy(Qt::TabFocus);
     }
@@ -143,7 +142,6 @@ public:
     explicit InstanceRow(QWidget *parent) : QAbstractButton(parent) {
         setFixedHeight(kRowH);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
         setFocusPolicy(Qt::NoFocus);
     }
@@ -227,12 +225,10 @@ public:
     void setStarting(bool on) {
         m_starting = on;
         on ? m_spin->start() : m_spin->stop();
-        syncCursor();
         update();
     }
     void setStop(bool on) {
         m_stop = on;
-        syncCursor();
         update();
     }
     bool isStop() const { return m_stop; }
@@ -282,8 +278,6 @@ protected:
     }
 
 private:
-    void syncCursor() { setCursor(m_starting && !m_stop ? Qt::ArrowCursor : Qt::PointingHandCursor); }
-
     QVariantAnimation *m_spin = nullptr;
     qreal m_angle = 0.0;
     bool m_starting = false;
@@ -374,7 +368,6 @@ public:
         row->addWidget(m_text, 1);
         expand = new QPushButton(HudWindow::tr("打开完整界面"), this);
         expand->setObjectName(QStringLiteral("hudFailExpand"));
-        expand->setCursor(Qt::PointingHandCursor);
         Theme::markButton(expand, Theme::ButtonKind::Ghost);
         row->addWidget(expand);
         m_timer = new QTimer(this);
@@ -531,7 +524,6 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
         row->addStretch(1);
         auto *download = new QPushButton(QCoreApplication::translate("MainWindowUI", "下载游戏"), m_empty);
         download->setObjectName(QStringLiteral("hudDownload"));
-        download->setCursor(Qt::PointingHandCursor);
         Theme::markButton(download, Theme::ButtonKind::Ghost);
         connect(download, &QPushButton::clicked, this, [this]() {
             collapseList();
@@ -856,7 +848,7 @@ void HudWindow::setAgentConfigured(bool configured) {
 void HudWindow::refreshInput() {
     m_input->setReadOnly(!m_configured);
     m_input->setPlaceholderText(m_configured ? configuredPlaceholder() : AgentPage::unconfiguredPlaceholder());
-    m_input->setCursor(m_configured ? Qt::IBeamCursor : Qt::PointingHandCursor);
+    m_input->setCursor(m_configured ? Qt::IBeamCursor : Qt::ArrowCursor);
     m_hint->setVisible(m_configured);
 }
 

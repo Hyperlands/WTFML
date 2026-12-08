@@ -10,7 +10,6 @@
 ToggleSwitch::ToggleSwitch(QWidget *parent) : QAbstractButton(parent) {
     setCheckable(true);
     // 光标停在上面要看得出来（这一格是可以点的一件事，不是一行文字）。
-    setCursor(Qt::PointingHandCursor);
     // 能用 Tab 走到，空格切换（QAbstractButton 自带）。只给 Tab 焦点：鼠标点它不抢输入框的焦点。
     // 焦点环不用 Fusion 的虚线矩形（它按 sizeHint 铺，比药丸形的控件还大一圈）：
     // paintEvent 里按「键盘焦点」自己画一圈药丸形的环。

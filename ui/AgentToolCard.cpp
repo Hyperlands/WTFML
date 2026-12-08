@@ -154,7 +154,6 @@ AgentAutoExecutedCard::AgentAutoExecutedCard(const AgentView::AutoExecutedCard &
 
     m_undoButton = new QPushButton(this);
     m_undoButton->setObjectName(QStringLiteral("agentAutoExecutedUndoButton"));
-    m_undoButton->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_undoButton, Theme::ButtonKind::Ghost);
     connect(m_undoButton, &QPushButton::clicked, this, [this] {
         if (!m_card.undone && m_card.canUndo) emit undoRequested(m_card.id);

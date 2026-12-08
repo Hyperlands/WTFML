@@ -316,7 +316,6 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     Theme::follow(m_statusErrorLabel, tintError);
     m_retryButton = new QPushButton(retryButtonText(), m_statusErrorRow);
     m_retryButton->setObjectName(retryButtonName());
-    m_retryButton->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_retryButton, Theme::ButtonKind::Ghost);
     errorLayout->addWidget(m_statusErrorLabel, 0);
     errorLayout->addWidget(m_retryButton, 0);

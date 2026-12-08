@@ -168,7 +168,6 @@ QWidget *hbox(QWidget *parent, const QList<QWidget *> &items, int spacing = 8) {
 QPushButton *textButton(const QString &text, QWidget *parent) {
     auto *button = new QPushButton(text, parent);
     Theme::markButton(button, Theme::ButtonKind::Ghost);
-    button->setCursor(Qt::PointingHandCursor);
     QFont font = QApplication::font();  // 按钮用系统字（手写体只留品牌 / 主页大标题 / 页标题 / 空状态）
     font.setPixelSize(Theme::textSize(Theme::TextRole::Body));
     font.setWeight(QFont::Medium);
@@ -326,7 +325,6 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     // 单击（没拖动）才算点：按下与松开在同一点。
     javaPathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     javaPathLabel->setProperty("wtfmlFieldLabel", true);
-    javaPathLabel->setCursor(Qt::PointingHandCursor);
     javaPathLabel->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "点击打开 Java 管理"));
     javaPathLabel->installEventFilter(new LabelClickToButton(javaPathLabel, javaManageButton));
     // 全局这一层挑中的 Java 对不上时直接报错，不替用户换也不问；实例层单独钉的 Java 对不上时会弹框问

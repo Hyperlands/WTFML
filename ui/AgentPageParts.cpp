@@ -182,7 +182,6 @@ PopMenu::PopMenu(QWidget *owner, const QString &name, int width) : QFrame(owner,
 QPushButton *PopMenu::addRow(const QString &name, const QString &icon, const QString &text, bool on, bool danger) {
     auto *b = new QPushButton(text, this);
     b->setObjectName(name);
-    b->setCursor(Qt::PointingHandCursor);
     b->setFocusPolicy(Qt::StrongFocus);
     b->setAutoDefault(false);
     b->setFixedHeight(34);
@@ -216,7 +215,6 @@ QPushButton *PopMenu::addOptionRow(const QString &name, const QString &title,
                                    const QString &description, bool on) {
     auto *b = new QPushButton(this);
     b->setObjectName(name);
-    b->setCursor(Qt::PointingHandCursor);
     b->setFocusPolicy(Qt::StrongFocus);
     b->setAutoDefault(false);
     b->setProperty("on", on);
@@ -433,7 +431,6 @@ QPushButton *iconButton(QWidget *parent, const QString &name, const QString &ico
     b->setFixedSize(side, side);
     b->setToolTip(tip);
     b->setAccessibleName(tip);
-    b->setCursor(Qt::PointingHandCursor);
     const auto tint = [b, icon, glyph] {
         b->setIcon(VersionIcons::line(icon, glyph, Theme::tokens().secondary, icon == QLatin1String("more") ? 2.4 : 1.6));
         b->setIconSize(QSize(glyph, glyph));
@@ -452,7 +449,6 @@ void markRoundButton(QPushButton *button, const QString &icon, const QString &ti
     button->setFixedSize(36, 36);
     button->setToolTip(tip);
     button->setAccessibleName(tip);
-    button->setCursor(Qt::PointingHandCursor);
     const auto tint = [button, icon, kind] {
         const Theme::Tokens t = Theme::tokens();
         // 禁用态：中性按下那档的淡底 + 禁用字色的箭头。全局禁用底（浅色主题近白）落在输入岛上
@@ -510,7 +506,6 @@ void styleCapsule(QPushButton *b, int height, std::function<QColor()> fill, std:
                   std::function<QColor()> ink) {
     Theme::markIconButton(b);
     b->setFixedHeight(height);
-    b->setCursor(Qt::PointingHandCursor);
     const auto apply = [b, height, fill, hover, ink] {
         b->setStyleSheet(QStringLiteral("QPushButton { border: none; border-radius: %1px; padding: 0 12px; background: %2;"
                                         " color: %3; }"

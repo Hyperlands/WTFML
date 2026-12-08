@@ -222,7 +222,6 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     auto *close = new QPushButton(MainWindowUI::taskDetailCloseText(), this);
     close->setObjectName(MainWindowUI::taskDetailCloseName());
     Theme::markButton(close, Theme::ButtonKind::Ghost);
-    close->setCursor(Qt::PointingHandCursor);
     // 关页 = 走覆盖层那条返回路：`reject()` 发 `QDialog::finished`，`showPage()` 接的就是
     // 这一发（返回箭头也只是转成 `reject()`；`execPage()` 那一档同样是它）。
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
@@ -237,7 +236,6 @@ QPushButton *TaskDetailPage::makeActionButton(const QString &text, Action action
     auto *button = new QPushButton(text, this);
     button->setObjectName(objectName);
     Theme::markButton(button, Theme::ButtonKind::Neutral);
-    button->setCursor(Qt::PointingHandCursor);
     connect(button, &QPushButton::clicked, this, [this, action] { requestAction(action); });
     return button;
 }

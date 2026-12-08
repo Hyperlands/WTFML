@@ -89,7 +89,6 @@ QWidget *MainWindowUI::setupDownloadPage() {
         downloadHeaderRefreshButton->setProperty("wtfmlIconOnly", true);
         downloadHeaderRefreshButton->setToolTip(downloadHeaderRefreshText());
         downloadHeaderRefreshButton->setAccessibleName(downloadHeaderRefreshText());
-        downloadHeaderRefreshButton->setCursor(Qt::PointingHandCursor);
         {
             const auto tint = [b = downloadHeaderRefreshButton] {
                 b->setIcon(VersionIcons::line(QStringLiteral("refresh"), 18, Theme::tokens().secondary));
@@ -105,7 +104,6 @@ QWidget *MainWindowUI::setupDownloadPage() {
             source->setObjectName(downloadSourceButtonName());
             source->setProperty("wtfmlComboTrigger", true);
             Theme::markButton(source, Theme::ButtonKind::Ghost);
-            source->setCursor(Qt::PointingHandCursor);
             const auto sync = [this, source] {
                 const QString name = downloadSourceCombo != nullptr ? downloadSourceCombo->currentText() : QString();
                 source->setText(name.isEmpty() ? QCoreApplication::translate("MainWindowUI", "下载源")

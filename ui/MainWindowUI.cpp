@@ -129,7 +129,6 @@ class HomeInstBlock final : public QAbstractButton {
 public:
     explicit HomeInstBlock(QWidget *parent) : QAbstractButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
     }
     QSize sizeHint() const override { return layout() != nullptr ? layout()->sizeHint() : QSize(); }
@@ -331,7 +330,6 @@ public:
     enum class Shape { Pill, Square, Tile, Play, Capsule };
     HeroButton(Shape shape, QWidget *parent) : QPushButton(parent), m_shape(shape) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
     }
     /// 卡片上那颗只在悬停 / 键盘焦点时出现的子控件（设计稿：悬停才出播放钮）。
     void setRevealOnHover(QWidget *child) {
@@ -448,7 +446,6 @@ class HeroLink final : public QPushButton {
 public:
     explicit HeroLink(QWidget *parent) : QPushButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
     }
 
 protected:
@@ -654,7 +651,6 @@ class HomeAccountButton final : public QPushButton {
 public:
     explicit HomeAccountButton(QWidget *parent) : QPushButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         // 高度归 QSS（全局按钮规则带 max-height，C++ 的定高会在 polish 时被冲掉），宽度这里钉。
         setProperty("wtfmlAccountHeader", true);
         setFixedSize(kHomeAccountButtonSize, kHomeAccountButtonSize);
@@ -1563,7 +1559,6 @@ QWidget *MainWindowUI::setupHomePage() {
             button->setCheckable(true);
             button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             button->setProperty("wtfmlHomeQuickTab", true);
-            button->setCursor(Qt::PointingHandCursor);
             QFont tabFont = button->font();
             tabFont.setPixelSize(14);
             button->setFont(tabFont);
@@ -1746,7 +1741,6 @@ QWidget *MainWindowUI::setupInstancePage() {
     instance.left.widget->setVisible(false);
     auto *folderPill = new QPushButton(instance.right.header);
     folderPill->setObjectName(instanceFolderPillName());
-    folderPill->setCursor(Qt::PointingHandCursor);
     folderPill->setProperty("wtfmlFolderPill", true);
     folderPill->setIconSize(QSize(16, 16));
     const auto paintPill = [folderPill]() {
@@ -1833,7 +1827,6 @@ QWidget *MainWindowUI::setupInstancePage() {
         addFolderButton->setObjectName(addFolderButtonName());
         addFolderButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         addFolderButton->setFixedHeight(34);
-        addFolderButton->setCursor(Qt::PointingHandCursor);
         addFolderButton->setIconSize(QSize(16, 16));
         const auto styleAddFolder = [button = addFolderButton] {
             const Theme::Tokens t = Theme::tokens();

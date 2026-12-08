@@ -224,7 +224,6 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
     // 长会话窗口：只画末尾一段消息，更早的点这个按钮再补一页（2000 条一次全摆约 3.8 s）。
     m_loadEarlier = new QPushButton(QCoreApplication::translate("AgentPage", "显示更早的消息"), m_messageHost);
     m_loadEarlier->setObjectName(QStringLiteral("agentLoadEarlier"));
-    m_loadEarlier->setCursor(Qt::PointingHandCursor);
     m_loadEarlier->hide();
     connect(m_loadEarlier, &QPushButton::clicked, this, &AgentPage::loadEarlier);
     m_messageLayout->addWidget(m_loadEarlier, 0, Qt::AlignHCenter);
@@ -249,7 +248,6 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
         h->addWidget(m_noticeText);
         m_noticeAction = new QPushButton(m_notice);
         m_noticeAction->setObjectName(QStringLiteral("agentNoticeAction"));
-        m_noticeAction->setCursor(Qt::PointingHandCursor);
         Theme::markButton(m_noticeAction, Theme::ButtonKind::Ghost);
         m_noticeAction->hide();
         connect(m_noticeAction, &QPushButton::clicked, this, &AgentPage::newSessionRequested);
@@ -306,7 +304,6 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
     // 思考强度：一颗循环胶囊（和 pi 的 /thinking 同一个手感）——点一下换下一档。
     m_reasoningChip = new QPushButton(m_chipBar);
     m_reasoningChip->setObjectName(QStringLiteral("agentReasoningChip"));
-    m_reasoningChip->setCursor(Qt::PointingHandCursor);
     m_reasoningChip->setAccessibleName(QCoreApplication::translate("AgentPage", "思考强度"));
     Theme::markButton(m_reasoningChip, Theme::ButtonKind::Ghost);
     connect(m_reasoningChip, &QPushButton::clicked, this, [this] {
@@ -355,7 +352,6 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
         h->addWidget(label, 1);
         auto *button = new QPushButton(QCoreApplication::translate("AgentPage", "新建会话"), m_longHint);
         button->setObjectName(QStringLiteral("agentLongHintAction"));
-        button->setCursor(Qt::PointingHandCursor);
         Theme::markButton(button, Theme::ButtonKind::Ghost);
         connect(button, &QPushButton::clicked, this, &AgentPage::newSessionRequested);
         h->addWidget(button);
@@ -445,7 +441,6 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
     // 427：未配置时发送位换成这颗「配置 API」，有没有历史对话都在同一处。
     m_configure = new QPushButton(QCoreApplication::translate("AgentPage", "配置 API"), composerRow);
     m_configure->setObjectName(QStringLiteral("agentConfigureButton"));
-    m_configure->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_configure, Theme::ButtonKind::Primary);
     composerBar->addWidget(m_configure);
     composerBar->addWidget(m_send);

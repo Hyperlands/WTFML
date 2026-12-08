@@ -1610,7 +1610,6 @@ void InstanceSettingsDialog::setGroupChoices(const QList<QPair<QString, QString>
         // 随时会变，拿文字当身份必错（和实例页那块「挑目标」浮层同一条）。
         button->setObjectName(groupMenuRowName(m_groupRows.size()));
         button->setStyleSheet(menuEntryStyle(m_groupMenu->palette()));
-        button->setCursor(Qt::PointingHandCursor);
         const int index = m_groupRows.size();
         connect(button, &QPushButton::clicked, this, [this, index]() { chooseGroup(index); });
         box->addWidget(button);

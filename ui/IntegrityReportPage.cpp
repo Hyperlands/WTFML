@@ -87,14 +87,12 @@ IntegrityReportPage::IntegrityReportPage(QWidget *parent) : QDialog(parent) {
     auto *close = new QPushButton(MainWindowUI::integrityReportCloseText(), this);
     close->setObjectName(MainWindowUI::integrityReportCloseName());
     Theme::markButton(close, Theme::ButtonKind::Neutral);
-    close->setCursor(Qt::PointingHandCursor);
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
     actions->addWidget(close);
     actions->addStretch(1);
     m_copyButton = new QPushButton(MainWindowUI::integrityReportCopyText(), this);
     m_copyButton->setObjectName(MainWindowUI::integrityReportCopyName());
     Theme::markButton(m_copyButton, Theme::ButtonKind::Ghost);
-    m_copyButton->setCursor(Qt::PointingHandCursor);
     connect(m_copyButton, &QPushButton::clicked, this,
             [this] { requestAction(Action::CopyReport); });
     actions->addWidget(m_copyButton);
@@ -102,7 +100,6 @@ IntegrityReportPage::IntegrityReportPage(QWidget *parent) : QDialog(parent) {
     m_repairButton->setObjectName(MainWindowUI::integrityReportRepairName());
     // 这一页唯一的主动作就是"补文件"（Primary = 主题色实底 + 白字）。
     Theme::markButton(m_repairButton, Theme::ButtonKind::Primary);
-    m_repairButton->setCursor(Qt::PointingHandCursor);
     connect(m_repairButton, &QPushButton::clicked, this, [this] { requestAction(Action::Repair); });
     actions->addWidget(m_repairButton);
     m_box->addLayout(actions);

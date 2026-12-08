@@ -136,7 +136,6 @@ void InstanceSettingsDialog::popUpServerMenu(QTreeWidgetItem *item, const QPoint
         auto *button = new QPushButton(text, menu);
         button->setObjectName(name);
         button->setStyleSheet(menuEntryStyle(menu->palette()));
-        button->setCursor(Qt::PointingHandCursor);
         button->setEnabled(enabled);
         connect(button, &QPushButton::clicked, this, [menu, action = std::move(action)] {
             menu->close();

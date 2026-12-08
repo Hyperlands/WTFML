@@ -247,9 +247,6 @@ public:
           m_item(item), m_index(index), m_handlerRevision(handlerRevision),
           m_parentPalette(parent->palette()), m_parentFont(parent->font()) {
         setAcceptDrops(!item.queueGroup.isEmpty() && item.state == TaskCenter::State::Queued && bool(m_onDrop));
-        if (m_onActivate) {
-            setCursor(Qt::PointingHandCursor);
-        }
         setObjectName(MainWindowUI::taskCenterPanelRowName(index));
         // 行是谁：面板里认这一行靠它（行号会随着"清掉一条已完成"整体挪位，钥匙不会）。
         // 这个角色只有一个读者 —— `MainWindow` 那边按 `Item::key` 喂进来；
@@ -323,7 +320,6 @@ public:
         if (item.capabilities.cancel && onRowAction) {
             auto *cancel = new QPushButton(MainWindowUI::taskCenterPanelRowCancelText(), this);
             cancel->setObjectName(MainWindowUI::taskCenterPanelRowCancelName(index));
-            cancel->setCursor(Qt::PointingHandCursor);
             cancel->setFlat(true);
             applyMutedFont(cancel, -1);
             const QString key = item.key;
@@ -446,7 +442,6 @@ public:
         for (QWidget *child : findChildren<QWidget *>()) {
             if (qobject_cast<QPushButton *>(child) || dynamic_cast<TaskDragHandle *>(child)) continue;
             child->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-            child->setCursor(Qt::PointingHandCursor);
             child->installEventFilter(this);
         }
     }

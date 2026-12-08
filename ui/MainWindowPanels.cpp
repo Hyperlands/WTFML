@@ -681,7 +681,6 @@ public:
         // 行尾那颗齿轮按自己的 24 来（报一句见 `Theme::markIconButton()`：`min-height`
         // 连 `setFixedSize()` 都拦不住）。
         Theme::markIconButton(gear);
-        gear->setCursor(Qt::PointingHandCursor);
         gear->setToolTip(row.assistant
                              ? QCoreApplication::translate("MainWindowUI", "更多操作。内置条目无法移除或删除。")
                              : QCoreApplication::translate("MainWindowUI", "更多操作"));
@@ -810,7 +809,6 @@ public:
             button->setToolTip(protectedFolder
                                    ? QCoreApplication::translate("MainWindowUI", "默认游戏目录，此项操作不可用")
                                    : MainWindowUI::folderActionTooltip(a));
-            button->setCursor(Qt::PointingHandCursor);
             QObject::connect(button, &QPushButton::clicked, button,
                              [dispatch, a]() { dispatch(a); });
             box->addWidget(button);
@@ -963,7 +961,6 @@ public:
             // "能点时说什么 / 不能点时说什么"。
             button->setEnabled(MainWindowUI::groupActionEnabled(a, row));
             button->setToolTip(MainWindowUI::groupActionTooltip(a, row));
-            button->setCursor(Qt::PointingHandCursor);
             QObject::connect(button, &QPushButton::clicked, button, [dispatch, a]() { dispatch(a); });
             box->addWidget(button);
         }
@@ -1009,7 +1006,6 @@ public:
             button->setToolTip(row.containsSelected
                                    ? QCoreApplication::translate("MainWindowUI", "所选实例已在此分组中")
                                    : QCoreApplication::translate("MainWindowUI", "将此实例移入此分组"));
-            button->setCursor(Qt::PointingHandCursor);
             const QString groupId = row.groupId;
             QObject::connect(button, &QPushButton::clicked, button,
                              [dispatch, groupId]() { dispatch(groupId); });
@@ -1201,7 +1197,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     // （"文字和箭头挤在一起、显示不全"），鼠标划过时那块
     // 高亮框也成了一长条。宽度钉死 + 高度铺满，这一格才真的是"占住底栏那一块"。
     runStateButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    runStateButton->setCursor(Qt::PointingHandCursor);
     runStateButton->setToolTip(MainWindowUI::bottomBarRunPanelTip());
     applyBottomBarButtonStyle(runStateButton, bottomBar->palette());
     QHBoxLayout *runStateRow = new QHBoxLayout(runStateButton);
@@ -1231,7 +1226,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     taskSummaryButton->setObjectName(taskSummaryButtonName());
     // 竖直方向铺满，理由同另外两颗（QPushButton 默认 Fixed，会让这一格只有一行字那么高）。
     taskSummaryButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    taskSummaryButton->setCursor(Qt::PointingHandCursor);
     taskSummaryButton->setToolTip(MainWindowUI::taskSummaryTip());
     applyBottomBarButtonStyle(taskSummaryButton, bottomBar->palette());
 
@@ -1416,7 +1410,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     accountButton->setFixedWidth(MainWindowUI::bottomBarAccountButtonWidth());
     // 竖直方向铺满，理由同左边那颗（默认 Fixed 会让这一格只有一行字那么高）。
     accountButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-    accountButton->setCursor(Qt::PointingHandCursor);
     accountButton->setToolTip(QCoreApplication::translate("MainWindowUI", "查看账号信息"));
     applyBottomBarButtonStyle(accountButton, bottomBar->palette());
     QHBoxLayout *accountRow = new QHBoxLayout(accountButton);
@@ -1439,7 +1432,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     toolboxButton = new RailNavButton(QCoreApplication::translate("MainWindowPanels", "工具箱"), bottomBar);
     toolboxButton->setObjectName(toolboxButtonName());
     toolboxButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-    toolboxButton->setCursor(Qt::PointingHandCursor);
     toolboxButton->setToolTip(QCoreApplication::translate("MainWindowPanels", "工具箱"));
     toolboxButton->setCheckable(true);
     toolboxButton->setAttribute(Qt::WA_Hover, true);
@@ -1944,7 +1936,6 @@ void MainWindowUI::openTaskCenterPanel(const QString &taskKey) {
         auto *closeButton = new QPushButton(QCoreApplication::translate("MainWindowPanels", "关闭"), header);
         closeButton->setObjectName(QStringLiteral("taskCenterPromptClose"));
         Theme::markButton(closeButton, Theme::ButtonKind::Neutral);
-        closeButton->setCursor(Qt::PointingHandCursor);
         QObject::connect(closeButton, &QPushButton::clicked, overlayHost, [this] { overlayHost->dismiss(); });
         headerLayout->addWidget(closeButton);
         workspaceLayout->addWidget(header);
@@ -2286,9 +2277,8 @@ void MainWindowUI::setRunPanelAvailable(bool available) {
     }
     m_runPanelAvailable = available;
     // 点不动的那一格仍收鼠标：悬停要能显示「未运行」（图标轨里这一格没有字，靠它说明状态）。
-    // 点不开由 toggleBottomBarPanel() 里的 m_runPanelAvailable 把住；这里收掉手型指针和悬停 / 按下底色。
+    // 点不开由 toggleBottomBarPanel() 里的 m_runPanelAvailable 把住；这里收掉悬停 / 按下底色。
     // 不用 setEnabled：那会让里面的字跟着变灰；焦点策略也不随状态变。
-    runStateButton->setCursor(available ? Qt::PointingHandCursor : Qt::ArrowCursor);
     runStateButton->setProperty("wtfmlIdle", !available);
     runStateButton->style()->unpolish(runStateButton);
     runStateButton->style()->polish(runStateButton);

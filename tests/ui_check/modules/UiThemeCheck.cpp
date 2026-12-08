@@ -1202,6 +1202,43 @@ int UiThemeCheck(QApplication &app) {
             Theme::setSpec(savedSpec);
             Theme::apply(app);
         }
+        // #324：按钮、开关、分段条、胶囊、色块、折叠行、步进按钮统一为箭头光标；输入框保留 I 形光标。
+        {
+            QWidget host;
+            auto *btn = new QPushButton(QStringLiteral("按钮"), &host);
+            Theme::markButton(btn, Theme::ButtonKind::Primary);
+            auto *chip = new QPushButton(QStringLiteral("胶囊"), &host);
+            Theme::markChipButton(chip);
+            auto *swatch = new QPushButton(&host);
+            Theme::markColorSwatch(swatch, QColor("#457F70"));
+            auto *sw = new QCheckBox(QStringLiteral("开关"), &host);
+            Theme::markSwitch(sw);
+            auto *fold = Theme::makeFoldRow(&host, QStringLiteral("折叠"));
+            auto *segHost = new QWidget(&host);
+            auto *s1 = new QPushButton(QStringLiteral("客户端"), segHost);
+            auto *s2 = new QPushButton(QStringLiteral("服务端"), segHost);
+            Theme::markSegmented(segHost, {s1, s2});
+            auto *spin = new QSpinBox(&host);
+            Theme::makeNumberStepper(&host, spin, 64);
+            auto *lineEdit = new QLineEdit(&host);
+            bool anyHand = false;
+            for (QWidget *w : host.findChildren<QWidget *>()) {
+                if (w->cursor().shape() == Qt::PointingHandCursor) {
+                    anyHand = true;
+                    break;
+                }
+            }
+            expect(!anyHand && btn->cursor().shape() == Qt::ArrowCursor &&
+                       chip->cursor().shape() == Qt::ArrowCursor &&
+                       swatch->cursor().shape() == Qt::ArrowCursor &&
+                       sw->cursor().shape() == Qt::ArrowCursor &&
+                       fold->cursor().shape() == Qt::ArrowCursor &&
+                       s1->cursor().shape() == Qt::ArrowCursor &&
+                       s2->cursor().shape() == Qt::ArrowCursor,
+                   "#324 common themed interactive controls use ArrowCursor and never PointingHandCursor");
+            expect(lineEdit->cursor().shape() == Qt::IBeamCursor,
+                   "#324 text input keeps IBeamCursor");
+        }
         printf("Theme check: %d failure(s)\n", failures);
         return failures == 0 ? 0 : 1;
     

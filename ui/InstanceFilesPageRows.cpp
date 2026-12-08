@@ -456,12 +456,6 @@ void InstanceFilesPage::setHover(const QString &path, RowAction action) {
     QWidget *viewport = m_list->viewport();
     if (before != nullptr) viewport->update(m_list->visualItemRect(before));
     if (QListWidgetItem *now = itemForPath(m_hoverPath)) viewport->update(m_list->visualItemRect(now));
-    // 开关那一格和原来那枚 ToggleSwitch 一样给手形光标（它是一件可以点的事，不是一行字）。
-    if (m_hoverAction == RowAction::Toggle) {
-        viewport->setCursor(Qt::PointingHandCursor);
-    } else {
-        viewport->unsetCursor();
-    }
 }
 
 // ============================================================================

@@ -339,7 +339,6 @@ SlidingTabs::SlidingTabs(QWidget *parent) : QWidget(parent) {
     // 焦点环只在键盘操作时画（F1）：由 Theme 那个焦点过滤器按"最后一次输入是不是键盘"挂 wtfmlKeyboardFocus。
     setProperty("wtfmlFocusRingOwner", true);
     setMouseTracking(true);
-    setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_anim = new QVariantAnimation(this);
     m_anim->setDuration(Theme::segmentSlideMs());

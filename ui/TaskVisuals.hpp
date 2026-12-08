@@ -153,7 +153,6 @@ public:
     explicit ActionOverflow(QWidget *parent, const QString &objectName) {
         m_more = new QPushButton(QCoreApplication::translate("TaskVisuals", "更多…"), parent);
         m_more->setObjectName(objectName);
-        m_more->setCursor(Qt::PointingHandCursor);
         Theme::markButton(m_more, Theme::ButtonKind::Ghost);
         m_menu = new QMenu(m_more);
         m_menu->setObjectName(objectName + QStringLiteral("Menu"));

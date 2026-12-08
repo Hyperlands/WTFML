@@ -319,7 +319,6 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         m_moreButton->setObjectName(moreButtonName());
         m_moreButton->setToolTip(tr("更多操作"));
         m_moreButton->setIcon(VersionIcons::line(QStringLiteral("dots"), 16, Theme::tokens().secondary));
-        m_moreButton->setCursor(Qt::PointingHandCursor);
         Theme::markButton(m_moreButton, Theme::ButtonKind::Ghost);
         auto *menu = new QMenu(m_moreButton);
         Popups::suppressAnchorReplay(menu, m_moreButton);

@@ -167,11 +167,9 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_modelEdit->hide();
     m_refreshModels = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "重新获取"), content);
     m_refreshModels->setObjectName(QStringLiteral("agentRefreshModelsButton"));
-    m_refreshModels->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_refreshModels, Theme::ButtonKind::Ghost);
     m_manualToggle = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "手动填写"), content);
     m_manualToggle->setObjectName(QStringLiteral("agentManualModelButton"));
-    m_manualToggle->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_manualToggle, Theme::ButtonKind::Ghost);
     m_modelNote = captionLabel(content, QStringLiteral("agentModelListNote"));
     m_modelInfo = captionLabel(content, QStringLiteral("agentModelInfo"));
@@ -213,7 +211,6 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_storage = captionLabel(content, QStringLiteral("agentStorageStatus"));
     m_clearKeyButton = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "清除已存密钥"), content);
     m_clearKeyButton->setObjectName(QStringLiteral("agentClearKeyButton"));
-    m_clearKeyButton->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_clearKeyButton, Theme::ButtonKind::Ghost);
     row(service, QStringLiteral("API Key"), fieldWithNote(content, m_secret, m_storage, m_clearKeyButton),
         Placement::Wide);
@@ -347,7 +344,6 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     SettingsGroup *manage = addGroup(QCoreApplication::translate("AgentSettingsPage", "当前配置"));
     m_deleteProfile = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "删除"), content);
     m_deleteProfile->setObjectName(QStringLiteral("agentDeleteProfileButton"));
-    m_deleteProfile->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_deleteProfile, Theme::ButtonKind::Danger);
     row(manage, QCoreApplication::translate("AgentSettingsPage", "删除此配置"), m_deleteProfile, Placement::Natural,
         QCoreApplication::translate("AgentSettingsPage", "连同已保存的密钥一并删除；会话记录保留。"));

@@ -422,7 +422,7 @@ int UiHudChecks(QApplication &app) {
               "未配置：占位文字 == AgentPage::unconfiguredPlaceholder()", input != nullptr ? input->placeholderText() : QString());
         check(AgentPage::unconfiguredPlaceholder() == QCoreApplication::translate("AgentPage", "配置 API 后可输入"),
               "占位文字是智能体页同一条译文");
-        check(input != nullptr && input->cursor().shape() == Qt::PointingHandCursor, "未配置：手形光标");
+        check(input != nullptr && input->cursor().shape() == Qt::ArrowCursor, "未配置：箭头光标（#324）");
         check(hint != nullptr && !hint->isVisible(), "未配置：「Enter 发送」收起");
         if (input != nullptr) {
             leftClick(input);
