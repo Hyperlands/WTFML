@@ -8,10 +8,13 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include "InlineMessage.hpp"
+#include "AgentSecretEdit.hpp"
+#include "Popups.hpp"
 #include "SettingsPageParts.hpp"
 #include <QComboBox>
 #include <QImage>
 #include <QLineEdit>
+#include <QToolButton>
 #include <QVBoxLayout>
 int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
     // ---------- ⑬ 动效那一层 ----------
@@ -654,6 +657,88 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
             check(allAligned && allFeedback,
                   "★★ ⑬ 四类真实按钮（分段条 / 左导航图标 / 胶囊 / 普通按钮）在 1.0x 与 1.5x 按下时文字图标包围框零偏移且保留底色反馈",
                   summary.trimmed());
+        }
+
+        // —— 输入框行尾图标按钮（下拉箭头 / 清除 × / 密码显隐眼睛）按下不叠压暗层 ——
+        {
+            QWidget iconHost;
+            iconHost.resize(360, 180);
+            auto *layout = new QVBoxLayout(&iconHost);
+
+            auto *verCombo = new QComboBox(&iconHost);
+            verCombo->setEditable(true);
+            verCombo->addItems({QStringLiteral("26.3"), QStringLiteral("26.2")});
+            verCombo->setCurrentIndex(-1);
+            verCombo->clearEditText();
+            QAction *arrowAction = Popups::attachComboChevron(verCombo, QStringLiteral("版本"));
+            layout->addWidget(verCombo);
+
+            auto *clearEdit = new QLineEdit(&iconHost);
+            clearEdit->setClearButtonEnabled(true);
+            clearEdit->setText(QStringLiteral("test"));
+            layout->addWidget(clearEdit);
+
+            auto *secretEdit = new AgentSecretEdit(&iconHost);
+            layout->addWidget(secretEdit);
+
+            iconHost.show();
+            QApplication::processEvents();
+
+            QToolButton *arrowBtn = nullptr;
+            for (QToolButton *b : verCombo->lineEdit()->findChildren<QToolButton *>(
+                     QString(), Qt::FindDirectChildrenOnly)) {
+                if (b->defaultAction() == arrowAction) {
+                    arrowBtn = b;
+                    break;
+                }
+            }
+            QToolButton *clearBtn = nullptr;
+            for (QToolButton *b : clearEdit->findChildren<QToolButton *>(
+                     QString(), Qt::FindDirectChildrenOnly)) {
+                if (b->isVisible()) {
+                    clearBtn = b;
+                    break;
+                }
+            }
+            QToolButton *eyeBtn = secretEdit->findChild<QToolButton *>();
+
+            const auto pressNoScrim = [](QToolButton *btn, bool checkPixels, QWidget *host) {
+                if (btn == nullptr || !btn->isVisible()) return false;
+                if (QWidget *parent = btn->parentWidget()) parent->setFocus(Qt::MouseFocusReason);
+                QApplication::processEvents();
+                const QPoint orig = btn->mapTo(host, QPoint(0, 0));
+                const QImage before = checkPixels ? host->grab(QRect(orig, btn->size())).toImage() : QImage();
+                const QPoint c(btn->width() / 2, btn->height() / 2);
+                QMouseEvent mp(QEvent::MouseButtonPress, QPointF(c), QPointF(btn->mapToGlobal(c)),
+                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(btn, &mp);
+                QEventLoop hold;
+                QTimer::singleShot(Anim::pressInMs() + 20, &hold, &QEventLoop::quit);
+                hold.exec();
+                QApplication::processEvents();
+                const bool noEffect = btn->graphicsEffect() == nullptr;
+                bool noDarkBlock = true;
+                if (checkPixels && !before.isNull()) {
+                    const QImage after = host->grab(QRect(orig, btn->size())).toImage();
+                    const QColor bg0 = before.pixelColor(2, 2);
+                    const QColor bg1 = after.pixelColor(2, 2);
+                    noDarkBlock = colorDistance(bg0, bg1) <= 4;
+                }
+                const QPoint outside(-50, -50);
+                QMouseEvent mr(QEvent::MouseButtonRelease, QPointF(outside), QPointF(btn->mapToGlobal(outside)),
+                               Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(btn, &mr);
+                QApplication::processEvents();
+                return noEffect && noDarkBlock;
+            };
+
+            const bool okArrow = pressNoScrim(arrowBtn, true, &iconHost);
+            const bool okClear = pressNoScrim(clearBtn, true, &iconHost);
+            const bool okEye = pressNoScrim(eyeBtn, false, &iconHost);
+            iconHost.hide();
+            check(okArrow && okClear && okEye,
+                  "★★ ⑬ 输入框行尾图标按钮（下拉箭头 / 清除 × / 密码显隐眼睛）按下不挂压暗效果、不出现加深块",
+                  QStringLiteral("箭头=%1 清除=%2 眼睛=%3").arg(okArrow ? 1 : 0).arg(okClear ? 1 : 0).arg(okEye ? 1 : 0));
         }
 
         // —— 换页那一发淡的是**一张定住的图**——

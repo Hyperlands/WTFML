@@ -21,6 +21,7 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QLayout>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
@@ -691,6 +692,21 @@ void pressUp(QAbstractButton *button) {
                 [effect](qreal value) { effect->setScrim(value); });
 }
 
+/// 输入框内嵌的图标按钮（QLineEditIconButton：下拉箭头、清除 ×、搜索放大镜等）及显式标记
+/// `wtfmlNoPressScrim` 的行尾图标钮（如密码显隐眼睛）不叠圆角压暗层，仅保留悬停反馈。
+bool skipPressAnimation(const QAbstractButton *button) {
+    if (button == nullptr) {
+        return true;
+    }
+    if (button->property("wtfmlNoPressScrim").toBool()) {
+        return true;
+    }
+    if (qobject_cast<const QLineEdit *>(button->parentWidget()) != nullptr) {
+        return true;
+    }
+    return false;
+}
+
 /**
  * 挂在 `QApplication` 上的那个事件过滤器：谁被按下去就动谁。
  *
@@ -718,7 +734,8 @@ protected:
             return false;
         }
         QAbstractButton *button = buttonUnder(widget);
-        if (button == nullptr || !button->isEnabled() || !button->isVisible()) {
+        if (button == nullptr || !button->isEnabled() || !button->isVisible() ||
+            skipPressAnimation(button)) {
             return false;
         }
 
