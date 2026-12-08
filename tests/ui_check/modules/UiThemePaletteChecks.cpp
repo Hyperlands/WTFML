@@ -1506,7 +1506,7 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             {
                 // 可编辑下拉框里嵌的 QLineEdit 在所有状态（常态 / 悬停 / 聚焦 / 禁用）都不自己铺底，
                 // 只露外层下拉框的圆角底，不叠出直角方形色块。
-                auto *editCombo = new QComboBox(&form);
+                auto *editCombo = new QComboBox(plainCombo->parentWidget());
                 editCombo->setEditable(true);
                 editCombo->addItem(QStringLiteral("1.21.4"));
                 editCombo->setCurrentIndex(-1);
