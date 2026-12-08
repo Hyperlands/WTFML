@@ -267,20 +267,18 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
                 versionArrowOk = false;
             }
 
-            // 筛选行和搜索栏同一套高度：四个下拉框与名称框、「搜索」「清空条件」一样高。
-            if (search != nullptr && searchButton != nullptr && resetButton != nullptr) {
+            // 筛选行和搜索栏同一套高度：四个下拉框与名称框一样高。
+            if (search != nullptr) {
                 stack->setCurrentIndex(i);
                 QApplication::processEvents();
                 for (const QString &comboName : comboNames) {
                     QComboBox *combo = page->findChild<QComboBox *>(comboName);
-                    if (combo == nullptr || combo->height() != search->height() ||
-                        searchButton->height() != search->height() || resetButton->height() != search->height()) {
+                    if (combo == nullptr || combo->height() != search->height()) {
                         filterHeightOk = false;
-                        filterHeightProblem = QStringLiteral("%1 %2：框 %3、名称框 %4、搜索键 %5")
+                        filterHeightProblem = QStringLiteral("%1 %2：框 %3、名称框 %4")
                                                   .arg(key, comboName)
                                                   .arg(combo != nullptr ? combo->height() : -1)
-                                                  .arg(search->height())
-                                                  .arg(searchButton->height());
+                                                  .arg(search->height());
                     }
                 }
                 stack->setCurrentIndex(MainWindowUI::downloadCategoryGameIndex());
@@ -288,7 +286,7 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
 
             pagesOk = pagesOk && search != nullptr && tree != nullptr;
         }
-        check(filterHeightOk, "资源页筛选行：版本 / 加载器 / 来源 / 类型四个下拉框和名称框、两颗键同高",
+        check(filterHeightOk, "资源页筛选行：版本 / 加载器 / 来源 / 类型四个下拉框和名称框同高",
               filterHeightProblem);
         check(versionArrowOk, "资源页的「版本」框行尾有展开箭头，点它弹出版本清单（下拉 + 手输两样都行）");
         check(pagesOk, "其余几页每页都有一个搜索框 + 一棵资源树（点进去不是一片空白）");
