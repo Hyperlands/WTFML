@@ -1511,6 +1511,27 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   "★★ #337 下拉框的 1px 细边收进底色边缘：可见外框和输入框重合、最外 1px 留给焦点环",
                   QStringLiteral("下拉框 上%1 下%2 / 输入框 上%3 下%4 / 细边压在底色里 %5")
                       .arg(comboTop).arg(comboBottom).arg(editTop).arg(editBottom).arg(outlineInside));
+            {
+                // #327：展开着的下拉框，鼠标停在框上时底色仍是展开色（强调淡底），不退回悬停色。
+                // 悬停那条 `:hover:enabled` 有两个伪类，`:on` 单写压不过它。取框右段没有字的一点量。
+                const QPoint probe(plainCombo->width() - 24, plainCombo->height() / 2);
+                const auto probeColor = [&] { return QColor(captureWidgetOn(plainCombo, formBase).pixel(probe)); };
+                plainCombo->setAttribute(Qt::WA_UnderMouse, true);
+                QApplication::processEvents();
+                const QColor hoverOnly = probeColor();
+                plainCombo->showPopup();
+                QApplication::processEvents();
+                const QColor openHover = probeColor();
+                plainCombo->setAttribute(Qt::WA_UnderMouse, false);
+                QApplication::processEvents();
+                const QColor openOnly = probeColor();
+                plainCombo->hidePopup();
+                QApplication::processEvents();
+                check(colorDistance(openHover, openOnly) <= 3 && colorDistance(openOnly, hoverOnly) > 6,
+                      "★★ #327 展开着的下拉框鼠标停在上面：底色是展开色，不退回悬停色（左右不分两截）",
+                      QStringLiteral("展开+悬停 %1 / 只展开 %2 / 只悬停 %3")
+                          .arg(openHover.name(), openOnly.name(), hoverOnly.name()));
+            }
             formHost.hide();
 
             // 数字框 / 下拉框里面**也**有一颗 QLineEdit（`QAbstractSpinBox` 的编辑区、
