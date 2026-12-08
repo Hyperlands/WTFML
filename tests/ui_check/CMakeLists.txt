@@ -335,6 +335,7 @@ add_ui_module(ui_check_loading_state_shots modules/UiLoadingStateShots.cpp UiLoa
 add_ui_module(ui_check_detail_chip_shots modules/UiDetailChipShots.cpp UiDetailChipShots)  # 样张，不进 ctest
 add_ui_module(ui_check_home_greeting_shots modules/UiHomeGreetingShots.cpp UiHomeGreetingShots)  # 样张，不进 ctest
 add_ui_module(ui_check_account_kind_shots modules/UiAccountKindShots.cpp UiAccountKindShots)  # 样张，不进 ctest
+add_ui_module(ui_check_account_fix_shots modules/UiAccountFixShots.cpp UiAccountFixShots)  # 样张，不进 ctest
 add_ui_module(ui_check_popups modules/UiPopupCheck.cpp UiPopupCheck)
 add_ui_module(ui_check_window_chrome modules/UiWindowChromeCheck.cpp UiWindowChromeCheck)
 add_ui_module(ui_check_window_motion modules/UiWindowMotionCheck.cpp UiWindowMotionCheck)
