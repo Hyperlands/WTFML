@@ -452,6 +452,27 @@ QPixmap VersionIcons::chevronUp(int size, const QColor &color) {
     return chevronPixmap(ChevronDir::Up, size, color);
 }
 
+QPixmap VersionIcons::chevronRotated(qreal degrees, int size, const QColor &color) {
+    if (size <= 0) return QPixmap();
+    constexpr qreal kDpr = 2.0;
+    QPixmap pixmap(qRound(size * kDpr), qRound(size * kDpr));
+    pixmap.setDevicePixelRatio(kDpr);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const qreal half = size / 2.0;
+    p.translate(half, half);
+    p.rotate(degrees);
+    p.translate(-half, -half);
+    QPen pen(color);
+    pen.setWidthF(qMax(1.6, size / 7.0));
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    p.setPen(pen);
+    p.drawPolyline(chevronShape(ChevronDir::Down, size));
+    return pixmap;
+}
+
 namespace {
 
 /// ↑ / ↓ 这一对箭头的形状（带杆的实心箭头）—— **只有这一份**，两个方向由 `up` 挑。

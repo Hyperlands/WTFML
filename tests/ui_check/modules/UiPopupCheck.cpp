@@ -1826,6 +1826,96 @@ int UiPopupCheck(QApplication &app) {
                        .arg(oddHost.devicePixelRatioF(), 0, 'f', 2).arg(diffGt12).arg(maxCh));
         }
 
+        // ---------- ⑫ 可编辑下拉框行尾箭头：展开转 180°、收起转回 0°（Esc / 选中 / 点框外 / 再点箭头） ----------
+        {
+            const bool wasAnim = Anim::enabled();
+            Anim::setEnabled(true);
+            QWidget chevronHost;
+            chevronHost.resize(320, 120);
+            auto *editCombo = new QComboBox(&chevronHost);
+            editCombo->setEditable(true);
+            editCombo->addItems({QStringLiteral("26.3"), QStringLiteral("26.2"), QStringLiteral("1.21.4")});
+            editCombo->setCurrentIndex(-1);
+            editCombo->clearEditText();
+            editCombo->setGeometry(20, 20, 160, 36);
+            QAction *arrowAction = Popups::attachComboChevron(editCombo, QStringLiteral("版本"));
+            chevronHost.show();
+            app.processEvents();
+
+            const auto waitUntil = [&app](int ms) {
+                QElapsedTimer t;
+                t.start();
+                while (t.elapsed() < ms) app.processEvents(QEventLoop::AllEvents, 15);
+            };
+            const auto angleOf = [editCombo] { return editCombo->property("wtfmlChevronAngle").toReal(); };
+
+            expect(arrowAction != nullptr && qFuzzyIsNull(angleOf()),
+                   "可编辑下拉框行尾箭头初始朝下（0°）",
+                   QStringLiteral("angle=%1").arg(angleOf(), 0, 'f', 1));
+
+            // 展开 → 150ms 后转到 180°
+            editCombo->showPopup();
+            waitUntil(Popups::openDurationMs() + 60);
+            const qreal openedAngle = angleOf();
+            expect(qAbs(openedAngle - 180.0) < 0.5,
+                   "可编辑下拉框展开后行尾箭头转到朝上（180°）",
+                   QStringLiteral("angle=%1").arg(openedAngle, 0, 'f', 1));
+
+            // 方式 1：按 Esc 收起 → 120ms 后转回 0°
+            if (QWidget *pop = editCombo->view() ? editCombo->view()->window() : nullptr) {
+                QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+                QApplication::sendEvent(pop, &esc);
+            }
+            waitUntil(Popups::closeDurationMs() + 60);
+            const qreal afterEsc = angleOf();
+            expect(qAbs(afterEsc) < 0.5,
+                   "按 Esc 收起下拉弹层后行尾箭头转回朝下（0°）",
+                   QStringLiteral("angle=%1").arg(afterEsc, 0, 'f', 1));
+
+            // 方式 2：点框外（hidePopup 模拟）收起 → 转回 0°
+            editCombo->showPopup();
+            waitUntil(Popups::openDurationMs() + 60);
+            editCombo->hidePopup();
+            waitUntil(Popups::closeDurationMs() + 60);
+            const qreal afterHide = angleOf();
+            expect(qAbs(afterHide) < 0.5,
+                   "点框外/收起下拉弹层后行尾箭头转回朝下（0°）",
+                   QStringLiteral("angle=%1").arg(afterHide, 0, 'f', 1));
+
+            // 方式 3：选中一项收起 → 转回 0°
+            editCombo->showPopup();
+            waitUntil(Popups::openDurationMs() + 60);
+            if (QAbstractItemView *v = editCombo->view()) {
+                const QRect r0 = v->visualRect(v->model()->index(0, 0));
+                const QPoint c0 = r0.center();
+                QMouseEvent mp(QEvent::MouseButtonPress, QPointF(c0), QPointF(v->viewport()->mapToGlobal(c0)),
+                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent mr(QEvent::MouseButtonRelease, QPointF(c0), QPointF(v->viewport()->mapToGlobal(c0)),
+                               Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(v->viewport(), &mp);
+                QApplication::sendEvent(v->viewport(), &mr);
+            }
+            waitUntil(Popups::closeDurationMs() + 60);
+            const qreal afterPick = angleOf();
+            expect(qAbs(afterPick) < 0.5,
+                   "选中一项收起下拉弹层后行尾箭头转回朝下（0°）",
+                   QStringLiteral("angle=%1").arg(afterPick, 0, 'f', 1));
+
+            // 方式 4：再点箭头触发只收起不重开且转回 0°
+            editCombo->showPopup();
+            waitUntil(Popups::openDurationMs() + 60);
+            if (arrowAction != nullptr) arrowAction->trigger();
+            waitUntil(Popups::closeDurationMs() + 60);
+            const bool closedByArrow = editCombo->view() == nullptr || !editCombo->view()->window()->isVisible();
+            const qreal afterArrow = angleOf();
+            expect(closedByArrow && qAbs(afterArrow) < 0.5,
+                   "弹层展开后再点行尾箭头只收起不重开且转回朝下（0°）",
+                   QStringLiteral("closed=%1 angle=%2").arg(closedByArrow ? 1 : 0).arg(afterArrow, 0, 'f', 1));
+
+            chevronHost.hide();
+            Anim::setEnabled(wasAnim);
+        }
+
         host.hide();
     }
 

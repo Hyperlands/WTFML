@@ -15,9 +15,11 @@
 #include "Glass.hpp"
 #include "GlassPopover.hpp"
 #include "Theme.hpp"
+#include "VersionIcons.hpp"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
+#include <QAction>
 #include <QApplication>
 #include <QBoxLayout>
 #include <QComboBox>
@@ -44,6 +46,7 @@
 #include <QStyleOptionViewItem>
 #include <QTimer>
 #include <QToolButton>
+#include <QVariantAnimation>
 #include <QWindow>
 
 #include <cstring>
@@ -1673,6 +1676,123 @@ bool Popups::isTextButton(const QWidget *widget) {
         return false;
     }
     return !button->text().trimmed().isEmpty();
+}
+
+QAction *Popups::attachComboChevron(QComboBox *combo, const QString &tooltip) {
+    if (combo == nullptr || combo->lineEdit() == nullptr) {
+        return nullptr;
+    }
+    class ComboChevronController final : public QObject {
+    public:
+        ComboChevronController(QComboBox *target, const QString &tip)
+            : QObject(target), m_combo(target) {
+            setObjectName(QStringLiteral("wtfmlComboChevron"));
+            QLineEdit *edit = target->lineEdit();
+            m_action = edit->addAction(QIcon(), QLineEdit::TrailingPosition);
+            if (!tip.isEmpty()) m_action->setToolTip(tip);
+            m_combo->setProperty("wtfmlChevronAngle", 0.0);
+            repaintIcon();
+            Theme::follow(target, [this] { repaintIcon(); });
+            QObject::connect(m_action, &QAction::triggered, this, [this] {
+                if (m_combo.isNull()) return;
+                QWidget *popup = m_combo->view() != nullptr ? m_combo->view()->window() : nullptr;
+                if (popup != nullptr && popup->isVisible()) {
+                    m_combo->hidePopup();
+                } else {
+                    m_combo->showPopup();
+                }
+            });
+            attachViewWatcher();
+        }
+
+        QAction *action() const { return m_action; }
+
+    protected:
+        bool eventFilter(QObject *watched, QEvent *event) override {
+            if (watched == m_view.data()) {
+                if (event->type() == QEvent::Show) {
+                    if (QWidget *popup = m_view->window()) {
+                        if (QToolButton *btn = actionButton()) {
+                            Popups::suppressAnchorReplay(popup, btn);
+                        }
+                    }
+                    animateTo(180.0, kPopupFadeMs);
+                } else if (event->type() == QEvent::Hide) {
+                    animateTo(0.0, kPopupCloseMs);
+                }
+            }
+            return QObject::eventFilter(watched, event);
+        }
+
+    private:
+        void attachViewWatcher() {
+            if (m_combo.isNull()) return;
+            QAbstractItemView *view = m_combo->view();
+            if (view == nullptr || m_view.data() == view) return;
+            if (!m_view.isNull()) m_view->removeEventFilter(this);
+            m_view = view;
+            m_view->installEventFilter(this);
+        }
+
+        QToolButton *actionButton() const {
+            if (m_combo.isNull() || m_combo->lineEdit() == nullptr || m_action == nullptr) return nullptr;
+            for (QToolButton *btn : m_combo->lineEdit()->findChildren<QToolButton *>(
+                     QString(), Qt::FindDirectChildrenOnly)) {
+                if (btn->defaultAction() == m_action) return btn;
+            }
+            return nullptr;
+        }
+
+        void setAngle(qreal degrees) {
+            m_angle = qBound(0.0, degrees, 180.0);
+            if (!m_combo.isNull()) m_combo->setProperty("wtfmlChevronAngle", m_angle);
+            repaintIcon();
+        }
+
+        void animateTo(qreal target, int durationMs) {
+            if (m_anim != nullptr) {
+                m_anim->stop();
+                m_anim->deleteLater();
+                m_anim = nullptr;
+            }
+            if (!Anim::enabled() || qFuzzyCompare(m_angle + 1.0, target + 1.0)) {
+                setAngle(target);
+                return;
+            }
+            auto *anim = new QVariantAnimation(this);
+            anim->setDuration(durationMs);
+            anim->setStartValue(m_angle);
+            anim->setEndValue(target);
+            anim->setEasingCurve(QEasingCurve::OutCubic);
+            QObject::connect(anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+                setAngle(v.toReal());
+            });
+            QObject::connect(anim, &QVariantAnimation::finished, this, [this, target, anim] {
+                if (m_anim == anim) m_anim = nullptr;
+                setAngle(target);
+            });
+            m_anim = anim;
+            anim->start(QAbstractAnimation::DeleteWhenStopped);
+        }
+
+        void repaintIcon() {
+            if (m_action == nullptr) return;
+            m_action->setIcon(QIcon(VersionIcons::chevronRotated(m_angle, 14, Theme::tokens().secondary)));
+        }
+
+        QPointer<QComboBox> m_combo;
+        QPointer<QAbstractItemView> m_view;
+        QAction *m_action = nullptr;
+        QPointer<QVariantAnimation> m_anim;
+        qreal m_angle = 0.0;
+    };
+
+    if (QObject *existing = combo->findChild<QObject *>(
+            QStringLiteral("wtfmlComboChevron"), Qt::FindDirectChildrenOnly)) {
+        return static_cast<ComboChevronController *>(existing)->action();
+    }
+    auto *controller = new ComboChevronController(combo, tooltip);
+    return controller->action();
 }
 
 void Popups::install(QApplication &app) {
