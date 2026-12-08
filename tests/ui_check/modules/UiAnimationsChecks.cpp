@@ -449,6 +449,147 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                   .arg(probe->geometry().x())
                   .arg(probe->geometry().y()));
 
+        // —— 四类真实按钮按下像素位置不变（含 1.5x 分数缩放验证）——
+        // 覆盖：分段条（客户端/服务端/预设）、左侧导航栏图标按钮、筛选胶囊、普通按钮（分组设置…）。
+        // 在真实 PressFilter + AnimEffect 生效下，分别在 1.0x 与 1.5x DPR 渲染常态与按下态，
+        // 比较文字/图标核心像素包围框（不偏移 1px）并验证按下底色有反馈。
+        {
+            QMainWindow pressWindow;
+            MainWindowUI pressUi(&pressWindow);
+            pressWindow.resize(1120, 720);
+            Anim::setEnabled(false);  // 切页不播 PageCurtain 换页动画，避免 8px 抬升干扰按下态测量
+            pressWindow.show();
+            pressUi.getTabWidget()->setCurrentIndex(MainWindowUI::instancesTabIndex());
+            for (int i = 0; i < 4; ++i) QApplication::processEvents();
+            Anim::setEnabled(true);
+
+            QAbstractButton *segBtn = nullptr;
+            for (QPushButton *b : pressWindow.findChildren<QPushButton *>()) {
+                if (b->property("wtfmlSegment").toBool() && !b->isChecked() && b->isVisible()) {
+                    segBtn = b;
+                    break;
+                }
+            }
+            QAbstractButton *railBtn = nullptr;
+            if (TitleBar *tb = pressUi.titleBar()) {
+                for (QAbstractButton *b : tb->findChildren<QAbstractButton *>()) {
+                    if (b->isVisible() && b->objectName() == QLatin1String("titleBarNav2")) {
+                        railBtn = b;
+                        break;
+                    }
+                }
+            }
+            QAbstractButton *chipBtn = pressWindow.findChild<QPushButton *>(
+                MainWindowUI::instanceFilterButtonName(MainWindowUI::InstanceFilterButton::Modded));
+            QAbstractButton *normalBtn = pressUi.getGroupInstanceButton();
+
+            const auto renderButtonAtScale = [&pressWindow](QAbstractButton *btn, qreal dpr) {
+                const QPoint origin = btn->mapTo(&pressWindow, QPoint(0, 0));
+                const QSize fullPx(qCeil(pressWindow.width() * dpr), qCeil(pressWindow.height() * dpr));
+                QPixmap full(fullPx);
+                full.setDevicePixelRatio(dpr);
+                full.fill(Theme::tokens().page);
+                pressWindow.render(&full);
+                const QRect cropPx(qRound(origin.x() * dpr), qRound(origin.y() * dpr),
+                                   qRound(btn->width() * dpr), qRound(btn->height() * dpr));
+                QImage crop = full.copy(cropPx.intersected(QRect(QPoint(0, 0), full.size()))).toImage();
+                crop.setDevicePixelRatio(1.0);
+                return crop;
+            };
+            const auto measureFg = [](const QImage &img, QColor *bgOut) {
+                const QColor bg = img.pixelColor(img.width() / 2, qMin(4, img.height() - 1));
+                if (bgOut) *bgOut = bg;
+                int maxDiff = 0;
+                const int pad = qMax(3, img.height() / 8);
+                for (int y = pad; y < img.height() - pad; ++y) {
+                    for (int x = pad; x < img.width() - pad; ++x) {
+                        const int d = colorDistance(img.pixelColor(x, y), bg);
+                        if (d > maxDiff) maxDiff = d;
+                    }
+                }
+                const int threshold = qMax(30, maxDiff / 2);
+                int minX = img.width(), minY = img.height(), maxX = -1, maxY = -1;
+                for (int y = pad; y < img.height() - pad; ++y) {
+                    for (int x = pad; x < img.width() - pad; ++x) {
+                        if (colorDistance(img.pixelColor(x, y), bg) >= threshold) {
+                            minX = qMin(minX, x);
+                            minY = qMin(minY, y);
+                            maxX = qMax(maxX, x);
+                            maxY = qMax(maxY, y);
+                        }
+                    }
+                }
+                return QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+            };
+
+            struct PressTarget {
+                const char *label;
+                QAbstractButton *button;
+            };
+            const QList<PressTarget> targets{
+                {"分段条", segBtn},
+                {"左导航图标按钮", railBtn},
+                {"筛选胶囊", chipBtn},
+                {"普通按钮", normalBtn},
+            };
+            bool allAligned = true;
+            bool allFeedback = true;
+            QString summary;
+            for (const PressTarget &t : targets) {
+                if (t.button == nullptr || !t.button->isVisible()) {
+                    allAligned = false;
+                    allFeedback = false;
+                    summary += QStringLiteral("%1=缺失 ").arg(QString::fromUtf8(t.label));
+                    continue;
+                }
+                t.button->clearFocus();
+                QApplication::processEvents();
+                for (const qreal dpr : {1.0, 1.5}) {
+                    const QImage beforeImg = renderButtonAtScale(t.button, dpr);
+                    const QPoint center(t.button->width() / 2, t.button->height() / 2);
+                    QMouseEvent pEv(QEvent::MouseButtonPress, QPointF(center),
+                                    QPointF(t.button->mapToGlobal(center)),
+                                    Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(t.button, &pEv);
+                    QEventLoop hold;
+                    QTimer::singleShot(Anim::pressInMs() + 20, &hold, &QEventLoop::quit);
+                    hold.exec();
+                    QApplication::processEvents();
+                    const QImage afterImg = renderButtonAtScale(t.button, dpr);
+                    const QPoint outside(-50, -50);
+                    QMouseEvent rEv(QEvent::MouseButtonRelease, QPointF(outside),
+                                    QPointF(t.button->mapToGlobal(outside)),
+                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                    QApplication::sendEvent(t.button, &rEv);
+                    QEventLoop rel;
+                    QTimer::singleShot(Anim::pressOutMs() + 40, &rel, &QEventLoop::quit);
+                    rel.exec();
+                    QApplication::processEvents();
+
+                    QColor bgBefore, bgAfter;
+                    const QRect rBefore = measureFg(beforeImg, &bgBefore);
+                    const QRect rAfter = measureFg(afterImg, &bgAfter);
+                    const bool aligned = rBefore.isValid() && rAfter.isValid() && rBefore == rAfter;
+                    const int bgDiff = colorDistance(bgBefore, bgAfter);
+                    const bool feedback = bgDiff > 3;
+                    if (!aligned) allAligned = false;
+                    if (!feedback) allFeedback = false;
+                    summary += QStringLiteral("%1@%2x(Δ=%3,%4 框=%5x%6→%7x%8 底差=%9) ")
+                                   .arg(QString::fromUtf8(t.label))
+                                   .arg(dpr, 0, 'f', 1)
+                                   .arg(rAfter.x() - rBefore.x())
+                                   .arg(rAfter.y() - rBefore.y())
+                                   .arg(rBefore.width()).arg(rBefore.height())
+                                   .arg(rAfter.width()).arg(rAfter.height())
+                                   .arg(bgDiff);
+                }
+            }
+            pressWindow.hide();
+            check(allAligned && allFeedback,
+                  "★★ ⑬ 四类真实按钮（分段条 / 左导航图标 / 胶囊 / 普通按钮）在 1.0x 与 1.5x 按下时文字图标包围框零偏移且保留底色反馈",
+                  summary.trimmed());
+        }
+
         // —— 换页那一发淡的是**一张定住的图**——
         //
         // 要求：「服务器列表那栏动画卡卡的」。那一页进页就自动测速、结果一个一个回来，

@@ -11,6 +11,7 @@
 #include <QAbstractItemModel>
 #include <QAbstractScrollArea>
 #include <QApplication>
+#include <QCheckBox>
 #include <QColor>
 #include <QDebug>
 #include <QEasingCurve>
@@ -28,6 +29,8 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QPropertyAnimation>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QScrollBar>
 #include <QSharedPointer>
 #include <QSignalBlocker>
@@ -83,13 +86,32 @@ bool g_enabled = true;
  */
 class AnimEffect : public QGraphicsEffect {
 public:
+    explicit AnimEffect(QWidget *target = nullptr) : m_target(target) {
+        // 默认 m_opacity == 1.0（按钮按下只动 m_scrim）：先关掉 QGraphicsEffect 的离屏拦截，
+        // 改由事件过滤器在控件原生绘制完成后补一层圆角压暗，避免 125%/150% 分数缩放下
+        // sourcePixmap 从 (0,0) 重栅格化导致文字/图标偏移 1 物理像素，也避免 QWidget::render
+        // 调 drawSource() 漏绘。真正需要整块淡入/淡出（m_opacity < 1）时再开启效果。
+        setEnabled(false);
+        if (m_target != nullptr) {
+            m_target->installEventFilter(this);
+        }
+    }
+
     qreal opacity() const { return m_opacity; }
     void setOpacity(qreal value) {
         if (qFuzzyCompare(m_opacity, value)) {
             return;
         }
         m_opacity = value;
-        update();
+        const bool needEffect = m_opacity < 0.999;
+        if (isEnabled() != needEffect) {
+            setEnabled(needEffect);
+        }
+        if (needEffect) {
+            update();
+        } else if (m_target != nullptr) {
+            m_target->update();
+        }
     }
 
     qreal scrim() const { return m_scrim; }
@@ -98,7 +120,11 @@ public:
             return;
         }
         m_scrim = value;
-        update();
+        if (isEnabled()) {
+            update();
+        } else if (m_target != nullptr) {
+            m_target->update();
+        }
     }
 
     /// 这一条就是"不许有元素超出"的那一句：效果的有效范围**就是源矩形自己**
@@ -106,6 +132,20 @@ public:
     QRectF boundingRectFor(const QRectF &sourceRect) const override { return sourceRect; }
 
 protected:
+    bool eventFilter(QObject *obj, QEvent *event) override {
+        if (obj != m_target || event->type() != QEvent::Paint || isEnabled() || m_scrim <= 0.0) {
+            return QGraphicsEffect::eventFilter(obj, event);
+        }
+        if (m_paintingScrim) {
+            return false;
+        }
+        m_paintingScrim = true;
+        QCoreApplication::sendEvent(m_target, event);
+        m_paintingScrim = false;
+        paintPressScrim();
+        return true;
+    }
+
     void draw(QPainter *painter) override {
         QPoint offset;
         const QPixmap source = sourcePixmap(Qt::DeviceCoordinates, &offset,
@@ -140,8 +180,46 @@ protected:
     }
 
 private:
+    void paintPressScrim() {
+        if (m_target == nullptr || m_scrim <= 0.0 ||
+            qobject_cast<QCheckBox *>(m_target) != nullptr ||
+            qobject_cast<QRadioButton *>(m_target) != nullptr ||
+            m_target->objectName() == QLatin1String("titleBarLogo")) {
+            return;
+        }
+        QPainter painter(m_target);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        QColor ink(0, 0, 0);
+        ink.setAlphaF(qBound(0.0, m_scrim, 1.0));
+        painter.setBrush(ink);
+        const QString name = m_target->objectName();
+        const bool flatCaption = name == QLatin1String("titleBarHud") ||
+                                 name == QLatin1String("titleBarMinimize") ||
+                                 name == QLatin1String("titleBarMaximize") ||
+                                 name == QLatin1String("titleBarClose");
+        const bool isSegment = m_target->property("wtfmlSegment").toBool();
+        const bool isStdPush = qobject_cast<QPushButton *>(m_target) != nullptr && !isSegment;
+        const QRectF box = isStdPush
+            ? QRectF(m_target->rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+            : QRectF(m_target->rect());
+        const QVariant customRadius = m_target->property("wtfmlRingRadius");
+        const qreal radius = flatCaption
+            ? 0.0
+            : (customRadius.isValid()
+                   ? customRadius.toReal()
+                   : qMin<qreal>(10.0, qMin(box.width(), box.height()) / 2.0));
+        if (radius > 0.0) {
+            painter.drawRoundedRect(box, radius, radius);
+        } else {
+            painter.fillRect(box, ink);
+        }
+    }
+
+    QPointer<QWidget> m_target;
     qreal m_opacity = 1.0;
     qreal m_scrim = 0.0;
+    bool m_paintingScrim = false;
 };
 
 /// 这个控件上是不是我们的效果；是就返回它，不是（或没有）返回空。
@@ -168,7 +246,7 @@ AnimEffect *ensureEffect(QWidget *widget) {
         // 别人装的效果：不动它，这一发就算了（宁可不动画，也不能把别人的效果顶掉）。
         return nullptr;
     }
-    auto *effect = new AnimEffect;
+    auto *effect = new AnimEffect(widget);
     effect->setObjectName(QLatin1String(kEffectName));
     widget->setGraphicsEffect(effect);
     return effect;
