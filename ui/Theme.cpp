@@ -3113,6 +3113,15 @@ QString widgetStyleSheet() {
         "QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled"
         " { background-color: palette(light); color: palette(link-visited);"
         " border-color: transparent; }"
+        // 可编辑下拉框 / 数字框的内嵌 QLineEdit：常态、悬停、聚焦、禁用一律透明无边，
+        // 压住上面的 QLineEdit 规则，只露外层下拉框 / 数字框自己的圆角底（避免叠出直角色块）。
+        "QAbstractSpinBox QLineEdit, QComboBox QLineEdit"
+        " { background-color: transparent; border: none; border-radius: 0px;"
+        " padding: 0px; margin: 0px; min-height: 0px; max-height: 16777215px; }"
+        "QAbstractSpinBox QLineEdit:hover:enabled, QComboBox QLineEdit:hover:enabled,"
+        " QAbstractSpinBox QLineEdit:focus, QComboBox QLineEdit:focus,"
+        " QAbstractSpinBox QLineEdit:disabled, QComboBox QLineEdit:disabled"
+        " { background-color: transparent; border: none; }"
         // 多行文本框：和输入框同一族（fill-soft 底、透明 3px 边、同圆角），键盘焦点同一圈淡环。
         // 原生框与视口底由 DesignDefaults 撤掉；自己挂了样式表的（聊天输入、日志）照旧以那份为准。
         "QPlainTextEdit, QTextEdit { background-color: palette(base); color: palette(text);"

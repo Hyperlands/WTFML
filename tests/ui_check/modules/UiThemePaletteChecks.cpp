@@ -1504,6 +1504,51 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   QStringLiteral("下拉框 上%1 下%2 / 输入框 上%3 下%4 / 边缘色差 %5")
                       .arg(comboTop).arg(comboBottom).arg(editTop).arg(editBottom).arg(edgeDiff));
             {
+                // 可编辑下拉框里嵌的 QLineEdit 在所有状态（常态 / 悬停 / 聚焦 / 禁用）都不自己铺底，
+                // 只露外层下拉框的圆角底，不叠出直角方形色块。
+                auto *editCombo = new QComboBox(&form);
+                editCombo->setEditable(true);
+                editCombo->addItem(QStringLiteral("1.21.4"));
+                editCombo->setCurrentIndex(-1);
+                editCombo->clearEditText();
+                editCombo->setGeometry(plainCombo->geometry());
+                editCombo->show();
+                QApplication::processEvents();
+                const auto uniformInner = [&](const char *label, QString *detailOut) {
+                    const QImage shot = captureWidgetOn(editCombo, formBase);
+                    const int midY = shot.height() / 2;
+                    // 左端外框底色内侧（x=6 落在圆角填充里、QLineEdit 左边之外）与中央（QLineEdit 内部）应同色。
+                    const QColor outerFill = shot.pixelColor(6, midY);
+                    const QColor innerFill = shot.pixelColor(shot.width() / 2, midY);
+                    const int diff = colorDistance(outerFill, innerFill);
+                    if (detailOut) {
+                        *detailOut += QStringLiteral("%1(外%2/内%3/差%4) ")
+                                          .arg(QString::fromLatin1(label), outerFill.name(), innerFill.name())
+                                          .arg(diff);
+                    }
+                    return diff <= 4;
+                };
+                QString detail;
+                const bool okNormal = uniformInner("常态", &detail);
+                editCombo->setAttribute(Qt::WA_UnderMouse, true);
+                if (editCombo->lineEdit()) editCombo->lineEdit()->setAttribute(Qt::WA_UnderMouse, true);
+                QApplication::processEvents();
+                const bool okHover = uniformInner("悬停", &detail);
+                editCombo->setAttribute(Qt::WA_UnderMouse, false);
+                if (editCombo->lineEdit()) editCombo->lineEdit()->setAttribute(Qt::WA_UnderMouse, false);
+                editCombo->setFocus(Qt::MouseFocusReason);
+                if (editCombo->lineEdit()) editCombo->lineEdit()->setFocus(Qt::MouseFocusReason);
+                QApplication::processEvents();
+                const bool okFocus = uniformInner("聚焦", &detail);
+                editCombo->clearFocus();
+                editCombo->setEnabled(false);
+                QApplication::processEvents();
+                const bool okDisabled = uniformInner("禁用", &detail);
+                delete editCombo;
+                check(okNormal && okHover && okFocus && okDisabled,
+                      "★★ 可编辑下拉框内嵌 QLineEdit 四态均不铺底（框内无直角方形色块）", detail.trimmed());
+            }
+            {
                 // #327：展开着的下拉框，鼠标停在框上时底色仍是展开色（强调淡底），不退回悬停色。
                 // 悬停那条 `:hover:enabled` 有两个伪类，`:on` 单写压不过它。取框右段没有字的一点量。
                 const QPoint probe(plainCombo->width() - 24, plainCombo->height() / 2);
