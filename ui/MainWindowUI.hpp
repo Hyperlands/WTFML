@@ -2977,6 +2977,11 @@ public:
     // （见 LauncherManager 里那两行），界面上不摆这一格。
     static QString launcherBehaviourComboName() { return QStringLiteral("launcherBehaviourCombo"); }
     static QString extraJvmArgsEditName() { return QStringLiteral("extraJvmArgsEdit"); }
+    /// 「启动包装器」（设置页「高级 → JVM 参数」那一组里的第二行）：在 java 前面插一条命令。
+    static QString launchWrapperEditName() { return QStringLiteral("launchWrapperEdit"); }
+    /// 那一行「应用」按钮的提交对象（失焦 / Ctrl+Enter 即存，和上面 JVM 参数同一条规矩）。
+    SettingsParts::CommitOnFocusOut *getLaunchWrapperCommit() const { return launchWrapperCommit; }
+    QLineEdit *getLaunchWrapperEdit() const { return launchWrapperEdit; }
     static QString downloadSourceComboName() { return QStringLiteral("downloadSourceCombo"); }
 
     // ---------- 「同时最多下几个」（并发数预设，在「下载源」那一组里） ----------
@@ -4076,6 +4081,8 @@ private:
     SettingsParts::SlidingTabs *settingsTabs = nullptr;
     SettingsParts::SavedToast *settingsSavedToast = nullptr;
     SettingsParts::CommitOnFocusOut *extraJvmArgsCommit = nullptr;
+    SettingsParts::CommitOnFocusOut *launchWrapperCommit = nullptr;
+    QLineEdit *launchWrapperEdit = nullptr;
     QStackedWidget *settingsCategoryStack = nullptr;
     /// 「游戏」那一页里的两层：版本树 / 安装页（见头文件上面那段）。
     QStackedWidget *gameStack = nullptr;

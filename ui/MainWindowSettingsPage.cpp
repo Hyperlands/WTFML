@@ -468,6 +468,21 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "全局额外参数"), extraJvmArgsEdit, Placement::Wide,
            QCoreApplication::translate("MainWindowSettingsPage", "实例参数优先于全局。"));
 
+    // 「启动包装器」：在 java 前面插一条命令与它的参数（BepInEx / 性能采样器 / 启动脚本
+    // 那一类）。空着 = 不插，启动命令与从前逐字一致。
+    //
+    // 和上面那一格同一个提交时机（失焦 / Ctrl+Enter）：包装参数是**直接拼进命令行**的东西，
+    // 半截输进去的一次启动会拿一个拆不开的包装器去起进程。
+    launchWrapperEdit = new QLineEdit(form);
+    launchWrapperEdit->setObjectName(launchWrapperEditName());
+    launchWrapperEdit->setPlaceholderText(QStringLiteral("\"D:/tools/wrapper.exe\" --flag"));
+    InputSizing::longValue(launchWrapperEdit, "启动包装器：程序与参数，长度不定");  // i18n-ignore
+    launchWrapperCommit = new SettingsParts::CommitOnFocusOut(launchWrapperEdit);
+    addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "启动包装器"), launchWrapperEdit,
+           Placement::Wide,
+           QCoreApplication::translate("MainWindowSettingsPage",
+                                       "在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。"));
+
     SettingsGroup *data = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动器数据"));
     clearLauncherCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清除缓存…"), form);
     clearLauncherCacheButton->setObjectName(QStringLiteral("clearLauncherCacheButton"));

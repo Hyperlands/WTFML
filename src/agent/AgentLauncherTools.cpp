@@ -299,6 +299,7 @@ QStringList AgentLauncherTools::settingsKeys() {
             QStringLiteral("java.autoSelect"),
             QStringLiteral("java.path"),
             QStringLiteral("args.extraJvm"),
+            QStringLiteral("launch.wrapper"),
             QStringLiteral("launch.afterLaunch"),
             QStringLiteral("launch.showGameLog"),
             QStringLiteral("launch.processPriority")};

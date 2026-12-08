@@ -2089,6 +2089,8 @@ void InstanceSettingsDialog::refreshHints() {
                    m_global.javaPath.isEmpty() ? tr("未指定") : m_global.javaPath);
     followOrCustom(extraJvmArgsField(), isCustomChoice(extraJvmArgsField()),
                    m_global.extraJvmArgs.isEmpty() ? tr("未设置") : m_global.extraJvmArgs);
+    followOrCustom(launchWrapperField(), isCustomChoice(launchWrapperField()),
+                   m_global.launchWrapper.isEmpty() ? tr("未设置") : m_global.launchWrapper);
 
     // ---------- 窗口模式 / 窗口大小 ----------
     //
@@ -2189,6 +2191,13 @@ InstanceSettingsDialog::Override InstanceSettingsDialog::override() const {
 
     if (isCustomChoice(extraJvmArgsField())) {
         result.extraJvmArgs = m_extraJvmArgsEdit->text().trimmed();
+    }
+
+    // 包装器：**空串照存**。和上面那一条（以及 javaPath 那条）都不一样，理由写在
+    // .hpp 里 Override::launchWrapper 那段：这一项的空值是一句明确的话（"这个实例不要
+    // 包装器"），抹掉它用户就没办法关掉全局那一份。
+    if (isCustomChoice(launchWrapperField())) {
+        result.launchWrapper = m_launchWrapperEdit->text().trimmed();
     }
 
     // 窗口模式：选「自定义」就把下拉框里当前那一项的**代号**收进去（itemData 存的就是它，
@@ -2334,6 +2343,7 @@ QStringList InstanceSettingsDialog::valueSignature() const {
     inputs.xms = values.xms;
     inputs.autoMemory = values.autoMemory;
     inputs.extraJvmArgs = values.extraJvmArgs;
+    inputs.launchWrapper = values.launchWrapper;
     inputs.windowMode = values.windowMode;
     inputs.windowWidth = values.windowWidth;
     inputs.windowHeight = values.windowHeight;

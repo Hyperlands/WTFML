@@ -74,6 +74,11 @@ struct Input {
     QString program;
     /// 已经展开好的启动参数（和启动器这一趟发的是同一份）。
     QStringList args;
+    /// 启动包装器（`launcher/LaunchWrapper`）：配了它就先写它的程序与参数，再接 java。
+    /// 空 = 没配，写出来的脚本与从前逐字一致。**拆好的值**（程序 + 参数）而不是那一行
+    /// 文本：拆词规矩只有 `LaunchWrapper::parse()` 一处，这里不解释引号。
+    QString wrapperProgram;
+    QStringList wrapperArgs;
     /// 正版那一步取到的令牌；离线时为空。
     QString token;
     /// 离线身份：不带上线用的那几句前言，也不做令牌替换。
@@ -109,6 +114,15 @@ inline QString compose(const Input &input) {
     script += QStringLiteral("cd /d ") +
               quote(QDir::toNativeSeparators(input.dataDir)) +
               QStringLiteral("\r\n");
+    // 包装器那一截：和真启动（`LauncherManager::startGame()`）同一个次序 ——
+    // 包装器自己的参数在前，然后是 java 程序，再是 JVM / 游戏参数。
+    if (!input.wrapperProgram.isEmpty()) {
+        script += quote(QDir::toNativeSeparators(input.wrapperProgram));
+        for (const QString &arg : input.wrapperArgs) {
+            script += QLatin1Char(' ') + quote(arg);
+        }
+        script += QLatin1Char(' ');
+    }
     const QString program = input.program.isEmpty() ? QStringLiteral("java")
                                                     : QDir::toNativeSeparators(input.program);
     script += quote(program);

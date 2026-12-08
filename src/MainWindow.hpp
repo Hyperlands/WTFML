@@ -2093,6 +2093,8 @@ private:
     void exportGameErrorReport(int sessionId);
 
     void onApplyExtraJvmArgsClicked();
+    /// 设置页「启动包装器」那一格提交（失焦 / Ctrl+Enter）。校验与落盘在控制器里。
+    void onApplyLaunchWrapper();
     /// 把「下载源」交给真正发请求的那一层（VersionManager → DownloadManager）。
     /// 启动时读盘、用户在设置页改，两条路都走这一句，别各写一遍。
     void syncDownloadSource();

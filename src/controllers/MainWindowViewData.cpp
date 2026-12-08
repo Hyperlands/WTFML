@@ -524,6 +524,7 @@ JavaSettingsOverride toSettingsOverride(const InstanceSettingsDialog::Override &
     to.xms = from.xms;
     to.autoMemory = from.autoMemory;
     to.extraJvmArgs = from.extraJvmArgs;
+    to.launchWrapper = from.launchWrapper;
     return to;
 }
 

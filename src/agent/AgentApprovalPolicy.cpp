@@ -179,10 +179,15 @@ bool alwaysConfirm(const Agent::ToolCall &call) {
     }
     // D9 诊断命令：默认关，开了也三档逐次确认。
     if (name == QStringLiteral("command.diagnose")) return true;
-    // 底线清单：`java.path` / `args.extraJvm`、`saves/` 下写、`backup.restore`、`instance.repairCore`。
+    // 底线清单：`java.path` / `args.extraJvm` / `launch.wrapper`、`saves/` 下写、
+    // `backup.restore`、`instance.repairCore`。
+    //
+    // NOTE: `launch.wrapper` 和 `args.extraJvm` 同一档：它往 java 前面插一条**任意命令**，
+    // 比一条 JVM 参数更能干坏事。跟着一条走，不然底线清单就等于给这一项开了个口子。
     if (name == QStringLiteral("settings.set")) {
         const QString key = argumentText(call, "key");
-        return key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm");
+        return key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm") ||
+               key == QStringLiteral("launch.wrapper");
     }
     if (name == QStringLiteral("fs.write")) return isWorldPath(argumentText(call, "path"));
     return name == QStringLiteral("backup.restore") || name == QStringLiteral("instance.repairCore");

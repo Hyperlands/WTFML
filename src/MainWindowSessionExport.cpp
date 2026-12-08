@@ -37,6 +37,7 @@
 #include "manage/InstanceFiles.hpp"
 #include "manage/ModpackExport.hpp"
 #include "launcher/LaunchScriptExport.hpp"
+#include "launcher/LaunchWrapper.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
@@ -330,6 +331,14 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
     LaunchScriptExport::Input scriptInput;
     scriptInput.dataDir = AppPaths::minecraftDir();
     scriptInput.program = javaSettings.javaPath;
+    // 包装器：和真启动同一份值、同一套拆词规矩（`LaunchWrapper::parse()`）。导出**不拦**
+    // "包装器程序不在盘上"那一档 —— 脚本可以拷到另一台机器上跑，那台机器上有没有那条
+    // 命令是它的事。真正拦人的是启动那条路（见 LaunchController）。
+    {
+        const LaunchWrapper::Command wrapper = LaunchWrapper::parse(javaSettings.launchWrapper);
+        scriptInput.wrapperProgram = wrapper.program;
+        scriptInput.wrapperArgs = wrapper.args;
+    }
     scriptInput.args = launchArguments(
         versionId, versionJson, javaSettings,
         offlineMode ? token : LaunchScriptCredentials::placeholder(), offlineMode);

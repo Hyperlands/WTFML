@@ -12,6 +12,7 @@
 #include "controllers/InstancePagesController.hpp"
 #include "launcher/AsciiPathAlias.hpp"
 #include "launcher/LauncherManager.hpp"
+#include "launcher/LaunchWrapper.hpp"
 #include "manage/VersionManager.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "settings/GlobalJavaSettings.hpp"
@@ -1079,6 +1080,30 @@ void LaunchController::onStartButtonClicked() {
     //
     // 这三条都发生在 startGame() **返回之前**、同步发出，所以只在这一小段里接一份：
     // 接完立刻断开。游戏跑起来之后的 stderr 也走同一个信号，那种不是"启动失败"。
+    // 包装器：在 java 前面再插一条命令。判据归 `LaunchWrapper`（唯一出处），这里只把
+    // 判出来的原因念给用户。
+    //
+    // NOTE: 判在 `startGame()` **之前**，而不是只靠它里面那一道：那一道会把会话收掉、
+    // 只在日志面板里留一行，而用户点了启动看到的是一句"无法启动"却不知道是包装器坏了。
+    // 这里当场拦下来，原因和"这次按什么参数启动"一起进日志、进程一个都不起。
+    //
+    // NOTE: 两半都要判。`parse()` 管"这一行拆不拆得开"（引号没闭合）；`resolve()` 管
+    // "拆开了能不能用"（程序是空的 / 带空格 / 盘上没有）。后者只有在**真要启动**的
+    // 时候才该拦人：把一条写坏了的包装器留在盘上，不该让导出脚本、别的入口跟着报错。
+    QString wrapperError;
+    const LaunchWrapper::Command wrapper =
+        LaunchWrapper::parse(javaSettings.launchWrapper, &wrapperError);
+    if (wrapperError.isEmpty()) {
+        LaunchWrapper::resolve(wrapper, javaSettings.javaPath, jvmArgs, &wrapperError);
+    }
+    if (!wrapperError.isEmpty()) {
+        const QString reason = tr("无法使用启动包装器：%1").arg(wrapperError);
+        m_owner->appendLog(reason);
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法启动"), reason);
+        failReason = reason;
+        return;
+    }
+
     QString startFailure;
     const QMetaObject::Connection startErrorConnection =
         QObject::connect(m_owner->m_launcherManager, &LauncherManager::processError, m_owner,
@@ -1089,7 +1114,7 @@ void LaunchController::onStartButtonClicked() {
     const int sessionId = m_owner->m_launcherManager->startGame(
         jvmArgs, javaSettings, versionId, m_owner->instanceDisplayName(versionId),
         launchPlayerName, launchPlayerUuid,
-        m_owner->m_settings->processPriority());
+        m_owner->m_settings->processPriority(), wrapper);
     QObject::disconnect(startErrorConnection);
     if (sessionId <= 0 && !startFailure.isEmpty()) {
         // 拦下用户操作的消息一律要弹窗（产品硬约束），并且要把原因写进那件任务 ——

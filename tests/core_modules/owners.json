@@ -65,6 +65,7 @@
   "QuickPlayTests.cpp": "launch",
   "ErrorReportTests.cpp": "launch",
   "LaunchScriptExportTests.cpp": "launch",
+  "LaunchWrapperTests.cpp": "launch",
   "NativesMarkerTests.cpp": "launch",
   "GameExitDiagnosisTests.cpp": "launch",
   "LaunchHistoryTests.cpp": "launch",
