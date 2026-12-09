@@ -412,6 +412,8 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     request.relativePath = relative;
     request.content = content;
     request.strictMode = context.strictEgress || m_strictEgress;
+    // 自动审批 / 完全访问档：实例内已脱敏的只读内容不再逐次确认（严格模式仍逐次）。
+    request.autoApproveReads = context.permissionMode != AgentPermissionMode::Ask;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     AgentApprovalPolicy::Context policy;
     policy.sessionId = context.sessionId;
@@ -454,6 +456,8 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
             : QCoreApplication::translate("AgentLauncherTools",
                                           "不提供本会话放行，每次均需重新确认。"),
         egressObject);
+    // 策略回退到逐次确认的原因贴到卡上：切了自动审批 / 完全访问仍弹卡时，用户能一眼看出原因。
+    AgentApprovalPolicy::annotateApprovalReason(verdict, &result);
     // 平台查询里只有 `resources.search` 做了会话级放行（`decide()` 已在 verdict 上标了）。
     if (verdict.sessionAllowAvailable) {
         result.approval.insert(QStringLiteral("sessionAllowAvailable"), true);

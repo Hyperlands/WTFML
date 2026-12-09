@@ -75,6 +75,11 @@ AgentApprovalPolicy::Context policyContext(const AgentToolContext &context,
     return policy;
 }
 
+/// 自动审批 / 完全访问档：实例内已脱敏的只读内容不再逐次确认（严格模式仍逐次）。
+bool autoApproveReads(const AgentToolContext &context) {
+    return context.permissionMode != AgentPermissionMode::Ask;
+}
+
 /// `workspaceId` 指到的那份实例目录（`<workspace>/versions/<versionId>`）：`fs.read` 与
 /// `fs.write` 带 `workspaceId` 时用同一套解析。失败时把带码的错误写进 @p error。
 bool resolveWorkspaceRoot(const AgentToolContext &context, const QString &workspaceId,
@@ -189,6 +194,7 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
     egressRequest.kind = AgentEgressPolicy::Kind::DirectoryMetadata;
     egressRequest.relativePath = relative;
     egressRequest.strictMode = context.strictEgress || m_strictEgress;
+    egressRequest.autoApproveReads = autoApproveReads(context);
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(egressRequest);
     const bool strictEgress = context.strictEgress || m_strictEgress;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
@@ -207,8 +213,12 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
     pending.directory = metadata;
     pending.summary = metadata.summary;
     if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
-        return approvalRequired(pending, metadata.summary, QString(), QString(),
-                                QCoreApplication::translate("AgentFileToolEngine", "只返回目录元数据，不含文件名。"), pending.egress);
+        AgentToolResult asked = approvalRequired(
+            pending, metadata.summary, QString(), QString(),
+            QCoreApplication::translate("AgentFileToolEngine", "只返回目录元数据，不含文件名。"),
+            pending.egress);
+        annotateApprovalReason(verdict, &asked);
+        return asked;
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
@@ -247,6 +257,7 @@ AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call
     request.relativePath = relative;
     request.content = text;
     request.strictMode = context.strictEgress || m_strictEgress;
+    request.autoApproveReads = autoApproveReads(context);
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, egress, context.strictEgress || m_strictEgress));
@@ -268,10 +279,24 @@ AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call
     pending.summary = (truncated ? QCoreApplication::translate("AgentFileToolEngine", "完整文件名清单：%1 项（已截断）")
                                  : QCoreApplication::translate("AgentFileToolEngine", "完整文件名清单：%1 项"))
                           .arg(names.size());
-    return approvalRequired(pending, pending.summary,
-                            AgentRedaction::preview(redacted.text, 4000), QString(),
-                            QCoreApplication::translate("AgentFileToolEngine", "不提供「本会话允许此目录」，每次均需重新确认。"),
-                            pending.egress);
+    // 自动审批 / 完全访问档（非严格模式）直接返回：这一条原先无条件弹卡，
+    // 导致排查模组时连切两次「完全访问」也得逐个点允许。
+    if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = pending.summary;
+        result.data = QJsonObject{{QStringLiteral("names"), pending.content},
+                                  {QStringLiteral("truncated"), pending.namesTruncated},
+                                  {QStringLiteral("egress"), pending.egress},
+                                  {QStringLiteral("autoReadNotice"), autoNotice(egress)}};
+        return result;
+    }
+    AgentToolResult asked = approvalRequired(
+        pending, pending.summary, AgentRedaction::preview(redacted.text, 4000), QString(),
+        QCoreApplication::translate("AgentFileToolEngine", "不提供「本会话允许此目录」，每次均需重新确认。"),
+        pending.egress);
+    annotateApprovalReason(verdict, &asked);
+    return asked;
 }
 
 AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
@@ -307,6 +332,7 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
     request.relativePath = relative;
     request.content = read.redactedText;
     request.strictMode = context.strictEgress || m_strictEgress;
+    request.autoApproveReads = autoApproveReads(context);
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, egress, context.strictEgress || m_strictEgress));
@@ -331,10 +357,12 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
         pending.summary += QCoreApplication::translate("AgentFileToolEngine", "（事务工作区副本）");
     }
     if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
-        return approvalRequired(pending, pending.summary,
-                                AgentRedaction::preview(egress.redactedContent, 4000), QString(),
-                                QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),
-                                pending.egress);
+        AgentToolResult asked = approvalRequired(
+            pending, pending.summary, AgentRedaction::preview(egress.redactedContent, 4000), QString(),
+            QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),
+            pending.egress);
+        annotateApprovalReason(verdict, &asked);
+        return asked;
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
@@ -474,6 +502,7 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     request.kind = AgentEgressPolicy::Kind::ArtifactRead;
     request.content = content;
     request.strictMode = context.strictEgress || m_strictEgress;
+    request.autoApproveReads = autoApproveReads(context);
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, egress, context.strictEgress || m_strictEgress));
@@ -494,10 +523,12 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     pending.artifactOffset = offset;
     pending.artifactNextOffset = nextOffset;
     if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
-        return approvalRequired(pending, pending.summary,
-                                AgentRedaction::preview(egress.redactedContent, 4000), QString(),
-                                QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),
-                                pending.egress);
+        AgentToolResult asked = approvalRequired(
+            pending, pending.summary, AgentRedaction::preview(egress.redactedContent, 4000), QString(),
+            QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),
+            pending.egress);
+        annotateApprovalReason(verdict, &asked);
+        return asked;
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;

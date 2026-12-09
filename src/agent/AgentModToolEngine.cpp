@@ -429,8 +429,11 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         if (verdict.action == AgentApprovalPolicy::Action::Allow) {
             return startVersionList(pending);
         }
-        return approvalRequired(pending, QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
-                                summary, summary, QString(), egress);
+        AgentToolResult asked = approvalRequired(
+            pending, QCoreApplication::translate("AgentModToolEngine", "查询模组版本"), summary, summary,
+            QString(), egress);
+        AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+        return asked;
     }
 
     if (internal == QStringLiteral("mods.resolveProject")) {
@@ -527,12 +530,13 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         if (verdict.action == AgentApprovalPolicy::Action::Allow) {
             return startResolveProject(pending);
         }
-        return approvalRequired(pending,
-                                QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
-                                QCoreApplication::translate("AgentModToolEngine",
-                                                            "识别模组所属项目（%1）")
-                                    .arg(wantFileName.isEmpty() ? wantModId : wantFileName),
-                                QString(), QString(), externalSendEgress(reason, 1));
+        AgentToolResult asked = approvalRequired(
+            pending, QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
+            QCoreApplication::translate("AgentModToolEngine", "识别模组所属项目（%1）")
+                .arg(wantFileName.isEmpty() ? wantModId : wantFileName),
+            QString(), QString(), externalSendEgress(reason, 1));
+        AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+        return asked;
     }
 
     if (internal == QStringLiteral("mods.resolveCompatibleSet")) {
@@ -588,7 +592,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         if (verdict.action == AgentApprovalPolicy::Action::Allow) {
             return startResolveSet(pending);
         }
-        return approvalRequired(
+        AgentToolResult asked = approvalRequired(
             pending, QCoreApplication::translate("AgentModToolEngine", "求解兼容版本集"),
             QCoreApplication::translate("AgentModToolEngine", "拉取 %1 个项目的候选版本并在本地求解")
                 .arg(pending.targets.size()),
@@ -596,6 +600,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                 "AgentModToolEngine",
                 "仅在本机计算兼容的版本组合，不安装、不修改文件。安装前会再次请你确认。"),
             QString(), externalSendEgress(reason, 1));
+        AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+        return asked;
     }
 
     if (internal == QStringLiteral("mods.analyzeCompatibility") ||
@@ -660,11 +666,12 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                 QCoreApplication::translate("AgentModToolEngine", "本地先读每个 JAR 的声明（不联网）；平台查询只发 SHA-1，不发文件名，"
                       "结果按哈希缓存。加 offline=true / platform=false 可只做本地分析。"
                       "确认后，本会话内的平台查询不再询问。");  // i18n-ignore
-            return approvalRequired(pending,
-                           QCoreApplication::translate("AgentModToolEngine", "模组兼容性分析"),
-                           summary, preview,
-                                    QCoreApplication::translate("AgentModToolEngine", "平台查询只发 SHA-1；本地分析不写盘。"),
-                                    externalSendEgress(reason, pending.mods.size()));
+            AgentToolResult asked = approvalRequired(
+                pending, QCoreApplication::translate("AgentModToolEngine", "模组兼容性分析"), summary,
+                preview, QCoreApplication::translate("AgentModToolEngine", "平台查询只发 SHA-1；本地分析不写盘。"),
+                externalSendEgress(reason, pending.mods.size()));
+            AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+            return asked;
         }
         return startAnalyzeOrVerify(pending);
     }

@@ -441,6 +441,7 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
     egressRequest.kind = AgentEgressPolicy::Kind::InstanceMetadata;
     egressRequest.content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
     egressRequest.strictMode = context.strictEgress;
+    egressRequest.autoApproveReads = context.permissionMode != AgentPermissionMode::Ask;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(egressRequest);
     AgentApprovalPolicy::Context policyContext;
     policyContext.sessionId = context.sessionId;
@@ -476,7 +477,9 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
             "AgentRepairToolEngine", "不提供本会话放行，每次均需重新确认。");
         pending.egress = egressObject;
         pending.data = std::move(data);
-        return approvalRequired(pending);
+        AgentToolResult asked = approvalRequired(pending);
+        AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+        return asked;
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
