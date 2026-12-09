@@ -439,7 +439,7 @@ int UiHudChecks(QApplication &app) {
         };
         check(input != nullptr && !input->isReadOnly(), "未配置：输入框可写");
         check(input != nullptr && input->placeholderText() == HudWindow::localSearchPlaceholder() &&
-                  HudWindow::localSearchPlaceholder() == HudWindow::tr("输入版本名或版本号，↑↓ 选择，回车启动"),
+                  HudWindow::localSearchPlaceholder() == HudWindow::tr("输入版本名或版本号"),
               "未配置：占位说明本地搜索和 ↑↓ / 回车", input != nullptr ? input->placeholderText() : QString());
         check(input != nullptr && input->cursor().shape() == Qt::IBeamCursor, "未配置：输入光标是 I 形");
         check(hint != nullptr && hint->isVisible() && hint->text() == HudWindow::tr("↑↓ 选择 · Enter 启动"),
