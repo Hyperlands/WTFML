@@ -869,6 +869,14 @@ void AgentController::onAutoExecutedUndo(const QString &recordId) {
                 AgentLoaderTransaction::setState(
                     txRecordId, QStringLiteral("rolled_back"),
                     QStringLiteral("undone from auto-executed card"), nullptr);
+                // 盘上那几份换回去了：宿主的 json / meta 缓存要丢掉。
+                if (m_launcherHost != nullptr) {
+                    const AgentLoaderTransaction::Record restored =
+                        AgentLoaderTransaction::load(txRecordId);
+                    if (!restored.instanceId.isEmpty()) {
+                        m_launcherHost->invalidateVersionCache(restored.instanceId);
+                    }
+                }
             } else if (problem.isEmpty()) {
                 problem = QCoreApplication::translate("AgentController", "还原加载器配置失败。");
             }

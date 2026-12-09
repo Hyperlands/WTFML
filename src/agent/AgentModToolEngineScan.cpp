@@ -48,27 +48,41 @@ QString nestedCachePath(const QString &sha1) {
     return AgentPaths::dataDir() + QStringLiteral("/cache/nested/") + sha1 + QStringLiteral(".json");
 }
 
-/// 读缓存（空 = 没有）。缓存里只存 id 列表。
-QStringList readNestedCache(const QString &sha1) {
+/// 缓存格式版本。2 = 整批一次读全（schema 1 只解了前 8 个嵌套 JAR，旧缓存一律作废）。
+constexpr int kNestedCacheSchema = 2;
+
+/// 一个外层 JAR 的嵌套 id 缓存（空 = 没有 / 版本不对）。
+struct NestedCacheEntry {
+    QStringList ids;
+    QStringList provided;
+};
+
+NestedCacheEntry readNestedCache(const QString &sha1) {
     if (sha1.isEmpty()) return {};
     QFile file(nestedCachePath(sha1));
     if (!file.open(QIODevice::ReadOnly)) return {};
-    QStringList ids;
-    for (const QJsonValue &value :
-         QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("ids")).toArray()) {
+    const QJsonObject object = QJsonDocument::fromJson(file.readAll()).object();
+    if (object.value(QStringLiteral("schema")).toInt(0) != kNestedCacheSchema) return {};
+    NestedCacheEntry entry;
+    for (const QJsonValue &value : object.value(QStringLiteral("ids")).toArray()) {
         const QString id = value.toString().trimmed();
-        if (!id.isEmpty()) ids.append(id);
+        if (!id.isEmpty()) entry.ids.append(id);
     }
-    return ids;
+    for (const QJsonValue &value : object.value(QStringLiteral("provided")).toArray()) {
+        const QString id = value.toString().trimmed();
+        if (!id.isEmpty()) entry.provided.append(id);
+    }
+    return entry;
 }
 
-void writeNestedCache(const QString &sha1, const QStringList &ids) {
+void writeNestedCache(const QString &sha1, const NestedCacheEntry &entry) {
     if (sha1.isEmpty()) return;
     QDir().mkpath(AgentPaths::dataDir() + QStringLiteral("/cache/nested"));
     QSaveFile file(nestedCachePath(sha1));
     if (!file.open(QIODevice::WriteOnly)) return;
-    QJsonObject object{{QStringLiteral("schema"), 1},
-                       {QStringLiteral("ids"), QJsonArray::fromStringList(ids)}};
+    QJsonObject object{{QStringLiteral("schema"), kNestedCacheSchema},
+                       {QStringLiteral("ids"), QJsonArray::fromStringList(entry.ids)},
+                       {QStringLiteral("provided"), QJsonArray::fromStringList(entry.provided)}};
     file.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
     file.commit();
 }
@@ -375,54 +389,85 @@ AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call
                        summary, std::move(data));
 }
 
-/// 只在"真有依赖解不开"时解嵌套 JAR，并按外层 SHA-1 缓存。声明里没有 `jars` 的模组
-/// 一个进程都不会起。
+/// 只在"真有依赖解不开"时读嵌套 JAR，并按外层 SHA-1 缓存。声明里没有 `jars` 的模组
+/// 一个进程都不会起；真要读时整批只起**一个**进程（`ZipUtil::readNestedModIdsBatch`，
+/// 嵌套条目全在内存里开），所以 `fabric-api` 那种 50+ 子模块的包也能一次读完。
 void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
-                                              const AgentModCompat::Target &target) {
+                                              const AgentModCompat::Target &target,
+                                              bool forceExpand) {
     Q_UNUSED(target);
     if (scan == nullptr || scan->files.isEmpty()) return;
     // 第一遍（不解包）的结论：只跑依赖解析那一段太绕，这里用"声明的 required 里有没有
-    // 谁都提供不了的"来判。没有缺口就什么都不做。
-    QSet<QString> provided;
-    QSet<QString> required;
-    for (const AgentModCompat::InstalledFile &file : std::as_const(scan->files)) {
-        if (!file.enabled) continue;
-        const QString own = file.declaration.modId.toLower();
-        if (!own.isEmpty()) provided.insert(own);
-        for (const QString &id : file.declaration.providedIds) provided.insert(id.toLower());
-        for (const QString &id : file.declaration.requiredModIds) required.insert(id.toLower());
+    // 谁都提供不了的"来判。没有缺口就什么都不做（调用方显式要求按嵌套 id 反查时除外）。
+    if (!forceExpand) {
+        QSet<QString> provided;
+        QSet<QString> required;
+        for (const AgentModCompat::InstalledFile &file : std::as_const(scan->files)) {
+            if (!file.enabled) continue;
+            const QString own = file.declaration.modId.toLower();
+            if (!own.isEmpty()) provided.insert(own);
+            for (const QString &id : file.declaration.providedIds) provided.insert(id.toLower());
+            for (const QString &id : file.declaration.requiredModIds) required.insert(id.toLower());
+        }
+        QSet<QString> missing;
+        for (const QString &id : std::as_const(required)) {
+            if (!provided.contains(id)) missing.insert(id);
+        }
+        if (missing.isEmpty()) return;  // 没有缺口：一个嵌套包都不解
     }
-    QSet<QString> missing;
-    for (const QString &id : std::as_const(required)) {
-        if (!provided.contains(id)) missing.insert(id);
-    }
-    if (missing.isEmpty()) return;  // 没有缺口：一个嵌套包都不解
 
-    // 有缺口才动手，而且只动"声明了 jars 的模组"，按 SHA-1 缓存。
-    const QString staging = AgentPaths::dataDir() + QStringLiteral("/staging/nested");
-    QDir().mkpath(staging);
-    bool expanded = false;
-    for (AgentModCompat::InstalledFile &file : scan->files) {
+    // 有缺口才动手，而且只动"声明了 jars 的模组"：缓存命中的直接用，没命中的凑成一批。
+    struct Job {
+        int index = 0;
+        QString path;
+        QString sha1;
+    };
+    QList<Job> jobs;
+    QHash<QString, NestedCacheEntry> cached;
+    for (int index = 0; index < scan->files.size(); ++index) {
+        const AgentModCompat::InstalledFile &file = scan->files.at(index);
         if (file.path.isEmpty()) continue;
         if (ModDeclarations::nestedJarEntries(file.declaration).isEmpty()) continue;
         const QString sha1 = file.sha1.isEmpty() ? QString() : file.sha1.toLower();
-        QStringList ids = readNestedCache(sha1);
-        if (ids.isEmpty()) {
-            ModDeclarations::collectEmbeddedIds(&file.declaration, file.path, 2, 8,
-                                                16 * 1024 * 1024, staging);
-            ids = file.declaration.embeddedIds;
-            if (!ids.isEmpty()) writeNestedCache(sha1, ids);
-        } else {
-            for (const QString &id : std::as_const(ids)) {
-                if (!file.declaration.embeddedIds.contains(id)) {
-                    file.declaration.embeddedIds.append(id);
-                }
-                if (!file.declaration.providedIds.contains(id)) {
-                    file.declaration.providedIds.append(id);
-                }
-            }
+        NestedCacheEntry entry = readNestedCache(sha1);
+        if (!entry.ids.isEmpty() || !entry.provided.isEmpty()) {
+            cached.insert(file.path, entry);
+            continue;
         }
-        if (!ids.isEmpty()) expanded = true;
+        jobs.append({index, file.path, sha1});
+    }
+    QHash<QString, ZipUtil::NestedModIds> batch;
+    if (!jobs.isEmpty()) {
+        QStringList paths;
+        for (const Job &job : std::as_const(jobs)) paths.append(job.path);
+        QString problem;
+        batch = ZipUtil::readNestedModIdsBatch(paths, 128, 4ll * 1024 * 1024, &problem);
+    }
+    bool expanded = false;
+    const auto apply = [&](AgentModCompat::InstalledFile *file, const NestedCacheEntry &entry) {
+        for (const QString &id : entry.ids) {
+            if (!file->declaration.embeddedIds.contains(id)) file->declaration.embeddedIds.append(id);
+            if (!file->declaration.providedIds.contains(id)) file->declaration.providedIds.append(id);
+        }
+        for (const QString &id : entry.provided) {
+            if (!file->declaration.providedIds.contains(id)) file->declaration.providedIds.append(id);
+        }
+        if (!entry.ids.isEmpty() || !entry.provided.isEmpty()) expanded = true;
+    };
+    for (const Job &job : std::as_const(jobs)) {
+        const ZipUtil::NestedModIds found = batch.value(job.path);
+        NestedCacheEntry entry;
+        entry.ids = found.ids;
+        entry.provided = found.providedIds;
+        if (!entry.ids.isEmpty() || !entry.provided.isEmpty()) {
+            writeNestedCache(job.sha1, entry);
+        }
+        apply(&scan->files[job.index], entry);
+    }
+    for (auto it = cached.constBegin(); it != cached.constEnd(); ++it) {
+        for (AgentModCompat::InstalledFile &file : scan->files) {
+            if (file.path == it.key()) apply(&file, it.value());
+        }
     }
     if (expanded) {
         // 补进来的 id 可能把缺口填掉一部分，调用方直接拿新的 providedIds 去分析就行。
@@ -494,10 +539,9 @@ AgentModToolEngine::LocalScan AgentModToolEngine::scanMods(const QString &modsDi
         scan.files.append(file);
     }
     // 嵌套 JAR **不在这里解**：这段跑在 QtConcurrent 的工作线程里，而解包要起
-    // PowerShell 进程（`ZipUtil` 走的是那条路），87 个模组里几十个声明了 `jars` 时
-    // 会把分析拖到分钟级、还把工作线程占死（r139 反馈的"卡死/等很久"）。
-    // 只在"确实需要知道某个 id 谁提供"时才解，而且只在调用方**显式要求**时
-    // （`mods.dependencyGraph` 那条路），结果按外层 SHA-1 缓存。
+    // PowerShell 进程（`ZipUtil` 走的是那条路）。只在"确实需要知道某个 id 谁提供"时
+    // 才读，而且只在调用方**显式要求**时（`mods.dependencyGraph` / `mods.analyzeCompatibility` /
+    // `mods.resolveProject` 那三条路），结果按外层 SHA-1 缓存。
     if (expandNested) expandNestedIfNeeded(&scan, target);
     scan.analysis = AgentModCompat::analyzeLocal(scan.files, target);
     return scan;
@@ -538,7 +582,9 @@ AgentToolResult AgentModToolEngine::startAnalyzeOrVerify(const Pending &pending)
     const QString modsDir = pending.modsDir;
     const AgentModCompat::Target target = pending.target;
     (void)QtConcurrent::run([this, captured, mods, modsDir, target] {
-        const LocalScan scan = scanMods(modsDir, mods, target, 60000);
+        // 嵌套 JAR 也读：真要读时整批只起一个进程（内存里开嵌套条目），按外层 SHA-1 缓存，
+        // 第二次命中缓存零开销。不读的话 `fabric-api` 那些子模块会被成片报成“缺前置”。
+        const LocalScan scan = scanMods(modsDir, mods, target, 60000, /*expandNested=*/true);
         post([this, captured, scan] {
             if (!runAlive(captured)) return;
             if (captured.pending.job == Job::Analyze) {
@@ -633,7 +679,11 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
                                  {QStringLiteral("bytes"), double(file.bytes)},
                                  {QStringLiteral("sha1"), file.sha1},
                                  {QStringLiteral("modId"), file.declaration.modId},
-                                 {QStringLiteral("version"), file.declaration.version}});
+                                 {QStringLiteral("version"), file.declaration.version},
+                                 // 与 `version` 同值，换个名字摆明它是 JAR 里**声明**的版本：
+                                 // 文件名里的版本号经常是旧的（`sodium-fabric-0.9.1` 实为 0.9.4），
+                                 // 按文件名删改之前先看这一格。
+                                 {QStringLiteral("declaredVersion"), file.declaration.version}});
     }
     QJsonObject platform{{QStringLiteral("queried"), run.pending.platform},
                          {QStringLiteral("complete"), platformComplete},
