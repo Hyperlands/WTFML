@@ -272,6 +272,8 @@ AgentToolResult AgentModToolEngine::deliverRead(const AgentToolContext &context,
     request.kind = kind;
     request.content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
     request.strictMode = context.strictEgress;
+    // 自动审批 / 完全访问档：已脱敏的只读结果不再逐次确认（严格模式仍逐次）。
+    request.autoApproveReads = context.permissionMode != AgentPermissionMode::Ask;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     AgentApprovalPolicy::Context policyContext;
     policyContext.sessionId = context.sessionId;
@@ -302,10 +304,12 @@ AgentToolResult AgentModToolEngine::deliverRead(const AgentToolContext &context,
         pending.egress = egressObject;
         pending.readData = std::move(data);
         pending.readSummary = summary;
-        return approvalRequired(
+        AgentToolResult asked = approvalRequired(
             pending, displayName, summary, preview,
             QCoreApplication::translate("AgentModToolEngine", "不提供本会话放行，每次均需重新确认。"),
             egressObject);
+        AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+        return asked;
     }
     AgentToolResult out;
     out.status = AgentToolResult::Status::Ok;

@@ -136,6 +136,10 @@ public:
     /// 全局权限档（#317：ask / auto / full，缺省 auto）。
     AgentPermissionMode permissionMode() const { return m_permissionMode; }
     void setPermissionMode(AgentPermissionMode mode);
+    /// 严格外发开关（设置页那颗勾）：改了之后同步所有引擎，并重算挂起的审批卡。
+    void applyStrictEgress(bool strict);
+    /// 测试专用：把严格外发设成 @p strict（与设置页保存走同一条路）。
+    void setStrictEgressForTest(bool strict) { applyStrictEgress(strict); }
     /// 测试专用：注入一条完全访问自动执行记录，走与真实工具相同的入会话与画卡路径。
     void recordAutoExecutedForTest(const AgentApprovalPolicy::AutoExecutedRecord &record);
 
@@ -264,6 +268,9 @@ private:
     AgentInstanceInfo lockedInstance() const;
     void onApproval(bool approved);
     void onSessionApproval();
+    /// 权限档 / 严格外发变了之后重算挂起的那张审批卡：新档位允许就直接放行。
+    /// @return true = 已自动放行。
+    bool resolvePendingApprovalIfAllowed(const QString &trigger);
     void refreshPermissionModeUi();
     void recordAutoExecuted(const AgentApprovalPolicy::AutoExecutedRecord &record);
     void onAutoExecutedUndo(const QString &recordId);

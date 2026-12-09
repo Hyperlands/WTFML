@@ -39,6 +39,7 @@ void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
                     if (!approvalId.isEmpty()) {
                         m_approvalOwner.insert(approvalId, engine);
                         m_approvalCalls.insert(approvalId, call);
+                        m_approvalRequests.insert(approvalId, result.approval);
                     }
                     if (m_sink) m_sink(call, result);
                     return;
@@ -334,6 +335,7 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
             if (!approvalId.isEmpty()) {
                 m_approvalOwner.insert(approvalId, engine);
                 m_approvalCalls.insert(approvalId, routed);
+                m_approvalRequests.insert(approvalId, result.approval);
             }
             return result;
         }
@@ -355,6 +357,28 @@ AgentToolResult AgentCompositeToolEngine::resolveApproval(const QString &approva
     return resolveApprovalInternal(approvalId, approved, false);
 }
 
+bool AgentCompositeToolEngine::pendingApprovalAllowsNow(const QString &approvalId) const {
+    if (approvalId.isEmpty() || !m_approvalOwner.contains(approvalId)) return false;
+    const Agent::ToolCall call = m_approvalCalls.value(approvalId);
+    if (call.name.isEmpty()) return false;
+    AgentApprovalPolicy::Context context = policyContext(call, false);
+    // 只读与外发读不归复合层替点「允许」：把卡上记着的外发结论带进来重算，结论才和当时一致。
+    const QJsonObject egress = m_approvalRequests.value(approvalId)
+                                   .value(QStringLiteral("egress"))
+                                   .toObject();
+    if (!egress.isEmpty()) {
+        context.hasEgressDecision = true;
+        const QString decision = egress.value(QStringLiteral("decision")).toString();
+        context.egressDecision = decision == QStringLiteral("auto")
+                                     ? AgentEgressPolicy::Decision::Auto
+                                 : decision == QStringLiteral("confirm")
+                                     ? AgentEgressPolicy::Decision::Confirm
+                                     : AgentEgressPolicy::Decision::Block;
+        context.egressReason = egress.value(QStringLiteral("reason")).toString();
+    }
+    return AgentApprovalPolicy::decide(call, context).action == AgentApprovalPolicy::Action::Allow;
+}
+
 AgentToolResult AgentCompositeToolEngine::resolveSessionApproval(const QString &approvalId) {
     return resolveApprovalInternal(approvalId, true, true);
 }
@@ -363,6 +387,7 @@ AgentToolResult AgentCompositeToolEngine::resolveApprovalInternal(const QString 
                                                                  bool approved,
                                                                  bool sessionScope) {
     AgentToolEngine *engine = m_approvalOwner.take(approvalId);
+    m_approvalRequests.remove(approvalId);
     if (engine == nullptr) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;
@@ -389,6 +414,7 @@ AgentToolResult AgentCompositeToolEngine::resolveApprovalInternal(const QString 
 void AgentCompositeToolEngine::cancelPending() {
     m_approvalOwner.clear();
     m_approvalCalls.clear();
+    m_approvalRequests.clear();
     m_pendingAutoExecuted.clear();
     for (AgentToolEngine *engine : m_engines) engine->cancelPending();
 }

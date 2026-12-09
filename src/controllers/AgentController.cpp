@@ -459,6 +459,8 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::permissionModeChosen, this, [this](const QString &modeKey) {
         setPermissionMode(AgentSettings::permissionModeFromKey(modeKey));
     });
+    connect(m_page, &AgentPage::strictEgressDisableRequested, this,
+            [this] { applyStrictEgress(false); });
     connect(m_page, &AgentPage::autoExecutedUndoRequested, this,
             &AgentController::onAutoExecutedUndo);
     connect(m_page, &AgentPage::reasoningLevelChosen, this, [this](const QString &level) {

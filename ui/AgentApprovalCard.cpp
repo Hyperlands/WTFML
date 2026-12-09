@@ -194,6 +194,13 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_egress->setForegroundRole(QPalette::PlaceholderText);
     m_egress->setFont(Theme::textFont(m_egress->font(), Theme::TextRole::Caption));
     layout->addWidget(m_egress);
+    // 为什么还要人工确认：策略回退到逐次确认的原因（严格外发、不在自动审批覆盖范围内等）。
+    m_reason = new QLabel(this);
+    m_reason->setObjectName(QStringLiteral("agentApprovalReason"));
+    m_reason->setWordWrap(true);
+    m_reason->setTextFormat(Qt::PlainText);
+    m_reason->setFont(Theme::textFont(m_reason->font(), Theme::TextRole::Caption));
+    layout->addWidget(m_reason);
     auto *buttons = new QHBoxLayout;
     // 只有联网工具会让这个按钮出现，所以文案说“来源”而不是“目录”。
     m_sessionAllow = new QPushButton(tr("本会话允许此来源"), this);
@@ -241,6 +248,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     m_target->setVisible(!playMode);
     m_summary->setVisible(!playMode);
     m_egress->setVisible(!playMode);
+    m_reason->setVisible(!playMode);
     if (playMode) {
         setPlayRows(play);
         m_playRows->show();
@@ -284,6 +292,10 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     const QString egressReason = egress.value(QStringLiteral("reason")).toString();
     m_egress->setText(tr("外发：%1").arg(egressReason));
     m_egress->setVisible(leavesHost && !egressReason.isEmpty());
+    // 策略回退到逐次确认的原因（切了自动审批 / 完全访问仍弹卡时一眼能看出为什么）。
+    const QString blockedReason = request.value(QStringLiteral("autoSafeReason")).toString();
+    m_reason->setText(blockedReason);
+    m_reason->setVisible(!blockedReason.isEmpty());
     m_sessionAllow->setVisible(
         request.value(QStringLiteral("sessionAllowAvailable")).toBool(false));
 }

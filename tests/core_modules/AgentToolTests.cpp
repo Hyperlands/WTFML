@@ -381,6 +381,48 @@ void runAgentToolTests() {
               namesAllowed.data.value(QStringLiteral("names")).toString().contains("notes.txt"),
           "工具：允许后返回脱敏文件名清单");
 
+    // 逐次确认时卡上要写明原因（原先 reason 为空，用户切了档也不知道为什么还要确认）。
+    {
+        const AgentToolResult asked = engine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired &&
+                  !asked.approval.value(QStringLiteral("autoSafeReason")).toString().isEmpty(),
+              "工具：逐次确认的卡带拦截原因");
+        engine.cancelPending();
+    }
+    // 自动审批 / 完全访问档（非严格模式）：完整文件名清单直接返回，不再弹卡。
+    {
+        AgentToolContext fullContext = context;
+        fullContext.permissionMode = AgentPermissionMode::Full;
+        AgentFileToolEngine fullEngine(&files, &artifacts,
+                                       [fullContext](QString *) { return fullContext; });
+        const AgentToolResult names = fullEngine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(names.status == AgentToolResult::Status::Ok &&
+                  names.data.value(QStringLiteral("names")).toString().contains("notes.txt"),
+              "工具：完全访问档完整文件名清单直接返回", names.summary);
+        const AgentToolResult configRead = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
+        check(configRead.status == AgentToolResult::Status::Ok &&
+                  configRead.data.value(QStringLiteral("content")).toString().contains("4096"),
+              "工具：完全访问档配置文件读取直接返回", configRead.summary);
+        // 严格外发开着时仍逐次确认，并且卡上写明是严格模式。
+        AgentToolContext strictContext = fullContext;
+        strictContext.strictEgress = true;
+        AgentFileToolEngine strictEngine(&files, &artifacts,
+                                         [strictContext](QString *) { return strictContext; });
+        const AgentToolResult strictNames = strictEngine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(strictNames.status == AgentToolResult::Status::ApprovalRequired &&
+                  strictNames.approval.value(QStringLiteral("autoSafeReason"))
+                      .toString()
+                      .contains(QStringLiteral("严格")),
+              "工具：严格外发压过完全访问档，且卡上写明原因",
+              strictNames.approval.value(QStringLiteral("autoSafeReason")).toString());
+        strictEngine.cancelPending();
+    }
+
     const AgentToolResult readConfig = engine.invoke(callFor(
         QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
     check(readConfig.status == AgentToolResult::Status::ApprovalRequired,

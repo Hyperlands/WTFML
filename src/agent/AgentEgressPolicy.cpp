@@ -131,11 +131,24 @@ Result evaluate(const Request &request) {
                                            : QCoreApplication::translate("AgentEgressPolicy", "自动读取且已脱敏，可能发送至当前模型服务。");
         return result;
     }
-    // 配置文件、完整文件名清单、其他文本、完整实例列表：每次都确认，没有会话级目录放行。
+    // 配置文件、完整文件名清单、其他文本、完整实例列表：逐项确认档逐次确认；
+    // 自动审批 / 完全访问档放行已脱敏的内容（切了档还弹卡，用户只会以为档位没生效）。
+    // 严格模式一律逐次确认；凭据与二进制两种模式都不发。
+    const AgentRedaction::Result redacted = AgentRedaction::redact(request.content);
+    if (request.autoApproveReads && !request.strictMode) {
+        result.decision = Decision::Auto;
+        result.needsNotice = false;
+        result.redactedContent = redacted.text;
+        result.redactionHits = redacted.hits;
+        result.reason = QCoreApplication::translate("AgentEgressPolicy", "自动读取且已脱敏，可能发送至当前模型服务。");
+        return result;
+    }
     result.decision = Decision::Confirm;
-    result.redactedContent = AgentRedaction::redact(request.content).text;
-    result.redactionHits = AgentRedaction::redact(request.content).hits;
-    result.reason = QCoreApplication::translate("AgentEgressPolicy", "需逐次确认；确认后仅发送脱敏片段。");
+    result.redactedContent = redacted.text;
+    result.redactionHits = redacted.hits;
+    result.reason = request.strictMode
+                        ? QCoreApplication::translate("AgentEgressPolicy", "严格模式：配置文件、文件名清单等读取同样需逐次确认。")
+                        : QCoreApplication::translate("AgentEgressPolicy", "需逐次确认；确认后仅发送脱敏片段。");
     return result;
 }
 

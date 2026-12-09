@@ -1632,6 +1632,56 @@ int UiAgentCheck() {
     check(shortToggle != nullptr && !shortToggle->isVisible(),
           "智能体 UI（#136）：短审批卡不显示「展开全文」");
 
+    // 审批卡上写明「为什么还要人工确认」：策略回退到逐次确认的原因（严格外发等）。
+    {
+        QJsonObject reasonApproval = approval;
+        reasonApproval.insert(QStringLiteral("approvalId"), QStringLiteral("a-reason"));
+        reasonApproval.insert(QStringLiteral("autoSafeReason"),
+                              QStringLiteral("严格外发模式已开启，此操作需逐次确认。"));
+        page->showApproval(reasonApproval);
+        for (int i = 0; i < 3; ++i) QApplication::processEvents();
+        auto *reasonCard = page->findChild<AgentApprovalCard *>();
+        auto *reasonLabel = reasonCard != nullptr
+                                ? reasonCard->findChild<QLabel *>(
+                                      QStringLiteral("agentApprovalReason"))
+                                : nullptr;
+        check(reasonLabel != nullptr && reasonLabel->isVisible() &&
+                  reasonLabel->text().contains(QStringLiteral("严格外发")),
+              "智能体 UI：审批卡显示逐次确认的原因",
+              reasonLabel != nullptr ? reasonLabel->text() : QString());
+        // 换回没有拦截原因的那一张：那一行要收起来。
+        page->showApproval(approval);
+        for (int i = 0; i < 3; ++i) QApplication::processEvents();
+        auto *plainCard = page->findChild<AgentApprovalCard *>();
+        auto *plainReason = plainCard != nullptr
+                                ? plainCard->findChild<QLabel *>(
+                                      QStringLiteral("agentApprovalReason"))
+                                : nullptr;
+        check(plainReason != nullptr && !plainReason->isVisible(),
+              "智能体 UI：没有拦截原因时不显示那一行");
+    }
+
+    // 严格外发与权限档正交：开着时输入框旁亮一颗胶囊，点它发「关掉严格外发」的信号。
+    {
+        auto *strictChip = page->findChild<QPushButton *>(QStringLiteral("agentStrictEgressChip"));
+        check(strictChip != nullptr && !strictChip->isVisible(),
+              "智能体 UI：默认不显示严格外发胶囊");
+        page->setStrictEgressHint(true);
+        QApplication::processEvents();
+        check(strictChip != nullptr && strictChip->isVisible(),
+              "智能体 UI：严格外发开着时亮出胶囊");
+        bool requested = false;
+        QObject::connect(page, &AgentPage::strictEgressDisableRequested, page,
+                         [&requested] { requested = true; });
+        if (strictChip != nullptr) strictChip->click();
+        QApplication::processEvents();
+        check(requested, "智能体 UI：点胶囊请求关掉严格外发");
+        page->setStrictEgressHint(false);
+        QApplication::processEvents();
+        check(strictChip != nullptr && !strictChip->isVisible(),
+              "智能体 UI：关掉后胶囊收起");
+    }
+
     // 长审批卡（> 8 行）：默认收起到 8 行高、无内部滑条、点击/键盘可展开全文与收起。
     {
         QStringList diffLines;

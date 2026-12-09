@@ -39,6 +39,10 @@ struct Request {
     QString relativePath;
     QString content;
     bool strictMode = false;
+    /// 权限档是「自动审批」或「完全访问」：实例内已脱敏的只读内容（配置文件、完整文件名清单、
+    /// 其他文本、完整实例列表）不再逐次确认。严格模式开着时这条不算数 —— 外发确认一律逐次。
+    /// 凭据文件、凭据存储与二进制在任何档位都不放行。
+    bool autoApproveReads = false;
     bool localDeployment = false;
 };
 
