@@ -33,6 +33,27 @@ QString kindKey(Kind kind) {
     return QStringLiteral("other-text");
 }
 
+bool kindFromKey(const QString &key, Kind *kindOut) {
+    const auto set = [kindOut](Kind value) {
+        if (kindOut != nullptr) *kindOut = value;
+        return true;
+    };
+    if (key == QLatin1String("log")) return set(Kind::Log);
+    if (key == QLatin1String("crash-report")) return set(Kind::CrashReport);
+    if (key == QLatin1String("instance-metadata")) return set(Kind::InstanceMetadata);
+    if (key == QLatin1String("directory-metadata")) return set(Kind::DirectoryMetadata);
+    if (key == QLatin1String("instance-list-summary")) return set(Kind::InstanceListSummary);
+    if (key == QLatin1String("instance-list-full")) return set(Kind::InstanceListFull);
+    if (key == QLatin1String("config-file")) return set(Kind::ConfigFile);
+    if (key == QLatin1String("file-name-list")) return set(Kind::FileNameList);
+    if (key == QLatin1String("other-text")) return set(Kind::OtherText);
+    if (key == QLatin1String("credential-file")) return set(Kind::CredentialFile);
+    if (key == QLatin1String("credential-store")) return set(Kind::CredentialStore);
+    if (key == QLatin1String("binary")) return set(Kind::Binary);
+    if (key == QLatin1String("artifact-read")) return set(Kind::ArtifactRead);
+    return false;
+}
+
 QString decisionKey(Decision decision) {
     switch (decision) {
     case Decision::Auto: return QStringLiteral("auto");

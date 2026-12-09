@@ -78,7 +78,11 @@ jobs:
     if: ${{ needs.plan.outputs.run_tests == 'true' }}
     name: ${{ matrix.suite }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    # 45 分钟不够：改动面大（`src/manage/`、`src/util/` 这类被很多模块共用的文件）时，
+    # plan 会选中几乎全部模块，ci-integration 要现编 mw_check 全套再跑完（真机量过 40–55 分钟），
+    # 45 分钟的作业上限会在**跑完之前**把整份作业砍掉 —— 表现为 ci-integration 被 cancelled、
+    # 汇总的 build-and-test 跟着红。测试本身没失败。放宽到 90 分钟只给足时间，不放宽任何判据。
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

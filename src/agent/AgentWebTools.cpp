@@ -183,6 +183,7 @@ AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
     result.status = AgentToolResult::Status::ApprovalRequired;
     result.summary = summary;
     result.approval = request;
+    AgentApprovalPolicy::annotateApprovalReason(verdict, &result);
     return result;
 }
 

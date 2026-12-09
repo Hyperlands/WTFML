@@ -618,6 +618,45 @@ function Get-DeclaredJars($json) {
  foreach($jar in $jars){ if($jar -and $jar.file){ $list.Add([string]$jar.file) } }
  return $list
 }
+function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $maxEntryBytes, $watch, [ref]$readCount) {
+ if($depth -gt 2){return}
+ if($readCount.Value -ge $maxJars){ $row.truncated=$true; return }
+ if($watch.Elapsed.TotalSeconds -gt 55){ $row.truncated=$true; $row.problem='budget-exhausted'; return }
+ $entry=$parentZip.GetEntry($entryName)
+ if(!$entry){return}
+ if($entry.Length -gt $maxEntryBytes){return}
+ if(-not $seen.Add("$depth|$entryName")){return}
+ $stream=$null; $memory=$null; $nested=$null
+ try {
+  $stream=$entry.Open(); $memory=[IO.MemoryStream]::new()
+  $buffer=New-Object byte[] 65536
+  while(($count=$stream.Read($buffer,0,$buffer.Length)) -gt 0){ $memory.Write($buffer,0,$count) }
+  $memory.Position=0
+  $nested=[IO.Compression.ZipArchive]::new($memory,[IO.Compression.ZipArchiveMode]::Read,$true)
+  $readCount.Value++
+  $json=Read-Declaration $nested
+  if($json){
+   $id=''; $version=''
+   if($json.quilt_loader){ $id=[string]$json.quilt_loader.id; $version=[string]$json.quilt_loader.version }
+   else { $id=[string]$json.id; $version=[string]$json.version }
+   if($id){ $row.ids += $id; if($version){ $row.versions[$id]=$version } }
+   $provides=$null
+   if($json.PSObject.Properties.Name -contains 'provides'){$provides=$json.provides}
+   elseif($json.quilt_loader -and $json.quilt_loader.provides){$provides=$json.quilt_loader.provides}
+   if($provides){ foreach($provided in @($provides)){ if($provided){ $row.provided += [string]$provided } } }
+   # Depth 2 recurses while the current $nested is still open: queueing deeper entries and
+   # disposing first would throw ObjectDisposedException.
+   if($depth -lt 2){
+    foreach($deeper in (Get-DeclaredJars $json)){
+     Read-Nested $nested $deeper ($depth+1) $seen $row $maxJars $maxEntryBytes $watch $readCount
+     if($row.truncated){break}
+    }
+   }
+  }
+ } catch {} finally {
+  if($nested){$nested.Dispose()}; if($memory){$memory.Dispose()}; if($stream){$stream.Dispose()}
+ }
+}
 try {
  foreach($archivePath in $inputData.archives) {
   $path=$archivePath.path
@@ -625,42 +664,11 @@ try {
   $zip=$null
   try {
    $zip=[IO.Compression.ZipFile]::OpenRead($archivePath.ioPath)
-   $queue=[Collections.Generic.Queue[object]]::new()
-   foreach($name in (Get-DeclaredJars (Read-Declaration $zip))){ $queue.Enqueue(@{zip=$zip; name=$name; depth=1}) }
    $seen=[Collections.Generic.HashSet[string]]::new()
    [int]$read=0
-   while($queue.Count -gt 0) {
-    if($read -ge $inputData.maxJars){ $row.truncated=$true; break }
-    if($watch.Elapsed.TotalSeconds -gt 55){ $row.truncated=$true; $row.problem='budget-exhausted'; break }
-    $item=$queue.Dequeue()
-    if($item.depth -gt 2){continue}
-    $entry=$item.zip.GetEntry($item.name)
-    if(!$entry){continue}
-    if($entry.Length -gt $inputData.maxEntryBytes){continue}
-    if(-not $seen.Add([string]$item.name)){continue}
-    $stream=$null; $memory=$null; $nested=$null
-    try {
-     $stream=$entry.Open(); $memory=[IO.MemoryStream]::new()
-     $buffer=New-Object byte[] 65536
-     while(($count=$stream.Read($buffer,0,$buffer.Length)) -gt 0){ $memory.Write($buffer,0,$count) }
-     $memory.Position=0
-     $nested=[IO.Compression.ZipArchive]::new($memory,[IO.Compression.ZipArchiveMode]::Read,$true)
-     $read++
-     $json=Read-Declaration $nested
-     if($json){
-      $id=''; $version=''
-      if($json.quilt_loader){ $id=[string]$json.quilt_loader.id; $version=[string]$json.quilt_loader.version }
-      else { $id=[string]$json.id; $version=[string]$json.version }
-      if($id){ $row.ids += $id; if($version){ $row.versions[$id]=$version } }
-      $provides=$null
-      if($json.PSObject.Properties.Name -contains 'provides'){$provides=$json.provides}
-      elseif($json.quilt_loader -and $json.quilt_loader.provides){$provides=$json.quilt_loader.provides}
-      if($provides){ foreach($provided in @($provides)){ if($provided){ $row.provided += [string]$provided } } }
-      foreach($deeper in (Get-DeclaredJars $json)){ $queue.Enqueue(@{zip=$nested; name=$deeper; depth=($item.depth+1)}) }
-     }
-    } catch {} finally {
-     if($nested){$nested.Dispose()}; if($memory){$memory.Dispose()}; if($stream){$stream.Dispose()}
-    }
+   foreach($name in (Get-DeclaredJars (Read-Declaration $zip))){
+    Read-Nested $zip $name 1 $seen $row $inputData.maxJars $inputData.maxEntryBytes $watch ([ref]$read)
+    if($row.truncated){break}
    }
   } catch { $row.problem=$_.Exception.Message }
   finally { if($zip){$zip.Dispose()} }

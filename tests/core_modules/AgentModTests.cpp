@@ -118,6 +118,56 @@ $outer.Dispose()
            QFile::exists(jarPath);
 }
 
+/// 一个 PowerShell 进程造出**两层嵌套**的包：外层声明 `mid.jar`，`mid.jar` 自己再声明 `deep.jar`。
+/// 深度 2 那条路以前把更深一层的条目排进队列、随后把上一层 `ZipArchive` Dispose 掉，
+/// 于是更深一层永远读不出来（异常被吞掉）—— 嵌套提供表停在第一层。
+bool makeDeepNestedFakeJar(const QString &jarPath) {
+    const QString scriptText = QStringLiteral(R"PS($ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.File]::Delete('%1')
+function New-ZipBytes([string]$decl,[string]$entryName,[byte[]]$payload){
+ $ms=[IO.MemoryStream]::new()
+ $z=[IO.Compression.ZipArchive]::new($ms,[IO.Compression.ZipArchiveMode]::Create,$true)
+ $e=$z.CreateEntry('fabric.mod.json'); $s=$e.Open()
+ $b=[Text.Encoding]::UTF8.GetBytes($decl); $s.Write($b,0,$b.Length); $s.Close()
+ if($entryName -and $payload){
+  $e2=$z.CreateEntry($entryName); $s2=$e2.Open(); $s2.Write($payload,0,$payload.Length); $s2.Close()
+ }
+ $z.Dispose(); $data=$ms.ToArray(); $ms.Dispose(); return $data
+}
+$deep=New-ZipBytes '{"id":"deep-module","version":"1.0.0"}' '' $null
+$mid=New-ZipBytes '{"id":"mid-module","version":"1.0.0","jars":[{"file":"META-INF/jars/deep.jar"}]}' 'META-INF/jars/deep.jar' $deep
+$outer=[IO.Compression.ZipFile]::Open('%1','Create')
+$entry=$outer.CreateEntry('META-INF/jars/mid.jar'); $stream=$entry.Open()
+$stream.Write($mid,0,$mid.Length); $stream.Close()
+$decl=[Text.Encoding]::UTF8.GetBytes('{"id":"outer-deep","version":"1.0.0","jars":[{"file":"META-INF/jars/mid.jar"}]}')
+$entry=$outer.CreateEntry('fabric.mod.json'); $stream=$entry.Open()
+$stream.Write($decl,0,$decl.Length); $stream.Close()
+$outer.Dispose()
+)PS")
+                                  .arg(psQuote(QDir::toNativeSeparators(jarPath)));
+    QTemporaryDir scriptDir;
+    if (!scriptDir.isValid()) return false;
+    const QString scriptPath = scriptDir.filePath(QStringLiteral("mk-deep-nested.ps1"));
+    QFile script(scriptPath);
+    if (!script.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
+    script.write(scriptText.toUtf8());
+    script.close();
+    QDir().mkpath(QFileInfo(jarPath).absolutePath());
+    QProcess process;
+    process.start(QStringLiteral("powershell"),
+                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                   QStringLiteral("-File"), QDir::toNativeSeparators(scriptPath)});
+    if (!process.waitForFinished(120000)) {
+        process.kill();
+        return false;
+    }
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
+           QFile::exists(jarPath);
+}
+
 ModDeclarations::Declaration fabricDeclaration(const QString &game, const QString &java = QString()) {
     ModDeclarations::Declaration declaration;
     declaration.loader = ModDeclarations::Loader::Fabric;
@@ -2612,5 +2662,63 @@ displayName="Forge Example"
               "★★★★ mods.resolveProject：同 id 的重复副本全部报出来",
               QString::number(nestedCollector.result.data.value(QStringLiteral("duplicateFiles"))
                                   .toArray().size()));
+    }
+
+    // ---------------------------------------------------------------- 嵌套深度 2：更深一层也要读出来
+    {
+        QTemporaryDir deepTemp;
+        check(deepTemp.isValid(), "深嵌套夹具：临时目录可建");
+        if (deepTemp.isValid()) {
+            const QString deepModsDir = deepTemp.filePath(QStringLiteral("mods"));
+            QDir().mkpath(deepModsDir);
+            const QString outerJar = deepModsDir + QStringLiteral("/outer-deep-1.0.0.jar");
+            check(makeDeepNestedFakeJar(outerJar), "深嵌套夹具：造出两层嵌套的外层包");
+            const QString consumerJar = deepModsDir + QStringLiteral("/deep-consumer-1.0.0.jar");
+            check(makeFakeJar(
+                      consumerJar,
+                      {{QStringLiteral("fabric.mod.json"),
+                        QByteArrayLiteral(R"({"id":"deep-consumer","version":"1.0.0",)"
+                                          R"("depends":{"minecraft":">=1.20","deep-module":">=1.0.0"}})")}}) ,
+                  "深嵌套夹具：造一个 require 第二层嵌套模块的模组");
+
+            QList<AgentHostModFile> deepFiles;
+            AgentHostModFile outer;
+            outer.fileName = QStringLiteral("outer-deep-1.0.0.jar");
+            outer.enabled = true;
+            outer.path = outerJar;
+            outer.bytes = QFileInfo(outerJar).size();
+            deepFiles.append(outer);
+            AgentHostModFile consumer;
+            consumer.fileName = QStringLiteral("deep-consumer-1.0.0.jar");
+            consumer.enabled = true;
+            consumer.path = consumerJar;
+            consumer.bytes = QFileInfo(consumerJar).size();
+            deepFiles.append(consumer);
+
+            AgentModCompat::Target target;
+            target.gameVersion = QStringLiteral("1.20.1");
+            target.loader = QStringLiteral("fabric");
+            target.loaderVersion = QStringLiteral("0.15.11");
+            target.javaMajor = 17;
+
+            const AgentModToolEngine::LocalScan scan =
+                AgentModToolEngine::scanMods(deepModsDir, deepFiles, target, 20000,
+                                             /*expandNested=*/true);
+            bool sawDeep = false;
+            for (const AgentModCompat::InstalledFile &file : scan.files) {
+                if (file.declaration.modId != QStringLiteral("outer-deep")) continue;
+                sawDeep = file.declaration.embeddedIds.contains(QStringLiteral("deep-module")) &&
+                          file.declaration.embeddedIds.contains(QStringLiteral("mid-module"));
+            }
+            check(sawDeep, "★★★★ 嵌套深度 2：第二层嵌套 JAR 的 id 也读得出来");
+            bool sawMissing = false;
+            for (const AgentModCompat::Issue &issue : scan.analysis.issues) {
+                if (issue.type == QStringLiteral("missing_dependency") &&
+                    issue.detail.contains(QStringLiteral("deep-module"))) {
+                    sawMissing = true;
+                }
+            }
+            check(!sawMissing, "★★★★ 嵌套深度 2：第二层模块算提供，不再报假缺前置");
+        }
     }
 }

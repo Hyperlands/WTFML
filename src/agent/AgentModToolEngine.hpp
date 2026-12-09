@@ -77,7 +77,10 @@ public:
     };
     /// 真有依赖解不开时，才去读"声明了 `jars` 的模组"的嵌套 JAR（整批一个进程 + 按外层 SHA-1 缓存）。
     /// 没有缺口就一个进程都不起 —— 这是把兼容分析从"分钟级"拉回"秒级"的关键。
-    static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target);
+    /// @p forceExpand 为真时无视「有没有缺失依赖」，直接展开所有声明了 `jars` 的模组
+    /// （`mods.resolveProject` 按嵌套 mod id 如 `gca` 反查外层 JAR 时用）。
+    static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target,
+                                     bool forceExpand = false);
     /// @param hashBudgetMs 算 SHA-1 的时间上限；超过后剩下的文件不带哈希（平台查询跳过它们）。
     /// @param expandNested 是否读声明里的嵌套 JAR（会起一个 PowerShell 进程，命中缓存后不再起）。
     static LocalScan scanMods(const QString &modsDir, const QList<AgentHostModFile> &mods,

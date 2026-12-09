@@ -336,7 +336,8 @@ bool verifyInstalled(const Record &record, QString *problem, bool *flatJsonOut) 
     return true;
 }
 
-Record latestForTarget(const QString &targetVersionId) {    QDir root(installsRoot());
+Record latestForTarget(const QString &targetVersionId) {
+    QDir root(installsRoot());
     if (!root.exists() || targetVersionId.isEmpty()) return {};
     const QFileInfoList dirs = root.entryInfoList({QStringLiteral("install-*")},
                                                   QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);

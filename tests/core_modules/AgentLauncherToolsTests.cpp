@@ -696,6 +696,71 @@ void runAgentLauncherToolsTests() {
         AppPaths::setMinecraftDir(previousDir);
     }
 
+    // ---------- 扁平实例挂到**继承型**加载器目录：清掉旧核心，写成干净的薄壳 json ----------
+    // 源是扁平、目标是继承型时不能整份换核心（那会剥掉目标的 inheritsFrom、丢掉整个原版库链），
+    // 但也不能只改 id / inheritsFrom —— 源里那套旧 libraries 会靠「子赢」规则盖住目标加载器。
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir thinFixture;
+        AppPaths::setMinecraftDir(thinFixture.path());
+        const QString instanceId = QStringLiteral("flat-to-thin");
+        const QString loaderId = QStringLiteral("fabric-loader-0.20.1-26.2");
+        QDir().mkpath(AppPaths::versionDir(instanceId));
+        QDir().mkpath(AppPaths::versionDir(loaderId));
+        const QByteArray oldJson = QByteArrayLiteral(
+            R"({"id":"flat-to-thin","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+            R"("clientVersion":"26.2","customField":"keep-me",)"
+            R"("arguments":{"default-user-jvm":[{"value":["-Xmx4G"]}],"game":["--username"]},)"
+            R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.19.5"}]})");
+        const QByteArray oldMeta = QByteArrayLiteral(
+            R"({"instanceId":"uuid-thin","loaderName":"Fabric","loaderVersion":"0.19.5",)"
+            R"("realVersion":"26.2","schemaVersion":1})");
+        writeFile(AppPaths::versionJsonPath(instanceId), oldJson);
+        writeFile(AppPaths::versionMetaPath(instanceId), oldMeta);
+        // 目标是继承型薄壳目录：inheritsFrom 指向原版，库链靠它。
+        writeFile(AppPaths::versionJsonPath(loaderId),
+                  QByteArrayLiteral(
+                      R"({"id":"fabric-loader-0.20.1-26.2","inheritsFrom":"26.2","type":"release",)"
+                      R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.20.1"}]})"));
+        writeFile(AppPaths::versionMetaPath(loaderId),
+                  QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.20.1",)"
+                                    R"("realVersion":"26.2","schemaVersion":1})"));
+
+        DiskLoaderHost thinHost;
+        AgentToolContext thinContext = contextFor();
+        thinContext.instanceId = instanceId;
+        thinContext.rootPath = AppPaths::versionDir(instanceId);
+        AgentLauncherTools thinTools(&thinHost, [thinContext](QString *) { return thinContext; });
+        const AgentToolResult card = thinTools.invoke(
+            callFor(QStringLiteral("loader.attach"), QJsonObject{{QStringLiteral("loaderId"), loaderId}}));
+        check(card.status == AgentToolResult::Status::ApprovalRequired, "薄壳挂载：loader.attach 出卡",
+              card.summary);
+        const AgentToolResult attached = thinTools.resolveApproval(approvalIdOf(card), true);
+        check(attached.status == AgentToolResult::Status::Ok &&
+                  attached.data.value(QStringLiteral("layout")).toString() ==
+                      QStringLiteral("inherited"),
+              "★★★★ loader.attach：扁平实例挂继承型目录写成薄壳 json", attached.summary);
+        const QByteArray newJson = readFile(AppPaths::versionJsonPath(instanceId));
+        check(newJson.contains("\"inheritsFrom\": \"fabric-loader-0.20.1-26.2\"") ||
+                  newJson.contains("\"inheritsFrom\":\"fabric-loader-0.20.1-26.2\""),
+              "★★★★ loader.attach：薄壳 json 的 inheritsFrom 指向目标目录", newJson.left(200));
+        check(!newJson.contains("0.19.5") && !newJson.contains("KnotClient") &&
+                  !newJson.contains("\"libraries\""),
+              "★★★★ loader.attach：源里那套旧核心（libraries / mainClass）一个不剩");
+        check(newJson.contains("keep-me") && newJson.contains("-Xmx4G"),
+              "★★★★ loader.attach：非核心自定义字段与用户 JVM 参数原样保留");
+        check(readFile(AppPaths::versionMetaPath(instanceId)).contains("0.20.1"),
+              "★★★★ loader.attach：wtfml.meta 的加载器版本换成目标的");
+
+        const AgentToolResult rollbackCard = thinTools.invoke(callFor(QStringLiteral("loader.rollback")));
+        const AgentToolResult rolled = thinTools.resolveApproval(approvalIdOf(rollbackCard), true);
+        check(rolled.status == AgentToolResult::Status::Ok &&
+                  readFile(AppPaths::versionJsonPath(instanceId)) == oldJson &&
+                  readFile(AppPaths::versionMetaPath(instanceId)) == oldMeta,
+              "★★★★ loader.rollback：薄壳化之后逐字节还原", rolled.summary);
+        AppPaths::setMinecraftDir(previousDir);
+    }
+
     // ---------- 设置：读不外发路径、写要审批 ----------
     result = tools.invoke(callFor(QStringLiteral("settings.get")));
     check(result.status == AgentToolResult::Status::Ok, "启动器工具：settings.get 自动执行");

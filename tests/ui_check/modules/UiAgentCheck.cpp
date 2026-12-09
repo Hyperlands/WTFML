@@ -1649,6 +1649,27 @@ int UiAgentCheck() {
                   reasonLabel->text().contains(QStringLiteral("严格外发")),
               "智能体 UI：审批卡显示逐次确认的原因",
               reasonLabel != nullptr ? reasonLabel->text() : QString());
+        // 外发行已经显示了同一句话时不再重复画一遍。
+        QJsonObject dupApproval = approval;
+        dupApproval.insert(QStringLiteral("approvalId"), QStringLiteral("a-dup-reason"));
+        const QString sameReason = QStringLiteral("严格模式：日志、崩溃报告与 artifact 需逐次确认。");
+        dupApproval.insert(QStringLiteral("egress"),
+                           QJsonObject{{QStringLiteral("kind"), QStringLiteral("log")},
+                                       {QStringLiteral("decision"), QStringLiteral("confirm")},
+                                       {QStringLiteral("reason"), sameReason}});
+        dupApproval.insert(QStringLiteral("autoSafeReason"), sameReason);
+        page->showApproval(dupApproval);
+        for (int i = 0; i < 3; ++i) QApplication::processEvents();
+        auto *dupCard = page->findChild<AgentApprovalCard *>();
+        auto *dupEgress = dupCard != nullptr
+                              ? dupCard->findChild<QLabel *>(QStringLiteral("agentApprovalEgress"))
+                              : nullptr;
+        auto *dupReason = dupCard != nullptr
+                              ? dupCard->findChild<QLabel *>(QStringLiteral("agentApprovalReason"))
+                              : nullptr;
+        check(dupEgress != nullptr && dupEgress->isVisible() &&
+                  dupReason != nullptr && !dupReason->isVisible(),
+              "智能体 UI：外发行与拦截原因相同时不重复显示两行");
         // 换回没有拦截原因的那一张：那一行要收起来。
         page->showApproval(approval);
         for (int i = 0; i < 3; ++i) QApplication::processEvents();
