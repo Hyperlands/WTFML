@@ -204,11 +204,13 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
     QString problem;
     AgentDiagnosticProjection::InstanceFacts facts;
     if (!m_launcherHost->instanceFacts(context.instanceId, &facts, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
     }
     QList<AgentHostModEntry> entries;
     if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
     }
     AgentModCompat::Target target;
     target.gameVersion = facts.minecraftVersion;
@@ -248,7 +250,8 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
                                "AgentModToolEngine",
                                "这张图已经过期（模组清单变了，现在的 graphRef 是 %1）。"
                                "请重新用返回的图。")
-                               .arg(AgentModGraph::refFor(graph.hash)));
+                               .arg(AgentModGraph::refFor(graph.hash)),
+                           QStringLiteral("invalid_arguments"));
     }
     QJsonObject data = graph.subgraph(roots, depth);
     QJsonArray evidence;
@@ -303,7 +306,10 @@ AgentToolResult AgentModToolEngine::deliverRead(const AgentToolContext &context,
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
-                           verdict.reason);
+                           verdict.reason,
+                           verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? QStringLiteral("permission_denied")
+                               : QStringLiteral("unsupported_operation"));
     }
     const QJsonObject egressObject{
         {QStringLiteral("kind"), AgentEgressPolicy::kindKey(kind)},
@@ -347,10 +353,12 @@ AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call
     const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(kIssuePageSize),
                              kIssuePageLimitMax);
     const auto stale = [this] {
+        // 缓存没了或对不上：补上上下文（重新分析）才可能成功，不是参数写错。
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate(
                                "AgentModToolEngine",
-                               "问题列表已过期或不存在，请重新运行 mods.analyzeCompatibility。"));
+                               "问题列表已过期或不存在，请重新运行 mods.analyzeCompatibility。"),
+                           QStringLiteral("missing_required_context"));
     };
     if (m_issuesRef.isEmpty() || wantedRef != m_issuesRef) {
         // 没有缓存（还没分析过）或 graphRef 对不上：只能重新分析，这里不猜。
@@ -359,7 +367,10 @@ AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call
     // 只列目录（`AgentLauncherHost::mods` 走 entryInfoList），不调 scanMods、不解析 jar。
     QList<AgentHostModEntry> entries;
     if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
-        return problem.isEmpty() ? stale() : errorResult(Agent::ErrorKind::ToolError, problem);
+        return problem.isEmpty()
+                   ? stale()
+                   : errorResult(Agent::ErrorKind::ToolError, problem,
+                                 QStringLiteral("missing_required_context"));
     }
     if (context.instanceId != m_issuesInstanceId ||
         listingFingerprint(entries) != m_issuesListing) {
@@ -569,7 +580,9 @@ QString AgentModToolEngine::listingFingerprint(const QList<AgentHostModEntry> &e
 
 AgentToolResult AgentModToolEngine::startAnalyzeOrVerify(const Pending &pending) {
     if (m_active) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentModToolEngine", "已有一个模组任务在运行。"));
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentModToolEngine", "已有一个模组任务在运行。"),
+                           QStringLiteral("transaction_conflict"));
     }
     Run run;
     run.pending = pending;

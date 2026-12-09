@@ -476,7 +476,8 @@ set_tests_properties(wtfml.lifecycle PROPERTIES
 )
 set_tests_properties(wtfml.ui-refresh PROPERTIES
     LABELS "ui"
-    TIMEOUT 30
+    # 本机空载 20 秒上下，CI 的两核机器上与同分片并行时超过 30 秒（2026-12-09 ci-ui 就是这么超时的）。
+    TIMEOUT 90
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 # 真 windows 平台插件：窗口摆到屏外、不激活，量真 HWND 上的 WM_NCHITTEST / 标题栏 / 原生子窗口。

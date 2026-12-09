@@ -317,6 +317,27 @@ void runAgentToolTests() {
               tooLongProblem);
         check(tooLongProblem.contains(QStringLiteral("maxLength")),
               "#317 超长的拒绝理由点名 maxLength", tooLongProblem);
+        // 阶段 C：只说「超了」模型不知道要缩到多少，报错里带上实际长度与上限。
+        check(tooLongProblem.contains(QStringLiteral("2000 > 1024")),
+              "超长的拒绝理由带实际长度与上限", tooLongProblem);
+        // 模型视图不发关键字，但上限数字要说给模型听：写进该字段的 description。
+        const QJsonObject modelPath = AgentToolRegistry::modelSchema(fsReadSpec.schema)
+                                          .value(QStringLiteral("properties"))
+                                          .toObject()
+                                          .value(QStringLiteral("path"))
+                                          .toObject();
+        check(modelPath.value(QStringLiteral("description")).toString().contains(
+                  QStringLiteral("1024")),
+              "模型视图的 description 写明长度上限",
+              modelPath.value(QStringLiteral("description")).toString());
+        // 本来就填不满的大上限不写进 description，免得白占上下文。
+        const QJsonObject modelContent = AgentToolRegistry::modelSchema(fsReadSpec.schema)
+                                             .value(QStringLiteral("properties"))
+                                             .toObject()
+                                             .value(QStringLiteral("maxBytes"))
+                                             .toObject();
+        check(!modelContent.contains(QStringLiteral("description")),
+              "大上限（1 MB 这类）不写进 description");
 
         // 复合引擎 `schemas()` 是实际发给模型的那一路：它也必须过滤，且只过滤内置工具
         // （MCP 工具的 schema 由第三方服务器声明，原样下发）。

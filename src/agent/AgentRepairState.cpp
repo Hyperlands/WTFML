@@ -89,7 +89,7 @@ QJsonObject PlanRecord::toJson() const {
     for (const PlanStepRecord &step : steps) {
         array.append(step.toJson());
     }
-    return QJsonObject{{QStringLiteral("sha256"), sha256},
+    QJsonObject object{{QStringLiteral("sha256"), sha256},
                        {QStringLiteral("goal"), goal},
                        {QStringLiteral("steps"), array},
                        {QStringLiteral("approved"), approved},
@@ -97,6 +97,8 @@ QJsonObject PlanRecord::toJson() const {
                        {QStringLiteral("executedSteps"), executedSteps},
                        {QStringLiteral("failedSteps"), failedSteps},
                        {QStringLiteral("workflowStage"), workflowStage}};
+    if (!stepOutputs.isEmpty()) object.insert(QStringLiteral("stepOutputs"), stepOutputs);
+    return object;
 }
 
 PlanRecord PlanRecord::fromJson(const QJsonObject &object) {
@@ -111,6 +113,7 @@ PlanRecord PlanRecord::fromJson(const QJsonObject &object) {
     plan.executedSteps = object.value(QStringLiteral("executedSteps")).toInt(0);
     plan.failedSteps = object.value(QStringLiteral("failedSteps")).toInt(0);
     plan.workflowStage = object.value(QStringLiteral("workflowStage")).toString();
+    plan.stepOutputs = object.value(QStringLiteral("stepOutputs")).toObject();
     return plan;
 }
 
