@@ -453,9 +453,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         }
         // 本地先认：按 mod id 或文件名找到那一个 jar 并算 SHA-1。
         // **放在弹审批之前**：找不到的文件不该先让用户确认一次再报错。
-        // 嵌套 JAR 也要读（`gca` 那种 id 只存在于嵌套声明里），所以这里开 expandNested。
-        const LocalScan scan =
-            scanMods(pending.modsDir, pending.mods, pending.target, 5000, /*expandNested=*/true);
+        // 先扫顶层声明；按 modId 查不到时再强制展开嵌套 JAR（即使 mods/ 里没有缺前置，
+        // `gca` 这类嵌在 `gca_wrapper` 里的 id 也要找得到）。
+        LocalScan scan = scanMods(pending.modsDir, pending.mods, pending.target, 5000, false);
         // 认领顺序：顶层 modId → 嵌套 JAR 的 id（embedded）→ 声明的 provides。
         // 以前只比顶层 modId，于是嵌套在别的模组里的 id（如 `gca`）永远找不到。
         struct Match {
@@ -470,30 +470,39 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             }
             return false;
         };
-        for (const AgentModCompat::InstalledFile &file : scan.files) {
-            if (!wantFileName.isEmpty()) {
-                if (file.fileName.compare(wantFileName, Qt::CaseInsensitive) == 0) {
-                    matches.append({&file, QStringLiteral("fileName")});
-                    break;
+        const auto collectMatches = [&]() {
+            matches.clear();
+            disabledOnly = false;
+            for (const AgentModCompat::InstalledFile &file : scan.files) {
+                if (!wantFileName.isEmpty()) {
+                    if (file.fileName.compare(wantFileName, Qt::CaseInsensitive) == 0) {
+                        matches.append({&file, QStringLiteral("fileName")});
+                        break;
+                    }
+                    continue;
                 }
-                continue;
+                QString via;
+                if (file.declaration.modId.compare(wantModId, Qt::CaseInsensitive) == 0) {
+                    via = QStringLiteral("declared");
+                } else if (hasId(file.declaration.embeddedIds, wantModId)) {
+                    via = QStringLiteral("embedded");
+                } else if (hasId(file.declaration.providedIds, wantModId)) {
+                    via = QStringLiteral("provided");
+                }
+                if (via.isEmpty()) continue;
+                // 按 mod id 认时跳过已禁用的文件：它不加载，拿它的哈希去认项目号会让模型
+                // 以为那个版本“装着”。点名 fileName 时不跳 —— 模型指名要这个文件。
+                if (!file.enabled) {
+                    disabledOnly = true;
+                    continue;
+                }
+                matches.append({&file, via});
             }
-            QString via;
-            if (file.declaration.modId.compare(wantModId, Qt::CaseInsensitive) == 0) {
-                via = QStringLiteral("declared");
-            } else if (hasId(file.declaration.embeddedIds, wantModId)) {
-                via = QStringLiteral("embedded");
-            } else if (hasId(file.declaration.providedIds, wantModId)) {
-                via = QStringLiteral("provided");
-            }
-            if (via.isEmpty()) continue;
-            // 按 mod id 认时跳过已禁用的文件：它不加载，拿它的哈希去认项目号会让模型
-            // 以为那个版本“装着”。点名 fileName 时不跳 —— 模型指名要这个文件。
-            if (!file.enabled) {
-                disabledOnly = true;
-                continue;
-            }
-            matches.append({&file, via});
+        };
+        collectMatches();
+        if (matches.isEmpty() && wantFileName.isEmpty() && !wantModId.isEmpty()) {
+            expandNestedIfNeeded(&scan, pending.target, /*forceExpand=*/true);
+            collectMatches();
         }
         if (matches.isEmpty()) {
             AgentToolResult missing;

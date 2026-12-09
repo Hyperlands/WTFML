@@ -609,10 +609,13 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
     }
     const QJsonObject targetJson = targetDocument.object();
 
-    // 只要有一边是扁平自包含目录，就走「整份换核心」：只写 `inheritsFrom` 会被
-    // `VersionInheritance::mergeLibraries()` 的「子赢」规则反盖回旧加载器坐标。
-    const bool useFlatReplace = targetJson.value(QStringLiteral("inheritsFrom")).toString().isEmpty() ||
-                                sourceJson.value(QStringLiteral("inheritsFrom")).toString().isEmpty();
+    // 目标是扁平自包含目录才走「整份换扁平核心」；目标本身是继承型目录时绝不能剥掉它的
+    // `inheritsFrom`（否则会丢掉整个原版库链）。如果源是扁平、目标是继承型，则把源里的旧
+    // 核心字段清空，写成干净的薄壳 json 指向目标，避免 `VersionInheritance::mergeLibraries()`
+    // 的「子赢」规则把旧加载器坐标盖回去。
+    const bool targetIsFlat = targetJson.value(QStringLiteral("inheritsFrom")).toString().isEmpty();
+    const bool sourceIsFlat = sourceJson.value(QStringLiteral("inheritsFrom")).toString().isEmpty();
+    const bool useFlatReplace = targetIsFlat;
 
     // 只切加载器、不换游戏版本：目标目录的 `clientVersion` 与实例当前的 Minecraft 版本
     // 不一致时拒绝（那等于把实例整个升级到另一个版本，不是这个工具该做的事）。
@@ -638,7 +641,7 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
 
     // ① 先存快照并回读核对：这一步失败就一行都不改。
     //    扁平替换要动三份文件（json / wtfml.meta / 客户端 jar），全部存 pre-image，
-    //    否则 loader.rollback 还原不回去。
+    //    否则 loader.rollback 还原不回去（原来没有 jar 时也要记 existed=false，回滚时删掉新建的 jar）。
     QFile metaFile(metaPath);
     const bool metaExisted = metaFile.open(QIODevice::ReadOnly);
     const QByteArray metaBytes = metaExisted ? metaFile.readAll() : QByteArray();
@@ -647,7 +650,6 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
     const QString instanceJar = AppPaths::versionJarPath(instanceId);
     const QString targetJar = AppPaths::versionJarPath(pending.loaderId);
     const bool jarExists = QFileInfo::exists(instanceJar);
-    QByteArray jarBytes;
     bool needJarReplace = false;
     if (useFlatReplace && QFileInfo::exists(targetJar)) {
         // 同一个 Minecraft 版本时两份客户端 jar 字节相同：哈希一致就什么都不做。
@@ -661,17 +663,24 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
     metaImage.bytes = metaBytes;
     metaImage.existed = metaExisted;
     extras.append(metaImage);
-    if (needJarReplace && jarExists) {
-        QFile jarFile(instanceJar);
-        if (jarFile.open(QIODevice::ReadOnly)) {
-            AgentLoaderTransaction::FilePreImage jarImage;
-            jarImage.relativePath =
-                QStringLiteral("versions/%1/%1.jar").arg(instanceId);
+    if (needJarReplace) {
+        AgentLoaderTransaction::FilePreImage jarImage;
+        jarImage.relativePath = QStringLiteral("versions/%1/%1.jar").arg(instanceId);
+        jarImage.existed = jarExists;
+        if (jarExists) {
+            QFile jarFile(instanceJar);
+            if (!jarFile.open(QIODevice::ReadOnly)) {
+                if (problem != nullptr) {
+                    *problem = QCoreApplication::translate("AgentLauncherTools",
+                                                           "读不了原客户端 jar：%1")
+                                   .arg(jarFile.errorString());
+                }
+                return false;
+            }
             jarImage.bytes = jarFile.readAll();
-            jarImage.existed = true;
             jarFile.close();
-            extras.append(jarImage);
         }
+        extras.append(jarImage);
     }
     AgentLoaderTransaction::Record record;
     QString prepareProblem;
@@ -689,6 +698,23 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
         return false;
     };
 
+    const auto preserveCustomFields = [&](QJsonObject *dst) {
+        // 源实例里**非核心**的自定义扩展字段留着（别的启动器 / 用户手写的那几格）。
+        for (auto it = sourceJson.constBegin(); it != sourceJson.constEnd(); ++it) {
+            if (coreJsonKeys().contains(it.key())) continue;
+            if (!dst->contains(it.key())) dst->insert(it.key(), it.value());
+        }
+        // `arguments.default-user-jvm` 是用户 / PCL 写的默认 JVM 参数，不是加载器的东西：
+        // 源里有就照旧用源的，不拿加载器目录那份默认的盖掉用户的设置。
+        const QJsonObject sourceArgs = sourceJson.value(QStringLiteral("arguments")).toObject();
+        if (sourceArgs.contains(QStringLiteral("default-user-jvm"))) {
+            QJsonObject nextArgs = dst->value(QStringLiteral("arguments")).toObject();
+            nextArgs.insert(QStringLiteral("default-user-jvm"),
+                            sourceArgs.value(QStringLiteral("default-user-jvm")));
+            dst->insert(QStringLiteral("arguments"), nextArgs);
+        }
+    };
+
     QJsonObject next;
     if (useFlatReplace) {
         // 以目标加载器目录那份 json 为新底座：libraries / mainClass / arguments / downloads /
@@ -700,20 +726,15 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
         if (!next.contains(QStringLiteral("type"))) {
             next.insert(QStringLiteral("type"), QStringLiteral("release"));
         }
-        // 源实例里**非核心**的自定义扩展字段留着（别的启动器 / 用户手写的那几格）。
-        for (auto it = sourceJson.constBegin(); it != sourceJson.constEnd(); ++it) {
-            if (coreJsonKeys().contains(it.key())) continue;
-            if (!next.contains(it.key())) next.insert(it.key(), it.value());
-        }
-        // `arguments.default-user-jvm` 是用户 / PCL 写的默认 JVM 参数，不是加载器的东西：
-        // 源里有就照旧用源的，不拿加载器目录那份默认的盖掉用户的设置。
-        const QJsonObject sourceArgs = sourceJson.value(QStringLiteral("arguments")).toObject();
-        if (sourceArgs.contains(QStringLiteral("default-user-jvm"))) {
-            QJsonObject nextArgs = next.value(QStringLiteral("arguments")).toObject();
-            nextArgs.insert(QStringLiteral("default-user-jvm"),
-                            sourceArgs.value(QStringLiteral("default-user-jvm")));
-            next.insert(QStringLiteral("arguments"), nextArgs);
-        }
+        preserveCustomFields(&next);
+    } else if (sourceIsFlat) {
+        // 源是扁平、目标是继承型：清掉源里整套旧核心键，写成干净的薄壳 json 继承目标，
+        // 避免旧 libraries 靠「子赢」规则盖住目标加载器。
+        next.insert(QStringLiteral("id"), instanceId);
+        next.insert(QStringLiteral("inheritsFrom"), pending.loaderId);
+        const QString type = targetJson.value(QStringLiteral("type")).toString();
+        next.insert(QStringLiteral("type"), type.isEmpty() ? QStringLiteral("release") : type);
+        preserveCustomFields(&next);
     } else {
         // 两边都是继承型薄壳 json：只改 id / inheritsFrom，其余原样保留。
         next = sourceJson;
@@ -739,7 +760,7 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
                                                     "写实例 json 失败：%1")
                             .arg(out.errorString()));
     }
-    if (useFlatReplace) {
+    if (useFlatReplace || sourceIsFlat) {
         // meta 的加载器三格跟着换；`instanceId`（UUID）与用户手写的其它字段原样保留
         // （mergeWrite 是读-合并-写）。目标目录的 meta 没写那两格时从 json 的 libraries 里认。
         const QJsonObject targetMeta = InstanceMetaFile::read(AppPaths::versionMetaPath(pending.loaderId));
@@ -803,7 +824,7 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
             {QStringLiteral("layout"), useFlatReplace ? QStringLiteral("flat")
                                                       : QStringLiteral("inherited")},
             {QStringLiteral("clientJarReplaced"), needJarReplace},
-            {QStringLiteral("metaUpdated"), useFlatReplace}};
+            {QStringLiteral("metaUpdated"), useFlatReplace || sourceIsFlat}};
     }
     return true;
 }

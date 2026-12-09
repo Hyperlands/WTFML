@@ -393,25 +393,28 @@ AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call
 /// 一个进程都不会起；真要读时整批只起**一个**进程（`ZipUtil::readNestedModIdsBatch`，
 /// 嵌套条目全在内存里开），所以 `fabric-api` 那种 50+ 子模块的包也能一次读完。
 void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
-                                              const AgentModCompat::Target &target) {
+                                              const AgentModCompat::Target &target,
+                                              bool forceExpand) {
     Q_UNUSED(target);
     if (scan == nullptr || scan->files.isEmpty()) return;
     // 第一遍（不解包）的结论：只跑依赖解析那一段太绕，这里用"声明的 required 里有没有
-    // 谁都提供不了的"来判。没有缺口就什么都不做。
-    QSet<QString> provided;
-    QSet<QString> required;
-    for (const AgentModCompat::InstalledFile &file : std::as_const(scan->files)) {
-        if (!file.enabled) continue;
-        const QString own = file.declaration.modId.toLower();
-        if (!own.isEmpty()) provided.insert(own);
-        for (const QString &id : file.declaration.providedIds) provided.insert(id.toLower());
-        for (const QString &id : file.declaration.requiredModIds) required.insert(id.toLower());
+    // 谁都提供不了的"来判。没有缺口就什么都不做（调用方显式要求按嵌套 id 反查时除外）。
+    if (!forceExpand) {
+        QSet<QString> provided;
+        QSet<QString> required;
+        for (const AgentModCompat::InstalledFile &file : std::as_const(scan->files)) {
+            if (!file.enabled) continue;
+            const QString own = file.declaration.modId.toLower();
+            if (!own.isEmpty()) provided.insert(own);
+            for (const QString &id : file.declaration.providedIds) provided.insert(id.toLower());
+            for (const QString &id : file.declaration.requiredModIds) required.insert(id.toLower());
+        }
+        QSet<QString> missing;
+        for (const QString &id : std::as_const(required)) {
+            if (!provided.contains(id)) missing.insert(id);
+        }
+        if (missing.isEmpty()) return;  // 没有缺口：一个嵌套包都不解
     }
-    QSet<QString> missing;
-    for (const QString &id : std::as_const(required)) {
-        if (!provided.contains(id)) missing.insert(id);
-    }
-    if (missing.isEmpty()) return;  // 没有缺口：一个嵌套包都不解
 
     // 有缺口才动手，而且只动"声明了 jars 的模组"：缓存命中的直接用，没命中的凑成一批。
     struct Job {
