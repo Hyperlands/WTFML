@@ -153,9 +153,9 @@ public:
         return m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
     }
 
-    /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 输入框据此只读 / 可写（#432 §4.3）。
+    /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 据此在本地实例搜索和智能体输入之间切换。
     bool isConfigured() const { return m_configured; }
-    /// HUD 点只读输入框：打开 API 设置。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
+    /// 打开 API 设置（测试与验收脚本直接用）。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
     void openSettingsFromHud() { openSettings(); }
 
     // ---------- HUD：输入框交给智能体（#317 E6：跟随智能体页当前打开的会话） ----------

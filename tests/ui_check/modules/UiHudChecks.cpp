@@ -4,7 +4,6 @@
 // 第 5 条（对话态，#447 A3）见块 5，第 7 条（表面登记）由 wtfml.surface-registry 和 sweep 验。
 #include "Support.hpp"
 #include "AgentApprovalCard.hpp"
-#include "AgentPage.hpp"
 #include "Animations.hpp"
 #include "HudConversation.hpp"
 #include "HudWindow.hpp"
@@ -404,37 +403,93 @@ int UiHudChecks(QApplication &app) {
         check(expands == 2, "单击品牌标发 expandRequested");
     }
 
-    // ---- 3. 未配置：只读、占位复用智能体页那一句、点 / 回车 / 空格发 apiSettingsRequested ----
+    // ---- 3. 未配置：输入框按本地实例搜索，↑↓ 选、回车启动；已配置仍走 submitted ----
     {
         HudWindow hud;
-        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setInstances(
+            {{QStringLiteral("fabric-1211"), QStringLiteral("1.21.1-Fabric"),
+              QStringLiteral("Fabric 1.21.1"), QIcon(), QStringLiteral("樱花 生存")},
+             {QStringLiteral("forge-1201"), QStringLiteral("1.20.1-Forge"),
+              QStringLiteral("Forge 1.20.1"), QIcon(), QStringLiteral("机械动力")},
+             {QStringLiteral("optifine-1211"), QStringLiteral("1.21.1-OptiFine"),
+              QStringLiteral("OptiFine 1.21.1"), QIcon(), QStringLiteral("光影 测试")},
+             {QStringLiteral("vanilla-1122"), QStringLiteral("1.12.2"),
+              QStringLiteral("原版 1.12.2"), QIcon(), QString()}},
+            QStringLiteral("fabric-1211"));
         hud.setAgentConfigured(false);
+        placeDefault(hud);
         hud.show();
         pump();
-        int settings = 0;
+        QStringList launched;
+        QStringList selected;
         QStringList prompts;
-        QObject::connect(&hud, &HudWindow::apiSettingsRequested, [&]() { ++settings; });
+        QObject::connect(&hud, &HudWindow::launchRequested, [&](const QString &id) { launched.append(id); });
+        QObject::connect(&hud, &HudWindow::instanceSelected, [&](const QString &id) { selected.append(id); });
         QObject::connect(&hud, &HudWindow::submitted, [&](const QString &text) { prompts.append(text); });
         auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
         auto *hint = hud.findChild<QLabel *>(QStringLiteral("hudEnterHint"));
-        check(input != nullptr && input->isReadOnly(), "未配置：输入框只读");
-        check(input != nullptr && input->placeholderText() == AgentPage::unconfiguredPlaceholder(),
-              "未配置：占位文字 == AgentPage::unconfiguredPlaceholder()", input != nullptr ? input->placeholderText() : QString());
-        check(AgentPage::unconfiguredPlaceholder() == QCoreApplication::translate("AgentPage", "配置 API 后可输入"),
-              "占位文字是智能体页同一条译文");
-        check(input != nullptr && input->cursor().shape() == Qt::ArrowCursor, "未配置：箭头光标（#324）");
-        check(hint != nullptr && !hint->isVisible(), "未配置：「Enter 发送」收起");
+        auto *search = hud.findChild<QWidget *>(QStringLiteral("hudLocalSearch"));
+        auto *empty = hud.findChild<QLabel *>(QStringLiteral("hudLocalSearchEmpty"));
+        const auto resultRows = [&hud] {
+            QStringList ids;
+            for (auto *row : hud.findChildren<QAbstractButton *>(QStringLiteral("hudLocalSearchRow")))
+                if (row->parentWidget() != nullptr && !row->isHidden())
+                    ids.append(row->property("hudInstanceId").toString());
+            return ids;
+        };
+        check(input != nullptr && !input->isReadOnly(), "未配置：输入框可写");
+        check(input != nullptr && input->placeholderText() == HudWindow::localSearchPlaceholder() &&
+                  HudWindow::localSearchPlaceholder() == HudWindow::tr("输入版本名或版本号，↑↓ 选择，回车启动"),
+              "未配置：占位说明本地搜索和 ↑↓ / 回车", input != nullptr ? input->placeholderText() : QString());
+        check(input != nullptr && input->cursor().shape() == Qt::IBeamCursor, "未配置：输入光标是 I 形");
+        check(hint != nullptr && hint->isVisible() && hint->text() == HudWindow::tr("↑↓ 选择 · Enter 启动"),
+              "未配置：提示 ↑↓ 选择、回车启动", hint != nullptr ? hint->text() : QString());
         if (input != nullptr) {
-            leftClick(input);
-            check(settings == 1, "未配置：鼠标单击发 apiSettingsRequested", QString::number(settings));
-            input->setFocus();
+            input->setText(QStringLiteral("1.21.1"));
+            pump();
+            check(search != nullptr && search->isVisible() && resultRows() ==
+                      QStringList({QStringLiteral("fabric-1211"), QStringLiteral("optifine-1211")}),
+                  "未配置：版本号命中两份实例", resultRows().join('|'));
             key(input, Qt::Key_Return);
-            check(settings == 2, "未配置：回车发 apiSettingsRequested", QString::number(settings));
-            key(input, Qt::Key_Space);
-            check(settings == 3, "未配置：空格发 apiSettingsRequested", QString::number(settings));
-            check(input->text().isEmpty(), "未配置：空格不进输入框");
+            pump();
+            check(launched == QStringList{QStringLiteral("fabric-1211")} &&
+                      selected == QStringList{QStringLiteral("fabric-1211")},
+                  "未配置：回车启动高亮的第一份（走 launchRequested）",
+                  launched.join('|') + QStringLiteral(" / ") + selected.join('|'));
+            check(prompts.isEmpty() && input->text().isEmpty() && search->isHidden(),
+                  "未配置：启动后不发 submitted、清空输入并收起结果");
+            input->setText(QStringLiteral("1.21.1"));
+            pump();
+            key(input, Qt::Key_Down);
+            key(input, Qt::Key_Return);
+            pump();
+            check(launched.size() == 2 && launched.last() == QStringLiteral("optifine-1211"),
+                  "未配置：↓ 换到第二份，回车启动它", launched.join('|'));
+            input->setText(QStringLiteral("1.21.1"));
+            pump();
+            key(input, Qt::Key_Up);
+            key(input, Qt::Key_Up);
+            key(input, Qt::Key_Return);
+            pump();
+            check(launched.size() == 3 && launched.last() == QStringLiteral("fabric-1211"),
+                  "未配置：↑ 在最上面停住，回车仍是第一份", launched.join('|'));
+            input->setText(QStringLiteral("樱花"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("fabric-1211")},
+                  "未配置：也搜实例的搜索材料（自定义名 / 文件夹）", resultRows().join('|'));
+            input->setText(QStringLiteral("没有这个版本"));
+            pump();
+            key(input, Qt::Key_Return);
+            check(empty != nullptr && empty->isVisible() && launched.size() == 3,
+                  "未配置：没有匹配项时回车不启动", launched.join('|'));
+            input->setText(QStringLiteral("forge"));
+            pump();
+            key(input, Qt::Key_Escape);
+            pump();
+            check(input->text().isEmpty() && search->isHidden(),
+                  "未配置：Esc 清空搜索并收起结果");
         }
-        check(prompts.isEmpty(), "未配置：从不发 submitted");
+        check(prompts.isEmpty(), "未配置：从不把本地搜索词发给智能体");
 
         // ---- 4. 已配置：回车发 submitted(text)，空白不发 ----
         hud.setAgentConfigured(true);
@@ -443,7 +498,9 @@ int UiHudChecks(QApplication &app) {
         check(input != nullptr && input->placeholderText() == HudWindow::configuredPlaceholder() &&
                   HudWindow::configuredPlaceholder() == HudWindow::tr("描述想玩的版本或整合包…"),
               "已配置：占位「描述想玩的版本或整合包…」");
-        check(hint != nullptr && hint->isVisible(), "已配置：显示「Enter 发送」");
+        check(hint != nullptr && hint->isVisible() && hint->text() == HudWindow::tr("Enter 发送"),
+              "已配置：显示「Enter 发送」");
+        check(search != nullptr && search->isHidden(), "已配置：收起本地搜索结果");
         if (input != nullptr) {
             input->setText(QStringLiteral("   "));
             key(input, Qt::Key_Return);
@@ -454,7 +511,7 @@ int UiHudChecks(QApplication &app) {
                   prompts.join('|'));
             leftClick(input);
         }
-        check(settings == 3, "已配置：点输入框不再发 apiSettingsRequested");
+        check(launched.size() == 3, "已配置：回车走智能体，不再启动本地实例", launched.join('|'));
     }
 
     // ---- 6. 登录卡摆进下方浮层：胶囊宽下不被截断，HUD 高度不变 ----

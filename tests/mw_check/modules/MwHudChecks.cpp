@@ -333,7 +333,9 @@ int MwHudChecks(QApplication &app) {
     emit agent->configuredChanged(true);
     check(hud->agentConfigured(), "HUD-8 configuredChanged(true)：HUD 输入框可写");
     emit agent->configuredChanged(false);
-    check(!hud->agentConfigured(), "HUD-8 configuredChanged(false)：HUD 输入框回到只读");
+    auto *hudInput = hud->findChild<QLineEdit *>(QStringLiteral("hudInput"));
+    check(!hud->agentConfigured() && hudInput != nullptr && !hudInput->isReadOnly(),
+          "HUD-8 configuredChanged(false)：HUD 输入框回到本地实例搜索");
 
     // ---------- 没账号：登录卡摆在 HUD 里 ----------
     QMetaObject::invokeMethod(&window, "onDeviceCodeReady", Qt::DirectConnection,
