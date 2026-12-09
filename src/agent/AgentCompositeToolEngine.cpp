@@ -362,19 +362,37 @@ bool AgentCompositeToolEngine::pendingApprovalAllowsNow(const QString &approvalI
     const Agent::ToolCall call = m_approvalCalls.value(approvalId);
     if (call.name.isEmpty()) return false;
     AgentApprovalPolicy::Context context = policyContext(call, false);
-    // 只读与外发读不归复合层替点「允许」：把卡上记着的外发结论带进来重算，结论才和当时一致。
+    const QString internal = AgentToolRegistry::internalName(call.name);
+    // 平台查询能弹出审批卡就说明宿主已接入；不置 true 时 `mods.analyzeCompatibility` /
+    // `mods.verifyFiles` 会误按「未接平台」直接放行，连严格外发都会漏放。
+    if (internal == QStringLiteral("mods.analyzeCompatibility") ||
+        internal == QStringLiteral("mods.verifyFiles")) {
+        context.modHostAvailable = true;
+    }
+    // 外发只读卡要按**现在的** `m_strictEgress` 与 `m_permissionMode` 重算外发结论：
+    // 直接照抄建卡当时存的 `decision == "confirm"` 会让切档 / 关严格外发永远放行不了只读卡。
     const QJsonObject egress = m_approvalRequests.value(approvalId)
                                    .value(QStringLiteral("egress"))
                                    .toObject();
     if (!egress.isEmpty()) {
-        context.hasEgressDecision = true;
         const QString decision = egress.value(QStringLiteral("decision")).toString();
-        context.egressDecision = decision == QStringLiteral("auto")
-                                     ? AgentEgressPolicy::Decision::Auto
-                                 : decision == QStringLiteral("confirm")
-                                     ? AgentEgressPolicy::Decision::Confirm
-                                     : AgentEgressPolicy::Decision::Block;
-        context.egressReason = egress.value(QStringLiteral("reason")).toString();
+        const QString kindText = egress.value(QStringLiteral("kind")).toString();
+        AgentEgressPolicy::Kind kind = AgentEgressPolicy::Kind::OtherText;
+        if (decision == QLatin1String("block")) {
+            context.hasEgressDecision = true;
+            context.egressDecision = AgentEgressPolicy::Decision::Block;
+            context.egressReason = egress.value(QStringLiteral("reason")).toString();
+        } else if (AgentEgressPolicy::kindFromKey(kindText, &kind)) {
+            AgentEgressPolicy::Request request;
+            request.kind = kind;
+            request.toolName = internal;
+            request.strictMode = m_strictEgress;
+            request.autoApproveReads = m_permissionMode != AgentPermissionMode::Ask;
+            const AgentEgressPolicy::Result evaluated = AgentEgressPolicy::evaluate(request);
+            context.hasEgressDecision = true;
+            context.egressDecision = evaluated.decision;
+            context.egressReason = evaluated.reason;
+        }
     }
     return AgentApprovalPolicy::decide(call, context).action == AgentApprovalPolicy::Action::Allow;
 }

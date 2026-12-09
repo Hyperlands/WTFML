@@ -293,9 +293,11 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     m_egress->setText(tr("外发：%1").arg(egressReason));
     m_egress->setVisible(leavesHost && !egressReason.isEmpty());
     // 策略回退到逐次确认的原因（切了自动审批 / 完全访问仍弹卡时一眼能看出为什么）。
+    // 外发行已经显示了同一句话时不再重复画一遍。
     const QString blockedReason = request.value(QStringLiteral("autoSafeReason")).toString();
+    const bool duplicateEgress = leavesHost && !egressReason.isEmpty() && blockedReason == egressReason;
     m_reason->setText(blockedReason);
-    m_reason->setVisible(!blockedReason.isEmpty());
+    m_reason->setVisible(!blockedReason.isEmpty() && !duplicateEgress);
     m_sessionAllow->setVisible(
         request.value(QStringLiteral("sessionAllowAvailable")).toBool(false));
 }

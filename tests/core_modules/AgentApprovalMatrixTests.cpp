@@ -1256,6 +1256,64 @@ void runAgentApprovalMatrixTests() {
         const AgentToolResult resolved = pendingComposite.resolveApproval(askedId, true);
         check(resolved.status == AgentToolResult::Status::Ok && pendingWf.planApproved(),
               "重算审批卡：放行走与用户点「允许」同一条路", resolved.summary);
+
+        // 外发只读卡（严格外发 / 逐项确认）：关严格外发或切到自动审批/完全访问后，
+        // 必须按新设置重算外发结论并放行（不能拿着建卡时存的旧 decision == confirm 原地卡住）。
+        QTemporaryDir dir;
+        QDir().mkpath(dir.path() + QStringLiteral("/config"));
+        QFile cfg(dir.path() + QStringLiteral("/config/a.toml"));
+        check(cfg.open(QIODevice::WriteOnly), "重算审批卡：建临时配置文件");
+        cfg.write("key = 1\n");
+        cfg.close();
+        AgentFileTools fileTools(true);
+        AgentArtifactStore artifacts(dir.path() + QStringLiteral("/artifacts"));
+        AgentToolContext readCtx;
+        readCtx.sessionId = QStringLiteral("sess-reeval");
+        readCtx.instanceId = QStringLiteral("inst-reeval");
+        readCtx.rootPath = dir.path();
+        readCtx.permissionMode = AgentPermissionMode::Ask;
+        readCtx.strictEgress = true;
+        AgentFileToolEngine fileEngine(&fileTools, &artifacts,
+                                       [&readCtx](QString *) { return readCtx; });
+        fileEngine.setStrictEgress(true);
+        AgentCompositeToolEngine readComposite;
+        readComposite.addEngine(&fileEngine);
+        readComposite.setPermissionMode(AgentPermissionMode::Ask);
+        readComposite.setStrictEgress(true);
+        const AgentToolResult readAsked = readComposite.invoke(callFor(
+            QStringLiteral("fs.read"), {{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
+        const QString readId = readAsked.approval.value(QStringLiteral("approvalId")).toString();
+        check(readAsked.status == AgentToolResult::Status::ApprovalRequired && !readId.isEmpty(),
+              "重算审批卡：严格外发下配置读挂起", readAsked.summary);
+        // 只切完全访问、严格外发仍开着：仍不放行。
+        readComposite.setPermissionMode(AgentPermissionMode::Full);
+        check(!readComposite.pendingApprovalAllowsNow(readId),
+              "重算审批卡：严格外发开着时切完全访问仍不放行只读卡");
+        // 关掉严格外发：按新配置重算外发结论，立刻放行。
+        readComposite.setStrictEgress(false);
+        check(readComposite.pendingApprovalAllowsNow(readId),
+              "重算审批卡：关掉严格外发后挂起的只读卡直接放行");
+        const AgentToolResult readDone = readComposite.resolveApproval(readId, true);
+        check(readDone.status == AgentToolResult::Status::Ok,
+              "重算审批卡：只读卡自动放行后返回结果", readDone.summary);
+
+        // 非严格模式下，逐项确认档挂起的 fs.listNames 切到自动审批后也要放行。
+        readCtx.strictEgress = false;
+        readCtx.permissionMode = AgentPermissionMode::Ask;
+        fileEngine.setStrictEgress(false);
+        readComposite.setStrictEgress(false);
+        readComposite.setPermissionMode(AgentPermissionMode::Ask);
+        const AgentToolResult namesAsked = readComposite.invoke(
+            callFor(QStringLiteral("fs.listNames"), {{QStringLiteral("path"), QStringLiteral(".")}}));
+        const QString namesId = namesAsked.approval.value(QStringLiteral("approvalId")).toString();
+        check(namesAsked.status == AgentToolResult::Status::ApprovalRequired && !namesId.isEmpty(),
+              "重算审批卡：逐项确认档下 fs.listNames 挂起", namesAsked.summary);
+        check(!readComposite.pendingApprovalAllowsNow(namesId),
+              "重算审批卡：逐项确认档下 fs.listNames 仍需确认");
+        readComposite.setPermissionMode(AgentPermissionMode::Auto);
+        check(readComposite.pendingApprovalAllowsNow(namesId),
+              "重算审批卡：切到自动审批后挂起的 fs.listNames 直接放行");
+        readComposite.cancelPending();
     }
 
     // ---------------------------------------------------------------- 完全访问自动执行记录 + loader.rollback 写前快照

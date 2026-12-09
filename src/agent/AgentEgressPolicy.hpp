@@ -59,6 +59,9 @@ struct Result {
 
 Kind kindForPath(const QString &relativePath);
 QString kindKey(Kind kind);
+/// 审批卡里的 `egress.kind` 反查回 `Kind`；`local` / `workflow-plan` / `platform-query` 这类
+/// 非外发读标记返回 false。
+bool kindFromKey(const QString &key, Kind *kindOut);
 QString decisionKey(Decision decision);
 bool isCredentialFileName(const QString &relativePath);
 
