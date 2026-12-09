@@ -2106,4 +2106,227 @@ void runAgentExecutionControllerTests() {
               QStringLiteral("invokes=%1").arg(inner.invokes));
     }
 
+    // ---------------------------------------------------------------- 阶段 C：工具调用失败的那几条
+    {
+        // 1) 模型自己给了真值的引用字段：不再被 `$from` 覆盖，步骤结果断档也不拒执行。
+        const auto runWrite = [](bool stepOutputsRestored, bool literalArgument) {
+            FakeInnerEngine inner;
+            inner.extraData = QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+                                          {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
+            AgentWorkflow workflow;
+            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+            AgentCompositeToolEngine composite;
+            composite.addEngine(&inner);
+            composite.setWorkflow(&workflow);
+            AgentExecutionController controller;
+            controller.setEngine(&composite);
+            controller.setWorkflow(&workflow);
+            controller.beginIncident();
+
+            AgentPlanStep beginStep;
+            beginStep.tool = QStringLiteral("repair.begin");
+            beginStep.arguments =
+                QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}};
+            beginStep.reason = QStringLiteral("开事务");
+            AgentPlanStep writeStep;
+            writeStep.tool = QStringLiteral("fs.write");
+            writeStep.arguments = QJsonObject{
+                {QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                {QStringLiteral("content"), QStringLiteral("body")},
+                {QStringLiteral("workspaceId"),
+                 QJsonObject{{QStringLiteral("$from"),
+                              QStringLiteral("step:0.result.data.workspaceId")}}}};
+            writeStep.reason = QStringLiteral("改配置");
+            AgentPlanStep verifyStep;
+            verifyStep.tool = QStringLiteral("logs.search");
+            verifyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}};
+            verifyStep.reason = QStringLiteral("验证");
+            verifyStep.verify = true;
+            QString planProblem;
+            const bool submitted = workflow.submitPlan(
+                QStringLiteral("阶段 C 字面值"), {beginStep, writeStep, verifyStep}, &planProblem);
+            workflow.approvePlan(true);
+            // 先把第 1 步跑完：计划停在第 2 步（fs.write），`$from` 指的就是第 1 步的结果。
+            const AgentToolResult begun = controller.invoke(callFor(
+                QStringLiteral("repair.begin"),
+                QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
+            const int invokesAfterBegin = inner.invokes;
+
+            // 重启之后的样子：内存里没有上一步的结果，状态文件里留着（或者连状态文件也没有）。
+            AgentRepairState::State restored;
+            restored.incidentId = QStringLiteral("incident-literal");
+            restored.sessionId = QStringLiteral("session-literal");
+            if (stepOutputsRestored) {
+                restored.plan.stepOutputs = QJsonObject{
+                    {QStringLiteral("0"),
+                     QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+                                 {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}}};
+            }
+            controller.setRepairState(restored.sessionId, restored, nullptr);
+
+            QJsonObject arguments{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                                  {QStringLiteral("content"), QStringLiteral("body")}};
+            // 模型要么给真值，要么干脆不给（`{"$from":…}` 占位过不了参数校验）。
+            if (literalArgument) arguments.insert(QStringLiteral("workspaceId"), QStringLiteral("ws-literal"));
+            const AgentToolResult result = controller.invoke(callFor(QStringLiteral("fs.write"), arguments));
+            return QJsonObject{{QStringLiteral("submitted"), submitted},
+                               {QStringLiteral("begun"), begun.status == AgentToolResult::Status::Ok},
+                               {QStringLiteral("status"), int(result.status)},
+                               {QStringLiteral("errorCode"),
+                                result.data.value(QStringLiteral("errorCode")).toString()},
+                               {QStringLiteral("summary"), result.summary},
+                               {QStringLiteral("invokes"), inner.invokes - invokesAfterBegin},
+                               {QStringLiteral("routedWorkspaceId"),
+                                inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString()}};
+        };
+
+        const QJsonObject restoredLiteral = runWrite(true, true);
+        check(restoredLiteral.value(QStringLiteral("submitted")).toBool() &&
+                  restoredLiteral.value(QStringLiteral("begun")).toBool() &&
+                  restoredLiteral.value(QStringLiteral("status")).toInt() ==
+                      int(AgentToolResult::Status::Ok) &&
+                  restoredLiteral.value(QStringLiteral("routedWorkspaceId")).toString() ==
+                      QStringLiteral("ws-literal"),
+              "阶段 C：状态文件里有上一步结果时，模型给的 workspaceId 真值不被 $from 覆盖",
+              restoredLiteral.value(QStringLiteral("routedWorkspaceId")).toString());
+
+        const QJsonObject emptyLiteral = runWrite(false, true);
+        check(emptyLiteral.value(QStringLiteral("status")).toInt() ==
+                  int(AgentToolResult::Status::Ok) &&
+                  emptyLiteral.value(QStringLiteral("invokes")).toInt() == 1 &&
+                  emptyLiteral.value(QStringLiteral("routedWorkspaceId")).toString() ==
+                      QStringLiteral("ws-literal"),
+              "阶段 C：步骤结果断档时，模型给的字面值照样执行",
+              emptyLiteral.value(QStringLiteral("summary")).toString());
+
+        const QJsonObject emptyPlaceholder = runWrite(false, false);
+        check(emptyPlaceholder.value(QStringLiteral("status")).toInt() ==
+                  int(AgentToolResult::Status::Error) &&
+                  emptyPlaceholder.value(QStringLiteral("invokes")).toInt() == 0 &&
+                  emptyPlaceholder.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("missing_required_context"),
+              "阶段 C：模型没给真值且步骤结果断档时照旧拒，并说明缺哪一步",
+              emptyPlaceholder.value(QStringLiteral("summary")).toString());    }
+
+    {
+        // 1b) 步骤结果里的 id 类小标量落进状态文件。
+        FakeInnerEngine inner;
+        inner.extraData = QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+                                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+        AgentPlanStep beginStep;
+        beginStep.tool = QStringLiteral("repair.begin");
+        beginStep.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}};
+        beginStep.reason = QStringLiteral("开事务");
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("logs.search");
+        verifyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}};
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        QString planProblem;
+        check(workflow.submitPlan(QStringLiteral("落盘步骤结果"), {beginStep, verifyStep}, &planProblem),
+              "阶段 C 夹具：计划可提交", planProblem);
+        workflow.approvePlan(true);
+        const AgentToolResult begun = controller.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
+        const QJsonObject outputs = controller.repairState().plan.stepOutputs;
+        check(begun.status == AgentToolResult::Status::Ok &&
+                  outputs.value(QStringLiteral("0")).toObject().value(QStringLiteral("workspaceId")) ==
+                      QStringLiteral("ws-1") &&
+                  outputs.value(QStringLiteral("0")).toObject().value(QStringLiteral("transactionId")) ==
+                      QStringLiteral("tx-1"),
+              "阶段 C：步骤结果里的 workspaceId / transactionId 落进持久化状态",
+              QString::fromUtf8(QJsonDocument(outputs).toJson(QJsonDocument::Compact)));
+    }
+
+    {
+        // 2) 现场指纹变了（又崩了一次 / 文件被改过）：按故障事件计的预算跟着作废。
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        QString fingerprint = QStringLiteral("fp-1");
+        AgentRepairState::State state;
+        state.incidentId = QStringLiteral("incident-fp");
+        state.sessionId = QStringLiteral("session-fp");
+        controller.setRepairState(state.sessionId, state, [&fingerprint] { return fingerprint; });
+
+        check(controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot"),
+                                         {{QStringLiteral("reportId"),
+                                           QStringLiteral("crash-1.txt")}}))
+                  .status == AgentToolResult::Status::Ok,
+              "阶段 C 夹具：第一次快照照常执行");
+        controller.noteStateChange(QStringLiteral("test"));
+        // 换一份报告 = 另一个签名：证据复用与去重都拦不住，预算才是这一发的闸。
+        const AgentToolResult sameScene =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot"),
+                                      {{QStringLiteral("reportId"), QStringLiteral("crash-2.txt")}}));
+        check(sameScene.status == AgentToolResult::Status::Error &&
+                  sameScene.summary.contains(QStringLiteral("预算")),
+              "阶段 C：现场没变时快照预算照旧用完就拒", sameScene.summary);
+
+        fingerprint = QStringLiteral("fp-2");
+        const AgentToolResult newScene =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot"),
+                                      {{QStringLiteral("reportId"), QStringLiteral("crash-2.txt")}}));
+        check(newScene.status == AgentToolResult::Status::Ok,
+              "阶段 C：现场指纹变了就当新现场，快照可以再采一次", newScene.summary);
+    }
+
+    {
+        // 3) 证据 id 统一编号：三个诊断工具各回一个 `E1`，控制器重编成 E1 / E2 / E3。
+        FakeInnerEngine inner;
+        inner.tools.append(QStringLiteral("diagnostics.startup"));
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        const AgentToolResult first = controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const AgentToolResult second =
+            controller.invoke(callFor(QStringLiteral("diagnostics.startup")));
+        const AgentToolResult third = controller.invoke(callFor(QStringLiteral("logs.search"),
+                                                                {{QStringLiteral("query"),
+                                                                  QStringLiteral("ERROR")}}));
+        const auto idOf = [](const AgentToolResult &result) {
+            const QJsonArray evidence = result.data.value(QStringLiteral("evidence")).toArray();
+            return evidence.isEmpty()
+                       ? QString()
+                       : evidence.at(0).toObject().value(QStringLiteral("id")).toString();
+        };
+        const QStringList ids{idOf(first), idOf(second), idOf(third)};
+        check(ids == QStringList{QStringLiteral("E1"), QStringLiteral("E2"), QStringLiteral("E3")} &&
+                  controller.evidenceIds() ==
+                      QStringList{QStringLiteral("E1"), QStringLiteral("E2"), QStringLiteral("E3")},
+              "阶段 C：证据 id 按事故内全局编号，不再全是 E1", ids.join(QLatin1Char(',')));
+    }
+
+    {
+        // 4) `workflow.reportBlocked` 的文本上限放宽：1000+ 字的 detail 不再被本地校验拒。
+        const QJsonObject blocked = AgentExecutionController::blockedSchema();
+        const QJsonObject properties = blocked.value(QStringLiteral("properties")).toObject();
+        check(properties.value(QStringLiteral("detail")).toObject().value(QStringLiteral("maxLength")) ==
+                  2000 &&
+                  properties.value(QStringLiteral("task")).toObject().value(QStringLiteral("maxLength")) ==
+                  400,
+              "阶段 C：reportBlocked 的 detail / task 上限放宽",
+              QString::number(properties.value(QStringLiteral("detail")).toObject()
+                                  .value(QStringLiteral("maxLength")).toInt()));
+        QString problem;
+        check(AgentToolRegistry::validateArguments(
+                  blocked,
+                  QJsonObject{{QStringLiteral("task"), QString(300, QLatin1Char('a'))},
+                              {QStringLiteral("reason"), QStringLiteral("missing_information")},
+                              {QStringLiteral("detail"), QString(1200, QLatin1Char('b'))}},
+                  &problem),
+              "阶段 C：1200 字的 detail 通过本地校验", problem);
+    }
+
 }

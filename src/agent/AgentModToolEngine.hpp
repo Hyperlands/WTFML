@@ -219,7 +219,10 @@ private:
     void finishSetProblem(const Run &run, const QString &problem, Agent::ErrorKind kind,
                           const QString &errorCode, bool retryable);
 
-    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    /// @p errorCode 不为空时写进 `data.errorCode`：控制器按码判可重试/封口，不给就一律落回
+    /// `unknown`（终止类），模型连「改完参数再来」都读不出来。
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
+                                const QString &errorCode = QString()) const;
     AgentToolResult approvalRequired(const Pending &pending, const QString &displayName,
                                      const QString &summary, const QString &preview,
                                      const QString &backupHint, const QJsonObject &egress);
@@ -268,7 +271,8 @@ private:
     static QString listingFingerprint(const QList<AgentHostModEntry> &entries);
 
     void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
-    void finishWithError(Run run, Agent::ErrorKind kind, const QString &message);
+    void finishWithError(Run run, Agent::ErrorKind kind, const QString &message,
+                         const QString &errorCode = QString());
     void finishWithData(Run run, const QJsonObject &data, const QString &summary);
     void post(const std::function<void()> &work);
     bool runAlive(const Run &run) const;

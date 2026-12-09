@@ -52,12 +52,12 @@ QJsonObject stepsArraySchema() {
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}},
                       {QStringLiteral("reason"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                   {QStringLiteral("maxLength"), 300}}},
+                                   {QStringLiteral("maxLength"), 600}}},
                       {QStringLiteral("verify"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
                       {QStringLiteral("rollback"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                   {QStringLiteral("maxLength"), 300}}}}},
+                                   {QStringLiteral("maxLength"), 600}}}}},
                  {QStringLiteral("additionalProperties"), false}}}};
 }
 
@@ -72,7 +72,7 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
         objectSchema({QStringLiteral("goal"), QStringLiteral("steps")},
                      {{QStringLiteral("goal"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                   {QStringLiteral("maxLength"), 500}}},
+                                   {QStringLiteral("maxLength"), 1000}}},
                       {QStringLiteral("steps"), stepsArraySchema()}})});
     // #304：一步失败之后不重开事务、不重交整份计划 —— 只改还没执行的那几格。
     list.append(AgentToolSpec{
@@ -87,7 +87,7 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                      {{QStringLiteral("planSteps"), stepsArraySchema()},
                       {QStringLiteral("reason"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                   {QStringLiteral("maxLength"), 300}}}})});
+                                   {QStringLiteral("maxLength"), 600}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("workflow.finish"), QCoreApplication::translate("AgentWorkflowEngine", "提交完成报告"),
         QStringLiteral("Submit the final report. Needs an approved plan, a verification step and "

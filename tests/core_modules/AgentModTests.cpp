@@ -2026,6 +2026,10 @@ displayName="Forge Example"
                     {QStringLiteral("workspaceId"), QStringLiteral("ws-unknown")}}));
     check(result.status == AgentToolResult::Status::Error,
           "模组工具：未知工作区时拒绝安装");
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("not_found"),
+          "阶段 C：未知工作区报 not_found（不是一律 unknown）",
+          result.data.value(QStringLiteral("errorCode")).toString());
 
     const QByteArray body = QByteArrayLiteral("fixed-mod-bytes");
     modHost.resolvedTarget.projectId = QStringLiteral("proj-fixed");
@@ -2115,6 +2119,51 @@ displayName="Forge Example"
     result = engine.invoke(callFor(QStringLiteral("instance.repairCore")));
     check(result.status == AgentToolResult::Status::Error,
           "模组工具：事务活动期间拒绝核心修复", result.summary);
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("transaction_conflict"),
+          "阶段 C：事务占用时核心修复报 transaction_conflict",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    // 阶段 C：工作区属于已回滚的事务时报 transaction_conflict，并说清是哪个事务、什么状态。
+    {
+        AgentWorkspaceStore endedWorkspaces;
+        AgentWorkspaceRecord endedWorkspace;
+        endedWorkspace.id = AgentWorkspaceStore::newId();
+        endedWorkspace.sourceInstanceId = testContext().instanceId;
+        endedWorkspace.versionId = AgentWorkspaceStore::newVersionId(endedWorkspace.id);
+        endedWorkspace.rootPath = endedWorkspaces.workspaceRoot(endedWorkspace.id);
+        endedWorkspace.status = QStringLiteral("ready");
+        QDir().mkpath(endedWorkspace.rootPath + QStringLiteral("/versions/") +
+                      endedWorkspace.versionId + QStringLiteral("/mods"));
+        QString endedProblem;
+        check(endedWorkspaces.create(endedWorkspace, &endedProblem),
+              "阶段 C 夹具：建一个已回滚的工作区", endedProblem);
+        AgentRepairTransactionStore endedTransactions;
+        AgentRepairTransactionRecord endedRecord;
+        endedRecord.id = AgentRepairTransactionStore::newId();
+        endedRecord.instanceId = testContext().instanceId;
+        endedRecord.workspaceId = endedWorkspace.id;
+        endedRecord.state = QStringLiteral("ready");
+        endedRecord.scopes = QStringList{QStringLiteral("mods")};
+        check(endedTransactions.create(endedRecord, &endedProblem),
+              "阶段 C 夹具：建一个已回滚的事务", endedProblem);
+        check(endedTransactions.updateState(endedRecord.id, QStringLiteral("rolled_back"),
+                                            QString(), &endedProblem),
+              "阶段 C 夹具：事务回滚", endedProblem);
+        const AgentToolResult stale = engine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-fixed")},
+                        {QStringLiteral("workspaceId"), endedWorkspace.id}}));
+        check(stale.status == AgentToolResult::Status::Error &&
+                  stale.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  stale.summary.contains(endedRecord.id) &&
+                  stale.summary.contains(QStringLiteral("rolled_back")) &&
+                  stale.summary.contains(QStringLiteral("repair.begin")),
+              "阶段 C：已回滚的工作区报 transaction_conflict，并点明事务 id 与状态",
+              stale.summary);
+        endedWorkspaces.remove(endedWorkspace.id, true, &endedProblem);
+    }
 
     // ---------------------------------------------------------------- 依赖感知二分
     {

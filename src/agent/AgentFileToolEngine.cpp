@@ -41,8 +41,12 @@ AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
  *
  * 四个 `fs.*` 工具的根都是**锁定实例目录**，不是游戏目录：模型把 `versions` 当游戏目录
  * 的相对路径来用的时候，报错里只说「路径不存在」看不出这一点。
+ *
+ * @p errorCode 是 `not_found` 且路径落在 `versions` 下面时，把实例目录本身再说一遍：
+ * 根就是 `versions/<实例名>/`，不能再从 `versions/` 往上访问（阶段 C）。
  */
-QString pathProblem(const QString &problem, const QString &relative, const QString &instance) {
+QString pathProblem(const QString &problem, const QString &relative, const QString &instance,
+                    const QString &errorCode = QString()) {
     const QString shown = relative.isEmpty()
                               ? QCoreApplication::translate("AgentFileToolEngine", "实例根目录")
                               : relative;
@@ -57,6 +61,19 @@ QString pathProblem(const QString &problem, const QString &relative, const QStri
         text += QCoreApplication::translate(
             "AgentFileToolEngine",
             "。实例根用 \".\"；列整个游戏目录的 versions/ 不在这些工具的范围内。");
+        if (errorCode == QLatin1String("not_found")) {
+            text += instance.isEmpty()
+                        ? QCoreApplication::translate(
+                              "AgentFileToolEngine",
+                              "fs.* 的根目录就是当前锁定实例目录（versions/<实例名>/），"
+                              "不需要也不能再从 versions/ 往上访问。")
+                        : QCoreApplication::translate(
+                              "AgentFileToolEngine",
+                              "fs.* 的根目录就是当前锁定实例目录（versions/%1/），"
+                              "不需要也不能再从 versions/ 往上访问；"
+                              "要读别的实例先在输入框上换一个锁定实例。")
+                              .arg(instance);
+        }
     }
     return text;
 }
@@ -188,7 +205,8 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
         m_files->list(context.rootPath, relative, &problem, &errorCode);
     if (!problem.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           pathProblem(problem, relative, context.instanceName), errorCode);
+                           pathProblem(problem, relative, context.instanceName, errorCode),
+                           errorCode);
     }
     AgentEgressPolicy::Request egressRequest;
     egressRequest.kind = AgentEgressPolicy::Kind::DirectoryMetadata;
@@ -245,7 +263,8 @@ AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call
         m_files->listNames(context.rootPath, relative, limit, &truncated, &problem, &errorCode);
     if (!problem.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           pathProblem(problem, relative, context.instanceName), errorCode);
+                           pathProblem(problem, relative, context.instanceName, errorCode),
+                           errorCode);
     }
     QString text;
     for (const AgentFileNameEntry &entry : names) {
@@ -323,7 +342,8 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
     const AgentFileReadResult read = m_files->read(readRoot, relative, maxBytes);
     if (!read.ok) {
         return errorResult(read.error.kind,
-                           pathProblem(read.error.message, relative, context.instanceName),
+                           pathProblem(read.error.message, relative, context.instanceName,
+                                       read.errorCode),
                            read.errorCode);
     }
 
@@ -436,7 +456,8 @@ AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
                 plan.errorCode);
         }
         return errorResult(plan.error.kind,
-                           pathProblem(plan.error.message, relative, context.instanceName),
+                           pathProblem(plan.error.message, relative, context.instanceName,
+                                       plan.errorCode),
                            plan.errorCode);
     }
     AgentEgressPolicy::Request request;
