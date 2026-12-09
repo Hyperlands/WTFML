@@ -165,8 +165,8 @@ void runAgentBackupLifecycleTests() {
     const BackupFiles::RestoreResult restoredLegacy =
         BackupFiles::restoreFiles(instanceDir, legacyFiles, safety);
     QFile after(instanceDir + QStringLiteral("/options.txt"));
-    after.open(QIODevice::ReadOnly);
-    check(restoredLegacy.ok && after.readAll() == QByteArray("fov:70\n"),
+    const bool legacyReopened = after.open(QIODevice::ReadOnly);
+    check(restoredLegacy.ok && legacyReopened && after.readAll() == QByteArray("fov:70\n"),
           "备份：旧库条目还原成功", restoredLegacy.problem);
     after.close();
     const QList<AgentBackups::Item> afterRestore = AgentBackups::list(QStringLiteral("1.20.1"), &backups);
@@ -386,8 +386,8 @@ void runAgentBackupLifecycleTests() {
         const BackupFiles::RestoreResult back = BackupFiles::restoreFiles(
             instanceDir, rewriteFiles, safety, rewritePlan.removePaths, rewritePlan.removeHashes);
         QFile after(instanceDir + QLatin1Char('/') + path);
-        after.open(QIODevice::ReadOnly);
-        check(back.ok && rewriteFiles.size() == 1 && after.readAll() == QByteArray("first\n"),
+        const bool reopened = after.open(QIODevice::ReadOnly);
+        check(back.ok && rewriteFiles.size() == 1 && reopened && after.readAll() == QByteArray("first\n"),
               "★ D2-1b 先改后改：放回最早那份内容（原行为不变）", back.problem);
         after.close();
     }
