@@ -7,7 +7,9 @@
 
 #include "AgentPaths.hpp"
 
+#include "launcher/LibraryRules.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/InstanceMetaFile.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QCoreApplication>
@@ -40,6 +42,54 @@ bool writeFileAtomic(const QString &path, const QByteArray &bytes, QString *prob
         return false;
     }
     return true;
+}
+
+/// 库在 `libraries/` 下的相对路径：只认 json 里**写明**的那两处
+/// （`downloads.artifact.path` 与顶层 `path`），不拿 maven 坐标去推。
+///
+/// 不推的理由：坐标推出来的路径对 natives 容器（`org.lwjgl:lwjgl:3.3.3:natives-windows`）
+/// 会指向一个本机可能根本不存在的 classifier 包，拿它当“缺库”会把一次装好的安装判成失败，
+/// 接着还会把目录当半成品清掉。
+QString declaredLibraryPath(const QJsonObject &library) {
+    const QString artifactPath = library.value(QStringLiteral("downloads"))
+                                     .toObject()
+                                     .value(QStringLiteral("artifact"))
+                                     .toObject()
+                                     .value(QStringLiteral("path"))
+                                     .toString();
+    if (!artifactPath.isEmpty()) {
+        return LibraryRules::libraryRelativePathIsSafe(artifactPath) ? artifactPath : QString();
+    }
+    const QString declared = library.value(QStringLiteral("path")).toString();
+    if (!declared.isEmpty()) {
+        return LibraryRules::libraryRelativePathIsSafe(declared) ? declared : QString();
+    }
+    return QString();
+}
+
+/// 加载器种类对应的 maven artifact 名（空 = 不按坐标认）。
+QString loaderArtifactFor(const QString &kind) {
+    const QString key = kind.trimmed().toLower();
+    if (key.contains(QLatin1String("neoforge"))) return QStringLiteral("neoforge");
+    if (key.contains(QLatin1String("quilt"))) return QStringLiteral("quilt-loader");
+    if (key.contains(QLatin1String("forge"))) return QStringLiteral("forge");
+    if (key.contains(QLatin1String("fabric"))) return QStringLiteral("fabric-loader");
+    return QString();
+}
+
+/// `libraries` 里有没有声明这个加载器的那个坐标（`group:artifact:version`）。
+bool declaresLoaderCoordinate(const QJsonArray &libraries, const QString &kind,
+                              const QString &version) {
+    const QString artifact = loaderArtifactFor(kind);
+    if (artifact.isEmpty()) return false;
+    const QString wanted = version.trimmed();
+    for (const QJsonValue &value : libraries) {
+        const QString name = value.toObject().value(QStringLiteral("name")).toString();
+        const QStringList parts = name.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        if (parts.size() < 3 || parts.at(1).compare(artifact, Qt::CaseInsensitive) != 0) continue;
+        if (wanted.isEmpty() || parts.at(2) == wanted) return true;
+    }
+    return false;
 }
 
 }  // namespace
@@ -203,21 +253,74 @@ bool verifyInstalled(const Record &record, QString *problem, bool *flatJsonOut) 
                                                 "版本 JSON 中的 ID（%1）与目录名（%2）不一致。")
                         .arg(jsonId, id));
     }
-    if (object.value(QStringLiteral("inheritsFrom")).toString().isEmpty()) {
-        // `inheritsFrom` 为空不是一个“坏了”的结论：自带的扁平版本目录本来就没有它。
-        // 报清楚是哪一种，调用方自己决定走哪条路（#303）。
-        if (flatJsonOut != nullptr) *flatJsonOut = true;
-        return fail(QCoreApplication::translate(
-            "AgentLoaderInstall",
-            "版本 json 没有 inheritsFrom：这是自带的扁平版本目录，不是装出来的加载器目录。"));
-    }
-    // 库文件：json 里声明了 `path` 的，落地目录里必须有一份。缺哪个就点名，
-    // 让下一次定向恢复知道该补什么。
+    // 两种合法形态：`inheritsFrom` 在 = 继承型薄壳 json；不在 = **扁平自包含目录**
+    // （WTFML 自己的安装器装出来的就是这一种：自带客户端 JAR、完整 libraries 与 mainClass）。
+    // 以前把后者一律判成“坏了”，于是装完就报 integrity_failure、并把装好的目录当半成品清掉。
+    const bool flat = object.value(QStringLiteral("inheritsFrom")).toString().isEmpty();
+    if (flatJsonOut != nullptr) *flatJsonOut = flat;
     const QJsonArray libraries = object.value(QStringLiteral("libraries")).toArray();
+    if (flat) {
+        if (object.value(QStringLiteral("mainClass")).toString().trimmed().isEmpty()) {
+            return fail(QCoreApplication::translate(
+                "AgentLoaderInstall",
+                "扁平版本目录 %1 的 json 没有 mainClass：装出来的不是能启动的完整版本。")
+                .arg(id));
+        }
+        if (libraries.isEmpty()) {
+            return fail(QCoreApplication::translate("AgentLoaderInstall",
+                                                    "扁平版本目录 %1 的 json 没有 libraries。")
+                            .arg(id));
+        }
+        const QString clientVersion = object.value(QStringLiteral("clientVersion")).toString().trimmed();
+        if (clientVersion.isEmpty()) {
+            return fail(QCoreApplication::translate(
+                "AgentLoaderInstall", "扁平版本目录 %1 的 json 没有 clientVersion。").arg(id));
+        }
+        const QString wantedGame = record.minecraftVersion.trimmed();
+        if (!wantedGame.isEmpty() && clientVersion != wantedGame) {
+            return fail(QCoreApplication::translate(
+                            "AgentLoaderInstall",
+                            "扁平版本目录 %1 的 clientVersion 是 %2，与要装的 Minecraft %3 不一致。")
+                            .arg(id, clientVersion, wantedGame));
+        }
+        const QFileInfo clientJar(AppPaths::versionJarPath(id));
+        if (!clientJar.isFile() || clientJar.size() <= 0) {
+            return fail(QCoreApplication::translate(
+                            "AgentLoaderInstall", "扁平版本目录 %1 里没有客户端 JAR（%2）。")
+                            .arg(id, clientJar.fileName()));
+        }
+        // 加载器本身要在 libraries 里：否则这份目录根本不是“装了加载器”的那一个。
+        const QString kind = record.loaderKind.trimmed();
+        const QString loaderVersion = record.loaderVersion.trimmed();
+        bool loaderDeclared = declaresLoaderCoordinate(libraries, kind, loaderVersion);
+        if (!loaderDeclared && !kind.isEmpty()) {
+            // Forge / NeoForge 的坐标带前缀（`1.20.1-47.4.10`），对不上时以安装器自己写的
+            // `wtfml.meta` 为准 —— 那两格才是“这个目录装的是哪个加载器”的权威记录。
+            const QJsonObject metaObject = InstanceMetaFile::read(AppPaths::versionMetaPath(id));
+            const QString metaName = metaObject.value(QStringLiteral("loaderName")).toString();
+            const QString metaVersion = metaObject.value(QStringLiteral("loaderVersion")).toString();
+            loaderDeclared = !metaName.isEmpty() &&
+                             metaName.compare(kind, Qt::CaseInsensitive) == 0 &&
+                             (loaderVersion.isEmpty() ||
+                              metaVersion.compare(loaderVersion, Qt::CaseInsensitive) == 0);
+        }
+        if (!loaderDeclared) {
+            const QString kindLabel = kind.isEmpty()
+                                          ? QCoreApplication::translate("AgentLoaderInstall", "加载器")
+                                          : kind;
+            return fail(QCoreApplication::translate(
+                            "AgentLoaderInstall",
+                            "扁平版本目录 %1 的 libraries 里找不到 %2 %3 的坐标。")
+                            .arg(id, kindLabel, loaderVersion));
+        }
+    }
+    // 库文件：json 里声明了路径的那些，落地目录里必须有一份。缺哪个就点名，
+    // 让下一次定向恢复知道该补什么。`rules` 不允许当前平台的库（别的系统的）不查。
     QStringList missing;
     for (const QJsonValue &value : libraries) {
         const QJsonObject library = value.toObject();
-        const QString relative = library.value(QStringLiteral("path")).toString();
+        if (!LibraryRules::libraryAllowed(library)) continue;
+        const QString relative = declaredLibraryPath(library);
         if (relative.isEmpty()) continue;
         if (!QFileInfo::exists(AppPaths::libraryDir() + QLatin1Char('/') + relative)) {
             missing.append(relative);
@@ -233,8 +336,7 @@ bool verifyInstalled(const Record &record, QString *problem, bool *flatJsonOut) 
     return true;
 }
 
-Record latestForTarget(const QString &targetVersionId) {
-    QDir root(installsRoot());
+Record latestForTarget(const QString &targetVersionId) {    QDir root(installsRoot());
     if (!root.exists() || targetVersionId.isEmpty()) return {};
     const QFileInfoList dirs = root.entryInfoList({QStringLiteral("install-*")},
                                                   QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
@@ -262,6 +364,27 @@ QJsonObject info(const QString &recordId) {
                        {QStringLiteral("fileCount"), int(record.files.size())}};
 }
 
+bool detectLoader(const QJsonObject &versionJson, QString *kindOut, QString *versionOut) {
+    // artifact 段 → 种类键。顺序无所谓：四个名字互不为前缀，精确比。
+    static const QList<QPair<QString, QString>> known{
+        {QStringLiteral("fabric-loader"), QStringLiteral("fabric")},
+        {QStringLiteral("quilt-loader"), QStringLiteral("quilt")},
+        {QStringLiteral("neoforge"), QStringLiteral("neoforge")},
+        {QStringLiteral("forge"), QStringLiteral("forge")}};
+    for (const QJsonValue &value : versionJson.value(QStringLiteral("libraries")).toArray()) {
+        const QString name = value.toObject().value(QStringLiteral("name")).toString();
+        const QStringList parts = name.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        if (parts.size() < 3) continue;
+        for (const auto &entry : known) {
+            if (parts.at(1).compare(entry.first, Qt::CaseInsensitive) != 0) continue;
+            if (kindOut != nullptr) *kindOut = entry.second;
+            if (versionOut != nullptr) *versionOut = parts.at(2);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool discardHalfInstalled(const QString &targetVersionId, QString *removedOut) {
     if (targetVersionId.isEmpty() ||
         !InstanceFiles::validatePathSegment(targetVersionId).isEmpty()) {
@@ -276,9 +399,15 @@ bool discardHalfInstalled(const QString &targetVersionId, QString *removedOut) {
     if (!json.open(QIODevice::ReadOnly)) return false;
     const QJsonObject object = QJsonDocument::fromJson(json.readAll()).object();
     json.close();
-    if (object.value(QStringLiteral("id")).toString() != targetVersionId ||
-        object.value(QStringLiteral("inheritsFrom")).toString().isEmpty()) {
-        return false;
+    // 身份只看 json 的 `id`：扁平目录（没有 `inheritsFrom`）正是本程序安装器装出来的形状，
+    // 以前因为这一格把它拒了，于是装坏的目录清不掉、下一次安装撞到残缺目录。
+    if (object.value(QStringLiteral("id")).toString() != targetVersionId) return false;
+    // 但**玩家已经在用的实例目录一律不碰**：有下面任何一个子目录就说明它不是刚装出来的
+    // 加载器目录（调用方只保证“安装前目录不存在”，这一条再挡一道自己人误判）。
+    for (const QString &marker : {QStringLiteral("mods"), QStringLiteral("saves"),
+                                  QStringLiteral("config"), QStringLiteral("logs"),
+                                  QStringLiteral("crash-reports")}) {
+        if (QFileInfo::exists(dir + QLatin1Char('/') + marker)) return false;
     }
     if (!QDir(dir).removeRecursively()) return false;
     if (removedOut != nullptr) *removedOut = targetVersionId;

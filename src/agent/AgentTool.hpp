@@ -32,6 +32,9 @@ struct AgentToolContext {
     bool strictEgress = false;
     /// 当前权限档；缺省 Ask（未传上下文的独立单测走最保守档）。控制器填 `AgentSettings::permissionMode()`。
     AgentPermissionMode permissionMode = AgentPermissionMode::Ask;
+    /// 当前会话定义是否只读（`AgentSkill::readOnly`）。只读会话里写类工具会被工作流闸拦掉，
+    /// 读类工具据此如实回答"装不了"，不再让模型去撞那面墙。
+    bool readOnly = false;
     QString sessionTitle;  ///< 写进备份清单，备份列表按它标明来自哪次会话
 };
 

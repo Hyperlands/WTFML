@@ -293,7 +293,11 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
     AgentToolResult out;
     out.data = QJsonObject{{QStringLiteral("modId"), pending.wantModId},
                            {QStringLiteral("fileName"), pending.wantFileName},
-                           {QStringLiteral("sha1"), sha1}};
+                           {QStringLiteral("sha1"), sha1},
+                           {QStringLiteral("matchedVia"), pending.matchedVia}};
+    if (!pending.duplicateFiles.isEmpty()) {
+        out.data.insert(QStringLiteral("duplicateFiles"), pending.duplicateFiles);
+    }
     if (sha1.isEmpty()) {
         out.status = AgentToolResult::Status::Error;
         out.summary = QCoreApplication::translate(
@@ -361,7 +365,17 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
                                       {QStringLiteral("projectId"), entry.projectId},
                                       {QStringLiteral("versionId"), entry.versionId},
                                       {QStringLiteral("versionNumber"), entry.versionNumber},
+                                      // 这次是按哪一格认上的：顶层 modId、嵌套 JAR 还是 provides。
+                                      {QStringLiteral("matchedVia"), run.pending.matchedVia},
                                       {QStringLiteral("matchedBy"), QStringLiteral("sha1")}};
+            if (!run.pending.duplicateFiles.isEmpty()) {
+                // 同一个 mod id 还有另外几份启用文件：模型必须看得见，否则会按“只有一个”去修。
+                result.data.insert(QStringLiteral("duplicateFiles"),
+                                   run.pending.duplicateFiles);
+                result.summary += QCoreApplication::translate(
+                                      "AgentModToolEngine", "（另有 %1 份同 id 的启用文件）")
+                                      .arg(run.pending.duplicateFiles.size());
+            }
             if (sink) sink(run.pending.call, result);
         },
         &problem);

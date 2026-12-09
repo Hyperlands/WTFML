@@ -453,29 +453,49 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         }
         // 本地先认：按 mod id 或文件名找到那一个 jar 并算 SHA-1。
         // **放在弹审批之前**：找不到的文件不该先让用户确认一次再报错。
+        // 嵌套 JAR 也要读（`gca` 那种 id 只存在于嵌套声明里），所以这里开 expandNested。
         const LocalScan scan =
-            scanMods(pending.modsDir, pending.mods, pending.target, 5000, false);
-        const AgentModCompat::InstalledFile *match = nullptr;
+            scanMods(pending.modsDir, pending.mods, pending.target, 5000, /*expandNested=*/true);
+        // 认领顺序：顶层 modId → 嵌套 JAR 的 id（embedded）→ 声明的 provides。
+        // 以前只比顶层 modId，于是嵌套在别的模组里的 id（如 `gca`）永远找不到。
+        struct Match {
+            const AgentModCompat::InstalledFile *file = nullptr;
+            QString via;
+        };
+        QList<Match> matches;
         bool disabledOnly = false;
+        const auto hasId = [](const QStringList &ids, const QString &wanted) {
+            for (const QString &id : ids) {
+                if (id.compare(wanted, Qt::CaseInsensitive) == 0) return true;
+            }
+            return false;
+        };
         for (const AgentModCompat::InstalledFile &file : scan.files) {
             if (!wantFileName.isEmpty()) {
                 if (file.fileName.compare(wantFileName, Qt::CaseInsensitive) == 0) {
-                    match = &file;
+                    matches.append({&file, QStringLiteral("fileName")});
                     break;
                 }
                 continue;
             }
-            if (file.declaration.modId.compare(wantModId, Qt::CaseInsensitive) != 0) continue;
+            QString via;
+            if (file.declaration.modId.compare(wantModId, Qt::CaseInsensitive) == 0) {
+                via = QStringLiteral("declared");
+            } else if (hasId(file.declaration.embeddedIds, wantModId)) {
+                via = QStringLiteral("embedded");
+            } else if (hasId(file.declaration.providedIds, wantModId)) {
+                via = QStringLiteral("provided");
+            }
+            if (via.isEmpty()) continue;
             // 按 mod id 认时跳过已禁用的文件：它不加载，拿它的哈希去认项目号会让模型
             // 以为那个版本“装着”。点名 fileName 时不跳 —— 模型指名要这个文件。
             if (!file.enabled) {
                 disabledOnly = true;
                 continue;
             }
-            match = &file;
-            break;
+            matches.append({&file, via});
         }
-        if (match == nullptr) {
+        if (matches.isEmpty()) {
             AgentToolResult missing;
             missing.status = AgentToolResult::Status::Error;
             missing.summary = QCoreApplication::translate(
@@ -501,6 +521,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             }
             return missing;
         }
+        const AgentModCompat::InstalledFile *match = matches.constFirst().file;
         if (match->sha1.trimmed().isEmpty()) {
             AgentToolResult noHash;
             noHash.status = AgentToolResult::Status::Error;
@@ -519,6 +540,17 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.wantFileName = match->fileName;
         pending.resolvedSha1 = match->sha1.trimmed().toLower();
         pending.resolvedEnabled = match->enabled;
+        pending.matchedVia = matches.constFirst().via;
+        // 同一个 mod id 有多份启用文件（重复副本）时全部报出来：以前只拿第一份去认哈希，
+        // 模型看不到盘上还躺着第二个同名模组，接着就会按“只有一个”的前提去修。
+        for (int index = 1; index < matches.size(); ++index) {
+            const AgentModCompat::InstalledFile *other = matches.at(index).file;
+            pending.duplicateFiles.append(
+                QJsonObject{{QStringLiteral("fileName"), other->fileName},
+                            {QStringLiteral("declaredVersion"), other->declaration.version},
+                            {QStringLiteral("sha1"), other->sha1},
+                            {QStringLiteral("matchedVia"), matches.at(index).via}});
+        }
         if (m_modHost == nullptr) return startResolveProject(pending);
         const QString reason = QCoreApplication::translate(
             "AgentModToolEngine", "向 Modrinth 发送 1 个模组文件的 SHA-1，用于识别所属项目。");
