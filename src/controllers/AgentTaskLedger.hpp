@@ -9,10 +9,16 @@
  * - 只读工具不记；校验/分析/备份/下载/测试启动这类耗时工具开始就记一项；
  * - 快写类（`fs.write`、`mods.setEnabled`、`mods.remove`、`settings.set`）只有真的弹了确认才记；
  * - 已批准计划里的每一步（含 Auto-safe 自动放行的）不另记，算计划任务的一步；
- * - 计划任务在 `workflow.submitPlan` 获批时建，`workflow.amendPlan` 获批时**原位换掉**还没执行的
- *   那几步（任务号不变）；`workflow.finish` 成功、回合收尾时工作流仍失败、停止/离页、计划作废时收尾。
+ * - 计划任务在 `workflow.submitPlan` 获批时建；`workflow.amendPlan` 获批时原位换掉还没执行的
+ *   那几步，新的 `workflow.submitPlan` 获批时原位换掉整份步骤，任务号都不变。`workflow.finish`
+ *   成功、回合收尾时工作流仍失败、循环被取消（停止 / 换会话 / 关窗口）、计划作废时收尾。
+ *   普通切页不收尾。
  * - 计划里某一步失败**不收尾**：那一行保持活动、当前步标失败、详情写原因，模型还能改计划接着做；
  *   回合结束（`Completed` / `turnFailed`）时工作流仍停在失败上，才把这一行判失败一次。
+ * - 失败之后没改计划、改走 `workflow.reportBlocked` → `workflow.finish` 收尾的，那一行仍判失败、
+ *   全部原因留在 `errorSummary`；改计划获批才清掉「未恢复失败」，那之后做完才算成功。
+ * - 计划卡被拒：已有那一行显示「计划已作废。」，首次提交被拒时本来就没有行；拒绝计划里的单步
+ *   才是「已拒绝第 N 步，计划未继续。」。
  * - 「查看会话」只在本次运行内有效：任务号 → 会话号的表只在内存里。
  */
 
@@ -87,6 +93,8 @@ private:
     void notePlanFailure(const QString &reason);
     /// 工作流仍停在失败上：把活动行判失败一次并汇总原因。回 true = 这一行已收尾。
     bool closeFailedPlan();
+    /// 把活动行判失败一次，`errorSummary` 汇总攒下的全部原因；号交出去之后不再改判。
+    void failPlanRow();
     void setWaiting(Tasks::TaskId id, bool waiting, const QString &detail);
     void setCancelBlocked(Tasks::TaskId id, const QString &reason);
     void cancelWith(Tasks::TaskId *id, const QString &detail);
@@ -102,6 +110,8 @@ private:
     QString m_approvalTool;        ///< 正在等用户点头的那个工具（区分计划卡与计划步骤）
     /// 本任务攒下的失败原因（去重）；收尾时按行拼进 `errorSummary`。
     QStringList m_planFailures;
+    /// 本任务有失败之后还没被获批的新计划救回来（`reportBlocked` 收尾时不能算成功）。
+    bool m_planUnrecovered = false;
     bool m_awaitingApproval = false;
     bool m_rejected = false;       ///< 刚拒绝：随后那条失败结果不再改判
     bool m_committing = false;     ///< repair.finish 正在写回

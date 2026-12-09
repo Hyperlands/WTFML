@@ -121,7 +121,10 @@ void AgentTaskLedger::cancelWith(Tasks::TaskId *id, const QString &detail) {
         if (isActive(*id)) m_tasks->setDetail(*id, detail);
         m_tasks->cancel(*id);
     }
-    if (id == &m_planTask) m_planFailures.clear();
+    if (id == &m_planTask) {
+        m_planFailures.clear();
+        m_planUnrecovered = false;
+    }
     *id = Tasks::invalidTaskId();
 }
 
@@ -157,9 +160,11 @@ void AgentTaskLedger::refreshPlanTask() {
         return;
     }
     // 改计划获批：原位换掉步骤表，任务号不变 —— 同一件事不因为改了一次计划变成两行。
-    // 失败过的步骤不补成行，历史原因留在 detail / errorSummary 里（见 syncPlan()）。
+    // detail 回到计划目标；之前失败的原因留在 m_planFailures 里，这一行真判失败时进 errorSummary。
     m_tasks->setSteps(m_planTask, planStepRows());
     m_tasks->setDetail(m_planTask, m_workflow->planGoal());
+    // 获批的新计划把「没挽回的失败」清掉：接下来做完就算成功。
+    if (m_workflow->planApproved()) m_planUnrecovered = false;
 }
 
 void AgentTaskLedger::notePlanFailure(const QString &reason) {
@@ -168,8 +173,7 @@ void AgentTaskLedger::notePlanFailure(const QString &reason) {
     m_planFailures.append(trimmed);
 }
 
-bool AgentTaskLedger::closeFailedPlan() {
-    if (m_workflow == nullptr || m_workflow->stage() != AgentWorkflowStage::Failed) return false;
+void AgentTaskLedger::failPlanRow() {
     if (isActive(m_planTask)) {
         notePlanFailure(m_workflow->failureReason());
         QString summary = m_planFailures.join(QLatin1Char('\n'));
@@ -179,6 +183,12 @@ bool AgentTaskLedger::closeFailedPlan() {
     // 收尾之后迟到的结果、回合状态都不再改判：号已经交出去了。
     m_planTask = Tasks::invalidTaskId();
     m_planFailures.clear();
+    m_planUnrecovered = false;
+}
+
+bool AgentTaskLedger::closeFailedPlan() {
+    if (m_workflow == nullptr || m_workflow->stage() != AgentWorkflowStage::Failed) return false;
+    failPlanRow();
     return true;
 }
 
@@ -204,10 +214,17 @@ void AgentTaskLedger::syncPlan() {
         if (next < total)
             m_tasks->setStepState(m_planTask, next, Tasks::TaskStepState::Failed, reason);
         notePlanFailure(reason);
+        m_planUnrecovered = true;
         m_tasks->setDetail(m_planTask, reason);
         return;
     }
     if (m_workflow->stage() == AgentWorkflowStage::Report) {
+        if (m_planUnrecovered) {
+            // 失败之后没改计划，走 workflow.reportBlocked → workflow.finish 收的尾：
+            // 这一行不能算成功，失败结论和全部原因都留下。
+            failPlanRow();
+            return;
+        }
         m_tasks->succeed(m_planTask);
         m_planTask = Tasks::invalidTaskId();
         m_planFailures.clear();
@@ -278,7 +295,8 @@ void AgentTaskLedger::onApprovalResolved(bool approved) {
         m_tasks->setStepState(m_planTask, step, Tasks::TaskStepState::Failed);
         cancelWith(&m_planTask, tr("已拒绝第 %1 步，计划未继续。").arg(step + 1));
     }
-    // 计划卡被拒：不把换进来的步骤标失败，也不在这儿收尾 —— 工作流作废后由 onToolFinished 取消。
+    // 计划卡被拒：不把换进来的步骤标失败，也不在这儿收尾 —— 已有那一行由 onToolFinished 按
+    // 工作流作废收成「计划已作废。」，首次提交被拒时本来就没有行。
 }
 
 void AgentTaskLedger::onToolFinished(const Agent::ToolCall &call, const AgentToolResult &result) {
@@ -345,6 +363,11 @@ void AgentTaskLedger::onTurnFailed(const Agent::Error &error) {
     if (isActive(m_standalone)) m_tasks->fail(m_standalone, error.message);
     m_standalone = Tasks::invalidTaskId();
     syncPlan();
+    // 工作流还停在失败上、这一行还活着：回合自己出的错也是这条任务失败的原因。
+    if (m_workflow != nullptr && m_workflow->stage() == AgentWorkflowStage::Failed &&
+        isActive(m_planTask)) {
+        notePlanFailure(error.message);
+    }
     if (closeFailedPlan()) return;
     if (isActive(m_planTask)) setWaiting(m_planTask, true, tr("等待在会话中继续"));
 }

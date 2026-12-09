@@ -1,7 +1,8 @@
 /**
  * @file AgentTaskLedgerTests.cpp
  * @brief #130 / #342：智能体操作进入任务中心。只读不记、弹确认才记快写、计划任务按步推进、
- *        等待用户进出、拒绝/离页/作废的终态、任务中心取消；计划步骤失败后改计划仍用同一行。
+ *        等待用户进出、拒绝/离页/作废的终态、任务中心取消；计划步骤失败后改计划仍用同一行；
+ *        失败没挽回就走 reportBlocked 收尾的仍判失败。
  */
 
 #include "Support.hpp"
@@ -64,12 +65,16 @@ struct Rig {
     Tasks::TaskManager tasks;
     AgentWorkflow workflow;
     AgentTaskLedger ledger{&workflow};
+    /// 每个任务号收到过几发 `taskFinished`（终态只该落一次）。
+    QHash<Tasks::TaskId, int> finished;
     Rig() {
         ledger.setTaskManager(&tasks);
         ledger.setContextProvider([] {
             return AgentTaskLedger::Context{QStringLiteral("session-1"), QStringLiteral("demo"),
                                             QStringLiteral("Demo")};
         });
+        QObject::connect(&tasks, &Tasks::TaskManager::taskFinished, &tasks,
+                         [this](Tasks::TaskId id, bool) { ++finished[id]; });
     }
     /// 真流程里复合引擎先记账、循环再发 toolCallFinished：这里照同一顺序喂。
     void run(const Agent::ToolCall &call, bool ok, bool approval = false, bool approved = true,
@@ -106,6 +111,27 @@ struct Rig {
         workflow.approvePlan(approved);
         ledger.onToolFinished(amend, resultOf(approved, approved ? QStringLiteral("计划已批准")
                                                                 : QStringLiteral("用户拒绝了修复计划")));
+        return true;
+    }
+    /// 上报受阻：引擎先把工作流推到 Blocked，循环再发结果。
+    void reportBlocked(const QString &reason) {
+        const Agent::ToolCall call =
+            callOf(QStringLiteral("blocked"), QStringLiteral("workflow.reportBlocked"));
+        ledger.onToolStarted(call);
+        workflow.markBlocked(reason);
+        ledger.onToolFinished(call, resultOf(true));
+    }
+    /// `workflow.finish`：先过完成闸，过了才推阶段、发结果。
+    bool finish() {
+        const Agent::ToolCall call = callOf(QStringLiteral("finish"), QStringLiteral("workflow.finish"));
+        ledger.onToolStarted(call);
+        QString problem;
+        if (!workflow.canFinish(&problem)) {
+            ledger.onToolFinished(call, resultOf(false, problem));
+            return false;
+        }
+        workflow.markFinished();
+        ledger.onToolFinished(call, resultOf(true));
         return true;
     }
 };
@@ -343,8 +369,9 @@ void runAgentTaskLedgerTests() {
                   snap.errorSummary.contains(QStringLiteral("读不到版本文件")) &&
                   snap.errorSummary.contains(QStringLiteral("写入被拒绝")) &&
                   snap.errorSummary.count(QLatin1Char('\n')) == 1 &&
+                  rig.finished.value(plan) == 1 &&
                   rig.ledger.planTask() == Tasks::invalidTaskId(),
-              "AT6 回合结束 → 只有一行失败，原因两条都在", snap.errorSummary);
+              "AT6 回合结束 → 只有一行失败，原因两条都在，taskFinished 只发一次", snap.errorSummary);
     }
 
     section("AT7. 拒绝改计划 / 回合出错收尾 / 迟到事件幂等 / 重新交整份计划");
@@ -392,8 +419,10 @@ void runAgentTaskLedgerTests() {
         Tasks::TaskSnapshot snap = rig.tasks.snapshot(plan);
         check(snap.state == Tasks::TaskState::Failed &&
                   snap.errorSummary.contains(QStringLiteral("读不到版本文件")) &&
+                  snap.errorSummary.contains(QStringLiteral("网络中断")) &&
                   rig.ledger.planTask() == Tasks::invalidTaskId() && rig.tasks.all().size() == 1,
-              "AT7 回合出错而工作流仍失败 → 这一行判失败一次", snap.errorSummary);
+              "AT7 回合出错而工作流仍失败 → 这一行判失败一次，步骤原因与回合错误都在",
+              snap.errorSummary);
         const QString summary = snap.errorSummary;
         rig.ledger.onTurnFailed(error);
         rig.ledger.onLoopState(AgentLoop::State::Completed);
@@ -401,8 +430,8 @@ void runAgentTaskLedgerTests() {
                                   resultOf(false, QStringLiteral("迟到的结果")));
         snap = rig.tasks.snapshot(plan);
         check(snap.state == Tasks::TaskState::Failed && snap.errorSummary == summary &&
-                  rig.tasks.all().size() == 1,
-              "AT7 收尾之后迟到的事件幂等", snap.errorSummary);
+                  rig.tasks.all().size() == 1 && rig.finished.value(plan) == 1,
+              "AT7 收尾之后迟到的事件幂等，taskFinished 只发一次", snap.errorSummary);
 
         // 没有活动行时才新建：重新交一份整份计划是新的事情。
         check(rig.approvePlan(twoSteps()), "AT7 重新提交整份计划");
@@ -431,5 +460,69 @@ void runAgentTaskLedgerTests() {
                   snap.errorSummary.count(QStringLiteral("读不到版本文件")) == 1 &&
                   snap.errorSummary.count(QLatin1Char('\n')) == 0,
               "AT7 同一句原因不重复记", snap.errorSummary);
+    }
+
+    section("AT8. 失败后没改计划 → reportBlocked → workflow.finish（needs_user）仍判失败");
+    {
+        Rig rig;
+        rig.approvePlan(twoSteps());
+        const Tasks::TaskId plan = rig.ledger.planTask();
+        rig.run(disableCall(QStringLiteral("s1"), QStringLiteral("a.jar")), false, false, true,
+                QStringLiteral("读不到版本文件"));
+        rig.reportBlocked(QStringLiteral("缺少前置模组"));
+        Tasks::TaskSnapshot snap = rig.tasks.snapshot(plan);
+        check(rig.workflow.stage() == AgentWorkflowStage::Blocked &&
+                  snap.state == Tasks::TaskState::Running && rig.tasks.all().size() == 1,
+              "AT8 上报受阻后这一行还留着", snap.detail);
+
+        // 只上报受阻、回合就结束：这一行仍等用户处理，不擅自定终态。
+        rig.ledger.onLoopState(AgentLoop::State::Completed);
+        snap = rig.tasks.snapshot(plan);
+        check(snap.state == Tasks::TaskState::WaitingUser &&
+                  snap.detail == QStringLiteral("等待在会话中继续") && rig.finished.value(plan) == 0,
+              "AT8 直接受阻、回合结束 → 等待在会话中继续", snap.detail);
+
+        rig.ledger.onLoopState(AgentLoop::State::Preparing);
+        check(rig.finish(), "AT8 受阻后 workflow.finish 过完成闸（status = needs_user）");
+        snap = rig.tasks.snapshot(plan);
+        check(snap.state == Tasks::TaskState::Failed &&
+                  snap.errorSummary.contains(QStringLiteral("读不到版本文件")) &&
+                  rig.ledger.planTask() == Tasks::invalidTaskId() && rig.tasks.all().size() == 1 &&
+                  rig.finished.value(plan) == 1,
+              "AT8 失败没挽回就收尾 → 不算成功，仍判失败并留全部原因", snap.errorSummary);
+
+        // 收尾之后迟到的事件不再改判，也不重发 taskFinished。
+        rig.ledger.onLoopState(AgentLoop::State::Completed);
+        rig.ledger.onToolFinished(disableCall(QStringLiteral("s1"), QStringLiteral("a.jar")),
+                                  resultOf(false, QStringLiteral("迟到的结果")));
+        snap = rig.tasks.snapshot(plan);
+        check(snap.state == Tasks::TaskState::Failed && rig.tasks.all().size() == 1 &&
+                  rig.finished.value(plan) == 1,
+              "AT8 收尾之后迟到的事件不改判", snap.errorSummary);
+    }
+    {
+        Rig rig;
+        rig.approvePlan(twoSteps());
+        const Tasks::TaskId plan = rig.ledger.planTask();
+        rig.run(disableCall(QStringLiteral("s1"), QStringLiteral("a.jar")), false, false, true,
+                QStringLiteral("读不到版本文件"));
+        check(rig.amendPlan(amendedSteps(), true), "AT8 失败后改计划并获批");
+        rig.reportBlocked(QStringLiteral("缺少前置模组"));
+        check(rig.finish(), "AT8 改计划之后 workflow.finish 过完成闸");
+        Tasks::TaskSnapshot snap = rig.tasks.snapshot(plan);
+        check(snap.state == Tasks::TaskState::Succeeded && rig.tasks.all().size() == 1 &&
+                  rig.ledger.planTask() == Tasks::invalidTaskId() && rig.finished.value(plan) == 1,
+              "AT8 获批的新计划已清掉未恢复失败 → 完成仍算成功", snap.errorSummary);
+    }
+    {
+        // 全新计划从没失败过：受阻收尾照旧算完成。
+        Rig rig;
+        rig.approvePlan(twoSteps());
+        const Tasks::TaskId plan = rig.ledger.planTask();
+        rig.reportBlocked(QStringLiteral("缺少前置模组"));
+        check(rig.finish(), "AT8 没失败过也能受阻收尾");
+        check(rig.tasks.snapshot(plan).state == Tasks::TaskState::Succeeded &&
+                  rig.tasks.all().size() == 1,
+              "AT8 没失败过的计划受阻收尾 → 已完成");
     }
 }
