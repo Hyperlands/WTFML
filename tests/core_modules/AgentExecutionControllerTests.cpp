@@ -2306,6 +2306,24 @@ void runAgentExecutionControllerTests() {
                   controller.evidenceIds() ==
                       QStringList{QStringLiteral("E1"), QStringLiteral("E2"), QStringLiteral("E3")},
               "阶段 C：证据 id 按事故内全局编号，不再全是 E1", ids.join(QLatin1Char(',')));
+
+        // 已经是全局号的 `evidenceIds`（`workflow.finish` 回显已知证据）不能再编一次：
+        // 再编会把模型引用的 id 换成一条对不上的新号。
+        FakeInnerEngine echoInner;
+        echoInner.tools.append(QStringLiteral("diagnostics.startup"));
+        echoInner.extraData =
+            QJsonObject{{QStringLiteral("evidenceIds"), QJsonArray{QStringLiteral("E7")}}};
+        AgentExecutionController echoController;
+        echoController.setEngine(&echoInner);
+        echoController.beginIncident();
+        const AgentToolResult echo = echoController.invoke(callFor(QStringLiteral("logs.search"),
+                                                                   {{QStringLiteral("query"),
+                                                                     QStringLiteral("ERROR")}}));
+        check(echo.data.value(QStringLiteral("evidenceIds")).toArray() ==
+                  QJsonArray{QStringLiteral("E7")},
+              "阶段 C：结果里回显的已知证据 id 原样保留，不再被重编",
+              QString::fromUtf8(QJsonDocument(echo.data.value(QStringLiteral("evidenceIds")).toArray())
+                                    .toJson(QJsonDocument::Compact)));
     }
 
     {

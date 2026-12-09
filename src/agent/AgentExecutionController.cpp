@@ -906,7 +906,7 @@ void AgentExecutionController::renumberEvidence(const QString &internal, AgentTo
     const QJsonArray evidence = result->data.value(QStringLiteral("evidence")).toArray();
     const QJsonArray evidenceIds = result->data.value(QStringLiteral("evidenceIds")).toArray();
     if (evidence.isEmpty() && evidenceIds.isEmpty()) return;
-    // 同一条结果里 `evidence[].id` 与 `evidenceIds` 指的是同一批：先建映射再统一替换。
+    // 只给**这一条结果自己产出的**证据重新编号：映射表来自 `evidence[].id`。
     QHash<QString, QString> assigned;
     const auto globalId = [this, &assigned](const QString &local) {
         const auto it = assigned.constFind(local);
@@ -929,11 +929,14 @@ void AgentExecutionController::renumberEvidence(const QString &internal, AgentTo
         }
         result->data.insert(QStringLiteral("evidence"), renamed);
     }
+    // `evidenceIds` 里不在映射表中的那些**已经是全局号**（`workflow.finish` 回显的已知证据、
+    // 证据复用那条路回放的旧 id）：再编一次会把模型引用的 id 换成对不上的一条。
     if (!evidenceIds.isEmpty()) {
         QJsonArray renamed;
         for (const QJsonValue &value : evidenceIds) {
-            const QString local = value.toString();
-            renamed.append(local.isEmpty() ? value : QJsonValue(globalId(local)));
+            const QString id = value.toString();
+            const auto mapped = assigned.constFind(id);
+            renamed.append(mapped != assigned.constEnd() ? QJsonValue(mapped.value()) : value);
         }
         result->data.insert(QStringLiteral("evidenceIds"), renamed);
     }
