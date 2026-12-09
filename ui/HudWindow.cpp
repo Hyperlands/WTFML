@@ -626,7 +626,7 @@ HudWindow::~HudWindow() = default;
 
 QString HudWindow::configuredPlaceholder() { return tr("描述想玩的版本或整合包…"); }
 
-QString HudWindow::localSearchPlaceholder() { return tr("输入版本名或版本号，↑↓ 选择，回车启动"); }
+QString HudWindow::localSearchPlaceholder() { return tr("输入版本名或版本号"); }
 
 QWidget *HudWindow::instancePopup() const { return m_popup; }
 
