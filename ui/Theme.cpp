@@ -404,12 +404,16 @@ protected:
             if (reason == Qt::MouseFocusReason) {
                 m_keyboard = false;
             }
-            // 三个分支同一条判据（"最后一次输入是不是键盘"）：按钮看样式表、输入类控件由
-            // `setKeyboard()` 标里外两层、自绘环的控件读同一个属性。**别按 `reason()` 判** ——
-            // 换页交接和真按 Tab 报的是同一个理由，那样鼠标换页后新页第一个控件就会亮一圈。
-            setVisible(button, m_keyboard);
-            setRingOwner(qobject_cast<QWidget *>(watched), m_keyboard);
-            setKeyboard(watched, m_keyboard);
+            // 三个分支同一条判据：最后一次输入是键盘，且理由是键盘导航（Tab / Backtab / Shortcut）。
+            // 弹层收起交回（PopupFocusReason）、窗口重新激活（ActiveWindowFocusReason）、程序 setFocus
+            // （OtherFocusReason）和鼠标点击都不画环；换页藏掉旧控件时 Qt 也报 TabFocusReason，所以仍必须
+            // 同时要求 m_keyboard 为真。
+            const bool keyboardNav = m_keyboard &&
+                (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason ||
+                 reason == Qt::ShortcutFocusReason);
+            setVisible(button, keyboardNav);
+            setRingOwner(qobject_cast<QWidget *>(watched), keyboardNav);
+            setKeyboard(watched, keyboardNav);
         } else if (event->type() == QEvent::FocusOut) {
             clampSpin(qobject_cast<QWidget *>(watched));
             setKeyboard(watched, false);

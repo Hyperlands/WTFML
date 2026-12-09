@@ -10984,6 +10984,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>输入版本名或版本号</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有匹配的实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>停止</source>
             <translation type="unfinished"></translation>
         </message>

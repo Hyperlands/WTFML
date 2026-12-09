@@ -51,7 +51,7 @@ public:
     static int sidebarWidth();
     static int sidebarNarrowWidth();
     static QString relativeTime(const QDateTime &when, const QDateTime &now);
-    /// 没配 API 时输入框的占位文字；HUD 输入框也用这一句（同一条译文）。
+    /// 智能体页没配 API 时输入框的占位文字。
     static QString unconfiguredPlaceholder();
 
     bool isSessionDrawerOpen() const { return m_drawerOpen; }
