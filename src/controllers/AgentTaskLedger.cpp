@@ -9,6 +9,11 @@ QString tool(const Agent::ToolCall &call) { return AgentToolRegistry::internalNa
 QString arg(const Agent::ToolCall &call, const char *key) {
     return call.arguments.value(QLatin1String(key)).toString();
 }
+/// 计划卡：`workflow.submitPlan` 与 `workflow.amendPlan` 弹的是同一类卡，用户点头/摇头针对的是
+/// 整份计划，不是计划里的某一步。
+bool isPlanCard(const QString &name) {
+    return name == QStringLiteral("workflow.submitPlan") || name == QStringLiteral("workflow.amendPlan");
+}
 }  // namespace
 
 AgentTaskLedger::AgentTaskLedger(AgentWorkflow *workflow, QObject *parent)
@@ -116,7 +121,19 @@ void AgentTaskLedger::cancelWith(Tasks::TaskId *id, const QString &detail) {
         if (isActive(*id)) m_tasks->setDetail(*id, detail);
         m_tasks->cancel(*id);
     }
+    if (id == &m_planTask) m_planFailures.clear();
     *id = Tasks::invalidTaskId();
+}
+
+QList<Tasks::TaskStep> AgentTaskLedger::planStepRows() const {
+    QList<Tasks::TaskStep> rows;
+    if (m_workflow == nullptr) return rows;
+    for (const AgentPlanStep &step : m_workflow->planSteps()) {
+        Tasks::TaskStep row;
+        row.name = step.reason.trimmed().isEmpty() ? step.tool : step.reason.trimmed().left(60);
+        rows.append(row);
+    }
+    return rows;
 }
 
 void AgentTaskLedger::ensurePlanTask() {
@@ -125,22 +142,54 @@ void AgentTaskLedger::ensurePlanTask() {
         m_workflow->stage() == AgentWorkflowStage::Report) {
         return;
     }
-    QList<Tasks::TaskStep> steps;
-    for (const AgentPlanStep &step : m_workflow->planSteps()) {
-        Tasks::TaskStep row;
-        row.name = step.reason.trimmed().isEmpty() ? step.tool : step.reason.trimmed().left(60);
-        steps.append(row);
-    }
     const Context ctx = context();
     const QString instance = ctx.instanceName.isEmpty() ? ctx.instanceId : ctx.instanceName;
-    m_planTask = beginTask(Tasks::TaskKind::Other, tr("智能体修复计划：%1").arg(instance), steps);
+    m_planTask = beginTask(Tasks::TaskKind::Other, tr("智能体修复计划：%1").arg(instance), planStepRows());
     m_tasks->setDetail(m_planTask, m_workflow->planGoal());
     syncPlan();
+}
+
+void AgentTaskLedger::refreshPlanTask() {
+    if (m_tasks == nullptr || m_workflow == nullptr) return;
+    if (!isActive(m_planTask)) {
+        // 没有活动行才新建：工作流仍失败或已作废时 ensurePlanTask() 自己不建。
+        ensurePlanTask();
+        return;
+    }
+    // 改计划获批：原位换掉步骤表，任务号不变 —— 同一件事不因为改了一次计划变成两行。
+    // 失败过的步骤不补成行，历史原因留在 detail / errorSummary 里（见 syncPlan()）。
+    m_tasks->setSteps(m_planTask, planStepRows());
+    m_tasks->setDetail(m_planTask, m_workflow->planGoal());
+}
+
+void AgentTaskLedger::notePlanFailure(const QString &reason) {
+    const QString trimmed = reason.trimmed();
+    if (trimmed.isEmpty() || m_planFailures.contains(trimmed)) return;
+    m_planFailures.append(trimmed);
+}
+
+bool AgentTaskLedger::closeFailedPlan() {
+    if (m_workflow == nullptr || m_workflow->stage() != AgentWorkflowStage::Failed) return false;
+    if (isActive(m_planTask)) {
+        notePlanFailure(m_workflow->failureReason());
+        QString summary = m_planFailures.join(QLatin1Char('\n'));
+        if (summary.isEmpty()) summary = m_workflow->failureReason();
+        m_tasks->fail(m_planTask, summary);
+    }
+    // 收尾之后迟到的结果、回合状态都不再改判：号已经交出去了。
+    m_planTask = Tasks::invalidTaskId();
+    m_planFailures.clear();
+    return true;
 }
 
 void AgentTaskLedger::syncPlan() {
     if (!isActive(m_planTask) || m_workflow == nullptr) return;
     if (!m_workflow->planApproved()) {
+        // 计划卡还在等用户点头（提交 / 修订）：这一行先留着，等决定下来再按工作流状态收。
+        if (m_workflow->stage() == AgentWorkflowStage::AwaitPlanApproval &&
+            !m_workflow->planSteps().isEmpty()) {
+            return;
+        }
         cancelWith(&m_planTask, tr("计划已作废。"));
         return;
     }
@@ -149,13 +198,19 @@ void AgentTaskLedger::syncPlan() {
     for (int i = 0; i < qMin(next, total); ++i)
         m_tasks->setStepState(m_planTask, i, Tasks::TaskStepState::Done);
     if (m_workflow->stage() == AgentWorkflowStage::Failed) {
+        // 一步失败不等于这件事完了：模型还能 workflow.amendPlan 换掉剩下的步骤接着做。
+        // 所以这里只把原因记在当前这一步和详情上，任务保持活动，等回合收尾再定终态。
+        const QString reason = m_workflow->failureReason();
         if (next < total)
-            m_tasks->setStepState(m_planTask, next, Tasks::TaskStepState::Failed, m_workflow->failureReason());
-        m_tasks->fail(m_planTask, m_workflow->failureReason());
-        m_planTask = Tasks::invalidTaskId();
-    } else if (m_workflow->stage() == AgentWorkflowStage::Report) {
+            m_tasks->setStepState(m_planTask, next, Tasks::TaskStepState::Failed, reason);
+        notePlanFailure(reason);
+        m_tasks->setDetail(m_planTask, reason);
+        return;
+    }
+    if (m_workflow->stage() == AgentWorkflowStage::Report) {
         m_tasks->succeed(m_planTask);
         m_planTask = Tasks::invalidTaskId();
+        m_planFailures.clear();
     }
 }
 
@@ -163,6 +218,7 @@ void AgentTaskLedger::onToolStarted(const Agent::ToolCall &call) {
     if (m_tasks == nullptr) return;
     const QString name = tool(call);
     m_awaitingApproval = false;
+    m_approvalTool.clear();
     m_rejected = false;
     const bool planStep = isPlanStep(name);
     if (planStep) {
@@ -185,7 +241,12 @@ void AgentTaskLedger::onApprovalRequested(const Agent::ToolCall &call) {
     if (m_tasks == nullptr) return;
     m_awaitingApproval = true;
     const QString name = tool(call);
-    if (name == QStringLiteral("workflow.submitPlan")) return;  // 计划卡本身：批准后才有计划任务
+    m_approvalTool = name;
+    if (isPlanCard(name)) {
+        // 计划卡本身：已有活动计划行（改计划）就摆成「等待确认」；还没有行（首次提交）等批准后再建。
+        if (isActive(m_planTask)) setWaiting(m_planTask, true, tr("等待确认"));
+        return;
+    }
     if (m_standalone == Tasks::invalidTaskId() && !isPlanStep(name) && policyFor(name) == Policy::QuickWrite) {
         m_standalone = beginTask(Tasks::TaskKind::Other, titleFor(call, name), {});
         m_standaloneCall = call.id;
@@ -200,6 +261,8 @@ void AgentTaskLedger::onApprovalRequested(const Agent::ToolCall &call) {
 void AgentTaskLedger::onApprovalResolved(bool approved) {
     if (!m_awaitingApproval || m_tasks == nullptr) return;
     m_awaitingApproval = false;
+    const bool planCard = isPlanCard(m_approvalTool);
+    m_approvalTool.clear();
     const bool planWaiting = isActive(m_planTask) &&
                              m_tasks->snapshot(m_planTask).state == Tasks::TaskState::WaitingUser;
     if (approved) {
@@ -210,11 +273,12 @@ void AgentTaskLedger::onApprovalResolved(bool approved) {
     m_rejected = true;
     if (isActive(m_standalone)) {
         cancelWith(&m_standalone, tr("已拒绝，未修改任何内容。"));
-    } else if (planWaiting) {
+    } else if (!planCard && planWaiting) {
         const int step = m_workflow->nextStepIndex();
         m_tasks->setStepState(m_planTask, step, Tasks::TaskStepState::Failed);
         cancelWith(&m_planTask, tr("已拒绝第 %1 步，计划未继续。").arg(step + 1));
     }
+    // 计划卡被拒：不把换进来的步骤标失败，也不在这儿收尾 —— 工作流作废后由 onToolFinished 取消。
 }
 
 void AgentTaskLedger::onToolFinished(const Agent::ToolCall &call, const AgentToolResult &result) {
@@ -237,8 +301,9 @@ void AgentTaskLedger::onToolFinished(const Agent::ToolCall &call, const AgentToo
         m_standaloneCall.clear();
     }
     m_rejected = false;
-    if (name == QStringLiteral("workflow.submitPlan") && result.status == AgentToolResult::Status::Ok) {
-        ensurePlanTask();
+    if (isPlanCard(name) && result.status == AgentToolResult::Status::Ok) {
+        // 计划卡获批（提交或修订）：活动行原位换成当前步骤，没有活动行才新建。
+        refreshPlanTask();
     }
     syncPlan();
 }
@@ -256,6 +321,8 @@ void AgentTaskLedger::onLoopState(AgentLoop::State state) {
         break;
     case AgentLoop::State::Completed:
         syncPlan();
+        // 工作流还停在失败上：这一行到此判失败一次，之后迟到的事件不再改判。
+        if (closeFailedPlan()) break;
         if (isActive(m_planTask)) setWaiting(m_planTask, true, tr("等待在会话中继续"));
         break;
     case AgentLoop::State::Cancelled:
@@ -274,9 +341,11 @@ void AgentTaskLedger::onLoopState(AgentLoop::State state) {
 void AgentTaskLedger::onTurnFailed(const Agent::Error &error) {
     if (m_tasks == nullptr) return;
     m_awaitingApproval = false;
+    m_approvalTool.clear();
     if (isActive(m_standalone)) m_tasks->fail(m_standalone, error.message);
     m_standalone = Tasks::invalidTaskId();
     syncPlan();
+    if (closeFailedPlan()) return;
     if (isActive(m_planTask)) setWaiting(m_planTask, true, tr("等待在会话中继续"));
 }
 
@@ -284,6 +353,7 @@ void AgentTaskLedger::onWorkflowReset() {
     cancelWith(&m_standalone, tr("计划已作废。"));
     cancelWith(&m_planTask, tr("计划已作废。"));
     m_awaitingApproval = false;
+    m_approvalTool.clear();
 }
 
 bool AgentTaskLedger::canCancel(Tasks::TaskId id) const {

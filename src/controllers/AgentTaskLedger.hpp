@@ -9,8 +9,10 @@
  * - 只读工具不记；校验/分析/备份/下载/测试启动这类耗时工具开始就记一项；
  * - 快写类（`fs.write`、`mods.setEnabled`、`mods.remove`、`settings.set`）只有真的弹了确认才记；
  * - 已批准计划里的每一步（含 Auto-safe 自动放行的）不另记，算计划任务的一步；
- * - 计划任务在 `workflow.submitPlan` 获批时建，`workflow.finish` 成功、工作流失败、
- *   停止/离页、计划作废时收尾。
+ * - 计划任务在 `workflow.submitPlan` 获批时建，`workflow.amendPlan` 获批时**原位换掉**还没执行的
+ *   那几步（任务号不变）；`workflow.finish` 成功、回合收尾时工作流仍失败、停止/离页、计划作废时收尾。
+ * - 计划里某一步失败**不收尾**：那一行保持活动、当前步标失败、详情写原因，模型还能改计划接着做；
+ *   回合结束（`Completed` / `turnFailed`）时工作流仍停在失败上，才把这一行判失败一次。
  * - 「查看会话」只在本次运行内有效：任务号 → 会话号的表只在内存里。
  */
 
@@ -22,6 +24,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
@@ -76,7 +79,14 @@ private:
     QString titleFor(const Agent::ToolCall &call, const QString &tool) const;
     Tasks::TaskId beginTask(Tasks::TaskKind kind, const QString &title, const QList<Tasks::TaskStep> &steps);
     void ensurePlanTask();
+    /// 计划卡（提交 / 修订）获批：活动行原位换成当前计划步骤，没有活动行才新建。
+    void refreshPlanTask();
+    QList<Tasks::TaskStep> planStepRows() const;
     void syncPlan();
+    /// 记一条本任务的失败原因（同一句只记一次）。
+    void notePlanFailure(const QString &reason);
+    /// 工作流仍停在失败上：把活动行判失败一次并汇总原因。回 true = 这一行已收尾。
+    bool closeFailedPlan();
     void setWaiting(Tasks::TaskId id, bool waiting, const QString &detail);
     void setCancelBlocked(Tasks::TaskId id, const QString &reason);
     void cancelWith(Tasks::TaskId *id, const QString &detail);
@@ -89,6 +99,9 @@ private:
     Tasks::TaskId m_planTask = Tasks::invalidTaskId();
     Tasks::TaskId m_standalone = Tasks::invalidTaskId();
     QString m_standaloneCall;      ///< 独立任务对应的工具调用 id
+    QString m_approvalTool;        ///< 正在等用户点头的那个工具（区分计划卡与计划步骤）
+    /// 本任务攒下的失败原因（去重）；收尾时按行拼进 `errorSummary`。
+    QStringList m_planFailures;
     bool m_awaitingApproval = false;
     bool m_rejected = false;       ///< 刚拒绝：随后那条失败结果不再改判
     bool m_committing = false;     ///< repair.finish 正在写回
