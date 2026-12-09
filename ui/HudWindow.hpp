@@ -103,7 +103,7 @@ public:
     void showLaunchFailure(const QString &reason);
     static int failureVisibleMs() { return 6000; }
 
-    /// 智能体有没有配好 API。没配：输入框可写，按本地实例名 / 版本号搜索，↑↓ 选、回车启动。
+    /// 智能体有没有配好 API。没配：输入框可写，按本地实例名 / 版本号搜索，↑↓ 移动，回车或点击选中为当前实例（不启动）。
     /// 配好之后仍是智能体输入框（回车交 `submitted`）。
     void setAgentConfigured(bool configured);
     bool agentConfigured() const { return m_configured; }
@@ -230,11 +230,11 @@ private:
     /// 按当前状态和鼠标悬停重算自动收起计时（有新内容时从头算）。
     void refreshAutoCollapse();
     /// 未配置 API 时，按输入框里的词筛本地实例，结果摆进下方浮层。
-    void refreshSearchResults();
+    void refreshSearchResults(bool forceRebuild = false);
     void hideSearchResults();
     void setSearchHighlight(int index);
     void moveSearchHighlight(int delta);
-    void launchSearchResult();
+    void selectSearchResult();
     static bool instanceMatches(const Instance &instance, const QStringList &terms);
 
     TitleBarButton *m_brand = nullptr;
@@ -251,6 +251,7 @@ private:
     /// 命中的实例在 `m_instances` 里的下标；与 `m_searchRows` 同序。
     QList<int> m_searchMatches;
     int m_searchHighlight = -1;
+    bool m_searchActive = false;
     HudParts::IconButton *m_minimize = nullptr;
 
     HudParts::InstancePopup *m_popup = nullptr;

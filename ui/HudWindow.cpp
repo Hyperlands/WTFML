@@ -626,7 +626,7 @@ HudWindow::~HudWindow() = default;
 
 QString HudWindow::configuredPlaceholder() { return tr("描述想玩的版本或整合包…"); }
 
-QString HudWindow::localSearchPlaceholder() { return tr("输入版本名或版本号，↑↓ 选择，回车启动"); }
+QString HudWindow::localSearchPlaceholder() { return tr("输入版本名或版本号"); }
 
 QWidget *HudWindow::instancePopup() const { return m_popup; }
 
@@ -655,6 +655,7 @@ void HudWindow::setInstances(const QList<Instance> &instances, const QString &cu
     if (found == m_instances.cend()) m_currentId = m_instances.isEmpty() ? QString() : m_instances.first().id;
     rebuildRows();
     syncState();
+    if (!m_configured && m_searchActive) refreshSearchResults(true);
     if (isListExpanded()) placePopup();
 }
 
@@ -894,8 +895,8 @@ void HudWindow::refreshInput() {
     m_input->setReadOnly(false);
     m_input->setPlaceholderText(m_configured ? configuredPlaceholder() : localSearchPlaceholder());
     m_input->setCursor(Qt::IBeamCursor);
-    m_hint->setText(m_configured ? tr("Enter 发送") : tr("↑↓ 选择 · Enter 启动"));
-    m_hint->setVisible(true);
+    m_hint->setText(tr("Enter 发送"));
+    m_hint->setVisible(m_configured);
     if (m_configured) hideSearchResults();
 }
 
@@ -906,12 +907,12 @@ bool HudWindow::instanceMatches(const Instance &instance, const QStringList &ter
 }
 
 void HudWindow::hideSearchResults() {
-    if (m_searchResults->isHidden()) return;
-    m_searchResults->hide();
-    queueFitPanel();
+    if (!m_searchActive && m_searchResults->isHidden()) return;
+    m_searchActive = false;
+    fitPanel();
 }
 
-void HudWindow::refreshSearchResults() {
+void HudWindow::refreshSearchResults(bool forceRebuild) {
     if (m_configured) {
         hideSearchResults();
         return;
@@ -929,7 +930,13 @@ void HudWindow::refreshSearchResults() {
     for (int i = 0; i < m_instances.size(); ++i) {
         if (instanceMatches(m_instances.at(i), terms)) matches.append(i);
     }
-    // 行可能正处在自己的 clicked 里（点一下结果就启动），不能当场删。
+    if (!forceRebuild && m_searchActive && matches == m_searchMatches &&
+        (matches.isEmpty() ? !m_searchEmpty->isHidden() : !m_searchRows.isEmpty())) {
+        return;
+    }
+    const bool freezeUpdates = m_panel->isVisible();
+    if (freezeUpdates) m_panel->setUpdatesEnabled(false);
+    // 行可能正处在自己的 clicked 里，不能当场删。
     for (InstanceRow *row : std::as_const(m_searchRows)) {
         m_searchRowsLayout->removeWidget(row);
         row->hide();
@@ -947,7 +954,7 @@ void HudWindow::refreshSearchResults() {
             for (int m = 0; m < m_searchMatches.size(); ++m) {
                 if (m_instances.at(m_searchMatches.at(m)).id == id) {
                     setSearchHighlight(m);
-                    launchSearchResult();
+                    selectSearchResult();
                     return;
                 }
             }
@@ -957,11 +964,16 @@ void HudWindow::refreshSearchResults() {
     }
     m_searchScroll->setVisible(!matches.isEmpty());
     m_searchScroll->setFixedHeight(qMin(int(matches.size()), kMaxVisibleRows) * kRowH);
-    m_searchEmpty->setText(m_instances.isEmpty() ? tr("暂无实例") : tr("没有匹配的实例"));
+    if (m_instances.isEmpty()) {
+        m_searchEmpty->setText(QCoreApplication::translate("MainWindowUI", "暂无实例"));
+    } else {
+        m_searchEmpty->setText(tr("没有匹配的实例"));
+    }
     m_searchEmpty->setVisible(matches.isEmpty());
-    m_searchResults->show();
+    m_searchActive = true;
     setSearchHighlight(matches.isEmpty() ? -1 : 0);
-    queueFitPanel();
+    fitPanel();
+    if (freezeUpdates) m_panel->setUpdatesEnabled(true);
 }
 
 void HudWindow::setSearchHighlight(int index) {
@@ -982,16 +994,15 @@ void HudWindow::moveSearchHighlight(int delta) {
     setSearchHighlight(next);
 }
 
-void HudWindow::launchSearchResult() {
-    if (m_starting || m_searchHighlight < 0 || m_searchHighlight >= m_searchMatches.size()) return;
+void HudWindow::selectSearchResult() {
+    if (m_searchHighlight < 0 || m_searchHighlight >= m_searchMatches.size()) return;
     const QString id = m_instances.at(m_searchMatches.at(m_searchHighlight)).id;
     if (id.isEmpty()) return;
-    m_input->clear();  // 收起结果，下一次输入重新开始
-    hideSearchResults();
     m_currentId = id;
+    m_input->clear();  // 清空输入并收起结果，下一次输入重新开始
+    hideSearchResults();
     syncState();
     emit instanceSelected(id);
-    emit launchRequested(id);
 }
 
 void HudWindow::fitPanel() {
@@ -1007,10 +1018,31 @@ void HudWindow::fitPanel() {
             m_overlayArea->setFixedHeight(card->sizeHint().height());
         }
     }
-    m_overlayArea->setVisible(prompt);
-    const bool searching = !m_searchResults->isHidden();
+    const bool searching = m_searchActive;
     const bool conv = m_conv->hasContent() && !m_convCollapsed;
+    const bool content = searching || conv || prompt || !m_failRow->isHidden();
+    if (!content || !isVisible() || isMinimized()) {
+        if (m_panel->isVisible() && isVisible() && !isMinimized()) {
+            // 先趁子内容仍在场截取收起残影，再藏面板与子区域，避免先闪出一帧空面板。
+            Popups::animateClose(m_panel, m_panel->above ? kPopupSlide : -kPopupSlide);
+        }
+        m_panel->hide();
+        m_searchResults->hide();
+        m_overlayArea->hide();
+        m_conv->hide();
+        settleBack();
+        return;
+    }
+    m_overlayArea->setVisible(prompt);
+    m_searchResults->setVisible(searching);
     m_conv->setVisible(conv);
+    if (searching) {
+        if (QLayout *searchLayout = m_searchResults->layout()) {
+            searchLayout->invalidate();
+            searchLayout->activate();
+        }
+        m_searchResults->updateGeometry();
+    }
     if (conv) {
         // 浮层整块不超过 kPanelMaxHeight：先扣掉内边距和别的行，剩下的给对话（超出它自己滚）。
         int others = 0;
@@ -1018,15 +1050,7 @@ void HudWindow::fitPanel() {
         if (prompt) others += m_overlayArea->height() + kPanelPadding;
         m_conv->fitHeight(kWidth - 2 * kPanelPadding, kPanelMaxHeight - 2 * kPanelPadding - others);
     }
-    const bool content = searching || conv || prompt || !m_failRow->isHidden();
-    if (!content || !isVisible() || isMinimized()) {
-        if (m_panel->isVisible() && isVisible() && !isMinimized()) {
-            Popups::animateClose(m_panel, m_panel->above ? kPopupSlide : -kPopupSlide);
-        }
-        m_panel->hide();
-        settleBack();
-        return;
-    }
+    m_panel->layout()->invalidate();
     m_panel->layout()->activate();
     const int height = m_panel->layout()->sizeHint().height();
     nudgeInside(height);
@@ -1256,8 +1280,7 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
     }
     if (watched == m_input) {
         if (!m_configured) {
-            // 未配置 API：输入框是本地实例搜索框。↑↓ 在命中项里挪，回车启动当前那一项；
-            // 启动仍走 `launchRequested`，账号与运行守卫都在 MainWindow::launchFromHud()。
+            // 未配置 API：输入框是本地实例搜索框。↑↓ 在命中项里挪，回车只设为当前实例（不启动，启动点 ▷）。
             if (type == QEvent::KeyPress) {
                 const auto *key = static_cast<QKeyEvent *>(event);
                 if (key->modifiers() == Qt::NoModifier || key->modifiers() == Qt::KeypadModifier) {
@@ -1270,7 +1293,7 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
                         return true;
                     }
                     if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
-                        launchSearchResult();
+                        selectSearchResult();
                         return true;
                     }
                     if (key->key() == Qt::Key_Escape) {

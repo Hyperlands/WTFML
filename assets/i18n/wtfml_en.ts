@@ -11239,6 +11239,14 @@ Restore defaults?</translation>
             <translation>Describe the version or modpack you want to play…</translation>
         </message>
         <message>
+            <source>输入版本名或版本号</source>
+            <translation>Enter version name or number</translation>
+        </message>
+        <message>
+            <source>没有匹配的实例</source>
+            <translation>No matching instances</translation>
+        </message>
+        <message>
             <source>停止</source>
             <translation>Stop</translation>
         </message>

@@ -334,8 +334,10 @@ int MwHudChecks(QApplication &app) {
     check(hud->agentConfigured(), "HUD-8 configuredChanged(true)：HUD 输入框可写");
     emit agent->configuredChanged(false);
     auto *hudInput = hud->findChild<QLineEdit *>(QStringLiteral("hudInput"));
-    check(!hud->agentConfigured() && hudInput != nullptr && !hudInput->isReadOnly(),
-          "HUD-8 configuredChanged(false)：HUD 输入框回到本地实例搜索");
+    auto *hudHint = hud->findChild<QLabel *>(QStringLiteral("hudEnterHint"));
+    check(!hud->agentConfigured() && hudInput != nullptr && !hudInput->isReadOnly() &&
+              hudHint != nullptr && hudHint->isHidden(),
+          "HUD-8 configuredChanged(false)：HUD 输入框回到本地实例搜索且隐藏右侧提示");
 
     // ---------- 没账号：登录卡摆在 HUD 里 ----------
     QMetaObject::invokeMethod(&window, "onDeviceCodeReady", Qt::DirectConnection,
@@ -370,6 +372,23 @@ int MwHudChecks(QApplication &app) {
         check(combo->currentData().toString() == target, "HUD-10 ▷ 走 launchInstance：下拉框切到那个实例",
               combo->currentData().toString());
         launch->setStartingForTest(false);
+
+        // 未配置 API：本地搜索回车只切当前实例，不触发启动；随后点 ▷ 才启动该实例。
+        const QString other = combo->currentData().toString() == idA ? idB : idA;
+        if (hudInput != nullptr) {
+            hudInput->setText(other);
+            settle();
+            QKeyEvent enterPress(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QCoreApplication::sendEvent(hudInput, &enterPress);
+            settle();
+            check(combo->currentData().toString() == other && !hud->isStarting(),
+                  "HUD-10b 未配置本地搜索回车：切到目标实例但不启动", combo->currentData().toString());
+            launch->setStartingForTest(true);
+            if (auto *playBtn = hud->findChild<QAbstractButton *>(QStringLiteral("hudPlay"))) playBtn->click();
+            check(hud->isStarting(), "HUD-10b 选中后再点 ▷：进入启动中");
+            check(waitUntil([&] { return !hud->isStarting(); }), "HUD-10b 点 ▷ 启动流程走完");
+            launch->setStartingForTest(false);
+        }
     }
 
     // ---------- 「启动后」作用在当前形态上 ----------
