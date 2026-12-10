@@ -427,7 +427,7 @@ QString InstanceFilesPage::actionToolTip(const QListWidgetItem *item, RowAction 
             lines.append(info.latestAge.isEmpty()
                              ? tr("最新版本：%1").arg(info.latestVersion)
                              : tr("最新版本：%1（%2）").arg(info.latestVersion, info.latestAge));
-        if (!changelogUrls(path).isEmpty()) lines.append(tr("单击以更新，右键查看更新日志。"));
+        lines.append(changelogUrls(path).isEmpty() ? tr("单击以更新。") : tr("单击以更新，右键查看更新日志。"));
         return lines.join(QLatin1Char('\n'));
     }
     case RowAction::None: break;

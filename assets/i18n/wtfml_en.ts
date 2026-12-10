@@ -13609,6 +13609,10 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Click to update. Right-click to view the changelog.</translation>
         </message>
         <message>
+            <source>单击以更新。</source>
+            <translation>Click to update.</translation>
+        </message>
+        <message>
             <source>查看更新日志</source>
             <translation>View changelog</translation>
         </message>

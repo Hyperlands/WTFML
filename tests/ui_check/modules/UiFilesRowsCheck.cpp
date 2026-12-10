@@ -383,8 +383,8 @@ int UiFilesRowsCheck(QApplication &app) {
                "missing times drop the parenthesis part",
                arrowPage->rowActionToolTip(modrinthRow, Action::Update));
         expect(arrowPage->rowActionToolTip(noneRow, Action::Update) ==
-                   QStringLiteral("当前版本：2.0（3 个月前）\n最新版本：2.1（5 分钟前）"),
-               "no source: tooltip keeps only the two version lines",
+                   QStringLiteral("当前版本：2.0（3 个月前）\n最新版本：2.1（5 分钟前）\n单击以更新。"),
+               "no source: tooltip ends with the click-to-update line only",
                arrowPage->rowActionToolTip(noneRow, Action::Update));
 
         // ③ 左键：只发这一条路径的更新请求，不改选中、不开详情。
