@@ -74,7 +74,7 @@ public:
      * @param groups 现有的组清单（顺序就是界面上的顺序，也是树上的顺序）。
      * @param memberCounts 每个组里有多少个实例（按组 id）。缺的键当 0。
      * 只用来显示「组名 (N)」和"删这个组会有多少实例回到未分组"。
-     * @param defaultGroups 五个默认分组（"恢复默认"要换成的就是它们）。
+     * @param defaultGroups 六个默认分组（"恢复默认"要换成的就是它们）。
      * 顺序就是界面上从上到下的顺序，名字用来拼确认框里那句话。
      * @param defaultCounts 恢复默认**之后**每个默认组里会有多少个实例（按组 id）。
      * 这一格是调用方算出来的：恢复默认会把用户自己建的组全拆掉，
@@ -142,7 +142,7 @@ public slots:
     /// 本来就是跟着选中的那一行摆的，用户切到哪个组看到的就是那一组的实话。
     void setGroupPinned(const QString &groupId, bool pinned);
 
-    /// 把整份清单换成五个默认分组。
+    /// 把整份清单换成六个默认分组。
     ///
     /// NOTE: 这是**工作副本**上的动作，和别的槽一样等「确定」才落盘 —— 半路按「取消」
     /// 就等于什么都没发生。实例一个都不会被删：自己建的那些组分没了之后，里面的
@@ -229,7 +229,7 @@ private:
     QList<Group> m_groups;
     /// 工作副本的实例数。只用来看「组名 (N)」和"删这个组有多少实例回到未分组"。
     QHash<QString, int> m_memberCounts;
-    /// 五个默认分组（"恢复默认"要换成的那一份）。
+    /// 六个默认分组（"恢复默认"要换成的那一份）。
     QList<Group> m_defaultGroups;
     /// 恢复默认之后每个默认组里会有多少实例（见进参那段）。
     QHash<QString, int> m_defaultCounts;

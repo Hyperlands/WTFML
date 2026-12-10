@@ -179,8 +179,14 @@ QList<MainWindowUI::HomePickerInstance> MainWindow::currentFolderInstancePickerR
         QString loaderVersion;
         const QString loader = instanceLoaderName(part, m_versionManager, &loaderVersion);
         row.loaderKey = loaderGroupKey(loader);
-        row.searchKeywords =
-            QStringList{part.customName, part.realVersion, loader, loaderVersion, title}.join(QLatin1Char(' '));
+        // 搜索材料与实例页同一个出处（`InstanceFilter::textsFor()`）：显示名、目录名、
+        // 自定义名、实际版本、加载器名/版本。`instanceDisplayGameVersion()` 补的是合并实例
+        // 那一格 —— `parts.realVersion` 只有我们的安装器会写，PCL / HMCL 实例是空的，
+        // 屏幕上写着 1.20.1 却搜「1.20.1」搜不到，就是少了它。
+        row.searchKeywords = InstanceFilter::textsFor(
+                                 part, loader, loaderVersion,
+                                 m_versionManager->instanceDisplayGameVersion(part.id))
+                                 .join(QLatin1Char(' '));
         row.subtitle = QStringLiteral("%1 %2")
                            .arg(loader.isEmpty() ? tr("原版") : loader,
                                 part.realVersion.isEmpty() ? part.id : part.realVersion)

@@ -16,8 +16,8 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
         const QString packId = QStringLiteral("11111111-1111-1111-1111-111111111111");
         const QString modId = QStringLiteral("22222222-2222-2222-2222-222222222222");
 
-        // ---- T1 第一次用这一份 .minecraft：五个默认组种下来，实例各归各位 ----
-        // 要求：「把实例分组做个默认（可安装mod，原版，快照版，远古版，
+        // ---- T1 第一次用这一份 .minecraft：六个默认组种下来，实例各归各位 ----
+        // 要求：「把实例分组做个默认（可安装mod，原版，快照版，远古版，愚人节版，
         // 置顶），默认可以删除，组被删掉后版本放到「未分组」这个组里」。
         // 沙盒里三个实例：1.20.1（meta 里写着 loaderName=Forge）、1.18.2、26.3（两个裸的）。
         {
@@ -25,14 +25,14 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
             w0.show();
             QApplication::processEvents();
             QTreeWidget *tree = byObjectName<QTreeWidget>(&w0, MainWindowUI::instanceListName());
-            // 五个默认组都种下去了（下一段断言查文件），但**画出来的只有有人那两个**：
-            // 「置顶 / 快照版 / 远古版 / 未分组」里的实例数都是 0 —— 用户 要的
+            // 六个默认组都种下去了（下一段断言查文件），但**画出来的只有有人那两个**：
+            // 「置顶 / 快照版 / 远古版 / 愚人节版 / 未分组」里的实例数都是 0 —— 用户 要的
             // 「空白的分组隐藏」。顺序仍然是默认那份的顺序。
             check(tree != nullptr &&
                       groupHeadersOf(tree) ==
                           QStringList({QStringLiteral("可安装mod (1)"),
                                        QStringLiteral("原版 (2)")}),
-                  "T1 五个默认组种下去了，但**只有有实例的那两个画出来**（空组隐藏）",
+                  "T1 六个默认组种下去了，但**只有有实例的那两个画出来**（空组隐藏）",
                   groupHeadersOf(tree).join(QLatin1Char('|')));
             check(tree != nullptr && instanceItemsOf(tree).size() == 3,
                   "T1 三个实例一条不少（只是换了摆法）",
@@ -59,8 +59,8 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
             }
             check(seededNames == QStringList({QStringLiteral("收藏"), QStringLiteral("可安装mod"),
                                               QStringLiteral("原版"), QStringLiteral("快照版"),
-                                              QStringLiteral("远古版")}),
-                  "T1 五个默认组真的写进了文件（可改名、可删）",
+                                              QStringLiteral("远古版"), QStringLiteral("愚人节版")}),
+                  "T1 六个默认组真的写进了文件（可改名、可删）",
                   seededNames.join(QLatin1Char('|')));
         }
 
@@ -250,9 +250,8 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
 
         // ---- T6 归类的判据：分类跟着实例自己的 meta 走 ----
         //
-        // 五个默认组里只有「可安装mod」不按版本分类判（装了加载器就是它），其余三个一一
-        // 对应 VersionCategory 的三档。**愚人节版没有对应的默认组**（用户给的那五个里没有
-        // 它），它落到「未分组」。
+        // 六个默认组里只有「可安装mod」不按版本分类判（装了加载器就是它），其余四个一一
+        // 对应 VersionCategory 的四档。愚人节版按 **id** 判，type 对它不算数。
         //
         // NOTE: 三个"分类不对"的实例是**临时造的**，不是改沙盒里那三个已装版本的 meta ——
         // 26.3 在 S 段被改过名又改回来，它的 wtfml.meta 里躺着稳定 id，"改完再改回去"
@@ -266,7 +265,7 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
             makeVersionMeta(versionsDir, kTfSnap, R"({"type":"snapshot"})");
             makeInstalledVersion(versionsDir, kTfOld);
             makeVersionMeta(versionsDir, kTfOld, R"({"type":"old_beta"})");
-            // 愚人节版那条**故意也写一个 snapshot 的 type**：它必须仍然落「未分组」——
+            // 愚人节版那条**故意也写一个 snapshot 的 type**：它必须落进「愚人节版」——
             // 愚人节版是按 **id** 判的，和 type 无关（见 VersionCategory.hpp 开头那段）。
             makeInstalledVersion(versionsDir, kApril);
             makeVersionMeta(versionsDir, kApril, R"({"type":"snapshot"})");
@@ -278,19 +277,20 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
                             "{\"id\":\"default-moddable\",\"name\":\"可安装mod\"},"
                             "{\"id\":\"default-vanilla\",\"name\":\"原版\"},"
                             "{\"id\":\"default-snapshot\",\"name\":\"快照版\"},"
-                            "{\"id\":\"default-old\",\"name\":\"远古版\"}],"
+                            "{\"id\":\"default-old\",\"name\":\"远古版\"},"
+                            "{\"id\":\"default-aprilfools\",\"name\":\"愚人节版\"}],"
                             "\"members\":{}}"));
 
             MainWindow w;
             w.show();
             QApplication::processEvents();
             QTreeWidget *tree = byObjectName<QTreeWidget>(&w, MainWindowUI::instanceListName());
-            // 「置顶」那一个默认组一个实例都不会有（用户给的那五个里只有它不自动归类），
+            // 「置顶」那一个默认组一个实例都不会有（那几个里只有它不自动归类），
             // 所以它**永远画不出来** —— 这一节顺带钉住"空组隐藏"。
             check(groupHeadersOf(tree) ==
                       QStringList({QStringLiteral("可安装mod (1)"), QStringLiteral("原版 (2)"),
                                    QStringLiteral("快照版 (1)"), QStringLiteral("远古版 (1)"),
-                                   QStringLiteral("未分组 (1)")}),
+                                   QStringLiteral("愚人节版 (1)")}),
                   "T6 六个实例按 meta 里的分类各归各位（空着的「置顶」不画）",
                   groupHeadersOf(tree).join(QLatin1Char('|')));
             check(groupChildrenOf(tree, QStringLiteral("可安装mod (1)")) ==
@@ -308,9 +308,25 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
             check(groupChildrenOf(tree, QStringLiteral("远古版 (1)")) == QStringList({kTfOld}),
                   "T6 type=old_beta 的进「远古版」",
                   groupChildrenOf(tree, QStringLiteral("远古版 (1)")).join(QLatin1Char('|')));
-            check(groupChildrenOf(tree, QStringLiteral("未分组 (1)")) == QStringList({kApril}),
-                  "T6 愚人节版按 id 判（type 写的是 snapshot 也不进快照版）→ 未分组",
-                  groupChildrenOf(tree, QStringLiteral("未分组 (1)")).join(QLatin1Char('|')));
+            check(groupChildrenOf(tree, QStringLiteral("愚人节版 (1)")) == QStringList({kApril}),
+                  "★ T6 愚人节版按 id 判（type 写的是 snapshot 也不进快照版）→ 「愚人节版」",
+                  groupChildrenOf(tree, QStringLiteral("愚人节版 (1)")).join(QLatin1Char('|')));
+            // 行第二列（加载器 / 版本分类）也不能写「原版」：愚人节版没有加载器，
+            // 但它的分类是愚人节版。快照版同理 —— 没装加载器不等于正式版。
+            QString aprilLabel;
+            QString snapLabel;
+            for (QTreeWidgetItem *item : instanceItemsOf(tree)) {
+                const QString id = item->data(0, MainWindowUI::instanceIdRole()).toString();
+                if (id == kApril) {
+                    aprilLabel = item->data(0, ListRowDelegate::MetaRole).toString();
+                } else if (id == kTfSnap) {
+                    snapLabel = item->data(0, ListRowDelegate::MetaRole).toString();
+                }
+            }
+            check(aprilLabel == QStringLiteral("愚人节版") &&
+                      snapLabel == QStringLiteral("快照版"),
+                  "★ T6 列表第二列写版本分类，不把没加载器的都写成「原版」",
+                  aprilLabel + QStringLiteral(" / ") + snapLabel);
         }
 
         // ---- T7 删掉一个默认组：里面的实例落到「未分组」 ----
@@ -329,6 +345,7 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
                             "{\"id\":\"default-pinned\",\"name\":\"置顶\"},"
                             "{\"id\":\"default-vanilla\",\"name\":\"原版\"},"
                             "{\"id\":\"default-old\",\"name\":\"远古版\"}],"
+                            "\"aprilFoolsGroupSeeded\":true,"
                             "\"members\":{}}"));
 
             {
@@ -387,6 +404,7 @@ int MwInstanceGroupsChecks(const QDir &root, const QDir &versionsDir) {
                     "{\"id\":\"default-vanilla\",\"name\":\"原版\"},"
                     "{\"id\":\"default-snapshot\",\"name\":\"快照版\"},"
                     "{\"id\":\"default-old\",\"name\":\"远古版\"}],"
+                    "\"aprilFoolsGroupSeeded\":true,"
                     "\"members\":{\"1.20.1\":\"ungrouped\","
                     "\"1.18.2\":\"default-old\"}}"));
 

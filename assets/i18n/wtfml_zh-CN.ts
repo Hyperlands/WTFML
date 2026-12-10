@@ -13515,6 +13515,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>愚人节版</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法打开 %1，分组设置未保存。</source>
             <translation type="unfinished"></translation>
         </message>

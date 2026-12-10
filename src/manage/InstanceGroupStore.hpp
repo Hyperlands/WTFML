@@ -111,16 +111,17 @@ public:
         friend bool operator==(const Group &, const Group &) = default;
     };
 
-    /// 五个**默认组**的身份（要求：「可安装mod，原版，快照版，远古版，置顶」）。
+    /// 六个**默认组**的身份（要求：「可安装mod，原版，快照版，远古版，愚人节版，置顶」）。
     ///
     /// 枚举的顺序就是界面上从上到下的顺序（见 defaultGroups()）—— **置顶排在最前**，
     /// 「置顶」这个名字本身就是"放到最上面去"的意思，排在末尾就名不副实了。
     enum class DefaultKind {
-        Pinned,     ///< 置顶：唯一一个**不自动往里塞**的（放什么进去是用户自己的事）
-        Moddable,   ///< 可安装mod：装了模组加载器的实例（wtfml.meta 里有 loaderName）
-        Vanilla,    ///< 原版：正式版，没装加载器
-        Snapshot,   ///< 快照版
-        Old,        ///< 远古版
+        Pinned,      ///< 置顶：唯一一个**不自动往里塞**的（放什么进去是用户自己的事）
+        Moddable,    ///< 可安装mod：装了模组加载器的实例（wtfml.meta 里有 loaderName）
+        Vanilla,     ///< 原版：正式版，没装加载器
+        Snapshot,    ///< 快照版
+        Old,         ///< 远古版
+        AprilFools,  ///< 愚人节版：按版本 id 判，和 `type` 无关（见 VersionCategory.hpp）
     };
 
     explicit InstanceGroupStore(QObject *parent = nullptr);
@@ -130,29 +131,29 @@ public:
     /// 顺带的好处是用户在文件里一眼能看出哪几个是默认组。
     static QString defaultGroupId(DefaultKind kind);
 
-    /// 一个默认组的名字（就是用户给的那五个词）。
+    /// 一个默认组的名字（就是用户给的那几个词）。
     static QString defaultGroupName(DefaultKind kind);
 
-    /// 五个默认组，按**界面上从上到下**的顺序（置顶在最前）。id 见 defaultGroupId()。
+    /// 六个默认组，按**界面上从上到下**的顺序（置顶在最前）。id 见 defaultGroupId()。
     static QList<Group> defaultGroups();
 
-    /// 把五个默认组**种**进这一份 .minecraft（第一次用它的时候）。
+    /// 把六个默认组**种**进这一份 .minecraft（第一次用它的时候）。
     ///
     /// NOTE: 只在 wtfml.folders **不存在**时种。文件在（哪怕里面一个组都没有 —— 用户把
-    /// 五个默认组全删光了）就一个字节都不写。**"默认组可以删"这件要求的全部实现
+    /// 六个默认组全删光了）就一个字节都不写。**"默认组可以删"这件要求的全部实现
     /// 就是这一条**：删了不会再长回来。
     /// NOTE: 发 groupsChanged（写成功才发）。调用方如果是"因为要重画才来种的"，自己挡信号。
     /// @param errorOut 失败原因（给用户看的一句话）。文件本来就在 = 直接成功、不写盘。
     bool seedDefaultGroups(QString *errorOut = nullptr);
 
-    /// 把组清单**恢复成五个默认组**（要求里的「恢复默认分组设置」）。
+    /// 把组清单**恢复成六个默认组**（要求里的「恢复默认分组设置」）。
     ///
     /// 它是 `replaceGroups(defaultGroups())` 的一个有名字的说法，单独列出来是为了让
     /// "这一件事"在调用处读得出来，也为了让两个后果在唯一一处写清楚：
     /// - **用户自己建的组会消失**，组里那些实例**一个都不会被删**：它们指向的组没了，
     /// 按 replaceGroups() 的规矩那条归属一起被清掉 —— 于是它们回到"没表过态"，
-    /// 下一次刷新按版本类型自动归类（可安装mod / 原版 / 快照版 / 远古版）。
-    /// - **五个默认组的 id 是写死的**（defaultGroupId），所以原来归在默认组里的实例
+    /// 下一次刷新按版本类型自动归类（可安装mod / 原版 / 快照版 / 远古版 / 愚人节版）。
+    /// - **六个默认组的 id 是写死的**（defaultGroupId），所以原来归在默认组里的实例
     /// 还在原处：哪怕用户把「原版」改过名，恢复之后名字回到「原版」、成员不变。
     /// @param errorOut 失败原因（给用户看的一句话）。
     bool restoreDefaultGroups(QString *errorOut = nullptr);
@@ -162,12 +163,12 @@ public:
     /// 【为什么"没有这一条"和"这一条写着它"必须分开】
     ///
     /// 没有这一条 = 用户从来没给这个实例表过态 → MainWindow 会按版本类型把它归到对应的
-    /// 默认组里去（"可安装mod / 原版 / 快照版 / 远古版"就是靠这个动起来的）。
+    /// 默认组里去（"可安装mod / 原版 / 快照版 / 远古版 / 愚人节版"就是靠这个动起来的）。
     /// 而用户在对话框里选了「未分组」，表的就是"别归类，我就想让它待在未分组里"这个态 ——
     /// 两者在界面上是同一格（都画在「未分组」底下），在文件里必须是两回事，否则
     /// "点了确定但没生效"：下一个刷新就又把它拉回默认组去。
     ///
-    /// 取值是一个**不可能和组 id 撞**的串（组 id 是 UUID 或者 default-* 那五个）。
+    /// 取值是一个**不可能和组 id 撞**的串（组 id 是 UUID 或者 default-* 那六个）。
     static QString ungroupedMarker();
 
     /// 这个实例的归属**表过态**没有（不管表的是哪个组、哪怕那个组已经被删了）。
