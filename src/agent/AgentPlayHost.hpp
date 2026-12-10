@@ -1,6 +1,6 @@
 /**
  * @file AgentPlayHost.hpp
- * @brief 「启动游戏」模式的宿主接口：列实例、启动、查版本与整合包、确认一次后安装。
+ * @brief play 技能（「启动游戏」）的宿主接口：列实例、启动、查版本与整合包、确认一次后安装。
  *
  * 写法照 `AgentLaunchHost`：核心层的 `AgentPlayToolEngine` 只认这张纯虚表，`verify_agent`
  * 用假宿主逐格验；实现放在 `src/controllers/AgentPlayHostImpl`（B6）。

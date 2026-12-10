@@ -1,11 +1,14 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
+#include "controllers/DownloadFilterController.hpp"
 #include <QScopeGuard>
 void runDownloadFilterTests() {
     FakeResourceApi api;
     check(api.start(), "ZI0 本地假接口起来了");
     FakeResourceApi modrinth;
     check(modrinth.start(), "ZI0 Modrinth 本地假接口起来了");
+    FakeNetwork manifestNet;
+    check(manifestNet.start(), "ZI0 版本清单本地假接口起来了");
     modrinth.searchBody = QByteArrayLiteral(R"({"hits":[{
         "project_id":"1546263","title":"同号项目","slug":"same-id","versions":["1.21.1"]
     }],"offset":0,"limit":20,"total_hits":1})");
@@ -21,19 +24,26 @@ void runDownloadFilterTests() {
 
     // 接口根地址是 MainWindow **构造那一刻**从 QSettings 读进去的（LauncherSettings 构造 +
     // 构造里那句 syncCurseForgeSettings），所以必须"先写 ini、再造窗口"（和 AA10 同一个做法）。
+    // 同时覆盖版本清单地址：前面 O 节清理了 settingsDir，不覆盖的话 MainWindow 构造时会打真
+    // launchermeta.mojang.com，远端最新正式版回包快于 ZI1 时会把版本框变成 13 项。
     const QString kBaseKey = QStringLiteral("Launcher/CurseForgeApiBase");
     const QString modrinthKey = QStringLiteral("Launcher/ModrinthApiBase");
+    const QString manifestKey = QStringLiteral("Launcher/VersionManifestUrl");
     const QVariant previousModrinth = QSettings().value(modrinthKey);
-    const auto restoreModrinth = qScopeGuard([&] {
+    const QVariant previousManifest = QSettings().value(manifestKey);
+    const auto restoreOverrides = qScopeGuard([&] {
         QSettings sandbox;
         if (previousModrinth.isValid()) sandbox.setValue(modrinthKey, previousModrinth);
         else sandbox.remove(modrinthKey);
+        if (previousManifest.isValid()) sandbox.setValue(manifestKey, previousManifest);
+        else sandbox.remove(manifestKey);
         sandbox.sync();
     });
     {
         QSettings sandbox;
         sandbox.setValue(kBaseKey, api.baseUrl());
         sandbox.setValue(modrinthKey, modrinth.baseUrl().chopped(1) + QLatin1Char('2'));
+        sandbox.setValue(manifestKey, manifestNet.versionManifestUrl());
         sandbox.sync();
     }
     // 身份：一个**新加的离线账号**（外观走本地，不发请求）。
@@ -91,11 +101,12 @@ void runDownloadFilterTests() {
 
         check(sourceCombo->count() == ResourceCatalog::allSources().size() + 1 &&
                   sourceCombo->findData(QStringLiteral("all")) >= 0,
-              "ZI1 「来源」含两个单站入口和「全部来源」",
+              "ZI1 「来源」含两个单站入口和「全部」",
               QString::number(sourceCombo->count()));
-        check(sourceCombo->currentData().toString() == QStringLiteral("all"),
-              "ZI1 默认停在「全部来源」（#350：两家一起搜）",
-              sourceCombo->currentData().toString());
+        check(sourceCombo->currentData().toString() == QStringLiteral("all") &&
+                  sourceCombo->currentText() == QStringLiteral("全部"),
+              "ZI1 默认停在「全部」（#350：两家一起搜）",
+              QStringLiteral("%1 / %2").arg(sourceCombo->currentData().toString(), sourceCombo->currentText()));
         // 下面几条量的是单站那一套选项（类型框只在单站时有内容），先程序拨到 Modrinth
         // （setCurrentIndex 不发请求，见 ZI2）。
         sourceCombo->setCurrentIndex(
@@ -110,6 +121,68 @@ void runDownloadFilterTests() {
         check(loaderCombo->count() > 0 && loaderCombo->itemData(0).toString().isEmpty() &&
                   loaderCombo->currentIndex() == 0,
               "ZI1 「模组加载器」框也一样（第一项「全部」）");
+
+        // 版本清单（PCL 规则）：固定 12 项常用正式版 + 在线最高正式版（不在表里才置顶），不列快照/pre/rc/远古/愚人节版，
+        // 不设占位灰字、不加「全部」项。
+        {
+            const QStringList fixed = DownloadFilterController::defaultVersionFilterOptions();
+            const QStringList expectedFixed{
+                QStringLiteral("26.2"),    QStringLiteral("26.1"),    QStringLiteral("1.21.11"),
+                QStringLiteral("1.21.8"),  QStringLiteral("1.21.4"),  QStringLiteral("1.21.1"),
+                QStringLiteral("1.20.1"),  QStringLiteral("1.19.2"),  QStringLiteral("1.18.2"),
+                QStringLiteral("1.16.5"),  QStringLiteral("1.12.2"),  QStringLiteral("1.7.10"),
+            };
+            check(fixed == expectedFixed, "ZI1 版本固定表顺序与 12 项常用正式版一致", fixed.join(u','));
+            check(DownloadFilterController::buildVersionFilterOptions({}) == expectedFixed,
+                  "ZI1 在线清单未返回时仅显示 12 项固定版本表");
+
+            const auto makeVer = [](const char *id, const char *type) {
+                MinecraftVersion v;
+                v.id = QString::fromLatin1(id);
+                v.type = QString::fromLatin1(type);
+                return v;
+            };
+            const QList<MinecraftVersion> withNewRelease{
+                makeVer("26.4-rc-2", "snapshot"),
+                makeVer("26.4-pre-1", "snapshot"),
+                makeVer("26.4-snapshot-10", "snapshot"),
+                makeVer("24w14potato", "snapshot"),
+                makeVer("26.3", "release"),
+                makeVer("26.2", "release"),
+                makeVer("b1.7.3", "old_beta"),
+                makeVer("a1.2.6", "old_alpha"),
+            };
+            QStringList expectedWithNew = expectedFixed;
+            expectedWithNew.prepend(QStringLiteral("26.3"));
+            const QStringList builtNew = DownloadFilterController::buildVersionFilterOptions(withNewRelease);
+            check(builtNew == expectedWithNew,
+                  "ZI1 在线最高正式版不在固定表时置顶，快照/pre/rc/远古/愚人节版均不进表",
+                  builtNew.join(u','));
+
+            const QList<MinecraftVersion> withExistingRelease{
+                makeVer("26.3-snapshot-1", "snapshot"),
+                makeVer("26.2", "release"),
+                makeVer("26.1", "release"),
+            };
+            const QStringList builtDup = DownloadFilterController::buildVersionFilterOptions(withExistingRelease);
+            check(builtDup == expectedFixed,
+                  "ZI1 在线最高正式版已在固定表内时不重复插入",
+                  builtDup.join(u','));
+
+            check(pumpUntil([&] {
+                      return manifestNet.count(QStringLiteral("/version_manifest_v2.json")) >= 1;
+                  }, 5000),
+                  "ZI1 启动时的版本清单请求打到本地假接口（不碰外网）");
+            QApplication::processEvents();
+            QStringList comboItems;
+            for (int i = 0; i < versionCombo->count(); ++i) comboItems << versionCombo->itemText(i);
+            check(comboItems == expectedFixed && versionCombo->currentIndex() == -1 &&
+                      versionCombo->currentText().isEmpty() && versionCombo->placeholderText().isEmpty(),
+                  "ZI1 启动时版本下拉框灌入固定 12 项、无选中、无占位灰字",
+                  QStringLiteral("count=%1 cur=%2 text=%3 ph=%4")
+                      .arg(versionCombo->count()).arg(versionCombo->currentIndex())
+                      .arg(versionCombo->currentText(), versionCombo->placeholderText()));
+        }
 
         // ---- ZI2. 换来源 = 换一份选项，而且**不搜索**（程序改的那一下不算"用户挑的"）----
         const int cfIndex = sourceCombo->findData(

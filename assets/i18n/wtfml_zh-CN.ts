@@ -863,10 +863,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>崩溃急救模式的提示词不可用，请重启启动器后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
 
 %2</source>
@@ -881,11 +877,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「启动游戏」模式的提示词不可用，请重启启动器后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前模式的提示词不可用，请重启启动器后再试。</source>
+            <source>智能体提示词不可用，请重启启动器后再试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1069,10 +1061,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>崩溃急救 · %1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 在启动游戏模式里不可用。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2471,10 +2459,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>修复事务 %1 进行中，不能直接往原实例装资源。请在事务里用 mods.installFix 并带 workspaceId。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，再在事务里用 mods.installFix 并带 workspaceId。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -9235,7 +9219,7 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
     <context>
         <name>DownloadFilterController</name>
         <message>
-            <source>全部来源</source>
+            <source>全部</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -10997,6 +10981,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>描述想玩的版本或整合包…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>输入版本名或版本号</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有匹配的实例</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13523,6 +13515,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>愚人节版</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法打开 %1，分组设置未保存。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -14705,6 +14701,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>、</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动包装器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在 Java 命令前插入，留空表示不包装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>含空格的路径要加双引号；参数里不能带双引号。留空表示不包装。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -16281,6 +16289,14 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>确定</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>去登录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>登录缺失</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16575,6 +16591,33 @@ Minecraft %2 / %3 %4</source>
             <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>无法使用启动包装器：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>LaunchWrapper</name>
+        <message>
+            <source>包装参数里的双引号没有闭合。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>包装参数填了，但包装器程序为空。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>包装器程序含空格，请用双引号把路径包起来。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>包装参数里不能带双引号（不入 cmd 的反引号写法不存在）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>包装器不存在：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>LaunchHistory</name>
@@ -16786,6 +16829,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>（空）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动包装器已保存，但这一行不能用：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已清除启动包装器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已保存启动包装器：%1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -20381,6 +20436,50 @@ Minecraft %2 / %3 %4</source>
             <source>源码与许可原文在 GitHub 上公开。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>运行环境</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Qt 版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>界面、网络与并发使用的 Qt 框架。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Qt 许可</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Qt 6 以 LGPLv3 / GPLv3 提供。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>鸣谢</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>提供了 MCIM 获取模组信息的帮助</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>提供 BMCLAPI 镜像源下载帮助</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>作者</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动包装器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowUI</name>
@@ -20886,10 +20985,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>清空条件</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>全部版本</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -37074,6 +37169,22 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>最新版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最新正式版</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最新快照版</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最新正式版，发布于 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>最新快照版，发布于 %1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

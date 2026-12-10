@@ -384,6 +384,17 @@ QList<VersionManager::LatestVersion> VersionManager::latestVersions(
     return latest;
 }
 
+QString VersionManager::latestVersionNote(const LatestVersion &entry) {
+    const bool release = entry.channel == VersionCategory::Channel::Release;
+    const QString date = releaseDateText(entry.version.releaseTime);
+    if (date.isEmpty()) {
+        return release ? QCoreApplication::translate("VersionManager", "最新正式版")
+                       : QCoreApplication::translate("VersionManager", "最新快照版");
+    }
+    return release ? QCoreApplication::translate("VersionManager", "最新正式版，发布于 %1").arg(date)
+                   : QCoreApplication::translate("VersionManager", "最新快照版，发布于 %1").arg(date);
+}
+
 QList<VersionManager::LatestVersion> VersionManager::availableLatestVersions() const {
     return latestVersions(downloadManager->getAvailableVersions());
 }
@@ -1380,6 +1391,26 @@ void VersionManager::clearVersionJsonCache() {
     // 元数据缓存按**完整路径**做键，换文件夹本来就不会串；这里一起丢掉是为了别让
     // 上一份目录的那几百格留在表里（那些路径在接下来的会话里不会再被读到）。
     m_metaCache.clear();
+}
+
+void VersionManager::invalidateVersionCache(const QString &versionId) {
+    if (versionId.isEmpty()) {
+        return;
+    }
+    versionJsons.remove(versionId);
+    mergedVersionJsons.remove(versionId);
+    m_unreadableVersionJsons.remove(InstanceFiles::jsonPath(versionId));
+    m_metaCache.remove(AppPaths::versionMetaPath(versionId));
+    // 继承链告警的键是 `versionId + '\n' + parentId`：父版本换了一个之后，那句旧告警
+    // 不该再压住新的那条，所以按前缀整批丢。
+    const QString prefix = versionId + QLatin1Char('\n');
+    for (auto it = m_reportedInheritance.begin(); it != m_reportedInheritance.end();) {
+        if (it->startsWith(prefix)) {
+            it = m_reportedInheritance.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 QJsonObject VersionManager::rawVersionJson(const QString &versionId) const {

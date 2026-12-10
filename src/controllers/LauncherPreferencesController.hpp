@@ -47,6 +47,10 @@ public:
     void syncCatalogCredentials();
     void curseForgeApiKeyEdited();
     void applyExtraJvmArgs();
+    /// 「启动包装器」那一行改完（失焦 / Ctrl+Enter）：校验后落盘，并把那句结果写进日志。
+    /// 校验只判"这一行拆不拆得开 / 拆开了能不能用"（`LaunchWrapper` 那一层），**不拦**
+    /// 程序不在盘上那一档 —— 那条判据留给真要启动的那一次（见 LaunchController）。
+    void applyLaunchWrapper(const QString &command);
 
 private:
     void log(const QString &message) const;

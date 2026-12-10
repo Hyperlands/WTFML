@@ -224,6 +224,34 @@ void AgentSettings::setStrictEgress(bool strict) {
     settings.sync();
 }
 
+QString AgentSettings::permissionModeKey(AgentPermissionMode mode) {
+    switch (mode) {
+    case AgentPermissionMode::Ask: return QStringLiteral("ask");
+    case AgentPermissionMode::Auto: return QStringLiteral("auto");
+    case AgentPermissionMode::Full: return QStringLiteral("full");
+    }
+    return QStringLiteral("auto");
+}
+
+AgentPermissionMode AgentSettings::permissionModeFromKey(const QString &key) {
+    const QString normalized = key.trimmed().toLower();
+    if (normalized == QLatin1String("ask")) return AgentPermissionMode::Ask;
+    if (normalized == QLatin1String("full")) return AgentPermissionMode::Full;
+    return AgentPermissionMode::Auto;
+}
+
+AgentPermissionMode AgentSettings::permissionMode() {
+    QSettings settings;
+    return permissionModeFromKey(
+        settings.value(permissionModeSettingKey(), QStringLiteral("auto")).toString());
+}
+
+void AgentSettings::setPermissionMode(AgentPermissionMode mode) {
+    QSettings settings;
+    settings.setValue(permissionModeSettingKey(), permissionModeKey(mode));
+    settings.sync();
+}
+
 QString AgentSettings::webSearchEndpoint() {
     return QSettings().value(webSearchKey()).toString().trimmed();
 }

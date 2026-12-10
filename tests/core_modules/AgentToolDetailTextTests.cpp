@@ -194,7 +194,7 @@ void runAgentToolDetailTextTests() {
         const auto hasAsciiIdentifier = [](const QString &text) {
             // camelCase（workspaceId）、带点的工具名（repair.begin）、下划线名（permission_denied）。
             static const QRegularExpression identifier(
-                QStringLiteral("[A-Za-z]+[A-Z][A-Za-z]*|[A-Za-z]+\.[A-Za-z]+|[A-Za-z]+_[A-Za-z_]+"));
+                QStringLiteral("[A-Za-z]+[A-Z][A-Za-z]*|[A-Za-z]+\\.[A-Za-z]+|[A-Za-z]+_[A-Za-z_]+"));
             return identifier.match(text).hasMatch();
         };
         // 事务进行中直接改原实例：模型那句带 workspaceId，卡上不能有。
@@ -263,8 +263,8 @@ void runAgentToolDetailTextTests() {
                             {QStringLiteral("hint"), QStringLiteral("换一条路。")},
                             {QStringLiteral("hardFailure"), false},
                             {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")},
-                            {QStringLiteral("cardReason"), QStringLiteral("这个模式没有这个工具，已跳过。")}});
-            check(unknown.summary == QStringLiteral("这个模式没有这个工具，已跳过。") &&
+                            {QStringLiteral("cardReason"), QStringLiteral("这个会话没有这个工具，已跳过。")}});
+            check(unknown.summary == QStringLiteral("这个会话没有这个工具，已跳过。") &&
                       !unknown.detail.contains(QStringLiteral("executionController")) &&
                       !unknown.detail.contains(QStringLiteral("rejectedBy")) &&
                       !unknown.detail.contains(QStringLiteral("换一条路")),

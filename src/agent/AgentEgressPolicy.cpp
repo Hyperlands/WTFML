@@ -33,6 +33,27 @@ QString kindKey(Kind kind) {
     return QStringLiteral("other-text");
 }
 
+bool kindFromKey(const QString &key, Kind *kindOut) {
+    const auto set = [kindOut](Kind value) {
+        if (kindOut != nullptr) *kindOut = value;
+        return true;
+    };
+    if (key == QLatin1String("log")) return set(Kind::Log);
+    if (key == QLatin1String("crash-report")) return set(Kind::CrashReport);
+    if (key == QLatin1String("instance-metadata")) return set(Kind::InstanceMetadata);
+    if (key == QLatin1String("directory-metadata")) return set(Kind::DirectoryMetadata);
+    if (key == QLatin1String("instance-list-summary")) return set(Kind::InstanceListSummary);
+    if (key == QLatin1String("instance-list-full")) return set(Kind::InstanceListFull);
+    if (key == QLatin1String("config-file")) return set(Kind::ConfigFile);
+    if (key == QLatin1String("file-name-list")) return set(Kind::FileNameList);
+    if (key == QLatin1String("other-text")) return set(Kind::OtherText);
+    if (key == QLatin1String("credential-file")) return set(Kind::CredentialFile);
+    if (key == QLatin1String("credential-store")) return set(Kind::CredentialStore);
+    if (key == QLatin1String("binary")) return set(Kind::Binary);
+    if (key == QLatin1String("artifact-read")) return set(Kind::ArtifactRead);
+    return false;
+}
+
 QString decisionKey(Decision decision) {
     switch (decision) {
     case Decision::Auto: return QStringLiteral("auto");
@@ -103,7 +124,7 @@ Result evaluate(const Request &request) {
         result.reason = QCoreApplication::translate("AgentEgressPolicy", "二进制文件仅提供元数据，不读取或发送内容。");
         return result;
     }
-    // 方案 P9：启动游戏模式只发 id、名称、游戏版本与加载器，仍自动；这一模式的前提是
+    // 方案 P9：`play.instances` 只发 id、名称、游戏版本与加载器，仍自动；这条例外的前提是
     // 「已有的直接启动」，逐次外发确认会打破它。
     if (request.toolName == QLatin1String("play.instances")) {
         result.decision = Decision::Auto;
@@ -131,11 +152,24 @@ Result evaluate(const Request &request) {
                                            : QCoreApplication::translate("AgentEgressPolicy", "自动读取且已脱敏，可能发送至当前模型服务。");
         return result;
     }
-    // 配置文件、完整文件名清单、其他文本、完整实例列表：每次都确认，没有会话级目录放行。
+    // 配置文件、完整文件名清单、其他文本、完整实例列表：逐项确认档逐次确认；
+    // 自动审批 / 完全访问档放行已脱敏的内容（切了档还弹卡，用户只会以为档位没生效）。
+    // 严格模式一律逐次确认；凭据与二进制两种模式都不发。
+    const AgentRedaction::Result redacted = AgentRedaction::redact(request.content);
+    if (request.autoApproveReads && !request.strictMode) {
+        result.decision = Decision::Auto;
+        result.needsNotice = false;
+        result.redactedContent = redacted.text;
+        result.redactionHits = redacted.hits;
+        result.reason = QCoreApplication::translate("AgentEgressPolicy", "自动读取且已脱敏，可能发送至当前模型服务。");
+        return result;
+    }
     result.decision = Decision::Confirm;
-    result.redactedContent = AgentRedaction::redact(request.content).text;
-    result.redactionHits = AgentRedaction::redact(request.content).hits;
-    result.reason = QCoreApplication::translate("AgentEgressPolicy", "需逐次确认；确认后仅发送脱敏片段。");
+    result.redactedContent = redacted.text;
+    result.redactionHits = redacted.hits;
+    result.reason = request.strictMode
+                        ? QCoreApplication::translate("AgentEgressPolicy", "严格模式：配置文件、文件名清单等读取同样需逐次确认。")
+                        : QCoreApplication::translate("AgentEgressPolicy", "需逐次确认；确认后仅发送脱敏片段。");
     return result;
 }
 

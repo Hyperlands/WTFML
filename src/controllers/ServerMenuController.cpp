@@ -4,6 +4,7 @@
 #include "MainWindow.hpp"
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
+#include "Popups.hpp"
 #include "controllers/ServerRunController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "server/ServerModel.hpp"
@@ -54,13 +55,17 @@ bool ServerMenuController::showsRepair(const QString &serverId) {
     return false;
 }
 
-void ServerMenuController::showFor(const QString &serverId, const QPoint &globalPos) {
+void ServerMenuController::showFor(const QString &serverId, const QPoint &globalPos,
+                                   const QRect &anchorGlobal, QWidget *replayHost) {
     const ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     const bool running = process != nullptr && process->isRunning();
 
     const bool repairShown = showsRepair(serverId);
 
     QMenu menu(&m_owner);
+    if (anchorGlobal.isValid()) {
+        Popups::suppressAnchorReplay(&menu, anchorGlobal, replayHost);
+    }
     for (int i = 0; i < MainWindowUI::serverMenuActionCount(); ++i) {
         const auto action = static_cast<MainWindowUI::ServerMenuAction>(i);
         // 用不上的那几项**不摆**（而不是摆一颗灰的）：

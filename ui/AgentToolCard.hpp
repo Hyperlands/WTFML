@@ -13,6 +13,7 @@
 
 class QLabel;
 class QPlainTextEdit;
+class QPushButton;
 class QToolButton;
 
 class AgentToolCard : public QWidget {
@@ -39,4 +40,33 @@ private:
     QToolButton *m_toggle = nullptr;
     QToolButton *m_rawToggle = nullptr;
     QPlainTextEdit *m_rawDetail = nullptr;
+};
+
+/// 完全访问档自动执行后的只读卡片（#317 E5）：标题「已自动执行」、工具显示名、摘要与还原按钮。
+class AgentAutoExecutedCard : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit AgentAutoExecutedCard(const AgentView::AutoExecutedCard &card,
+                                   QWidget *parent = nullptr);
+
+    QString cardId() const { return m_card.id; }
+    void setCard(const AgentView::AutoExecutedCard &card);
+    AgentView::AutoExecutedCard card() const { return m_card; }
+
+signals:
+    void undoRequested(const QString &recordId);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    void refresh();
+
+    AgentView::AutoExecutedCard m_card;
+    QLabel *m_heading = nullptr;
+    QLabel *m_tool = nullptr;
+    QLabel *m_summary = nullptr;
+    QLabel *m_error = nullptr;
+    QPushButton *m_undoButton = nullptr;
 };

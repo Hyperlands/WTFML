@@ -42,6 +42,8 @@ struct Inputs {
     std::optional<int> xms;
     std::optional<bool> autoMemory;
     std::optional<QString> extraJvmArgs;
+    /// 启动包装器那一行（空串算有值，见 InstanceSettingsDialog::Override::launchWrapper）。
+    std::optional<QString> launchWrapper;
     std::optional<QString> windowMode;
     std::optional<int> windowWidth;
     std::optional<int> windowHeight;

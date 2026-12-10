@@ -190,7 +190,8 @@ AgentToolResult AgentModToolEngine::versionPage(const Pending &pending,
 AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
     if (m_modHost == nullptr) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"));
+                           QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"),
+                           QStringLiteral("missing_required_context"));
     }
     const QString instanceId = pending.context.instanceId;
     AgentToolSink sink = m_sink;
@@ -221,6 +222,9 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
                         "AgentModToolEngine", "Modrinth 找不到该项目，请核对 projectId，且勿使用 versionId。");
                     out.error.message = out.summary;
                     out.data.insert(QStringLiteral("errorCode"), QStringLiteral("invalid_arguments"));
+                } else {
+                    // 其余（5xx、超时、连不上）按网络错：可重试，不封口。
+                    out.data.insert(QStringLiteral("errorCode"), QStringLiteral("network_error"));
                 }
             } else {
                 if (problem.isEmpty() && !run.pending.versionCacheKey.isEmpty() &&
@@ -240,7 +244,8 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
                            problem.isEmpty()
                                ? QCoreApplication::translate("AgentModToolEngine",
                                                              "无法开始查询版本列表。")
-                               : problem);
+                               : problem,
+                           QStringLiteral("missing_required_context"));
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
@@ -293,7 +298,11 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
     AgentToolResult out;
     out.data = QJsonObject{{QStringLiteral("modId"), pending.wantModId},
                            {QStringLiteral("fileName"), pending.wantFileName},
-                           {QStringLiteral("sha1"), sha1}};
+                           {QStringLiteral("sha1"), sha1},
+                           {QStringLiteral("matchedVia"), pending.matchedVia}};
+    if (!pending.duplicateFiles.isEmpty()) {
+        out.data.insert(QStringLiteral("duplicateFiles"), pending.duplicateFiles);
+    }
     if (sha1.isEmpty()) {
         out.status = AgentToolResult::Status::Error;
         out.summary = QCoreApplication::translate(
@@ -309,7 +318,10 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
             "AgentModToolEngine", "平台未接入或已有任务在跑，稍后再试。");
         out.error.kind = Agent::ErrorKind::ToolError;
         out.error.message = out.summary;
-        out.data.insert(QStringLiteral("errorCode"), QStringLiteral("missing_required_context"));
+        // 平台没接上 = 缺上下文；已有任务在跑 = 事务占用：两者对模型的处置不一样。
+        out.data.insert(QStringLiteral("errorCode"),
+                        m_modHost == nullptr ? QStringLiteral("missing_required_context")
+                                             : QStringLiteral("transaction_conflict"));
         return out;
     }
 
@@ -361,7 +373,17 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
                                       {QStringLiteral("projectId"), entry.projectId},
                                       {QStringLiteral("versionId"), entry.versionId},
                                       {QStringLiteral("versionNumber"), entry.versionNumber},
+                                      // 这次是按哪一格认上的：顶层 modId、嵌套 JAR 还是 provides。
+                                      {QStringLiteral("matchedVia"), run.pending.matchedVia},
                                       {QStringLiteral("matchedBy"), QStringLiteral("sha1")}};
+            if (!run.pending.duplicateFiles.isEmpty()) {
+                // 同一个 mod id 还有另外几份启用文件：模型必须看得见，否则会按“只有一个”去修。
+                result.data.insert(QStringLiteral("duplicateFiles"),
+                                   run.pending.duplicateFiles);
+                result.summary += QCoreApplication::translate(
+                                      "AgentModToolEngine", "（另有 %1 份同 id 的启用文件）")
+                                      .arg(run.pending.duplicateFiles.size());
+            }
             if (sink) sink(run.pending.call, result);
         },
         &problem);
@@ -372,7 +394,8 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
                            problem.isEmpty()
                                ? QCoreApplication::translate("AgentModToolEngine",
                                                              "无法开始平台查询。")
-                               : problem);
+                               : problem,
+                           QStringLiteral("missing_required_context"));
     }
     AgentToolResult pendingResult;
     pendingResult.status = AgentToolResult::Status::Pending;
@@ -385,7 +408,8 @@ AgentToolResult AgentModToolEngine::startResolveSet(const Pending &pending) {
     if (m_active) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentModToolEngine",
-                                                       "已有一个模组任务在运行。"));
+                                                       "已有一个模组任务在运行。"),
+                           QStringLiteral("transaction_conflict"));
     }
     m_active = true;
     m_generation += 1;

@@ -1958,6 +1958,44 @@ void runBottomBarPanelTests() {
                   "AH13 离线游玩不清掉正版身份，保留本地名字、UUID 和现有令牌");
         }
 
+        // 3c) 没有任何登录信息时启动（issue #325）：「登录缺失」提示里有「确定」「去登录」两颗，
+        // 点「去登录」打开「管理账号与皮肤」页；点「确定」只收掉提示。
+        {
+            check(AccountStore::logout(), "AH13 3c 登出，造出没有登录信息的状态");
+            auth->reloadStoredAccount();
+            if (auto *accountPage = w.findChild<AccountSkinDialog *>()) {
+                if (accountPage->isVisible()) w.ui()->overlay()->closeOverlay();
+            }
+            for (const int pick : {0, 1}) {
+                PromptAnswerer answerer({pick});
+                answerer.start();
+                QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+                pumpUntil([&] { return !answerer.answered.isEmpty(); }, 5000);
+                answerer.stop();
+                pumpUntil([&] {
+                    auto *page = w.findChild<AccountSkinDialog *>();
+                    return page != nullptr && page->isVisible();
+                }, pick == 1 ? 3000 : 600);
+                check(!answerer.answered.isEmpty() &&
+                          answerer.answered.at(0).title == QStringLiteral("登录缺失") &&
+                          answerer.answered.at(0).buttons ==
+                              QStringList({QStringLiteral("确定"), QStringLiteral("去登录")}),
+                      "AH13 3c 没有登录信息启动：弹「登录缺失」，按钮是「确定」「去登录」",
+                      answerer.answered.isEmpty() ? QStringLiteral("未弹框")
+                                                  : answerer.answered.at(0).buttons.join(QStringLiteral(",")));
+                auto *page = w.findChild<AccountSkinDialog *>();
+                const bool pageOpen = page != nullptr && page->isVisible();
+                check(pageOpen == (pick == 1),
+                      pick == 1 ? "AH13 3c 点「去登录」打开「管理账号与皮肤」页"
+                                : "AH13 3c 点「确定」只收掉提示，不打开账号页",
+                      QString::number(pageOpen));
+                if (pageOpen) w.ui()->overlay()->closeOverlay();
+                QApplication::processEvents();
+            }
+            AccountStore::activate(bobUuid);  // 还原：后面的小节仍按登录着 Bob 往下走
+            auth->reloadStoredAccount();
+        }
+
         SkinApi::setBaseUrlOverride(QString());
         AuthManager::setEndpointOverridesForTest({});
     }

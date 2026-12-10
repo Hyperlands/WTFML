@@ -364,7 +364,7 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
         grid->addWidget(m_advancedBox, row++, 0, 1, 2);
 
         // 开合动效与设置页「高级」同一份（200ms、每帧排完版面）；窗口缩回去等动画落定后再做。
-        auto *advancedMotion = new SettingsParts::FoldMotion(m_advancedBox);
+        auto *advancedMotion = new SettingsParts::FoldMotion(m_advancedBox, /*fillsSpace=*/false, m_advancedToggle);
         connect(m_advancedToggle, &QAbstractButton::toggled, this, [this, advancedMotion](bool expanded) {
             // 展开前这个窗有多高：折回时按它还原（用户自己拉过的也算数 —— 记的是"展开
             // 那一刻"的高度，不是构造时那个 820x560）。
@@ -422,6 +422,26 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
             InputSizing::longValue(m_extraJvmArgsEdit, "JVM 参数：一串参数，长度不定");  // i18n-ignore
             m_extraJvmArgsEdit->setPlaceholderText(QStringLiteral("-XX:+UseG1GC"));
             choiceRow->addWidget(m_extraJvmArgsEdit, 1);
+        }
+        {
+            // 启动包装器：在 java 前面插一条命令与它的参数。有档位、可跟随全局 ——
+            // 和上面那一格同一个形状。
+            //
+            // NOTE: 这一格的「自定义」+ 空串是**有意义的覆盖**（这个实例明确不要包装器，
+            // 全局配了它也不要）。所以 `override()` 里不能照 javaPath 那条"空的就当你没填"
+            // 处理 —— 那会让"关掉全局包装器"变成一个做不到的动作。
+            QWidget *cell =
+                addOverrideRow(advancedGrid, advancedRow, launchWrapperField(), tr("启动包装器"),
+                               tr("在 Java 命令前插入，留空表示不包装。"));
+            advancedRow += 2;
+            auto *choiceRow = choiceRowOf(launchWrapperField());
+            m_launchWrapperEdit = new QLineEdit(cell);
+            m_launchWrapperEdit->setObjectName(launchWrapperEditName());
+            InputSizing::longValue(m_launchWrapperEdit, "启动包装器：程序与参数，长度不定");  // i18n-ignore
+            m_launchWrapperEdit->setPlaceholderText(QStringLiteral("\"D:/tools/wrapper.exe\" --flag"));
+            m_launchWrapperEdit->setToolTip(
+                tr("含空格的路径要加双引号；参数里不能带双引号。留空表示不包装。"));
+            choiceRow->addWidget(m_launchWrapperEdit, 1);
         }
         {
             // 追加参数**没有**「跟随全局 / 自定义」那一对按钮：它不是覆盖层的一项，
@@ -566,6 +586,10 @@ void InstanceSettingsDialog::applyLaunchValues(const Override &current, const Gl
     setChoiceCustom(extraJvmArgsField(), current.extraJvmArgs.has_value());
     m_extraJvmArgsEdit->setText(current.extraJvmArgs.value_or(global.extraJvmArgs));
     m_extraJvmArgsEdit->setCursorPosition(0);
+
+    setChoiceCustom(launchWrapperField(), current.launchWrapper.has_value());
+    m_launchWrapperEdit->setText(current.launchWrapper.value_or(global.launchWrapper));
+    m_launchWrapperEdit->setCursorPosition(0);
 
     // ---------- 窗口模式 / 窗口大小 ----------
     if (m_windowModeCombo != nullptr) {

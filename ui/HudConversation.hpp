@@ -50,6 +50,8 @@ public:
 
     /// 用户提交了一句：这一段已走完（Idle / Done / Failed / Cancelled）就清空另起一段；进入 Thinking。
     void beginTurn();
+    /// 智能体页切换会话或新建对话时清空浮层并回到 Idle，不回放旧消息（#317 E6）。
+    void reset();
     void upsertMessage(const AgentView::Message &message);
     /// 指示器的提示：工具运行时把 @p displayName（去掉末尾的「…」）放进悬停提示；空串 = 工具跑完，提示清空。
     /// @p mutating 为真表示该工具可能改动状态（风险不是 ReadOnly / NetworkRead，含 ExternalMcp），用于决定结束后是否自动收起。

@@ -55,15 +55,12 @@ inline AgentView::Message viewMessage(const Agent::Message &message) {
     return view;
 }
 
-/// 会话里记着的技能 id 认不出来时退回主入口 `general`：删掉的 `inspection` / `upgrade` /
-/// `mods` 旧会话因此读回成 general，未知 id 也一样。提示词资源不可用（打包漏文件/编码坏）
-/// 也走这条；general 自己也坏时返回同一个坏技能，由 onSend 拦住并报错。
+/// 会话里记着的技能 id 一律落到唯一的 `general`（#317 E3）：旧会话里的 `crash-rescue` /
+/// `play`、更早删掉的 `inspection` / `upgrade` / `mods`，以及未知 id 都读回成 general。
+/// 提示词资源不可用（打包漏文件/编码坏）时返回同一个坏技能，由 onSend 拦住并报错。
 inline AgentSkill usableSkill(const QString &id) {
-    AgentSkill skill = AgentSkillRegistry::find(id);
-    if (skill.id.isEmpty() || !skill.promptAvailable()) {
-        skill = AgentSkillRegistry::find(QStringLiteral("general"));
-    }
-    return skill;
+    Q_UNUSED(id);
+    return AgentSkillRegistry::find(QStringLiteral("general"));
 }
 
 /// 工具卡的标题：用注册表里的显示名（已按界面语言翻译）；MCP 等外部工具没有登记，保留原名。

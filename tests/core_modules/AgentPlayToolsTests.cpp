@@ -664,6 +664,10 @@ void runAgentPlayToolsTests() {
               QStringLiteral("task-1"),
           "启动游戏：结果带 taskId");
     check(!hasUrl(delivered.constLast().data), "启动游戏：安装结果不含地址");
+    check(delivered.constLast().data.value(QStringLiteral("next")).toString() ==
+              QStringLiteral("end_turn"),
+          "★ 启动游戏：排队成功时结果带 next=end_turn（这一轮到此为止，不再 play.launch）",
+          QString::fromUtf8(QJsonDocument(delivered.constLast().data).toJson(QJsonDocument::Compact)));
 
     // 装 Fabric：校验结果里带 Fabric API（宿主查回来的默认版，与安装页那颗「安装」一致），
     // 列表没回来时那一项不写、照样装。卡上按 #7 那张表只有 9 行，不含 Fabric API。

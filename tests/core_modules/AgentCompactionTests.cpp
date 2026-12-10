@@ -8,7 +8,12 @@
 #include "agent/AgentContextBuilder.hpp"
 #include "agent/AgentContextCompactor.hpp"
 #include "agent/AgentSessionStateBlock.hpp"
+#include "agent/AgentSkillLibrary.hpp"
+#include "agent/AgentTool.hpp"
 
+#include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSet>
 
 namespace {
@@ -64,6 +69,163 @@ bool hasUnpairedToolResults(const QList<Agent::Message> &messages) {
         if (!answered.contains(id)) return true;
     }
     return false;
+}
+
+/// 投影出去的所有消息里，每个 skill id 带了几份正文块。
+QHash<QString, int> skillBlockCounts(const QList<Agent::Message> &messages) {
+    QHash<QString, int> counts;
+    for (const Agent::Message &message : messages) {
+        QString text = message.modelContext;
+        if (message.role == Agent::Role::Tool) {
+            text = QJsonDocument::fromJson(message.content.toUtf8())
+                       .object()
+                       .value(QStringLiteral("attachedSkills"))
+                       .toString();
+        }
+        for (const auto &block : AgentSkillLibrary::attachedBlocksIn(text)) counts[block.first] += 1;
+    }
+    return counts;
+}
+
+/// 工具结果的正文写法同 `AgentLoop::handleToolOutcome`：`{ok, summary, data}`，附上的 skill
+/// 在截断之后另拼 `attachedSkills`。
+Agent::Message toolMessage(const QString &id, const QString &callId, const QString &name,
+                           const QJsonObject &data, const QString &attachedSkills = QString()) {
+    QJsonObject body{{QStringLiteral("ok"), true},
+                     {QStringLiteral("summary"), QStringLiteral("结果")},
+                     {QStringLiteral("data"), data}};
+    if (!attachedSkills.isEmpty()) body.insert(QStringLiteral("attachedSkills"), attachedSkills);
+    return result(id, callId, name, QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact)));
+}
+
+/// #317 E7b 退步：一轮中途压缩把附在首条用户消息 `modelContext` 上的 crash-rescue /
+/// repair-plan 丢了，模型压缩后照记忆乱做。用正式 skill 文件验证压缩投影把它们捡回来。
+void runCompactionKeepsSkillsTests() {
+    Agent::Message forwarded = msg(QStringLiteral("u1"), Agent::Role::User, QStringLiteral("游戏崩了"));
+    forwarded.modelContext = QStringLiteral("Interface language: zh-CN");
+    const QStringList attached = AgentSkillLibrary::attachSkillsToUserMessage(
+        &forwarded, {QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")});
+    check(attached == QStringList({QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")}),
+          "压缩保留 skill：夹具先附上两份手册", attached.join(QLatin1Char(',')));
+
+    const QList<Agent::Message> history{
+        forwarded,
+        call(QStringLiteral("a1"), QStringLiteral("c1"), QStringLiteral("diagnostics.crashSnapshot")),
+        toolMessage(QStringLiteral("t1"), QStringLiteral("c1"), QStringLiteral("diagnostics.crashSnapshot"),
+                    QJsonObject{{QStringLiteral("phase"), QStringLiteral("startup")}}),
+        call(QStringLiteral("a2"), QStringLiteral("c2"), QStringLiteral("logs.tail")),
+        toolMessage(QStringLiteral("t2"), QStringLiteral("c2"), QStringLiteral("logs.tail"),
+                    QJsonObject{{QStringLiteral("content"), QStringLiteral("日志")}}),
+    };
+
+    // 一轮中途压缩：覆盖到 t1，窗口从 a2（assistant）开始，摘要前补一条用户消息。
+    AgentContextCompactor::State state;
+    state.summary = QStringLiteral("交接摘要");
+    state.coveredThroughId = QStringLiteral("t1");
+    const auto midTurn = AgentContextCompactor::project(history, state, 4000);
+    check(midTurn.problem.isEmpty() && !midTurn.messages.isEmpty() &&
+              midTurn.messages.constFirst().role == Agent::Role::User,
+          "压缩保留 skill：中途压缩投影成功", midTurn.problem);
+    const QHash<QString, int> counts = skillBlockCounts(midTurn.messages);
+    check(counts.value(QStringLiteral("crash-rescue")) == 1 &&
+              counts.value(QStringLiteral("repair-plan")) == 1,
+          "压缩保留 skill：中途压缩后下一发仍带 crash-rescue 与 repair-plan 正文，各一份",
+          QStringLiteral("crash-rescue=%1 repair-plan=%2")
+              .arg(counts.value(QStringLiteral("crash-rescue")))
+              .arg(counts.value(QStringLiteral("repair-plan"))));
+    check(midTurn.messages.constFirst().modelContext.contains(QStringLiteral("Interface language: zh-CN")) &&
+              midTurn.messages.constFirst().modelContext.contains(QStringLiteral("diagnostics.crashSnapshot")),
+          "压缩保留 skill：补出来的用户消息继承本轮首条用户消息的 modelContext");
+
+    // 两次压缩之间：后面又追加了消息（含新附上 skill 的工具结果），第一条（含捡回的正文）
+    // 仍只看覆盖点之前的历史，逐字不变，前缀缓存放得住。
+    AgentToolResult lateAttached;
+    AgentSkillLibrary::attachSkillsToToolResult(&lateAttached, {QStringLiteral("mod-maintenance")});
+    QList<Agent::Message> longer = history;
+    longer.append(call(QStringLiteral("a3c"), QStringLiteral("c3"), QStringLiteral("mods.list")));
+    longer.append(toolMessage(QStringLiteral("t3"), QStringLiteral("c3"), QStringLiteral("mods.list"),
+                              QJsonObject{}, lateAttached.attachedSkills));
+    longer.append(msg(QStringLiteral("a3"), Agent::Role::Assistant, QStringLiteral("已回滚")));
+    longer.append(msg(QStringLiteral("u2"), Agent::Role::User, QStringLiteral("继续")));
+    const auto later = AgentContextCompactor::project(longer, state, 4000);
+    check(later.problem.isEmpty() &&
+              later.messages.constFirst().content == midTurn.messages.constFirst().content &&
+              later.messages.constFirst().modelContext == midTurn.messages.constFirst().modelContext,
+          "压缩保留 skill：两次压缩之间第一条消息逐字不变（覆盖点之后的新附 skill 不改前缀）");
+
+    // 连续两次压缩（同一轮中途再压一次，覆盖点后移到 t3）：窗口仍从 assistant 开始，
+    // 第二次压缩后刚被覆盖的 mod-maintenance 被捡回，且 crash-rescue / repair-plan 不重复。
+    AgentContextCompactor::State secondMid;
+    secondMid.summary = QStringLiteral("第二份中途摘要");
+    secondMid.coveredThroughId = QStringLiteral("t3");
+    const auto againMid = AgentContextCompactor::project(longer, secondMid, 4000);
+    const QHash<QString, int> againMidCounts = skillBlockCounts(againMid.messages);
+    check(againMid.problem.isEmpty() &&
+              againMidCounts.value(QStringLiteral("crash-rescue")) == 1 &&
+              againMidCounts.value(QStringLiteral("repair-plan")) == 1 &&
+              againMidCounts.value(QStringLiteral("mod-maintenance")) == 1,
+          "压缩保留 skill：连续两次中途压缩后历史里新附的 skill 也被捡回，且三份都不重复",
+          againMid.problem);
+    QList<Agent::Message> evenLonger = longer;
+    evenLonger.append(msg(QStringLiteral("a4"), Agent::Role::Assistant, QStringLiteral("后续回复")));
+    const auto afterSecondMid = AgentContextCompactor::project(evenLonger, secondMid, 4000);
+    check(afterSecondMid.problem.isEmpty() &&
+              afterSecondMid.messages.constFirst().content == againMid.messages.constFirst().content &&
+              afterSecondMid.messages.constFirst().modelContext ==
+                  againMid.messages.constFirst().modelContext,
+          "压缩保留 skill：第二次压缩后继续追加消息，第一条消息仍逐字不变");
+
+    // 第二次压缩（覆盖点后移到 a3，一轮开头）：窗口第一条是当前用户消息 u2，上一轮附上的正文
+    // 挂到它上面；仍各一份，且 crash-rescue / repair-plan 块与第一次压缩时一致。
+    AgentContextCompactor::State second;
+    second.summary = QStringLiteral("第二份交接摘要");
+    second.coveredThroughId = QStringLiteral("a3");
+    const auto again = AgentContextCompactor::project(longer, second, 4000);
+    const QHash<QString, int> againCounts = skillBlockCounts(again.messages);
+    const auto firstBlocks = AgentSkillLibrary::attachedBlocksIn(midTurn.messages.constFirst().modelContext);
+    const auto secondBlocks = AgentSkillLibrary::attachedBlocksIn(again.messages.constFirst().modelContext);
+    check(again.problem.isEmpty() && again.messages.constFirst().id == QStringLiteral("u2") &&
+              againCounts.value(QStringLiteral("crash-rescue")) == 1 &&
+              againCounts.value(QStringLiteral("repair-plan")) == 1 &&
+              againCounts.value(QStringLiteral("mod-maintenance")) == 1 &&
+              secondBlocks.size() == 3 && secondBlocks.at(0) == firstBlocks.at(0) &&
+              secondBlocks.at(1) == firstBlocks.at(1),
+          "压缩保留 skill：一轮开头压缩把历史 skill 挂到当前用户消息上，各一份且前两块与首次一致",
+          again.problem);
+
+    // 工具结果里附上的（回合内首次发现崩溃）与 skill.load 回的全文也能捡回来。
+    AgentToolResult crashResult;
+    AgentSkillLibrary::attachSkillsToToolResult(&crashResult, {QStringLiteral("crash-rescue")});
+    QString loadProblem;
+    const AgentSkillDoc play = AgentSkillLibrary::load(QStringLiteral("play"), &loadProblem);
+    check(play.ok() && !crashResult.attachedSkills.isEmpty(), "压缩保留 skill：夹具 skill 可用", loadProblem);
+    const QList<Agent::Message> viaTools{
+        msg(QStringLiteral("v1"), Agent::Role::User, QStringLiteral("帮我看看")),
+        call(QStringLiteral("b1"), QStringLiteral("d1"), QStringLiteral("diagnostics.crashSnapshot")),
+        toolMessage(QStringLiteral("w1"), QStringLiteral("d1"), QStringLiteral("diagnostics.crashSnapshot"),
+                    QJsonObject{{QStringLiteral("phase"), QStringLiteral("startup")}},
+                    crashResult.attachedSkills),
+        call(QStringLiteral("b2"), QStringLiteral("d2"), QStringLiteral("skill_load")),
+        toolMessage(QStringLiteral("w2"), QStringLiteral("d2"), QStringLiteral("skill_load"),
+                    QJsonObject{{QStringLiteral("id"), play.id},
+                                {QStringLiteral("version"), play.version},
+                                {QStringLiteral("text"), play.text}}),
+        call(QStringLiteral("b3"), QStringLiteral("d3"), QStringLiteral("logs.tail")),
+        toolMessage(QStringLiteral("w3"), QStringLiteral("d3"), QStringLiteral("logs.tail"), QJsonObject{}),
+    };
+    AgentContextCompactor::State toolState;
+    toolState.summary = QStringLiteral("交接摘要");
+    toolState.coveredThroughId = QStringLiteral("w2");
+    const auto fromTools = AgentContextCompactor::project(viaTools, toolState, 4000);
+    const QHash<QString, int> toolCounts = skillBlockCounts(fromTools.messages);
+    check(fromTools.problem.isEmpty() && toolCounts.value(QStringLiteral("crash-rescue")) == 1 &&
+              toolCounts.value(QStringLiteral("play")) == 1 &&
+              fromTools.messages.constFirst().modelContext.contains(play.text.left(80)),
+          "压缩保留 skill：工具结果附上的与 skill.load 回的全文也捡回来", fromTools.problem);
+    check(AgentContextCompactor::skillIdsInContext(viaTools) ==
+              QStringList({QStringLiteral("crash-rescue"), QStringLiteral("play")}),
+          "压缩保留 skill：skillIdsInContext 列出带正文的 id",
+          AgentContextCompactor::skillIdsInContext(viaTools).join(QLatin1Char(',')));
 }
 
 }  // namespace
@@ -400,7 +562,6 @@ void runAgentCompactionTests() {
         AgentSessionStateBlock::Input input;
         input.instanceId = QStringLiteral("inst-1");
         input.instanceName = QStringLiteral("整合包");
-        input.skillId = QStringLiteral("crash-rescue");
         input.transactionId = QStringLiteral("tx-1");
         input.workspaceId = QStringLiteral("ws-1");
         input.planApproved = true;
@@ -451,7 +612,10 @@ void runAgentCompactionTests() {
         const QString empty = AgentSessionStateBlock::render(AgentSessionStateBlock::Input{});
         check(empty.contains(QStringLiteral("- locked instance: none")) &&
                   empty.contains(QStringLiteral("- files written in this session: none")) &&
-                  empty.contains(QStringLiteral("- sealed calls (already failed, not retryable): none")),
-              "★ 状态块：空输入也出固定格式", empty);
+                  empty.contains(QStringLiteral("- sealed calls (already failed, not retryable): none")) &&
+                  !empty.contains(QStringLiteral("- mode:")),
+              "★ 状态块：空输入也出固定格式，不再有 `- mode:` 行", empty);
     }
+
+    runCompactionKeepsSkillsTests();
 }

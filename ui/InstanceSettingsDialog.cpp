@@ -750,8 +750,20 @@ void InstanceSettingsDialog::applyEntry(int row) {
     applyPageKey(item->data(Qt::UserRole).toString());
 }
 
-void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
+bool InstanceSettingsDialog::isPageShownInNavigation(const QString &key) const {
+    return InstanceSettingsPageChoices::isShown(key, m_pageAvailable, m_pageOverrides);
+}
+
+QString InstanceSettingsDialog::resolveNavigablePageKey(const QString &requestedKey) const {
     const QString key = maintenancePageKey(requestedKey);
+    if (optionalPageKeys().contains(key) && !isPageShownInNavigation(key)) {
+        return overviewCategoryKey();
+    }
+    return key;
+}
+
+void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
+    const QString key = resolveNavigablePageKey(requestedKey);
     const int index = stackPageIndexOf(key);
     if (index < 0) {
         return;
@@ -937,7 +949,7 @@ void InstanceSettingsDialog::refreshPageChecks() {
         // 不可用的那一条**不勾且勾不上**，原因走 tooltip（悬停文本解释）。灰着而不是
         // 藏起来：用户得看得见"有这么一页、这个实例上用不上、为什么"。
         const QSignalBlocker checkBlocker(check);
-        check->setChecked(available && m_pageOverrides.value(key).toBool(true));
+        check->setChecked(isPageShownInNavigation(key));
         check->setEnabled(available);
         check->setToolTip(available ? pageShownHint() : pageUnavailableText(key));
     }
@@ -1598,7 +1610,6 @@ void InstanceSettingsDialog::setGroupChoices(const QList<QPair<QString, QString>
         // 随时会变，拿文字当身份必错（和实例页那块「挑目标」浮层同一条）。
         button->setObjectName(groupMenuRowName(m_groupRows.size()));
         button->setStyleSheet(menuEntryStyle(m_groupMenu->palette()));
-        button->setCursor(Qt::PointingHandCursor);
         const int index = m_groupRows.size();
         connect(button, &QPushButton::clicked, this, [this, index]() { chooseGroup(index); });
         box->addWidget(button);
@@ -1678,6 +1689,10 @@ void InstanceSettingsDialog::refreshGroupMenuState() {
 
 void InstanceSettingsDialog::popUpMenuBelow(QWidget *menu, const QWidget *anchor) {
     if (menu == nullptr || anchor == nullptr) {
+        return;
+    }
+    if (menu->isVisible()) {
+        menu->close();
         return;
     }
     // 只有 MenuPopup 知道怎么摆（贴着按钮下边缘、超出屏幕往里收）。这一句是"两个成员在
@@ -1803,7 +1818,7 @@ void InstanceSettingsDialog::showEvent(QShowEvent *event) {
 }
 
 void InstanceSettingsDialog::showPage(const QString &requestedKey) {
-    const QString key = maintenancePageKey(requestedKey);
+    const QString key = resolveNavigablePageKey(requestedKey);
     ensureFilePage(key);
     const int index = stackPageIndexOf(key);
     if (index < 0) {
@@ -1891,19 +1906,25 @@ void InstanceSettingsDialog::rebuildNavigationTree() {
     };
     leaf(nullptr, overviewCategoryKey());
     leaf(nullptr, launchCategoryKey());
-    auto *content = group(nullptr, tr("内容管理"), QStringLiteral("content"));
-    for (const QString &key : {QStringLiteral("mod"), QStringLiteral("resourcepack"),
-                               QStringLiteral("datapack"), QStringLiteral("shader")}) {
-        // 保留用户明确关闭页面的选择；可用性不足在既有页面里解释，不吞掉导航入口。
-        if (m_pageOverrides.value(key).toBool(true)) leaf(content, key);
-    }
-    auto *worlds = group(nullptr, tr("世界与联机"), QStringLiteral("worlds"));
-    for (const QString &key : {QStringLiteral("save"), QStringLiteral("server")})
-        if (m_pageOverrides.value(key).toBool(true)) leaf(worlds, key);
-    auto *creative = group(nullptr, tr("创作工具"), QStringLiteral("creative"));
-    for (const QString &key : {QStringLiteral("screenshots"), QStringLiteral("replay"),
-                               QStringLiteral("schematic"), QStringLiteral("structure")})
-        if (m_pageOverrides.value(key).toBool(true)) leaf(creative, key);
+    const auto addGroup = [this, &group, &leaf](const QString &title, const QString &id,
+                                                const QStringList &keys) {
+        QStringList shown;
+        for (const QString &key : keys) {
+            if (isPageShownInNavigation(key)) shown.append(key);
+        }
+        if (shown.isEmpty()) return;
+        auto *parent = group(nullptr, title, id);
+        for (const QString &key : shown) leaf(parent, key);
+    };
+    // 与「显示页面」勾选项共用同一判据（isPageShownInNavigation）：版本不支持或用户手动隐藏的页均不出现在左栏导航。
+    addGroup(tr("内容管理"), QStringLiteral("content"),
+             {QStringLiteral("mod"), QStringLiteral("resourcepack"),
+              QStringLiteral("datapack"), QStringLiteral("shader")});
+    addGroup(tr("世界与联机"), QStringLiteral("worlds"),
+             {QStringLiteral("save"), QStringLiteral("server")});
+    addGroup(tr("创作工具"), QStringLiteral("creative"),
+             {QStringLiteral("screenshots"), QStringLiteral("replay"),
+              QStringLiteral("schematic"), QStringLiteral("structure")});
     auto *maintenance = group(nullptr, tr("维护"), QStringLiteral("maintenance"));
     leaf(maintenance, QStringLiteral("diagnosis"));
     leaf(maintenance, QStringLiteral("logs"));
@@ -2068,6 +2089,8 @@ void InstanceSettingsDialog::refreshHints() {
                    m_global.javaPath.isEmpty() ? tr("未指定") : m_global.javaPath);
     followOrCustom(extraJvmArgsField(), isCustomChoice(extraJvmArgsField()),
                    m_global.extraJvmArgs.isEmpty() ? tr("未设置") : m_global.extraJvmArgs);
+    followOrCustom(launchWrapperField(), isCustomChoice(launchWrapperField()),
+                   m_global.launchWrapper.isEmpty() ? tr("未设置") : m_global.launchWrapper);
 
     // ---------- 窗口模式 / 窗口大小 ----------
     //
@@ -2168,6 +2191,13 @@ InstanceSettingsDialog::Override InstanceSettingsDialog::override() const {
 
     if (isCustomChoice(extraJvmArgsField())) {
         result.extraJvmArgs = m_extraJvmArgsEdit->text().trimmed();
+    }
+
+    // 包装器：**空串照存**。和上面那一条（以及 javaPath 那条）都不一样，理由写在
+    // .hpp 里 Override::launchWrapper 那段：这一项的空值是一句明确的话（"这个实例不要
+    // 包装器"），抹掉它用户就没办法关掉全局那一份。
+    if (isCustomChoice(launchWrapperField())) {
+        result.launchWrapper = m_launchWrapperEdit->text().trimmed();
     }
 
     // 窗口模式：选「自定义」就把下拉框里当前那一项的**代号**收进去（itemData 存的就是它，
@@ -2313,6 +2343,7 @@ QStringList InstanceSettingsDialog::valueSignature() const {
     inputs.xms = values.xms;
     inputs.autoMemory = values.autoMemory;
     inputs.extraJvmArgs = values.extraJvmArgs;
+    inputs.launchWrapper = values.launchWrapper;
     inputs.windowMode = values.windowMode;
     inputs.windowWidth = values.windowWidth;
     inputs.windowHeight = values.windowHeight;

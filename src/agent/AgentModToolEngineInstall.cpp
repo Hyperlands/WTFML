@@ -89,7 +89,8 @@ void AgentModToolEngine::resolveNext(Run run) {
         &problem);
     if (!started) {
         finishWithError(run, Agent::ErrorKind::ToolError,
-                        problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "解析下载地址失败，未下载任何文件。") : problem);
+                        problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "解析下载地址失败，未下载任何文件。") : problem,
+                        QStringLiteral("network_error"));
     }
 }
 
@@ -98,23 +99,27 @@ void AgentModToolEngine::onResolved(Run run, const AgentHostModTarget &target,
     if (!runAlive(run)) return;
     if (!problem.isEmpty()) {
         finishWithError(run, Agent::ErrorKind::ToolError,
-                        QCoreApplication::translate("AgentModToolEngine", "解析下载地址失败：%1（未下载任何文件）").arg(problem));
+                        QCoreApplication::translate("AgentModToolEngine", "解析下载地址失败：%1（未下载任何文件）").arg(problem),
+                        QStringLiteral("network_error"));
         return;
     }
     if (!safeFileName(target.fileName)) {
         finishWithError(run, Agent::ErrorKind::ToolError,
-                        QCoreApplication::translate("AgentModToolEngine", "平台给的文件名不合法，拒绝写入。"));
+                        QCoreApplication::translate("AgentModToolEngine", "平台给的文件名不合法，拒绝写入。"),
+                        QStringLiteral("integrity_failure"));
         return;
     }
     if (!run.pending.expectedSha1.isEmpty() && run.resolveIndex == 0 &&
         target.sha1.compare(run.pending.expectedSha1, Qt::CaseInsensitive) != 0) {
         finishWithError(run, Agent::ErrorKind::ToolError,
-                        QCoreApplication::translate("AgentModToolEngine", "平台记录的哈希与 expectedSha1 不一致，拒绝下载。"));
+                        QCoreApplication::translate("AgentModToolEngine", "平台记录的哈希与 expectedSha1 不一致，拒绝下载。"),
+                        QStringLiteral("invalid_arguments"));
         return;
     }
     if (target.size > 0 && target.size > kMaxSingleDownloadBytes) {
         finishWithError(run, Agent::ErrorKind::ToolError,
-                        QCoreApplication::translate("AgentModToolEngine", "文件超过 100 MB，不在自动修复范围内。"));
+                        QCoreApplication::translate("AgentModToolEngine", "文件超过 100 MB，不在自动修复范围内。"),
+                        QStringLiteral("unsupported_operation"));
         return;
     }
     run.targets.append(target);
@@ -131,7 +136,8 @@ void AgentModToolEngine::downloadNext(Run run) {
         }
         if (total > kMaxInstallBytes) {
             finishWithError(run, Agent::ErrorKind::ToolError,
-                            QCoreApplication::translate("AgentModToolEngine", "这一批超过 500 MB，整批拒绝，工作区未改动。"));
+                            QCoreApplication::translate("AgentModToolEngine", "这一批超过 500 MB，整批拒绝，工作区未改动。"),
+                            QStringLiteral("unsupported_operation"));
             return;
         }
         copyStagedIntoWorkspace(run);
@@ -147,14 +153,16 @@ void AgentModToolEngine::downloadNext(Run run) {
                 if (!outcome.ok) {
                     finishWithError(run, Agent::ErrorKind::ToolError,
                                     QCoreApplication::translate("AgentModToolEngine", "下载失败：%1（整批停止，工作区未改动）")
-                                        .arg(outcome.problem));
+                                        .arg(outcome.problem),
+                                    QStringLiteral("network_error"));
                     return;
                 }
                 if (!target.sha1.isEmpty() &&
                     outcome.sha1.compare(target.sha1, Qt::CaseInsensitive) != 0) {
                     finishWithError(run, Agent::ErrorKind::ToolError,
                                     QCoreApplication::translate("AgentModToolEngine", "下载回来的哈希与平台记录不一致（%1），整批停止。")
-                                        .arg(target.fileName));
+                                        .arg(target.fileName),
+                                    QStringLiteral("integrity_failure"));
                     return;
                 }
                 Run next = run;
@@ -166,7 +174,8 @@ void AgentModToolEngine::downloadNext(Run run) {
         &problem);
     if (!started) {
         finishWithError(run, Agent::ErrorKind::ToolError,
-                        problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "下载没有开始，未写任何文件。") : problem);
+                        problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "下载没有开始，未写任何文件。") : problem,
+                        QStringLiteral("network_error"));
     }
 }
 
@@ -184,9 +193,11 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
         const QString destination = modsDir + QLatin1Char('/') + target.fileName;
         if (QFileInfo::exists(destination)) {
             for (const QString &path : copied) QFile::remove(path);
+            // 目标文件已在工作区里：要么把它列进 `replace`，要么换个版本 —— 改参数能再来。
             finishWithError(run, Agent::ErrorKind::ToolError,
                             QCoreApplication::translate("AgentModToolEngine", "工作区里已经有 %1，拒绝覆盖（已撤销本次复制的文件）。")
-                                .arg(target.fileName));
+                                .arg(target.fileName),
+                            QStringLiteral("invalid_arguments"));
             return;
         }
         const QString temp =
@@ -206,7 +217,8 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
             for (const QString &path : copied) QFile::remove(path);
             finishWithError(run, Agent::ErrorKind::ToolError,
                             QCoreApplication::translate("AgentModToolEngine", "复制后校验 %1 失败（已撤销本次复制的文件）。")
-                                .arg(target.fileName));
+                                .arg(target.fileName),
+                            QStringLiteral("integrity_failure"));
             return;
         }
         if (!QFile::rename(temp, destination)) {
@@ -297,9 +309,11 @@ void AgentModToolEngine::startRepairCore(const Pending &pending) {
             post([this, run, outcome] {
                 if (!runAlive(run)) return;
                 if (!outcome.ok) {
+                    // 下载类失败可重试：同一份请求再试一次不封口。
                     finishWithError(run, Agent::ErrorKind::ToolError,
                                     outcome.problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "核心文件修复失败。")
-                                                              : outcome.problem);
+                                                              : outcome.problem,
+                                    QStringLiteral("network_error"));
                     return;
                 }
                 const QJsonObject data{{QStringLiteral("repaired"), true},
@@ -313,7 +327,8 @@ void AgentModToolEngine::startRepairCore(const Pending &pending) {
         &problem);
     if (!started) {
         finishWithError(run, Agent::ErrorKind::ToolError,
-                        problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "核心文件修复没有开始。") : problem);
+                        problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "核心文件修复没有开始。") : problem,
+                        QStringLiteral("missing_required_context"));
     }
 }
 
@@ -328,10 +343,13 @@ AgentToolResult AgentModToolEngine::requestRepairCore(const Agent::ToolCall &cal
     if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
         return errorResult(
             Agent::ErrorKind::ToolError,
-            QCoreApplication::translate("AgentModToolEngine", "事务活动期间不能改共享库/资源；先提交或回滚事务。"));
+            QCoreApplication::translate("AgentModToolEngine", "事务活动期间不能改共享库/资源；先提交或回滚事务。"),
+            QStringLiteral("transaction_conflict"));
     }
     if (m_modHost == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentModToolEngine", "模组宿主未接入。"));
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentModToolEngine", "模组宿主未接入。"),
+                           QStringLiteral("missing_required_context"));
     }
     pending.job = Job::RepairCore;
     const QString summary = QCoreApplication::translate("AgentModToolEngine", "重下实例 %1 的客户端 jar、库和资源索引").arg(context.instanceName);
@@ -341,11 +359,15 @@ AgentToolResult AgentModToolEngine::requestRepairCore(const Agent::ToolCall &cal
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     policyContext.checkPreconditions = false;
     const AgentApprovalPolicy::Verdict verdict =
         AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? QStringLiteral("permission_denied")
+                               : QStringLiteral("unsupported_operation"));
     }
     return approvalRequired(pending,
                        QCoreApplication::translate("AgentModToolEngine", "修复游戏核心文件"),

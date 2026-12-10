@@ -1,11 +1,21 @@
 #include "Support.hpp"
+#include <QHBoxLayout>
 #include <QScrollBar>
+#include <QThread>
 #include <QScrollArea>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include "InlineMessage.hpp"
+#include "AgentSecretEdit.hpp"
+#include "Popups.hpp"
+#include "SettingsPageParts.hpp"
+#include <QComboBox>
+#include <QImage>
+#include <QLineEdit>
+#include <QToolButton>
+#include <QVBoxLayout>
 int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
     // ---------- ⑬ 动效那一层 ----------
     // 要求：「接下来是制作动画，按下按钮，切换页面，展开/折叠的时候的动画，可以不那么
@@ -399,6 +409,72 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                       .arg(opaque));
         }
 
+        // —— 换页收尾前后（含奇数坐标分数缩放）：快照亚像素相位对齐，图标与文字零跳变 ——
+        {
+            QWidget oddHost;
+            oddHost.resize(360, 160);
+            oddHost.setAutoFillBackground(true);
+            QPalette pal = oddHost.palette();
+            pal.setColor(QPalette::Window, Theme::tokens().page);
+            oddHost.setPalette(pal);
+            auto *oddPage = new QWidget(&oddHost);
+            oddPage->setGeometry(11, 13, 330, 130);  // 奇数坐标：在 125%/150% 缩放下落在小数设备像素上
+            auto *oddLayout = new QVBoxLayout(oddPage);
+            oddLayout->setContentsMargins(0, 0, 0, 0);
+            auto *oddTree = new QTreeWidget(oddPage);
+            oddTree->setHeaderHidden(true);
+            oddTree->setFrameShape(QFrame::NoFrame);
+            oddTree->setRootIsDecorated(false);
+            oddTree->setColumnCount(1);
+            oddTree->setItemDelegate(new VersionTreeDelegate(oddTree, true));
+            auto *grp = new QTreeWidgetItem(oddTree);
+            grp->setText(0, QStringLiteral("最新版本"));
+            grp->setExpanded(true);
+            auto *leaf = new QTreeWidgetItem(grp);
+            leaf->setText(0, QStringLiteral("26.3"));
+            leaf->setData(0, MainWindowUI::rowSubTextRole(), QStringLiteral("最新正式版，发布于 2026-09-15"));
+            leaf->setData(0, MainWindowUI::rowIconRole(),
+                          VersionIcons::versionChannelMark(0, MainWindowUI::versionTreeIconSize()));
+            oddLayout->addWidget(oddTree);
+            oddHost.show();
+            QApplication::processEvents();
+
+            bool alignedOk = true;
+            QString summary;
+            for (const bool blend : {false, true}) {
+                Anim::pageAppear(oddPage, blend);
+                QWidget *c = curtainOf(oddPage);
+                if (c != nullptr) {
+                    for (QVariantAnimation *a : c->findChildren<QVariantAnimation *>()) {
+                        a->pause();
+                        a->setCurrentTime(qMax(0, a->duration() - 1));
+                    }
+                }
+                QApplication::processEvents();
+                const QImage beforeFinish = oddHost.grab().toImage();
+                Anim::finishPageAppear(oddPage);
+                QApplication::processEvents();
+                const QImage afterFinish = oddHost.grab().toImage();
+                int diffGt12 = 0, maxCh = 0;
+                for (int y = 0; y < beforeFinish.height() && y < afterFinish.height(); ++y) {
+                    for (int x = 0; x < beforeFinish.width() && x < afterFinish.width(); ++x) {
+                        const QColor a = beforeFinish.pixelColor(x, y);
+                        const QColor b = afterFinish.pixelColor(x, y);
+                        const int m = qMax(qAbs(a.red() - b.red()),
+                                           qMax(qAbs(a.green() - b.green()), qAbs(a.blue() - b.blue())));
+                        if (m > 12) ++diffGt12;
+                        if (m > maxCh) maxCh = m;
+                    }
+                }
+                if (diffGt12 > 0 || maxCh > 4) alignedOk = false;
+                summary += QStringLiteral("blend=%1(>12:%2 max=%3) ").arg(blend ? 1 : 0).arg(diffGt12).arg(maxCh);
+            }
+            oddHost.hide();
+            check(alignedOk,
+                  "★★ ⑬ 奇数坐标换页收尾前后（纯快照与末段混合）图标与文字零跳变",
+                  QStringLiteral("dpr=%1 %2").arg(oddHost.devicePixelRatioF(), 0, 'f', 2).arg(summary.trimmed()));
+        }
+
         // —— 按下按钮那一下：装上过滤器，用真的鼠标事件走一趟 ——
         QPushButton *probe = new QPushButton(QStringLiteral("按下看看"), &host);
         probe->setGeometry(10, 10, 120, 30);
@@ -441,6 +517,229 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                   .arg(buttonBefore.y())
                   .arg(probe->geometry().x())
                   .arg(probe->geometry().y()));
+
+        // —— 四类真实按钮按下像素位置不变（含 1.5x 分数缩放验证）——
+        // 覆盖：分段条（客户端/服务端/预设）、左侧导航栏图标按钮、筛选胶囊、普通按钮（分组设置…）。
+        // 在真实 PressFilter + AnimEffect 生效下，分别在 1.0x 与 1.5x DPR 渲染常态与按下态，
+        // 比较文字/图标核心像素包围框（不偏移 1px）并验证按下底色有反馈。
+        {
+            QMainWindow pressWindow;
+            MainWindowUI pressUi(&pressWindow);
+            pressWindow.resize(1120, 720);
+            Anim::setEnabled(false);  // 切页不播 PageCurtain 换页动画，避免 8px 抬升干扰按下态测量
+            pressWindow.show();
+            pressUi.getTabWidget()->setCurrentIndex(MainWindowUI::instancesTabIndex());
+            for (int i = 0; i < 4; ++i) QApplication::processEvents();
+            Anim::setEnabled(true);
+
+            QAbstractButton *segBtn = nullptr;
+            for (QPushButton *b : pressWindow.findChildren<QPushButton *>()) {
+                if (b->property("wtfmlSegment").toBool() && !b->isChecked() && b->isVisible()) {
+                    segBtn = b;
+                    break;
+                }
+            }
+            QAbstractButton *railBtn = nullptr;
+            if (TitleBar *tb = pressUi.titleBar()) {
+                for (QAbstractButton *b : tb->findChildren<QAbstractButton *>()) {
+                    if (b->isVisible() && b->objectName() == QLatin1String("titleBarNav2")) {
+                        railBtn = b;
+                        break;
+                    }
+                }
+            }
+            QAbstractButton *chipBtn = pressWindow.findChild<QPushButton *>(
+                MainWindowUI::instanceFilterButtonName(MainWindowUI::InstanceFilterButton::Modded));
+            QAbstractButton *normalBtn = pressUi.getGroupInstanceButton();
+
+            const auto renderButtonAtScale = [&pressWindow](QAbstractButton *btn, qreal dpr) {
+                const QPoint origin = btn->mapTo(&pressWindow, QPoint(0, 0));
+                const QSize fullPx(qCeil(pressWindow.width() * dpr), qCeil(pressWindow.height() * dpr));
+                QPixmap full(fullPx);
+                full.setDevicePixelRatio(dpr);
+                full.fill(Theme::tokens().page);
+                pressWindow.render(&full);
+                const QRect cropPx(qRound(origin.x() * dpr), qRound(origin.y() * dpr),
+                                   qRound(btn->width() * dpr), qRound(btn->height() * dpr));
+                QImage crop = full.copy(cropPx.intersected(QRect(QPoint(0, 0), full.size()))).toImage();
+                crop.setDevicePixelRatio(1.0);
+                return crop;
+            };
+            const auto measureFg = [](const QImage &img, QColor *bgOut) {
+                const QColor bg = img.pixelColor(img.width() / 2, qMin(4, img.height() - 1));
+                if (bgOut) *bgOut = bg;
+                int maxDiff = 0;
+                const int pad = qMax(3, img.height() / 8);
+                for (int y = pad; y < img.height() - pad; ++y) {
+                    for (int x = pad; x < img.width() - pad; ++x) {
+                        const int d = colorDistance(img.pixelColor(x, y), bg);
+                        if (d > maxDiff) maxDiff = d;
+                    }
+                }
+                const int threshold = qMax(30, maxDiff / 2);
+                int minX = img.width(), minY = img.height(), maxX = -1, maxY = -1;
+                for (int y = pad; y < img.height() - pad; ++y) {
+                    for (int x = pad; x < img.width() - pad; ++x) {
+                        if (colorDistance(img.pixelColor(x, y), bg) >= threshold) {
+                            minX = qMin(minX, x);
+                            minY = qMin(minY, y);
+                            maxX = qMax(maxX, x);
+                            maxY = qMax(maxY, y);
+                        }
+                    }
+                }
+                return QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+            };
+
+            struct PressTarget {
+                const char *label;
+                QAbstractButton *button;
+            };
+            const QList<PressTarget> targets{
+                {"分段条", segBtn},
+                {"左导航图标按钮", railBtn},
+                {"筛选胶囊", chipBtn},
+                {"普通按钮", normalBtn},
+            };
+            bool allAligned = true;
+            bool allFeedback = true;
+            QString summary;
+            for (const PressTarget &t : targets) {
+                if (t.button == nullptr || !t.button->isVisible()) {
+                    allAligned = false;
+                    allFeedback = false;
+                    summary += QStringLiteral("%1=缺失 ").arg(QString::fromUtf8(t.label));
+                    continue;
+                }
+                t.button->clearFocus();
+                QApplication::processEvents();
+                for (const qreal dpr : {1.0, 1.5}) {
+                    const QImage beforeImg = renderButtonAtScale(t.button, dpr);
+                    const QPoint center(t.button->width() / 2, t.button->height() / 2);
+                    QMouseEvent pEv(QEvent::MouseButtonPress, QPointF(center),
+                                    QPointF(t.button->mapToGlobal(center)),
+                                    Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(t.button, &pEv);
+                    QEventLoop hold;
+                    QTimer::singleShot(Anim::pressInMs() + 20, &hold, &QEventLoop::quit);
+                    hold.exec();
+                    QApplication::processEvents();
+                    const QImage afterImg = renderButtonAtScale(t.button, dpr);
+                    const QPoint outside(-50, -50);
+                    QMouseEvent rEv(QEvent::MouseButtonRelease, QPointF(outside),
+                                    QPointF(t.button->mapToGlobal(outside)),
+                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                    QApplication::sendEvent(t.button, &rEv);
+                    QEventLoop rel;
+                    QTimer::singleShot(Anim::pressOutMs() + 40, &rel, &QEventLoop::quit);
+                    rel.exec();
+                    QApplication::processEvents();
+
+                    QColor bgBefore, bgAfter;
+                    const QRect rBefore = measureFg(beforeImg, &bgBefore);
+                    const QRect rAfter = measureFg(afterImg, &bgAfter);
+                    const bool aligned = rBefore.isValid() && rAfter.isValid() && rBefore == rAfter;
+                    const int bgDiff = colorDistance(bgBefore, bgAfter);
+                    const bool feedback = bgDiff > 3;
+                    if (!aligned) allAligned = false;
+                    if (!feedback) allFeedback = false;
+                    summary += QStringLiteral("%1@%2x(Δ=%3,%4 框=%5x%6→%7x%8 底差=%9) ")
+                                   .arg(QString::fromUtf8(t.label))
+                                   .arg(dpr, 0, 'f', 1)
+                                   .arg(rAfter.x() - rBefore.x())
+                                   .arg(rAfter.y() - rBefore.y())
+                                   .arg(rBefore.width()).arg(rBefore.height())
+                                   .arg(rAfter.width()).arg(rAfter.height())
+                                   .arg(bgDiff);
+                }
+            }
+            pressWindow.hide();
+            check(allAligned && allFeedback,
+                  "★★ ⑬ 四类真实按钮（分段条 / 左导航图标 / 胶囊 / 普通按钮）在 1.0x 与 1.5x 按下时文字图标包围框零偏移且保留底色反馈",
+                  summary.trimmed());
+        }
+
+        // —— 输入框行尾图标按钮（下拉箭头 / 清除 × / 密码显隐眼睛）按下不叠压暗层 ——
+        {
+            QWidget iconHost;
+            iconHost.resize(360, 180);
+            auto *layout = new QVBoxLayout(&iconHost);
+
+            auto *verCombo = new QComboBox(&iconHost);
+            verCombo->setEditable(true);
+            verCombo->addItems({QStringLiteral("26.3"), QStringLiteral("26.2")});
+            verCombo->setCurrentIndex(-1);
+            verCombo->clearEditText();
+            QAction *arrowAction = Popups::attachComboChevron(verCombo, QStringLiteral("版本"));
+            layout->addWidget(verCombo);
+
+            auto *clearEdit = new QLineEdit(&iconHost);
+            clearEdit->setClearButtonEnabled(true);
+            clearEdit->setText(QStringLiteral("test"));
+            layout->addWidget(clearEdit);
+
+            auto *secretEdit = new AgentSecretEdit(&iconHost);
+            layout->addWidget(secretEdit);
+
+            iconHost.show();
+            QApplication::processEvents();
+
+            QToolButton *arrowBtn = nullptr;
+            for (QToolButton *b : verCombo->lineEdit()->findChildren<QToolButton *>(
+                     QString(), Qt::FindDirectChildrenOnly)) {
+                if (b->defaultAction() == arrowAction) {
+                    arrowBtn = b;
+                    break;
+                }
+            }
+            QToolButton *clearBtn = nullptr;
+            for (QToolButton *b : clearEdit->findChildren<QToolButton *>(
+                     QString(), Qt::FindDirectChildrenOnly)) {
+                if (b->isVisible()) {
+                    clearBtn = b;
+                    break;
+                }
+            }
+            QToolButton *eyeBtn = secretEdit->findChild<QToolButton *>();
+
+            const auto pressNoScrim = [](QToolButton *btn, bool checkPixels, QWidget *host) {
+                if (btn == nullptr || !btn->isVisible()) return false;
+                if (QWidget *parent = btn->parentWidget()) parent->setFocus(Qt::MouseFocusReason);
+                QApplication::processEvents();
+                const QPoint orig = btn->mapTo(host, QPoint(0, 0));
+                const QImage before = checkPixels ? host->grab(QRect(orig, btn->size())).toImage() : QImage();
+                const QPoint c(btn->width() / 2, btn->height() / 2);
+                QMouseEvent mp(QEvent::MouseButtonPress, QPointF(c), QPointF(btn->mapToGlobal(c)),
+                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(btn, &mp);
+                QEventLoop hold;
+                QTimer::singleShot(Anim::pressInMs() + 20, &hold, &QEventLoop::quit);
+                hold.exec();
+                QApplication::processEvents();
+                const bool noEffect = btn->graphicsEffect() == nullptr;
+                bool noDarkBlock = true;
+                if (checkPixels && !before.isNull()) {
+                    const QImage after = host->grab(QRect(orig, btn->size())).toImage();
+                    const QColor bg0 = before.pixelColor(2, 2);
+                    const QColor bg1 = after.pixelColor(2, 2);
+                    noDarkBlock = colorDistance(bg0, bg1) <= 4;
+                }
+                const QPoint outside(-50, -50);
+                QMouseEvent mr(QEvent::MouseButtonRelease, QPointF(outside), QPointF(btn->mapToGlobal(outside)),
+                               Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(btn, &mr);
+                QApplication::processEvents();
+                return noEffect && noDarkBlock;
+            };
+
+            const bool okArrow = pressNoScrim(arrowBtn, true, &iconHost);
+            const bool okClear = pressNoScrim(clearBtn, true, &iconHost);
+            const bool okEye = pressNoScrim(eyeBtn, false, &iconHost);
+            iconHost.hide();
+            check(okArrow && okClear && okEye,
+                  "★★ ⑬ 输入框行尾图标按钮（下拉箭头 / 清除 × / 密码显隐眼睛）按下不挂压暗效果、不出现加深块",
+                  QStringLiteral("箭头=%1 清除=%2 眼睛=%3").arg(okArrow ? 1 : 0).arg(okClear ? 1 : 0).arg(okEye ? 1 : 0));
+        }
 
         // —— 换页那一发淡的是**一张定住的图**——
         //
@@ -592,6 +891,121 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
             check(briefScroll != nullptr && briefScroll->verticalScrollBar() != nullptr &&
                       briefScroll->verticalScrollBar()->maximum() == 0,
                   "短提示不需要滚动（不会无端多一条滚动条）");
+        }
+
+        // 分段条（Theme::markSegmented）：勾选换段时选中滑块从旧段滑到新段，和设置页 SlidingTabs 同一套动效。
+        {
+            QWidget strip;
+            auto *layout = new QHBoxLayout(&strip);
+            layout->setContentsMargins(3, 3, 3, 3);
+            layout->setSpacing(2);
+            QList<QPushButton *> buttons;
+            for (const QString &text : {QStringLiteral("客户端"), QStringLiteral("服务端"), QStringLiteral("预设")}) {
+                auto *button = new QPushButton(text, &strip);
+                layout->addWidget(button);
+                buttons.append(button);
+            }
+            Theme::markSegmented(&strip, buttons);
+            buttons.first()->setChecked(true);
+            strip.show();
+            QApplication::processEvents();
+            auto *slider = strip.findChild<QWidget *>(QStringLiteral("wtfmlSegmentSlider"));
+            const auto targetOf = [&strip](QPushButton *b) { return QRect(b->mapTo(&strip, QPoint(0, 0)), b->size()); };
+            check(slider != nullptr && slider->isVisible() && slider->geometry() == targetOf(buttons.at(0)),
+                  "⑬ 分段条：选中滑块垫在勾选的那一段上（首次显示直接就位）");
+            Anim::setEnabled(true);
+            buttons.at(2)->setChecked(true);
+            const QRect from = targetOf(buttons.at(0));
+            const QRect to = targetOf(buttons.at(2));
+            bool sawBetween = false;
+            for (int i = 0; i < 60 && slider != nullptr && slider->geometry() != to; ++i) {
+                QApplication::processEvents();
+                const int x = slider->geometry().x();
+                sawBetween = sawBetween || (x > from.x() && x < to.x());
+                QThread::msleep(15);
+            }
+            Anim::setEnabled(false);
+            check(slider != nullptr && sawBetween && slider->geometry() == to,
+                  "⑬ 分段条：换段时滑块滑过去（经过中间位置，最后停在新段上）",
+                  slider != nullptr ? QStringLiteral("x=%1 目标 %2").arg(slider->geometry().x()).arg(to.x())
+                                    : QStringLiteral("无滑块"));
+            buttons.at(1)->setChecked(true);
+            QApplication::processEvents();
+            check(slider != nullptr && slider->geometry() == targetOf(buttons.at(1)),
+                  "⑬ 分段条：关着动效（测试 / 截图）时滑块直接跳到新段");
+        }
+
+        // 键盘焦点框：各类控件的线宽一致，都是 1.5px（颜色 focusRingColor()），贴着控件外沿。
+        // 量法：同一个控件分别在「没有键盘焦点属性」和「有」两种状态下抓图，取中线上从左边数起 4 个像素，
+        // 把「相对没焦点时多出的环色」折成覆盖率再加起来 ≈ 线宽。
+        {
+            check(Theme::focusRingWidth() == 1.5, "键盘焦点框线宽统一为 1.5px（Theme::focusRingWidth）");
+            const auto ringWidthOf = [&app](const std::function<QWidget *(QWidget *)> &build) {
+                QWidget host;
+                host.setAutoFillBackground(true);
+                auto *vbox = new QVBoxLayout(&host);
+                vbox->setContentsMargins(14, 14, 14, 14);
+                QWidget *target = build(&host);
+                vbox->addWidget(target);
+                host.setFixedSize(host.sizeHint().expandedTo(QSize(160, 70)));
+                host.show();
+                host.activateWindow();
+                app.processEvents();
+                target->setFocus(Qt::TabFocusReason);
+                app.processEvents();
+                target->setProperty("wtfmlKeyboardFocus", false);
+                app.processEvents();
+                const QImage before = host.grab().toImage();
+                target->setProperty("wtfmlKeyboardFocus", true);
+                target->update();
+                app.processEvents();
+                const QImage after = host.grab().toImage();
+                const QRect box(target->mapTo(&host, QPoint(0, 0)), target->size());
+                const QColor ring = Theme::focusRingColor(target->palette());
+                const int y = box.center().y();
+                qreal sum = 0;
+                for (int dx = 0; dx < 4; ++dx) {
+                    const QColor b = before.pixelColor(box.left() + dx, y);
+                    const QColor a = after.pixelColor(box.left() + dx, y);
+                    // 环色可能带透明度：满覆盖时的像素 = 环色按 alpha 叠在没焦点时的像素上。
+                    const qreal al = ring.alphaF();
+                    const qreal full = al * (qAbs(ring.redF() - b.redF()) + qAbs(ring.greenF() - b.greenF()) +
+                                             qAbs(ring.blueF() - b.blueF()));
+                    const qreal got = qAbs(a.redF() - b.redF()) + qAbs(a.greenF() - b.greenF()) + qAbs(a.blueF() - b.blueF());
+                    if (full > 0.05) sum += qMin<qreal>(1.0, got / full);
+                }
+                return sum;
+            };
+            const auto widthOk = [](qreal w) { return w > 1.2 && w < 1.8; };
+            const qreal lineEdit = ringWidthOf([](QWidget *host) -> QWidget * { return new QLineEdit(QStringLiteral("输入"), host); });
+            const qreal combo = ringWidthOf([](QWidget *host) -> QWidget * {
+                auto *box = new QComboBox(host);
+                box->addItems({QStringLiteral("全部版本"), QStringLiteral("1.21.4")});
+                return box;
+            });
+            const qreal button = ringWidthOf([](QWidget *host) -> QWidget * { return new QPushButton(QStringLiteral("按钮"), host); });
+            const qreal segment = ringWidthOf([](QWidget *host) -> QWidget * {
+                auto *strip = new QPushButton(QStringLiteral("段"), host);
+                strip->setCheckable(true);
+                QWidget *holder = new QWidget(host);
+                auto *row = new QHBoxLayout(holder);
+                row->setContentsMargins(0, 0, 0, 0);
+                strip->setParent(holder);
+                row->addWidget(strip);
+                Theme::markSegmented(holder, {strip});
+                return strip;
+            });
+            const qreal tabs = ringWidthOf([](QWidget *host) -> QWidget * {
+                auto *t = new SettingsParts::SlidingTabs(host);
+                t->addTab(QStringLiteral("常规"));
+                t->addTab(QStringLiteral("高级"));
+                return t;
+            });
+            const QString detail = QStringLiteral("输入框 %1 下拉框 %2 按钮 %3 分段 %4 页签 %5")
+                                       .arg(lineEdit, 0, 'f', 2).arg(combo, 0, 'f', 2).arg(button, 0, 'f', 2)
+                                       .arg(segment, 0, 'f', 2).arg(tabs, 0, 'f', 2);
+            check(widthOk(lineEdit) && widthOk(combo) && widthOk(button) && widthOk(segment) && widthOk(tabs),
+                  "键盘焦点框：输入框 / 下拉框 / 按钮 / 分段条 / 设置页页签量出来的线宽都是 1.5px（±0.3）", detail);
         }
 
         // 收尾：把开关摆回这个工程原来的样子（关着），别让后面留下一个半路的状态。

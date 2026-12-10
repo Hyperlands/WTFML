@@ -3,10 +3,20 @@
 #include "Glass.hpp"
 #include "InlineMessage.hpp"
 #include "TitleBar.hpp"
+#include "DesignDefaults.hpp"
 #include "ItemViewContextMenu.hpp"
+#include "MainWindowPageLayout.hpp"
+#include "VersionTreeDelegate.hpp"
 #include "ListRowDelegate.hpp"
 #include "MotdText.hpp"
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QHoverEvent>
 #include <QMouseEvent>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QStyleOptionButton>
+#include <QStyleOptionToolButton>
 #include <QToolButton>
 #include <QSpinBox>
 #include <QTreeWidget>
@@ -340,7 +350,7 @@ int UiThemeCheck(QApplication &app) {
                 QApplication::sendEvent(&segments, &segTabIn);
                 const QImage segKeyboard = segments.grab().toImage();
                 expect(segments.property("wtfmlKeyboardFocus").toBool() &&
-                           segKeyboard.pixelColor(2, segKeyboard.height() / 2) != segMouse.pixelColor(2, segMouse.height() / 2),
+                           segKeyboard.pixelColor(1, segKeyboard.height() / 2) != segMouse.pixelColor(1, segMouse.height() / 2),
                        "segmented tabs: keyboard arrival still draws the focus ring (F1)");
             }
             // ---- 键盘走到的那一行露出行尾按钮（#70 第二批 ①）：判据 = 悬停，或（当前行且列表带键盘焦点）----
@@ -443,13 +453,14 @@ int UiThemeCheck(QApplication &app) {
                     return marked.viewport()->findChild<QWidget *>(QStringLiteral("wtfmlItemViewFocusMarker"));
                 };
                 const QRect row = marked.visualItemRect(marked.item(2));
+                const int ringX = int(DesignDefaults::selectionBlock(&marked, marked.model()->index(2, 0)).rect.left()) + 1;
                 // 焦点环色带透明度：量「左缘那一列和没有标记时不同」，不量等于令牌原值。
                 QImage plain;
-                const auto ringHits = [&marked, row, &plain]() {
+                const auto ringHits = [&marked, row, ringX, &plain]() {
                     const QImage shot = marked.viewport()->grab().toImage();
                     int hits = 0;
                     for (int y = row.top() + 10; y < row.bottom() - 10; ++y) {
-                        if (plain.isNull() || shot.pixelColor(row.left() + 2, y) != plain.pixelColor(row.left() + 2, y)) ++hits;
+                        if (plain.isNull() || shot.pixelColor(ringX, y) != plain.pixelColor(ringX, y)) ++hits;
                     }
                     return hits;
                 };
@@ -479,6 +490,84 @@ int UiThemeCheck(QApplication &app) {
                 QApplication::sendEvent(marked.viewport(), &press);
                 settle();
                 expect(markerOf() == nullptr || !markerOf()->isVisible(), "★ 列表标记：鼠标一点就收回");
+            }
+            // ---- 列表键盘焦点框和选中块重合（issue #328）----
+            // 选中块的外框 / 圆角由 DesignDefaults::selectionBlock 一处给出：代理画底、焦点框都取它。
+            // 这里量三件事：框的外沿 == 选中块；框不压到滚动条那一格；真画出来的选中底左右边 == 选中块。
+            {
+                struct Case {
+                    const char *name;
+                    std::function<void(QTreeWidget &)> setup;
+                };
+                const auto fillRows = [](QTreeWidget &tree) {
+                    for (int i = 0; i < 5; ++i) {
+                        auto *item = new QTreeWidgetItem(&tree);
+                        item->setText(0, QStringLiteral("条目 %1").arg(i));
+                        item->setData(0, ListRowDelegate::SubtitleRole, QStringLiteral("副标题"));
+                        item->setData(0, ListRowDelegate::CoverRole, QIcon());
+                    }
+                };
+                const QList<Case> cases{
+                    {"实例列表", [](QTreeWidget &tree) { tree.setItemDelegate(new InstanceGroupDelegate(&tree)); }},
+                    {"版本树", [](QTreeWidget &tree) { tree.setItemDelegate(new VersionTreeDelegate(&tree, true)); }},
+                    {"导航列", [](QTreeWidget &tree) {
+                         tree.setItemDelegate(new VersionTreeDelegate(&tree, false, 0, true));
+                     }},
+                };
+                for (const Case &testCase : cases) {
+                    QTreeWidget tree;
+                    tree.setHeaderHidden(true);
+                    tree.setRootIsDecorated(false);
+                    tree.setIndentation(0);
+                    tree.setUniformRowHeights(false);
+                    tree.setColumnCount(1);
+                    tree.resize(360, 320);
+                    tree.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+                    testCase.setup(tree);
+                    MainWindowPageLayout::reserveTreeScrollGap(&tree);
+                    fillRows(tree);
+                    tree.move(420, 260);
+                    tree.show();
+                    tree.activateWindow();
+                    tree.setFocus(Qt::OtherFocusReason);
+                    const auto settle = [&app] { for (int i = 0; i < 4; ++i) app.processEvents(); };
+                    settle();
+                    const QModelIndex index = tree.model()->index(2, 0);
+                    const QString label = QString::fromUtf8(testCase.name);
+                    // 先拍一张没有选中的底图。
+                    tree.setCurrentIndex(QModelIndex());
+                    tree.clearSelection();
+                    settle();
+                    const QImage plain = tree.viewport()->grab().toImage();
+                    tree.setCurrentIndex(index);
+                    tree.selectionModel()->select(index, QItemSelectionModel::ClearAndSelect);
+                    QKeyEvent anyKey(QEvent::KeyPress, Qt::Key_F13, Qt::NoModifier);
+                    QApplication::sendEvent(&tree, &anyKey);
+                    settle();
+                    auto *marker = tree.viewport()->findChild<QWidget *>(QStringLiteral("wtfmlItemViewFocusMarker"));
+                    const DesignDefaults::SelectionBlock block = DesignDefaults::selectionBlock(&tree, index);
+                    const QRect blockRect = block.rect.toAlignedRect();
+                    expect(marker != nullptr && marker->isVisible() && marker->geometry() == blockRect,
+                           qPrintable(QStringLiteral("★ #328 %1：键盘焦点框外沿 == 选中块外框").arg(label)));
+                    const int gap = tree.property("wtfmlScrollContentGap").toInt();
+                    expect(blockRect.right() < tree.viewport()->width() - gap + 1 &&
+                               (marker == nullptr || marker->geometry().right() < tree.viewport()->width() - gap + 1),
+                           qPrintable(QStringLiteral("★ #328 %1：焦点框不压到滚动条那一格").arg(label)));
+                    // 真画出来的选中底：中线上第一个 / 最后一个和底图不同的像素 == 选中块左 / 右边。
+                    if (marker != nullptr) marker->hide();
+                    const QImage painted = tree.viewport()->grab().toImage();
+                    const int y = blockRect.center().y();
+                    int first = -1, last = -1;
+                    for (int x = 0; x < painted.width(); ++x) {
+                        if (painted.pixelColor(x, y) != plain.pixelColor(x, y)) {
+                            if (first < 0) first = x;
+                            last = x;
+                        }
+                    }
+                    expect(first == blockRect.left() && last == blockRect.right(),
+                           qPrintable(QStringLiteral("★ #328 %1：画出来的选中底左右边 == 选中块（%2..%3 对 %4..%5）")
+                                          .arg(label).arg(first).arg(last).arg(blockRect.left()).arg(blockRect.right())));
+                }
             }
             // ---- 开关控件能用 Tab 到达，只在键盘焦点时画环（#70 第二批 ④）----
             {
@@ -975,6 +1064,180 @@ int UiThemeCheck(QApplication &app) {
             editor.setRoleColor(-1, Qt::red);
             editor.setPartColor(Theme::partCount(), false, Qt::red);
             expect(emitted == before, "invalid role and part cannot alter spec");
+        }
+        // ---- 第二批 #8：所有可点击按钮按下时文字不位移（PM_ButtonShiftHorizontal/Vertical = 0）----
+        {
+            QWidget host;
+            host.resize(260, 120);
+            auto *push = new QPushButton(QStringLiteral("测试按钮"), &host);
+            push->setGeometry(20, 20, 120, 36);
+            auto *tool = new QToolButton(&host);
+            tool->setText(QStringLiteral("工具"));
+            tool->setGeometry(150, 20, 80, 36);
+            host.show();
+            app.processEvents();
+            QStyleOptionButton btnOpt;
+            btnOpt.initFrom(push);
+            QStyleOptionToolButton toolOpt;
+            toolOpt.initFrom(tool);
+            expect(push->style()->pixelMetric(QStyle::PM_ButtonShiftHorizontal, &btnOpt, push) == 0 &&
+                       push->style()->pixelMetric(QStyle::PM_ButtonShiftVertical, &btnOpt, push) == 0 &&
+                       tool->style()->pixelMetric(QStyle::PM_ButtonShiftHorizontal, &toolOpt, tool) == 0 &&
+                       tool->style()->pixelMetric(QStyle::PM_ButtonShiftVertical, &toolOpt, tool) == 0,
+                   "button press shift metrics are zero for QPushButton and QToolButton");
+            // 像素级核对：固定同底同字色，比对常规态与按下态字形包围盒零位移。
+            push->setStyleSheet(QStringLiteral(
+                "QPushButton { background: #101018; color: #ffffff; border: none; padding: 0px; }"
+                "QPushButton:pressed { background: #101018; color: #ffffff; border: none; padding: 0px; }"));
+            app.processEvents();
+            const auto glyphBounds = [](const QImage &img) {
+                int minX = img.width(), minY = img.height(), maxX = -1, maxY = -1;
+                for (int y = 0; y < img.height(); ++y) {
+                    for (int x = 0; x < img.width(); ++x) {
+                        const QColor c = img.pixelColor(x, y);
+                        if (c.red() > 160 && c.green() > 160 && c.blue() > 160) {
+                            minX = qMin(minX, x);
+                            minY = qMin(minY, y);
+                            maxX = qMax(maxX, x);
+                            maxY = qMax(maxY, y);
+                        }
+                    }
+                }
+                return QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+            };
+            const QRect normalBox = glyphBounds(push->grab().toImage());
+            push->setDown(true);
+            app.processEvents();
+            const QRect pressedBox = glyphBounds(push->grab().toImage());
+            push->setDown(false);
+            expect(normalBox.isValid() && normalBox == pressedBox,
+                   "button text glyph box does not shift when pressed");
+        }
+        // ---- 第二批 #3：滚动条悬停/按下加深收淡且横竖均有平滑渐变 ----
+        {
+            const Theme::Spec savedSpec = Theme::current();
+            Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+            Theme::apply(app);
+            const int normalA = Theme::scrollHandleColor().alpha();
+            const int hoverA = Theme::scrollHandleHoverColor().alpha();
+            const int pressA = Theme::scrollHandlePressedColor().alpha();
+            expect(normalA < hoverA && hoverA < pressA && hoverA <= 110 && pressA <= 140,
+                   "scrollbar hover/press alpha deepened softly instead of harsh jump");
+
+            const bool wasAnim = Anim::enabled();
+            Anim::setEnabled(true);
+            QWidget host;
+            host.resize(260, 180);
+            auto *scroll = new QScrollArea(&host);
+            scroll->setGeometry(0, 0, 260, 180);
+            scroll->setFrameShape(QFrame::NoFrame);
+            auto *content = new QWidget(scroll);
+            content->setFixedSize(700, 700);
+            scroll->setWidget(content);
+            host.show();
+            app.processEvents();
+            const auto waitMs = [&app](int ms) {
+                QElapsedTimer t;
+                t.start();
+                while (t.elapsed() < ms) app.processEvents(QEventLoop::AllEvents, 16);
+            };
+            for (QScrollBar *bar : {scroll->verticalScrollBar(), scroll->horizontalScrollBar()}) {
+                const bool vertical = bar->orientation() == Qt::Vertical;
+                const QPointF center = QRectF(bar->rect()).center();
+                QHoverEvent enter(QEvent::HoverEnter, center, bar->mapToGlobal(center), center);
+                QApplication::sendEvent(bar, &enter);
+                app.processEvents();
+                const qreal atStart = bar->property("wtfmlScrollHoverLevel").toReal();
+                waitMs(70);
+                const qreal atMid = bar->property("wtfmlScrollHoverLevel").toReal();
+                waitMs(220);
+                const qreal atEnd = bar->property("wtfmlScrollHoverLevel").toReal();
+                QHoverEvent leave(QEvent::HoverLeave, QPointF(-10, -10), bar->mapToGlobal(QPoint(-10, -10)), center);
+                QApplication::sendEvent(bar, &leave);
+                waitMs(70);
+                const qreal leaveMid = bar->property("wtfmlScrollHoverLevel").toReal();
+                waitMs(220);
+                const qreal leaveEnd = bar->property("wtfmlScrollHoverLevel").toReal();
+                expect(atStart < 0.8 && atMid > 0.0 && atMid < 0.99 && atEnd >= 0.98 &&
+                           leaveMid < 0.99 && leaveEnd <= 0.02,
+                       vertical ? "vertical scrollbar fades smoothly on hover enter and leave"
+                                : "horizontal scrollbar fades smoothly on hover enter and leave");
+            }
+            Anim::setEnabled(wasAnim);
+            Theme::setSpec(savedSpec);
+            Theme::apply(app);
+        }
+        // #322：不可用按钮一律实线框 + 低透明度前景，不得使用虚线框。
+        {
+            const Theme::Spec savedSpec = Theme::current();
+            for (const QString &preset : {QStringLiteral("emerald"), QStringLiteral("ocean"), QStringLiteral("dark")}) {
+                Theme::setSpec(Theme::presetSpec(preset));
+                Theme::apply(app);
+                const QString globalSheet = app.styleSheet();
+                const int disabledPos = globalSheet.indexOf(QStringLiteral(":disabled"));
+                bool globalDashedDisabled = false;
+                for (int pos = disabledPos; pos >= 0; pos = globalSheet.indexOf(QStringLiteral(":disabled"), pos + 9)) {
+                    const int open = globalSheet.indexOf(QLatin1Char('{'), pos);
+                    const int close = open >= 0 ? globalSheet.indexOf(QLatin1Char('}'), open) : -1;
+                    if (open >= 0 && close > open &&
+                        globalSheet.mid(open, close - open).contains(QStringLiteral("dashed"), Qt::CaseInsensitive)) {
+                        globalDashedDisabled = true;
+                        break;
+                    }
+                }
+                expect(!globalDashedDisabled,
+                       "#322 global stylesheet never paints :disabled buttons with a dashed border");
+                for (Theme::ButtonKind kind : {Theme::ButtonKind::Neutral, Theme::ButtonKind::Accent,
+                                               Theme::ButtonKind::Danger}) {
+                    QPushButton btn(QStringLiteral("启用"));
+                    btn.setProperty("wtfmlModAction", true);
+                    Theme::markButton(&btn, kind);
+                    btn.setEnabled(false);
+                    const QString sheet = btn.styleSheet();
+                    expect(!sheet.contains(QStringLiteral("dashed"), Qt::CaseInsensitive) &&
+                               sheet.contains(QStringLiteral("border: 1px solid ")),
+                           "#322 wtfmlModAction disabled button uses 1px solid border in all themes");
+                }
+            }
+            Theme::setSpec(savedSpec);
+            Theme::apply(app);
+        }
+        // #324：按钮、开关、分段条、胶囊、色块、折叠行、步进按钮统一为箭头光标；输入框保留 I 形光标。
+        {
+            QWidget host;
+            auto *btn = new QPushButton(QStringLiteral("按钮"), &host);
+            Theme::markButton(btn, Theme::ButtonKind::Primary);
+            auto *chip = new QPushButton(QStringLiteral("胶囊"), &host);
+            Theme::markChipButton(chip);
+            auto *swatch = new QPushButton(&host);
+            Theme::markColorSwatch(swatch, QColor("#457F70"));
+            auto *sw = new QCheckBox(QStringLiteral("开关"), &host);
+            Theme::markSwitch(sw);
+            auto *fold = Theme::makeFoldRow(&host, QStringLiteral("折叠"));
+            auto *segHost = new QWidget(&host);
+            auto *s1 = new QPushButton(QStringLiteral("客户端"), segHost);
+            auto *s2 = new QPushButton(QStringLiteral("服务端"), segHost);
+            Theme::markSegmented(segHost, {s1, s2});
+            auto *spin = new QSpinBox(&host);
+            Theme::makeNumberStepper(&host, spin, 64);
+            auto *lineEdit = new QLineEdit(&host);
+            bool anyHand = false;
+            for (QWidget *w : host.findChildren<QWidget *>()) {
+                if (w->cursor().shape() == Qt::PointingHandCursor) {
+                    anyHand = true;
+                    break;
+                }
+            }
+            expect(!anyHand && btn->cursor().shape() == Qt::ArrowCursor &&
+                       chip->cursor().shape() == Qt::ArrowCursor &&
+                       swatch->cursor().shape() == Qt::ArrowCursor &&
+                       sw->cursor().shape() == Qt::ArrowCursor &&
+                       fold->cursor().shape() == Qt::ArrowCursor &&
+                       s1->cursor().shape() == Qt::ArrowCursor &&
+                       s2->cursor().shape() == Qt::ArrowCursor,
+                   "#324 common themed interactive controls use ArrowCursor and never PointingHandCursor");
+            expect(lineEdit->cursor().shape() == Qt::IBeamCursor,
+                   "#324 text input keeps IBeamCursor");
         }
         printf("Theme check: %d failure(s)\n", failures);
         return failures == 0 ? 0 : 1;

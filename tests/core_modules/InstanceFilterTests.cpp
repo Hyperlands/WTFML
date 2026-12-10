@@ -20,7 +20,8 @@ void runInstanceFilterTests() {
                                                QStringLiteral("我的整合包"),
                                                QStringLiteral("1.18.2"), QStringLiteral("Forge"),
                                                QStringLiteral("40.3.12"));
-    const QStringList texts = InstanceFilter::textsFor(pack, pack.loaderName, pack.loaderVersion);
+    const QStringList texts = InstanceFilter::textsFor(pack, pack.loaderName,
+                                                        pack.loaderVersion, pack.realVersion);
     check(texts.contains(QStringLiteral("我的整合包-1.18.2-Forge")),
           "ZS1 显示名（拼出来的那一串）在里头 —— 用户是照着屏幕上那一行打的",
           texts.join(QStringLiteral(" | ")));
@@ -40,9 +41,12 @@ void runInstanceFilterTests() {
         // 空字段不许混进去：一个空串会让**任何**关键词都命中（`contains("")` 恒真）。
         const VersionDisplayParts bare = makeParts(QStringLiteral("原版ATT2地图（无模组）"),
                                                    QString(), QString(), QString(), QString());
-        const QStringList bareTexts = InstanceFilter::textsFor(bare, bare.loaderName, bare.loaderVersion);
-        check(!bareTexts.contains(QString()) && bareTexts.size() == 2,
-              "ZS1 空字段一个都不放进去（空串会让「搜什么都搜得到」）",
+        const QStringList bareTexts = InstanceFilter::textsFor(bare, bare.loaderName,
+                                                               bare.loaderVersion, QString());
+        // 这个实例没有自定义名、没有实际版本：`formatVersionName()` 拼出来就是目录名，
+        // 去重之后只剩**一条** —— 空字段一个都不放进去。
+        check(!bareTexts.contains(QString()) && bareTexts.size() == 1,
+              "ZS1 空字段一个都不放进去、重复的串只留一份（空串会让「搜什么都搜得到」）",
               QStringLiteral("%1 个串：%2").arg(bareTexts.size()).arg(bareTexts.join('/')));
         InstanceFilter::Facts facts;
         facts.texts = bareTexts;
@@ -59,7 +63,7 @@ void runInstanceFilterTests() {
                       QStringLiteral("1.18.2"), QString(), QString());
         const QStringList mergedTexts = InstanceFilter::textsFor(merged,
                                                                 QStringLiteral("Fabric"),
-                                                                QStringLiteral("0.16.14"));
+                                                                QStringLiteral("0.16.14"), QString());
         InstanceFilter::Facts mergedFacts;
         mergedFacts.texts = mergedTexts;
         mergedFacts.hasLoader = true;
@@ -73,9 +77,40 @@ void runInstanceFilterTests() {
               "ZS1 合并实例：加载器名 / 版本用的是**调用方递进来的**那两格 —— 搜「fabric」搜得到"
               "（读 `parts.loaderName` 的话这一格恒空，屏幕上写着 Fabric 却搜不出来）",
               mergedTexts.join(QStringLiteral(" | ")));
-        check(!InstanceFilter::textsFor(merged, QString(), QString())
+        check(!InstanceFilter::textsFor(merged, QString(), QString(), QString())
                    .contains(QStringLiteral("Fabric")),
               "ZS1 没人递加载器名时它也不会凭空冒出来（这一层不自己回扣版本 json）");
+    }
+
+    {
+        // 合并实例（PCL / HMCL）屏幕上那一行的版本号来自版本 json，不在 `parts` 里：
+        // 调用方把 `instanceDisplayGameVersion()` 判好递进来，才搜得到。
+        const VersionDisplayParts merged =
+            makeParts(QStringLiteral("魔改版ATT2-BC&A&IS(多周目)"), QStringLiteral("魔改版ATT2"),
+                      QString(), QString(), QString());
+        const QStringList noGameVersion = InstanceFilter::textsFor(merged, QString(), QString(), QString());
+        InstanceFilter::Facts facts;
+        facts.texts = noGameVersion;
+        InstanceFilter::Query query;
+        query.text = QStringLiteral("1.20.1");
+        check(!InstanceFilter::matches(query, facts),
+              "ZS1 前提：`parts.realVersion` 空着时，版本号（屏幕上写着）搜不到");
+        const QStringList withGameVersion = InstanceFilter::textsFor(
+            merged, QString(), QString(), QStringLiteral("1.20.1"));
+        facts.texts = withGameVersion;
+        check(withGameVersion.contains(QStringLiteral("1.20.1")) &&
+                  InstanceFilter::matches(query, facts),
+              "★ ZS1 合并实例：调用方递进来的实际游戏版本也参与搜索（屏幕上写 1.20.1 就得搜得到）",
+              withGameVersion.join(QStringLiteral(" | ")));
+        // 重复的串只留第一份：显示名/自定义名/实际版本经常是同一串，重复不会改变匹配，
+        // 但验证工程和读代码的人会按"几个串"数错。
+        const QStringList deduped = InstanceFilter::textsFor(
+            makeParts(QStringLiteral("1.20.1"), QStringLiteral("1.20.1"),
+                      QStringLiteral("1.20.1"), QString(), QString()),
+            QString(), QString(), QStringLiteral("1.20.1"));
+        check(deduped == QStringList{QStringLiteral("1.20.1")},
+              "★ ZS1 同一串出现多次只留一份（显示名 / 自定义名 / 实际版本常常是同一个版本号）",
+              deduped.join(QStringLiteral(" | ")));
     }
 
     // ---------- ZS2. 分词 ----------
@@ -170,7 +205,8 @@ void runInstanceFilterTests() {
             makeParts(QStringLiteral("生活大冒险-1.20.1-Fabric"), QStringLiteral("生活大冒险"),
                       QStringLiteral("1.20.1"), QStringLiteral("Fabric"), QStringLiteral("0.16.14"));
         const QStringList chineseTexts =
-            InstanceFilter::textsFor(chinese, chinese.loaderName, chinese.loaderVersion);
+            InstanceFilter::textsFor(chinese, chinese.loaderName, chinese.loaderVersion,
+                                     chinese.realVersion);
         InstanceFilter::Facts chineseFacts;
         chineseFacts.texts = chineseTexts;
         chineseFacts.hasLoader = true;

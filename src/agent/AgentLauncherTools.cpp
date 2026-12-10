@@ -39,8 +39,7 @@ QJsonObject logSourceField() {
                                                              QStringLiteral("shared"),
                                                              QStringLiteral("launcher")})},
         {QStringLiteral("description"),
-         QStringLiteral("Log source key (auto / instance / shared / launcher), not a file path. "
-                        "Pass back the resolvedSource value from a previous logs.* result.")}};
+         QStringLiteral("Source key, not a file path; reuse resolvedSource.")}};
 }
 
 QJsonObject stringField(const QString &type, int maxLength) {
@@ -111,10 +110,7 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                         stringField(QStringLiteral("string"), 128)}})));
     list.append(spec(QStringLiteral("logs.search"),
                      QCoreApplication::translate("AgentLauncherTools", "搜索日志"),
-                     QStringLiteral("按字面量（大小写不敏感）搜日志，带行号与上下文；"  // i18n-ignore
-                                    "最多 200 条，路径已脱敏。source 只收日志来源键"  // i18n-ignore
-                                    "（auto/instance/shared/launcher），不是文件路径；"  // i18n-ignore
-                                    "返回值里的 resolvedSource 就是这个键。"),  // i18n-ignore
+                     QStringLiteral("按字面量（不分大小写）搜脱敏日志，带行号与上下文，最多 200 条。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({QStringLiteral("query")},
                                   {{QStringLiteral("query"), stringField(QStringLiteral("string"), 400)},
@@ -125,11 +121,10 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     integerField(AgentLogIndex::maxMatchesLimit())}})));
     list.append(spec(QStringLiteral("logs.readRange"),
                      QCoreApplication::translate("AgentLauncherTools", "按行读日志"),
-                     QStringLiteral("从第 startLine 行开始读脱敏日志，默认 %1 行，最多 %2 行。"  // i18n-ignore
-                                    "续读时将 nextStartLine 传给 startLine，将 resolvedSource 传给 source。"  // i18n-ignore
-                                    "只按 startLine + lineCount 取，没有 endLine 字段，startLine 从 1 开始。"  // i18n-ignore
-                                    "默认最多返回 4096 字符，可用 maxChars 进一步缩小；超长行只返回前 maxChars 个字符并标 truncatedLine=true，续读前进到下一行。"  // i18n-ignore
-                                    "nextStartLine 为 null 表示无下一页；indexComplete 为 false 表示达索引上限。")  // i18n-ignore
+                     QStringLiteral("从 startLine（从 1 起）读 lineCount 行脱敏日志，默认 %1 行、最多 %2 行，"  // i18n-ignore
+                                    "没有 endLine。续读把 nextStartLine 传给 startLine、resolvedSource 传给 "  // i18n-ignore
+                                    "source；nextStartLine 为 null 表示读完。maxChars 默认 4096，超长行截断并"  // i18n-ignore
+                                    "标 truncatedLine。")  // i18n-ignore
                          .arg(kLogRangeLinesDefault)
                          .arg(AgentLogIndex::maxLinesLimit()),
                      AgentRisk::ReadOnly,
@@ -162,7 +157,7 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                                    QStringLiteral("full")})}})));
     list.append(spec(QStringLiteral("mods.setEnabled"),
                      QCoreApplication::translate("AgentLauncherTools", "启停模组"),
-                     QStringLiteral("只改扩展名（.jar ↔ .jar.disabled），可原路改回；每次审批。"),
+                     QStringLiteral("只改扩展名（.jar ↔ .jar.disabled），可原路改回。"),  // i18n-ignore
                      AgentRisk::Write,
                      objectSchema({QStringLiteral("fileName"), QStringLiteral("enabled")},
                                   {{QStringLiteral("fileName"),
@@ -173,9 +168,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     stringField(QStringLiteral("string"), 80)}})));
     list.append(spec(QStringLiteral("mods.remove"),
                      QCoreApplication::translate("AgentLauncherTools", "删除模组文件"),
-                     QStringLiteral("只删事务工作区里的一个模组文件（.jar / .jar.disabled）；"
-                                    "必须带 workspaceId，删除会进 repair.diff，"
-                                    "提交前原实例一个字节都不动，回滚即丢弃工作区。"),
+                     QStringLiteral("删除事务工作区里的一个模组文件（.jar 或 .jar.disabled），"  // i18n-ignore
+                                    "必须带 workspaceId；提交前不动原实例。"),  // i18n-ignore
                      AgentRisk::Write,
                      objectSchema({QStringLiteral("fileName"), QStringLiteral("workspaceId")},
                                   {{QStringLiteral("fileName"),
@@ -188,7 +182,7 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      objectSchema({}, {})));
     list.append(spec(QStringLiteral("settings.set"),
                      QCoreApplication::translate("AgentLauncherTools", "改启动器设置"),
-                     QStringLiteral("只允许白名单键；每次审批，记录旧值与新值。"), AgentRisk::Write,
+                     QStringLiteral("只允许白名单键；记录旧值与新值。"), AgentRisk::Write,
                      objectSchema({QStringLiteral("key"), QStringLiteral("value")},
                                   {{QStringLiteral("key"), enumField(settingsKeys())},
                                    {QStringLiteral("value"),
@@ -210,7 +204,7 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      AgentRisk::ReadOnly, objectSchema({}, {})));
     list.append(spec(QStringLiteral("backup.create"),
                      QCoreApplication::translate("AgentLauncherTools", "创建备份"),
-                     QStringLiteral("备份所选范围；每次审批，owner=agent 写入 maintenance。"),
+                     QStringLiteral("备份所选范围；owner=agent 写入 maintenance。"),
                      AgentRisk::Write,
                      objectSchema({QStringLiteral("reason")},
                                   {{QStringLiteral("reason"),
@@ -240,9 +234,9 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                         stringField(QStringLiteral("string"), 32)}})));
     list.append(spec(QStringLiteral("loader.install"),
                      QCoreApplication::translate("AgentLauncherTools", "安装加载器版本"),
-                     QStringLiteral("把指定版本的加载器装成**独立的**版本目录"
-                                    "（versions/<loaderId>/），不碰任何实例；每次都要单独确认，"
-                                    "计划批准和 Auto-safe 都不覆盖。装完还要 loader.attach 才切过去。"),
+                     QStringLiteral("把指定加载器版本装成独立的版本目录（versions/<loaderId>/），"  // i18n-ignore
+                                    "不改任何实例；装出来的是扁平自包含目录（自带客户端与库），"  // i18n-ignore
+                                    "装完用 loader.attach 切过去。"),  // i18n-ignore
                      AgentRisk::Destructive,
                      objectSchema({QStringLiteral("loaderVersion")},
                                   {{QStringLiteral("loaderVersion"),
@@ -251,8 +245,9 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                    {QStringLiteral("reason"), stringField(QStringLiteral("string"), 300)}})));
     list.append(spec(QStringLiteral("loader.attach"),
                      QCoreApplication::translate("AgentLauncherTools", "切换实例加载器"),
-                     QStringLiteral("把锁定实例切到某个已装好的加载器目录：先存旧 json 的可校验快照，"
-                                    "再原子改写实例 json 的 inheritsFrom；旧加载器目录与 libraries 保留。"),
+                     QStringLiteral("把锁定实例切到一个已装好的加载器目录：扁平实例原子替换整份版本 json"  // i18n-ignore
+                                    "（libraries / mainClass / 参数）并同步 wtfml.meta，继承型实例只改"  // i18n-ignore
+                                    " inheritsFrom；改前存可校验快照，可用 loader.rollback 还原；旧目录保留。"),  // i18n-ignore
                      AgentRisk::Destructive,
                      objectSchema({QStringLiteral("loaderId")},
                                   {{QStringLiteral("loaderId"), stringField(QStringLiteral("string"), 64)}})));
@@ -265,18 +260,16 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                         stringField(QStringLiteral("string"), 32)}})));
     list.append(spec(QStringLiteral("loader.rollback"),
                      QCoreApplication::translate("AgentLauncherTools", "回滚加载器切换"),
-                     QStringLiteral("把实例 json 恢复成上一次 loader.attach 之前的样子。"
-                                    "只恢复那一个文件：新装的加载器目录、libraries、存档与模组都不动；"
-                                    "重复调用不会破坏状态。"),
+                     QStringLiteral("把实例恢复到上次 loader.attach 之前：还原版本 json、wtfml.meta 与"  // i18n-ignore
+                                    "客户端 jar（记录里有哪几份就还原哪几份）；可重复调用。"),  // i18n-ignore
                      AgentRisk::Write,
                      objectSchema({}, {{QStringLiteral("recordId"),
                                         stringField(QStringLiteral("string"), 80)}})));
     list.append(spec(QStringLiteral("loader.inspect"),
                      QCoreApplication::translate("AgentLauncherTools", "检查加载器升级"),
-                     QStringLiteral("只读：对比实例当前加载器版本与可用版本，给出能不能升、"
-                                    "升到哪个。同时回报实例的 Minecraft 版本与它的来源"
-                                    "（meta / inheritsfrom / manifest / empty）；可传 "
-                                    "minecraftVersion 显式指定要查的版本。"),
+                     QStringLiteral("只读：对比实例加载器的当前版本与可用版本，说明能否升、"  // i18n-ignore
+                                    "升到哪版，并回报实例的 Minecraft 版本及来源；"  // i18n-ignore
+                                    "可传 minecraftVersion 指定版本。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("targetVersion"),
                                         stringField(QStringLiteral("string"), 32)},
@@ -308,6 +301,7 @@ QStringList AgentLauncherTools::settingsKeys() {
             QStringLiteral("java.autoSelect"),
             QStringLiteral("java.path"),
             QStringLiteral("args.extraJvm"),
+            QStringLiteral("launch.wrapper"),
             QStringLiteral("launch.afterLaunch"),
             QStringLiteral("launch.showGameLog"),
             QStringLiteral("launch.processPriority")};
@@ -421,11 +415,14 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     request.relativePath = relative;
     request.content = content;
     request.strictMode = context.strictEgress || m_strictEgress;
+    // 自动审批 / 完全访问档：实例内已脱敏的只读内容不再逐次确认（严格模式仍逐次）。
+    request.autoApproveReads = context.permissionMode != AgentPermissionMode::Ask;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     AgentApprovalPolicy::Context policy;
     policy.sessionId = context.sessionId;
     policy.instanceId = context.instanceId;
     policy.strictEgress = context.strictEgress || m_strictEgress;
+    policy.permissionMode = context.permissionMode;
     policy.hasEgressDecision = true;
     policy.egressDecision = egress.decision;
     policy.egressReason = egress.reason;
@@ -433,7 +430,7 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
         m_platformApproved.contains(context.sessionId + QLatin1Char('\n') + context.instanceId);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        // D11 的外发硬阻断与「当前模式不支持」分开报，其余一刀都不该在这里出现。
+        // D11 的外发硬阻断与「当前权限档不支持」分开报，其余一刀都不该在这里出现。
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
@@ -462,6 +459,8 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
             : QCoreApplication::translate("AgentLauncherTools",
                                           "不提供本会话放行，每次均需重新确认。"),
         egressObject);
+    // 策略回退到逐次确认的原因贴到卡上：切了自动审批 / 完全访问仍弹卡时，用户能一眼看出原因。
+    AgentApprovalPolicy::annotateApprovalReason(verdict, &result);
     // 平台查询里只有 `resources.search` 做了会话级放行（`decide()` 已在 verdict 上标了）。
     if (verdict.sessionAllowAvailable) {
         result.approval.insert(QStringLiteral("sessionAllowAvailable"), true);

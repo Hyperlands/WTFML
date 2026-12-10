@@ -129,7 +129,6 @@ class HomeInstBlock final : public QAbstractButton {
 public:
     explicit HomeInstBlock(QWidget *parent) : QAbstractButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
     }
     QSize sizeHint() const override { return layout() != nullptr ? layout()->sizeHint() : QSize(); }
@@ -152,10 +151,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 13, 13);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 13, 13);
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -331,7 +330,6 @@ public:
     enum class Shape { Pill, Square, Tile, Play, Capsule };
     HeroButton(Shape shape, QWidget *parent) : QPushButton(parent), m_shape(shape) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
     }
     /// 卡片上那颗只在悬停 / 键盘焦点时出现的子控件（设计稿：悬停才出播放钮）。
     void setRevealOnHover(QWidget *child) {
@@ -405,10 +403,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+            const QRectF r = QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset());
             p.drawRoundedRect(r, radius - 1, radius - 1);
         }
     }
@@ -448,7 +446,6 @@ class HeroLink final : public QPushButton {
 public:
     explicit HeroLink(QWidget *parent) : QPushButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
     }
 
 protected:
@@ -462,10 +459,10 @@ protected:
         p.drawText(rect(), Qt::AlignCenter, text());
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 8, 8);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 8, 8);
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -654,7 +651,6 @@ class HomeAccountButton final : public QPushButton {
 public:
     explicit HomeAccountButton(QWidget *parent) : QPushButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         // 高度归 QSS（全局按钮规则带 max-height，C++ 的定高会在 polish 时被冲掉），宽度这里钉。
         setProperty("wtfmlAccountHeader", true);
         setFixedSize(kHomeAccountButtonSize, kHomeAccountButtonSize);
@@ -678,10 +674,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawEllipse(box.adjusted(1, 1, -1, -1));
+            p.drawEllipse(box.adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()));
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -695,8 +691,8 @@ protected:
 };
 
 /// 实例带上的「最近 / 收藏」页签：字直接压在风景上、不铺底（和「管理」同一路 ghost）。平时 heroInk2，
-/// 悬停 heroInk；选中的那颗 heroInk + 半粗，字后跟着收起 / 展开箭头，整颗是一个控件：点选中的那颗
-/// 开合，点另一颗切过去并展开（接线在 setupHomePage()）。两颗都按半粗字 + 箭头留宽，切页签时不挪。
+/// 悬停 heroInk；选中的那颗 heroInk，字后跟着收起 / 展开箭头，整颗是一个控件：点选中的那颗
+/// 开合，点另一颗切过去并展开（接线在 setupHomePage()）。选中与否同一字重（不加粗，雅黑无半粗档会被渲染成粗体）。
 /// 展开时箭头朝上（点了往上收），收起时朝下；开合时箭头随之翻过去。
 class HomeStripTab final : public QPushButton {
 public:
@@ -723,7 +719,7 @@ public:
         }
     }
     QSize sizeHint() const override {
-        return QSize(kPad + QFontMetrics(activeFont()).horizontalAdvance(text()) + kGap + kChevron + kPad, 28);
+        return QSize(kPad + QFontMetrics(font()).horizontalAdvance(text()) + kGap + kChevron + kPad, 28);
     }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
@@ -732,7 +728,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         const bool active = isChecked();
-        const QFont f = active ? activeFont() : font();
+        const QFont f = font();
         p.setFont(f);
         p.setPen(heroInk(!active && !underMouse()));
         p.drawText(rect().adjusted(kPad, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
@@ -751,10 +747,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 8, 8);
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 8, 8);
         }
     }
     void enterEvent(QEnterEvent *event) override {
@@ -770,11 +766,6 @@ private:
     static constexpr int kPad = 6;      ///< 左右各让一点，键盘焦点框不压字
     static constexpr int kGap = 5;      ///< 字和箭头之间
     static constexpr int kChevron = 10; ///< 箭头宽
-    QFont activeFont() const {
-        QFont f = font();
-        f.setWeight(QFont::DemiBold);
-        return f;
-    }
     QVariantAnimation *m_turn = nullptr;
     qreal m_angle = 0.0;
 };
@@ -1237,7 +1228,7 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
             if (!canAnimate()) return;
             DesignDefaults::settlePageLayout(page);
             if (!tabs || !page || tabs->currentWidget() != page || !page->isVisible() || !canAnimate()) return;
-            Anim::pageAppear(tabs, /*blendFinalFrame=*/index == instancesTabIndex());
+            Anim::pageAppear(tabs);
         }, Qt::QueuedConnection);
     });
 
@@ -1568,7 +1559,6 @@ QWidget *MainWindowUI::setupHomePage() {
             button->setCheckable(true);
             button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             button->setProperty("wtfmlHomeQuickTab", true);
-            button->setCursor(Qt::PointingHandCursor);
             QFont tabFont = button->font();
             tabFont.setPixelSize(14);
             button->setFont(tabFont);
@@ -1751,7 +1741,6 @@ QWidget *MainWindowUI::setupInstancePage() {
     instance.left.widget->setVisible(false);
     auto *folderPill = new QPushButton(instance.right.header);
     folderPill->setObjectName(instanceFolderPillName());
-    folderPill->setCursor(Qt::PointingHandCursor);
     folderPill->setProperty("wtfmlFolderPill", true);
     folderPill->setIconSize(QSize(16, 16));
     const auto paintPill = [folderPill]() {
@@ -1772,12 +1761,17 @@ QWidget *MainWindowUI::setupInstancePage() {
     // 文件夹浮层：和其他浮层同一张磨砂面（原先铺的是一块不透明卡片色）。
     auto *folderPopup = new FolderPopupSurface(instanceTab);
     folderPopup->setObjectName(instanceFolderPopupName());
+    Popups::suppressAnchorReplay(folderPopup, folderPill);
     auto *popupLayout = new QVBoxLayout(folderPopup);
     popupLayout->setContentsMargins(12, 12, 12, 12);
     popupLayout->setSpacing(8);
     instance.left.layout = popupLayout;
     instance.left.surface = folderPopup;
     QObject::connect(folderPill, &QPushButton::clicked, folderPopup, [folderPill, folderPopup]() {
+        if (folderPopup->isVisible()) {
+            folderPopup->close();
+            return;
+        }
         folderPopup->setFixedWidth(qMax(360, folderPill->width()));
         folderPopup->adjustSize();
         folderPopup->move(folderPill->mapToGlobal(QPoint(0, folderPill->height() + 6)));
@@ -1833,7 +1827,6 @@ QWidget *MainWindowUI::setupInstancePage() {
         addFolderButton->setObjectName(addFolderButtonName());
         addFolderButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         addFolderButton->setFixedHeight(34);
-        addFolderButton->setCursor(Qt::PointingHandCursor);
         addFolderButton->setIconSize(QSize(16, 16));
         const auto styleAddFolder = [button = addFolderButton] {
             const Theme::Tokens t = Theme::tokens();
@@ -2518,7 +2511,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
 
     // ---------- 实例带（设计稿 .strip .card）----------
     // 封面 48 + 名字 / 版本两行；平时无底，悬停（或键盘焦点）铺一层玻璃底并在右边出一颗
-    // 播放钮。点卡片 = 设为当前实例；点播放钮 = 直接启动它。实例带不摆空卡。
+    // 播放钮。点卡片（含紧凑态下的封面）= 打开该实例的设置；点播放钮 = 直接启动它。实例带不摆空卡。
     const auto rebuildRow = [this, &clearRow](QHBoxLayout *row, const QList<HomeQuickItem> &items) {
         if (row == nullptr) return;
         clearRow(row);
@@ -2622,7 +2615,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             content->addWidget(play, 0, Qt::AlignVCenter);
             card->setRevealOnHover(play);
             QObject::connect(card, &QPushButton::clicked, card, [this, key = item.key]() {
-                if (m_homeQuickActionHandler) m_homeQuickActionHandler(key, HomeQuickAction::Select);
+                if (m_homeQuickActionHandler) m_homeQuickActionHandler(key, HomeQuickAction::Edit);
             });
             // 紧凑态仍给固定尺寸的封面与播放钮留足空间。
             const int compactWidth = content->contentsMargins().left() + content->contentsMargins().right()

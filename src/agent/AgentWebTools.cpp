@@ -154,6 +154,7 @@ AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     policyContext.webHostSessionAllowed = sessionAllowed(context, sessionHost);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
@@ -182,6 +183,7 @@ AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
     result.status = AgentToolResult::Status::ApprovalRequired;
     result.summary = summary;
     result.approval = request;
+    AgentApprovalPolicy::annotateApprovalReason(verdict, &result);
     return result;
 }
 

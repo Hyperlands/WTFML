@@ -52,6 +52,7 @@ class AgentRepairToolEngine;
 class AgentModToolEngine;
 class AgentPlayHost;
 class AgentPlayToolEngine;
+class AgentSkillToolEngine;
 class AgentPage;
 class AgentSettingsPage;
 class AgentModelClient;
@@ -97,6 +98,9 @@ public:
     /// 当前游戏目录下的全部实例（「实例」下拉的选项；锁定的实例是否还在也按它判）。
     using InstanceListProvider = std::function<QList<AgentInstanceInfo>()>;
     void setInstanceListProvider(InstanceListProvider provider);
+    /// 删除新建实例的回调（#317 E5：必须走启动器现有删除实例流程，含确认框）。
+    using DeleteInstanceHandler = std::function<bool(const QString &instanceId)>;
+    void setDeleteInstanceHandler(DeleteInstanceHandler handler);
 
     /// 测试专用：固定实例根目录与实例信息，不经过主页。
     void setInstanceContextForTest(const QString &rootPath, const AgentInstanceInfo &info);
@@ -107,8 +111,8 @@ public:
 
     /// 测试专用：换掉真实网络客户端（不转移所有权；调用方负责活得比控制器久）。
     void setModelClientForTest(AgentModelClient *client);
-    /// 崩溃卡片上的「使用智能体询问」：另起一条会话、切到崩溃急救、锁住崩的那个实例，
-    /// 把崩溃摘要带进去直接开工，最后问一句要不要打开 Auto-safe。
+    /// 崩溃卡片上的「使用智能体询问」：另起一条会话、锁住崩的那个实例，把崩溃摘要带进去
+    /// 直接开工；首条用户消息附上 crash-rescue / repair-plan（#317 E3）。
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
     /// @param instanceId 崩的那个实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
     /// @param crashKey 此次崩溃的去重键（由 `AgentCrashSnapshot::crashKey()` 生成，可为空）。
@@ -122,12 +126,23 @@ public:
     void sendForTest(const QString &text) { onSend(text); }
     /// 测试专用：直接切会话（等价于点列表里那一行），不走界面、不经过事件循环。
     void selectSessionForTest(const QString &sessionId) { selectSession(sessionId); }
-    /// 测试专用：直接切内部模式并开始一次新处置（界面已没有模式入口）。
-    void chooseSkillForTest(const QString &skillId);
+    /// 测试专用：模拟一次崩溃处置（崩溃卡片转发 / 回合内发现崩溃）：新开一次处置、记下
+    /// crashKey，并把 crash-rescue + repair-plan 排进下一条用户消息（#317 E3）。
+    void beginCrashIncidentForTest(const QString &crashKey);
     /// 测试专用：直接选实例（等价于点实例下拉里的一项），跳过不了那个三岔口确认框。
     void chooseInstanceForTest(const QString &instanceId) { onInstanceChosen(instanceId); }
     /// 测试专用：工作流此刻的阶段、计划步数与批准状态（`AgentWorkflow::statusJson()`）。
     QJsonObject workflowStatusForTest() const { return m_workflow.statusJson(); }
+    /// 全局权限档（#317：ask / auto / full，缺省 auto）。
+    AgentPermissionMode permissionMode() const { return m_permissionMode; }
+    void setPermissionMode(AgentPermissionMode mode);
+    /// 严格外发开关（设置页那颗勾）：改了之后同步所有引擎，并重算挂起的审批卡。
+    void applyStrictEgress(bool strict);
+    /// 测试专用：把严格外发设成 @p strict（与设置页保存走同一条路）。
+    void setStrictEgressForTest(bool strict) { applyStrictEgress(strict); }
+    /// 测试专用：注入一条完全访问自动执行记录，走与真实工具相同的入会话与画卡路径。
+    void recordAutoExecutedForTest(const AgentApprovalPolicy::AutoExecutedRecord &record);
+
     /// 测试专用：Auto-safe 授权器里此刻绑定的事务与工作区。
     QPair<QString, QString> autoSafeTransactionForTest() const {
         return {m_autoSafe.transactionId(), m_autoSafe.workspaceId()};
@@ -142,13 +157,14 @@ public:
         return m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
     }
 
-    /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 输入框据此只读 / 可写（#432 §4.3）。
+    /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 据此在本地实例搜索和智能体输入之间切换。
     bool isConfigured() const { return m_configured; }
-    /// HUD 点只读输入框：打开 API 设置。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
+    /// 打开 API 设置（测试与验收脚本直接用）。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
     void openSettingsFromHud() { openSettings(); }
 
-    // ---------- HUD：输入框交给「启动游戏」（方案 §4.4） ----------
-    /// HUD 输入框提交：没有 HUD 会话就新开一条并切到 `play`，然后走现有的 `onSend()`。
+    // ---------- HUD：输入框交给智能体（#317 E6：跟随智能体页当前打开的会话） ----------
+    /// HUD 输入框提交：直接续接当前会话（无会话或当前会话不可用时先建一条空会话），然后走现有的 `onSend()`。
+    /// 每条消息带 Surface 提示，首条附 play skill（#317 E3）。
     void sendFromHud(const QString &text);
     /// HUD 的确认卡：批准/拒绝走同一个审批状态机（`onApproval()`）。
     void approveFromHud(bool approved) { onApproval(approved); }
@@ -156,13 +172,6 @@ public:
     void approveSessionFromHud() { onSessionApproval(); }
     /// HUD 的「停止」：和智能体页的停止同一条路（`onStop()`）。
     void stopFromHud() { onStop(); }
-    /// 展开到完整界面：有 HUD 会话就选中它（已经在眼前就不动），返回有没有。
-    bool showHudSession();
-    /// 这一段 HUD 会话走完了（Done / Failed / Cancelled）：下一次提交另起一条（§4.1）。
-    /// HUD 的状态机在 HUD 那一侧（A3/B7），走到终态时由它叫这一声。
-    void endHudSession() { m_hudSessionId.clear(); }
-    /// 当前会话是不是 HUD 那一条（`hud*` 信号只对它发）。
-    bool isHudSession() const { return !m_hudSessionId.isEmpty() && m_session.meta.id == m_hudSessionId; }
 
     // ---------- 装完之后（HUD 修复单 B） ----------
     /// 装完就启动那一段的结果写进对话（#1）：本地助手消息，落盘，下一轮随历史发给模型。
@@ -175,8 +184,12 @@ public:
 signals:
     /// 每次 `refreshApiState()` 算完都发（值可能没变）。
     void configuredChanged(bool configured);
+    /// 全局权限档变更（逐项确认 / 自动审批 / 完全访问）。
+    void permissionModeChanged(AgentPermissionMode mode);
+    /// 完全访问档自动执行一条操作后发出，供界面画「已自动执行」卡并带还原入口。
+    void autoExecuted(const AgentApprovalPolicy::AutoExecutedRecord &record);
 
-    // ---------- HUD 的输出（与 `m_page->…` 并列发，只在当前会话是 HUD 会话时） ----------
+    // ---------- HUD 的输出（无条件发出，HUD 不可见时只记状态；#317 E6） ----------
     void hudMessage(AgentView::Message message);
     /// 一行工具状态（「正在查看实例…」）；结束时发空串，表示这一行收起。
     /// @p mutating 为真表示该工具的风险不是 ReadOnly / NetworkRead（含 ExternalMcp）。
@@ -186,11 +199,13 @@ signals:
     void hudStreaming(bool streaming);
     /// 这一句没能发出去（提示词不可用、线路没配好）：HUD 收尾成失败，原因就是这句话。
     void hudFailed(const QString &reason);
-    /// 一行提示（停止后「已停止生成，已保留收到的部分。」），与智能体页的 `showNotice` 同一句。
+    /// 一行提示（停止后「已停止生成，已保留收到的部分。」、不可用会话回退「已新建对话。」等）。
     void hudNotice(const QString &text);
+    /// 智能体页切换会话、新建对话或删空会话时发出：通知 HUD 清空浮层，不回放旧消息。
+    void hudConversationReset();
 
 public slots:
-    /// 切到别的选项卡时调用：Stage 1A 选择取消不可见的后台请求，避免悄悄花钱。
+    /// 切到别的选项卡时调用（#317 E6：不再打断进行中的回合）。
     void onPageHidden();
     /// 切回智能体页：「跟随主页」的胶囊按主页此刻的实例重算（主页实例可能在别的页换过）。
     void onPageShown();
@@ -200,6 +215,8 @@ private:
     void loadInitialSession();
     void refreshSessions();
     void selectSession(const QString &sessionId);
+    void openSession(const QString &sessionId, bool resetHud);
+    bool isCurrentSessionUsable();
     void discardBlankCurrent(const QString &nextId);
     void updateHeader();
     void refreshApiState();
@@ -209,14 +226,12 @@ private:
     /// 流式增量的合并窗口（#240）：切会话、关窗、回合结束、回合失败时都要先刷出。
     void flushAssistantUpdate();
     void scheduleAssistantFlush();
-    // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完（只在 HUD 会话时发后者）。
+    // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完。
     void upsertPageMessage(const AgentView::Message &message);
     void upsertPageToolCard(const AgentView::ToolCard &card);
     void showPageApproval(const QJsonObject &request);
     void hidePageApproval();
     void setPageStreaming(bool streaming);
-    /// HUD 第一次提交：开一条空会话（复用现有的空「新对话」）并记成 HUD 会话。
-    bool startHudSession();
     void removeTrailingFailedAssistant();
     QString currentApiKey() const;
     QString configurationProblem() const;
@@ -228,17 +243,15 @@ private:
     void onSettingsDeleteProfile();
     void onNewSession();
     /// 切到一条没内容的会话（当前这条空着就继续用它）；在飞请求先停、内容保留。
-    bool ensureBlankSession();
+    bool ensureBlankSession(bool resetHud = true);
     /// 输入框上方的「对话已较长」提示：本会话压缩过，或上一次请求达到预算的 70%。
     void updateLongConversationHint();
     /// 这次崩的实例：锁成会话实例（不在当前游戏目录就不锁，留给首次实例工具调用）。
     void lockCrashInstance(const QString &instanceId);
     QString crashInstanceLabel(const QString &instanceId) const;
-    /// 崩溃转发发出去之后，问一句要不要打开 Auto-safe（默认落在「逐步确认」）。
-    void offerAutoSafeForCrash();
-    /// 按当前模式/已锁实例打开 Auto-safe；不具备条件时复位开关并提示。
-    bool enableAutoSafeForCurrentSession();
-    /// 把当前会话与锁定实例告诉复合引擎：Auto-safe 每次工具调用前拿它俩复核，换了一个就失效。
+    /// 按当前权限档同步 Auto-safe 授权器：auto/full 常开并绑定当前会话与实例，ask 关闭。
+    void syncAutoSafeForPermissionMode();
+    /// 把当前会话与锁定实例告诉复合引擎。
     void syncAutoSafeContext();
     void onSend(const QString &text);
     void onStop();
@@ -255,9 +268,13 @@ private:
     AgentInstanceInfo lockedInstance() const;
     void onApproval(bool approved);
     void onSessionApproval();
-    void onAutoSafeToggled(bool enabled);
-    void disableAutoSafe(const QString &reason);
-    void refreshAutoSafeUi();
+    /// 权限档 / 严格外发变了之后重算挂起的那张审批卡：新档位允许就直接放行。
+    /// @return true = 已自动放行。
+    bool resolvePendingApprovalIfAllowed(const QString &trigger);
+    void refreshPermissionModeUi();
+    void recordAutoExecuted(const AgentApprovalPolicy::AutoExecutedRecord &record);
+    void onAutoExecutedUndo(const QString &recordId);
+    QList<AgentView::AutoExecutedCard> autoExecutedCardsFromSession() const;
     void refreshMcpPage();
     void onMcpConnect(const QString &serverId);
     void onMcpDisconnect(const QString &serverId);
@@ -269,7 +286,7 @@ private:
     AgentView::McpServerDraft draftFrom(const McpServerConfig &server) const;
     McpServerConfig serverFrom(const AgentView::McpServerDraft &draft) const;
     void stopMcpServers();
-    /// 把当前模式的系统提示与工具闸同步给 Loop（切模式、换会话、发消息前都走它）。
+    /// 把当前会话的系统提示与工具闸同步给 Loop（换会话、发消息前都走它）。
     void applySkillToLoop();
     /// 实例现场的内容指纹（给证据新鲜度判据用）；空 = 不确定。
     QString instanceFingerprint() const;
@@ -281,15 +298,11 @@ private:
      */
     void loadRepairState();
     /**
-     * 新的一次处置（#209 B2-4）：关 Auto-safe、作废计划、清执行账本、写一份带 @p reason
-     * （`AgentRepairState::Reason::*`）的 fresh 状态并载入。新建会话、换实例、崩溃转发、
-     * play、换模式都只走这一个入口。
-     *
-     * @param keepAutoSafe 会话还没建出来、用户先打开的 Auto-safe 属于这一次处置，不要关。
-     * 只有「发第一条消息时补建会话」用得着它：那时没有上一次处置可以作废。
+     * 新的一次处置（#209 B2-4）：清事务绑定、作废计划、清执行账本、写一份带 @p reason
+     * （`AgentRepairState::Reason::*`）的 fresh 状态并载入。新建会话、换实例、崩溃转发
+     * 都只走这一个入口。Auto-safe 由当前权限档决定，不再随新处置关闭。
      */
-    void startIncident(const char *reason, bool keepAutoSafe = false,
-                       const QString &crashKey = QString());
+    void startIncident(const char *reason, const QString &crashKey = QString());
     /// 会话内检测到崩溃时的处理：首次发现并入当前处置并切急救；更晚的新崩溃留到回合结束处理。
     void onCrashDetectedInSession(const QString &crashKey, bool isNew);
     /// 回合结束时落地待处理的更晚新崩溃（本处置有活动事务时不自动开始）。
@@ -329,11 +342,14 @@ private:
     AgentLauncherHost *m_launcherHost = nullptr;
     AgentWorkflow m_workflow;
     AgentWorkflowEngine *m_workflowEngine = nullptr;
+    /// #317 E1：按需加载的内置 skill（`skill.load`）。
+    AgentSkillToolEngine *m_skillTools = nullptr;
     AgentLauncherTools *m_launcherTools = nullptr;
     AgentTestLaunchToolEngine *m_testLaunchTools = nullptr;
     AgentRepairToolEngine *m_repairTools = nullptr;
     AgentModToolEngine *m_modTools = nullptr;
     AgentAutoSafe::Authorizer m_autoSafe;
+    AgentPermissionMode m_permissionMode = AgentPermissionMode::Auto;
     AgentCompositeToolEngine *m_compositeEngine = nullptr;
     /// 模型与工具之间那一层（状态机/校验/预算/去重/事务与证据）；Loop 直接接它。
     AgentExecutionController *m_execution = nullptr;
@@ -343,6 +359,11 @@ private:
     AgentRepairTransactionStore m_transactions;
     /// 启动时读到的上一次状态：`onSend` 里判断"这是继续还是新的一次处置"。
     AgentRepairState::State m_pendingResume;
+    /// 下一条用户消息要自动附上的 skill id（崩溃卡片转发 / 新崩溃 / HUD / 旧会话续接，
+    /// #317 E3）。附完就清空；去重由 `AgentRepairState::loadedSkills` 负责。
+    QStringList m_pendingAttachSkills;
+    /// 下一条消息来自 HUD：`modelContext` 加一行 Surface 提示（#317 E3）。
+    bool m_pendingHudMessage = false;
     McpTrustStore m_mcpStore;
     McpManager *m_mcpManager = nullptr;
     AgentMcpToolEngine *m_mcpTools = nullptr;
@@ -355,6 +376,7 @@ private:
     AgentSession m_session;
     InstanceProvider m_instanceProvider;
     InstanceListProvider m_instanceListProvider;
+    DeleteInstanceHandler m_deleteInstanceHandler;
     AgentInstanceInfo m_testInstance;
     QString m_testRootPath;
     bool m_useTestInstance = false;
@@ -381,8 +403,6 @@ private:
     int m_lastContextTokens = 0;
     /// 输入框上方「对话已较长」提示的阈值（§7.3）。
     static constexpr int kLongConversationPercent = 70;
-    /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
-    QString m_hudSessionId;
     /// 合并窗口的间隔：与页面侧的「攒到下一帧再排字」一起，把长会话流式更新的开销
     /// 从「每行两次」降到「每帧一次」。
     static constexpr int kStreamFlushMs = 50;

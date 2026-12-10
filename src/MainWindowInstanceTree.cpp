@@ -73,7 +73,8 @@ bool MainWindow::InstancePageRow::operator==(const InstancePageRow &other) const
             || (first.devicePixelRatio() == second.devicePixelRatio() && first.toImage() == second.toImage());
     };
     return text.title == other.text.title && text.subtitle == other.text.subtitle
-        && loaderLabel == other.loaderLabel && instanceKey == other.instanceKey
+        && loaderLabel == other.loaderLabel && searchTexts == other.searchTexts
+        && instanceKey == other.instanceKey
         && samePixmap(mark, other.mark) && samePixmap(cover, other.cover)
         && samePixmap(metaMark, other.metaMark);
 }
@@ -184,16 +185,16 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
             managementParts.append(part);
         }
     }
-    // 第一次用这一份 .minecraft：把五个默认组（置顶 / 可安装mod / 原版 / 快照版 /
-    // 远古版）种进去。
+    // 第一次用这一份 .minecraft：把六个默认组（置顶 / 可安装mod / 原版 / 快照版 /
+    // 远古版 / 愚人节版）种进去。
     //
-    // 时机就选在这里：**有实例可摆**的时候才种（一个实例都没有时种下去，树里就是五个
+    // 时机就选在这里：**有实例可摆**的时候才种（一个实例都没有时种下去，树里就是六个
     // 空组头加一个「未分组」，纯噪声）。这个函数每次刷实例都走一遍，但种只在文件还不
     // 存在的那一次真的发生（见 seedDefaultGroups()），代价是一次 QFile::exists。
     //
     // NOTE: 挡住信号。这一趟本来就要把树重画一遍（下面那一段），而 groupsChanged 接的
     // 正是本函数 —— 不挡的话会把自己再叫一遍，白扫一次盘。
-    // NOTE: 只在文件不存在时种，所以这是**一次**的事：用户把那五个删光之后不会再长回来
+    // NOTE: 只在文件不存在时种，所以这是**一次**的事：用户把那六个删光之后不会再长回来
     // （"默认可以删"就体现在 seedDefaultGroups() 里）。
     // NOTE: 种不下去（盘写不了）只说一句日志 —— 默认组是锦上添花，"没分过组就
     // 平铺"的样子照样能用，为它弹一个框反而吓人。
@@ -223,7 +224,12 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
         InstancePageRow row;
         row.text = formatInstanceListRow(rowParts);
         row.loaderLabel = rowParts.loaderName.isEmpty()
-            ? tr("原版") : (rowParts.loaderName + QLatin1Char(' ') + rowParts.loaderVersion).trimmed();
+            ? MainWindowViewData::instanceChannelLabel(m_versionManager, part.id)
+            : (rowParts.loaderName + QLatin1Char(' ') + rowParts.loaderVersion).trimmed();
+        // 搜索材料在这里算一次（`rowParts.realVersion` 上面刚从 meta / 版本 json 补齐）——
+        // 搜索框每敲一个字都会重建整棵树，不能在那条路径上回读版本 json。
+        row.searchTexts = InstanceFilter::textsFor(rowParts, rowParts.loaderName,
+                                                   rowParts.loaderVersion, rowParts.realVersion);
         row.instanceKey = instanceKey(part.id);
         const int iconSize = MainWindowUI::instanceTreeIconSize();
         row.mark = instanceRowMark(part, m_versionManager, iconSize);
@@ -338,7 +344,11 @@ InstanceFilter::Facts MainWindow::instanceFilterFacts(const VersionDisplayParts 
     // 筛不出这种实例（它明明带着 Fabric），搜「fabric」也搜不到。
     QString loaderVersion;
     const QString loaderName = instanceLoaderName(part, m_versionManager, &loaderVersion);
-    facts.texts = InstanceFilter::textsFor(part, loaderName, loaderVersion);
+    const auto row = m_instancePageRows.constFind(part.id);
+    facts.texts = row != m_instancePageRows.constEnd()
+                      ? row->searchTexts
+                      : InstanceFilter::textsFor(part, loaderName, loaderVersion,
+                                                 m_versionManager->instanceDisplayGameVersion(part.id));
     facts.hasLoader = !loaderName.isEmpty();
     // 「可更新」认的是**实例设置里那趟检查**的结果（键在不在 = 查过没有，见
     // m_instanceOutdatedPaths 那段）。没查过的实例在这一档里筛不出来 —— 那是对的，
@@ -601,7 +611,10 @@ void MainWindow::refreshAvailableVersions() {
     // ⇒ 不加这一格它从一开始就是收着的。而"树是不是空的"这个判据不能当替身 ——
     // refreshAvailableVersions() 之外还有别人能清这棵树（那样用户收起来的东西会被
     // 又撑开一次），用成员就与"谁清了树"无关。
-    if (!mLatestGroupExpandSeeded) {
+    // 清单没拉回来之前那一发里「最新版本」是空的，Qt 不会把没有子条目的条目记成展开；
+    // 那一发不算「摆过」，等里面真有条目的那一发再摆，否则启动后它一直是收着的。
+    const QList<VersionManager::LatestVersion> latestEntries = m_versionManager->availableLatestVersions();
+    if (!mLatestGroupExpandSeeded && !latestEntries.isEmpty()) {
         expandedKeys.insert(VersionManager::latestGroupKey());
         mLatestGroupExpandSeeded = true;
     }
@@ -627,12 +640,15 @@ void MainWindow::refreshAvailableVersions() {
     latestTop->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole,
                        VersionManager::latestGroupKey());
     latestTop->setText(MainWindowUI::versionTreeKeyColumn(), VersionManager::latestGroupText());
-    for (const VersionManager::LatestVersion &entry : m_versionManager->availableLatestVersions()) {
+    // 分组标题行是开关行，不是能选中的条目：不清掉 ItemIsSelectable 的话，收起分类时
+    // Qt 会把选中从被收起的子条目挪到标题行上，标题行就一直亮着。
+    latestTop->setFlags(latestTop->flags() & ~Qt::ItemIsSelectable);
+    for (const VersionManager::LatestVersion &entry : latestEntries) {
         auto *child = new QTreeWidgetItem(latestTop);
         child->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole, entry.version.id);
         child->setText(MainWindowUI::versionTreeKeyColumn(), entry.version.id);
         child->setData(MainWindowUI::versionTreeKeyColumn(), MainWindowUI::rowSubTextRole(),
-                       releaseDateText(entry.version.releaseTime));
+                       VersionManager::latestVersionNote(entry));
         const QPixmap mark =
             VersionIcons::versionChannelMark(VersionCategory::channelIndex(entry.channel),
                                              MainWindowUI::versionTreeIconSize());
@@ -646,6 +662,7 @@ void MainWindow::refreshAvailableVersions() {
 
     for (const VersionManager::VersionChannel &channel : channels) {
         auto *top = new QTreeWidgetItem(tree);
+        top->setFlags(top->flags() & ~Qt::ItemIsSelectable);  // 同「最新版本」那一行
         // 身份在 userData（= 分类键），文字只是给人看的 —— 和左栏那列分类同一个约定。
         top->setData(MainWindowUI::versionTreeKeyColumn(), Qt::UserRole, channel.key);
         top->setText(MainWindowUI::versionTreeKeyColumn(),

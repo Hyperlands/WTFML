@@ -294,7 +294,6 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     // 和启动失败那一行同一句（同一条译文）。
     m_endExpand = new QPushButton(QCoreApplication::translate("HudWindow", "打开完整界面"), m_endRow);
     m_endExpand->setObjectName(QStringLiteral("hudEndExpand"));
-    m_endExpand->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_endExpand, Theme::ButtonKind::Ghost);
     connect(m_endExpand, &QPushButton::clicked, this, &HudConversation::expandRequested);
     endLayout->addWidget(m_endExpand, 0, Qt::AlignVCenter);
@@ -313,7 +312,6 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     loginLayout->addWidget(m_loginText, 1);
     m_loginButton = new QPushButton(tr("登录"), m_loginRow);
     m_loginButton->setObjectName(QStringLiteral("hudLoginButton"));
-    m_loginButton->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_loginButton, Theme::ButtonKind::Ghost);
     connect(m_loginButton, &QPushButton::clicked, this, &HudConversation::loginRequested);
     loginLayout->addWidget(m_loginButton, 0, Qt::AlignVCenter);
@@ -395,6 +393,14 @@ void HudConversation::beginTurn() {
         setState(HudAgentState::Thinking);
         showStatus(QString());  // 回车当下就有反应，不等流式信号
     }
+}
+
+void HudConversation::reset() {
+    clearSegment();
+    m_streaming = false;
+    m_stopRequested = false;
+    setState(HudAgentState::Idle);
+    touched();
 }
 
 void HudConversation::upsertMessage(const AgentView::Message &message) {

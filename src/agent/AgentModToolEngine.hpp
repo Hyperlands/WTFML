@@ -75,12 +75,14 @@ public:
         int hashed = 0;
         bool truncated = false;
     };
-    /// 真有依赖解不开时，才去解"声明了 `jars` 的模组"的嵌套 JAR（有界 + 按外层 SHA-1 缓存）。
+    /// 真有依赖解不开时，才去读"声明了 `jars` 的模组"的嵌套 JAR（整批一个进程 + 按外层 SHA-1 缓存）。
     /// 没有缺口就一个进程都不起 —— 这是把兼容分析从"分钟级"拉回"秒级"的关键。
-    static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target);
+    /// @p forceExpand 为真时无视「有没有缺失依赖」，直接展开所有声明了 `jars` 的模组
+    /// （`mods.resolveProject` 按嵌套 mod id 如 `gca` 反查外层 JAR 时用）。
+    static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target,
+                                     bool forceExpand = false);
     /// @param hashBudgetMs 算 SHA-1 的时间上限；超过后剩下的文件不带哈希（平台查询跳过它们）。
-    /// @param expandNested 是否解声明里的嵌套 JAR（会起 PowerShell，慢；只有
-    ///        `mods.dependencyGraph` 才要，`mods.analyzeCompatibility` 一律 false）。
+    /// @param expandNested 是否读声明里的嵌套 JAR（会起一个 PowerShell 进程，命中缓存后不再起）。
     static LocalScan scanMods(const QString &modsDir, const QList<AgentHostModFile> &mods,
                               const AgentModCompat::Target &target, int hashBudgetMs = 60000,
                               bool expandNested = false);
@@ -156,6 +158,10 @@ private:
         QString wantFileName;     ///< 按 mods/ 下的文件名认
         QString resolvedSha1;     ///< invoke 时本地算好的哈希（审批之后直接用它，不再重扫）
         bool resolvedEnabled = true;  ///< 认领到的那个文件是否启用（点名 fileName 时可能是禁用的）
+        /// 这次是按哪一格认上的：`declared`（顶层 modId）/ `embedded`（嵌套 JAR）/ `provided`。
+        QString matchedVia;
+        /// 同 mod id 的另外几个启用文件（重复副本）：`[{fileName, declaredVersion}]`。
+        QJsonArray duplicateFiles;
         /// `mods.installFix` 的 `replace`：装完新版本后从工作区里删掉的旧文件名。
         QStringList replaceFiles;
         // mods.resolveCompatibleSet
@@ -216,7 +222,10 @@ private:
     void finishSetProblem(const Run &run, const QString &problem, Agent::ErrorKind kind,
                           const QString &errorCode, bool retryable);
 
-    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    /// @p errorCode 不为空时写进 `data.errorCode`：控制器按码判可重试/封口，不给就一律落回
+    /// `unknown`（终止类），模型连「改完参数再来」都读不出来。
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
+                                const QString &errorCode = QString()) const;
     AgentToolResult approvalRequired(const Pending &pending, const QString &displayName,
                                      const QString &summary, const QString &preview,
                                      const QString &backupHint, const QJsonObject &egress);
@@ -265,7 +274,8 @@ private:
     static QString listingFingerprint(const QList<AgentHostModEntry> &entries);
 
     void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
-    void finishWithError(Run run, Agent::ErrorKind kind, const QString &message);
+    void finishWithError(Run run, Agent::ErrorKind kind, const QString &message,
+                         const QString &errorCode = QString());
     void finishWithData(Run run, const QJsonObject &data, const QString &summary);
     void post(const std::function<void()> &work);
     bool runAlive(const Run &run) const;

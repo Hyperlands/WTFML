@@ -151,6 +151,7 @@ add_library(core_cases_launch OBJECT
  core_modules/ProcessPathLimitTests.cpp
  core_modules/QuickPlayTests.cpp core_modules/ErrorReportTests.cpp
  core_modules/LaunchScriptExportTests.cpp
+ core_modules/LaunchWrapperTests.cpp
  core_modules/NativesMarkerTests.cpp
  core_modules/GameExitDiagnosisTests.cpp
  core_modules/LaunchHistoryTests.cpp
@@ -248,6 +249,8 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentCompactionTests.cpp
  core_modules/AgentLoopTests.cpp
  core_modules/AgentSkillsTests.cpp
+ core_modules/AgentSkillLibraryTests.cpp
+ core_modules/AgentSkillAttachTests.cpp
  core_modules/AgentWorkspaceStoreTests.cpp
  core_modules/AgentTestLaunchTests.cpp
  core_modules/AgentPlayToolsTests.cpp

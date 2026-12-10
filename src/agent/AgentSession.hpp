@@ -76,6 +76,8 @@ struct AgentSession {
     QJsonObject summary;
     Agent::Usage usage;
     QJsonObject pendingApproval;
+    /// 完全访问档自动执行记录及其还原状态（#317 E5），只用于本地卡片展示，不发给模型。
+    QJsonArray autoExecuted;
     qint64 usageRequestCount = 0;
 
     QString title() const { return meta.title; }

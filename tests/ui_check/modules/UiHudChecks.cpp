@@ -4,7 +4,6 @@
 // 第 5 条（对话态，#447 A3）见块 5，第 7 条（表面登记）由 wtfml.surface-registry 和 sweep 验。
 #include "Support.hpp"
 #include "AgentApprovalCard.hpp"
-#include "AgentPage.hpp"
 #include "Animations.hpp"
 #include "HudConversation.hpp"
 #include "HudWindow.hpp"
@@ -404,37 +403,210 @@ int UiHudChecks(QApplication &app) {
         check(expands == 2, "单击品牌标发 expandRequested");
     }
 
-    // ---- 3. 未配置：只读、占位复用智能体页那一句、点 / 回车 / 空格发 apiSettingsRequested ----
+    // ---- 3. 未配置：输入框按本地实例搜索，↑↓ 移动，回车或点击只选中不启动，点 ▷ 才启动；已配置仍走 submitted ----
     {
         HudWindow hud;
-        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setInstances(
+            {{QStringLiteral("fabric-1211"), QStringLiteral("1.21.1-Fabric"),
+              QStringLiteral("Fabric 1.21.1"), QIcon(), QStringLiteral("樱花 生存")},
+             {QStringLiteral("forge-1201"), QStringLiteral("1.20.1-Forge"),
+              QStringLiteral("Forge 1.20.1"), QIcon(), QStringLiteral("机械动力")},
+             {QStringLiteral("optifine-1211"), QStringLiteral("1.21.1-OptiFine"),
+              QStringLiteral("OptiFine 1.21.1"), QIcon(), QStringLiteral("光影 测试")},
+             {QStringLiteral("vanilla-1122"), QStringLiteral("1.12.2"),
+              QStringLiteral("原版 1.12.2"), QIcon(), QString()}},
+            QStringLiteral("fabric-1211"));
         hud.setAgentConfigured(false);
+        placeDefault(hud);
         hud.show();
         pump();
-        int settings = 0;
+        QStringList launched;
+        QStringList selected;
         QStringList prompts;
-        QObject::connect(&hud, &HudWindow::apiSettingsRequested, [&]() { ++settings; });
+        QObject::connect(&hud, &HudWindow::launchRequested, [&](const QString &id) { launched.append(id); });
+        QObject::connect(&hud, &HudWindow::instanceSelected, [&](const QString &id) { selected.append(id); });
         QObject::connect(&hud, &HudWindow::submitted, [&](const QString &text) { prompts.append(text); });
         auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
         auto *hint = hud.findChild<QLabel *>(QStringLiteral("hudEnterHint"));
-        check(input != nullptr && input->isReadOnly(), "未配置：输入框只读");
-        check(input != nullptr && input->placeholderText() == AgentPage::unconfiguredPlaceholder(),
-              "未配置：占位文字 == AgentPage::unconfiguredPlaceholder()", input != nullptr ? input->placeholderText() : QString());
-        check(AgentPage::unconfiguredPlaceholder() == QCoreApplication::translate("AgentPage", "配置 API 后可输入"),
-              "占位文字是智能体页同一条译文");
-        check(input != nullptr && input->cursor().shape() == Qt::PointingHandCursor, "未配置：手形光标");
-        check(hint != nullptr && !hint->isVisible(), "未配置：「Enter 发送」收起");
+        auto *play = hud.findChild<QAbstractButton *>(QStringLiteral("hudPlay"));
+        auto *chip = hud.findChild<QAbstractButton *>(QStringLiteral("hudInstanceChip"));
+        auto *search = hud.findChild<QWidget *>(QStringLiteral("hudLocalSearch"));
+        auto *empty = hud.findChild<QLabel *>(QStringLiteral("hudLocalSearchEmpty"));
+        const auto resultRows = [&hud] {
+            QStringList ids;
+            for (auto *row : hud.findChildren<QAbstractButton *>(QStringLiteral("hudLocalSearchRow")))
+                if (row->parentWidget() != nullptr && !row->isHidden())
+                    ids.append(row->property("hudInstanceId").toString());
+            return ids;
+        };
+        const auto findResultRow = [&hud](const QString &id) -> QAbstractButton * {
+            for (auto *row : hud.findChildren<QAbstractButton *>(QStringLiteral("hudLocalSearchRow")))
+                if (row->parentWidget() != nullptr && !row->isHidden() &&
+                    row->property("hudInstanceId").toString() == id)
+                    return row;
+            return nullptr;
+        };
+        check(input != nullptr && !input->isReadOnly(), "未配置：输入框可写");
+        check(input != nullptr && input->placeholderText() == HudWindow::localSearchPlaceholder() &&
+                  HudWindow::localSearchPlaceholder() == HudWindow::tr("输入版本名或版本号"),
+              "未配置：占位只写「输入版本名或版本号」", input != nullptr ? input->placeholderText() : QString());
+        check(input != nullptr && input->cursor().shape() == Qt::IBeamCursor, "未配置：输入光标是 I 形");
+        check(hint != nullptr && hint->isHidden(),
+              "未配置：输入框右侧不显示提示", hint != nullptr ? hint->text() : QString());
         if (input != nullptr) {
-            leftClick(input);
-            check(settings == 1, "未配置：鼠标单击发 apiSettingsRequested", QString::number(settings));
-            input->setFocus();
+            input->setText(QStringLiteral("1.21.1"));
+            pump();
+            check(search != nullptr && search->isVisible() && resultRows() ==
+                      QStringList({QStringLiteral("fabric-1211"), QStringLiteral("optifine-1211")}),
+                  "未配置：版本号命中两份实例", resultRows().join('|'));
+            const int twoRowH = hud.belowPanel()->height();
+            input->setText(QStringLiteral("1"));
+            pump();
+            const int fourRowH = hud.belowPanel()->height();
+            input->setText(QStringLiteral("1.20"));
+            pump();
+            const int oneRowH = hud.belowPanel()->height();
+            check(oneRowH == 40 + 16 && twoRowH == 2 * 40 + 16 && fourRowH == 4 * 40 + 16,
+                  "未配置：命中数增减时浮层高度实时贴合行数（1/2/4 行）",
+                  QStringLiteral("1=%1 2=%2 4=%3").arg(oneRowH).arg(twoRowH).arg(fourRowH));
+            input->setText(QStringLiteral("1.21.1"));
+            pump();
             key(input, Qt::Key_Return);
-            check(settings == 2, "未配置：回车发 apiSettingsRequested", QString::number(settings));
-            key(input, Qt::Key_Space);
-            check(settings == 3, "未配置：空格发 apiSettingsRequested", QString::number(settings));
-            check(input->text().isEmpty(), "未配置：空格不进输入框");
+            pump();
+            check(launched.isEmpty() && selected == QStringList{QStringLiteral("fabric-1211")} &&
+                      hud.currentInstanceId() == QStringLiteral("fabric-1211"),
+                  "未配置：回车只选中高亮项，不发 launchRequested",
+                  launched.join('|') + QStringLiteral(" / ") + selected.join('|'));
+            check(prompts.isEmpty() && input->text().isEmpty() && search->isHidden() &&
+                      !hud.belowPanel()->isVisible(),
+                  "未配置：回车选中后不发 submitted、清空输入并收起结果");
+
+            input->setText(QStringLiteral("1.21.1"));
+            pump();
+            key(input, Qt::Key_Down);
+            key(input, Qt::Key_Return);
+            pump();
+            check(launched.isEmpty() && selected.size() == 2 && selected.last() == QStringLiteral("optifine-1211") &&
+                      hud.currentInstanceId() == QStringLiteral("optifine-1211") &&
+                      chip != nullptr && chip->toolTip() == QStringLiteral("1.21.1-OptiFine"),
+                  "未配置：↓ 换到第二份，回车只切换当前实例、不启动", selected.join('|'));
+
+            // 鼠标点击命中项也只选中不启动
+            input->setText(QStringLiteral("forge"));
+            pump();
+            if (auto *forgeRow = findResultRow(QStringLiteral("forge-1201"))) {
+                forgeRow->click();
+            }
+            pump();
+            check(launched.isEmpty() && selected.size() == 3 && selected.last() == QStringLiteral("forge-1201") &&
+                      hud.currentInstanceId() == QStringLiteral("forge-1201") &&
+                      input->text().isEmpty() && search->isHidden() && !hud.belowPanel()->isVisible(),
+                  "未配置：鼠标点击命中项只切换当前实例并收起结果，不启动",
+                  launched.join('|') + QStringLiteral(" / ") + selected.join('|'));
+
+            // 点 ▷ 才发 launchRequested（启动刚选中的实例）
+            if (play != nullptr) play->click();
+            pump();
+            check(launched == QStringList{QStringLiteral("forge-1201")},
+                  "未配置：点 ▷ 才发 launchRequested(当前实例)", launched.join('|'));
+
+            input->setText(QStringLiteral("1.21.1"));
+            pump();
+            key(input, Qt::Key_Up);
+            key(input, Qt::Key_Up);
+            key(input, Qt::Key_Return);
+            pump();
+            check(launched.size() == 1 && selected.size() == 4 && selected.last() == QStringLiteral("fabric-1211"),
+                  "未配置：↑ 在最上面停住，回车选中第一份且不启动", selected.join('|'));
+            input->setText(QStringLiteral("樱花"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("fabric-1211")},
+                  "未配置：也搜实例的搜索材料（自定义名 / 文件夹）", resultRows().join('|'));
+            input->setText(QStringLiteral("没有这个版本"));
+            pump();
+            key(input, Qt::Key_Return);
+            check(empty != nullptr && empty->isVisible() && selected.size() == 4 && launched.size() == 1,
+                  "未配置：没有匹配项时回车不选中也不启动", selected.join('|'));
+            input->setText(QStringLiteral("forge"));
+            pump();
+            key(input, Qt::Key_Escape);
+            pump();
+            check(input->text().isEmpty() && search->isHidden() && !hud.belowPanel()->isVisible(),
+                  "未配置：Esc 清空搜索并收起结果");
         }
-        check(prompts.isEmpty(), "未配置：从不发 submitted");
+        check(prompts.isEmpty(), "未配置：从不把本地搜索词发给智能体");
+
+        // ---- 3b. 清空搜索收起不露空面板帧（退格删光 / Esc / 回车选中） ----
+        if (input != nullptr && search != nullptr) {
+            QWidget *panel = hud.belowPanel();
+            int emptyPanelPaints = 0;
+            EventTap paintTap;
+            paintTap.on = [&](QEvent *event) {
+                if (event->type() == QEvent::Paint && panel->isVisible() && search->isHidden()) {
+                    ++emptyPanelPaints;
+                }
+            };
+            panel->installEventFilter(&paintTap);
+
+            // 开启临时动效验证收起残影（PopupCloseGhost）抓到的是有内容的行，而不是空壳。
+            const bool prevAnim = Anim::enabled();
+            Anim::setEnabled(true);
+            const auto checkCloseGhostHasRows = [&](const char *label, const std::function<void()> &triggerClose) {
+                input->setText(QStringLiteral("1.21.1"));
+                pump();
+                // 等打开淡入动画落定，避免 windowOpacity <= 0.05 时 PopupCloseGhost::spawn 直接跳过。
+                waitMs(220);
+                pump();
+                const QImage openSnap = panel->grab().toImage();
+                // 取顶部内边距中点作为面板玻璃底色参考（避开圆角外透明角）。
+                const QColor bgRef = openSnap.pixelColor(openSnap.width() / 2, 4);
+                const auto contentPixels = [&](const QImage &img) {
+                    int n = 0;
+                    for (int y = 10; y < img.height() - 10; ++y) {
+                        for (int x = 10; x < img.width() - 10; ++x) {
+                            const QColor c = img.pixelColor(x, y);
+                            if (qAbs(c.red() - bgRef.red()) + qAbs(c.green() - bgRef.green()) +
+                                    qAbs(c.blue() - bgRef.blue()) > 24) {
+                                ++n;
+                            }
+                        }
+                    }
+                    return n;
+                };
+                const int openContent = contentPixels(openSnap);
+                triggerClose();
+                QWidget *ghost = nullptr;
+                for (QWidget *top : QApplication::topLevelWidgets()) {
+                    if (top->objectName() == QStringLiteral("wtfmlPopupCloseGhost") && top->isVisible()) {
+                        ghost = top;
+                        break;
+                    }
+                }
+                const int ghostContent = ghost != nullptr ? contentPixels(ghost->grab().toImage()) : 0;
+                check(ghost != nullptr && openContent > 200 && ghostContent >= openContent / 2,
+                      QStringLiteral("未配置：%1收起残影保留结果内容（不先变空再收）").arg(QString::fromUtf8(label)),
+                      QStringLiteral("open=%1 ghost=%2").arg(openContent).arg(ghostContent));
+                if (ghost != nullptr) {
+                    ghost->hide();
+                    ghost->deleteLater();
+                }
+                pump();
+            };
+
+            checkCloseGhostHasRows("退格删光", [&]() {
+                while (!input->text().isEmpty()) {
+                    key(input, Qt::Key_Backspace);
+                }
+            });
+            checkCloseGhostHasRows("Esc 清空", [&]() { key(input, Qt::Key_Escape); });
+            checkCloseGhostHasRows("回车选中", [&]() { key(input, Qt::Key_Return); });
+
+            Anim::setEnabled(prevAnim);
+            panel->removeEventFilter(&paintTap);
+            check(emptyPanelPaints == 0,
+                  "未配置：清空搜索收起过程面板零次空壳 Paint（不闪烁）",
+                  QString::number(emptyPanelPaints));
+        }
 
         // ---- 4. 已配置：回车发 submitted(text)，空白不发 ----
         hud.setAgentConfigured(true);
@@ -443,7 +615,9 @@ int UiHudChecks(QApplication &app) {
         check(input != nullptr && input->placeholderText() == HudWindow::configuredPlaceholder() &&
                   HudWindow::configuredPlaceholder() == HudWindow::tr("描述想玩的版本或整合包…"),
               "已配置：占位「描述想玩的版本或整合包…」");
-        check(hint != nullptr && hint->isVisible(), "已配置：显示「Enter 发送」");
+        check(hint != nullptr && hint->isVisible() && hint->text() == HudWindow::tr("Enter 发送"),
+              "已配置：显示「Enter 发送」");
+        check(search != nullptr && search->isHidden(), "已配置：收起本地搜索结果");
         if (input != nullptr) {
             input->setText(QStringLiteral("   "));
             key(input, Qt::Key_Return);
@@ -454,7 +628,7 @@ int UiHudChecks(QApplication &app) {
                   prompts.join('|'));
             leftClick(input);
         }
-        check(settings == 3, "已配置：点输入框不再发 apiSettingsRequested");
+        check(launched.size() == 1, "已配置：回车走智能体，不再启动本地实例", launched.join('|'));
     }
 
     // ---- 6. 登录卡摆进下方浮层：胶囊宽下不被截断，HUD 高度不变 ----
@@ -946,6 +1120,12 @@ int UiHudChecks(QApplication &app) {
         check(hud.agentState() == State::Cancelled && conv->endLine()->text() == HudConversation::tr("已取消安装。") &&
                   expand != nullptr && !expand->isVisible(),
               "Cancelled：「已取消安装。」，不带按钮", conv->endLine()->text());
+
+        // #317 E6：智能体页切会话/新建对话时 resetConversation() 清空浮层并回到 Idle。
+        hud.resetConversation();
+        pump();
+        check(hud.agentState() == State::Idle && !conv->hasContent() && !panel->isVisible(),
+              "resetConversation：清空浮层对话并回到 Idle");
 
         // 420 上限：长对话浮层不超过 420，滚动区出滚动条且停在底部
         submit(QStringLiteral("长对话"));
@@ -1646,6 +1826,138 @@ int UiHudChecks(QApplication &app) {
         pump();
         check(secondaryRole(conv->endLine()), "失败之后再来「已取消安装。」：换回次要字角色");
         inkCheck(conv->endLine(), t.secondary, t.text, QStringLiteral("「已取消安装。」画成次要字色"));
+
+        // ---- 实例弹层键盘回车选中后焦点交回输入框：不画键盘焦点框；只有 Tab / Shift+Tab 才画 ----
+        {
+            hud.hide();
+            pump();
+            HudWindow focusHud;
+            focusHud.setInstances(sampleInstances(4), QStringLiteral("inst-0"));
+            focusHud.setAgentConfigured(false);
+            placeDefault(focusHud);
+            focusHud.show();
+            focusHud.activateWindow();
+            pump();
+            auto *edit = focusHud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
+            auto *chip = focusHud.findChild<QAbstractButton *>(QStringLiteral("hudInstanceChip"));
+            QWidget *popup = focusHud.instancePopup();
+            const auto topBorderBand = [](const QImage &img) {
+                return img.copy(img.width() / 5, 0, img.width() * 3 / 5, 3);
+            };
+            if (edit != nullptr && chip != nullptr && popup != nullptr) {
+                leftClick(edit);
+                edit->setFocus(Qt::MouseFocusReason);
+                pump();
+                const QImage mouseFocused = edit->grab().toImage();
+                check(edit->hasFocus() && !edit->property("wtfmlKeyboardFocus").toBool(),
+                      "焦点框：鼠标点进输入框不挂键盘焦点属性");
+
+                // 点实例图标打开弹层 → ↑ + Enter 选中切换实例 → 弹层关闭焦点回到输入框
+                leftClick(chip);
+                pump();
+                check(focusHud.isListExpanded(), "焦点框：点实例图标打开弹层");
+                key(popup, Qt::Key_Up);
+                key(popup, Qt::Key_Return);
+                pump();
+                // 离屏平台下 Qt::Popup 关闭后不会自动重新激活父窗，这里按 Windows 真窗顺序重新激活并交回焦点。
+                focusHud.activateWindow();
+                if (!edit->hasFocus()) edit->setFocus(Qt::PopupFocusReason);
+                pump();
+                const QImage afterPopupEnter = edit->grab().toImage();
+                check(!focusHud.isListExpanded() && focusHud.currentInstanceId() == QStringLiteral("inst-1"),
+                      "焦点框：弹层 ↑ 回车选中切换实例并收起");
+                check(edit->hasFocus() && !edit->property("wtfmlKeyboardFocus").toBool() &&
+                          topBorderBand(afterPopupEnter) == topBorderBand(mouseFocused),
+                      "焦点框：弹层键盘回车选中后交回输入框不画焦点框（像素与鼠标聚焦一致）");
+
+                for (const Qt::FocusReason reason :
+                     {Qt::PopupFocusReason, Qt::ActiveWindowFocusReason, Qt::OtherFocusReason}) {
+                    edit->clearFocus();
+                    pump();
+                    focusHud.activateWindow();
+                    edit->setFocus(reason);
+                    QFocusEvent back(QEvent::FocusIn, reason);
+                    QApplication::sendEvent(edit, &back);
+                    pump();
+                    check(edit->hasFocus() && !edit->property("wtfmlKeyboardFocus").toBool() &&
+                              topBorderBand(edit->grab().toImage()) == topBorderBand(mouseFocused),
+                          "焦点框：Popup / ActiveWindow / Other 交回焦点一律不画框",
+                          QString::number(int(reason)));
+                }
+
+                // 本地搜索结果收起后输入框也不画框
+                edit->setText(QStringLiteral("实例 2"));
+                pump();
+                key(edit, Qt::Key_Return);
+                pump();
+                focusHud.activateWindow();
+                pump();
+                check(edit->hasFocus() && !edit->property("wtfmlKeyboardFocus").toBool() &&
+                          topBorderBand(edit->grab().toImage()) == topBorderBand(mouseFocused),
+                      "焦点框：本地搜索回车选中收起后输入框不画框");
+
+                // 正面对照：窗口已激活时，Tab 到达输入框照旧画焦点框
+                edit->clearFocus();
+                focusHud.activateWindow();
+                pump();
+                QKeyEvent tabKey(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+                QApplication::sendEvent(&focusHud, &tabKey);
+                edit->setFocus(Qt::TabFocusReason);
+                pump();
+                const QImage afterTab = edit->grab().toImage();
+                const bool tabProp = edit->property("wtfmlKeyboardFocus").toBool();
+                const bool tabDiff = topBorderBand(afterTab) != topBorderBand(mouseFocused);
+                check(edit->hasFocus() && tabProp && tabDiff,
+                      "焦点框：Tab 导航到达输入框时照旧画焦点框（正面对照）",
+                      QStringLiteral("focus=%1 prop=%2 diff=%3").arg(edit->hasFocus()).arg(tabProp).arg(tabDiff));
+            } else {
+                check(false, "焦点框：找到 hudInput / hudInstanceChip / popup");
+            }
+        }
+    }
+
+    // ---- 4. 本地搜索认实际游戏版本 / 加载器版本 / 目录名，不只显示名（#336） ----
+    {
+        HudWindow hud;
+        hud.setInstances(
+            {{QStringLiteral("merged"), QStringLiteral("老整合包"), QStringLiteral("Fabric"), QIcon(),
+              QStringLiteral("老整合包 老整合包-1.7.10 1.7.10 Fabric 0.16.9 tf-魔改实例")},
+             {QStringLiteral("other"), QStringLiteral("测试世界"), QStringLiteral("原版 1.20.1"),
+              QIcon(), QStringLiteral("测试世界 1.20.1 原版")}},
+            QStringLiteral("merged"));
+        hud.setAgentConfigured(false);
+        placeDefault(hud);
+        hud.show();
+        pump();
+        auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
+        const auto resultRows = [&hud] {
+            QStringList ids;
+            for (auto *row : hud.findChildren<QAbstractButton *>(QStringLiteral("hudLocalSearchRow")))
+                if (row->parentWidget() != nullptr && !row->isHidden())
+                    ids.append(row->property("hudInstanceId").toString());
+            return ids;
+        };
+        if (input != nullptr) {
+            input->setText(QStringLiteral("1.7.10"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("merged")},
+                  "★ 未配置：HUD 本地搜索认实际游戏版本（显示名里没有 1.7.10）",
+                  resultRows().join(QLatin1Char('|')));
+            input->setText(QStringLiteral("0.16.9"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("merged")},
+                  "★ 未配置：HUD 本地搜索认加载器版本", resultRows().join(QLatin1Char('|')));
+            input->setText(QStringLiteral("tf-魔改"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("merged")},
+                  "★ 未配置：HUD 本地搜索认实例目录名", resultRows().join(QLatin1Char('|')));
+            input->setText(QStringLiteral("1.20.1"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("other")},
+                  "未配置：别的实例照旧按显示名 / 副标题命中", resultRows().join(QLatin1Char('|')));
+        } else {
+            check(false, "未配置：HUD 输入框找得到（#336 那几条的前提）");
+        }
     }
 
     // ---- 开发用样张：只在设了 WTFML_HUD_SHOT_DIR 时存图（不进断言路径、不进启动器）。浮层里只有用户一句和小方，深 / 浅各一张 ----

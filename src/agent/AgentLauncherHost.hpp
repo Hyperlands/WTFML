@@ -238,6 +238,11 @@ public:
                                       const QString &loaderVersion,
                                       const LoaderInstallCompletion &done, QString *problem) = 0;
 
+    /// 盘上的 `versions/<instanceId>/` 被智能体直接改过（`loader.attach` / `loader.rollback`）之后，
+    /// 让宿主丢掉那一个版本的 json / meta 缓存。不实现就是“什么都不用做”（测试夹具与
+    /// 不带缓存的宿主）；产品实现必须实现，否则切完加载器界面与启动参数还按旧 json 算。
+    virtual void invalidateVersionCache(const QString &instanceId) { Q_UNUSED(instanceId); }
+
     // ---------- 资源搜索与安装 ----------
     // 三个方法都不收实例 id：只认 @p sessionId 锁定的那个实例（没锁回 `no_instance`）。
     // plan 含下载地址，留在宿主里，用 `token` 取回；审批请求与模型结果里都没有地址。

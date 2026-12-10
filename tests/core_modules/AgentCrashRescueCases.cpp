@@ -202,7 +202,7 @@ public:
           launch(repairHost, [context](QString *) { return context; }),
           repair(repairHost, repairHost, [context](QString *) { return context; }),
           workflowTools(&workflow), loop(&model) {
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         workflow.setInstanceId(context.instanceId);
         composite.addEngine(&launcher);
         composite.addEngine(&launch);
@@ -524,7 +524,7 @@ void replayGeneralDiscoverCrash(const QJsonObject &fixture) {
     ReplayRepairHost repairHost(instanceDir, QStringLiteral("mods/dummy.jar"));
     CrashReplay replay(&launcherHost, &repairHost, context, logPath);
 
-    // 从 general 模式起局，并模拟控制器把 crash-rescue 提示词与通知接上。
+    // 只有一种会话：发现崩溃不改系统提示，crash-rescue / repair-plan 附在工具结果上（#317 E3）。
     replay.workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
     AgentRepairState::State initial = AgentRepairState::fresh(
         context.sessionId, instanceId, QStringLiteral("general"),
@@ -535,14 +535,10 @@ void replayGeneralDiscoverCrash(const QJsonObject &fixture) {
                           : QString();
     });
     const QString incidentBefore = replay.execution.repairState().incidentId;
+    const QString promptBefore = replay.workflow.skill().systemPrompt;
     QStringList notices;
     replay.execution.onCrashDetected = [&](const QString &, bool isNew) {
-        if (!isNew) {
-            AgentLoop::Config cfg = replay.loop.config();
-            cfg.systemPrompt = replay.workflow.skill().systemPrompt;
-            replay.loop.setConfig(cfg);
-            notices.append(AgentExecutionController::crashNoticeText(false));
-        }
+        if (!isNew) notices.append(AgentExecutionController::crashNoticeText(false));
     };
 
     // 先在 general 里采一条只读证据并批准一份计划，再由 crashSnapshot 发现真实崩溃。
@@ -571,9 +567,16 @@ void replayGeneralDiscoverCrash(const QJsonObject &fixture) {
           "R19b general→急救：crashKey 已写入", mid.crashKey);
     check(mid.incidentId == incidentBefore,
           "R19b general→急救：并入急救不换 incidentId", mid.incidentId);
-    check(mid.skill == QStringLiteral("crash-rescue") &&
-              replay.workflow.skill().id == QStringLiteral("crash-rescue"),
-          "R19b general→急救：内部模式切到 crash-rescue", mid.skill);
+    check(mid.skill == QStringLiteral("general") &&
+              replay.workflow.skill().id == QStringLiteral("general") &&
+              replay.workflow.skill().systemPrompt == promptBefore,
+          "R19b 发现崩溃：系统提示与技能定义不变", mid.skill);
+    check(replay.result(snapId).value(QStringLiteral("attachedSkills")).toString().contains(
+              QStringLiteral("Attached skill: crash-rescue")) &&
+              replay.result(snapId).value(QStringLiteral("attachedSkills")).toString().contains(
+                  QStringLiteral("Attached skill: repair-plan")),
+          "R19b 发现崩溃：那条工具结果带上 crash-rescue + repair-plan",
+          replay.result(snapId).value(QStringLiteral("attachedSkills")).toString().left(80));
     check(replay.workflow.planApproved() && replay.workflow.planSteps().size() == 2 &&
               mid.evidence.size() >= 2 && !replay.execution.evidenceIds().isEmpty(),
           "R19b general→急救：原有计划与证据保留",
@@ -581,7 +584,7 @@ void replayGeneralDiscoverCrash(const QJsonObject &fixture) {
               .arg(replay.workflow.planSteps().size())
               .arg(mid.evidence.size()));
     check(notices == QStringList{QStringLiteral("已按崩溃急救流程处理。")},
-          "R19b general→急救：发出「已按崩溃急救流程处理。」通知",
+          "R19b 发现崩溃：发出「已按崩溃急救流程处理。」通知",
           notices.join(QStringLiteral("; ")));
 
     // 并入急救后走完受阻上报与 workflow.finish 收尾。

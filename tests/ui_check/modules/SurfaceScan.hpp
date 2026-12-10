@@ -131,7 +131,15 @@ inline QList<SurfaceFinding> scanWidgets(QWidget *root) {
         finding.detail = detail;
         out.append(finding);
     };
+    const auto checkCursor = [&add](QWidget *widget) {
+        if (widget != nullptr && widget->cursor().shape() == Qt::PointingHandCursor) {
+            add(QStringLiteral("pointing-hand-cursor"), widget,
+                QStringLiteral("cursor=PointingHandCursor（#324：按钮/胶囊/导航/卡片悬停统一为箭头）"));
+        }
+    };
+    checkCursor(root);
     for (QWidget *w : root->findChildren<QWidget *>()) {
+        checkCursor(w);
         if (!w->isVisible() || w->width() <= 0) continue;
         // 下拉框自己那套内部件（弹层列表、编辑框）不算一页的表面。
         if (qobject_cast<QComboBox *>(w->parentWidget()) != nullptr) continue;

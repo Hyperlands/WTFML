@@ -247,9 +247,6 @@ public:
           m_item(item), m_index(index), m_handlerRevision(handlerRevision),
           m_parentPalette(parent->palette()), m_parentFont(parent->font()) {
         setAcceptDrops(!item.queueGroup.isEmpty() && item.state == TaskCenter::State::Queued && bool(m_onDrop));
-        if (m_onActivate) {
-            setCursor(Qt::PointingHandCursor);
-        }
         setObjectName(MainWindowUI::taskCenterPanelRowName(index));
         // 行是谁：面板里认这一行靠它（行号会随着"清掉一条已完成"整体挪位，钥匙不会）。
         // 这个角色只有一个读者 —— `MainWindow` 那边按 `Item::key` 喂进来；
@@ -323,7 +320,6 @@ public:
         if (item.capabilities.cancel && onRowAction) {
             auto *cancel = new QPushButton(MainWindowUI::taskCenterPanelRowCancelText(), this);
             cancel->setObjectName(MainWindowUI::taskCenterPanelRowCancelName(index));
-            cancel->setCursor(Qt::PointingHandCursor);
             cancel->setFlat(true);
             applyMutedFont(cancel, -1);
             const QString key = item.key;
@@ -446,7 +442,6 @@ public:
         for (QWidget *child : findChildren<QWidget *>()) {
             if (qobject_cast<QPushButton *>(child) || dynamic_cast<TaskDragHandle *>(child)) continue;
             child->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-            child->setCursor(Qt::PointingHandCursor);
             child->installEventFilter(this);
         }
     }
@@ -646,7 +641,6 @@ TaskCenterPanel::TaskCenterPanel(QWidget *anchor, const TaskCenter::ItemProvider
       m_anchor(anchor),
       m_provider(provider),
       m_onClear(onClear),
-      m_onOutsidePress(onOutsidePress),
       m_embedded(embedded) {
     setObjectName(MainWindowUI::taskCenterPanelName());
     // 浮层那一档和别的浮层同一张磨砂面（paintEvent 里画），调色板只给行取色。
@@ -655,6 +649,10 @@ TaskCenterPanel::TaskCenterPanel(QWidget *anchor, const TaskCenter::ItemProvider
     setAutoFillBackground(false);
     if (!m_embedded) {
         Popups::preparePopup(this);
+        Popups::setCustomOpenAnimation(this, true);
+        Popups::setSlideOffset(this, Anim::panelSlideDistance());
+        Popups::installOutsidePressPolicy(
+            this, {onOutsidePress.claimed, onOutsidePress.dismissed, nullptr, true});
     }
     QPalette panelPalette = QApplication::palette();
     panelPalette.setColor(QPalette::Window, Theme::partBackground(Theme::Part::Panel));
@@ -1626,46 +1624,6 @@ void TaskCenterPanel::resizeEvent(QResizeEvent *event) {
         return;
     }
     updateDetailPaneWidth();
-}
-
-bool TaskCenterPanel::handleOutsidePress(QMouseEvent *event) {
-    if (m_embedded) {
-        return false;
-    }
-    const QPoint local = event->position().toPoint();
-    if (rect().contains(local)) {
-        return false;  // 落在面板自己身上：照旧往下走
-    }
-    const QPoint global = event->globalPosition().toPoint();
-    const bool claimed = m_onOutsidePress.claimed && m_onOutsidePress.claimed(global);
-    if (claimed) {
-        // **必须赶在 close() 之前**：Qt 是关窗那一刻读这个属性（理由全文见
-        // MainWindowUI.cpp 里 BottomBarPanel::handleOutsidePress() 那两段 NOTE）。
-        setAttribute(Qt::WA_NoMouseReplay, true);
-    }
-    close();
-    // 收回去之后才轮到"要不要接着开另一块"：那一下要开的那一块，是**这一块已经收掉之后**
-    // 才该出现的（顺序反了的话，新面板会被底下那段"收旧"再关一次）。
-    if (claimed && m_onOutsidePress.dismissed) {
-        m_onOutsidePress.dismissed(global);
-    }
-    event->accept();
-    return true;
-}
-
-void TaskCenterPanel::mousePressEvent(QMouseEvent *event) {
-    if (handleOutsidePress(event)) {
-        return;
-    }
-    QWidget::mousePressEvent(event);
-}
-
-void TaskCenterPanel::mouseDoubleClickEvent(QMouseEvent *event) {
-    // 点得**快**的时候，"外面的一下"到的是双击事件（Windows 上第二发就是它）。
-    if (handleOutsidePress(event)) {
-        return;
-    }
-    QWidget::mouseDoubleClickEvent(event);
 }
 
 void TaskCenterPanel::paintEvent(QPaintEvent *) {

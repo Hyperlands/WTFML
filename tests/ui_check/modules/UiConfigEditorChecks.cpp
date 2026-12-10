@@ -723,6 +723,39 @@ int UiConfigEditorChecks() {
                 check(dialog.shownEntryKeys() == stillThere,
                       "U12 那四条都不可用之后，左栏里只剩下钉死的两条 + 三条没闸的",
                       dialog.shownEntryKeys().join(QLatin1Char(' ')));
+                // #323：左侧导航树与「显示页面」勾选项一一对应，且跳到被隐藏页时安全回退到概览。
+                const auto treeHasKey = [](const Dlg &d, const QString &key) {
+                    QTreeWidget *tree = d.navigationTree();
+                    if (tree == nullptr) return false;
+                    for (QTreeWidgetItemIterator it(tree); *it; ++it) {
+                        if ((*it)->data(0, Qt::UserRole).toString() == key) return true;
+                    }
+                    return false;
+                };
+                bool navMatchesChecks = true;
+                for (const QString &key : Dlg::optionalPageKeys()) {
+                    auto *chk = dialog.findChild<QCheckBox *>(Dlg::pageCheckName(key));
+                    const bool checkActive = chk != nullptr && chk->isEnabled() && chk->isChecked();
+                    if (treeHasKey(dialog, key) != checkActive) navMatchesChecks = false;
+                }
+                check(navMatchesChecks &&
+                          !treeHasKey(dialog, QStringLiteral("mod")) &&
+                          !treeHasKey(dialog, QStringLiteral("datapack")) &&
+                          !treeHasKey(dialog, QStringLiteral("shader")) &&
+                          !treeHasKey(dialog, QStringLiteral("schematic")) &&
+                          treeHasKey(dialog, QStringLiteral("resourcepack")),
+                      "★★ U12 #323 版本不支持的功能在左侧导航树中隐藏，与「显示页面」勾选项一一对应");
+                for (const QString &hiddenKey : {QStringLiteral("mod"), QStringLiteral("datapack"),
+                                                 QStringLiteral("shader"), QStringLiteral("schematic")}) {
+                    dialog.showPage(hiddenKey);
+                    const QTreeWidgetItem *cur =
+                        dialog.navigationTree() != nullptr ? dialog.navigationTree()->currentItem() : nullptr;
+                    check(dialog.currentPageKey() == Dlg::overviewCategoryKey() &&
+                              dialog.stack()->currentWidget() != nullptr && cur != nullptr &&
+                              cur->data(0, Qt::UserRole).toString() == Dlg::overviewCategoryKey(),
+                          QStringLiteral("★★ U12 #323 showPage(%1) 跳到隐藏页时安全回退到概览").arg(hiddenKey),
+                          dialog.currentPageKey());
+                }
 
                 // 装回来 ⇒ 自己就回来了（可用性不落盘，每次现算）。
                 dialog.setDatapackUsable(true);
@@ -731,8 +764,12 @@ int UiConfigEditorChecks() {
                 dialog.setSchematicUsable(true);
                 check(dialog.shownEntryKeys().contains(QStringLiteral("datapack")) &&
                           dialog.shownEntryKeys().contains(QStringLiteral("mod")) &&
-                          dialog.shownEntryKeys().contains(QStringLiteral("schematic")),
-                      "U12 可用性回来了 ⇒ 那几条自己就回来了（它从来不写进 meta）",
+                          dialog.shownEntryKeys().contains(QStringLiteral("schematic")) &&
+                          treeHasKey(dialog, QStringLiteral("datapack")) &&
+                          treeHasKey(dialog, QStringLiteral("mod")) &&
+                          treeHasKey(dialog, QStringLiteral("shader")) &&
+                          treeHasKey(dialog, QStringLiteral("schematic")),
+                      "U12 #323 可用性回来了 ⇒ 左侧导航树与 shownEntryKeys 同步恢复",
                       dialog.shownEntryKeys().join(QLatin1Char(' ')));
             }
 
@@ -823,6 +860,11 @@ int UiConfigEditorChecks() {
                       "不该跟着在这儿复活）",
                       QString::fromUtf8(
                           QJsonDocument(other.pageChoices()).toJson(QJsonDocument::Compact)));
+                other.showPage(QStringLiteral("save"));
+                check(other.currentPageKey() == Dlg::overviewCategoryKey() &&
+                          other.stack()->currentWidget() != nullptr,
+                      "★★ U12 #323 用户手动隐藏的页调用 showPage() 时也安全回退到概览",
+                      other.currentPageKey());
             }
         }
 

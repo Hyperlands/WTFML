@@ -132,10 +132,10 @@ int UiTitleBarChecks(QMainWindow &window, MainWindowUI &ui) {
               logo->objectName() == QStringLiteral("titleBarLogo"),
           "★ 155 品牌旁的收起钮删了，收展只走品牌标 W");
     if (logo != nullptr) {
-        check(logo->isVisible() && logo->cursor().shape() == Qt::PointingHandCursor &&
+        check(logo->isVisible() && logo->cursor().shape() == Qt::ArrowCursor &&
                   logo->toolTip() == QStringLiteral("收起导航") && logo->accessibleName() == QStringLiteral("收起导航") &&
                   logo->focusPolicy() == Qt::TabFocus,
-              "★ 155 展开时 W：手型光标、提示与无障碍名都是「收起导航」、能 Tab 聚焦",
+              "★ 155 展开时 W：箭头光标（#324）、提示与无障碍名都是「收起导航」、能 Tab 聚焦",
               QStringLiteral("提示「%1」名「%2」光标 %3 焦点 %4").arg(logo->toolTip(), logo->accessibleName())
                   .arg(int(logo->cursor().shape())).arg(int(logo->focusPolicy())));
         logo->click();
@@ -144,8 +144,8 @@ int UiTitleBarChecks(QMainWindow &window, MainWindowUI &ui) {
               "★ 155 点 W 折成 64 的图标轨", QString::number(rail->width()));
         check(lastCollapsed == 1, "Z11 折叠时发 collapsedChanged(true)");
         check(logo->toolTip() == QStringLiteral("展开导航") && logo->accessibleName() == QStringLiteral("展开导航") &&
-                  logo->cursor().shape() == Qt::PointingHandCursor,
-              "★ 155 收起时 W 提示「展开导航」", logo->toolTip());
+                  logo->cursor().shape() == Qt::ArrowCursor,
+              "★ 155 收起时 W 提示「展开导航」且保持箭头光标（#324）", logo->toolTip());
         // ---- 焦点框：窗口激活时 Qt 自动把焦点落到 W（链上第一个能 Tab 的）——不画框、不接键 ----
         window.activateWindow();
         QApplication::processEvents();

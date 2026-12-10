@@ -247,8 +247,8 @@ int UiFolderDisplayChecks(MainWindowUI &ui, QListWidget * &folderList, QTabWidge
                                                 MainWindowUI::folderRowGearSize()),
                       QStringLiteral("第 %1 行那颗齿轮是真按钮、装着字形、尺寸也是约定的").arg(i),
                       QString("%1x%2").arg(gear->width()).arg(gear->height()));
-                check(gear->cursor().shape() == Qt::PointingHandCursor,
-                      QStringLiteral("第 %1 行那颗齿轮的鼠标指针是「手」（可点的样子）").arg(i));
+                check(gear->cursor().shape() == Qt::ArrowCursor,
+                      QStringLiteral("第 %1 行那颗齿轮的鼠标指针统一为箭头（#324）").arg(i));
                 // 齿轮贴着**行尾**：几行的齿轮竖着对齐，而不是紧跟着路径（路径一行长一行短）。
                 check(gear->geometry().right() >= rowWidget->width() - 12,
                       QStringLiteral("第 %1 行的齿轮贴在行尾（不是跟着路径长短跑）").arg(i),

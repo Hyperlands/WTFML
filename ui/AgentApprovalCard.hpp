@@ -9,7 +9,7 @@
  * 两个可选字段（HUD 方案 §6.2）：`approveText` / `denyText` 有值就用作两颗按钮的字，
  * 没有就照旧「允许本次」「拒绝」。
  *
- * play 模式（请求里带 `play` 对象，HUD 的「安装并启动」）：标题「安装并启动」，正文换成几行
+ * play 技能（请求里带 `play` 对象，HUD 的「安装并启动」）：标题「安装并启动」，正文换成几行
  * 「名称 值」（`instanceName` / `minecraftVersion` / `loader`（{type, version}）/ `modpack` /
  * `modpackVersion` / `source` / `downloadSize`（字节）/ `java` / `account`，没有的行不显示；
  * `account` 用警示色），默认字「安装并启动」「取消」，「取消」不设为默认钮；
@@ -44,7 +44,7 @@ public:
 
     void setRequest(const QJsonObject &request);
     QString approvalId() const { return m_approvalId; }
-    /// 当前这张是不是 play 模式（「安装并启动」）。
+    /// 当前这张是不是 play 请求（「安装并启动」）。
     bool isPlayMode() const { return m_playMode; }
 
 signals:
@@ -77,6 +77,7 @@ private:
     QPushButton *m_previewToggle = nullptr;
     QLabel *m_backup = nullptr;
     QLabel *m_egress = nullptr;
+    QLabel *m_reason = nullptr;
     QPushButton *m_allow = nullptr;
     QPushButton *m_deny = nullptr;
     QPushButton *m_sessionAllow = nullptr;

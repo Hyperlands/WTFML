@@ -44,7 +44,6 @@ QPushButton *makeRowChip(QWidget *parent, const QString &text, const QString &ob
     button->setObjectName(objectName);
     button->setToolTip(tip);
     Theme::markChipButton(button);
-    button->setCursor(Qt::PointingHandCursor);
     return button;
 }
 
@@ -112,7 +111,6 @@ UpdateCenterPage::UpdateCenterPage(QWidget *parent) : QDialog(parent) {
     auto *close = new QPushButton(MainWindowUI::updateCenterCloseText(), this);
     close->setObjectName(MainWindowUI::updateCenterCloseName());
     Theme::markButton(close, Theme::ButtonKind::Neutral);
-    close->setCursor(Qt::PointingHandCursor);
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
     actions->addWidget(close);
     actions->addStretch(1);
@@ -124,7 +122,6 @@ UpdateCenterPage::UpdateCenterPage(QWidget *parent) : QDialog(parent) {
     m_undoButton->setObjectName(MainWindowUI::updateCenterUndoName());
     m_undoButton->setToolTip(MainWindowUI::updateCenterUndoTipText());
     Theme::markButton(m_undoButton, Theme::ButtonKind::Neutral);
-    m_undoButton->setCursor(Qt::PointingHandCursor);
     connect(m_undoButton, &QPushButton::clicked, this, [this] { emit undoRequested(); });
     actions->addWidget(m_undoButton);
 
@@ -132,7 +129,6 @@ UpdateCenterPage::UpdateCenterPage(QWidget *parent) : QDialog(parent) {
     m_updateSelectedButton = new QPushButton(this);
     m_updateSelectedButton->setObjectName(MainWindowUI::updateCenterUpdateSelectedName());
     Theme::markButton(m_updateSelectedButton, Theme::ButtonKind::Primary);
-    m_updateSelectedButton->setCursor(Qt::PointingHandCursor);
     connect(m_updateSelectedButton, &QPushButton::clicked, this, [this] {
         const QStringList paths = checkedPaths();
         if (!paths.isEmpty()) {

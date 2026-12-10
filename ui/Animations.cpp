@@ -11,6 +11,7 @@
 #include <QAbstractItemModel>
 #include <QAbstractScrollArea>
 #include <QApplication>
+#include <QCheckBox>
 #include <QColor>
 #include <QDebug>
 #include <QEasingCurve>
@@ -20,6 +21,7 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QLayout>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
@@ -28,6 +30,8 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QPropertyAnimation>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QScrollBar>
 #include <QSharedPointer>
 #include <QSignalBlocker>
@@ -40,6 +44,7 @@
 #include <QWheelEvent>
 #include <QWidget>
 
+#include <cmath>
 #include <functional>
 #include <memory>
 
@@ -83,13 +88,32 @@ bool g_enabled = true;
  */
 class AnimEffect : public QGraphicsEffect {
 public:
+    explicit AnimEffect(QWidget *target = nullptr) : m_target(target) {
+        // 默认 m_opacity == 1.0（按钮按下只动 m_scrim）：先关掉 QGraphicsEffect 的离屏拦截，
+        // 改由事件过滤器在控件原生绘制完成后补一层圆角压暗，避免 125%/150% 分数缩放下
+        // sourcePixmap 从 (0,0) 重栅格化导致文字/图标偏移 1 物理像素，也避免 QWidget::render
+        // 调 drawSource() 漏绘。真正需要整块淡入/淡出（m_opacity < 1）时再开启效果。
+        setEnabled(false);
+        if (m_target != nullptr) {
+            m_target->installEventFilter(this);
+        }
+    }
+
     qreal opacity() const { return m_opacity; }
     void setOpacity(qreal value) {
         if (qFuzzyCompare(m_opacity, value)) {
             return;
         }
         m_opacity = value;
-        update();
+        const bool needEffect = m_opacity < 0.999;
+        if (isEnabled() != needEffect) {
+            setEnabled(needEffect);
+        }
+        if (needEffect) {
+            update();
+        } else if (m_target != nullptr) {
+            m_target->update();
+        }
     }
 
     qreal scrim() const { return m_scrim; }
@@ -98,7 +122,11 @@ public:
             return;
         }
         m_scrim = value;
-        update();
+        if (isEnabled()) {
+            update();
+        } else if (m_target != nullptr) {
+            m_target->update();
+        }
     }
 
     /// 这一条就是"不许有元素超出"的那一句：效果的有效范围**就是源矩形自己**
@@ -106,6 +134,20 @@ public:
     QRectF boundingRectFor(const QRectF &sourceRect) const override { return sourceRect; }
 
 protected:
+    bool eventFilter(QObject *obj, QEvent *event) override {
+        if (obj != m_target || event->type() != QEvent::Paint || isEnabled() || m_scrim <= 0.0) {
+            return QGraphicsEffect::eventFilter(obj, event);
+        }
+        if (m_paintingScrim) {
+            return false;
+        }
+        m_paintingScrim = true;
+        QCoreApplication::sendEvent(m_target, event);
+        m_paintingScrim = false;
+        paintPressScrim();
+        return true;
+    }
+
     void draw(QPainter *painter) override {
         QPoint offset;
         const QPixmap source = sourcePixmap(Qt::DeviceCoordinates, &offset,
@@ -140,8 +182,46 @@ protected:
     }
 
 private:
+    void paintPressScrim() {
+        if (m_target == nullptr || m_scrim <= 0.0 ||
+            qobject_cast<QCheckBox *>(m_target) != nullptr ||
+            qobject_cast<QRadioButton *>(m_target) != nullptr ||
+            m_target->objectName() == QLatin1String("titleBarLogo")) {
+            return;
+        }
+        QPainter painter(m_target);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        QColor ink(0, 0, 0);
+        ink.setAlphaF(qBound(0.0, m_scrim, 1.0));
+        painter.setBrush(ink);
+        const QString name = m_target->objectName();
+        const bool flatCaption = name == QLatin1String("titleBarHud") ||
+                                 name == QLatin1String("titleBarMinimize") ||
+                                 name == QLatin1String("titleBarMaximize") ||
+                                 name == QLatin1String("titleBarClose");
+        const bool isSegment = m_target->property("wtfmlSegment").toBool();
+        const bool isStdPush = qobject_cast<QPushButton *>(m_target) != nullptr && !isSegment;
+        const QRectF box = isStdPush
+            ? QRectF(m_target->rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+            : QRectF(m_target->rect());
+        const QVariant customRadius = m_target->property("wtfmlRingRadius");
+        const qreal radius = flatCaption
+            ? 0.0
+            : (customRadius.isValid()
+                   ? customRadius.toReal()
+                   : qMin<qreal>(10.0, qMin(box.width(), box.height()) / 2.0));
+        if (radius > 0.0) {
+            painter.drawRoundedRect(box, radius, radius);
+        } else {
+            painter.fillRect(box, ink);
+        }
+    }
+
+    QPointer<QWidget> m_target;
     qreal m_opacity = 1.0;
     qreal m_scrim = 0.0;
+    bool m_paintingScrim = false;
 };
 
 /// 这个控件上是不是我们的效果；是就返回它，不是（或没有）返回空。
@@ -168,7 +248,7 @@ AnimEffect *ensureEffect(QWidget *widget) {
         // 别人装的效果：不动它，这一发就算了（宁可不动画，也不能把别人的效果顶掉）。
         return nullptr;
     }
-    auto *effect = new AnimEffect;
+    auto *effect = new AnimEffect(widget);
     effect->setObjectName(QLatin1String(kEffectName));
     widget->setGraphicsEffect(effect);
     return effect;
@@ -217,24 +297,45 @@ void dropEffect(QWidget *widget) {
  * 才重照。
  */
 /// 生成与 @p target 同 DPR 的透明 ARGB32_Premultiplied 画布。
-QImage blankImageFor(const QWidget *target, const QSize &size) {
+/// 当 @p originInWindow 非零时，按目标在顶层窗口里的设备坐标跨度 `[floor(dev), ceil(dev + size*dpr)]`
+/// 分配画布，保证渲染时的亚像素相位与真屏绘制完全一致，避免 125%/150% 分数缩放下收尾跳 1px。
+QImage blankImageFor(const QWidget *target, const QSize &size, const QPointF &phaseOffset = QPointF()) {
     if (target == nullptr || size.isEmpty()) return {};
     const qreal dpr = target->devicePixelRatioF();
-    const QSize pixelSize = (QSizeF(size) * dpr).toSize();
-    if (pixelSize.isEmpty()) return {};
-    QImage image(pixelSize, QImage::Format_ARGB32_Premultiplied);
+    const int pixelW = qMax(1, int(std::ceil((phaseOffset.x() + size.width()) * dpr)));
+    const int pixelH = qMax(1, int(std::ceil((phaseOffset.y() + size.height()) * dpr)));
+    QImage image(QSize(pixelW, pixelH), QImage::Format_ARGB32_Premultiplied);
     image.setDevicePixelRatio(dpr);
     image.fill(Qt::transparent);
     return image;
+}
+
+/// 计算 @p target 左上角在顶层窗口中的亚像素相位偏移（逻辑像素，范围 `[0, 1/dpr)`）。
+/// 渲染快照前 `painter.translate(phase)`、贴回窗口时画在 `-phase`，可把快照左上角钉在整设备像素上，
+/// 同时让快照内每个字形与图标的设备坐标与真屏实绘完全重合。
+QPointF windowPhaseOffsetOf(const QWidget *target) {
+    if (target == nullptr) return QPointF();
+    const qreal dpr = target->devicePixelRatioF();
+    if (dpr <= 1.0) return QPointF();
+    const QWidget *win = target->window();
+    if (win == nullptr || win == target) return QPointF();
+    const QPoint winPos = target->mapTo(win, QPoint(0, 0));
+    const qreal devX = winPos.x() * dpr;
+    const qreal devY = winPos.y() * dpr;
+    const qreal fracX = devX - std::floor(devX);
+    const qreal fracY = devY - std::floor(devY);
+    return QPointF(fracX > 1e-4 ? fracX / dpr : 0.0,
+                   fracY > 1e-4 ? fracY / dpr : 0.0);
 }
 
 /// 渲染 @p target 的局部区域 @p localArea 底下那层真实的底（从顶层窗口一路到它父亲，每一层
 /// 只画自己那一笔，含整窗磨砂的半透明着色层与真实 alpha）。若 @p includeSelfBackground 为真
 /// 且 `target->autoFillBackground()` 开启（如未走透明主题的独立控件），再补一层它自己的底色；
 /// 透明树视口绝不刷 `palette().base()`，避免在磨砂/深色底上闪白。
-QImage underlayRegionOf(QWidget *target, const QRect &localArea, bool includeSelfBackground = false) {
+QImage underlayRegionOf(QWidget *target, const QRect &localArea, bool includeSelfBackground = false,
+                        const QPointF &phaseOffset = QPointF()) {
     if (target == nullptr || localArea.isEmpty()) return {};
-    QImage plate = blankImageFor(target, localArea.size());
+    QImage plate = blankImageFor(target, localArea.size(), phaseOffset);
     if (plate.isNull()) return {};
     QList<QWidget *> chain;
     for (QWidget *w = target->parentWidget(); w != nullptr; w = w->parentWidget()) {
@@ -242,6 +343,7 @@ QImage underlayRegionOf(QWidget *target, const QRect &localArea, bool includeSel
         if (w->isWindow()) break;
     }
     QPainter painter(&plate);
+    if (!phaseOffset.isNull()) painter.translate(phaseOffset);
     QWidget *top = chain.isEmpty() ? target : chain.first();
     if (top != nullptr && top->isWindow() &&
         !top->testAttribute(Qt::WA_TranslucentBackground) &&
@@ -281,6 +383,7 @@ public:
         m_plate = QImage();
         m_finalBlend = 0.0;
         m_snapshotRect = QRect();
+        m_phaseOffset = QPointF();
         // 主页风景正在淡入 / 淡出（`Glass::Backdrop`）：底板里就有那一层，风景每变一拍就跟着重拍一次。
         // 挂在风景自己的信号上而不是幕布的节拍上 —— 幕布那一拍可能先走，拍到的是上一拍的风景，
         // 整块比四周慢一拍（亚克力 / 云母下没有糊风景垫着，看得出一个暗框）。内容那张照旧定住。
@@ -289,7 +392,7 @@ public:
         if (backdrop != nullptr)
             m_heroLink = connect(backdrop, &Glass::Backdrop::heroOpacityChanged, this, [this]() {
                 if (m_target == nullptr || m_grabbing || !isVisible()) return;
-                m_plate = underlayOf(m_target);
+                m_plate = underlayOf(m_target, m_phaseOffset);
                 update();
             });
         // 摆位置和照这一张都在 ensureSnapshot() 里；照这一张**必须**在 paintEvent 外面（理由见类头上 那一段）。
@@ -347,6 +450,7 @@ protected:
         const qreal dpr = m_content.devicePixelRatio() > 0.0 ? m_content.devicePixelRatio() : 1.0;
         const qreal shift = qRound(m_shift * dpr) / dpr;
         const qreal opacity = qBound(0.0, m_opacity, 1.0);
+        const QPointF drawOrigin = QPointF(inMe.topLeft()) - m_phaseOffset;
         if (m_finalBlend > 0.0 && !m_plate.isNull()) {
             // 先合成幕布这一帧，再按剩余比例混合到窗口实绘。Source 插值会同时混合 alpha。
             QImage frame = m_plate.copy();
@@ -357,16 +461,16 @@ protected:
             }
             painter.setCompositionMode(QPainter::CompositionMode_Source);
             painter.setOpacity(1.0 - m_finalBlend);
-            painter.drawImage(inMe.topLeft(), frame);
+            painter.drawImage(drawOrigin, frame);
             return;
         }
         if (m_underlay && !m_plate.isNull()) {
             painter.setCompositionMode(QPainter::CompositionMode_Source);
-            painter.drawImage(inMe.topLeft(), m_plate);
+            painter.drawImage(drawOrigin, m_plate);
             painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         }
         painter.setOpacity(opacity);
-        painter.drawImage(QPointF(0.0, shift), m_content);
+        painter.drawImage(drawOrigin + QPointF(0.0, shift), m_content);
     }
 
 private:
@@ -379,13 +483,15 @@ private:
         // 幕布跟着目标走：开窗浮入（riseIn）是首帧一画完就起的，那时业务数据还在往里灌，
         // 目标随后会被布局挪位、改尺寸（#171：立绘幕布停在旧框里，旧底板盖住挪过去的真控件）。
         const QRect at(m_target->mapTo(parentWidget(), QPoint(0, 0)), m_target->size());
-        if (!m_content.isNull() && m_snapshotRect == at) {
-            return;   // 已经照好了（位置和尺寸都没变），一个字节都不碰。
+        const QPointF phase = windowPhaseOffsetOf(m_target);
+        if (!m_content.isNull() && m_snapshotRect == at && m_phaseOffset == phase) {
+            return;   // 已经照好了（位置、尺寸和亚像素相位都没变），一个字节都不碰。
         }
         if (at.isEmpty()) {
             return;
         }
         setGeometry(at);
+        m_phaseOffset = phase;
         // NOTE: 照进 **QImage**，不用 `grab()`（QPixmap）：`Glass::Backdrop` 认"往 QPixmap 里画"
         // 为截图、按风景底画一张不透明的图（DWM 那层拍不进位图）；往 QImage 里画它走屏上那条路，
         // 只写半透明着色层 —— 照出来的就是屏上那一块真实的像素（连 alpha）。
@@ -394,12 +500,13 @@ private:
         m_grabbing = true;
         QElapsedTimer captureClock;
         captureClock.start();
-        m_content = blankImage(m_target);
+        m_content = blankImage(m_target, m_phaseOffset);
         {
             QPainter painter(&m_content);
+            if (!m_phaseOffset.isNull()) painter.translate(m_phaseOffset);
             m_target->render(&painter, QPoint(), QRegion(m_target->rect()), QWidget::DrawChildren);
         }
-        m_plate = m_underlay ? underlayOf(m_target) : QImage();
+        m_plate = m_underlay ? underlayOf(m_target, m_phaseOffset) : QImage();
         if (captureClock.elapsed() > 32)
             qInfo() << "[UI timing] slow page snapshot" << m_target->metaObject()->className()
                     << m_target->size() << captureClock.elapsed() << "ms";
@@ -407,18 +514,19 @@ private:
         m_grabbing = false;
     }
 
-    static QImage blankImage(const QWidget *target) {
-        return blankImageFor(target, target != nullptr ? target->size() : QSize());
+    static QImage blankImage(const QWidget *target, const QPointF &phaseOffset) {
+        return blankImageFor(target, target != nullptr ? target->size() : QSize(), phaseOffset);
     }
 
-    static QImage underlayOf(QWidget *target) {
-        return target != nullptr ? underlayRegionOf(target, target->rect(), false) : QImage();
+    static QImage underlayOf(QWidget *target, const QPointF &phaseOffset) {
+        return target != nullptr ? underlayRegionOf(target, target->rect(), false, phaseOffset) : QImage();
     }
 
     QPointer<QWidget> m_target;   ///< 要抬的那一块（照它、也按它的尺寸定位）。
     QImage m_content;             ///< 起手照的那一张内容（定住，不含底）。
     QImage m_plate;               ///< 它底下那层底（含整窗磨砂的着色层，连 alpha）。
     QRect m_snapshotRect;         ///< 照那一张时目标在父控件里的矩形（变了就跟过去重照）。
+    QPointF m_phaseOffset;        ///< 目标在顶层窗口中的亚像素相位（对齐 125%/150% 设备像素网格）。
     bool m_underlay = false;
     qreal m_shift = 0.0;
     qreal m_opacity = 1.0;
@@ -584,6 +692,21 @@ void pressUp(QAbstractButton *button) {
                 [effect](qreal value) { effect->setScrim(value); });
 }
 
+/// 输入框内嵌的图标按钮（QLineEditIconButton：下拉箭头、清除 ×、搜索放大镜等）及显式标记
+/// `wtfmlNoPressScrim` 的行尾图标钮（如密码显隐眼睛）不叠圆角压暗层，仅保留悬停反馈。
+bool skipPressAnimation(const QAbstractButton *button) {
+    if (button == nullptr) {
+        return true;
+    }
+    if (button->property("wtfmlNoPressScrim").toBool()) {
+        return true;
+    }
+    if (qobject_cast<const QLineEdit *>(button->parentWidget()) != nullptr) {
+        return true;
+    }
+    return false;
+}
+
 /**
  * 挂在 `QApplication` 上的那个事件过滤器：谁被按下去就动谁。
  *
@@ -611,7 +734,8 @@ protected:
             return false;
         }
         QAbstractButton *button = buttonUnder(widget);
-        if (button == nullptr || !button->isEnabled() || !button->isVisible()) {
+        if (button == nullptr || !button->isEnabled() || !button->isVisible() ||
+            skipPressAnimation(button)) {
             return false;
         }
 
@@ -2065,13 +2189,11 @@ void smoothProgress(QProgressBar *bar, int value) {
 
 namespace {
 
-/// `installSmoothWheel()` 挂在视口上的那只过滤器（规矩见头文件）。
-class SmoothWheel : public QObject {
+/// 给任意 `QScrollBar` 做平滑滚到目标值的控制器（挂在 bar 身上，按 objectName 复用）。
+class BarSmoothScroller final : public QObject {
 public:
-    SmoothWheel(QAbstractScrollArea *area, int lineStepPx)
-        : QObject(area), m_area(area), m_bar(area->verticalScrollBar()), m_lineStep(lineStepPx) {
-        setObjectName(QStringLiteral("wtfmlSmoothWheel"));
-        m_ease.setDuration(wheelEaseMs());
+    explicit BarSmoothScroller(QScrollBar *bar) : QObject(bar), m_bar(bar) {
+        setObjectName(QStringLiteral("wtfmlSmoothBarScroller"));
         m_ease.setEasingCurve(QEasingCurve::OutCubic);
         QObject::connect(&m_ease, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
             if (m_bar.isNull()) return;
@@ -2079,59 +2201,161 @@ public:
             m_bar->setValue(qRound(value.toReal()));
             m_driving = false;
         });
-        // 别人（拖滑条、键盘、scrollTo、贴底跟随）改了滚动值：缓动让位，不和它抢。
-        QObject::connect(m_bar, &QScrollBar::valueChanged, this, [this] {
+        QObject::connect(bar, &QScrollBar::valueChanged, this, [this] {
             if (!m_driving) m_ease.stop();
         });
-        QObject::connect(m_bar, &QScrollBar::sliderPressed, &m_ease, &QVariantAnimation::stop);
-        // 正朝底滚时内容变长（日志 / 对话流式追加）：目标跟到新的底，落地仍贴底；范围缩了就收回来。
-        QObject::connect(m_bar, &QScrollBar::rangeChanged, this, [this](int, int maximum) {
+        QObject::connect(bar, &QScrollBar::sliderPressed, &m_ease, &QVariantAnimation::stop);
+        QObject::connect(bar, &QScrollBar::rangeChanged, this, [this](int minimum, int maximum) {
             if (m_ease.state() != QAbstractAnimation::Running) return;
-            if (m_toEnd || m_target > maximum) {
-                m_target = maximum;
-                m_ease.setEndValue(qreal(maximum));
+            const int clamped = qBound(minimum, m_target, maximum);
+            if (clamped != m_target) {
+                m_target = clamped;
+                m_ease.setEndValue(qreal(clamped));
             }
         });
+    }
+
+    void scrollTo(int target, int durationMs) {
+        if (m_bar.isNull()) return;
+        const int clamped = qBound(m_bar->minimum(), target, m_bar->maximum());
+        const int current = m_bar->value();
+        m_ease.stop();
+        m_target = clamped;
+        if (clamped == current) return;
+        if (!enabled() || durationMs <= 0) {
+            m_driving = true;
+            m_bar->setValue(clamped);
+            m_driving = false;
+            return;
+        }
+        m_ease.setDuration(durationMs);
+        m_ease.setStartValue(qreal(current));
+        m_ease.setEndValue(qreal(clamped));
+        m_ease.start();
+    }
+
+private:
+    QPointer<QScrollBar> m_bar;
+    QVariantAnimation m_ease;
+    int m_target = 0;
+    bool m_driving = false;
+};
+
+/// `installSmoothWheel()` 挂在视口与滚动区上的过滤器（同时支持竖向滚动与横向条的竖滚轮转横滚）。
+class SmoothWheel : public QObject {
+public:
+    SmoothWheel(QAbstractScrollArea *area, int lineStepPx, bool forceHorizontal = false)
+        : QObject(area), m_area(area), m_vbar(area->verticalScrollBar()),
+          m_hbar(area->horizontalScrollBar()), m_lineStep(lineStepPx),
+          m_forceHorizontal(forceHorizontal) {
+        setObjectName(QStringLiteral("wtfmlSmoothWheel"));
+        m_ease.setDuration(wheelEaseMs());
+        m_ease.setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(&m_ease, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+            if (m_activeBar.isNull()) return;
+            m_driving = true;
+            m_activeBar->setValue(qRound(value.toReal()));
+            m_driving = false;
+        });
+        const auto watchBar = [this](QScrollBar *bar) {
+            if (bar == nullptr) return;
+            // 别人（拖滑条、键盘、scrollTo、贴底跟随）改了滚动值：缓动让位，不和它抢。
+            QObject::connect(bar, &QScrollBar::valueChanged, this, [this, bar] {
+                if (!m_driving && m_activeBar == bar) m_ease.stop();
+            });
+            QObject::connect(bar, &QScrollBar::sliderPressed, this, [this, bar] {
+                if (m_activeBar == bar) m_ease.stop();
+            });
+            // 正朝底滚时内容变长（日志 / 对话流式追加）：目标跟到新的底，落地仍贴底；范围缩了就收回来。
+            QObject::connect(bar, &QScrollBar::rangeChanged, this, [this, bar](int, int maximum) {
+                if (m_activeBar != bar || m_ease.state() != QAbstractAnimation::Running) return;
+                if (m_toEnd || m_target > maximum) {
+                    m_target = maximum;
+                    m_ease.setEndValue(qreal(maximum));
+                }
+            });
+        };
+        watchBar(m_vbar);
+        watchBar(m_hbar);
         area->viewport()->installEventFilter(this);
+        area->installEventFilter(this);
     }
 
     void setLineStep(int lineStepPx) { m_lineStep = lineStepPx; }
+    void setForceHorizontal(bool on) { m_forceHorizontal = on; }
 
 protected:
-    bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() != QEvent::Wheel || m_bar.isNull() || m_area.isNull()) return false;
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() != QEvent::Wheel || m_area.isNull()) return false;
         auto *wheel = static_cast<QWheelEvent *>(event);
-        // 触控板跟手、横滚、组合键（Ctrl 缩放之类）、刻意关掉竖条的（撑高的内嵌列表，滚轮本该给外层）
-        // 都交回 Qt 自己那一份。
-        if (!wheel->pixelDelta().isNull() || wheel->angleDelta().y() == 0 ||
-            wheel->modifiers() != Qt::NoModifier ||
-            m_area->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff) {
+        const bool horizontalOnly =
+            m_forceHorizontal || (m_area->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff &&
+                                  m_area->horizontalScrollBarPolicy() != Qt::ScrollBarAlwaysOff);
+        if (watched == m_area.data()) {
+            // 横向条到头交回外层时：拦住 QAbstractScrollArea::wheelEvent 把竖滚轮转投给 hbar 吃掉，
+            // 同时显式 ignore() 让事件继续冒泡给外层滚动页面。
+            if (horizontalOnly && wheel->pixelDelta().isNull() && wheel->modifiers() == Qt::NoModifier) {
+                wheel->ignore();
+                return true;
+            }
             return false;
         }
-        const int minimum = m_bar->minimum();
-        const int maximum = m_bar->maximum();
+        if (watched != m_area->viewport()) return false;
+        // 触控板跟手、组合键（Ctrl 缩放之类）交回 Qt 自己。
+        if (!wheel->pixelDelta().isNull() || wheel->modifiers() != Qt::NoModifier) {
+            return false;
+        }
+        QScrollBar *bar = nullptr;
+        int rawAngle = 0;
+        if (horizontalOnly) {
+            bar = m_hbar.data();
+            rawAngle = wheel->angleDelta().x() != 0 ? wheel->angleDelta().x() : wheel->angleDelta().y();
+        } else {
+            if (wheel->angleDelta().y() == 0 ||
+                m_area->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff) {
+                return false;
+            }
+            bar = m_vbar.data();
+            rawAngle = wheel->angleDelta().y();
+        }
+        if (bar == nullptr || rawAngle == 0) return false;
+        const int minimum = bar->minimum();
+        const int maximum = bar->maximum();
         if (maximum <= minimum) return false;  // 没有可滚的：照 Qt 原样交给外层
-        const int line = m_lineStep > 0 ? m_lineStep : qMax(1, m_bar->singleStep());
+        const int line = m_lineStep > 0 ? m_lineStep : qMax(1, bar->singleStep());
         const int notch = QApplication::wheelScrollLines() * line;
-        const int delta = -qRound(wheel->angleDelta().y() * notch / 120.0);
+        const int delta = -qRound(rawAngle * notch / 120.0);
         if (delta == 0) return false;
-        const bool running = m_ease.state() == QAbstractAnimation::Running;
-        const int value = m_bar->value();
+        const bool sameBar = m_activeBar == bar;
+        const bool running = sameBar && m_ease.state() == QAbstractAnimation::Running;
+        const int value = bar->value();
         const int from = running ? m_target : value;  // 快滚：在上一格的目标上续接
         const int target = qBound(minimum, from + delta, maximum);
         if (target == from) {
             // 这个方向上一格也滚不动了：还在朝这头走的缓动接着走（这一格算它的）；
-            // 已经停在顶 / 底，就别吞 —— 交给外层（嵌在页面里的列表滚到底，页面接着滚）。
+            // 已经停在顶 / 底 / 左 / 右尽头，就别吞 —— 交给外层（嵌在页面里的列表或横向条滚到头，外层页面接着滚）。
             const bool headingThisWay = running && (m_target - value) * delta > 0;
-            if (headingThisWay) wheel->accept();
-            return headingThisWay;
+            if (headingThisWay) {
+                wheel->accept();
+                return true;
+            }
+            if (horizontalOnly) {
+                // 横向条到头时直接 ignore() 并截断 QAbstractScrollArea 内部转发给 hbar 的默认处理，
+                // 让未接受的滚轮事件继续冒泡给外层竖向滚动页面。
+                wheel->ignore();
+                return true;
+            }
+            return false;
         }
         wheel->accept();
+        m_ease.stop();
+        m_activeBar = bar;
         m_target = target;
         m_toEnd = target == maximum;
-        m_ease.stop();
         if (!enabled()) {
-            m_bar->setValue(target);  // 动效关着一步到位
+            m_driving = true;
+            bar->setValue(target);  // 动效关着一步到位
+            m_driving = false;
             return true;
         }
         m_ease.setStartValue(qreal(value));
@@ -2142,8 +2366,11 @@ protected:
 
 private:
     QPointer<QAbstractScrollArea> m_area;
-    QPointer<QScrollBar> m_bar;
+    QPointer<QScrollBar> m_vbar;
+    QPointer<QScrollBar> m_hbar;
+    QPointer<QScrollBar> m_activeBar;
     int m_lineStep;          ///< 一行多少像素；0 = 事件发生时取滑条的 singleStep
+    bool m_forceHorizontal = false;
     int m_target = 0;
     bool m_toEnd = false;    ///< 这一段是滚到底的
     bool m_driving = false;  ///< 正在由缓动写滚动值（别把自己当成"别人改了"）
@@ -2153,7 +2380,8 @@ private:
 }  // namespace
 
 void installSmoothWheel(QAbstractScrollArea *area, int lineStepPx) {
-    if (area == nullptr || area->verticalScrollBar() == nullptr || area->viewport() == nullptr) {
+    if (area == nullptr || area->viewport() == nullptr ||
+        (area->verticalScrollBar() == nullptr && area->horizontalScrollBar() == nullptr)) {
         return;
     }
     // 已经装过：只按这一次的显式步长改（下拉弹层要 30，比全局入口晚到）。
@@ -2163,6 +2391,29 @@ void installSmoothWheel(QAbstractScrollArea *area, int lineStepPx) {
         return;
     }
     new SmoothWheel(area, lineStepPx);
+}
+
+void installSmoothHorizontalWheel(QAbstractScrollArea *area, int lineStepPx) {
+    if (area == nullptr || area->viewport() == nullptr || area->horizontalScrollBar() == nullptr) {
+        return;
+    }
+    if (auto *existing = area->findChild<QObject *>(QStringLiteral("wtfmlSmoothWheel"),
+                                                    Qt::FindDirectChildrenOnly)) {
+        auto *wheel = static_cast<SmoothWheel *>(existing);
+        wheel->setForceHorizontal(true);
+        if (lineStepPx > 0) wheel->setLineStep(lineStepPx);
+        return;
+    }
+    new SmoothWheel(area, lineStepPx, /*forceHorizontal=*/true);
+}
+
+void smoothScrollTo(QScrollBar *bar, int target, int durationMs) {
+    if (bar == nullptr) return;
+    auto *scroller = dynamic_cast<BarSmoothScroller *>(
+        bar->findChild<QObject *>(QStringLiteral("wtfmlSmoothBarScroller"),
+                                  Qt::FindDirectChildrenOnly));
+    if (scroller == nullptr) scroller = new BarSmoothScroller(bar);
+    scroller->scrollTo(target, durationMs);
 }
 
 }  // namespace Anim

@@ -962,6 +962,12 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
             content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
         }
     }
+    // 自动附上的 skill 正文（#317 E1）走 `attachedSkills`：在截断/落 artifact 之后才拼进正文，
+    // 所以超过工具结果上限也不会被截掉，也不会把整份结果挤成 artifact。
+    if (!result.attachedSkills.isEmpty()) {
+        body.insert(QStringLiteral("attachedSkills"), result.attachedSkills);
+        content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
+    }
     toolMessage.content = content;
     m_history.append(toolMessage);
     m_sessionToolCalls += 1;

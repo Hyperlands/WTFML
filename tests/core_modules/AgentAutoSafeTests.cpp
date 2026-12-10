@@ -112,13 +112,13 @@ Agent::ToolCall workspaceWriteCall(const QString &workspaceId) {
                     {QStringLiteral("workspaceId"), workspaceId}});
 }
 
-/// 事务来源用例的夹具：崩溃急救模式下开着 Auto-safe，事务与工作区由外部来源提供
+/// 事务来源用例的夹具：崩溃处置（附 crash-rescue 技能）下开着 Auto-safe，事务与工作区由外部来源提供
 /// （#209 B2-3：不再由 `bindTransaction` 自己绑一份副本）。
 struct TransactionSourceRig {
     explicit TransactionSourceRig(bool withSource) {
         authorizer.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
                           QDateTime::currentDateTimeUtc());
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         composite.addEngine(&engine);
         composite.setWorkflow(&workflow);
         composite.setAutoSafe(&authorizer);
@@ -393,7 +393,7 @@ void runAgentAutoSafeTests() {
         authorizer.bindTransaction(QStringLiteral("tx-1"), QStringLiteral("ws-1"));
 
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         QString planProblem;
         // 顺序就是执行顺序；step 带完整参数（计划校验按 schema 查）。
         QList<AgentPlanStep> verifiedPlan{
@@ -543,7 +543,7 @@ void runAgentAutoSafeTests() {
         AgentAutoSafe::Authorizer authorizer;
         authorizer.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"), baseTime());
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         const AgentPlanStep begin = stepFor(QStringLiteral("repair.begin"),
             {{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}});
         AgentPlanStep verify = stepFor(QStringLiteral("instance.testLaunch"));

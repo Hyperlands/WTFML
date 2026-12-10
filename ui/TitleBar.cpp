@@ -202,7 +202,6 @@ TitleBarButton::TitleBarButton(Glyph glyph, const QColor &hoverColor, const QCol
     setMouseTracking(true);
     // 只有品牌标 W 进 Tab 序（它是轨上唯一不在别处有键盘入口的开关）；Tab 才给焦点，鼠标点不抢焦点。
     setFocusPolicy(glyph == Glyph::Logo ? Qt::TabFocus : Qt::NoFocus);
-    setCursor(Qt::PointingHandCursor);
     m_hoverAnimation = new QVariantAnimation(this);
     m_hoverAnimation->setDuration(kHoverAnimationMs);
     m_hoverAnimation->setEasingCurve(QEasingCurve::OutCubic);
@@ -621,7 +620,6 @@ void TitleBar::layoutForWidth(int w) {
     const int logoX = compact ? (w - kLogoSize) / 2 : pad + kNavPaddingX + kNavIconSize / 2 - kLogoSize / 2;
     m_logo->move(logoX, kRailTopPadding + (kBrandHeight - kLogoSize) / 2);
     const QString action = isCollapsed() ? tr("展开导航") : tr("收起导航");
-    m_logo->setCursor(m_narrow ? Qt::ArrowCursor : Qt::PointingHandCursor);
     m_logo->setToolTip(m_narrow ? tr("加宽窗口后方可展开") : action);
     m_logo->setAccessibleName(action);
     m_logo->setAccessibleDescription(m_narrow ? tr("加宽窗口后方可展开") : QString());

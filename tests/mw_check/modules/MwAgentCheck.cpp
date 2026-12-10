@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 #include "OverlayHost.hpp"
 #include "agent/AgentCrashSnapshot.hpp"
+#include "agent/AgentLoaderTransaction.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRepairState.hpp"
@@ -329,13 +330,13 @@ int MwAgentChecks(QApplication &app) {
     check(fake.starts == 1, "真窗口：只发一次请求");
     check(!fake.lastRequest.apiKey.isEmpty() && fake.lastRequest.apiKey == secret,
           "真窗口：请求构造时带上 key（只在内存里）");
-    // #209 决定 1：主入口拿到全量工具集，系统提示是 general 提示词（含修复事务协议），
-    // 不再是旧的「自由对话没有修复事务」那一版。
-    check(fake.lastRequest.systemPrompt.contains(
-              QStringLiteral("You are the main launcher assistant")) &&
-              fake.lastRequest.systemPrompt.contains(QStringLiteral("repair transactions")) &&
-              fake.lastRequest.systemPrompt.contains(QStringLiteral("workflow.submitPlan")),
-          "真窗口：系统提示是主入口提示词，写明全量工具集与修复协议");
+    // #317 E3：系统提示 = 常驻 core.md + skill 索引，修复协议改成按需加载的 repair-plan。
+    check(fake.lastRequest.systemPrompt.startsWith(
+              QStringLiteral("You are the assistant inside the WTFML Minecraft launcher.")) &&
+              fake.lastRequest.systemPrompt.contains(QStringLiteral("## Skills")) &&
+              fake.lastRequest.systemPrompt.contains(QStringLiteral("- repair-plan:")) &&
+              !fake.lastRequest.systemPrompt.contains(QStringLiteral("repair transactions")),
+          "真窗口：系统提示是常驻 core + skill 索引（不再带修复协议正文）");
 
     AgentSession loaded;
     QString problem;
@@ -434,6 +435,8 @@ int MwAgentChecks(QApplication &app) {
         info.name = QStringLiteral("MW 实例");
         info.gameRootId = AgentInstanceLocks::gameRootId(root);
         controller->setInstanceContextForTest(root, info);
+        // 这一节验的是审批流：切到逐项确认档（默认的自动审批档下实例内脱敏只读不再弹卡）。
+        controller->setPermissionMode(AgentPermissionMode::Ask);
         fake.toolCallNext = true;
         fake.toolRounds = 0;
         controller->sendForTest(QStringLiteral("看看配置"));
@@ -578,9 +581,10 @@ int MwAgentChecks(QApplication &app) {
             QCoreApplication::processEvents();
         }
         QDir(root).removeRecursively();
+        controller->setPermissionMode(AgentPermissionMode::Auto);
     }
 
-    // Stage 2：模式切换 + 启动器工具（真 MainWindow 里的宿主）+ 计划闸。
+    // Stage 2：会话与技能 + 启动器工具（真 MainWindow 里的宿主）+ 计划闸。
     {
         // 宿主按 AppPaths::versionDir() 找实例目录，所以这里造在同一个位置 —— 真窗口里
         // 两条路（会话上下文 vs 启动器工具宿主）必须指向同一个实例。
@@ -596,21 +600,20 @@ int MwAgentChecks(QApplication &app) {
         info.gameRootId = AgentInstanceLocks::gameRootId(root);
         controller->setInstanceContextForTest(root, info);
 
-        // 先有一个会话：模式记在会话元数据里，工具也要有会话才能取上下文。
+        // 先有一个会话：技能记在会话元数据里，工具也要有会话才能取上下文。
         fake.toolCallNext = false;
         fake.toolRounds = 0;
         controller->sendForTest(QStringLiteral("Stage 2 模式测试"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "真窗口：Stage 2 用例先建立一个会话");
-        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
-        check(controller->workflow()->skill().id == QStringLiteral("crash-rescue"),
-              "真窗口：切到崩溃急救模式");
+        check(controller->workflow()->skill().id == QStringLiteral("general"),
+              "真窗口：只剩一个会话定义（#317 E3）");
         check(page->findChildren<QPushButton *>(QRegularExpression(QStringLiteral("^agentSkill_"))).isEmpty(),
               "真窗口：界面上没有模式按钮");
         AgentSession skillSession;
         controller->sessionStore()->load(controller->currentSessionId(), &skillSession, nullptr);
-        check(skillSession.meta.skill == QStringLiteral("crash-rescue"),
-              "真窗口：会话记住当前模式");
+        check(skillSession.meta.skill == QStringLiteral("general"),
+              "真窗口：会话记的是唯一的会话定义");
 
         // 主入口拿到全部内置工具：写操作不再被白名单拦，交给审批规则逐次确认。
         Agent::ToolCall write;
@@ -638,10 +641,7 @@ int MwAgentChecks(QApplication &app) {
         check(!modsResult.data.contains(QStringLiteral("names")),
               "真窗口：模组概况不带文件名");
 
-        // 结束：回到自由对话，别影响后面的用例。
-        controller->chooseSkillForTest(QStringLiteral("general"));
-        check(controller->workflow()->skill().id == QStringLiteral("general"),
-              "真窗口：切回自由对话");
+        // 结束：不影响后面的用例。
         QDir(root).removeRecursively();
     }
 
@@ -680,6 +680,8 @@ int MwAgentChecks(QApplication &app) {
         crashCall.id = QStringLiteral("mw-crash-1");
         crashCall.name = QStringLiteral("crash.list");
         crashCall.arguments = QJsonObject{{QStringLiteral("detail"), QStringLiteral("full")}};
+        // 完整文件名清单在自动审批 / 完全访问档自动读取；这一节验审批流，切到逐项确认档。
+        controller->setPermissionMode(AgentPermissionMode::Ask);
         const AgentToolResult crashList = controller->compositeEngine()->invoke(crashCall);
         check(crashList.status == AgentToolResult::Status::ApprovalRequired,
               "真窗口：崩溃报告文件名清单要审批");
@@ -690,6 +692,14 @@ int MwAgentChecks(QApplication &app) {
               crashApproved.summary);
         check(crashApproved.summary.contains(QStringLiteral("1 份")),
               "真窗口：只统计到 1 份崩溃报告", crashApproved.summary);
+        // 自动审批档下同一发不再弹卡（实例内已脱敏的只读）。
+        controller->setPermissionMode(AgentPermissionMode::Auto);
+        Agent::ToolCall crashAutoCall = crashCall;
+        crashAutoCall.id = QStringLiteral("mw-crash-1b");
+        const AgentToolResult crashAuto = controller->compositeEngine()->invoke(crashAutoCall);
+        check(crashAuto.status == AgentToolResult::Status::Ok &&
+                  crashAuto.summary.contains(QStringLiteral("1 份")),
+              "真窗口：自动审批档下 crash.list 不再弹卡", crashAuto.summary);
 
         Agent::ToolCall logCall;
         logCall.id = QStringLiteral("mw-log-1");
@@ -780,19 +790,45 @@ int MwAgentChecks(QApplication &app) {
               repairResult.summary);
         controller->compositeEngine()->cancelPending();
 
-        // Auto-safe（S5.7 + #209）：除启动游戏外的模式都能开；换模式/换会话照旧关掉。
-        controller->chooseSkillForTest(QStringLiteral("general"));
-        auto *autoSafeButton =
-            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "真窗口：主入口里 Auto-safe 可见");
-        if (autoSafeButton != nullptr) autoSafeButton->click();
-        check(page->autoSafeEnabled(), "真窗口：点开 Auto-safe 后是勾选态");
-        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
-        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "真窗口：切到崩溃急救后 Auto-safe 仍在");
-        check(!page->autoSafeEnabled(), "真窗口：换模式关掉 Auto-safe（换的是新的一次处置）");
-        controller->chooseSkillForTest(QStringLiteral("general"));
+        // 权限档与 Auto-safe（#317 E4/E5）：旧 Auto-safe 胶囊已删除，输入框工具条放三档下拉选择器；
+        // 缺省 auto 档下 Auto-safe 常开，选三档落到 setPermissionMode。
+        check(page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr,
+              "真窗口：旧 Auto-safe 胶囊已移除");
+        auto *permButton =
+            page->findChild<QPushButton *>(QStringLiteral("agentPermissionButton"));
+        check(permButton != nullptr && !permButton->isHidden(),
+              "真窗口：输入框里权限档下拉按钮可见");
+        check(controller->permissionMode() == AgentPermissionMode::Auto &&
+                  controller->autoSafeEnabledForTest() &&
+                  page->permissionMode() == QStringLiteral("auto"),
+              "真窗口：默认自动审批档下 Auto-safe 常开");
+        const auto choosePermFromMenu = [&](const QString &key) {
+            if (permButton == nullptr) return false;
+            permButton->click();
+            QCoreApplication::processEvents();
+            QWidget *menu = page->permissionMenu();
+            if (menu == nullptr || !menu->isVisible()) return false;
+            auto *opt = menu->findChild<QPushButton *>(QStringLiteral("agentPermissionOption_") + key);
+            if (opt == nullptr) return false;
+            opt->click();
+            QCoreApplication::processEvents();
+            return true;
+        };
+        check(choosePermFromMenu(QStringLiteral("ask")) &&
+                  controller->permissionMode() == AgentPermissionMode::Ask &&
+                  AgentSettings::permissionMode() == AgentPermissionMode::Ask &&
+                  !controller->autoSafeEnabledForTest(),
+              "真窗口：下拉选「逐项确认」落到 setPermissionMode 并关闭 Auto-safe");
+        check(choosePermFromMenu(QStringLiteral("full")) &&
+                  controller->permissionMode() == AgentPermissionMode::Full &&
+                  AgentSettings::permissionMode() == AgentPermissionMode::Full &&
+                  controller->autoSafeEnabledForTest(),
+              "真窗口：下拉选「完全访问」落到 setPermissionMode 并开启 Auto-safe");
+        check(choosePermFromMenu(QStringLiteral("auto")) &&
+                  controller->permissionMode() == AgentPermissionMode::Auto &&
+                  AgentSettings::permissionMode() == AgentPermissionMode::Auto &&
+                  controller->autoSafeEnabledForTest(),
+              "真窗口：下拉选「自动审批」落到 setPermissionMode 并开启 Auto-safe");
 
         Agent::ToolCall fullCall;
         fullCall.id = QStringLiteral("mw-crash-3");
@@ -840,8 +876,9 @@ int MwAgentChecks(QApplication &app) {
         fetchCall.arguments = QJsonObject{{QStringLiteral("url"),
                                            QStringLiteral("https://example.com/")}};
         const AgentToolResult fetchResult = controller->compositeEngine()->invoke(fetchCall);
-        check(fetchResult.status == AgentToolResult::Status::ApprovalRequired,
-              "真窗口：联网抓取要审批");
+        // #317 E3：`web.*` 只在配了 SearXNG 时下发；默认没配，这一发在白名单外被拒。
+        check(fetchResult.status != AgentToolResult::Status::Ok,
+              "真窗口：没配 SearXNG 时联网工具不下发", fetchResult.summary);
         controller->compositeEngine()->cancelPending();
     }
 
@@ -1097,7 +1134,7 @@ int MwAgentChecks(QApplication &app) {
             check(controller->currentSessionId() == extra.meta.id,
                   "空会话：「+」复用盘上现成的空会话", controller->currentSessionId());
 
-            // ⑦ #209 决定 1：旧会话里记着已删除的模式（mods）时读回 general，Auto-safe 照样能开。
+            // ⑦ #209 决定 1：旧会话里记着已删除的技能 id（mods）时读回 general，Auto-safe 照样能开。
             plus->click();
             QCoreApplication::processEvents();
             const QString legacyId = controller->currentSessionId();
@@ -1121,13 +1158,11 @@ int MwAgentChecks(QApplication &app) {
             check(controller->workflow()->skill().id == QStringLiteral("general"),
                   "旧会话：meta.skill=mods 读回成 general",
                   controller->workflow()->skill().id);
-            auto *legacyAutoSafe =
-                page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-            check(legacyAutoSafe != nullptr && !legacyAutoSafe->isHidden(),
-                  "旧会话：general 里 Auto-safe 可见");
-            if (legacyAutoSafe != nullptr) legacyAutoSafe->click();
-            check(page->autoSafeEnabled(), "旧会话：general 里 Auto-safe 能开");
-            if (legacyAutoSafe != nullptr) legacyAutoSafe->click();  // 还原，别影响后面的用例
+            check(controller->autoSafeEnabledForTest(),
+                  "旧会话：切换旧会话后自动审批档下 Auto-safe 仍常开");
+            controller->setPermissionMode(AgentPermissionMode::Ask);
+            check(!controller->autoSafeEnabledForTest(), "旧会话：切到逐项确认档后关闭");
+            controller->setPermissionMode(AgentPermissionMode::Auto);  // 还原默认自动审批档
         }
     }
 
@@ -1244,51 +1279,59 @@ int MwAgentChecks(QApplication &app) {
         info.gameRootId = AgentInstanceLocks::gameRootId(root);
         controller->setInstanceContextForTest(root, info);
 
-        // 先备一条聊过两句的自由对话：转发必须另起一条，不往这条里续。
+        // 先备一条聊过两句的普通会话：转发必须另起一条，不往这条里续。
         fake.toolCallNext = false;
         fake.toolRounds = 0;
-        controller->chooseSkillForTest(QStringLiteral("general"));
         controller->sendForTest(QStringLiteral("随便聊一句"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
-              "崩溃转发：先备一条自由对话会话");
+              "崩溃转发：先备一条普通会话");
         const QString chatted = controller->currentSessionId();
 
+        // 生产里崩溃卡片会带来 crashKey（判重与 crashKey 记账都靠它）。这里用报告型的键：
+        // `exit@` 那种按秒生成，会和同一秒里任务中心那条撞上，判重后直接复用会话、不再发请求。
+        const QString forwardKey =
+            AgentCrashSnapshot::crashKey(info.id, QStringLiteral("crash-forward.txt"));
         const int startsBefore = fake.starts;
         controller->askAboutCrash(
-            QStringLiteral("实例：崩溃实例\n退出码：0xC0000005（内存访问冲突）"), info.id);
+            QStringLiteral("实例：崩溃实例\n退出码：0xC0000005（内存访问冲突）"), info.id, forwardKey);
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "崩溃转发：假模型答完");
         const QString forwarded = controller->currentSessionId();
-        check(fake.starts == startsBefore + 1, "崩溃转发：自动发出一次请求");
-        check(!forwarded.isEmpty() && forwarded != chatted, "崩溃转发：另起一条会话", forwarded);
-        check(controller->workflow()->skill().id == QStringLiteral("crash-rescue"),
-              "崩溃转发：自动切到崩溃急救");
         AgentSession crashSession;
         QString crashProblem;
         check(controller->sessionStore()->load(forwarded, &crashSession, &crashProblem),
               "崩溃转发：会话在盘上", crashProblem);
-        check(crashSession.meta.skill == QStringLiteral("crash-rescue"),
-              "崩溃转发：模式写进会话元数据");
+        check(crashSession.meta.skill == QStringLiteral("general"),
+              "崩溃转发：会话元数据写的是唯一会话定义");
+        check(!crashSession.messages.isEmpty() &&
+                  crashSession.messages.constFirst().modelContext.contains(
+                      QStringLiteral("Attached skill: crash-rescue")) &&
+                  crashSession.messages.constFirst().modelContext.contains(
+                      QStringLiteral("Attached skill: repair-plan")),
+              "崩溃转发：首条用户消息附上 crash-rescue + repair-plan",
+              crashSession.messages.isEmpty() ? QString()
+                                              : crashSession.messages.constFirst().modelContext.left(80));
         check(crashSession.meta.instanceLock.id == info.id,
               "崩溃转发：锁住崩的那个实例", crashSession.meta.instanceLock.id);
         const QString asked =
             crashSession.messages.isEmpty() ? QString() : crashSession.messages.constFirst().content;
         check(asked.contains(QStringLiteral("直接开工")), "崩溃转发：提问要求直接开工、做完再汇报");
         check(asked.contains(QStringLiteral("0xC0000005")), "崩溃转发：崩溃摘要带进提问", asked.left(80));
-        check(fake.lastRequest.systemPrompt.contains(QStringLiteral("Crash Rescue")),
-              "崩溃转发：这一轮的系统提示就是崩溃急救");
+        check(fake.lastRequest.systemPrompt.contains(QStringLiteral("## Skills")) &&
+                  fake.lastRequest.systemPrompt.contains(QStringLiteral("WTFML Minecraft launcher")),
+              "崩溃转发：系统提示是常驻 core + skill 索引");
         auto *crashStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
         check(crashStatus != nullptr && crashStatus->text().startsWith(QStringLiteral("崩溃急救 · ")),
               "崩溃转发：状态行以「崩溃急救 · 」开头", crashStatus != nullptr ? crashStatus->text() : QString());
-        auto *mainAutoSafe = page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-        check(mainAutoSafe != nullptr && !mainAutoSafe->isHidden(), "主界面：Auto-safe 胶囊可见");
+        check(page->findChild<QPushButton *>(QStringLiteral("agentPermissionButton")) != nullptr,
+              "主界面：权限档下拉按钮可见");
         check(window.hudWindow() != nullptr &&
-                  window.hudWindow()->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr,
-              "HUD：没有 Auto-safe 胶囊");
-        controller->chooseSkillForTest(QStringLiteral("general"));
+                  window.hudWindow()->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr &&
+                  window.hudWindow()->findChild<QPushButton *>(QStringLiteral("agentPermissionButton")) == nullptr,
+              "HUD：既没有 Auto-safe 胶囊也没有权限档选择器");
 
         // 任务中心那一颗「询问智能体」走的是**同一条路**：先有一笔崩溃记录（带实例与退出码），
-        // 再从任务详情那一条动作进来；会话/模式/实例的结果必须和上面一模一样。
+        // 再从任务详情那一条动作进来；会话/处置/实例的结果必须和上面一模一样。
         auto *crashController = window.findChild<CrashReportController *>();
         auto *detail = window.findChild<TaskDetailController *>();
         check(crashController != nullptr && detail != nullptr,
@@ -1321,16 +1364,15 @@ int MwAgentChecks(QApplication &app) {
             QString fromTaskProblem;
             check(controller->sessionStore()->load(askedSession, &fromTask, &fromTaskProblem),
                   "任务中心：会话在盘上", fromTaskProblem);
-            check(fromTask.meta.skill == QStringLiteral("crash-rescue") &&
+            check(fromTask.meta.skill == QStringLiteral("general") &&
                       fromTask.meta.instanceLock.id == info.id,
-                  "任务中心：同样是崩溃急救 + 锁住那个实例",
+                  "任务中心：同样锁住那个实例（系统提示不变）",
                   fromTask.meta.skill + QStringLiteral(" / ") + fromTask.meta.instanceLock.id);
             const QString taskPrompt =
                 fromTask.messages.isEmpty() ? QString() : fromTask.messages.constFirst().content;
             check(taskPrompt.contains(QStringLiteral("直接开工")) &&
                       taskPrompt.contains(QStringLiteral("0xC0000005")),
                   "任务中心：提问同样要求直接开工并带上退出码", taskPrompt.left(80));
-            controller->chooseSkillForTest(QStringLiteral("general"));
         }
         QDir(root).removeRecursively();
     }
@@ -1385,7 +1427,7 @@ int MwAgentChecks(QApplication &app) {
     }
 
     {
-        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        controller->beginCrashIncidentForTest(QStringLiteral("mw-163|crash.txt"));
         controller->sendForTest(QStringLiteral("检查崩溃原因"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "#163 崩溃急救首轮请求完成");
@@ -1411,41 +1453,53 @@ int MwAgentChecks(QApplication &app) {
     }
 
     {
-        // 方案 §4.4：HUD 的输入框提交走「启动游戏」，并且这一段会话记成 HUD 会话。
+        // #317 E6：HUD 跟随智能体页当前会话，不再另起独立 HUD 会话；离页也不停正在跑的回合。
         const QString previousSession = controller->currentSessionId();
         controller->sendFromHud(QStringLiteral("我想玩机械动力"));
-        check(controller->workflow()->skill().id == QStringLiteral("play"),
-              "HUD 提交后模式切到「启动游戏」", controller->workflow()->skill().id);
-        check(controller->isHudSession() && controller->currentSessionId() != previousSession,
-              "HUD 第一次提交另起一条会话", controller->currentSessionId());
+        check(controller->workflow()->skill().id == QStringLiteral("general"),
+              "HUD 提交后仍是唯一的会话定义", controller->workflow()->skill().id);
+        check(!controller->currentSessionId().isEmpty() &&
+                  controller->currentSessionId() == previousSession,
+              "HUD 提交跟随智能体页当前会话，不另起新会话", controller->currentSessionId());
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "HUD 那一轮请求完成");
-        check(fake.lastRequest.systemPrompt.contains(QStringLiteral("Launch Game")),
-              "HUD 请求带的是启动游戏的提示词");
-        // #10：启动游戏模式没有工作流，状态行整个不显示，别一直挂着「阶段：收集信息」。
-        auto *playStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
-        check(playStatus != nullptr && playStatus->text().isEmpty(),
-              "HUD：启动游戏模式不显示阶段行",
-              playStatus != nullptr ? playStatus->text() : QString());
+        check(fake.lastRequest.systemPrompt.contains(QStringLiteral("## Skills")),
+              "HUD 请求带的是常驻提示词 + skill 索引");
+        check(fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Surface: HUD (small window). Keep replies to at most two short sentences.")),
+              "HUD 消息带 Surface 一行（modelContext 随消息发出）");
+        // #317 E3：play 手册随第一条 HUD 消息附上，之后就靠 `loadedSkills` 去重。
+        // E6 之后 HUD 跟随智能体页当前会话，这条消息不一定是会话里的第一条，所以看**发出去的那一份**。
+        check(fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Attached skill: play")),
+              "HUD 第一条消息附上 play 手册",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
+        // 去掉 `play` 技能后 HUD 也有工作流，状态行照常显示（#317 E3）。
         AgentSession hudSession;
         QString hudProblem;
         check(controller->sessionStore()->load(controller->currentSessionId(), &hudSession,
                                                &hudProblem) &&
-                  hudSession.meta.skill == QStringLiteral("play"),
-              "HUD 会话在盘上记着 play 模式", hudProblem);
+                  hudSession.meta.skill == QStringLiteral("general"),
+              "HUD 会话在盘上记着唯一的会话定义", hudProblem);
 
-        // 离页不停 HUD 会话；换回非 HUD 会话之后离页照旧停（§4.4 第 4 条）。
+        // #317 E6：离开智能体页不再打断正在跑的回合（无论是 HUD 还是完整界面发起的）。
         fake.holdNext = true;
         const int cancelledBefore = fake.cancelled.size();
         controller->sendFromHud(QStringLiteral("再来一句"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Requesting; }),
               "HUD 第二轮进入 Requesting");
+        // 第二条 HUD 消息照旧带 Surface 一行，`play` 只在第一条附过一次（loadedSkills 去重）。
+        check(fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Surface: HUD (small window). Keep replies to at most two short sentences.")) &&
+                  !fake.lastRequest.messages.constLast().modelContext.contains(
+                      QStringLiteral("Attached skill: play")),
+              "HUD 第二条消息带 Surface 一行、不再附 play",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
         controller->onPageHidden();
         check(controller->loop()->busy() && fake.cancelled.size() == cancelledBefore,
-              "离开智能体页不停 HUD 会话", QString::number(fake.cancelled.size()));
-        controller->endHudSession();
-        controller->onPageHidden();
-        check(!controller->loop()->busy(), "非 HUD 会话离页照旧停");
+              "离开智能体页不停正在进行的回合", QString::number(fake.cancelled.size()));
+        controller->cancelForTest();
+        check(!controller->loop()->busy(), "显式停止可以取消进行中的回合");
     }
 
     // ---- #446 返工②：启动失败的原因只认「这次启动」建出来的任务 ----
@@ -1528,8 +1582,8 @@ int MwAgentChecks(QApplication &app) {
               "#215 加密会话：会话已切到加密存储", encryptProblem);
 
         const QString plain = QStringLiteral("加密会话里的这条原文不该进日志");
-        // 前面几节换过模式：换回来，免得 fs.read 卡在别的模式白名单外、根本不发审批。
-        controller->chooseSkillForTest(QStringLiteral("general"));
+        // 这一节验的是审批流：切到逐项确认档（默认的自动审批档下实例内脱敏只读不再弹卡）。
+        controller->setPermissionMode(AgentPermissionMode::Ask);
         fake.toolCallNext = true;
         fake.toolRounds = 0;
         controller->sendForTest(plain);
@@ -1565,13 +1619,13 @@ int MwAgentChecks(QApplication &app) {
         fake.toolCallNext = false;
         fake.toolRounds = 0;
         QDir(root).removeRecursively();
+        controller->setPermissionMode(AgentPermissionMode::Auto);
     }
 
     // #211-1 控制器端到端：触发压缩（写入本地 System 说明）后本轮聊天失败，点重试能重新发出并完成。
     {
         emit page->newSessionRequested();
         QCoreApplication::processEvents();
-        controller->chooseSkillForTest(QStringLiteral("general"));
         controller->sendForTest(QStringLiteral("准备压缩前的第一轮"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "#211 重试回归：先完成第一轮，供第二轮触发上下文超长压缩");
@@ -1653,10 +1707,10 @@ int MwAgentChecks(QApplication &app) {
         };
 
         // (1) 新建会话：计划已批准时点「+」→ 工作流回到 collect，盘上记 new_session（P1）。
-        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        // 当前会话先要有内容，否则「+」只是继续用这条空的、根本不会新建。
         controller->sendForTest(QStringLiteral("先看崩溃日志"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
-              "B2-4：急救模式下当前会话先有内容，「+」才会真的新建");
+              "B2-4：当前会话先有内容，「+」才会真的新建");
         // 「+」优先复用盘上的空「新对话」：清掉别的空会话，这一下才一定新建。
         QList<AgentSessionMeta> metas;
         controller->sessionStore()->list(&metas, nullptr);
@@ -1679,11 +1733,14 @@ int MwAgentChecks(QApplication &app) {
                   newState.incidentReason == QStringLiteral("new_session"),
               "B2-4 P1：新会话的 state.json 记着 new_session", newState.incidentReason);
 
-        // (2) 崩溃转发：盘上记 new_crash 起因、crash-rescue 模式（P5 / C1-3）。
+        // (2) 崩溃转发：盘上记 new_crash 起因、附 crash-rescue 技能（P5 / C1-3）。
         QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
+        const QString heapKey =
+            AgentCrashSnapshot::crashKey(home.id, QStringLiteral("heap.txt"),
+                                         QDateTime::currentDateTimeUtc());
         const bool forwarded =
             controller->askAboutCrash(QStringLiteral("java.lang.OutOfMemoryError: Java heap space"),
-                                      home.id);
+                                      home.id, heapKey);
         QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", false);
         check(forwarded, "B2-4：崩溃转发开得起来");
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
@@ -1691,8 +1748,8 @@ int MwAgentChecks(QApplication &app) {
         AgentRepairState::State crashState;
         check(states.load(controller->currentSessionId(), &crashState) &&
                   crashState.incidentReason == QStringLiteral("new_crash") &&
-                  crashState.skill == QStringLiteral("crash-rescue"),
-              "C1-3：崩溃转发写的是 new_crash 起因、crash-rescue 模式",
+                  crashState.skill == QStringLiteral("general") && !crashState.crashKey.isEmpty(),
+              "C1-3：崩溃转发写的是 new_crash 起因、crashKey 与唯一会话定义",
               crashState.incidentReason + QLatin1Char('/') + crashState.skill);
 
         // (3) 计划已批准时选「在本会话切换」：计划作废、记 user_new_problem（P2 / C1-3）。
@@ -1728,37 +1785,216 @@ int MwAgentChecks(QApplication &app) {
         check(states.load(controller->currentSessionId(), &began) &&
                   began.transactionId.startsWith(QStringLiteral("tx-")),
               "B2-4：事务 id 落进了任务状态", began.transactionId);
-        auto *autoSafeButton =
-            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "B2-4：急救模式下 Auto-safe 可见");
-        if (autoSafeButton != nullptr) autoSafeButton->click();
+        check(controller->autoSafeEnabledForTest(),
+              "B2-4：自动审批档下 Auto-safe 常开");
         const QPair<QString, QString> bound = controller->autoSafeTransactionForTest();
         check(bound.first == began.transactionId && !bound.second.isEmpty(),
-              "审查第 5 条：先 repair.begin 再开 Auto-safe，授权器当场绑上那个事务",
+              "B2-4：repair.begin 后授权器已绑定该事务",
               bound.first + QLatin1Char('/') + bound.second);
         auto *railStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
-        check(railStatus != nullptr && railStatus->text().startsWith(QStringLiteral("崩溃急救 · Auto-safe")),
-              "C1-2：开着 Auto-safe 时状态行仍带「崩溃急救 · 」前缀",
+        // #317 E3 / C1-2：前缀看 crashKey，不看会话定义。换实例 = 新处置、crashKey 清空 → 不带前缀；
+        // 同一会话里再来一次带 crashKey 的处置 → 立刻带上前缀。
+        check(railStatus != nullptr &&
+                  !railStatus->text().startsWith(QStringLiteral("崩溃急救 · ")),
+              "C1-2：没有 crashKey 的会话，状态行不带急救前缀",
               railStatus != nullptr ? railStatus->text() : QString());
+        controller->beginCrashIncidentForTest(QStringLiteral("mw-c12|crash.txt"));
+        QCoreApplication::processEvents();
+        check(railStatus != nullptr &&
+                  railStatus->text().startsWith(QStringLiteral("崩溃急救 · ")),
+              "C1-2：有 crashKey 的会话，状态行带「崩溃急救 · 」前缀",
+              railStatus != nullptr ? railStatus->text() : QString());
+        // 换回一次不带 crashKey 的新处置，后面的用例照旧从「有活动事务」接着写。
+        controller->beginCrashIncidentForTest(QString());
+        QCoreApplication::processEvents();
 
-        // C2-2 回归钉住：会话内换实例照旧关掉 Auto-safe（开关只活在打开时那台实例上）。
+        // #317 E4：会话内换实例不关闭 Auto-safe，而是按当前权限档重绑到新实例并清空旧事务绑定。
         answerNextPrompt(1);  // 「在本会话切换」
         controller->chooseInstanceForTest(home.id);
         QCoreApplication::processEvents();
-        check(!controller->autoSafeEnabledForTest() && !page->autoSafeEnabled(),
-              "C2-2：会话内换实例关掉 Auto-safe");
+        check(controller->autoSafeEnabledForTest() &&
+                  controller->autoSafeTransactionForTest().first.isEmpty(),
+              "#317 E4：会话内换实例保持 Auto-safe 开启并清空旧事务绑定");
 
-        // 收尾：关掉 Auto-safe（切回自由对话），删掉两个实例目录。
-        controller->chooseSkillForTest(QStringLiteral("general"));
-        QCoreApplication::processEvents();
+        // 收尾：删掉两个实例目录。
         QDir(AppPaths::versionDir(home.id)).removeRecursively();
         QDir(AppPaths::versionDir(other.id)).removeRecursively();
     }
 
-    // #209 B2-4 修订：会话还没建出来时先打开的 Auto-safe 属于这一次处置。
-    // 发第一条消息会补建会话（走 startIncident(kNewSession)），这一步不能把开关关掉 ——
-    // 那时候没有「上一次处置」可以作废，关掉等于把用户刚点的设置吃了。
+    // #317 E3 修：切会话 = 新处置。计划、阶段与碰过的工具不能带进另一条会话；待附的 skill
+    // 也只属于上一条会话。
+    {
+        QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", true);
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
+        const QString instId = QStringLiteral("mw-e3-switch");
+        const QString instDir = AppPaths::versionDir(instId);
+        QDir().mkpath(instDir + QStringLiteral("/crash-reports"));
+        QDir().mkpath(instDir + QStringLiteral("/mods"));
+        {
+            QFile jar(instDir + QStringLiteral("/mods/sample.jar"));
+            if (jar.open(QIODevice::WriteOnly)) {
+                jar.write("jar");
+                jar.close();
+            }
+            QFile report(instDir + QStringLiteral("/crash-reports/crash-switch.txt"));
+            if (report.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                report.write("---- Minecraft Crash Report ----\n"
+                             "Description: Initializing game\n"
+                             "java.lang.OutOfMemoryError: Java heap space\n");
+                report.close();
+            }
+        }
+        AgentInstanceInfo inst;
+        inst.id = instId;
+        inst.name = QStringLiteral("E3 切换测试实例");
+        inst.gameRootId = AgentInstanceLocks::gameRootId(QDir::tempPath());
+        controller->setInstanceListProvider([inst] { return QList<AgentInstanceInfo>{inst}; });
+        controller->setInstanceContextProvider([inst] { return inst; });
+        fake.toolCallNext = false;
+        fake.toolRounds = 0;
+        fake.script.clear();
+
+        // 「+」优先复用盘上的空「新对话」：清掉别的空会话，这一下才一定新建。
+        const auto dropBlankSessions = [&] {
+            QList<AgentSessionMeta> metas;
+            controller->sessionStore()->list(&metas, nullptr);
+            for (const AgentSessionMeta &meta : metas) {
+                if (meta.id != controller->currentSessionId() && meta.messageCount == 0) {
+                    controller->deleteSessionForTest(meta.id);
+                }
+            }
+        };
+
+        const QString keyA =
+            AgentCrashSnapshot::crashKey(instId, QStringLiteral("crash-switch.txt"));
+        check(controller->askAboutCrash(QStringLiteral("E3 修：崩溃 A"), instId, keyA),
+              "切会话：A 会话由崩溃卡片建立");
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：A 会话第一轮跑完");
+        const QString sessionA = controller->currentSessionId();
+
+        // A：批准一份计划，再调一次 crashSnapshot（碰过的工具记进工作流）。
+        AgentPlanStep planBegin;
+        planBegin.tool = QStringLiteral("repair.begin");
+        planBegin.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        planBegin.reason = QStringLiteral("开一个事务");
+        AgentPlanStep planVerify;
+        planVerify.tool = QStringLiteral("logs.tail");
+        planVerify.arguments = QJsonObject{{QStringLiteral("lines"), 20}};
+        planVerify.reason = QStringLiteral("看日志");
+        planVerify.verify = true;
+        QString planProblem;
+        const bool planned = controller->workflow()->submitPlan(
+            QStringLiteral("E3 修：A 的计划"), {planBegin, planVerify}, &planProblem);
+        controller->workflow()->approvePlan(true);
+        check(planned && controller->workflow()->planApproved(),
+              "切会话：A 会话已批准一份计划", planProblem);
+        Agent::ToolCall snap;
+        snap.id = QStringLiteral("mw-e3-switch-snap");
+        snap.name = QStringLiteral("diagnostics.crashSnapshot");
+        snap.arguments =
+            QJsonObject{{QStringLiteral("reportId"), QStringLiteral("crash-switch.txt")}};
+        fake.script = {snap};
+        controller->sendForTest(QStringLiteral("A 会话看一眼崩溃快照"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：A 会话调过 crashSnapshot");
+        const QJsonObject stateA = controller->workflowStatusForTest();
+        check(stateA.value(QStringLiteral("steps")).toInt() == 2 &&
+                  stateA.value(QStringLiteral("planApproved")).toBool(),
+              "切会话：A 会话带着已批准的计划",
+              QString::fromUtf8(QJsonDocument(stateA).toJson(QJsonDocument::Compact)));
+
+        // B 会话：另起一条并且先有内容，免得切走时被当成空「新对话」丢掉。
+        dropBlankSessions();
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const QString sessionB = controller->currentSessionId();
+        controller->sendForTest(QStringLiteral("B 会话先聊一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：B 会话跑完一轮");
+        check(!sessionB.isEmpty() && sessionB != sessionA, "切会话：B 是另一条会话", sessionB);
+
+        // 切回 A：盘上的 crashKey 续上；计划与碰过的工具不跨会话。
+        controller->selectSessionForTest(sessionA);
+        QCoreApplication::processEvents();
+        QString gateProblem;
+        const bool aCanFinish = controller->workflow()->canFinish(&gateProblem);
+        check(controller->repairStateForTest().crashKey == keyA && !aCanFinish &&
+                  gateProblem.contains(QStringLiteral("diagnostics.crash")),
+              "切回 A：crashKey 从盘上续上，碰过的工具没带回来（完成闸重新要求拿现场）",
+              gateProblem);
+
+        // 切到 B：A 的计划、阶段与碰过的工具都不在，崩溃完成闸也不会因为 A 而放行。
+        controller->selectSessionForTest(sessionB);
+        QCoreApplication::processEvents();
+        const QJsonObject stateB = controller->workflowStatusForTest();
+        const bool bCanFinish = controller->workflow()->canFinish(&gateProblem);
+        check(controller->repairStateForTest().crashKey.isEmpty() &&
+                  stateB.value(QStringLiteral("stage")).toString() == QStringLiteral("collect") &&
+                  stateB.value(QStringLiteral("steps")).toInt() == 0 &&
+                  !stateB.value(QStringLiteral("planApproved")).toBool() && !bCanFinish &&
+                  !gateProblem.contains(QStringLiteral("现场")),
+              "切到 B：不带 A 的计划、阶段与碰过的工具",
+              QString::fromUtf8(QJsonDocument(stateB).toJson(QJsonDocument::Compact)) +
+                  QLatin1Char('/') + gateProblem);
+
+        // 回合结束排下的待附 skill 只对当时那条会话的下一条消息有效：换一条会话再发，不带 crash-rescue。
+        dropBlankSessions();
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const QString sessionC = controller->currentSessionId();
+        controller->sendForTest(QStringLiteral("C 会话先聊一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：C 会话跑完一轮");
+        check(!sessionC.isEmpty() && sessionC != sessionA && sessionC != sessionB,
+              "切会话：C 是第三条会话", sessionC);
+        controller->beginCrashIncidentForTest(QStringLiteral("mw-e3-switch|crash-pending.txt"));
+        QCoreApplication::processEvents();
+        controller->selectSessionForTest(sessionB);
+        QCoreApplication::processEvents();
+        controller->sendForTest(QStringLiteral("B 会话接着说一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：B 会话这一轮跑完");
+        check(!fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Attached skill: crash-rescue")),
+              "切会话：B 的第一条消息不带 C 排下的 crash-rescue",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
+
+        // 切回 C：盘上有 crashKey、手册还没加载过 → 续接的这条消息附上（旧崩溃会话续接）。
+        controller->selectSessionForTest(sessionC);
+        QCoreApplication::processEvents();
+        controller->sendForTest(QStringLiteral("C 会话接着修"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：C 会话续接这一轮跑完");
+        check(fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Attached skill: crash-rescue")),
+              "切回 C：旧崩溃会话续接时附上 crash-rescue",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
+
+        // 点「+」也一样：新会话的处置是新开的，第一条消息不带 crash-rescue。
+        controller->beginCrashIncidentForTest(QStringLiteral("mw-e3-switch|crash-plus.txt"));
+        QCoreApplication::processEvents();
+        dropBlankSessions();
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        check(controller->currentSessionId() != sessionC &&
+                  controller->currentSessionId() != sessionA,
+              "切会话：「+」建了另一条会话", controller->currentSessionId());
+        controller->sendForTest(QStringLiteral("新会话第一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "切会话：「+」出来的新会话第一轮跑完");
+        check(!fake.lastRequest.messages.constLast().modelContext.contains(
+                  QStringLiteral("Attached skill: crash-rescue")),
+              "「+」的新会话第一条消息不带 C 排下的 crash-rescue",
+              fake.lastRequest.messages.constLast().modelContext.left(120));
+
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", false);
+        QDir(instDir).removeRecursively();
+    }
+
+    // #209 B2-4 + #317 E4：没有会话时在自动审批档下 Auto-safe 已开启（sessionId 为空），
+    // 发第一条消息补建会话后保持开启并认领新会话。
     {
         AgentRepairState::Store states;
         QList<AgentSessionMeta> metas;
@@ -1768,23 +2004,17 @@ int MwAgentChecks(QApplication &app) {
         check(controller->currentSessionId().isEmpty(), "B2-4：先清到一条会话都没有",
               controller->currentSessionId());
 
-        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
-        auto *autoSafeButton =
-            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "B2-4：没有会话时急救模式下 Auto-safe 可见");
-        if (autoSafeButton != nullptr) autoSafeButton->click();
-        check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
-              "B2-4：没有会话也能先打开 Auto-safe");
+        check(controller->autoSafeEnabledForTest(),
+              "B2-4：没有会话时自动审批档下 Auto-safe 已开启");
         check(controller->autoSafeSessionForTest().isEmpty(),
-              "C2-2 收养：没有会话时打开的授权 sessionId 为空",
+              "C2-2 收养：没有会话时授权 sessionId 为空",
               controller->autoSafeSessionForTest());
 
         controller->sendForTest(QStringLiteral("第一条消息：先看崩溃日志"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "B2-4：补建会话这一轮跑完");
-        check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
-              "★ B2-4：补建会话不关掉会话建出来之前打开的 Auto-safe");
+        check(controller->autoSafeEnabledForTest(),
+              "★ B2-4：补建会话不关掉 Auto-safe");
         // C2-2 收养：补建会话之后授权绑到新会话上，否则复核会让它第一发工具调用就失效。
         check(controller->autoSafeSessionForTest() == controller->currentSessionId() &&
                   !controller->autoSafeSessionForTest().isEmpty(),
@@ -1796,8 +2026,362 @@ int MwAgentChecks(QApplication &app) {
                   state.incidentReason == QStringLiteral("new_session"),
               "B2-4：补建出来的会话仍记 new_session 起因", state.incidentReason);
 
-        controller->chooseSkillForTest(QStringLiteral("general"));
+        // #317 E4：完全访问档自动批准计划并发出 autoExecuted 信号。
+        QList<AgentApprovalPolicy::AutoExecutedRecord> autoRecords;
+        const QMetaObject::Connection autoConn = QObject::connect(
+            controller, &AgentController::autoExecuted, controller,
+            [&autoRecords](const AgentApprovalPolicy::AutoExecutedRecord &rec) {
+                autoRecords.append(rec);
+            });
+        controller->setPermissionMode(AgentPermissionMode::Full);
+        check(controller->permissionMode() == AgentPermissionMode::Full &&
+                  AgentSettings::permissionMode() == AgentPermissionMode::Full &&
+                  controller->autoSafeEnabledForTest(),
+              "#317 E4：切到完全访问档并持久化、Auto-safe 保持开启");
+        Agent::ToolCall fullPlan;
+        fullPlan.id = QStringLiteral("mw-e4-full-plan");
+        fullPlan.name = QStringLiteral("workflow.submitPlan");
+        fullPlan.arguments = QJsonObject{
+            {QStringLiteral("goal"), QStringLiteral("验证完全访问自动审批计划")},
+            {QStringLiteral("steps"),
+             QJsonArray{QJsonObject{{QStringLiteral("tool"), QStringLiteral("settings.set")},
+                                    {QStringLiteral("arguments"),
+                                     QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                                                 {QStringLiteral("value"), QStringLiteral("4096")}}},
+                                    {QStringLiteral("reason"), QStringLiteral("调内存")}},
+                        QJsonObject{{QStringLiteral("tool"), QStringLiteral("logs.tail")},
+                                    {QStringLiteral("arguments"), QJsonObject{}},
+                                    {QStringLiteral("reason"), QStringLiteral("核对")},
+                                    {QStringLiteral("verify"), true}}}}};
+        const AgentToolResult fullPlanRes = controller->compositeEngine()->invoke(fullPlan);
+        check(fullPlanRes.status == AgentToolResult::Status::Ok &&
+                  controller->workflow()->planApproved() && autoRecords.size() == 1 &&
+                  autoRecords.constFirst().toolName == QStringLiteral("workflow.submitPlan"),
+              "#317 E4：完全访问档自动批准计划并触发 autoExecuted 信号", fullPlanRes.summary);
         QCoreApplication::processEvents();
+        const auto findAutoCard = [page](const QString &recordId) -> AgentAutoExecutedCard * {
+            for (AgentAutoExecutedCard *card : page->findChildren<AgentAutoExecutedCard *>()) {
+                if (card->cardId() == recordId) return card;
+            }
+            return nullptr;
+        };
+        {
+            AgentAutoExecutedCard *planCard = findAutoCard(QStringLiteral("mw-e4-full-plan"));
+            auto *planUndoBtn = planCard != nullptr
+                                    ? planCard->findChild<QPushButton *>(
+                                          QStringLiteral("agentAutoExecutedUndoButton"))
+                                    : nullptr;
+            check(planCard != nullptr && (planUndoBtn == nullptr || planUndoBtn->isHidden()),
+                  "#317 E5：autoExecuted 画出「已自动执行」卡，无需还原的计划卡不显示按钮");
+        }
+
+        // #317 E5：四种 UndoKind 的还原路径、失败提示与会话重载持久化。
+        {
+            const QString e5SessionId = controller->currentSessionId();
+
+            // 1) BackupRestore：创建真实备份，篡改文件后点「还原」恢复原状；无效 backupId 报失败。
+            const QString backupInst = QStringLiteral("mw-e5-backup-inst");
+            const QString backupInstDir = AppPaths::versionDir(backupInst);
+            QDir().mkpath(backupInstDir);
+            const auto writeText = [](const QString &path, const QByteArray &bytes) {
+                QFile f(path);
+                if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(bytes);
+            };
+            const auto readText = [](const QString &path) -> QByteArray {
+                QFile f(path);
+                return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+            };
+            const QString optPath = backupInstDir + QStringLiteral("/options.txt");
+            writeText(optPath, "fov:90\n");
+            QString backupId;
+            QString backupProblem;
+            check(AgentBackups::write(QString(AgentBackups::kTriggerCreate), backupInst, e5SessionId,
+                                      QString(), QStringLiteral("options"),
+                                      {{QStringLiteral("options.txt"), QByteArray("fov:90\n")}},
+                                      &backupId, nullptr, &backupProblem),
+                  "#317 E5：创建 BackupRestore 演示备份", backupProblem);
+            writeText(optPath, "fov:120\n");
+
+            AgentApprovalPolicy::AutoExecutedRecord recBackup;
+            recBackup.id = QStringLiteral("e5-undo-backup");
+            recBackup.sessionId = e5SessionId;
+            recBackup.instanceId = backupInst;
+            recBackup.toolName = QStringLiteral("resources.install");
+            recBackup.displayName = QStringLiteral("安装资源");
+            recBackup.summary = QStringLiteral("已自动安装模组并生成写前备份。");
+            recBackup.undoKind = AgentApprovalPolicy::UndoKind::BackupRestore;
+            recBackup.undoHandle = QJsonObject{{QStringLiteral("backupId"), backupId}};
+            controller->recordAutoExecutedForTest(recBackup);
+            QCoreApplication::processEvents();
+            AgentAutoExecutedCard *backupCard = findAutoCard(recBackup.id);
+            auto *backupBtn = backupCard != nullptr
+                                  ? backupCard->findChild<QPushButton *>(
+                                        QStringLiteral("agentAutoExecutedUndoButton"))
+                                  : nullptr;
+            check(backupBtn != nullptr && backupBtn->isEnabled() &&
+                      backupBtn->text() == QStringLiteral("还原"),
+                  "#317 E5：BackupRestore 卡按钮文案为「还原」");
+            if (backupBtn != nullptr) backupBtn->click();
+            QCoreApplication::processEvents();
+            check(readText(optPath) == "fov:90\n" && backupBtn != nullptr &&
+                      !backupBtn->isEnabled() && backupBtn->text() == QStringLiteral("已还原"),
+                  "#317 E5：BackupRestore 还原文件并将按钮置为禁用「已还原」");
+
+            // 1b) BackupRestore 失败路径：不存在的 backupId 在卡片上显示失败原因且按钮保持可点。
+            AgentApprovalPolicy::AutoExecutedRecord recBackupFail = recBackup;
+            recBackupFail.id = QStringLiteral("e5-undo-backup-fail");
+            recBackupFail.undoHandle = QJsonObject{{QStringLiteral("backupId"), QStringLiteral("missing-backup-id")}};
+            controller->recordAutoExecutedForTest(recBackupFail);
+            QCoreApplication::processEvents();
+            AgentAutoExecutedCard *failCard = findAutoCard(recBackupFail.id);
+            auto *failBtn = failCard != nullptr
+                                ? failCard->findChild<QPushButton *>(
+                                      QStringLiteral("agentAutoExecutedUndoButton"))
+                                : nullptr;
+            if (failBtn != nullptr) failBtn->click();
+            QCoreApplication::processEvents();
+            auto *failErr = failCard != nullptr
+                                ? failCard->findChild<QLabel *>(
+                                      QStringLiteral("agentAutoExecutedError"))
+                                : nullptr;
+            check(failBtn != nullptr && failBtn->isEnabled() && failErr != nullptr &&
+                      !failErr->isHidden() && !failErr->text().isEmpty(),
+                  "#317 E5：还原失败在卡上显示原因且按钮不置为已还原");
+
+            // 2) LoaderRollback：准备真实加载器快照，改写版本 JSON 后点「还原」恢复原字节。
+            const QString loaderInst = QStringLiteral("mw-e5-loader-inst");
+            const QString loaderJsonPath = AppPaths::versionJsonPath(loaderInst);
+            QDir().mkpath(AppPaths::versionDir(loaderInst));
+            const QByteArray oldLoaderJson = "{\"id\":\"mw-e5-loader-inst\",\"inheritsFrom\":\"old-loader\"}\n";
+            writeText(loaderJsonPath, oldLoaderJson);
+            AgentLoaderTransaction::Record txRec;
+            QString txProblem;
+            check(AgentLoaderTransaction::prepare(
+                      loaderInst,
+                      QStringLiteral("versions/") + loaderInst + QLatin1Char('/') + loaderInst +
+                          QStringLiteral(".json"),
+                      oldLoaderJson, true, QStringLiteral("old-loader"),
+                      QStringLiteral("new-loader"), &txRec, &txProblem),
+                  "#317 E5：准备 LoaderRollback 真实快照", txProblem);
+            writeText(loaderJsonPath, "{\"id\":\"mw-e5-loader-inst\",\"inheritsFrom\":\"new-loader\"}\n");
+
+            AgentApprovalPolicy::AutoExecutedRecord recLoader;
+            recLoader.id = QStringLiteral("e5-undo-loader");
+            recLoader.sessionId = e5SessionId;
+            recLoader.instanceId = loaderInst;
+            recLoader.toolName = QStringLiteral("loader.attach");
+            recLoader.displayName = QStringLiteral("切换加载器");
+            recLoader.summary = QStringLiteral("已切换至 new-loader。");
+            recLoader.undoKind = AgentApprovalPolicy::UndoKind::LoaderRollback;
+            recLoader.undoHandle = QJsonObject{{QStringLiteral("recordId"), txRec.id}};
+            controller->recordAutoExecutedForTest(recLoader);
+            QCoreApplication::processEvents();
+            AgentAutoExecutedCard *loaderCard = findAutoCard(recLoader.id);
+            auto *loaderBtn = loaderCard != nullptr
+                                  ? loaderCard->findChild<QPushButton *>(
+                                        QStringLiteral("agentAutoExecutedUndoButton"))
+                                  : nullptr;
+            check(loaderBtn != nullptr && loaderBtn->text() == QStringLiteral("还原"),
+                  "#317 E5：LoaderRollback 卡按钮文案为「还原」");
+            if (loaderBtn != nullptr) loaderBtn->click();
+            QCoreApplication::processEvents();
+            check(readText(loaderJsonPath) == oldLoaderJson && loaderBtn != nullptr &&
+                      !loaderBtn->isEnabled() && loaderBtn->text() == QStringLiteral("已还原"),
+                  "#317 E5：LoaderRollback 恢复版本 JSON 并置按钮为「已还原」");
+
+            // 3) DiscardLoaderDir：构造派生加载器目录，点「撤销安装」调用 discardHalfInstalled 清理。
+            const QString targetLoaderId = QStringLiteral("fabric-loader-e5-discard");
+            const QString targetLoaderDir = AppPaths::versionDir(targetLoaderId);
+            QDir().mkpath(targetLoaderDir);
+            writeText(AppPaths::versionJsonPath(targetLoaderId),
+                      "{\"id\":\"fabric-loader-e5-discard\",\"inheritsFrom\":\"1.20.4\"}\n");
+            AgentApprovalPolicy::AutoExecutedRecord recDiscard;
+            recDiscard.id = QStringLiteral("e5-undo-discard");
+            recDiscard.sessionId = e5SessionId;
+            recDiscard.toolName = QStringLiteral("loader.install");
+            recDiscard.displayName = QStringLiteral("安装加载器");
+            recDiscard.summary = QStringLiteral("已安装加载器 fabric-loader-e5-discard。");
+            recDiscard.undoKind = AgentApprovalPolicy::UndoKind::DiscardLoaderDir;
+            recDiscard.undoHandle = QJsonObject{{QStringLiteral("targetVersionId"), targetLoaderId}};
+            controller->recordAutoExecutedForTest(recDiscard);
+            QCoreApplication::processEvents();
+            AgentAutoExecutedCard *discardCard = findAutoCard(recDiscard.id);
+            auto *discardBtn = discardCard != nullptr
+                                   ? discardCard->findChild<QPushButton *>(
+                                         QStringLiteral("agentAutoExecutedUndoButton"))
+                                   : nullptr;
+            check(discardBtn != nullptr && discardBtn->text() == QStringLiteral("撤销安装"),
+                  "#317 E5：DiscardLoaderDir 卡按钮文案为「撤销安装」");
+            if (discardBtn != nullptr) discardBtn->click();
+            QCoreApplication::processEvents();
+            check(!QFileInfo::exists(targetLoaderDir) && discardBtn != nullptr &&
+                      !discardBtn->isEnabled() && discardBtn->text() == QStringLiteral("已还原"),
+                  "#317 E5：DiscardLoaderDir 删除加载器目录并置按钮为「已还原」");
+
+            // 4) DeleteInstance：走启动器删除入口（桩模拟先取消、后确认），校验文案与状态。
+            QStringList deleteCalls;
+            bool allowDelete = false;
+            controller->setDeleteInstanceHandler([&](const QString &instName) {
+                deleteCalls.append(instName);
+                return allowDelete;
+            });
+            AgentApprovalPolicy::AutoExecutedRecord recDelete;
+            recDelete.id = QStringLiteral("e5-undo-delete");
+            recDelete.sessionId = e5SessionId;
+            recDelete.toolName = QStringLiteral("play.install");
+            recDelete.displayName = QStringLiteral("新建实例");
+            recDelete.summary = QStringLiteral("已自动创建实例「测试新实例」。");
+            recDelete.undoKind = AgentApprovalPolicy::UndoKind::DeleteInstance;
+            recDelete.undoHandle = QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("e5-new-inst")}};
+            controller->recordAutoExecutedForTest(recDelete);
+            QCoreApplication::processEvents();
+            AgentAutoExecutedCard *deleteCard = findAutoCard(recDelete.id);
+            auto *deleteBtn = deleteCard != nullptr
+                                  ? deleteCard->findChild<QPushButton *>(
+                                        QStringLiteral("agentAutoExecutedUndoButton"))
+                                  : nullptr;
+            check(deleteBtn != nullptr && deleteBtn->text() == QStringLiteral("删除此实例"),
+                  "#317 E5：DeleteInstance 卡按钮文案为「删除此实例」");
+            if (deleteBtn != nullptr) deleteBtn->click();  // 用户取消确认框
+            QCoreApplication::processEvents();
+            check(deleteCalls == QStringList{QStringLiteral("e5-new-inst")} &&
+                      deleteBtn != nullptr && deleteBtn->isEnabled(),
+                  "#317 E5：DeleteInstance 取消确认框后不标记已还原");
+            allowDelete = true;
+            if (deleteBtn != nullptr) deleteBtn->click();  // 用户确认删除
+            QCoreApplication::processEvents();
+            check(deleteCalls.size() == 2 && deleteBtn != nullptr &&
+                      !deleteBtn->isEnabled() && deleteBtn->text() == QStringLiteral("已还原"),
+                  "#317 E5：DeleteInstance 确认后调到删除入口并置为「已还原」");
+            controller->setDeleteInstanceHandler({});
+
+            // 5) 会话重载持久化：新建空会话清场后切回，卡片和还原状态都完整保留。
+            emit page->newSessionRequested();
+            QCoreApplication::processEvents();
+            check(page->findChildren<AgentAutoExecutedCard *>().isEmpty(),
+                  "#317 E5：切到新会话后旧会话的已自动执行卡清空");
+            controller->selectSessionForTest(e5SessionId);
+            QCoreApplication::processEvents();
+            AgentAutoExecutedCard *reloadedBackup = findAutoCard(recBackup.id);
+            AgentAutoExecutedCard *reloadedFail = findAutoCard(recBackupFail.id);
+            AgentAutoExecutedCard *reloadedDelete = findAutoCard(recDelete.id);
+            auto *reloadedBackupBtn = reloadedBackup != nullptr
+                                          ? reloadedBackup->findChild<QPushButton *>(
+                                                QStringLiteral("agentAutoExecutedUndoButton"))
+                                          : nullptr;
+            auto *reloadedFailBtn = reloadedFail != nullptr
+                                        ? reloadedFail->findChild<QPushButton *>(
+                                              QStringLiteral("agentAutoExecutedUndoButton"))
+                                        : nullptr;
+            auto *reloadedFailErr = reloadedFail != nullptr
+                                        ? reloadedFail->findChild<QLabel *>(
+                                              QStringLiteral("agentAutoExecutedError"))
+                                        : nullptr;
+            auto *reloadedDeleteBtn = reloadedDelete != nullptr
+                                          ? reloadedDelete->findChild<QPushButton *>(
+                                                QStringLiteral("agentAutoExecutedUndoButton"))
+                                          : nullptr;
+            check(reloadedBackupBtn != nullptr && !reloadedBackupBtn->isEnabled() &&
+                      reloadedBackupBtn->text() == QStringLiteral("已还原") &&
+                      reloadedDeleteBtn != nullptr && !reloadedDeleteBtn->isEnabled() &&
+                      reloadedFailBtn != nullptr && reloadedFailBtn->isEnabled() &&
+                      reloadedFailErr != nullptr && !reloadedFailErr->isHidden(),
+                  "#317 E5：重开会话后已自动执行卡、已还原禁用态与失败原因均完整保留");
+
+            QDir(backupInstDir).removeRecursively();
+            QDir(AppPaths::versionDir(loaderInst)).removeRecursively();
+            QDir(targetLoaderDir).removeRecursively();
+        }
+
+        // #317 E5 顺序：实时执行与重开会话后的消息、工具卡与「已自动执行」卡顺序完全一致；
+        // 「已自动执行」卡紧跟在同 call.id 的工具卡后，不再全部堆到会话末尾。
+        {
+            emit page->newSessionRequested();
+            QCoreApplication::processEvents();
+            controller->beginCrashIncidentForTest(QStringLiteral("mw-e5|crash.txt"));
+            controller->setPermissionMode(AgentPermissionMode::Full);
+
+            const auto captureStreamOrder = [page]() -> QStringList {
+                QStringList order;
+                const auto views = page->findChildren<AgentMessageView *>();
+                if (views.isEmpty()) return order;
+                QWidget *host = views.constFirst()->parentWidget();
+                auto *layout = host != nullptr ? qobject_cast<QVBoxLayout *>(host->layout()) : nullptr;
+                if (layout == nullptr) return order;
+                for (int i = 0; i < layout->count(); ++i) {
+                    QWidget *w = layout->itemAt(i) != nullptr ? layout->itemAt(i)->widget() : nullptr;
+                    if (auto *m = qobject_cast<AgentMessageView *>(w)) {
+                        order.append(QStringLiteral("msg:") + m->messageId());
+                    } else if (auto *t = qobject_cast<AgentToolCard *>(w)) {
+                        order.append(QStringLiteral("tool:") + t->cardId());
+                    } else if (auto *a = qobject_cast<AgentAutoExecutedCard *>(w)) {
+                        order.append(QStringLiteral("auto:") + a->cardId());
+                    }
+                }
+                return order;
+            };
+
+            // 第 1 轮：先只读取证，再在完全访问下自动批准计划，产出 toolCard + autoExecutedCard，随后模型给出回复。
+            Agent::ToolCall orderEvidence;
+            orderEvidence.id = QStringLiteral("mw-e5-order-ev");
+            orderEvidence.name = QStringLiteral("logs.tail");
+            orderEvidence.arguments = QJsonObject{{QStringLiteral("lines"), 5}};
+            Agent::ToolCall orderPlan;
+            orderPlan.id = QStringLiteral("mw-e5-order-plan");
+            orderPlan.name = QStringLiteral("workflow.submitPlan");
+            orderPlan.arguments = QJsonObject{
+                {QStringLiteral("goal"), QStringLiteral("检查顺序一致性")},
+                {QStringLiteral("steps"),
+                 QJsonArray{QJsonObject{{QStringLiteral("tool"), QStringLiteral("settings.set")},
+                                        {QStringLiteral("arguments"),
+                                         QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                                                     {QStringLiteral("value"), QStringLiteral("4096")}}},
+                                        {QStringLiteral("reason"), QStringLiteral("调内存")}},
+                            QJsonObject{{QStringLiteral("tool"), QStringLiteral("logs.tail")},
+                                        {QStringLiteral("arguments"), QJsonObject{}},
+                                        {QStringLiteral("reason"), QStringLiteral("查看日志")},
+                                        {QStringLiteral("verify"), true}}}}};
+            fake.script = {orderEvidence, orderPlan};
+            controller->sendForTest(QStringLiteral("第 1 轮：取证并给出修复计划"));
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "#317 E5 顺序：第 1 轮脚本化计划调用完成");
+
+            // 第 2 轮：普通只读工具调用 + 回复，用来验证第 1 轮的卡留在第 1 轮原位，不会沉到第 2 轮之后。
+            Agent::ToolCall orderLog;
+            orderLog.id = QStringLiteral("mw-e5-order-log");
+            orderLog.name = QStringLiteral("logs.tail");
+            orderLog.arguments = QJsonObject{{QStringLiteral("lines"), 10}};
+            fake.script = {orderLog};
+            controller->sendForTest(QStringLiteral("第 2 轮：再看日志"));
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "#317 E5 顺序：第 2 轮脚本化日志调用完成");
+            QCoreApplication::processEvents();
+
+            const QString orderSessionId = controller->currentSessionId();
+            const QStringList liveOrder = captureStreamOrder();
+            const qsizetype evToolIdx = liveOrder.indexOf(QStringLiteral("tool:mw-e5-order-ev"));
+            const qsizetype planToolIdx = liveOrder.indexOf(QStringLiteral("tool:mw-e5-order-plan"));
+            const qsizetype planAutoIdx = liveOrder.indexOf(QStringLiteral("auto:mw-e5-order-plan"));
+            const qsizetype logToolIdx = liveOrder.indexOf(QStringLiteral("tool:mw-e5-order-log"));
+            check(evToolIdx >= 0 && planToolIdx > evToolIdx && planAutoIdx == planToolIdx + 1 &&
+                      logToolIdx > planAutoIdx && logToolIdx < liveOrder.size() - 1,
+                  "#317 E5 顺序：实时流里已自动执行卡紧跟对应工具卡，且停在各自回合原位",
+                  liveOrder.join(QStringLiteral(" -> ")));
+
+            emit page->newSessionRequested();
+            QCoreApplication::processEvents();
+            controller->selectSessionForTest(orderSessionId);
+            QCoreApplication::processEvents();
+            const QStringList reloadedOrder = captureStreamOrder();
+            check(reloadedOrder == liveOrder,
+                  "#317 E5 顺序：重开会话后消息、工具卡与已自动执行卡的顺序与实时一致",
+                  QStringLiteral("live=[%1] reloaded=[%2]")
+                      .arg(liveOrder.join(QLatin1Char(',')), reloadedOrder.join(QLatin1Char(','))));
+        }
+
+        QObject::disconnect(autoConn);
+        controller->setPermissionMode(AgentPermissionMode::Auto);
+
     }
 
     // #280 C1-3：崩溃卡片判重、crashKey 补写、会话内进急救、回合结束新崩溃（含活动事务拦截）、
@@ -1924,10 +2508,8 @@ int MwAgentChecks(QApplication &app) {
               controller->currentSessionId());
 
         // (C) 新的崩溃（回合结束自动开始 new_crash，不弹卡，Auto-safe 保留且事务绑定清空，对话保留）。
-        auto *autoSafeButton =
-            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-        if (autoSafeButton != nullptr && !controller->autoSafeEnabledForTest()) {
-            autoSafeButton->click();
+        if (!controller->autoSafeEnabledForTest()) {
+            controller->setPermissionMode(AgentPermissionMode::Auto);
         }
         check(controller->autoSafeEnabledForTest(), "C1-3 新崩溃：先打开 Auto-safe");
         const QString beforeNewCrashIncident = controller->repairStateForTest().incidentId;
@@ -2048,10 +2630,8 @@ int MwAgentChecks(QApplication &app) {
               "C1-3 新问题：无审批卡、新 incidentId、计划清空、Auto-safe 保留并清事务绑定、对话保留、出定稿通知",
               afterNewProb.incidentReason + QLatin1Char('/') + noticeText());
 
-        // (F) general 会话内首次发现崩溃：并入当前处置、不换 incidentId、切 crash-rescue、出定稿通知。
+        // (F) 会话内首次发现崩溃：并入当前处置、不换 incidentId、系统提示不变、出定稿通知（#317 E3）。
         emit page->newSessionRequested();
-        QCoreApplication::processEvents();
-        controller->chooseSkillForTest(QStringLiteral("general"));
         QCoreApplication::processEvents();
         const QString genIncidentId = controller->repairStateForTest().incidentId;
         Agent::ToolCall snapInGeneral;
@@ -2066,16 +2646,15 @@ int MwAgentChecks(QApplication &app) {
         check(states.load(controller->currentSessionId(), &genAfter) &&
                   genAfter.incidentId == genIncidentId &&
                   genAfter.crashKey == expectedReportKey &&
-                  genAfter.skill == QStringLiteral("crash-rescue") &&
+                  genAfter.skill == QStringLiteral("general") &&
                   noticeText() == QStringLiteral("已按崩溃急救流程处理。"),
-              "C1-3 general→急救：写 crashKey、incidentId 不变、切 crash-rescue、出定稿通知",
+              "C1-3 发现崩溃：写 crashKey、incidentId 与系统提示不变、出定稿通知",
               genAfter.skill + QLatin1Char('/') + genAfter.crashKey + QLatin1Char('/') +
                   noticeText());
 
         // 收尾：滚掉前面测试开的事务、关闭 Auto-safe 并清理测试实例目录。
         AgentRepairTransactionStore().updateState(txId, QStringLiteral("rolled_back"), {}, nullptr);
         QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", false);
-        controller->chooseSkillForTest(QStringLiteral("general"));
         QCoreApplication::processEvents();
         QDir(instDir).removeRecursively();
     }

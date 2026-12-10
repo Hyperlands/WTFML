@@ -8,6 +8,8 @@
 
 #include "AgentController.hpp"
 
+#include "agent/AgentPlayToolEngine.hpp"
+
 #include "AgentControllerInternals.hpp"
 
 #include "AgentPage.hpp"
@@ -239,6 +241,11 @@ void AgentController::onSettingsSave() {
     AgentSettings::setRepairCasesEnabled(page->repairCases());
     if (m_toolEngine != nullptr) m_toolEngine->setStrictEgress(page->strictEgress());
     if (m_launcherTools != nullptr) m_launcherTools->setStrictEgress(page->strictEgress());
+    if (m_compositeEngine != nullptr) m_compositeEngine->setStrictEgress(page->strictEgress());
+    if (m_playTools != nullptr) m_playTools->setStrictEgress(page->strictEgress());
+    // 设置页改了严格外发：页面提示与挂起的那张审批卡都要跟着重算。
+    refreshPermissionModeUi();
+    resolvePendingApprovalIfAllowed(QStringLiteral("strict-egress"));
     m_profile = profile;
     refreshApiState();
     refreshSessions();

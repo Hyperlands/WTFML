@@ -40,21 +40,22 @@ enum class AgentWorkflowStage { Collect, AwaitPlanApproval, Execute, Verify, Rep
 class AgentWorkflow {
 public:
     void setSkill(const AgentSkill &skill);
-    /// 同一次处置内并入新内部模式（例如 general 对话中发现崩溃切进 crash-rescue）：
-    /// 只换技能定义，不重置当前计划、步序与证据。
-    void adoptSkill(const AgentSkill &skill);
     void setInstanceId(const QString &instanceId) { m_instanceId = instanceId; }
     AgentSkill skill() const { return m_skill; }
     /// 换了技能/实例：旧计划作废，证据保留（旧工具结果仍是事实）。
     void reset(const QString &reason = QString());
 
+    /// 本处置从一次崩溃开始（`crashKey` 非空）：完成闸要求先拿到崩溃现场。
+    /// 处置状态由控制器在落盘/载入 `AgentRepairState` 时同步过来（#317 E3）。
+    void setCrashKey(const QString &crashKey);
+    bool requiresCrashDiagnostics() const { return m_hasCrash; }
+
     AgentWorkflowStage stage() const { return m_stage; }
     QString stageName() const;
     /// 只供界面显示的阶段名；`stageName()` 是给模型和记录用的内部名。
     QString stageLabel() const;
-    /// 工作流是否在工作：除启动游戏（只由 HUD 发起、工具恰好是 `play.*`）之外都算，
-    /// 主入口 `general` 里也能提交计划、走完成闸。
-    bool active() const { return m_skill.id != QStringLiteral("play"); }
+    /// 工作流一直在工作：只剩一种会话，没有哪一种会话缺完成闸。
+    bool active() const { return true; }
     bool readOnly() const { return m_skill.readOnly; }
     bool requiresPlan() const { return m_skill.requiresPlan; }
 
@@ -131,6 +132,8 @@ private:
 
     AgentSkill m_skill;
     QString m_instanceId;
+    /// 本处置从崩溃开始（`crashKey` 非空）：完成闸要求碰过崩溃诊断。
+    bool m_hasCrash = false;
     AgentWorkflowStage m_stage = AgentWorkflowStage::Collect;
     QString m_goal;
     QList<AgentPlanStep> m_steps;
