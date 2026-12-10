@@ -14703,6 +14703,18 @@ Minecraft %2 / %3 %4</source>
             <source>、</source>
             <translation type="unfinished"></translation>
         </message>
+    <message>
+        <source>启动包装器</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>在 Java 命令前插入，留空表示不包装。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>含空格的路径要加双引号；参数里不能带双引号。留空表示不包装。</source>
+        <translation type="unfinished"></translation>
+    </message>
     </context>
     <context>
         <name>InstanceTransferController</name>
@@ -16579,6 +16591,33 @@ Minecraft %2 / %3 %4</source>
             <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
             <translation type="unfinished"></translation>
         </message>
+    <message>
+        <source>无法使用启动包装器：%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    </context>
+    <context>
+        <name>LaunchWrapper</name>
+    <message>
+        <source>包装参数里的双引号没有闭合。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>包装参数填了，但包装器程序为空。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>包装器程序含空格，请用双引号把路径包起来。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>包装参数里不能带双引号（不入 cmd 的反引号写法不存在）。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>包装器不存在：%1</source>
+        <translation type="unfinished"></translation>
+    </message>
     </context>
     <context>
         <name>LaunchHistory</name>
@@ -16792,6 +16831,18 @@ Minecraft %2 / %3 %4</source>
             <source>（空）</source>
             <translation type="unfinished"></translation>
         </message>
+    <message>
+        <source>启动包装器已保存，但这一行不能用：%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>已清除启动包装器。</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>已保存启动包装器：%1</source>
+        <translation type="unfinished"></translation>
+    </message>
     </context>
     <context>
         <name>ListRowDelegate</name>
@@ -20385,6 +20436,14 @@ Minecraft %2 / %3 %4</source>
             <source>源码与许可原文在 GitHub 上公开。</source>
             <translation type="unfinished"></translation>
         </message>
+    <message>
+        <source>启动包装器</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。</source>
+        <translation type="unfinished"></translation>
+    </message>
     </context>
     <context>
         <name>MainWindowUI</name>

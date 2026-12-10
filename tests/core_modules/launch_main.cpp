@@ -17,6 +17,7 @@ int main(int argc, char **argv) {
     runQuickPlayTests(metaDir);
     runErrorReportTests();
     runLaunchScriptExportTests();
+    runLaunchWrapperTests(sandbox);
     runNativesMarkerTests();
     runGameExitDiagnosisTests();
     runLaunchHistoryTests();

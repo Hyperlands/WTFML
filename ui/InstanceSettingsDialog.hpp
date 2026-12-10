@@ -109,6 +109,12 @@ public:
         std::optional<QString> windowMode;
         std::optional<int> windowWidth;
         std::optional<int> windowHeight;
+        /// 启动包装器（在 java 前面插的那条命令与参数）。
+        ///
+        /// NOTE: 和 `javaPath` 那条"空的「自定义」= 跟随全局"**方向相反**：这里的空串
+        /// 是一份**有值**的覆盖，意思是"这个实例不要包装器"（全局配了它也不要）。
+        /// 用户要回到"跟随全局"，走的是那一格旁边的档位下拉框（选「跟随全局」）。
+        std::optional<QString> launchWrapper;
     };
 
     /// 「窗口模式」那个下拉框里的一项：显示的字 + 存进 meta 的代号。
@@ -147,6 +153,8 @@ public:
         /// 「跟随全局（当前 854×480）」那一句。
         int windowWidth = 0;
         int windowHeight = 0;
+        /// 全局那一份启动包装器（空 = 全局也没配）。用来写「跟随全局（当前 …）」那句话。
+        QString launchWrapper;
     };
 
     /**
@@ -965,6 +973,9 @@ public:
     static QString xmxField() { return QStringLiteral("xmx"); }
     static QString xmsField() { return QStringLiteral("xms"); }
     static QString extraJvmArgsField() { return QStringLiteral("extraJvmArgs"); }
+    /// 「启动包装器」那一行的键名（= wtfml.meta 里的 `launchWrapper`，唯一出处见
+    /// `src/settings/EffectiveJavaSettings.cpp`；ui/ 那边各写一遍，`.` 里钉着）。
+    static QString launchWrapperField() { return QStringLiteral("launchWrapper"); }
     /// 「窗口模式」那两行。
     ///
     /// NOTE: 这三个串**就是 wtfml.meta 里那三个键名**（`src/settings/GameWindowSettings.cpp`
@@ -976,6 +987,8 @@ public:
     static QString windowWidthField() { return QStringLiteral("windowWidth"); }
     static QString windowHeightField() { return QStringLiteral("windowHeight"); }
 
+    /// 「高级选项 → 启动包装器」那一格。
+    static QString launchWrapperEditName() { return QStringLiteral("instanceLaunchWrapperEdit"); }
     static QString javaPathEditName() { return QStringLiteral("instanceJavaPathEdit"); }
     static QString javaRuntimeComboName() { return QStringLiteral("instanceJavaRuntimeCombo"); }
     void setJavaRuntimeChoices(const QMap<int, QStringList> &choices);
@@ -2479,6 +2492,8 @@ private:
     MemorySlider *m_memoryMaxSlider = nullptr;
     QSpinBox *m_memoryMinSpin = nullptr;
     QLineEdit *m_extraJvmArgsEdit = nullptr;
+    /// 「高级选项 → 启动包装器」那一格（和上面那一格同一个形状：有档位、可覆盖）。
+    QLineEdit *m_launchWrapperEdit = nullptr;
     /// 「窗口模式」那一行。**项是调用方灌的**（构造参数 windowModes），
     /// 这里只有一个框；档位那一列以 itemData 存**代号字符串**，override() 直接把它读出来。
     QComboBox *m_windowModeCombo = nullptr;

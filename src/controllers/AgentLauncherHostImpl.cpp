@@ -786,6 +786,7 @@ bool AgentLauncherHostImpl::settings(AgentHostSettings *settings, QString *probl
     values.insert(QStringLiteral("memory.xms"), m_owner->m_javaSettings->xms());
     values.insert(QStringLiteral("java.autoSelect"), m_owner->m_javaSettings->autoSelectJava());
     values.insert(QStringLiteral("args.extraJvm"), m_owner->m_javaSettings->extraJvmArgs());
+    values.insert(QStringLiteral("launch.wrapper"), m_owner->m_settings->launchWrapper());
     values.insert(QStringLiteral("launch.afterLaunch"),
                   LauncherSettings::behaviourKey(m_owner->m_settings->launcherBehaviour()));
     values.insert(QStringLiteral("launch.showGameLog"), m_owner->m_settings->showGameLog());
@@ -799,6 +800,7 @@ bool AgentLauncherHostImpl::settings(AgentHostSettings *settings, QString *probl
                               QStringLiteral("java.autoSelect"),
                               QStringLiteral("java.path"),
                               QStringLiteral("args.extraJvm"),
+                              QStringLiteral("launch.wrapper"),
                               QStringLiteral("launch.afterLaunch"),
                               QStringLiteral("launch.showGameLog"),
                               QStringLiteral("launch.processPriority")};
@@ -825,6 +827,8 @@ bool AgentLauncherHostImpl::applySetting(const QString &key, const QJsonValue &v
         m_owner->m_javaSettings->save();
     } else if (key == QStringLiteral("args.extraJvm")) {
         m_owner->m_javaSettings->setExtraJvmArgs(value.toString());
+    } else if (key == QStringLiteral("launch.wrapper")) {
+        m_owner->m_settings->setLaunchWrapper(value.toString());
     } else if (key == QStringLiteral("launch.afterLaunch")) {
         m_owner->m_settings->setLauncherBehaviour(
             LauncherSettings::behaviourFromKey(value.toString()));

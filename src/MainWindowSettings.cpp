@@ -157,6 +157,12 @@ void MainWindow::applySettingsToUi() {
 
     // ---------- JVM 参数 ----------
     m_ui->getExtraJvmArgsEdit()->setPlainText(m_javaSettings->extraJvmArgs());
+    // 启动包装器：**挡信号**再灌。这一格是"失焦即存"，灌值不算用户改的 —— 不挡的话
+    // 打开设置页本身就等于替用户写一次盘（同一条规矩见别的灌值处）。
+    if (QLineEdit *wrapper = m_ui->getLaunchWrapperEdit()) {
+        const QSignalBlocker blockWrapper(wrapper);
+        wrapper->setText(m_settings->launchWrapper());
+    }
 
     // ---------- 外观 ----------
     // NOTE: 条上那行字不归设置管（UI 问题 #3）：它固定是商标 `TitleBar::defaultBrandText()`。
@@ -687,4 +693,8 @@ void MainWindow::onCurseForgeApiKeyEdited() {
 
 void MainWindow::onApplyExtraJvmArgsClicked() {
     m_launcherPreferences->applyExtraJvmArgs();
+}
+
+void MainWindow::onApplyLaunchWrapper() {
+    m_launcherPreferences->applyLaunchWrapper(m_ui->getLaunchWrapperEdit()->text());
 }

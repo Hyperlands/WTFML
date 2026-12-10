@@ -19,6 +19,7 @@
 
 #include "../settings/EffectiveJavaSettings.hpp"
 #include "../settings/GameWindowSettings.hpp"
+#include "LaunchWrapper.hpp"
 #include "ProcessPriority.hpp"
 #include "QuickPlay.hpp"
 
@@ -198,7 +199,9 @@ public:
      * @param accountUuid 这次启动用的 UUID。空 = 调用方没给（测试、离线时也可能是正随机值）。
      * @param priority 给这个游戏进程设的 CPU 优先级。默认 Normal（= 不设也一样的结果），
      * 见 ProcessPriority 那段 NOTE：这里**没有**"不设置"这一档，每次都会显式设一遍。
-     * 非 Windows 平台上这个参数被忽略（没有任何等价物）。
+     * @param wrapper 这一次启动要不要在 java 前面插一条包装命令（`LaunchWrapper::Command`）。
+     * 默认空 = 不插，和从前逐字一致。判据（空、引号、程序不存在）在这个函数**之前**由
+     * `LaunchWrapper::resolve()` 判完：走到这儿的要么是一份能用的，要么是"没配"。
      * @return **这次会话的 id**（> 0）；没能起来时返回 0。
      *
      * NOTE: 返回值就是会话号 —— 语义是 `sessionId > 0` 就等于"进程真的
@@ -213,7 +216,8 @@ public:
     int startGame(const QStringList &arguments, const EffectiveJavaSettings &settings,
                   const QString &versionId, const QString &displayName = QString(),
                   const QString &accountName = QString(), const QString &accountUuid = QString(),
-                  ProcessPriority priority = ProcessPriority::Normal);
+                  ProcessPriority priority = ProcessPriority::Normal,
+                  const LaunchWrapper::Command &wrapper = LaunchWrapper::Command());
 
     /**
      * @brief 现在有哪些游戏进程**真的在跑**。

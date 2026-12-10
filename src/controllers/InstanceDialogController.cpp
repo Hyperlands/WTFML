@@ -252,6 +252,7 @@ InstanceSettingsDialog::Override toDialogOverride(
     to.xms = from.xms;
     to.autoMemory = from.autoMemory;
     to.extraJvmArgs = from.extraJvmArgs;
+    to.launchWrapper = from.launchWrapper;
     if (window.mode.has_value()) {
         to.windowMode = gameWindowModeToken(*window.mode);
     }
@@ -260,13 +261,18 @@ InstanceSettingsDialog::Override toDialogOverride(
     return to;
 }
 
-InstanceSettingsDialog::GlobalValues toDialogGlobal(const EffectiveJavaSettings &from) {
+/// @param wrapper 全局那一份启动包装器（`LauncherSettings::launchWrapper()`）。它**不在**
+/// `EffectiveJavaSettings` 里：那一份是 Java 运行时那几项，包装器是启动器的偏好
+/// （和进程优先级同一层）。叫这一层多收一个参数，比让 settings 那两层互相认识便宜。
+InstanceSettingsDialog::GlobalValues toDialogGlobal(const EffectiveJavaSettings &from,
+                                                    const QString &wrapper) {
     InstanceSettingsDialog::GlobalValues to;
     to.javaPath = from.javaPath;
     to.xmx = from.xmx;
     to.xms = from.xms;
     to.autoMemory = from.autoMemory;
     to.extraJvmArgs = from.extraJvmArgs;
+    to.launchWrapper = wrapper;
     return to;
 }
 
@@ -562,7 +568,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     const JavaSettingsOverride current = javaOverrideFromJson(instanceMeta);
     // 第二个参数是**目录名**（改名要改的就是它），第一个是显示名（页眉上那行字）——
     // 两个值可以不一样（自定义名、拼进去的加载器名），页面上是分开的两行。
-    InstanceSettingsDialog::GlobalValues global = toDialogGlobal(m_owner->m_javaSettings->effective());
+    InstanceSettingsDialog::GlobalValues global = toDialogGlobal(
+        m_owner->m_javaSettings->effective(), m_owner->m_settings->launchWrapper());
     // 全局那一档窗口（模式 + 分辨率）：窗口那两行的「跟随全局（当前 …）」写的就是这一份。
     const GameWindowSettings globalWindow = m_owner->m_settings->gameWindowSettings();
     global.windowMode = gameWindowModeToken(globalWindow.mode);
