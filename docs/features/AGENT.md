@@ -776,7 +776,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 ./build/verification-mingw13/tests/verify_agent.exe            # 核心域（CTest wtfml.core-agent）
 ./build/verification-mingw13/tests/ui_check/ui_check_agent.exe # 页面（wtfml.ui-agent）
 ./build/verification-mingw13/tests/mw_check/mw_check_agent.exe # 真主窗口（wtfml.main-window-agent）
-pwsh tools/check-agent-release.ps1                             # 发布检查
+pwsh tools/check-agent-release.ps1                             # 发布检查（CTest wtfml.agent-release，CI repo-rules 也跑）
 ```
 
 不联网、不写真实用户目录；每个用例独立 `QTemporaryDir` + 隔离 QSettings；`AgentPaths` 用 `wtfml.testAgentDataDir` 重定向。

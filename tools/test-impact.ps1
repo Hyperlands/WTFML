@@ -26,7 +26,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'ui-hud' = @('ui-hud', 'surface-sweep')
         'agent-window' = @('main-window-agent')
         'hud-window' = @('hud-window')
-        runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry')
+        runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry', 'agent-release')
         ui = @('ui-refresh', 'install-layout', 'lifecycle', 'input-widths', 'window-size', 'files-rows',
                'ui-daily-quote', 'ui-long-instance-name', 'surface-sweep', 'fold-motion', 'loading-state',
                'design-defaults', 'group-editor', 'window-motion', 'launch-card', 'upgrade-report'); theme = @('theme')

@@ -55,7 +55,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Check doc links, repo layout, surface registry and i18n guard
+      - name: Check doc links, repo layout, surface registry, agent release and i18n guard
         shell: pwsh
         run: |
           ./tools/check-doc-links.ps1
@@ -63,6 +63,9 @@ jobs:
           ./tools/check-repo-layout.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tools/check-surface-registry.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # 提示词/知识文件预算、审批闸调用点、危险开关默认值
+          ./tools/check-agent-release.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 界面中文必须包在 tr() 里才翻得出来；基线见 tools/i18n-baseline.txt
           ./tools/check-i18n.ps1
