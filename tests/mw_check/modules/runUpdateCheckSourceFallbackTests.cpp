@@ -618,12 +618,15 @@ void runUpdateCheckSourceFallbackTests() {
             const QByteArray sha = hStale.sha1.toLower().toUtf8();
             const QString project = QStringLiteral("STALEMOD");
             const int cfModId = 9301;
-            // 反查：两家都认得出它。Modrinth 那一份**带 `id`** —— 不带的话缓存里那一条没有
-            // 版本元数据，「检查更新」那一趟的 `requireVersionMetadata` 会把它重查一遍
-            // （那是另一件事；这一节要量的是"缓存命中也照样问 Modrinth"）。
+            // 反查：两家都认得出它。Modrinth 那一份**带 `project_id`**（反查那一层按它认
+            // 身份，空着的直接跳过 —— 只在 `id` 里写版本号是不行的），也带 `id`（缓存里
+            // 那一条没有版本元数据的话，「检查更新」那一趟的 `requireVersionMetadata` 会把它
+            // 重查一遍；这一节要量的是"缓存命中也照样问 Modrinth"）。
             api.modrinthReply =
                 QByteArrayLiteral("{\"") + sha +
-                QByteArrayLiteral("\":{\"id\":\"STALEV1\",\"version_number\":\"1.0\","
+                QByteArrayLiteral("\":{\"id\":\"STALEV1\",\"project_id\":\"") +
+                project.toUtf8() +
+                QByteArrayLiteral("\",\"version_number\":\"1.0\","
                                   "\"files\":[{\"hashes\":{\"sha1\":\"") +
                 sha +
                 QByteArrayLiteral("\",\"sha512\":\"s1\"},\"url\":\"https://cdn.modrinth.com/"
