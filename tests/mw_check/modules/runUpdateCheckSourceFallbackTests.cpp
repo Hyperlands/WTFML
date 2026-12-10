@@ -592,6 +592,160 @@ void runUpdateCheckSourceFallbackTests() {
         QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, idV));
         QApplication::processEvents();
     }
+
+    // ---------- ⑥ 两家都认得同一个文件：盘上缓存里得是**两条**身份（#354）----------
+    //
+    // 形状就是那几个真模组：CurseForge 上的最新版**就是盘上这一版**，而 Modrinth 上已经有
+    // 新版。反查那一趟两家都认得出它，但缓存里只留一条（后写进去的 CurseForge）的话，
+    // 下一趟「检查更新」就去问 CurseForge，答「已是最新」—— 用户永远看不到那个 ↑。
+    // 这里用**一个全新的实例**（干净的缓存键）把两趟都跑一遍：第一趟现场算哈希，第二趟
+    // 全从盘上那份读。实例目录名用清单里真有的 `1.20.1`（同 T24 那一段：凭空的版本号在
+    // 清单已拉到的那台机器上会被当成“认不出来”）。
+    {
+        const QString idCache = QStringLiteral("1.20.1");
+        makeInstalledVersion(versionsDir, idCache);
+        makeVersionMeta(versionsDir, idCache,
+                        QByteArrayLiteral("{\"loaderName\":\"Fabric\",\"loaderVersion\":\"0.15.11\"}"));
+        const QString dirCache = AppPaths::versionDir(idCache);
+        const QString staleJar = dirCache + QStringLiteral("/mods/盘上就是CF最新.jar");
+        writeFileAt(staleJar, QByteArrayLiteral("T32-CACHE-KEEPS-BOTH-SOURCES"));
+        ModpackExport::FileHashes hStale;
+        QString staleError;
+        const bool staleHashed =
+            ModpackExport::hashFile(staleJar, true, &hStale, &staleError) && hStale.fingerprintOk;
+        check(staleHashed, "T32.6 那个夹具算出了 sha1 + 指纹", staleError);
+        if (staleHashed) {
+            const QByteArray sha = hStale.sha1.toLower().toUtf8();
+            const QString project = QStringLiteral("STALEMOD");
+            const int cfModId = 9301;
+            // 反查：两家都认得出它。Modrinth 那一份**带 `id`** —— 不带的话缓存里那一条没有
+            // 版本元数据，「检查更新」那一趟的 `requireVersionMetadata` 会把它重查一遍
+            // （那是另一件事；这一节要量的是"缓存命中也照样问 Modrinth"）。
+            api.modrinthReply =
+                QByteArrayLiteral("{\"") + sha +
+                QByteArrayLiteral("\":{\"id\":\"STALEV1\",\"version_number\":\"1.0\","
+                                  "\"files\":[{\"hashes\":{\"sha1\":\"") +
+                sha +
+                QByteArrayLiteral("\",\"sha512\":\"s1\"},\"url\":\"https://cdn.modrinth.com/"
+                                  "data/stale.jar\",\"filename\":\"盘上就是CF最新.jar\","
+                                  "\"size\":29}]}}");
+            api.modrinthProjectsReply =
+                QByteArrayLiteral("[{\"id\":\"") + project.toUtf8() +
+                QByteArrayLiteral("\",\"title\":\"盘上就是CF最新\",\"slug\":\"stale\","
+                                  "\"description\":\"两边都认得，CF 那边还没发新版\","
+                                  "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"]}]");
+            api.curseForgeReply =
+                QByteArrayLiteral("{\"data\":{\"exactMatches\":[{\"id\":93011,\"file\":{"
+                                  "\"id\":93011,\"modId\":") +
+                QByteArray::number(cfModId) +
+                QByteArrayLiteral(",\"displayName\":\"stale\",\"fileName\":\"盘上就是CF最新.jar\","
+                                  "\"fileFingerprint\":") +
+                QByteArray::number(hStale.fingerprint) +
+                QByteArrayLiteral(",\"fileLength\":29,\"isAvailable\":true,\"downloadUrl\":null,"
+                                  "\"hashes\":[]}}],\"unmatchedFingerprints\":[]}}");
+            api.curseForgeModsReply =
+                QByteArrayLiteral("{\"data\":[{\"id\":") + QByteArray::number(cfModId) +
+                QByteArrayLiteral(",\"name\":\"盘上就是CF最新\",\"slug\":\"stale\","
+                                  "\"summary\":\"两边都认得\","
+                                  "\"logo\":{\"thumbnailUrl\":\"https://media.forgecdn.net/t.png\","
+                                  "\"url\":\"https://media.forgecdn.net/u.png\"}}]}");
+            // CurseForge 的版本列表：**只有盘上这一版** ⇒ 问它只会答「已是最新」。
+            api.curseForgeVersionListByMod.insert(
+                QString::number(cfModId),
+                QByteArrayLiteral("{\"data\":[{\"id\":93011,\"displayName\":\"1.0 for Fabric 1.20.1\","
+                                  "\"fileName\":\"盘上就是CF最新.jar\","
+                                  "\"fileDate\":\"2026-10-08T00:00:00Z\",\"releaseType\":1,"
+                                  "\"downloadCount\":100,\"gameVersions\":[\"1.20.1\",\"Fabric\"],"
+                                  "\"fileLength\":29,\"hashes\":[{\"algo\":1,\"value\":\"") +
+                    sha +
+                    QByteArrayLiteral("\"}],\"downloadUrl\":\"https://edge.forgecdn.net/files/stale-1.0.jar\"}]}"));
+            // 批量那一发：这个 sha1 的「最新版」是 1.1（Modrinth 上先发布的那一版）。
+            api.modrinthVersionFilesUpdateReply =
+                QByteArrayLiteral("{\"") + sha +
+                QByteArrayLiteral("\":{\"id\":\"STALEV2\",\"version_number\":\"1.1\","
+                                  "\"date_published\":\"2026-12-05T00:00:00Z\","
+                                  "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"],"
+                                  "\"files\":[{\"hashes\":{\"sha1\":"
+                                  "\"ffffffffffffffffffffffffffffffffffffffff\","
+                                  "\"sha512\":\"s2\"},\"url\":\"https://cdn.modrinth.com/"
+                                  "data/stale-1.1.jar\",\"filename\":\"盘上就是CF最新-1.1.jar\","
+                                  "\"size\":29,\"primary\":true}]}}");
+            api.modrinthVersionFilesUpdateDelayMs = 0;
+
+            MainWindow w;
+            w.show();
+            QApplication::processEvents();
+            InstanceUpdateCheckController *controller = nullptr;
+            for (auto *child : w.children())
+                if (auto *candidate = dynamic_cast<InstanceUpdateCheckController *>(child)) controller = candidate;
+            QTimer::singleShot(0, [&] {
+                auto *host = currentPageOverlay();
+                auto *page = host ? host->findChild<InstanceSettingsDialog *>() : nullptr;
+                if (!page || !controller) return;
+                const auto runCheck = [&](const std::function<void()> &start) {
+                    const int before = messagesSnapshot().size();
+                    start();
+                    check(pumpUntil([&] {
+                             return countOccurrences(messagesSnapshot().mid(before),
+                                                     QStringLiteral("更新检测（")) > 0;
+                         }, 20000),
+                          "T32.6 这一趟检查收尾（写出「更新检测（…）」那一行）");
+                    return messagesSnapshot().mid(before);
+                };
+                const auto askedFor = [&](int from, const QByteArray &wanted) {
+                    for (int i = from; i < api.requests.size() && i < api.bodies.size(); ++i) {
+                        if (api.bodies.at(i).toLower().contains(wanted.toLower())) return true;
+                    }
+                    return false;
+                };
+
+                QStringList lines = runCheck([&] { page->showPage(QStringLiteral("mod")); });
+                check(lines.join(QLatin1Char('\n')).contains(QStringLiteral("有新版本 1.1")),
+                      "★★ T32.6 第一趟（盘上还没有缓存）判出「有新版本 1.1」",
+                      lines.join(QStringLiteral(" / ")));
+
+                // 第二趟：同一个实例、同一批文件 —— 反查那一趟这一次**全是盘上缓存命中**。
+                const int lookupsBefore = api.count(QStringLiteral("modrinth-version-files"));
+                const int fingerprintsBefore = api.count(QStringLiteral("curseforge-fingerprints"));
+                const int batchesBefore = api.count(QStringLiteral("modrinth-version-files-update"));
+                const int listsBefore = api.count(QStringLiteral("curseforge-mod-files"));
+                const int from = api.requests.size();
+                lines = runCheck([&] {
+                    QMetaObject::invokeMethod(page, "checkUpdatesRequested", Qt::DirectConnection);
+                });
+                check(api.count(QStringLiteral("modrinth-version-files")) == lookupsBefore &&
+                          api.count(QStringLiteral("curseforge-fingerprints")) == fingerprintsBefore,
+                      "★★ T32.6 第二趟**一个哈希都没重算重问**（身份全在盘上那份缓存里）",
+                      QStringLiteral("sha1 反查 %1→%2，指纹反查 %3→%4")
+                          .arg(lookupsBefore)
+                          .arg(api.count(QStringLiteral("modrinth-version-files")))
+                          .arg(fingerprintsBefore)
+                          .arg(api.count(QStringLiteral("curseforge-fingerprints"))));
+                check(api.count(QStringLiteral("modrinth-version-files-update")) == batchesBefore + 1 &&
+                          askedFor(from, sha),
+                      "★★ T32.6 而它照旧问了 Modrinth 的批量那一发、正文里带着这个 sha1"
+                      "（#354 的落点：缓存里只剩 CurseForge 一条时这一发根本不发）",
+                      QStringLiteral("批量那一发 %1→%2")
+                          .arg(batchesBefore)
+                          .arg(api.count(QStringLiteral("modrinth-version-files-update"))));
+                check(api.count(QStringLiteral("curseforge-mod-files")) == listsBefore,
+                      "T32.6 这一趟没去问 CurseForge 的版本列表（Modrinth 答得出来）",
+                      QStringLiteral("版本列表 %1→%2")
+                          .arg(listsBefore)
+                          .arg(api.count(QStringLiteral("curseforge-mod-files"))));
+                const QString cachedResult = lines.join(QLatin1Char('\n'));
+                check(cachedResult.contains(QStringLiteral("有新版本 1.1")) &&
+                          !cachedResult.contains(QStringLiteral("已是最新")),
+                      "★★ T32.6 第二趟（缓存命中）的结论还是「有新版本 1.1」—— CurseForge 上那份"
+                      "就是盘上这一版，以前从缓存里读出来只剩它一条 ⇒ 这里写的是「已是最新」",
+                      lines.join(QStringLiteral(" / ")));
+                host->closeOverlay();
+            });
+            QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
+                                      Q_ARG(QString, idCache));
+            QApplication::processEvents();
+        }
+    }
     restoreSettings();
     check(AppPaths::minecraftDir() == originalDir, "T32.9 数据根目录换回来了");
 }

@@ -19,6 +19,8 @@
 #include <QSaveFile>
 #include <QSet>
 
+#include <algorithm>
+
 #include "../net/HttpClient.hpp"
 #include "ModpackExport.hpp"
 #include "ModpackImport.hpp"
@@ -40,6 +42,14 @@ const QByteArray kUserAgent = QByteArrayLiteral("WTFML");
 /// 层不许 include ui/ —— 所以这儿只认后缀的样子，和 `isLookupCandidate()` 同一句老实话。
 const char *kDisabledSuffix = ".disabled";
 
+/// 同一个文件两家都认出来时的**来源优先级**（小的在前）：Modrinth 优先。
+///
+/// 一个数字就够了 —— 只有这两家（`ResourceCatalog::Source`）。它的两个用途读的是同一
+/// 一句：写盘时把身份按它排（`saveCache()`），界面那一侧按它挑（`preferredByPath()`）。
+int sourceRank(ResourceCatalog::Source source) {
+    return source == ResourceCatalog::Source::Modrinth ? 0 : 1;
+}
+
 /// 盘上那份缓存里的一行（见 .hpp 里【结果留一份在盘上】那段）。
 ///
 /// 键是**身份路径**（摘掉「禁用」那四个字之后的绝对路径）：用户点一下开关只是把文件改了
@@ -47,14 +57,19 @@ const char *kDisabledSuffix = ".disabled";
 /// 大小和修改时间**单独存两栏**，不拼进键里：读的时候要的是"这个文件还是不是原来那一份"，
 /// 拼进键里就变成"再来一份新的吧"（同一个意思，但每一栏都要自己解析回来）。
 struct CacheEntry {
+    /// 这个文件认出来的那些身份（空 = **问过了、这两家都没有**）。
+    ///
+    /// 两条 = 两家都认得它。这个文件本身只有一个 sha1，但两家的号 / 图标 / 版本元数据
+    /// 各是各的，所以按身份存 —— 只存一条的话，下一次「检查更新」就只问那一家（#354）。
+    struct Identity {
+        ResourceCatalog::Hit hit;
+        ResourceCatalog::VersionEntry currentVersion;
+    };
+    QList<Identity> identities;
     qint64 size = 0;
     qint64 mtimeMs = 0;
     /// 这个文件的 sha1（`Found::sha1`，实例设置那个「检查更新」要的就是它）。
     QString sha1;
-    /// 认出来了（假 = **问过了、这两家都没有**）—— 见 .hpp 里那条 NOTE。
-    bool found = false;
-    ResourceCatalog::Hit hit;
-    ResourceCatalog::VersionEntry currentVersion;
 };
 
 /// 摘掉「禁用」那四个字（`X.jar.disabled` → `X.jar`）。摘不动就原样回。
@@ -72,16 +87,14 @@ bool sameFile(const CacheEntry &entry, const QFileInfo &info) {
 }
 
 /// 把这个文件填成缓存里的一行。调用方保证 `info` 是刚问过的。
-CacheEntry entryFor(const QFileInfo &info, const QString &sha1, bool found,
-                    const ResourceCatalog::Hit &hit,
-                    const ResourceCatalog::VersionEntry &version = {}) {
+CacheEntry entryFor(const QFileInfo &info, const QString &sha1, const QList<Found> &found) {
     CacheEntry entry;
     entry.size = info.size();
     entry.mtimeMs = info.lastModified().toMSecsSinceEpoch();
     entry.sha1 = sha1;
-    entry.found = found;
-    entry.hit = hit;
-    entry.currentVersion = version;
+    for (const Found &item : found) {
+        entry.identities.append(CacheEntry::Identity{item.hit, item.currentVersion});
+    }
     return entry;
 }
 
@@ -89,6 +102,12 @@ CacheEntry entryFor(const QFileInfo &info, const QString &sha1, bool found,
 bool cacheEnabled(const Options &options) {
     return !options.cacheDir.isEmpty() && !options.cacheKey.isEmpty();
 }
+
+/// 这一份缓存格式的版本号。与上面 `loadCache()` 里那道闸是同一件事的两头。
+///
+/// 1 → 2 的那一次：一行从"一个身份"变成"一组身份"（#354 —— 两家都认得同一个文件时，
+/// 1 只留下后写进去的那一家）。
+constexpr int kCacheVersion = 2;
 
 /// 读盘上那份。读不动（没有 / 坏了 / 没开缓存）一律回**空表** —— 缓存读不出来只说明这一趟
 /// 要多问几发，不是错。**读这一路上一个字节都不写**（写坏的那份留给下一次保存覆盖掉）。
@@ -110,8 +129,14 @@ QHash<QString, CacheEntry> loadCache(const Options &options) {
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
         return out;
     }
-    const QJsonObject files =
-        document.object().value(QStringLiteral("files")).toObject();
+    const QJsonObject root = document.object();
+    // 版本对不上 ⇒ 整份当没有。**别**宽容读 v1：那一版一行只留下"后写进去的那家"，
+    // 而它通常是 CurseForge（#354）—— 宽容读等于把那个 bug 原样留着，而且再也等不到
+    // 修复（那些文件不会自己变）。重查一遍的代价是那一趟读一遍 jar，一次性。
+    if (root.value(QStringLiteral("version")).toInt() != kCacheVersion) {
+        return out;
+    }
+    const QJsonObject files = root.value(QStringLiteral("files")).toObject();
     for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
         if (!it.value().isObject()) {
             continue;
@@ -122,14 +147,21 @@ QHash<QString, CacheEntry> loadCache(const Options &options) {
         entry.mtimeMs =
             static_cast<qint64>(object.value(QStringLiteral("mtime")).toDouble());
         entry.sha1 = object.value(QStringLiteral("sha1")).toString();
-        // **没有 `hit` 那一栏 = 问过了、没有**（见 .hpp 里那条 NOTE）。
-        const QJsonValue hitValue = object.value(QStringLiteral("hit"));
-        if (hitValue.isObject()) {
-            entry.found = true;
-            entry.hit = ResourceCatalog::hitFromJson(hitValue.toObject());
+        // **空数组 = 问过了、没有**（见 .hpp 里那条 NOTE）。
+        for (const QJsonValue &value : object.value(QStringLiteral("identities")).toArray()) {
+            if (!value.isObject()) {
+                continue;
+            }
+            const QJsonObject identity = value.toObject();
+            CacheEntry::Identity item;
+            item.hit = ResourceCatalog::hitFromJson(identity.value(QStringLiteral("hit")).toObject());
+            if (item.hit.projectId.isEmpty()) {
+                continue; // 没有项目号的不算身份（写坏的那一份只少一条，不整份丢掉）
+            }
             const auto versions = ResourceCatalog::parseVersions(QJsonDocument(
-                QJsonArray{object.value(QStringLiteral("currentVersion"))}).toJson());
-            if (!versions.isEmpty()) entry.currentVersion = versions.first();
+                QJsonArray{identity.value(QStringLiteral("currentVersion"))}).toJson());
+            if (!versions.isEmpty()) item.currentVersion = versions.first();
+            entry.identities.append(item);
         }
         out.insert(it.key(), entry);
     }
@@ -158,6 +190,18 @@ bool isLookupCandidate(const QString &path) {
     }
     return name.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive) ||
            name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive);
+}
+
+QHash<QString, Found> preferredByPath(const QList<Found> &found) {
+    QHash<QString, Found> out;
+    for (const Found &entry : found) {
+        const auto existing = out.constFind(entry.path);
+        if (existing == out.constEnd() ||
+            sourceRank(entry.hit.source) < sourceRank(existing.value().hit.source)) {
+            out.insert(entry.path, entry);
+        }
+    }
+    return out;
 }
 
 namespace {
@@ -462,10 +506,13 @@ void saveCache(const Options &options, const QStringList &paths, const Result &r
     if (!cacheEnabled(options)) {
         return;
     }
-    // 这一趟真问出来的那些：路径 → 结论（只在"问到底了"的前提下才记阴性）。
-    QHash<QString, Found> foundByPath;
+    // 这一趟真问出来的那些：路径 → 结论表（只在"问到底了"的前提下才记阴性）。
+    //
+    // 用列表而不是单条：两家都认得同一个文件时 `result.found` 里那个路径有两条，
+    // 只留一条就是把 Modrinth 或 CurseForge 之一抹掉（#354 的那个 bug）。
+    QHash<QString, QList<Found>> foundByPath;
     for (const Found &found : result.found) {
-        foundByPath.insert(identityPath(found.path), found);
+        foundByPath[identityPath(found.path)].append(found);
     }
     const bool complete = result.problem.isEmpty();
 
@@ -489,8 +536,8 @@ void saveCache(const Options &options, const QStringList &paths, const Result &r
         const QString identity = identityPath(path);
         const auto found = foundByPath.constFind(identity);
         if (found != foundByPath.constEnd()) {
-            merged.insert(identity, entryFor(info, found.value().sha1, true, found.value().hit,
-                                            found.value().currentVersion));
+            // 同一个文件的几条身份共用一个 sha1（就是那个文件的），取第一条那个值。
+            merged.insert(identity, entryFor(info, found.value().first().sha1, found.value()));
             continue;
         }
         // 这一趟里没有它 ⇒ 两种可能：① 刚从盘上那份命中的（原样留着，别去动它）；
@@ -500,7 +547,7 @@ void saveCache(const Options &options, const QStringList &paths, const Result &r
             continue;
         }
         if (complete) {
-            merged.insert(identity, entryFor(info, QString(), false, ResourceCatalog::Hit()));
+            merged.insert(identity, entryFor(info, QString(), {}));
         }
     }
 
@@ -512,9 +559,18 @@ void saveCache(const Options &options, const QStringList &paths, const Result &r
         if (!it.value().sha1.isEmpty()) {
             object.insert(QStringLiteral("sha1"), it.value().sha1);
         }
-        if (it.value().found) {
-            object.insert(QStringLiteral("hit"), ResourceCatalog::hitToJson(it.value().hit));
-            const auto &version = it.value().currentVersion;
+        // 身份按**来源优先级**排（Modrinth 在前）—— 写出去的那一份于是自己就是确定的，
+        // 读回来的人就算忘了挑也至少每次拿到同一条（见 .hpp 里 `preferredByPath()`）。
+        QList<CacheEntry::Identity> identities = it.value().identities;
+        std::stable_sort(identities.begin(), identities.end(),
+                         [](const CacheEntry::Identity &left, const CacheEntry::Identity &right) {
+                             return sourceRank(left.hit.source) < sourceRank(right.hit.source);
+                         });
+        QJsonArray identityArray;
+        for (const CacheEntry::Identity &identity : identities) {
+            QJsonObject identityObject;
+            identityObject.insert(QStringLiteral("hit"), ResourceCatalog::hitToJson(identity.hit));
+            const auto &version = identity.currentVersion;
             QJsonObject metadata{{QStringLiteral("id"), version.id},
                                  {QStringLiteral("version_number"), version.versionNumber},
                                  {QStringLiteral("name"), version.name}};
@@ -525,13 +581,15 @@ void saveCache(const Options &options, const QStringList &paths, const Result &r
                     {QStringLiteral("dependency_type"), dep.type}});
                 metadata.insert(QStringLiteral("dependencies"), dependencies);
             }
-            object.insert(QStringLiteral("currentVersion"), metadata);
+            identityObject.insert(QStringLiteral("currentVersion"), metadata);
+            identityArray.append(identityObject);
         }
+        object.insert(QStringLiteral("identities"), identityArray);
         files.insert(it.key(), object);
     }
 
     QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("version"), kCacheVersion);
     root.insert(QStringLiteral("files"), files);
 
     const QString path = cachePath(options);
@@ -565,20 +623,26 @@ Result lookup(const QStringList &paths, const Options &options) {
         const QString identity = identityPath(path);
         const auto it = cached.constFind(identity);
         if (it == cached.constEnd() || !sameFile(it.value(), QFileInfo(path)) ||
-            (options.requireVersionMetadata && !options.cacheOnly && it.value().found && it.value().currentVersion.id.isEmpty())) {
+            (options.requireVersionMetadata && !options.cacheOnly &&
+             std::any_of(it.value().identities.cbegin(), it.value().identities.cend(),
+                         [](const CacheEntry::Identity &identity) {
+                             return identity.currentVersion.id.isEmpty();
+                         }))) {
             todo.append(path);
             continue;
         }
-        if (it.value().found) {
+        // **几条身份就回几条**：两家都认得它时两条都要交出去（「检查更新」两家都要问，
+        // 见 `Found` 那段）；只要一条 = 抹掉一家，抹掉的那家早发布的新版本永远看不见。
+        for (const CacheEntry::Identity &identity : it.value().identities) {
             Found found;
             // 递进去的那个**盘上真那个名字**原样回来（调用方按它认行）。
             found.path = path;
             found.sha1 = it.value().sha1;
-            found.hit = it.value().hit;
-            found.currentVersion = it.value().currentVersion;
+            found.hit = identity.hit;
+            found.currentVersion = identity.currentVersion;
             result.found.append(found);
         }
-        // found == false = **问过了、这两家都没有**：这一条到此为止（既不算 found，
+        // identities 空 = **问过了、这两家都没有**：这一条到此为止（既不算 found，
         // 也不算 unreadable）—— 接的人按"不在 found 里"记它，和当场问出来的一样。
     }
 

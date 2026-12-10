@@ -206,7 +206,12 @@ void InstanceIconController::onInstanceIconLookupFinished(const InstanceIconLook
     // 这一层只是把身份递给它。
     QSet<QString> foundPaths;
     QList<ResourceCatalog::Hit> iconRequests;
-    for (const InstanceIconLookup::Found &found : result.found) {
+    // 一个文件一行图：两家都认得它时只取**一条**身份（Modrinth 优先）—— 两条的话这一行
+    // 的图是谁画的取决于 hash 遍历顺序，而 `m_fileResources` 里那一条（点名字开详情页用的）
+    // 也会跟着跳来跳去。见 `InstanceIconLookup::preferredByPath()`。
+    const QHash<QString, InstanceIconLookup::Found> revealed =
+        InstanceIconLookup::preferredByPath(result.found);
+    for (const InstanceIconLookup::Found &found : revealed) {
         const ResourceCatalog::Hit hit = found.hit;
         // 这一条文件属于哪一格（`<来源>-<项目号>`）—— 图标回来时按它找回**行**（见
         // rememberResourceIcon）。同一个资源被反查出来两次（同一个 jar 摆了两份）时

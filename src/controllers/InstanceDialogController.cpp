@@ -1729,8 +1729,11 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 options.cacheDir = AppPaths::instanceIconCacheDir(); options.cacheKey = targetId;
                 options.cacheOnly = true;
                 const auto cached = InstanceIconLookup::lookup(currentPaths, options);
-                QHash<QString, InstanceIconLookup::Found> byPath;
-                for (const auto &found : cached.found) byPath.insert(found.path, found);
+                // 两家都认得的文件在缓存里有两条（#354）—— 依赖检查要的是其中**一条**，
+                // 和「检查更新」同一个口子（Modrinth 优先），不然同一条文件在两次运行里
+                // 可能换一个来源、拿去比 `m_instanceUpdateResults` 那一份就对不上。
+                const QHash<QString, InstanceIconLookup::Found> byPath =
+                    InstanceIconLookup::preferredByPath(cached.found);
                 QHash<QString, ModDependencies::UpdateVerdict> checked;
                 for (const auto &entry : m_owner->m_instanceUpdateResults.value(targetId).verdicts)
                     checked.insert(entry.item.path, entry);

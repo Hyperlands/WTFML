@@ -212,8 +212,9 @@ Scan scan(const QString &root, const QString &sourceId, const QString &cache,
     options.cacheKey = sourceId;
     options.cacheOnly = identity == nullptr;
     const auto cached = InstanceIconLookup::lookup(paths, options);
-    QHash<QString, InstanceIconLookup::Found> identities;
-    for (const auto &entry : cached.found) identities.insert(entry.path, entry);
+    // 一个文件一行：两家都认得它时取 Modrinth 那一条（见 `preferredByPath()`）。
+    const QHash<QString, InstanceIconLookup::Found> identities =
+        InstanceIconLookup::preferredByPath(cached.found);
     QHash<QString, QList<QJsonObject>> installedRecords;
     const QString auditPath = QDir(root).filePath(QStringLiteral("wtfml.preset-mod-install.json"));
     QFile audit(auditPath);

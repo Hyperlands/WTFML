@@ -219,8 +219,15 @@ int runInstanceUpgradeChecks() {
         InstanceIconLookup::Options options; options.cacheDir = scratch.filePath(QStringLiteral("identity-cache")); options.cacheKey = QStringLiteral("Source");
         ResourceCatalog::Hit hit; hit.projectId = QStringLiteral("known-project"); hit.title = QStringLiteral("Known Example");
         QJsonObject record{{"size", double(QFileInfo(jar).size())}, {"mtime", double(QFileInfo(jar).lastModified().toMSecsSinceEpoch())},
-            {"sha1", QString::fromLatin1(QCryptographicHash::hash(read(jar), QCryptographicHash::Sha1).toHex())}, {"hit", ResourceCatalog::hitToJson(hit)}};
-        check(write(InstanceIconLookup::cachePath(options), QJsonDocument(QJsonObject{{"files", QJsonObject{{jar, record}}}}).toJson()),
+            {"sha1", QString::fromLatin1(QCryptographicHash::hash(read(jar), QCryptographicHash::Sha1).toHex())},
+            {"identities", QJsonArray{QJsonObject{{"hit", ResourceCatalog::hitToJson(hit)}}}}};
+        // 缓存的每一行存的是一张**身份表**（每家一条，见 InstanceIconLookup 里 `CacheEntry`）；
+        // 这一节就换那一条的内容 = 换"这个文件被哪一家认下来"。
+        const auto setIdentity = [&record](const ResourceCatalog::Hit &identityHit) {
+            record.insert(QStringLiteral("identities"), QJsonArray{QJsonObject{
+                {QStringLiteral("hit"), ResourceCatalog::hitToJson(identityHit)}}});
+        };
+        check(write(InstanceIconLookup::cachePath(options), QJsonDocument(QJsonObject{{"version", 2}, {"files", QJsonObject{{jar, record}}}}).toJson()),
               "cache a platform identity verified against the actual JAR hash");
         QTcpServer server; bool failPlatform = false, fallbackMode = false, holdReplies = false;
         QList<QPair<QPointer<QTcpSocket>, QByteArray>> heldReplies;
@@ -384,7 +391,7 @@ int runInstanceUpgradeChecks() {
             failPlatform = false; combo->setCurrentIndex(6);
             check(waitFor(QStringLiteral("平台未找到目标发行版")) && firstRow()->text(1).contains(QStringLiteral("本地 Minecraft 声明符合")),
                   "unprepared target is assessed using the explicitly stated current-loader assumption");
-            check(write(InstanceIconLookup::cachePath(options), "{\"files\":{}}"), "remove only the fixture's platform identity");
+            check(write(InstanceIconLookup::cachePath(options), "{\"version\":2,\"files\":{}}"), "remove only the fixture's platform identity");
             const QString beforeRecheck = firstRow() != nullptr ? firstRow()->text(1) : QString();
             page.findChild<QPushButton *>(QStringLiteral("instanceUpgradeRecheck"))->click();
             check(waitFor(QStringLiteral("未识别平台项目")) && firstRow()->text(1).contains(QStringLiteral("本地 Minecraft 声明符合")),
@@ -401,8 +408,8 @@ int runInstanceUpgradeChecks() {
             check(waitFor(QStringLiteral("平台未找到目标发行版")) && firstRow()->text(1).contains(QStringLiteral("本地 Minecraft 声明符合")),
                   "identified preset-installed mods are assessed even without an icon lookup cache");
             hit.source = ResourceCatalog::Source::CurseForge;
-            record.insert("hit", ResourceCatalog::hitToJson(hit));
-            check(write(InstanceIconLookup::cachePath(options), QJsonDocument(QJsonObject{{"files", QJsonObject{{jar, record}}}}).toJson()),
+            setIdentity(hit);
+            check(write(InstanceIconLookup::cachePath(options), QJsonDocument(QJsonObject{{"version", 2}, {"files", QJsonObject{{jar, record}}}}).toJson()),
                 "prepare a CurseForge identity for outage fallback");
             fallbackMode = true;
             store.setCurseForgeApiBaseOverride(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()));
@@ -410,7 +417,7 @@ int runInstanceUpgradeChecks() {
             check(waitFor(QStringLiteral("平台未找到目标发行版")) && fallbackLookups == 1,
                 "CurseForge 503 uses exact file hash identity before querying Modrinth fallback");
             fallbackMode = false; maxInFlight = 0;
-            hit.source = ResourceCatalog::Source::Modrinth; record.insert("hit", ResourceCatalog::hitToJson(hit));
+            hit.source = ResourceCatalog::Source::Modrinth; setIdentity(hit);
             QJsonObject records{{jar, record}};
             for (int i = 0; i < 5; ++i) {
                 const QString copy = source + QStringLiteral("/mods/copy-%1.jar").arg(i);
@@ -418,7 +425,7 @@ int runInstanceUpgradeChecks() {
                 auto copyRecord = record; copyRecord.insert("mtime", double(QFileInfo(copy).lastModified().toMSecsSinceEpoch()));
                 records.insert(copy, copyRecord);
             }
-            check(write(InstanceIconLookup::cachePath(options), QJsonDocument(QJsonObject{{"files", records}}).toJson()), "cache six valid fixture identities");
+            check(write(InstanceIconLookup::cachePath(options), QJsonDocument(QJsonObject{{"version", 2}, {"files", records}}).toJson()), "cache six valid fixture identities");
             // 确定性写法：① 先等本地扫描**这件事**做完（它要起 PowerShell 读嵌套 JAR，快慢看机器，
             // 和并发无关；上限只是防挂死）；② 夹具按住每一条回复，直到在飞的凑满 4 条才放行 ——
             // 重叠不再靠"120 ms 内碰上"，而是请求被按住、只能靠并发额度一起摆在外面。
