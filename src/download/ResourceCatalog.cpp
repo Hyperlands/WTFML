@@ -5,6 +5,7 @@
  */
 #include "ResourceCatalog.hpp"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <cmath>
 
 #include "manage/ModpackImport.hpp"  // curseForgeApiBase() —— CurseForge 那张接口根地址的唯一出处
@@ -1811,6 +1812,29 @@ static VersionEntry entryFromModrinthObject(const QJsonObject &object) {
     return entry;
 }
 
+QList<VersionEntry> versionsNewestFirst(const QList<VersionEntry> &versions) {
+    // 接口通常按发布时间新的在前，但这不是接口契约（#349：更新检查拿到的第一条不一定
+    // 是目标实例能用的那一版）。按 `datePublished` 稳定降序排一次，读不出时间的条目排在
+    // 能读出来的后面、彼此保持原序 —— 这样"最新"这件事不必依赖接口返回的顺序。
+    QList<VersionEntry> out = versions;
+    const auto publishedAt = [](const QString &text) {
+        if (text.isEmpty()) return QDateTime();
+        QDateTime parsed = QDateTime::fromString(text, Qt::ISODateWithMs);
+        if (!parsed.isValid()) parsed = QDateTime::fromString(text, Qt::ISODate);
+        return parsed;
+    };
+    std::stable_sort(out.begin(), out.end(), [&publishedAt](const auto &left, const auto &right) {
+        const QDateTime leftTime = publishedAt(left.datePublished);
+        const QDateTime rightTime = publishedAt(right.datePublished);
+        if (leftTime.isValid() != rightTime.isValid()) return leftTime.isValid();
+        if (leftTime.isValid() && rightTime.isValid() && leftTime != rightTime) {
+            return leftTime > rightTime;
+        }
+        return false;
+    });
+    return out;
+}
+
 QList<VersionEntry> parseVersions(const QByteArray &json) {
     QList<VersionEntry> out;
 
@@ -1836,10 +1860,9 @@ QList<VersionEntry> parseVersions(const QByteArray &json) {
         out.append(entryFromModrinthObject(item.toObject()));
     }
 
-    // 顺序**原样**返回：接口给的就是新的在前（两份真响应的 date_published 都严格递减，
-    // 见头文件那段），界面直接从上往下画。这里刻意不排：写一个"1.9 比 1.10 旧"的
-    // 比较器，错了不会有任何东西报警。
-    return out;
+    // 按发布日期倒序再出去（#349）：两份真响应本来是新的在前，但接口顺序不是契约；
+    // 更新检查拿它当"最新"的兜底。时间读不出来的条目留在后面、彼此保持原序。
+    return versionsNewestFirst(out);
 }
 
 QByteArray versionFilesUpdateRequestBody(const QStringList &sha1s, const QString &gameVersion,
@@ -2004,7 +2027,7 @@ static QList<VersionEntry> parseCurseForgeDocument(const QJsonDocument &document
         out.append(entry);
     }
 
-    return out;
+    return versionsNewestFirst(out);
 }
 
 // ---------- 前置模组（这一轮只留接口）----------

@@ -23206,6 +23206,22 @@ Installed dependencies in this instance haven't been checked. Download them toge
             <source>无法确认</source>
             <translation>Can't verify</translation>
         </message>
+        <message>
+            <source>无法确定实例的游戏版本和加载器，未检查更新。</source>
+            <translation>Can't determine this instance's Minecraft version or loader, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>无法确定实例的游戏版本，未检查更新。</source>
+            <translation>Can't determine this instance's Minecraft version, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>无法确定实例的加载器，未检查更新。</source>
+            <translation>Can't determine this instance's loader, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>接口返回的版本不支持实例的游戏版本或加载器，未采用。</source>
+            <translation>The returned version doesn't support this instance's Minecraft version or loader, so it wasn't used.</translation>
+        </message>
     </context>
     <context>
         <name>ModpackExport</name>
