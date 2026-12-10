@@ -54,7 +54,7 @@ void runResourceDetailPageTests() {
         "{\"data\":["
         "{\"id\":5100003,\"displayName\":\"1.0.0 for Forge 1.21.1\","
         "\"fileName\":\"arizona-1.0.0.jar\",\"releaseType\":1,"
-        "\"fileDate\":\"2026-09-11T10:00:00Z\",\"downloadCount\":120,\"fileLength\":1024,"
+        "\"fileDate\":\"2026-09-01T10:00:00Z\",\"downloadCount\":120,\"fileLength\":1024,"
         "\"gameVersions\":[\"1.21.1\",\"Forge\",\"Client\"],"
         "\"downloadUrl\":\"http://127.0.0.1:1/arizona-1.0.0.jar\","
         "\"hashes\":[{\"value\":\"aa\",\"algo\":1}]},"
