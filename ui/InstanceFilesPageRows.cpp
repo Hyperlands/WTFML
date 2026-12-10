@@ -477,7 +477,7 @@ struct UpdateMarkSize {
 };
 
 UpdateMarkSize updateMarkSize(const QFontMetrics &metrics) {
-    const QRect ink = metrics.tightBoundingRect(QStringLiteral("字"));
+    const QRect ink = metrics.tightBoundingRect(QStringLiteral("字"));  // i18n-ignore
     const int side = ink.height() > 0 ? ink.height() : metrics.ascent();
     const int top = ink.height() > 0 ? ink.top() : -metrics.ascent();
     return {side, qMax(metrics.horizontalAdvance(QLatin1Char(' ')), kUpdateHitPad + 1), top};
