@@ -87,6 +87,7 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QList>
+#include <QFontMetrics>
 #include <QPair>
 #include <QPointer>
 #include <QSet>
@@ -480,6 +481,11 @@ public:
     };
     RowGeometry rowGeometry(int row) const;
     QRect rowActionRect(int row, RowAction action) const;
+    /// 更新箭头名字后要让出的宽度：一个空格宽的间距 + 箭头 + 点击区域右边多出的那几像素。
+    /// 尺寸全从 @p metrics（画名字用的那套带设备的度量）取，字号变了箭头跟着变。
+    static int updateMarkSpace(const QFontMetrics &metrics);
+    /// 点击区域（rowActionRect(Update) 给的矩形）里真正画出来的那个箭头。
+    static QRect updateGlyphRect(const QRect &hitRect);
     /// 那一格点不点得动：只有「详情」会灰（资源没认出来，`m_resourceTips` 里没有这一条）。
     bool rowActionEnabled(int row, RowAction action) const;
     /// 那一格的悬停提示（开关说「禁用 / 启用所选文件」、垃圾桶说删什么、详情说去哪）。
@@ -961,8 +967,9 @@ private:
     /// 名字后面那颗更新箭头在视口里的位置（空矩形 = 这一行没有）。画和命中都认它，和代理里
     /// 画名字用同一套省略规则；@p font 是画名字用的字体。
     QRect updateMarkRect(const QListWidgetItem *item, const RowGeometry &g, const QFont &font) const;
-    /// 箭头矩形：左边界在文字右边界（@p textRight，含）右边 6px，贴不下时靠在名字格右缘。
-    static QRect updateMarkAfter(const QRect &nameCell, int textRight);
+    /// 点击区域：箭头和字（中文字）一样高、底边和字的底边齐，左边隔一个空格宽，贴不下时靠在名字格右缘；
+    /// 四周比可见箭头各多几像素。@p textRight 是画出来的文字右边界（含）。
+    static QRect updateMarkAfter(const QRect &nameCell, int textRight, const QFontMetrics &metrics);
     /// 这一条箭头能去的更新日志页（Modrinth 在前）。
     QStringList changelogUrls(const QString &path) const;
     /// 右键箭头：两边都有来源时问一句，一边就直接发，没有就不响应。

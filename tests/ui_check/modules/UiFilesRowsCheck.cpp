@@ -371,14 +371,27 @@ int UiFilesRowsCheck(QApplication &app) {
                 arrowPage->grab();
                 const QRect after = arrowPage->rowActionRect(row, Action::Update);
                 const QRect nameCell = arrowPage->rowGeometry(row).name;
-                const QString shown =
-                    deviceMetrics.elidedText(rowName, Qt::ElideMiddle, qMax(0, nameCell.width() - 24));
+                const QString shown = deviceMetrics.elidedText(
+                    rowName, Qt::ElideMiddle, qMax(0, nameCell.width() - InstanceFilesPage::updateMarkSpace(deviceMetrics)));
                 const int textRight = nameCell.left() + deviceMetrics.horizontalAdvance(shown) - 1;
-                const int expectedLeft = qMin(textRight + 7, nameCell.right() - 17);
-                expect(after.left() >= expectedLeft && after.right() <= nameCell.right(),
+                const QRect glyph = InstanceFilesPage::updateGlyphRect(after);
+                const int spaceWidth = deviceMetrics.horizontalAdvance(QLatin1Char(' '));
+                const int hitPad = (after.width() - glyph.width()) / 2;
+                const int expectedLeft = qMin(textRight + 1 + spaceWidth, nameCell.right() + 1 - hitPad - glyph.width());
+                expect(glyph.left() >= expectedLeft - 1 && glyph.left() > textRight && after.right() <= nameCell.right(),
                        "update arrow sits right of the drawn text without overlap and inside the name cell",
                        QStringLiteral("%1 left=%2 need>=%3 right=%4 cellRight=%5")
-                           .arg(rowName).arg(after.left()).arg(expectedLeft).arg(after.right()).arg(nameCell.right()));
+                           .arg(rowName).arg(glyph.left()).arg(expectedLeft).arg(after.right()).arg(nameCell.right()));
+                // 箭头和名字字体一样大：可见高度不超过字高，也不比中文字矮（同一套设备度量量出来的墨迹高度）。
+                const int charInk = deviceMetrics.tightBoundingRect(QStringLiteral("字")).height();
+                expect(glyph.height() <= deviceMetrics.height() && glyph.height() == charInk && glyph.width() == glyph.height(),
+                       "update arrow is as tall as a CJK character of the name font",
+                       QStringLiteral("%1 glyph=%2x%3 charInk=%4 fontHeight=%5")
+                           .arg(rowName).arg(glyph.width()).arg(glyph.height()).arg(charInk).arg(deviceMetrics.height()));
+                // 间距约一个空格宽（不超过两个），不是原来写死的 6px。
+                expect(glyph.left() - textRight - 1 <= 2 * spaceWidth + 1 || glyph.left() == nameCell.right() + 1 - hitPad - glyph.width(),
+                       "gap between text and update arrow is about one space",
+                       QStringLiteral("%1 gap=%2 space=%3").arg(rowName).arg(glyph.left() - textRight - 1).arg(spaceWidth));
                 expect(before == after, "hit rect before and after painting is the same rect",
                        QStringLiteral("%1 before=%2,%3 after=%4,%5").arg(rowName).arg(before.left()).arg(before.top())
                            .arg(after.left()).arg(after.top()));

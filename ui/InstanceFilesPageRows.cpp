@@ -233,7 +233,7 @@ public:
         if (hasUpdate && name.endsWith(updateSuffix)) name.chop(updateSuffix.size());
         painter->setFont(nameFont);
         const QFontMetrics nameMetrics = painter->fontMetrics();
-        const int updateSpace = hasUpdate ? 24 : 0;  // 箭头 18 + 间距 6，和 updateMarkRect 一致
+        const int updateSpace = hasUpdate ? InstanceFilesPage::updateMarkSpace(nameMetrics) : 0;
         const QString nameShown = nameMetrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - updateSpace));
         if (nameShown != name) {
             m_page->m_elidedNames.insert(path);
@@ -248,7 +248,7 @@ public:
         // 命中区域就是画出来的这个矩形，不靠另一套度量去估。
         QRect updateMark;
         if (hasUpdate && g.name.width() >= updateSpace) {
-            updateMark = InstanceFilesPage::updateMarkAfter(g.name, textBounds.right());
+            updateMark = InstanceFilesPage::updateMarkAfter(g.name, textBounds.right(), nameMetrics);
             m_page->m_drawnUpdateMarks.insert(path, {g.name, updateMark});
         }
 
@@ -301,12 +301,10 @@ public:
                    glyphSide);
         if (!updateMark.isNull()) {
             if (hoveredAction(RowAction::Update) || pressed(RowAction::Update)) {
-                // 悬停 / 按下：和行尾按钮同一套样式画底，箭头居中。
-                drawButton(updateMark.adjusted(-4, -4, 4, 4), RowAction::Update,
-                           UpdateGlyph::icon(nameInk), updateMark.width());
-            } else {
-                UpdateGlyph::icon(nameInk).paint(painter, updateMark);
+                // 悬停 / 按下：底就是点击区域，和行尾按钮同一套样式，箭头居中。
+                drawButton(updateMark, RowAction::Update, QIcon(), 0);
             }
+            UpdateGlyph::paint(painter, InstanceFilesPage::updateGlyphRect(updateMark), nameInk);
         }
         painter->restore();
     }
@@ -468,16 +466,46 @@ void InstanceFilesPage::triggerRowAction(const QString &path, RowAction action) 
     }
 }
 
-QRect InstanceFilesPage::updateMarkAfter(const QRect &nameCell, int textRight) {
-    constexpr int size = 18;
-    return QRect(qMin(textRight + 7, nameCell.right() - size + 1), nameCell.center().y() - size / 2 + 1, size,
-                 size);
+namespace {
+constexpr int kUpdateHitPad = 2;  // 点击区域比可见箭头每边多出的像素
+
+// 箭头的尺寸全从名字字体的度量来：边长 = 中文字的墨迹高度，间距 = 一个空格宽。
+struct UpdateMarkSize {
+    int side;
+    int gap;
+    int inkTop;  // 相对基线（负数 = 在基线上方）
+};
+
+UpdateMarkSize updateMarkSize(const QFontMetrics &metrics) {
+    const QRect ink = metrics.tightBoundingRect(QStringLiteral("字"));
+    const int side = ink.height() > 0 ? ink.height() : metrics.ascent();
+    const int top = ink.height() > 0 ? ink.top() : -metrics.ascent();
+    return {side, qMax(metrics.horizontalAdvance(QLatin1Char(' ')), kUpdateHitPad + 1), top};
+}
+} // namespace
+
+int InstanceFilesPage::updateMarkSpace(const QFontMetrics &metrics) {
+    const UpdateMarkSize size = updateMarkSize(metrics);
+    return size.gap + size.side + kUpdateHitPad;
+}
+
+QRect InstanceFilesPage::updateGlyphRect(const QRect &hitRect) {
+    return hitRect.adjusted(kUpdateHitPad, kUpdateHitPad, -kUpdateHitPad, -kUpdateHitPad);
+}
+
+QRect InstanceFilesPage::updateMarkAfter(const QRect &nameCell, int textRight, const QFontMetrics &metrics) {
+    const UpdateMarkSize size = updateMarkSize(metrics);
+    // drawText 竖直居中画一行：行顶 = 格顶 + (格高 - 行高) / 2，基线 = 行顶 + ascent。
+    const int baseline = nameCell.top() + (nameCell.height() - metrics.height()) / 2 + metrics.ascent();
+    const int left = qMin(textRight + 1 + size.gap, nameCell.right() + 1 - kUpdateHitPad - size.side);
+    return QRect(left, baseline + size.inkTop, size.side, size.side)
+        .adjusted(-kUpdateHitPad, -kUpdateHitPad, kUpdateHitPad, kUpdateHitPad);
 }
 
 QRect InstanceFilesPage::updateMarkRect(const QListWidgetItem *item, const RowGeometry &g,
                                         const QFont &font) const {
     const QString path = item != nullptr ? item->data(pathRole()).toString() : QString();
-    if (!m_outdatedPaths.contains(path) || g.name.width() < 24) return QRect();
+    if (!m_outdatedPaths.contains(path)) return QRect();
     // 画过的行：用画的时候量出来的矩形（名字格没变就有效）。
     const auto drawn = m_drawnUpdateMarks.constFind(path);
     if (drawn != m_drawnUpdateMarks.constEnd() && drawn->first == g.name) return drawn->second;
@@ -487,9 +515,11 @@ QRect InstanceFilesPage::updateMarkRect(const QListWidgetItem *item, const RowGe
     const QString suffix = QStringLiteral(" ") + updateArrowText();
     if (name.endsWith(suffix)) name.chop(suffix.size());
     const QFontMetrics metrics(font, m_list != nullptr ? static_cast<const QPaintDevice *>(m_list->viewport()) : nullptr);
-    const QString shown = metrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - 24));
+    const int space = updateMarkSpace(metrics);
+    if (g.name.width() < space) return QRect();
+    const QString shown = metrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - space));
     const int textWidth = qMax(metrics.horizontalAdvance(shown), metrics.boundingRect(shown).width());
-    return updateMarkAfter(g.name, g.name.left() + textWidth - 1);
+    return updateMarkAfter(g.name, g.name.left() + textWidth - 1, metrics);
 }
 
 QStringList InstanceFilesPage::changelogUrls(const QString &path) const {
