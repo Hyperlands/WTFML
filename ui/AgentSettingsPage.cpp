@@ -112,7 +112,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     };
     const auto row = [](SettingsGroup *group, const QString &label, QWidget *control, Placement placement,
                         const QString &help = QString(), const QString &tip = QString()) {
-        return group->addRow(RowSpec{label, help, tip, placement}, control);
+        return group->addRow(RowSpec{label, help, tip, placement, QString()}, control);
     };
     const auto toggle = [&](const char *name, bool on) {
         auto *sw = new ToggleSwitch(content);

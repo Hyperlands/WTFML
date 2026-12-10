@@ -300,7 +300,8 @@ void stackFirstSnapshotCheck() {
     auto *form = new QWidget;
     form->setMaximumWidth(SettingsParts::kStackBelow - 40);
     auto *layout = new QVBoxLayout(form);
-    auto *row = new SettingsRowPaintProbe({QStringLiteral("界面语言"), {}, {}}, new QComboBox, form);
+    auto *row = new SettingsRowPaintProbe({QStringLiteral("界面语言"), {}, {}, SettingsParts::Placement::Column, {}},
+                                          new QComboBox, form);
     layout->addWidget(row);
     layout->addStretch();
     page->setWidgetResizable(true);
@@ -336,7 +337,8 @@ void settingsNavigationSnapshotCheck(QApplication &app) {
 
     // 模拟进入设置后，同一个切页信号的后续槽更新内容和布局。
     form->setMaximumWidth(SettingsParts::kStackBelow - 40);
-    auto *row = new SettingsRowPaintProbe({QStringLiteral("首帧检查"), {}, {}}, new QComboBox, form);
+    auto *row = new SettingsRowPaintProbe({QStringLiteral("首帧检查"), {}, {}, SettingsParts::Placement::Column, {}},
+                                          new QComboBox, form);
     layout->insertWidget(0, row);
     QObject::connect(tabs, &QTabWidget::currentChanged, form, [form, settingsIndex](int index) {
         if (index == settingsIndex) form->setMaximumWidth(MainWindowUI::settingsFormMaxWidth());

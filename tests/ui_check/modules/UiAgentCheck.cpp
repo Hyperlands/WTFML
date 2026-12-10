@@ -2107,7 +2107,7 @@ int UiAgentCheck() {
         auto *sw = new ToggleSwitch(group);
         sw->setObjectName(QStringLiteral("guardToggleSwitch"));
         group->addRow(SettingsParts::RowSpec{QStringLiteral("开关"), QString(), QString(),
-                                             SettingsParts::Placement::Column},
+                                             SettingsParts::Placement::Column, QString()},
                       sw);
         layout->addWidget(group);
         guardHost.show();

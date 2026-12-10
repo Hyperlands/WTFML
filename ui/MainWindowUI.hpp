@@ -2952,6 +2952,20 @@ public:
     static QString aboutVersionLabelName() { return QStringLiteral("aboutVersionLabel"); }
     static QString aboutLicenseButtonName() { return QStringLiteral("aboutLicenseButton"); }
     static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
+    /// 「关于」页的 Qt 版本与 Qt 许可。版本文字只在 `aboutQtVersionText()` 里拼一次，
+    /// 界面与验证工程都从那里取；`qVersion()` 跟着编 exe 的那份 Qt 走，不写字面量。
+    static QString aboutQtVersionLabelName() { return QStringLiteral("aboutQtVersionLabel"); }
+    static QString aboutQtVersionText();
+    static QString aboutQtLicenseButtonName() { return QStringLiteral("aboutQtLicenseButton"); }
+    static QString aboutQtLicenseUrl() { return QStringLiteral("https://www.gnu.org/licenses/lgpl-3.0.html"); }
+    /// 「鸣谢」「作者」一行一个人：行标题是 GitHub 账号，点开就是他的主页。
+    /// 名字按账号拼出来，验证工程靠它把人找回来。
+    static QString aboutPersonLabelName(const QString &account) {
+        return QStringLiteral("aboutPerson-") + account;
+    }
+    static QString aboutPersonUrl(const QString &account) {
+        return QStringLiteral("https://github.com/") + account;
+    }
     /// 「关于」页里那两条链接。放进访问器是为了让验证工程能核对按钮指向哪儿。
     static QString aboutLicenseUrl() { return QStringLiteral("https://www.gnu.org/licenses/gpl-3.0.html"); }
     static QString aboutSourceUrl() { return QStringLiteral("https://github.com/Hyperlands/WTFML"); }
