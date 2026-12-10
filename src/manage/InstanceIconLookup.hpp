@@ -51,16 +51,12 @@
  * NOTE: 键是**「禁用」那四个字摘掉之后**的路径 + 大小 + 修改时间（和
  * `MainWindow::instanceIconCacheKey()` **逐字同一个口径**）—— 用户点一下开关只是
  * 把文件改了个名，盘的字节一个都没动，那种时候不该重查一遍。
- * NOTE: 每一行记的是这个文件**认出来的全部身份**（Modrinth 一条、CurseForge 一条），
- * 不是写到最后的那一条：只留一条的话「检查更新」就只问那一家，另一家早发布的新版本
- * 永远看不见（#354）。格式换过一次（`version` 2），旧的那一份**整份当没有**。
  * NOTE: 存阴性（问过了、这两家都没有）有个前提：见 `Result::problem` 那段，只有**整趟
  * 完整跑完**了才敢记 —— 断网那一趟记下去，用户网好了也看不到图标了。
  */
 
 #pragma once
 
-#include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -91,12 +87,15 @@ struct Options {
     bool cacheOnly = false; // Read valid cached identities only; no hashing/network/cache writes.
 };
 
-/// 一个文件认出来的资源身份。
+/// 盘上那份缓存的格式版本：文件里那一栏和它不一样就**整份作废**（见 .cpp 里 `loadCache`
+/// 那段）。
 ///
-/// NOTE: 同一个文件**可能有好几条** —— Modrinth 按 sha1 认得出、CurseForge 按指纹也认得出
-/// 时两条都在：`projectId` / 图标 / 版本元数据各是各的（两家的号空间不是一套）。
-/// 「检查更新」几条都要看（两家各自的「最新」不是同一版），而「一个文件一行」的那几处
-/// （图标、依赖检查、升级评估）读 `preferredByPath()` 收成一条。
+/// v2：同一个文件两家都命中时主身份按 Modrinth（#353），并把另一家的那条一起存下来当
+/// 「检查更新」的兜底。v1 那份缓存里可能存着 CurseForge 把 Litematica 记成 Mo
+/// (LimaticaAdd) 的身份 —— 不失效的话，修好了用户也还是看到旧的。
+inline constexpr int kCacheVersion = 2;
+
+/// 一个文件认出来的资源身份。
 struct Found {
     /// 递进来的那个**绝对路径**，原样回来（调用方按它认行）。
     QString path;
@@ -123,9 +122,12 @@ struct Found {
 struct Result {
     /// 认出来的那些（**顺序不定** —— 两份回复都是哈希表，别按位置对）。
     ///
-    /// NOTE: **同一个文件可能有好几条**（两家都认出来时一个来源一条，见 `Found` 那段）。
-    /// 要「一个文件一条」的地方走 `preferredByPath()`，别直接 `QHash::insert(path, found)`：
-    /// 那样谁赢取决于遍历顺序，同一个文件在两次运行里可能换一个身份。
+    /// 同一个文件在两家都认出来时这里会有**两条**（`path` 逐字同一个）：一条 Modrinth、
+    /// 一条 CurseForge。拿它结算"这个文件是哪个资源"的地方（图标 / 详情页 /
+    /// `installedModKeys()` / 落盘缓存的主身份）先过 `dedupeByPriority()`（Modrinth 优先，
+    /// 见 `sourcePriority()`）。唯一两条都要的是 `InstanceUpdateCheckController`：Modrinth
+    /// 那一发没给出这个 `sha1` 的答案时，退回问 CurseForge（`#353` 的 CurseForge 那条就
+    /// 是这个角色，不是身份）。
     QList<Found> found;
     /// 算成了哈希、发出去了的文件数。
     int hashed = 0;
@@ -167,14 +169,20 @@ Result lookup(const QStringList &paths, const Options &options = Options());
 /// （禁用着的模组是 `X.jar.disabled`，内容还是那个 jar，一样查得出来。）
 bool isLookupCandidate(const QString &path);
 
-/// 把 `Result::found` 收成「一个路径一条」：同一个文件两家都认出来时**优先 Modrinth**。
+/// 同一个文件两家都认出来时哪一家的身份说了算：**Modrinth 优先**（数字大的赢）。
 ///
-/// 为什么是 Modrinth：检查更新那条路对两家都认得出的文件只问一家（每家都问的代价是每个
-/// 模组多一发请求，见 `InstanceUpdateCheckController::onUpdateCheckLookupFinished()` 那段），
-/// 问的就是这一条 —— 身份、图标、详情都跟它走才对得上同一个项目。
+/// 理由（#353）：CurseForge 的指纹库里有把同一个文件挂到另一个项目上的条目（Litematica 的
+/// jar → `Mo (LimaticaAdd)`，1700034），而 Modrinth 那一侧认的是 sha1，换不了。结算身份的
+/// 地方（图标 / 详情页 / 缓存主身份 / `installedModKeys()`）都走它：拿 "路径 → 身份" 的表
+/// 之前先用 `dedupeByPriority()` 收一遍，别直接 `insert`。
+int sourcePriority(ResourceCatalog::Source source);
+
+/// 把一趟结果收成"一个文件一条"：同一个路径只留优先级最高的那一条（`sourcePriority`）。
 ///
-/// 认不出来的路径不在表里（和 `found` 本身的语义一样：不在 = 这一批里没有它）。
-QHash<QString, Found> preferredByPath(const QList<Found> &found);
+/// `Result::found` 的次序不定（见它那段），所以**不许**用"后写覆盖先写" —— #353 就是这么
+/// 坏的：CurseForge 那条排在后面，把 Modrinth 的身份盖掉了。接的人如果只认一条（图标、
+/// 详情页、`installedModKeys()`、缓存的主身份），用这个收一遍。
+QList<Found> dedupeByPriority(const QList<Found> &found);
 
 /// 这一堆文件的缓存文件在哪：`<cacheDir>/<cacheKey 的 sha1>.json`。
 ///

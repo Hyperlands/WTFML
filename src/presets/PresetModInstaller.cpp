@@ -277,14 +277,15 @@ void PresetModInstaller::readInventory(bool beforeCommit) {
         QStringList paths;
         for (const auto &file : inventory.files) paths.append(file.path);
         const auto cached = InstanceIconLookup::lookup(paths, options);
-        // 一个文件可能有**两条**身份（两家都认得它，见 `InstanceIconLookup::Found` 那段）。
-        // 安装记录里写的是哪一家就认哪一家；记录里没写才按来源优先级挑（Modrinth 优先）。
-        // 只取最后一条的话，同一个文件在两次扫描里可能换一个来源：Modrinth 装的那一条
-        // 会被判成"缓存与安装记录冲突"，而那本来只是两家各有一份。
+        // 一个文件可能有**两条**身份（两家都认得它，见 `InstanceIconLookup::Result::found`
+        // 那段）。安装记录里写的是哪一家就认哪一家；记录里没写才按来源优先级挑（Modrinth
+        // 优先，`dedupeByPriority()`）。只认主身份的话，从 CurseForge 装进来的那一条会被
+        // 判成"缓存与安装记录冲突"，而那本来只是两家各有一份。
         QHash<QString, QList<InstanceIconLookup::Found>> identitiesByPath;
         for (const auto &found : cached.found) identitiesByPath[found.path].append(found);
-        const QHash<QString, InstanceIconLookup::Found> preferred =
-            InstanceIconLookup::preferredByPath(cached.found);
+        QHash<QString, InstanceIconLookup::Found> preferred;
+        for (const auto &found : InstanceIconLookup::dedupeByPriority(cached.found))
+            preferred.insert(found.path, found);
         for (auto &file : inventory.files) {
             // 这一条身份对不对得上盘上那个文件、以及安装记录里那个项目号。
             const auto matchesRecord = [&file](const InstanceIconLookup::Found &candidate) {

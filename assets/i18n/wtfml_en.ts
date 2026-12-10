@@ -13589,6 +13589,38 @@ Use a different instance name to keep the existing progress. To resume that impo
     <context>
         <name>InstanceFilesPage</name>
         <message>
+            <source>当前版本：%1</source>
+            <translation>Current version: %1</translation>
+        </message>
+        <message>
+            <source>当前版本：%1（%2）</source>
+            <translation>Current version: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>最新版本：%1</source>
+            <translation>Latest version: %1</translation>
+        </message>
+        <message>
+            <source>最新版本：%1（%2）</source>
+            <translation>Latest version: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>单击以更新，右键查看更新日志。</source>
+            <translation>Click to update. Right-click to view the changelog.</translation>
+        </message>
+        <message>
+            <source>单击以更新。</source>
+            <translation>Click to update.</translation>
+        </message>
+        <message>
+            <source>查看更新日志</source>
+            <translation>View changelog</translation>
+        </message>
+        <message>
+            <source>要在哪个网站上查看更新日志？</source>
+            <translation>Which site do you want to view the changelog on?</translation>
+        </message>
+        <message>
             <source>仅显示%1。</source>
             <translation>Show %1 only.</translation>
         </message>
@@ -23205,6 +23237,22 @@ Installed dependencies in this instance haven't been checked. Download them toge
         <message>
             <source>无法确认</source>
             <translation>Can't verify</translation>
+        </message>
+        <message>
+            <source>无法确定实例的游戏版本和加载器，未检查更新。</source>
+            <translation>Can't determine this instance's Minecraft version or loader, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>无法确定实例的游戏版本，未检查更新。</source>
+            <translation>Can't determine this instance's Minecraft version, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>无法确定实例的加载器，未检查更新。</source>
+            <translation>Can't determine this instance's loader, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>接口返回的版本不支持实例的游戏版本或加载器，未采用。</source>
+            <translation>The returned version doesn't support this instance's Minecraft version or loader, so it wasn't used.</translation>
         </message>
     </context>
     <context>

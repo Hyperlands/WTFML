@@ -213,11 +213,10 @@ void seedInstalledModIdentity(const QString &instanceId, const QString &jarPath,
         {QStringLiteral("size"), static_cast<double>(info.size())},
         {QStringLiteral("mtime"), static_cast<double>(info.lastModified().toMSecsSinceEpoch())},
         {QStringLiteral("sha1"), headlessSha1(readHeadlessFile(jarPath))},
-        {QStringLiteral("identities"),
-         QJsonArray{QJsonObject{{QStringLiteral("hit"), ResourceCatalog::hitToJson(hit)}}}}};
+        {QStringLiteral("hit"), ResourceCatalog::hitToJson(hit)}};
     writeFileAt(cachePath,
                 QJsonDocument(QJsonObject{
-                    {QStringLiteral("version"), 2},
+                    {QStringLiteral("version"), InstanceIconLookup::kCacheVersion},
                     {QStringLiteral("files"), QJsonObject{{info.absoluteFilePath(), row}}}})
                     .toJson(QJsonDocument::Compact));
 }

@@ -41,12 +41,21 @@ void runUpdateCheckSourceFallbackTests() {
     QDir().mkpath(root.path() + QStringLiteral("/assets"));
 
     // 报得出游戏版本号和加载器的实例（和 T28 同一个手法、同一个理由）。
-    const QString idV = QStringLiteral("1.96.3");
+    const QString idV = QStringLiteral("1.20.1");
     const QDir versionsDir(root.path() + QStringLiteral("/versions"));
     makeInstalledVersion(versionsDir, idV);
     makeVersionMeta(versionsDir, idV,
                     QByteArrayLiteral("{\"loaderName\":\"Fabric\",\"loaderVersion\":\"0.15.11\"}"));
     const QString dirV = AppPaths::versionDir(idV);
+
+    // #349 用的那个实例：目录名不是版本号，meta 里也没写 `clientVersion` / `loaderName`
+    // ⇒ `dependencyTargetFor()` 两格都是空的。它必须**一条更新检查请求都不发**。
+    const QString unknownId = QStringLiteral("本地实例");
+    makeInstalledVersion(versionsDir, unknownId);
+    makeVersionMeta(versionsDir, unknownId, QByteArrayLiteral("{}"));
+    const QString unknownJar =
+        AppPaths::versionDir(unknownId) + QStringLiteral("/mods/认不出目标的模组.jar");
+    writeFileAt(unknownJar, QByteArrayLiteral("T32-UNKNOWN-TARGET-MOD"));
 
     const QString dualJar = dirV + QStringLiteral("/mods/双认模组.jar");
     const QString cfOnlyJar = dirV + QStringLiteral("/mods/只有CF认得的模组.jar");
@@ -85,7 +94,7 @@ void runUpdateCheckSourceFallbackTests() {
         QByteArrayLiteral("[{\"id\":\"") + dualProject.toUtf8() +
         QByteArrayLiteral("\",\"title\":\"") + dualTitle.toUtf8() +
         QByteArrayLiteral("\",\"slug\":\"dual\",\"description\":\"两家都有的模组\","
-                          "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"fabric\"]}]");
+                          "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"]}]");
     // 批量那一发**什么都不答**（一个空对象）—— 这就是"这个哈希在 Modrinth 的表里没有"
     // （或者它在这个游戏版本+加载器下没有版本）。这一条正是 T32 的正题：这一拨必须
     // **退回问 CurseForge**，而不是把这一条判成"说不清"了事。
@@ -130,17 +139,17 @@ void runUpdateCheckSourceFallbackTests() {
     // · 9002（只有 CF 认得的）：**一条，就是盘上这一份** ⇒ "已是最新"。
     // （存成一份：后面第 ③ 段「部分资源没查成」要再用这份完整列表。）
     const QByteArray dualVersionList =
-        QByteArrayLiteral("{\"data\":[{\"id\":90011,\"displayName\":\"2.0 for Fabric 1.96.3\","
+        QByteArrayLiteral("{\"data\":[{\"id\":90011,\"displayName\":\"2.0 for Fabric 1.20.1\","
                           "\"fileName\":\"双认模组-2.0.jar\",\"fileDate\":\"2026-09-01T00:00:00Z\","
                           "\"releaseType\":1,\"downloadCount\":100,"
-                          "\"gameVersions\":[\"1.96.3\",\"Fabric\"],\"fileLength\":10,"
+                          "\"gameVersions\":[\"1.20.1\",\"Fabric\"],\"fileLength\":10,"
                           "\"hashes\":[{\"algo\":1,\"value\":"
                           "\"2222222222222222222222222222222222222222\"}],"
                           "\"downloadUrl\":\"https://edge.forgecdn.net/files/dual-2.0.jar\"},"
-                          "{\"id\":90010,\"displayName\":\"1.0 for Fabric 1.96.3\","
+                          "{\"id\":90010,\"displayName\":\"1.0 for Fabric 1.20.1\","
                           "\"fileName\":\"双认模组.jar\",\"fileDate\":\"2025-01-01T00:00:00Z\","
                           "\"releaseType\":1,\"downloadCount\":10,"
-                          "\"gameVersions\":[\"1.96.3\",\"Fabric\"],\"fileLength\":10,"
+                          "\"gameVersions\":[\"1.20.1\",\"Fabric\"],\"fileLength\":10,"
                           "\"hashes\":[{\"algo\":1,\"value\":\"") +
             hDual.sha1.toUtf8() +
             QByteArrayLiteral("\"}],"
@@ -148,10 +157,10 @@ void runUpdateCheckSourceFallbackTests() {
     api.curseForgeVersionListByMod.insert(QString::number(dualModId), dualVersionList);
     api.curseForgeVersionListByMod.insert(
         QString::number(cfOnlyModId),
-        QByteArrayLiteral("{\"data\":[{\"id\":90021,\"displayName\":\"1.0 for Fabric 1.96.3\","
+        QByteArrayLiteral("{\"data\":[{\"id\":90021,\"displayName\":\"1.0 for Fabric 1.20.1\","
                           "\"fileName\":\"只有CF认得的模组.jar\","
                           "\"fileDate\":\"2025-06-01T00:00:00Z\",\"releaseType\":1,"
-                          "\"downloadCount\":5,\"gameVersions\":[\"1.96.3\",\"Fabric\"],"
+                          "\"downloadCount\":5,\"gameVersions\":[\"1.20.1\",\"Fabric\"],"
                           "\"fileLength\":10,\"hashes\":[{\"algo\":1,\"value\":\"") +
             hOnly.sha1.toUtf8() + QByteArrayLiteral("\"}],"
                                                      "\"downloadUrl\":\"https://edge.forgecdn."
@@ -429,12 +438,12 @@ void runUpdateCheckSourceFallbackTests() {
             api.modrinthProjectsReply =
                 QByteArrayLiteral("[{\"id\":\"TESTPACK\",\"title\":\"测试材质包\","
                                   "\"slug\":\"testpack\",\"description\":\"#175 用的资源包\","
-                                  "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"minecraft\"]}]");
+                                  "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"minecraft\"]}]");
             api.modrinthVersionFilesUpdateReply =
                 QByteArrayLiteral("{\"") + packSha +
                 QByteArrayLiteral("\":{\"id\":\"PACKV1\",\"version_number\":\"1.0\","
                                   "\"date_published\":\"2025-01-01T00:00:00Z\","
-                                  "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"minecraft\"],"
+                                  "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"minecraft\"],"
                                   "\"files\":[{\"hashes\":{\"sha1\":\"") +
                 packSha +
                 QByteArrayLiteral("\",\"sha512\":\"cafe\"},\"url\":\"https://cdn.modrinth.com/data/"
@@ -599,10 +608,12 @@ void runUpdateCheckSourceFallbackTests() {
     // 新版。反查那一趟两家都认得出它，但缓存里只留一条（后写进去的 CurseForge）的话，
     // 下一趟「检查更新」就去问 CurseForge，答「已是最新」—— 用户永远看不到那个 ↑。
     // 这里用**一个全新的实例**（干净的缓存键）把两趟都跑一遍：第一趟现场算哈希，第二趟
-    // 全从盘上那份读。实例目录名用清单里真有的 `1.20.1`（同 T24 那一段：凭空的版本号在
-    // 清单已拉到的那台机器上会被当成“认不出来”）。
+    // 全从盘上那份读。实例目录名用清单里真有的 `1.21.4`（同 T24 那一段：凭空的版本号在
+    // 清单已拉到的那台机器上会被当成“认不出来”；也不能和上面那个 `1.20.1` 撞目录）。
+    // 夹具里每一处声明的游戏版本都是 `1.21.4`：#349 之后判定层只采用**声明支持目标实例**
+    // 的版本，声明成别的版本号的那一发会被判「说不清」。
     {
-        const QString idCache = QStringLiteral("1.20.1");
+        const QString idCache = QStringLiteral("1.21.4");
         makeInstalledVersion(versionsDir, idCache);
         makeVersionMeta(versionsDir, idCache,
                         QByteArrayLiteral("{\"loaderName\":\"Fabric\",\"loaderVersion\":\"0.15.11\"}"));
@@ -636,7 +647,7 @@ void runUpdateCheckSourceFallbackTests() {
                 QByteArrayLiteral("[{\"id\":\"") + project.toUtf8() +
                 QByteArrayLiteral("\",\"title\":\"盘上就是CF最新\",\"slug\":\"stale\","
                                   "\"description\":\"两边都认得，CF 那边还没发新版\","
-                                  "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"]}]");
+                                  "\"game_versions\":[\"1.21.4\"],\"loaders\":[\"fabric\"]}]");
             api.curseForgeReply =
                 QByteArrayLiteral("{\"data\":{\"exactMatches\":[{\"id\":93011,\"file\":{"
                                   "\"id\":93011,\"modId\":") +
@@ -655,10 +666,10 @@ void runUpdateCheckSourceFallbackTests() {
             // CurseForge 的版本列表：**只有盘上这一版** ⇒ 问它只会答「已是最新」。
             api.curseForgeVersionListByMod.insert(
                 QString::number(cfModId),
-                QByteArrayLiteral("{\"data\":[{\"id\":93011,\"displayName\":\"1.0 for Fabric 1.20.1\","
+                QByteArrayLiteral("{\"data\":[{\"id\":93011,\"displayName\":\"1.0 for Fabric 1.21.4\","
                                   "\"fileName\":\"盘上就是CF最新.jar\","
                                   "\"fileDate\":\"2026-10-08T00:00:00Z\",\"releaseType\":1,"
-                                  "\"downloadCount\":100,\"gameVersions\":[\"1.20.1\",\"Fabric\"],"
+                                  "\"downloadCount\":100,\"gameVersions\":[\"1.21.4\",\"Fabric\"],"
                                   "\"fileLength\":29,\"hashes\":[{\"algo\":1,\"value\":\"") +
                     sha +
                     QByteArrayLiteral("\"}],\"downloadUrl\":\"https://edge.forgecdn.net/files/stale-1.0.jar\"}]}"));
@@ -667,7 +678,7 @@ void runUpdateCheckSourceFallbackTests() {
                 QByteArrayLiteral("{\"") + sha +
                 QByteArrayLiteral("\":{\"id\":\"STALEV2\",\"version_number\":\"1.1\","
                                   "\"date_published\":\"2026-12-05T00:00:00Z\","
-                                  "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"],"
+                                  "\"game_versions\":[\"1.21.4\"],\"loaders\":[\"fabric\"],"
                                   "\"files\":[{\"hashes\":{\"sha1\":"
                                   "\"ffffffffffffffffffffffffffffffffffffffff\","
                                   "\"sha512\":\"s2\"},\"url\":\"https://cdn.modrinth.com/"
@@ -749,6 +760,68 @@ void runUpdateCheckSourceFallbackTests() {
             QApplication::processEvents();
         }
     }
+    // ---------- ⑦ 目标认不出来：一条更新检查请求都不发，整批判「说不清」（#349） ----------
+    {
+        const int lookupsBefore = api.count(QStringLiteral("modrinth-version-files"));
+        const int batchesBefore = api.count(QStringLiteral("modrinth-version-files-update"));
+        const int curseForgeBefore = api.count(QStringLiteral("curseforge-fingerprints"));
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        auto *activity = w.findChild<ActivityCenterController *>();
+        activity->tasks()->clearFinished();
+        InstanceUpdateCheckController *controller = nullptr;
+        for (auto *child : w.children())
+            if (auto *candidate = dynamic_cast<InstanceUpdateCheckController *>(child)) controller = candidate;
+        QTimer::singleShot(0, [&] {
+            auto *host = currentPageOverlay();
+            auto *page = host ? host->findChild<InstanceSettingsDialog *>() : nullptr;
+            if (!page || !controller) return;
+            const int checksBefore =
+                countOccurrences(messagesSnapshot(), QStringLiteral("更新检测（"));
+            page->showPage(QStringLiteral("mod"));
+            auto *mods = page->filesPage(QStringLiteral("mod"));
+            const bool finishedNow =
+                mods != nullptr &&
+                pumpUntil(
+                    [&] {
+                        return mods->updateChecked() &&
+                               countOccurrences(messagesSnapshot(), QStringLiteral("更新检测（")) >
+                                   checksBefore;
+                    },
+                    5000);
+            check(finishedNow,
+                  "T32.7 目标认不出来时这一趟当场收尾（不挂后台线程）",
+                  QStringLiteral("updateChecked=%1").arg(mods != nullptr ? int(mods->updateChecked()) : -1));
+            check(controller->findChild<QThread *>() == nullptr,
+                  "T32.7 目标认不出来时不启动反查线程");
+            const QString log = messagesSnapshot().join(QLatin1Char('\n'));
+            check(log.contains(ModDependencies::updateTargetUnknownText(false, false)) &&
+                      log.contains(QStringLiteral("认不出目标的模组.jar")),
+                  "★★ T32.7 报告写清「无法确定实例的游戏版本和加载器」，并且列出那个模组",
+                  log.right(800));
+            check(api.count(QStringLiteral("modrinth-version-files")) == lookupsBefore &&
+                      api.count(QStringLiteral("modrinth-version-files-update")) == batchesBefore &&
+                      api.count(QStringLiteral("curseforge-fingerprints")) == curseForgeBefore,
+                  "★★ T32.7 空目标**一条更新检查请求都不发**（反查 / 批量 / CurseForge 都不发）",
+                  QStringLiteral("反查 %1→%2，批量 %3→%4，CF %5→%6")
+                      .arg(lookupsBefore)
+                      .arg(api.count(QStringLiteral("modrinth-version-files")))
+                      .arg(batchesBefore)
+                      .arg(api.count(QStringLiteral("modrinth-version-files-update")))
+                      .arg(curseForgeBefore)
+                      .arg(api.count(QStringLiteral("curseforge-fingerprints"))));
+            const auto records = activity->tasks()->finished();
+            check(records.size() == 1 && records.first().state == Tasks::TaskState::Failed,
+                  "T32.7 整批说不清仍在任务中心记一条失败（原因就在详情里）",
+                  QStringLiteral("%1 件").arg(records.size()));
+            host->closeOverlay();
+        });
+        QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
+                                  Q_ARG(QString, unknownId));
+        QApplication::processEvents();
+    }
+
     restoreSettings();
     check(AppPaths::minecraftDir() == originalDir, "T32.9 数据根目录换回来了");
 }

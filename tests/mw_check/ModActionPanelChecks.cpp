@@ -670,27 +670,25 @@ int runModActionPanelChecks() {
     cacheOptions.requireVersionMetadata = true;
     const QFileInfo cachedFile(sourcePath("copy.jar"));
     ResourceCatalog::Hit hit; hit.projectId = QStringLiteral("project");
-    // 一行 = 这个文件认出来的**身份表**（每家一条，1 = 一行一个身份，见 #354）。
-    QJsonObject cacheIdentity{
-        {"hit", ResourceCatalog::hitToJson(hit)},
-        {"currentVersion", QJsonObject{{"id", "old"}, {"version_number", "1.0"}, {"dependencies", QJsonArray{}}}}};
     QJsonObject cacheEntry{{"size", double(cachedFile.size())},
         {"mtime", double(cachedFile.lastModified().toMSecsSinceEpoch())}, {"sha1", "oldhash"},
-        {"identities", QJsonArray{cacheIdentity}}};
+        {"hit", ResourceCatalog::hitToJson(hit)},
+        {"currentVersion", QJsonObject{{"id", "old"}, {"version_number", "1.0"}, {"dependencies", QJsonArray{}}}}};
     const QString cacheFile = InstanceIconLookup::cachePath(cacheOptions);
-    if (!writeFile(cacheFile, QJsonDocument(QJsonObject{{"version", 2}, {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson())) return 1;
+    if (!writeFile(cacheFile, QJsonDocument(QJsonObject{{"version", InstanceIconLookup::kCacheVersion},
+                                 {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson())) return 1;
     const auto cacheFirst = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     const auto cacheSecond = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     check(cacheFirst.hashed == 0 && cacheSecond.found.size() == 1 &&
           cacheSecond.found.first().currentVersion.id == QStringLiteral("old") &&
           cacheSecond.found.first().currentVersion.dependencyMetadataKnown,
           "current-version cache survives load-save-load without network or loss of known-empty dependencies");
-    auto cachedMetadata = cacheIdentity.value(QStringLiteral("currentVersion")).toObject();
+    auto cachedMetadata = cacheEntry.value(QStringLiteral("currentVersion")).toObject();
     cachedMetadata.insert(QStringLiteral("dependencies"), QJsonArray{QJsonObject{
         {"project_id", "dep"}, {"version_id", "pin"}, {"dependency_type", "required"}}});
-    cacheIdentity.insert(QStringLiteral("currentVersion"), cachedMetadata);
-    cacheEntry.insert(QStringLiteral("identities"), QJsonArray{cacheIdentity});
-    if (!writeFile(cacheFile, QJsonDocument(QJsonObject{{"version", 2}, {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson())) return 1;
+    cacheEntry.insert(QStringLiteral("currentVersion"), cachedMetadata);
+    if (!writeFile(cacheFile, QJsonDocument(QJsonObject{{"version", InstanceIconLookup::kCacheVersion},
+                                 {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson())) return 1;
     InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     const auto cachedDependencies = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     check(cachedDependencies.found.size() == 1 && cachedDependencies.found.first().currentVersion.dependencies.size() == 1 &&
@@ -762,9 +760,9 @@ int runModActionPanelChecks() {
     check(cacheMiss.hashed == 0 && cacheMiss.found.isEmpty() && !QFileInfo::exists(InstanceIconLookup::cachePath(cacheOptions)),
           "read-only cache miss never hashes, contacts a provider, or creates cache files");
     cacheOptions.cacheKey = QStringLiteral("preview-cache");
-    cacheIdentity.remove(QStringLiteral("currentVersion"));
-    cacheEntry.insert(QStringLiteral("identities"), QJsonArray{cacheIdentity});
-    const QByteArray oldCache = QJsonDocument(QJsonObject{{"version", 2}, {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson();
+    cacheEntry.remove(QStringLiteral("currentVersion"));
+    const QByteArray oldCache = QJsonDocument(QJsonObject{{"version", InstanceIconLookup::kCacheVersion},
+                                 {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson();
     if (!writeFile(cacheFile, oldCache)) return 1;
     const auto oldReadOnly = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     check(oldReadOnly.found.size() == 1 && oldReadOnly.found.first().currentVersion.id.isEmpty() && readFile(cacheFile) == oldCache,

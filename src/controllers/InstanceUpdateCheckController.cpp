@@ -69,11 +69,32 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
         return;
     }
 
+    // 目标（游戏版本 / 加载器）在**发任何请求之前**就得说得清（#349）。空目标不再是
+    // "不筛"：没有筛时接口回的是项目全局最新版，可能是另一个游戏版本或另一个加载器的
+    // jar。说不清就整趟判 Unknown，连反查那一发也不发 —— 反查回来也没有能用的结论。
+    const ModDependencies::Target target =
+        m_owner.dependencyTargetFor(instanceId, ResourceCatalog::Source::Modrinth);
+    const QString targetProblem =
+        ModDependencies::updateTargetProblem(target, ResourceCatalog::Source::Modrinth);
+
     m_updateCheck = UpdateCheckRun{};
     m_updateCheck.selectedScope = selectedScope;
     m_updateCheck.instanceId = instanceId;
+    m_updateCheck.target = target;
     // 结果回来时要递给**同一页**（见 UpdateCheckRun::dialog 那段）。弱引用：收页了就不递。
     m_updateCheck.dialog = dialog;
+    if (!targetProblem.isEmpty()) {
+        // 一条文件一行"说不清"，理由写明缺的是游戏版本还是加载器。`finishUpdateCheck()`
+        // 照常写报告 / 任务中心，只是这一趟没有任何网络请求。
+        for (const QString &path : paths) {
+            ModDependencies::UpdateVerdict verdict;
+            verdict.item.path = path;
+            verdict.reason = targetProblem;
+            m_updateCheck.verdicts.append(verdict);
+        }
+        finishUpdateCheck(instanceId);
+        return;
+    }
     m_owner.appendLog(MainWindow::tr("正在检查「%1」的模组更新（%2 个文件）…")
                   .arg(m_owner.instanceDisplayName(instanceId))
                   .arg(paths.size()));
@@ -118,8 +139,39 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
     }
     m_updateCheck.unreadable = result.unreadable;
 
-    const ModDependencies::Target target =
-        m_owner.dependencyTargetFor(instanceId, ResourceCatalog::Source::Modrinth);
+    // 这一趟开始时就定下来的目标（`UpdateCheckRun::target`）。回扣一次实例 meta 会让
+    // 钥匙 / 请求体 / 判定三处读到不同的值 —— 而它们必须是同一句话。
+    const ModDependencies::Target &target = m_updateCheck.target;
+    const auto itemForFound = [](const InstanceIconLookup::Found &found) {
+        ModDependencies::InstalledItem item;
+        item.path = found.path;
+        item.iconKey = found.hit.iconCacheId();
+        item.title = found.hit.title;
+        item.sha1 = found.sha1;
+        item.currentVersion = found.currentVersion;
+        item.projectId = found.hit.projectId;
+        item.source = found.hit.source;
+        // 候选只有 `mods/` 里的 jar，加载器这一格恒为真（见 `checkInstanceUpdates()` ①）。
+        item.loaderApplies = true;
+        return item;
+    };
+    const QString targetProblem =
+        ModDependencies::updateTargetProblem(target, ResourceCatalog::Source::Modrinth);
+    if (!targetProblem.isEmpty()) {
+        // 反查跑着的时候实例 meta 也可能被改：目标现在已经说不清 ⇒ 跟开头那一趟一样，
+        // 一条结论都不发请求，全部判 Unknown（理由同上）。
+        for (const InstanceIconLookup::Found &found : result.found) {
+            if (found.hit.projectId.isEmpty()) {
+                continue;
+            }
+            ModDependencies::UpdateVerdict verdict;
+            verdict.item = itemForFound(found);
+            verdict.reason = targetProblem;
+            m_updateCheck.verdicts.append(verdict);
+        }
+        finishUpdateCheck(instanceId);
+        return;
+    }
 
     // **一个文件只查一家**（缘由见 `UpdateCheckRun::fallbackItems` 那段）。
     // 先量一遍"哪几个文件 Modrinth 认出来了" —— 同一个文件在两家都认出来时，
@@ -128,8 +180,8 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
     // 边遍历边攒的话，"CurseForge 那条"完全可能排在"Modrinth 那条"前面。
     //
     // NOTE: 这两条**都可能是从盘上那份缓存里读出来的**（`InstanceIconLookup` 一个文件
-    // 记一组身份，见那边 `CacheEntry`）。只留下一条的那个 bug 就是 #354：那一版缓存
-    // 里后写进去的 CurseForge 把 Modrinth 挤掉了，于是这一段里 `modrinthPaths` 永远
+    // 记主身份 + `fallbacks`，见那边 `CacheEntry`）。只留下一条的那个 bug 就是 #354：那一版
+    // 缓存里后写进去的 CurseForge 把 Modrinth 挤掉了，于是这一段里 `modrinthPaths` 永远
     // 不含那个文件，下面批量那一发对它根本不发 —— 而 CurseForge 上「最新」就是盘上这一版。
     QSet<QString> modrinthPaths;
     for (const InstanceIconLookup::Found &found : result.found) {
@@ -145,16 +197,7 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
         if (found.hit.projectId.isEmpty()) {
             continue;
         }
-        ModDependencies::InstalledItem item;
-        item.path = found.path;
-        item.iconKey = found.hit.iconCacheId();
-        item.title = found.hit.title;
-        item.sha1 = found.sha1;
-        item.currentVersion = found.currentVersion;
-        item.projectId = found.hit.projectId;
-        item.source = found.hit.source;
-        // 候选只有 `mods/` 里的 jar，加载器这一格恒为真（见 `checkInstanceUpdates()` ①）。
-        item.loaderApplies = true;
+        const ModDependencies::InstalledItem item = itemForFound(found);
         // NOTE: 只有 Modrinth 有这个接口 —— CurseForge 那些照旧一项目一发（它们通常
         // 只占一小撮，几发不成气候；而"两家的号不是一套"这件事在下面那把钥匙上
         // 已经带着来源了）。
@@ -228,10 +271,9 @@ void InstanceUpdateCheckController::requestUpdateCheckVersions(const QString &re
         return; // 这一把底下没人 = 不是这一趟的钥匙，不发
     }
     m_updateCheck.activeVersionKeys.insert(requestKey);
-    // 目标（游戏版本 / 加载器）每次现算：它读的是实例自己那几份文件，而这一趟的实例
-    // 就在 `m_updateCheck.instanceId` 上。
-    const ModDependencies::Target target =
-        m_owner.dependencyTargetFor(m_updateCheck.instanceId, ResourceCatalog::Source::Modrinth);
+    // 目标（游戏版本 / 加载器）用这一趟开始时定下来的那一份（见 `UpdateCheckRun::target`）：
+    // 钥匙、请求体、判定三处必须说的是同一句话。
+    const ModDependencies::Target &target = m_updateCheck.target;
     // 项目号从钥匙里读不出来（钥匙是拼出来的一串），所以从这一组里那一条自己的 `iconKey`
     // （`<来源>-<项目号>`）上取。
     const ModDependencies::InstalledItem &any = items.first();
@@ -267,6 +309,7 @@ void InstanceUpdateCheckController::onUpdateCheckLatestFinished(
     }
 
     // 只判**这一发**问回来的那一拨（`batchItems` 现在按钥匙分层，别的钥匙底下那些不归它）。
+    const ModDependencies::Target &target = m_updateCheck.target;
     const QHash<QString, QList<ModDependencies::InstalledItem>> answeredItems =
         m_updateCheck.batchItems.value(requestKey);
     for (auto it = answeredItems.constBegin(); it != answeredItems.constEnd(); ++it) {
@@ -276,7 +319,7 @@ void InstanceUpdateCheckController::onUpdateCheckLatestFinished(
                 continue; // 交给退回的那一发（上面那段）
             }
             const ModDependencies::UpdateVerdict verdict =
-                ModDependencies::judgeUpdateAgainstLatest(item, found, problem);
+                ModDependencies::judgeUpdateAgainstLatest(item, found, target, problem);
             m_updateCheck.verdicts.append(verdict);
             // "这条可更新"的那一瞬间把它该换成的那一版留一份（和单发那条路同一个规矩，
             // 见 UpdateCheckRun::latestByPath）。
@@ -338,14 +381,23 @@ void InstanceUpdateCheckController::onUpdateCheckVersionsFinished(const QString 
     }
     m_updateCheck.waitingKeys.remove(requestKey);
 
+    const ModDependencies::Target &target = m_updateCheck.target;
     const QList<ResourceCatalog::VersionEntry> &answer =
         problem.isEmpty() ? versions : QList<ResourceCatalog::VersionEntry>();
     for (const ModDependencies::InstalledItem &item : m_updateCheck.itemsByKey.value(requestKey)) {
         const ModDependencies::UpdateVerdict verdict =
-            ModDependencies::judgeUpdate(item, answer, problem);
+            ModDependencies::judgeUpdate(item, answer, target, problem);
         m_updateCheck.verdicts.append(verdict);
-        if (verdict.state == ModDependencies::UpdateState::Outdated && !answer.isEmpty()) {
-            m_updateCheck.latestByPath.insert(item.path, answer.first());
+        if (verdict.state == ModDependencies::UpdateState::Outdated) {
+            // **不是** `answer.first()`：`judgeUpdate()` 会先按发布日期排序、再筛掉
+            // 不支持目标实例的版本，它认定的"最新"可能不在接口顺序的第一格上。
+            // 按 id 取回它挑的那一条，点更新才会装到正确的版本。
+            for (const ResourceCatalog::VersionEntry &entry : answer) {
+                if (entry.id == verdict.latestVersionId) {
+                    m_updateCheck.latestByPath.insert(item.path, entry);
+                    break;
+                }
+            }
         }
     }
     dispatchVersionChecks();

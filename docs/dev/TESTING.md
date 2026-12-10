@@ -96,12 +96,13 @@ ctest --preset visual                        # 只跑 visual 标签（完整历�
 ```powershell
 ./tools/check-test-modules.ps1      # 测试入口 / 模块归属 / 大小上限
 ./tools/check-surface-registry.ps1  # 新对话框 / showPage 页面有没有登记进 sweep 表面清单
+./tools/check-agent-release.ps1     # 智能体提示词/知识文件预算、审批闸、危险开关默认值
 ./tools/check-doc-links.ps1         # 文档相对链接与源码里的 docs 引用
 ./tools/check-i18n.ps1              # 新代码里的中文包没包 tr()（基线见 docs/dev/I18N.md）
 ./tools/test.ps1 -Suite quick
 ```
 
-`check-test-modules.ps1` 即 CTest 的 `wtfml.test-modules`：入口不超过 4000 行、职责模块不超过 5000 行，禁止入口 include `.cpp`，核对核心用例的归属表，检查设置沙盒隔离，并确认所有带 `ci-*` 分区标签的非 `visual` 测试都归入 `tools/test-impact.ps1` 的某个模块。新增用例放进相应模块，不靠抬高阈值堆入口。`check-surface-registry.ps1` 即 CTest 的 `wtfml.surface-registry`，判据与豁免写法见「新增测试约定」下面那条。
+`check-test-modules.ps1` 即 CTest 的 `wtfml.test-modules`：入口不超过 4000 行、职责模块不超过 5000 行，禁止入口 include `.cpp`，核对核心用例的归属表，检查设置沙盒隔离，并确认所有带 `ci-*` 分区标签的非 `visual` 测试都归入 `tools/test-impact.ps1` 的某个模块。新增用例放进相应模块，不靠抬高阈值堆入口。`check-surface-registry.ps1` 即 CTest 的 `wtfml.surface-registry`，判据与豁免写法见「新增测试约定」下面那条。`check-agent-release.ps1` 即 CTest 的 `wtfml.agent-release`，CI 的 repo-rules 也跑：提示词单份与常驻组合的字节预算、知识文件登记与 JSON 字段、审批闸调用点、危险开关默认值。
 
 ## 环境变量
 

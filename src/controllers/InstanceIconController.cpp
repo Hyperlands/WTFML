@@ -206,32 +206,41 @@ void InstanceIconController::onInstanceIconLookupFinished(const InstanceIconLook
     // 这一层只是把身份递给它。
     QSet<QString> foundPaths;
     QList<ResourceCatalog::Hit> iconRequests;
-    // 一个文件一行图：两家都认得它时只取**一条**身份（Modrinth 优先）—— 两条的话这一行
-    // 的图是谁画的取决于 hash 遍历顺序，而 `m_fileResources` 里那一条（点名字开详情页用的）
-    // 也会跟着跳来跳去。见 `InstanceIconLookup::preferredByPath()`。
-    const QHash<QString, InstanceIconLookup::Found> revealed =
-        InstanceIconLookup::preferredByPath(result.found);
-    for (const InstanceIconLookup::Found &found : revealed) {
+    // 同一个文件两家都认出来时**只留 Modrinth**那一条（`#353`：CurseForge 把 Litematica 的
+    // jar 挂到了 Mo (LimaticaAdd)，那个身份一摊开，图标 / 详情页标题 /
+    // `installedModKeys()` 全跟着错）。反查那一层仍然把两条都给出来（那一条 CurseForge 是
+    // 「检查更新」的兜底），所以这一层得自己按优先级收一遍。
+    for (const InstanceIconLookup::Found &found :
+         InstanceIconLookup::dedupeByPriority(result.found)) {
         const ResourceCatalog::Hit hit = found.hit;
         // 这一条文件属于哪一格（`<来源>-<项目号>`）—— 图标回来时按它找回**行**（见
         // rememberResourceIcon）。同一个资源被反查出来两次（同一个 jar 摆了两份）时
         // 两条路径都记上：两张图本来就该是同一张。
         const QString iconKey = hit.iconCacheId();
+        const QString fileKey = instanceIconCacheKey(found.path);
+        foundPaths.insert(found.path);
+        // 写会话缓存这一笔**不无条件覆盖**：已经有优先级更高的身份（Modrinth）就留着它。
+        // 理由同上 —— CurseForge 那条后到一步就把这一格的资源名换掉了。
+        const auto known = m_fileResources.constFind(fileKey);
+        if (known != m_fileResources.constEnd() &&
+            InstanceIconLookup::sourcePriority(known.value().source) >
+                InstanceIconLookup::sourcePriority(hit.source)) {
+            continue;
+        }
         QStringList &paths = m_instanceIcons.pathsByIconKey[iconKey];
         if (!paths.contains(found.path)) {
             paths.append(found.path);
         }
-        foundPaths.insert(found.path);
         // 这一条是哪个资源（会话缓存，按"路径 + 大小 + 修改时间"记 —— 同一个名字上换了
         // 一个文件就自然作废，见 instanceIconCacheKey）。整份 Hit 存进 m_fileResources：
         // 点名字开那一页走的就是**下载页点一行**那条路（openResourceDetailPage 按这把
         // 钥匙取标题 / 简介 / slug / 游戏版本；两处的分别只有"来路"那一位，见 DetailSource），
         // 而同一份 Hit 也交给主窗口那一份（下载页那份表才是那一条路的出处）。
-        m_fileResources.insert(instanceIconCacheKey(found.path), hit);
+        m_fileResources.insert(fileKey, hit);
         m_host.rememberHit(iconKey, hit);
         // 已经在问 / 已经在缓存里的话 requestIcon() 自己会处理（可能**同步**就把 iconReady
         // 发出来了 —— 那时候上面那一行必须先写完，见它那条 NOTE）。
-        if (!m_embeddedIconKeys.contains(instanceIconCacheKey(found.path))) iconRequests.append(hit);
+        if (!m_embeddedIconKeys.contains(fileKey)) iconRequests.append(hit);
     }
 
     // ---------- ② 没认出来的那一批 ----------

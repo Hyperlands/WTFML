@@ -22617,6 +22617,22 @@ SHA-256：%2
             <source>无法确认</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>无法确定实例的游戏版本和加载器，未检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确定实例的游戏版本，未检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确定实例的加载器，未检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>接口返回的版本不支持实例的游戏版本或加载器，未采用。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>ModpackExport</name>

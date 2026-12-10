@@ -38,7 +38,7 @@ void runUpdateCheckSameProjectFallbackTests() {
     QDir().mkpath(root.path() + QStringLiteral("/libraries"));
     QDir().mkpath(root.path() + QStringLiteral("/assets"));
 
-    const QString idV = QStringLiteral("1.98.1");
+    const QString idV = QStringLiteral("1.20.1");
     const QDir versionsDir(root.path() + QStringLiteral("/versions"));
     makeInstalledVersion(versionsDir, idV);
     makeVersionMeta(versionsDir, idV,
@@ -87,14 +87,14 @@ void runUpdateCheckSameProjectFallbackTests() {
         QByteArrayLiteral("[{\"id\":\"") + project.toUtf8() +
         QByteArrayLiteral("\",\"title\":\"") + modTitle.toUtf8() +
         QByteArrayLiteral("\",\"slug\":\"same\",\"description\":\"同项目两个文件\","
-                          "\"game_versions\":[\"1.98.1\"],\"loaders\":[\"fabric\"]}]");
+                          "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"]}]");
     // 批量那一发**只答 A 那个 sha1**：B 那个哈希在 Modrinth 这边"没有版本"——
     // 它必须退回问 CurseForge，否则这一条就从报告里消失了。
     api.modrinthVersionFilesUpdateReply =
         QByteArrayLiteral("{\"") + hA.sha1.toUtf8() +
         QByteArrayLiteral("\":{\"id\":\"VNA\",\"version_number\":\"1.0\","
                           "\"date_published\":\"2025-01-01T00:00:00Z\","
-                          "\"game_versions\":[\"1.98.1\"],\"loaders\":[\"fabric\"],"
+                          "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"],"
                           "\"files\":[{\"hashes\":{\"sha1\":\"") +
         hA.sha1.toUtf8() +
         QByteArrayLiteral("\",\"sha512\":\"a1\"},\"url\":\"https://cdn.modrinth.com/data/a.jar\","
@@ -125,10 +125,10 @@ void runUpdateCheckSameProjectFallbackTests() {
     // 版本列表：**一条，正好是 B 那一份** ⇒ 退回那一发问回来能判"已是最新"。
     api.curseForgeVersionListByMod.insert(
         QString::number(cfModId),
-        QByteArrayLiteral("{\"data\":[{\"id\":91011,\"displayName\":\"1.0 for Fabric 1.98.1\","
+        QByteArrayLiteral("{\"data\":[{\"id\":91011,\"displayName\":\"1.0 for Fabric 1.20.1\","
                           "\"fileName\":\"同项目B.jar\",\"fileDate\":\"2025-06-01T00:00:00Z\","
                           "\"releaseType\":1,\"downloadCount\":5,"
-                          "\"gameVersions\":[\"1.98.1\",\"Fabric\"],\"fileLength\":19,"
+                          "\"gameVersions\":[\"1.20.1\",\"Fabric\"],\"fileLength\":19,"
                           "\"hashes\":[{\"algo\":1,\"value\":\"") +
             hB.sha1.toUtf8() +
             QByteArrayLiteral("\"}],"
