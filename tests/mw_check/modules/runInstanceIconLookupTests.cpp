@@ -363,7 +363,8 @@ void runInstanceIconLookupTests() {
                                               "\"version_number\":\"0.28.8\","
                                               "\"files\":[{\"hashes\":{\"sha1\":\"") +
                             hLitematica.sha1.toUtf8() +
-                            QByteArrayLiteral("\"},\"url\":\"https://cdn.modrinth.com/data/"
+                            QByteArrayLiteral("\",\"sha512\":\"deadbeef\"},"
+                                              "\"url\":\"https://cdn.modrinth.com/data/"
                                               "litematica.jar\","
                                               "\"filename\":\"litematica-fabric-26.2-0.28.8.jar\","
                                               "\"size\":3072}]}}");
