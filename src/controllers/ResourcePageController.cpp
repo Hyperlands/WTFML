@@ -103,8 +103,10 @@ void ResourcePageController::applyChips() {
 void ResourcePageController::refreshVersions() {
     m_state.loaded = false;
     m_page->setLoading(tr("正在读取版本列表…"));
+    // 详情页要的是**整份**版本清单：CurseForge 的 `/files` 默认只回第一页 50 条，
+    // 不翻页的话按游戏版本筛选后只剩第一页里的那几条（Sodium 26.2 只剩 2 条）。
     m_owner.m_resourceStore->fetchVersions(m_state.requestKey, m_state.projectId, m_state.source,
-                                          QString());
+                                          QString(), QString(), /*allPages=*/true);
 }
 
 void ResourcePageController::setVersions(const QList<ResourceCatalog::VersionEntry> &versions,

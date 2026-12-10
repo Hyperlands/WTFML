@@ -697,9 +697,12 @@ QString mcmodSearchUrl(const QString &name);
 /// （`Launcher/ModrinthApiBase` / `Launcher/CurseForgeApiBase`）。 之前这里只认
 /// CurseForge，Modrinth 那条写死了官方地址 —— 而那个口子**不生效时一声不响**，于是"全程
 /// 离线"的验证工程其实一直打到了真接口上（见 ResourceCatalog.cpp 里那段 ★）。
+/// `index` / `pageSize` 只对 CurseForge 有意义（`/mods/{id}/files` 的分页参数）；
+/// 负值 = 不带这一格。Modrinth 的版本接口一次返回全量，不用翻页。
 QString versionsUrl(const QString &projectId, const QString &gameVersion,
                     const QString &loader = QString(),
-                    Source source = Source::Modrinth, const QString &apiBase = QString());
+                    Source source = Source::Modrinth, const QString &apiBase = QString(),
+                    int index = -1, int pageSize = -1);
 
 /// 「这一串文件各自该换成哪一版」—— `POST {base}/version_files/update`。
 ///
