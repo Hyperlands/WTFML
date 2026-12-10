@@ -20953,6 +20953,42 @@ You can undo the last update in "Update center".</translation>
             <source>源码与许可原文在 GitHub 上公开。</source>
             <translation>Source code and the license text are available on GitHub.</translation>
         </message>
+        <message>
+            <source>运行环境</source>
+            <translation>Runtime</translation>
+        </message>
+        <message>
+            <source>Qt 版本</source>
+            <translation>Qt version</translation>
+        </message>
+        <message>
+            <source>界面、网络与并发使用的 Qt 框架。</source>
+            <translation>The Qt framework behind the interface, networking, and concurrency.</translation>
+        </message>
+        <message>
+            <source>Qt 许可</source>
+            <translation>Qt license</translation>
+        </message>
+        <message>
+            <source>Qt 6 以 LGPLv3 / GPLv3 提供。</source>
+            <translation>Qt 6 is available under LGPLv3 / GPLv3.</translation>
+        </message>
+        <message>
+            <source>鸣谢</source>
+            <translation>Credits</translation>
+        </message>
+        <message>
+            <source>提供了 MCIM 获取模组信息的帮助</source>
+            <translation>Provided help with fetching mod info through MCIM.</translation>
+        </message>
+        <message>
+            <source>提供 BMCLAPI 镜像源下载帮助</source>
+            <translation>Provided help with BMCLAPI mirror downloads.</translation>
+        </message>
+        <message>
+            <source>作者</source>
+            <translation>Authors</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowUI</name>

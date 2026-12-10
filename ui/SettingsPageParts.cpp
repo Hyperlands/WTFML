@@ -130,6 +130,18 @@ SettingsRow::SettingsRow(const RowSpec &spec, QWidget *control, QWidget *parent)
     m_label->setProperty("settingsItemLabel", true);
     m_label->setWordWrap(true);
     m_label->setFont(uiFont(14));
+    if (!spec.labelUrl.isEmpty()) {
+        // 人名即链接：调色板 `Link` 是主题强调色（见 Theme.cpp），Qt 自己画手型光标、
+        // 处理键盘回车；`toHtmlEscaped()` 防账号里的 `&` / `<` 被当成标记。
+        m_label->setTextFormat(Qt::RichText);
+        m_label->setText(QStringLiteral("<a href=\"%1\">%2</a>")
+                             .arg(spec.labelUrl.toHtmlEscaped(), spec.label.toHtmlEscaped()));
+        m_label->setOpenExternalLinks(true);
+        m_label->setTextInteractionFlags(Qt::TextBrowserInteraction);
+        m_label->setFocusPolicy(Qt::StrongFocus);
+        m_label->setAccessibleName(spec.label);
+        m_label->setToolTip(spec.labelUrl);
+    }
     m_label->ensurePolished();
     m_label->setMaximumWidth(m_label->fontMetrics().horizontalAdvance(spec.label) + 2);
     top->addWidget(m_label, 100, Qt::AlignVCenter);  // 吃到一行宽为止，行再窄才换行

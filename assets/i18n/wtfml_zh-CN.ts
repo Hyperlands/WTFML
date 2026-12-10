@@ -20385,6 +20385,42 @@ Minecraft %2 / %3 %4</source>
             <source>源码与许可原文在 GitHub 上公开。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>运行环境</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Qt 版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>界面、网络与并发使用的 Qt 框架。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Qt 许可</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Qt 6 以 LGPLv3 / GPLv3 提供。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>鸣谢</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>提供了 MCIM 获取模组信息的帮助</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>提供 BMCLAPI 镜像源下载帮助</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>作者</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowUI</name>

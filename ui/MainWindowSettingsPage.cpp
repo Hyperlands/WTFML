@@ -39,6 +39,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QtGlobal>
 
 #include "MainWindowPageLayout.hpp"
 using namespace MainWindowPageLayout;
@@ -124,7 +125,7 @@ SettingsGroup *addGroup(const SettingsPanel &panel, const QString &title) {
 SettingsParts::SettingsRow *addRow(SettingsGroup *group, const QString &label, QWidget *control,
                                    Placement placement = Placement::Column, const QString &help = QString(),
                                    const QString &tip = QString()) {
-    return group->addRow(RowSpec{label, help, tip, placement}, control);
+    return group->addRow(RowSpec{label, help, tip, placement, QString()}, control);
 }
 
 /// 开关行：勾选框自己画成 40×22 的开关，标签在左。
@@ -889,6 +890,10 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     panel.layout->addStretch(1);
 }
 
+QString MainWindowUI::aboutQtVersionText() {
+    return QString::fromLatin1(qVersion());
+}
+
 void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("about"));
     QWidget *form = panel.form;
@@ -902,6 +907,45 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     version->setText(applicationVersion.isEmpty() ? QStringLiteral("—") : applicationVersion);
     version->setTextInteractionFlags(Qt::TextSelectableByMouse);
     addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "版本"), version, Placement::Natural);
+
+    // Qt 版本跟着编 exe 的那份 Qt 走（`qVersion()`），不抄 CMakePresets 里的路径。
+    SettingsGroup *runtime = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "运行环境"));
+    auto *qtVersion = new QLabel(aboutQtVersionText(), form);
+    qtVersion->setObjectName(aboutQtVersionLabelName());
+    qtVersion->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 版本"), qtVersion,
+           Placement::Natural,
+           QCoreApplication::translate("MainWindowSettingsPage", "界面、网络与并发使用的 Qt 框架。"));
+    {
+        auto *button = textButton(QCoreApplication::translate("MainWindowSettingsPage", "查看许可证"), form);
+        button->setObjectName(aboutQtLicenseButtonName());
+        button->setToolTip(aboutQtLicenseUrl());
+        QObject::connect(button, &QPushButton::clicked, button,
+                         [] { QDesktopServices::openUrl(QUrl(MainWindowUI::aboutQtLicenseUrl())); });
+        addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 许可"), button,
+               Placement::Natural,
+               QCoreApplication::translate("MainWindowSettingsPage", "Qt 6 以 LGPLv3 / GPLv3 提供。"));
+    }
+
+    // 鸣谢与作者都是「一行一个人」：行标题是账号、点开是主页；鸣谢多一行小字说明帮了什么忙。
+    // 空控件占着右侧控件列，让这一行仍然走 SettingsRow 的左右两栏与圆角底。
+    const auto addPerson = [&](SettingsGroup *group, const QString &account, const QString &help) {
+        auto *row = group->addRow(RowSpec{account, help, QString(), Placement::Natural, aboutPersonUrl(account)},
+                                  new QWidget(form));
+        row->label()->setObjectName(aboutPersonLabelName(account));
+    };
+
+    SettingsGroup *thanks = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "鸣谢"));
+    addPerson(thanks, QStringLiteral("z0z0r4"),
+              QCoreApplication::translate("MainWindowSettingsPage", "提供了 MCIM 获取模组信息的帮助"));
+    addPerson(thanks, QStringLiteral("bangbang93"),
+              QCoreApplication::translate("MainWindowSettingsPage", "提供 BMCLAPI 镜像源下载帮助"));
+
+    SettingsGroup *authors = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "作者"));
+    for (const QString &account : {QStringLiteral("mydosu"), QStringLiteral("0x7fffff"),
+                                   QStringLiteral("LoserKugua"), QStringLiteral("awa108")}) {
+        addPerson(authors, account, QString());
+    }
 
     SettingsGroup *license = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "许可"));
     {
