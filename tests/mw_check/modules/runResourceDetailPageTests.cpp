@@ -47,11 +47,14 @@ void runResourceDetailPageTests() {
     // 就会认成第一版，而那个错一个字都不报（见第 ⑤ 条）。
     // 一条声明 1.21.1、一条声明 1.21.1 但是测试版、一条只声明 1.20.1 —— 这样"筛"和"不筛"
     // 的组数/条数都不一样，chip 那几条才有得量。
+    // NOTE: 这三条的 `fileDate` **不是接口顺序**：解析完按发布日期倒序排一次（#349），
+    // 所以每一组里第一行是日期最新的那一条 —— `1.1.0-beta`（9 月 10 日）排在 `1.0.0`
+    // （9 月 1 日）前面。接口顺序不是契约，这一节正好把"排完是发布日期倒序"也钉住。
     api.filesBody = QByteArrayLiteral(
         "{\"data\":["
         "{\"id\":5100003,\"displayName\":\"1.0.0 for Forge 1.21.1\","
         "\"fileName\":\"arizona-1.0.0.jar\",\"releaseType\":1,"
-        "\"fileDate\":\"2026-09-01T10:00:00Z\",\"downloadCount\":120,\"fileLength\":1024,"
+        "\"fileDate\":\"2026-09-11T10:00:00Z\",\"downloadCount\":120,\"fileLength\":1024,"
         "\"gameVersions\":[\"1.21.1\",\"Forge\",\"Client\"],"
         "\"downloadUrl\":\"http://127.0.0.1:1/arizona-1.0.0.jar\","
         "\"hashes\":[{\"value\":\"aa\",\"algo\":1}]},"
@@ -354,10 +357,13 @@ void runResourceDetailPageTests() {
             QTreeWidgetItem *r1 = g0 == nullptr ? nullptr : g0->child(1);
             const QString r0Key =
                 r0 == nullptr ? QString() : r0->data(0, ResourceDetailPage::rowKeyRole()).toString();
-            check(r0 != nullptr && r0Key == QStringLiteral("5100003") &&
-                      r0->text(0) == QStringLiteral("1.0.0 for Forge 1.21.1") &&
+            // 第一行是**发布日期最新**的那一条（`1.1.0-beta`，9 月 10 日）：解析完按
+            // `fileDate` 倒序排过（#349），不是接口给的顺序。
+            check(r0 != nullptr && r0Key == QStringLiteral("5100007") &&
+                      r0->text(0) == QStringLiteral("1.1.0-beta for Forge 1.21.1") &&
                       !r0->data(0, MainWindowUI::rowSubTextRole()).toString().isEmpty(),
-                  "ZJ4 行上那把钥匙是**版本 id**（不是行号），正文写的是版本号，小字那一截也在",
+                  "ZJ4 行上那把钥匙是**版本 id**（不是行号 / 不是行位置），正文写的是版本号，"
+                  "小字那一截也在；第一行是发布日期最新的那一条",
                   r0Key);
             const QVariant mark0 =
                 r0 == nullptr ? QVariant() : r0->data(0, MainWindowUI::rowIconRole());
