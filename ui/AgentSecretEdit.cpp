@@ -44,8 +44,9 @@ AgentSecretEdit::AgentSecretEdit(QWidget *parent) : QWidget(parent) {
     m_reveal->setIconSize(QSize(18, 18));
     m_reveal->setAccessibleName(tr("显示密钥"));
     m_reveal->setFocusPolicy(Qt::StrongFocus);
-    // 扁平：不留系统 QToolButton 那圈方框（悬停 / 按住才出底）。
+    // 扁平：不留系统 QToolButton 那圈方框；行尾显隐眼睛不叠全局压暗层（保留悬停反馈）。
     m_reveal->setAutoRaise(true);
+    m_reveal->setProperty("wtfmlNoPressScrim", true);
     layout->addWidget(m_reveal);
 
     // 图标是画的（VersionIcons::eye），墨色随主题重取；看得见时画带斜杠那只。

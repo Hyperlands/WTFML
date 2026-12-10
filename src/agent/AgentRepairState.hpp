@@ -96,6 +96,9 @@ struct PlanRecord {
     int executedSteps = 0;
     int failedSteps = 0;
     QString workflowStage;  ///< `AgentWorkflow::stageName()`
+    /// 已执行步骤留下的 id 类小标量（键 = 步骤下标）：重启后 `$from` 引用靠它续上。
+    /// 只收白名单字段（`transactionId` / `workspaceId` 这类），不存文件内容与日志原文。
+    QJsonObject stepOutputs;
     bool isEmpty() const { return sha256.isEmpty(); }
     QJsonObject toJson() const;
     static PlanRecord fromJson(const QJsonObject &object);
@@ -157,7 +160,7 @@ struct State {
     QString crashKey;       ///< 「新的崩溃」的判据（`AgentCrashSnapshot::crashKey()`）
     QString crashAt;        ///< 当前崩溃时间（ISO-8601 UTC，可选；schema 不升）
     QString instanceId;
-    QString skill;          ///< 内部模式（C1 之后只剩程序内部含义），落盘时叫 `incident.mode`
+    QString skill;          ///< 旧的内部 `mode` 字段（只剩程序内部含义），落盘时叫 `incident.mode`
     QString stage;          ///< collecting / diagnosing / solution_ready / blocked / verifying / completed / failed
     /// 诊断结论的类型与证据哈希（`fabric_mod_resolution` 这类），决定验证目标。
     QJsonObject diagnosis;
@@ -170,6 +173,10 @@ struct State {
     QList<ChangeRecord> changes;        ///< 事务外、自带撤销记录的真实写入（D2 用）
     QList<WriteRecord> writes;          ///< 本会话写过的文件流水（#299 / #300）
     QList<ResolvedProject> resolvedProjects;  ///< `mods.resolveProject` 的文件名 ↔ 版本号
+    /// 本会话已经加载过的内置 skill id，按加载顺序（#317 E1）。压缩把正文摘要掉之后，状态块
+    /// 靠它告诉模型「哪些加载过、需要细节再 skill.load」；同会话的自动附上也靠它去重。
+    /// 跨处置沿用（同写入流水）：换一次事故并不把已经教过模型的 skill 忘掉。
+    QStringList loadedSkills;
 
     QJsonObject toJson() const;
     /// 同时认 schema 2 的嵌套形状与 schema 1 的扁平形状（含旧版程序按扁平形状写回的 schema 2 文件）。
@@ -215,10 +222,11 @@ State fresh(const QString &sessionId, const QString &instanceId, const QString &
             const QString &reason = QString());
 
 /**
- * 新的一次处置沿用本会话的写入流水与认领记录（#300）。
+ * 新的一次处置沿用本会话的写入流水、认领记录与已加载 skill（#300 / #317 E1）。
  *
- * 这两份记的是「这个会话动过盘上的什么」：换一次事故（新的崩溃、玩家换了问题）并不撤销那些
- * 文件，清空之后模型会把自己装进去的模组再当成既有重复。跨会话一律不沿用。
+ * 这几份记的是「这个会话动过盘上的什么、已经教过模型什么」：换一次事故（新的崩溃、玩家换了
+ * 问题）并不撤销那些文件，也不把已经加载过的 skill 忘掉，清空之后模型会把自己装进去的模组
+ * 再当成既有重复、把同一份 skill 再加载一遍。跨会话一律不沿用。
  */
 void carryOverSessionWrites(State *next, const State &previous);
 

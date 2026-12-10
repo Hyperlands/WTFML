@@ -47,7 +47,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         check(!metaBefore.isEmpty() && !QFile::exists(iconPath),
               "T18 前提：1.20.1 有一份 meta（里面写着 loaderName=Forge）、而且还没挑过图标");
 
-        // 一份**五个默认组、一条归属都没有**的分组文件：不在这里自己拼 JSON，让产品种一遍
+        // 一份**六个默认组、一条归属都没有**的分组文件：不在这里自己拼 JSON，让产品种一遍
         // （文件不存在 ⇒ seedDefaultGroups()，T1 走的就是这条）。于是下面验的是**真的那一份**
         // 默认表，而不是这个文件里抄一遍的常量。
         const QString groupFile = AppPaths::instanceGroupFilePath();
@@ -58,7 +58,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
             QApplication::processEvents();
         }
         check(QFile::exists(groupFile),
-              "T18 前提：五个默认组种下去了（下面那个实例是**自动归类**进去的）");
+              "T18 前提：六个默认组种下去了（下面那个实例是**自动归类**进去的）");
 
         // 读盘那两把小尺子和 T17 里那两把逐字同款：**按值数、不按键找** —— 键是
         // instanceKey() 给的（有稳定 id 的按 id 存、没有的按目录名存），而"哪个实例已经有

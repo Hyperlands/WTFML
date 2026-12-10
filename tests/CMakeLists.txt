@@ -139,6 +139,10 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentSkill.hpp
     ${REPO_ROOT}/src/agent/AgentPromptLibrary.cpp
     ${REPO_ROOT}/src/agent/AgentPromptLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentSkillLibrary.cpp
+    ${REPO_ROOT}/src/agent/AgentSkillLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentSkillToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentSkillToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentWorkspaceStore.cpp
     ${REPO_ROOT}/src/agent/AgentWorkspaceStore.hpp
     ${REPO_ROOT}/src/agent/AgentLaunchHost.hpp
@@ -591,6 +595,13 @@ endif()
 if(EXISTS ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp)
     list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp
                                 ${REPO_ROOT}/src/launcher/AsciiPathAlias.hpp)
+endif()
+
+# 启动包装器（wrapper）：LauncherManager / LaunchController / 导出脚本 / 设置页都要它。
+# 理由同上：存在才加。
+if(EXISTS ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp)
+    list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp
+                                ${REPO_ROOT}/src/launcher/LaunchWrapper.hpp)
 endif()
 
 # LoaderMeta.hpp 是"Fabric 安装"那次改动引入的（纯头文件：地址怎么拼、回复怎么挑）。

@@ -180,7 +180,7 @@ QList<AgentToolSpec> AgentPlayToolEngine::specs() {
                  AgentRisk::NetworkRead, modpackVersions),
         makeSpec(QStringLiteral("play.install"),
                  QCoreApplication::translate("AgentPlayToolEngine", "安装并启动"),
-                 QStringLiteral("新建实例：原版、加载器或整合包；每次都要用户确认，批准后安装完自动启动。"),  // i18n-ignore
+                 QStringLiteral("新建实例（原版、加载器或整合包），装完自动启动。"),  // i18n-ignore
                  AgentRisk::Write, install),
     };
 }
@@ -243,10 +243,19 @@ AgentToolResult AgentPlayToolEngine::invoke(const Agent::ToolCall &call) {
     Agent::ToolCall routed = call;
     routed.name = internal;
     if (internal != QStringLiteral("play.instances") && internal != QStringLiteral("play.install")) {
-        const AgentApprovalPolicy::Context policyContext;
+        AgentApprovalPolicy::Context policyContext;
+        policyContext.permissionMode = m_permissionMode;
+        policyContext.strictEgress = m_strictEgress;
         const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(routed, policyContext);
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
             return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
+        if (verdict.action == AgentApprovalPolicy::Action::AskUser &&
+            (internal == QStringLiteral("play.searchModpacks") ||
+             internal == QStringLiteral("play.modpackVersions"))) {
+            AgentToolResult asked = platformQueryApproval(routed);
+            AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+            return asked;
         }
     }
     if (internal == QStringLiteral("play.instances")) return handleInstances(routed);
@@ -289,6 +298,8 @@ AgentToolResult AgentPlayToolEngine::handleInstances(const Agent::ToolCall &call
     request.content = QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     AgentApprovalPolicy::Context policyContext;
+    policyContext.permissionMode = m_permissionMode;
+    policyContext.strictEgress = m_strictEgress;
     policyContext.hasEgressDecision = true;
     policyContext.egressDecision = egress.decision;
     policyContext.egressReason = egress.reason;
@@ -672,9 +683,46 @@ AgentToolResult AgentPlayToolEngine::handleInstall(const Agent::ToolCall &call) 
     return result;
 }
 
+AgentToolResult AgentPlayToolEngine::platformQueryApproval(const Agent::ToolCall &call) {
+    const bool isSearch = call.name == QStringLiteral("play.searchModpacks");
+    PendingInstall pending;
+    pending.kind =
+        isSearch ? PendingInstall::Kind::SearchModpacks : PendingInstall::Kind::ModpackVersions;
+    pending.call = call;
+    pending.arguments = call.arguments;
+    const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_pending.insert(approvalId, pending);
+    const QString displayName =
+        isSearch ? QCoreApplication::translate("AgentPlayToolEngine", "搜索整合包")
+                 : QCoreApplication::translate("AgentPlayToolEngine", "查看整合包版本");
+    const QString summary =
+        isSearch
+            ? QCoreApplication::translate("AgentPlayToolEngine", "向平台搜索整合包：%1")
+                  .arg(call.arguments.value(QStringLiteral("query")).toString().trimmed())
+            : QCoreApplication::translate("AgentPlayToolEngine", "向平台查询整合包版本：%1")
+                  .arg(call.arguments.value(QStringLiteral("projectId")).toString().trimmed());
+    QJsonObject request = AgentApprovalPolicy::request(
+        call.name, displayName, QString(), summary, QString(), QString(),
+        QCoreApplication::translate("AgentPlayToolEngine", "只做平台只读查询，不修改本地文件。"),
+        QJsonObject{{QStringLiteral("kind"), QStringLiteral("platform-query")},
+                    {QStringLiteral("decision"), QStringLiteral("confirm")},
+                    {QStringLiteral("reason"),
+                     QCoreApplication::translate("AgentPlayToolEngine", "向整合包平台发起查询")},
+                    {QStringLiteral("redactionHits"), 0}},
+        m_strictEgress);
+    request.insert(QStringLiteral("approvalId"), approvalId);
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::ApprovalRequired;
+    result.summary = summary;
+    result.approval = request;
+    return result;
+}
+
 AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
                                                     const QJsonObject &rows) {
-    const AgentApprovalPolicy::Context policyContext;
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.permissionMode = m_permissionMode;
+    policyContext.strictEgress = m_strictEgress;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
@@ -687,7 +735,7 @@ AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
     m_pending.insert(approvalId, pending);
 
     // 审批卡的数据整块交出去，键照方案 §1 #7 那张表：卡片只在有 `play` 对象时才进
-    // play 模式（带标签的行），`preview` 与 `rows` 不再发。没有的行不写。
+    // play 技能（带标签的行），`preview` 与 `rows` 不再发。没有的行不写。
     QJsonObject play;
     const auto copyText = [&rows, &play](const QString &key) {
         const QString value = rows.value(key).toString();
@@ -741,13 +789,22 @@ AgentToolResult AgentPlayToolEngine::resolveApproval(const QString &approvalId, 
     }
     const PendingInstall pending = m_pending.take(approvalId);
     if (!approved) {
-        AgentToolResult result =
-            errorResult(Agent::ErrorKind::ApprovalDenied, QCoreApplication::translate("AgentPlayToolEngine", "用户拒绝了本次安装。"));
+        AgentToolResult result = errorResult(
+            Agent::ErrorKind::ApprovalDenied,
+            pending.kind == PendingInstall::Kind::Install
+                ? QCoreApplication::translate("AgentPlayToolEngine", "用户拒绝了本次安装。")
+                : QCoreApplication::translate("AgentPlayToolEngine", "用户拒绝了本次查询。"));
         result.data = QJsonObject{{QStringLiteral("denied"), true}};
         return result;
     }
     if (m_host == nullptr) {
         return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentPlayToolEngine", "启动游戏宿主未接入。"));
+    }
+    if (pending.kind == PendingInstall::Kind::SearchModpacks) {
+        return handleSearchModpacks(pending.call);
+    }
+    if (pending.kind == PendingInstall::Kind::ModpackVersions) {
+        return handleModpackVersions(pending.call);
     }
     const Agent::ToolCall call = pending.call;
     m_async.insert(call.id, call);
@@ -775,6 +832,11 @@ AgentToolResult AgentPlayToolEngine::resolveApproval(const QString &approvalId, 
                 out.summary = QCoreApplication::translate("AgentPlayToolEngine", "已开始安装，完成后自动启动。");
             }
             out.data = result;
+            // 装完就启动由启动器自己接上（`PlayAfterInstall`）：排队成功这一轮到此为止，
+            // 别再叫模型调 `play.launch`（#317 E3）。
+            if (out.status == AgentToolResult::Status::Ok) {
+                out.data.insert(QStringLiteral("next"), QStringLiteral("end_turn"));
+            }
             deliver(call, out);
         },
         &problem);

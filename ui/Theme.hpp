@@ -493,6 +493,12 @@ QColor disabledFillColor();
  */
 QColor focusRingColor(const QPalette &palette);
 
+/// 键盘焦点框的线宽（全应用统一 1.5px）。画在控件最外 1.5px 里（贴着控件可见外框），颜色走 `focusRingColor()`；
+/// 输入框 / 下拉框 / 按钮的那 3px（1px）透明边只当槽位留着、不再染色。
+constexpr qreal focusRingWidth() { return 1.5; }
+/// 笔心离控件外沿的距离（线宽的一半）：环的外沿正好贴着控件外沿。
+constexpr qreal focusRingInset() { return focusRingWidth() / 2; }
+
 /**
  * @brief 条目视图此刻带着**键盘焦点**（Tab / 方向键到达，不是鼠标点进来的）。
  *
@@ -658,8 +664,11 @@ void markBadge(QLabel *label, BadgeTone tone);
 
 /// 分段（设计稿 .seg）：容器 fill-hover 底、圆角 12、内边距 3；段是可勾选的 QPushButton，
 /// 30 高、圆角 9、霞鹜文楷 14；勾上 = accent-soft 底 + accent 字。样式在 `widgetStyleSheet()`
-/// 里按属性挂（`wtfmlSegmented` / `wtfmlSegment`），这里只打属性、定高、互斥。
+/// 里按属性挂（`wtfmlSegmented` / `wtfmlSegment`），这里打属性、互斥，并在容器里垫一块选中滑块
+/// （objectName `wtfmlSegmentSlider`）：换段时滑过去，动效与设置页 `SlidingTabs` 一致。
 void markSegmented(QWidget *container, const QList<QPushButton *> &segments);
+/// 分段条选中滑块的滑动时长（毫秒）。`markSegmented()` 里的滑块和设置页的 `SlidingTabs` 共用这一个数。
+constexpr int segmentSlideMs() { return 200; }
 /// 开关（设计稿 .switch）：40×22 胶囊，勾上 = 强调色底 + 右侧圆钮。控件仍是那个 QCheckBox
 /// （objectName、toggled、text 都不变，text 只当无障碍名，不画）；行名由设置行左侧那一格写。
 void markSwitch(QCheckBox *box);

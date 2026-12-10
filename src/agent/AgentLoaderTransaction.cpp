@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QUuid>
@@ -65,7 +66,12 @@ namespace AgentLoaderTransaction {
 QString transactionsRoot() { return AgentPaths::transactionsDir(); }
 
 QJsonObject Record::toJson() const {
-    return QJsonObject{{QStringLiteral("schema"), 1},
+    QJsonArray extras;
+    for (const ExtraFile &file : extraFiles) {
+        extras.append(QJsonObject{{QStringLiteral("relativePath"), file.relativePath},
+                                 {QStringLiteral("oldSha256"), file.oldSha256}});
+    }
+    return QJsonObject{{QStringLiteral("schema"), 2},
                        {QStringLiteral("id"), id},
                        {QStringLiteral("instanceId"), instanceId},
                        {QStringLiteral("relativeJsonPath"), relativeJsonPath},
@@ -73,7 +79,8 @@ QJsonObject Record::toJson() const {
                        {QStringLiteral("oldLoaderId"), oldLoaderId},
                        {QStringLiteral("newLoaderId"), newLoaderId},
                        {QStringLiteral("state"), state},
-                       {QStringLiteral("createdAt"), createdAt.toString(Qt::ISODate)}};
+                       {QStringLiteral("createdAt"), createdAt.toString(Qt::ISODate)},
+                       {QStringLiteral("extraFiles"), extras}};
 }
 
 Record Record::fromJson(const QJsonObject &object) {
@@ -87,11 +94,28 @@ Record Record::fromJson(const QJsonObject &object) {
     record.state = object.value(QStringLiteral("state")).toString();
     record.createdAt = QDateTime::fromString(object.value(QStringLiteral("createdAt")).toString(),
                                              Qt::ISODate);
+    // schema 1 的旧记录没有这一格：照旧只还原 json。
+    for (const QJsonValue &value : object.value(QStringLiteral("extraFiles")).toArray()) {
+        const QJsonObject file = value.toObject();
+        ExtraFile extra;
+        extra.relativePath = file.value(QStringLiteral("relativePath")).toString();
+        extra.oldSha256 = file.value(QStringLiteral("oldSha256")).toString();
+        if (extra.relativePath.isEmpty()) continue;
+        record.extraFiles.append(extra);
+    }
     return record;
 }
 
 bool prepare(const QString &instanceId, const QString &relativeJsonPath,
              const QByteArray &originalBytes, bool existed, const QString &oldLoaderId,
+             const QString &newLoaderId, Record *recordOut, QString *problem) {
+    return prepare(instanceId, relativeJsonPath, originalBytes, existed, {}, oldLoaderId,
+                   newLoaderId, recordOut, problem);
+}
+
+bool prepare(const QString &instanceId, const QString &relativeJsonPath,
+             const QByteArray &originalBytes, bool existed,
+             const QList<FilePreImage> &extraFiles, const QString &oldLoaderId,
              const QString &newLoaderId, Record *recordOut, QString *problem) {
     if (instanceId.isEmpty() || relativeJsonPath.isEmpty()) {
         if (problem != nullptr) {
@@ -133,6 +157,33 @@ bool prepare(const QString &instanceId, const QString &relativeJsonPath,
             return false;
         }
     }
+    // 附加文件（meta / 客户端 jar）同一套规矩：落盘 → 回读核对，对不上就整条记录作废。
+    for (const FilePreImage &file : extraFiles) {
+        if (file.relativePath.isEmpty()) continue;
+        ExtraFile extra;
+        extra.relativePath = file.relativePath;
+        extra.oldSha256 = file.existed ? sha256Of(file.bytes) : QString();
+        if (file.existed) {
+            const QString extraSnapshot = root + QStringLiteral("/snapshots/") +
+                                          snapshotFileName(file.relativePath);
+            if (!writeFileAtomic(extraSnapshot, file.bytes, problem)) {
+                QDir(root).removeRecursively();
+                return false;
+            }
+            QFile check(extraSnapshot);
+            if (!check.open(QIODevice::ReadOnly) || sha256Of(check.readAll()) != extra.oldSha256) {
+                if (problem != nullptr) {
+                    *problem = QCoreApplication::translate(
+                        "AgentLoaderTransaction",
+                        "附加文件快照回读校验不一致（%1），已中止（未改动任何文件）。")
+                                   .arg(file.relativePath);
+                }
+                QDir(root).removeRecursively();
+                return false;
+            }
+        }
+        record.extraFiles.append(extra);
+    }
     const QByteArray manifest =
         QJsonDocument(record.toJson()).toJson(QJsonDocument::Indented);
     if (!writeFileAtomic(manifestPath(record.id), manifest, problem)) return false;
@@ -156,6 +207,12 @@ QJsonObject snapshotInfo(const QString &recordId) {
                      {QStringLiteral("oldLoaderId"), record.oldLoaderId},
                      {QStringLiteral("newLoaderId"), record.newLoaderId},
                      {QStringLiteral("state"), record.state}};
+    QJsonArray extras;
+    for (const ExtraFile &file : record.extraFiles) {
+        extras.append(QJsonObject{{QStringLiteral("relativePath"), file.relativePath},
+                                 {QStringLiteral("hadOriginal"), !file.oldSha256.isEmpty()}});
+    }
+    info.insert(QStringLiteral("extraFiles"), extras);
     return info;
 }
 
@@ -187,53 +244,60 @@ bool restore(const QString &recordId, bool *alreadyMatchesOut, QString *problem)
         }
         return false;
     }
-    const QString target = AppPaths::minecraftDir() + QLatin1Char('/') + record.relativeJsonPath;
-    QFile current(target);
-    const bool currentExists = current.open(QIODevice::ReadOnly);
-    const QByteArray currentBytes = currentExists ? current.readAll() : QByteArray();
-    // **读完就关**：Windows 上文件还被本进程打开时，QSaveFile 的替换 / QFile::remove
-    // 都会以"拒绝访问"失败（这正是真机上第一次跑出来的形态）。
-    if (currentExists) current.close();
-    const QString currentSha = currentExists ? sha256Of(currentBytes) : QString();
-
-    if (record.oldSha256.isEmpty()) {
-        // 原来没有这个文件：回滚就是把它删掉（仍然只动这一个文件）。
-        if (!currentExists) {
-            if (alreadyMatchesOut != nullptr) *alreadyMatchesOut = true;
+    bool everythingMatched = true;
+    // 把记录里的每一份文件还原成改动前的样子（json + extraFiles）。
+    const auto restoreOne = [&](const QString &relativePath, const QString &oldSha,
+                                QString *oneProblem) -> bool {
+        const QString target = AppPaths::minecraftDir() + QLatin1Char('/') + relativePath;
+        QFile current(target);
+        const bool currentExists = current.open(QIODevice::ReadOnly);
+        const QByteArray currentBytes = currentExists ? current.readAll() : QByteArray();
+        // **读完就关**：Windows 上文件还被本进程打开时，QSaveFile 的替换 / QFile::remove
+        // 都会以"拒绝访问"失败（这正是真机上第一次跑出来的形态）。
+        if (currentExists) current.close();
+        const QString currentSha = currentExists ? sha256Of(currentBytes) : QString();
+        if (oldSha.isEmpty()) {
+            // 原来没有这个文件：回滚就是把它删掉（仍然只动这一个文件）。
+            if (!currentExists) return true;
+            if (!QFile::remove(target)) {
+                if (oneProblem != nullptr) {
+                    *oneProblem = QCoreApplication::translate("AgentLoaderTransaction",
+                                                              "删除改动后新建的文件失败。");
+                }
+                return false;
+            }
+            everythingMatched = false;
             return true;
         }
-        if (!QFile::remove(target)) {
-            if (problem != nullptr) {
-                *problem = QCoreApplication::translate("AgentLoaderTransaction",
-                                                       "删除改动后新建的文件失败。");
+        if (currentSha == oldSha) return true;  // 幂等：已经是原来的内容
+        const QString snapshot = recordDir(record.id) + QStringLiteral("/snapshots/") +
+                                 snapshotFileName(relativePath);
+        QFile file(snapshot);
+        if (!file.open(QIODevice::ReadOnly)) {
+            if (oneProblem != nullptr) {
+                *oneProblem = QCoreApplication::translate("AgentLoaderTransaction",
+                                                          "快照读不出来，拒绝回滚。");
             }
             return false;
         }
-        return true;
-    }
-    if (currentSha == record.oldSha256) {
-        if (alreadyMatchesOut != nullptr) *alreadyMatchesOut = true;
-        return true;  // 幂等：已经是原来的内容
-    }
-    const QString snapshot = recordDir(record.id) + QStringLiteral("/snapshots/") +
-                             snapshotFileName(record.relativeJsonPath);
-    QFile file(snapshot);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLoaderTransaction",
-                                                   "快照读不出来，拒绝回滚。");
+        const QByteArray bytes = file.readAll();
+        if (sha256Of(bytes) != oldSha) {
+            if (oneProblem != nullptr) {
+                *oneProblem = QCoreApplication::translate("AgentLoaderTransaction",
+                                                          "快照哈希对不上，拒绝回滚。");
+            }
+            return false;
         }
-        return false;
+        everythingMatched = false;
+        return writeFileAtomic(target, bytes, oneProblem);
+    };
+
+    if (!restoreOne(record.relativeJsonPath, record.oldSha256, problem)) return false;
+    for (const ExtraFile &file : record.extraFiles) {
+        if (!restoreOne(file.relativePath, file.oldSha256, problem)) return false;
     }
-    const QByteArray bytes = file.readAll();
-    if (sha256Of(bytes) != record.oldSha256) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLoaderTransaction",
-                                                   "快照哈希对不上，拒绝回滚。");
-        }
-        return false;
-    }
-    return writeFileAtomic(target, bytes, problem);
+    if (alreadyMatchesOut != nullptr) *alreadyMatchesOut = everythingMatched;
+    return true;
 }
 
 bool setState(const QString &recordId, const QString &state, const QString &note,

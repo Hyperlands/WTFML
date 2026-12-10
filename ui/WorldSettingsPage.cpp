@@ -306,7 +306,7 @@ WorldSettingsPage::WorldSettingsPage(QWidget *parent) : QWidget(parent) {
     fileBody->setSpacing(8);
     // 默认收起：这是"改存档文件"那几格，用户没点开之前一个都不该看见。
     m_fileBody->setVisible(false);
-    m_fileMotion = new SettingsParts::FoldMotion(m_fileBody, /*fillsSpace=*/false);
+    m_fileMotion = new SettingsParts::FoldMotion(m_fileBody, /*fillsSpace=*/false, m_fileToggle);
 
     // 世界名：盘上没有这一格
     // 时它照样能改，只是 tooltip 会说明"现在写的是默认值，改了才会写进去"（见

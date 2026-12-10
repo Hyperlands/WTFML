@@ -96,6 +96,48 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                       .arg(licenseButton != nullptr ? licenseButton->toolTip() : QString(),
                            sourceButton != nullptr ? sourceButton->toolTip() : QString()));
 
+            // 鸣谢与作者：一行一个人，行标题点开是对应 GitHub 主页；四条作者没有小字。
+            const QStringList people = {QStringLiteral("z0z0r4"), QStringLiteral("bangbang93"),
+                                        QStringLiteral("mydosu"), QStringLiteral("0x7fffff"),
+                                        QStringLiteral("LoserKugua"), QStringLiteral("awa108")};
+            QStringList peopleBad;
+            for (const QString &account : people) {
+                auto *label = aboutForm != nullptr
+                                  ? aboutForm->findChild<QLabel *>(MainWindowUI::aboutPersonLabelName(account))
+                                  : nullptr;
+                if (label == nullptr || !label->openExternalLinks() ||
+                    label->toolTip() != MainWindowUI::aboutPersonUrl(account) ||
+                    !label->text().contains(account)) {
+                    peopleBad << account;
+                }
+            }
+            check(aboutForm != nullptr && peopleBad.isEmpty(),
+                  "「关于」页的鸣谢与作者都指向对应 GitHub 主页",
+                  peopleBad.isEmpty() ? QString() : QStringLiteral("缺失：%1").arg(peopleBad.join(QStringLiteral("、"))));
+            QStringList aboutTexts;
+            if (aboutForm != nullptr)
+                for (QLabel *label : aboutForm->findChildren<QLabel *>()) aboutTexts << label->text();
+            check(aboutTexts.contains(QStringLiteral("提供了 MCIM 获取模组信息的帮助")) &&
+                      aboutTexts.contains(QStringLiteral("提供 BMCLAPI 镜像源下载帮助")),
+                  "鸣谢下面写了这两位帮了什么忙");
+
+            // Qt 版本取 `qVersion()`；许可按钮指向 LGPLv3 原文。
+            auto *qtVersion = aboutForm != nullptr
+                                  ? aboutForm->findChild<QLabel *>(MainWindowUI::aboutQtVersionLabelName())
+                                  : nullptr;
+            check(qtVersion != nullptr && !qtVersion->text().isEmpty() &&
+                      qtVersion->text() == MainWindowUI::aboutQtVersionText(),
+                  "「关于」页显示 Qt 版本",
+                  QStringLiteral("界面 %1 / 运行库 %2")
+                      .arg(qtVersion != nullptr ? qtVersion->text() : QString(),
+                           MainWindowUI::aboutQtVersionText()));
+            auto *qtLicenseButton = aboutForm != nullptr
+                                        ? aboutForm->findChild<QPushButton *>(MainWindowUI::aboutQtLicenseButtonName())
+                                        : nullptr;
+            check(qtLicenseButton != nullptr && qtLicenseButton->toolTip() == MainWindowUI::aboutQtLicenseUrl(),
+                  "「关于」页有 Qt 许可链接",
+                  qtLicenseButton != nullptr ? qtLicenseButton->toolTip() : QString());
+
             // 点第 N 个页签 = 翻到第 N 页。
             for (int i = categoryKeys.size() - 1; i >= 0; --i) {
                 settingsTabs->setCurrentIndex(i);

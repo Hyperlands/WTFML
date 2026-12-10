@@ -244,9 +244,32 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               "「← 返回版本列表」跟着安装页在下载页");
         check(downloadPage != nullptr && !isAncestor(homePage, installBtn),
               "「安装」不在主页（它只在下载页的安装页上）");
+        const auto instanceButtonNames = [&]() {
+            QSet<QString> names;
+            if (instancePage != nullptr) {
+                for (const QPushButton *button : instancePage->findChildren<QPushButton *>()) {
+                    // 没名字的（空状态那颗「去下载页装新版本」、隐藏着的新建预设）不点名。
+                    if (!button->objectName().isEmpty()) names.insert(button->objectName());
+                }
+            }
+            return names;
+        };
+        const auto expectedInstanceButtons = [] {
+            return QSet<QString>{QStringLiteral("groupInstanceButton"),     QStringLiteral("instanceFolderPill"),
+                                 QStringLiteral("addFolderButton"),         QStringLiteral("importModpackButton"),
+                                 QStringLiteral("instanceModeClient"),      QStringLiteral("instanceModeServer"),
+                                 QStringLiteral("instanceModePreset"),      QStringLiteral("newClientButton"),
+                                 QStringLiteral("newServerButton"),         QStringLiteral("instanceFilterVanilla"),
+                                 QStringLiteral("instanceFilterModded"),    QStringLiteral("instanceFilterUpdatable"),
+                                 QStringLiteral("instanceFilterRecent"),    QStringLiteral("serverFilter0"),
+                                 QStringLiteral("serverFilter1"),           QStringLiteral("serverFilter2"),
+                                 QStringLiteral("serverFilter3")};
+        };
         check(instancePage != nullptr && isAncestor(instancePage, folderList) &&
                   isAncestor(instancePage, instanceList) &&
-                  instancePage->findChildren<QPushButton *>().size() == 17,
+                  instanceButtonNames() == expectedInstanceButtons(),
+              // 不再数总数（12-03 新建实例 / 隐藏的新建预设两颗进来时，总数 17 就悄悄对不上了，见 873ba766），
+              // 改成按 objectName 点名：有名字的按钮就是下面这张表，多一颗少一颗都要在这里说一声。
               // 13 变 17：服务端模式的四颗筛选 chip（serverFilter0..3）也挂在实例页上，页内一共 17 颗。
               // UI 7b 从 11 变 14：页头那颗文件夹胶囊（instanceFolderPill，点开是文件夹浮层）
               // + 空状态那两颗（「去下载页装新版本」「导入整合包…」）。
@@ -277,9 +300,8 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               // 实例行行尾那三颗（齿轮/上箭头/垃圾桶）**不是按钮**：它们是代理画出来的格子，
               // 数不进来（它们的命中在 mw_check 里量）。
               "实例页是「左文件夹 + 右实例」两张列表 + 模式行三颗 + 三颗页面按钮 + 四颗筛选 chip",
-              QString::number(instancePage != nullptr
-                                  ? instancePage->findChildren<QPushButton *>().size()
-                                  : -1));
+              (instanceButtonNames() - expectedInstanceButtons()).values().join(QLatin1Char(',')) + QStringLiteral(" / 缺：") +
+                  (expectedInstanceButtons() - instanceButtonNames()).values().join(QLatin1Char(',')));
         // 「停止游戏…」删干净了没有 —— 按 objectName **反着找**（照上面「移除文件夹…」
         // 那两条的写法）。产品那头 stopGameButtonName() 已经删掉了，所以判据里只能写
         // 字面量，而这条要钉的正是"它找不回来了"。

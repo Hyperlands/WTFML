@@ -27,7 +27,7 @@ constexpr Row kRows[] = {
     {AgentToolError::Code::InvalidArguments, "invalid_arguments", false, 0, false, false, false},
     // 缺上下文（没锁实例、版本认不出）：先补信息。
     {AgentToolError::Code::MissingRequiredContext, "missing_required_context", false, 0, true, false, false},
-    // 本模式/本工具不支持：换一条路，重试同一个没有意义。
+    // 本会话/本工具不支持：换一条路，重试同一个没有意义。
     {AgentToolError::Code::UnsupportedOperation, "unsupported_operation", false, 0, false, false, true},
     // 求解没算出方案：同一份候选重放没意义，换掉候选（或减少目标）可以再解。
     {AgentToolError::Code::NoSolution, "no_solution", true, 1, false, false, false},

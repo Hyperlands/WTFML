@@ -79,7 +79,7 @@ public:
     void setLimits(const Limits &limits) { m_limits = limits; }
     Limits limits() const { return m_limits; }
 
-    /// 新的一次故障处置开始（换会话/换模式/首次发送时调）：清计数、epoch+1、回到 Collecting。
+    /// 新的一次故障处置开始（换会话/换处置/首次发送时调）：清计数、epoch+1、回到 Collecting。
     void beginIncident();
     void setSessionId(const QString &id) {
         if (m_sessionId == id) return;
@@ -101,8 +101,17 @@ public:
     /// 状态变了（写盘、启动、事务开合、用户改了实例）：清重复缓存、重置按状态计的预算。
     void noteStateChange(const QString &reason);
 
+    /// 会话压缩过一次之后调（`AgentLoop::compacted`），切到没压缩过的会话时传 false。
+    /// @p skillsInContext 是压缩后仍在模型上下文里的 skill id
+    /// （`AgentContextCompactor::skillIdsInContext()`）：这些照旧只回短句；已加载却不在里面的
+    /// 算被压缩丢掉，`skill.load` 回全文、不走同参去重（#317 E1 / 压缩保留 skill）。
+    void setCompacted(bool compacted, const QStringList &skillsInContext = {});
+
     /// 给界面/报告用：这一轮已经拿到的证据 id，与每次操作的账。
     QStringList evidenceIds() const;
+    /// #317 E3：把 skill 正文并进这条用户消息的 `modelContext`，按 `loadedSkills` 去重并记账。
+    /// 用户消息在控制器里拼，状态在这层，所以入口放这里；@return 本次真的附上的 id。
+    QStringList attachSkillsToUserMessage(Agent::Message *message, const QStringList &ids);
     /// 本会话已被封口的调用（工具名 + 截断后的参数）：压缩状态块用，不给模型自己猜。
     QStringList sealedSignatures() const;
     QJsonArray operations() const { return m_operations; }
@@ -175,6 +184,10 @@ private:
     void onResult(const Agent::ToolCall &call, AgentToolResult &result, int planIndex);
     /// 按步号记一份计划步骤结果（`$from` 从这里取值）；只记计划里这一格自己的工具。
     void recordStepResult(const Agent::ToolCall &call, const QJsonObject &data, int planIndex);
+    /// 把这一步结果里的 id 类小标量写进持久化状态（重启后 `$from` 靠它续上）。
+    void persistStepOutputs(int planIndex, const QJsonObject &data);
+    /// 把这条结果里的证据 id 统一编成本次事故里的全局号（`E1`、`E2`、`E3`…）。
+    void renumberEvidence(const QString &internal, AgentToolResult *result);
     /// 记一次硬错误封口：参数被 `$from` 改写过时记模型原始签名，否则记改写后的签名。
     void sealHardFailure(const Agent::ToolCall &routed, const AgentToolResult &result);
     /// 写类工具成功一次：记一条「哪个工具、写了哪些路径、落在哪个事务」（#299 / #300）。
@@ -183,8 +196,13 @@ private:
     /// `mods.resolveProject` 认领成功：记下文件名与平台版本号（#300 第 4 项）。
     void recordResolvedProject(const AgentToolResult &result, const QString &internal);
     void advancePhase(const QString &internal, const AgentToolResult &result);
-    void observeCrashDetection(const QString &internal, const Agent::ToolCall &routed,
+    /// @return 本处置首次发现崩溃时为 true：调用方据此把 crash-rescue / repair-plan 附到
+    /// 这条工具结果上（#317 E3）。更晚的新崩溃不算。
+    bool observeCrashDetection(const QString &internal, const Agent::ToolCall &routed,
                                AgentToolResult &result);
+    /// 计划校验被拒（`invalid_arguments` / `missing_required_context`）：把 repair-plan 附到
+    /// 这条工具结果上（#317 E3）。已经加载过就跳过。
+    void attachPlanSkillToRejectedResult(AgentToolResult *result);
     void applyPendingNewIncident();
     int budgetFor(const QString &internal) const;
     int usedFor(const QString &internal) const;
@@ -210,6 +228,10 @@ private:
     /// 按**故障事件**计的用量：整个处置里只有这些次数，状态变了也不回额度
     /// （崩溃快照就是这类：一次事故只看一份现场）。
     QHash<QString, int> m_usedIncident;
+    /// 按故障事件计的那几样上次采集时的现场指纹：指纹变了就是新现场，额度跟着作废。
+    QHash<QString, QString> m_incidentFingerprints;
+    /// 本次事故里的证据序号（`E<n>`）：各子引擎都从 `E1` 起编，这一层统一往后编。
+    int m_evidenceSeq = 0;
     /// 额度外追加的次数（`workflow.requestBudget` 批的），跨 epoch 保留。
     QHash<QString, int> m_bonus;
 
@@ -221,6 +243,19 @@ private:
     /// `m_batchCache` 对应哪个 epoch；对不上就整表丢掉（`m_epoch` 在 `noteStateChange()` 里加）。
     int m_batchEpoch = -1;
     QString m_sessionId;
+    /// 这个会话压缩过（摘要覆盖了早先的 tool 结果）。
+    bool m_compacted = false;
+    /// 压缩后仍在上下文里的 skill id（见 `setCompacted`），压缩后再附上或回过全文的也补进来。
+    QStringList m_skillsInContext;
+    /// 加载过、但正文被压缩摘要掉又没捡回来：`skill.load` 要回全文。
+    bool skillLostToCompaction(const QString &id) const {
+        return m_compacted && !m_skillsInContext.contains(id);
+    }
+    void noteSkillsInContext(const QStringList &ids) {
+        for (const QString &id : ids) {
+            if (!id.isEmpty() && !m_skillsInContext.contains(id)) m_skillsInContext.append(id);
+        }
+    }
     QSet<QString> m_resolvedProjects;
     QHash<QString, QString> m_resolvedVersions;
     /// 上次回了不可重试错误的签名 → 那次的错误结果：不再执行第二次，回的时候把上一次的

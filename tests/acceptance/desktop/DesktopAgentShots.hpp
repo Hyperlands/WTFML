@@ -57,7 +57,7 @@ inline AgentPage *seededPage(MainWindow &w, const QString &state) {
     if (page == nullptr) return nullptr;
     DesignShots::seedAgent(*page, state);
     page->setWorkflowStatus(QString());
-    page->setAutoSafeVisible(true);
+    page->setPermissionMode(QStringLiteral("auto"));
     page->setReasoningLevels({{QString(), QCoreApplication::translate("AgentController", "不发送")},
                               {QStringLiteral("low"), QCoreApplication::translate("AgentController", "低")}},
                              QString());
@@ -79,9 +79,46 @@ inline QWidget *rescueRunning(MainWindow &w) {
     w.agentController()->askAboutCrash(QStringLiteral("实例：机械动力 Create\n退出码：0xC0000005（内存访问冲突）"),
                                        QStringLiteral("create"));
     qApp->setProperty("wtfml.suppressAgentPrompt", suppressed);
-    auto *page = w.findChild<AgentPage *>();
-    auto *button = page != nullptr ? page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) : nullptr;
-    if (button != nullptr && !button->isChecked()) button->click();
+    w.agentController()->setPermissionMode(AgentPermissionMode::Auto);
+    return &w;
+}
+
+/// #317 E5 样张 1：智能体页输入框，默认档（自动审批）。
+inline QWidget *e5ComposerDefault(MainWindow &w) {
+    AgentPage *page = seededPage(w, QStringLiteral("chat"));
+    if (page != nullptr) {
+        page->setPermissionMode(QStringLiteral("auto"));
+        page->setReasoningLevels({}, QString());
+    }
+    return &w;
+}
+
+/// #317 E5 样张 2：权限档下拉菜单展开。
+inline QWidget *e5PermissionMenu(MainWindow &w) {
+    AgentPage *page = seededPage(w, QStringLiteral("chat"));
+    if (page != nullptr) {
+        page->setPermissionMode(QStringLiteral("auto"));
+        page->setReasoningLevels({}, QString());
+        QTimer::singleShot(500, page, [page] { page->openPermissionMenu(); });
+    }
+    return &w;
+}
+
+/// #317 E5 样张 3：会话里有一张「已自动执行」卡。
+inline QWidget *e5AutoExecutedCard(MainWindow &w) {
+    AgentPage *page = seededPage(w, QStringLiteral("chat"));
+    if (page != nullptr) {
+        page->setPermissionMode(QStringLiteral("full"));
+        page->setReasoningLevels({}, QString());
+        AgentView::AutoExecutedCard card;
+        card.id = QStringLiteral("shot-e5-auto-1");
+        card.toolName = QStringLiteral("repair.finish");
+        card.displayName = QStringLiteral("提交修复修改");
+        card.summary = QStringLiteral("已将隔离副本中验证通过的 2 处配置修改应用到原实例，写前已自动备份。");
+        card.undoLabel = QStringLiteral("还原");
+        card.canUndo = true;
+        page->upsertAutoExecutedCard(card);
+    }
     return &w;
 }
 
@@ -675,6 +712,13 @@ inline QList<Shot> shots() {
                      [](MainWindow &w) { return hudFixIToolRaw(w, false); }});
         list.append({"i-2-tool-raw-expanded.png", QStringLiteral("dark"),
                      [](MainWindow &w) { return hudFixIToolRaw(w, true); }});
+        // #317 E5 权限档界面三张样张（中文默认浅色主题）。
+        list.append({"e5-1-composer-default.png", QStringLiteral("emerald"), e5ComposerDefault});
+        list.append({"e5-2-permission-menu.png", QStringLiteral("emerald"), e5PermissionMenu});
+        list.append({"e5-3-auto-executed-card.png", QStringLiteral("emerald"), e5AutoExecutedCard});
+    } else {
+        // #317 E5 英文界面菜单展开样张。
+        list.append({"e5-2en-permission-menu.png", QStringLiteral("emerald"), e5PermissionMenu});
     }
     return list;
 }
@@ -712,6 +756,14 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     QPainter painter(&shotImage);
                     painter.drawPixmap(window.mapFromGlobal(iconMenu->mapToGlobal(QPoint(0, 0))), iconMenu->grab());
                     iconMenu->close();
+                }
+                if (auto *agentPage = window.findChild<AgentPage *>();
+                    agentPage != nullptr && agentPage->permissionMenu() != nullptr &&
+                    agentPage->permissionMenu()->isVisible()) {
+                    QWidget *permMenu = agentPage->permissionMenu();
+                    QPainter painter(&shotImage);
+                    painter.drawPixmap(window.mapFromGlobal(permMenu->mapToGlobal(QPoint(0, 0))), permMenu->grab());
+                    permMenu->close();
                 }
             }
             const bool saved = !shotImage.isNull() && shotImage.save(root + QLatin1Char('/') + shot.file);

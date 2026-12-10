@@ -11,6 +11,7 @@
 #include "AgentApprovalPolicy.hpp"
 #include "AgentCrashSnapshot.hpp"
 #include "AgentSessionLog.hpp"
+#include "AgentSkillLibrary.hpp"
 #include "AgentToolError.hpp"
 
 #include <QCoreApplication>
@@ -142,6 +143,32 @@ bool writesWithoutPath(const QString &internal) {
            internal == QStringLiteral("repair.finish");
 }
 
+/// 模型这一发里这个字段是不是**真值**：非空字面量，不是 `{"$from":…}` 占位。
+/// 空串、null、对象占位都当作「没给」，仍按计划里的引用去上一步的结果里取。
+bool isLiteralArgument(const QJsonValue &value) {
+    if (value.isUndefined() || value.isNull()) return false;
+    if (value.isObject()) {
+        const QJsonObject object = value.toObject();
+        // `{"$from":"…"}` 仍是引用占位，照计划解析；其它对象按字面值收下。
+        return !object.contains(QStringLiteral("$from")) && !object.isEmpty();
+    }
+    if (value.isString()) return !value.toString().trimmed().isEmpty();
+    return true;
+}
+
+/// 落盘用的步骤结果：只留 id 类小标量。`fs.write` 的文件内容、日志原文这类大文本不进状态文件。
+QJsonObject persistableStepOutputs(const QJsonObject &data) {
+    static const QStringList keys{QStringLiteral("transactionId"), QStringLiteral("workspaceId"),
+                                  QStringLiteral("loaderId"), QStringLiteral("installedLoaderId"),
+                                  QStringLiteral("backupId"), QStringLiteral("recordId")};
+    QJsonObject out;
+    for (const QString &key : keys) {
+        const QString value = data.value(key).toString().trimmed();
+        if (!value.isEmpty()) out.insert(key, value);
+    }
+    return out;
+}
+
 QString sha256OfJson(const QJsonDocument &document) {
     return QString::fromLatin1(
         QCryptographicHash::hash(document.toJson(QJsonDocument::Compact), QCryptographicHash::Sha256)
@@ -215,7 +242,8 @@ QJsonArray AgentExecutionController::schemas() const {
         AgentToolSpec spec;
         spec.name = name;
         spec.description = description;
-        spec.schema = schema;
+        // 与复合引擎一致：发给模型的 schema 去掉纯校验用的长度/下限约束（#317 工具定义压缩）。
+        spec.schema = AgentToolRegistry::modelSchema(schema);
         result.append(toolSchemaShape(spec));
     };
     append(budgetToolName(),
@@ -223,9 +251,9 @@ QJsonArray AgentExecutionController::schemas() const {
                           "Use it only when you really need to look up the same thing again."),
            budgetSchema());
     append(blockedToolName(),
-           QStringLiteral("Mark the current subtask as blocked: a missing tool capability, missing permission, "
-                          "missing information, or a hard error on the last attempt. "
-                          "After marking it, do not keep retrying the same approach."),
+           QStringLiteral("Mark the current subtask blocked (missing tool, permission or "
+                          "information, or a non-retryable error); then stop retrying that "
+                          "approach."),
            blockedSchema());
     return result;
 }
@@ -380,12 +408,12 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
     // 同时告诉工作流“这一路走不通”：否则 `canFinish()` 还要求已批准的计划、步骤全执行、
     // 验证过，于是“受阻后提交报告”必然失败，模型只能反复重提计划（P0 那一条的根因）。
     m_blocked = QJsonObject{
-        {QStringLiteral("task"), call.arguments.value(QStringLiteral("task")).toString().left(200)},
+        {QStringLiteral("task"), call.arguments.value(QStringLiteral("task")).toString().left(400)},
         {QStringLiteral("reason"), call.arguments.value(QStringLiteral("reason")).toString()},
         {QStringLiteral("requiredCapability"),
          call.arguments.value(QStringLiteral("requiredCapability")).toString().left(120)},
         {QStringLiteral("detail"),
-         call.arguments.value(QStringLiteral("detail")).toString().left(500)}};
+         call.arguments.value(QStringLiteral("detail")).toString().left(2000)}};
     const bool hasRootCause = call.arguments.contains(QStringLiteral("rootCause"));
     const bool hasStatus = call.arguments.contains(QStringLiteral("status"));
     const bool hasEvidenceIds = call.arguments.contains(QStringLiteral("evidenceIds"));
@@ -412,7 +440,7 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
     }
     m_phase = Phase::Blocked;
     if (m_workflow != nullptr) {
-        m_workflow->markBlocked(call.arguments.value(QStringLiteral("task")).toString().left(200));
+        m_workflow->markBlocked(call.arguments.value(QStringLiteral("task")).toString().left(400));
     }
     result.status = AgentToolResult::Status::Ok;
     result.summary = QCoreApplication::translate(
@@ -435,13 +463,13 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     ensureIncident();
     const QString internal = AgentToolRegistry::internalName(call.name);
 
-    // 0a. 工具根本不存在：这一条比"模式不允许"更准确，先判。
+    // 0a. 工具根本不存在：这一条比"权限档不允许"更准确，先判。
     const bool ownTool = internal == budgetToolName() || internal == blockedToolName();
     if (!ownTool && (m_inner == nullptr || !m_inner->handles(internal))) {
         AgentToolResult unknown;
         unknown.status = AgentToolResult::Status::Error;
         // 候选取自**这次真下发了的**工具表：registry 里登记且技能白名单放行的，加上眼下
-        // 真可用的 MCP 工具（它们不在静态注册表里）。以前从注册表全量里挑，play 模式下会
+        // 真可用的 MCP 工具（它们不在静态注册表里）。以前从注册表全量里挑，按 play 白名单时会
         // 推荐被禁用的 `resources_search`，也永远推荐不到 MCP 工具（#294-3）。
         const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
         const auto usable = [&skill](const QString &name) {
@@ -489,7 +517,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         // 卡上那句给玩家看，不能把给模型的原句（含内部工具名）原样搬上去（#294-6）。
         unknown.data.insert(QStringLiteral("cardReason"),
                             QCoreApplication::translate("AgentExecutionController",
-                                                        "这个模式没有这个工具，已跳过。"));
+                                                        "这个会话没有这个工具，已跳过。"));
         recordOperation(call, unknown);
         return unknown;
     }
@@ -510,7 +538,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             denied.summary = verdict.reason;
             denied.error.kind = Agent::ErrorKind::ToolError;
             denied.error.message = denied.summary;
-            // 模式白名单拒绝：这个模式里根本不给这条能力，授权也解不开，只能换一条路。
+            // 技能白名单拒绝：这个会话里根本不给这条能力，授权也解不开，只能换一条路。
             denied.data = QJsonObject{
                 {QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
                 {QStringLiteral("cardReason"), verdict.playerReason},
@@ -552,6 +580,12 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         }
         if (hard) sealHardFailure(routed, result);
         recordOperation(routed, result, hint);
+        // 计划校验被拒：把 repair-plan 附在这一条上，模型下一发按手册改（#317 E3）。
+        const QString failedTool = AgentToolRegistry::internalName(routed.name);
+        if (failedTool == QStringLiteral("workflow.submitPlan") ||
+            failedTool == QStringLiteral("workflow.amendPlan")) {
+            attachPlanSkillToRejectedResult(&result);
+        }
         return result;
     };
 
@@ -593,8 +627,27 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         if (!planned.deferredArguments.isEmpty() &&
             AgentToolRegistry::internalName(planned.tool) == internal &&
             AgentWorkflow::matchesPlannedStep(planned, call.arguments)) {
-            const AgentPlanArguments::Resolved resolved = AgentPlanArguments::resolve(
-                planned.arguments, planned.deferredArguments, m_stepResults);
+            // 模型自己给了真值的引用字段就照它给的走：计划里写的是引用，可模型这一发已经把
+            // `workspaceId` / `transactionId` 填成了真值（上一轮的工具结果就在它上下文里），
+            // 再拿上一步的结果盖一遍只会把它拒在门外 —— 重启后 `m_stepResults` 断档时尤其明显。
+            // 只把「模型没给、或给的还是 `{"$from":…}` 占位」的那些字段交给 `$from` 解析。
+            QJsonObject staticArguments = planned.arguments;
+            QJsonObject deferred = planned.deferredArguments;
+            for (auto it = deferred.begin(); it != deferred.end();) {
+                if (isLiteralArgument(call.arguments.value(it.key()))) {
+                    staticArguments.insert(it.key(), call.arguments.value(it.key()));
+                    it = deferred.erase(it);
+                    continue;
+                }
+                ++it;
+            }
+            AgentPlanArguments::Resolved resolved;
+            if (deferred.isEmpty()) {
+                resolved.ok = true;
+                resolved.arguments = staticArguments;
+            } else {
+                resolved = AgentPlanArguments::resolve(staticArguments, deferred, m_stepResults);
+            }
             if (!resolved.ok) {
                 return fail(resolved.problem,
                             QCoreApplication::translate(
@@ -605,8 +658,8 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                 .arg(resolved.failedReference),
                             false, QStringLiteral("missing_required_context"));
             }
-            // 引用取到的是**上一份计划**留下的结果时，id 会指到一个早已结束的事务：派发下去
-            // 只会得到一条指向文件名的 not_found，模型永远纠正不了（#295）。
+            // 引用（或模型自己填的字面值）指到的是**上一份计划**留下的结果时，id 会指到一个早已
+            // 结束的事务：派发下去只会得到一条指向文件名的 not_found，模型永远纠正不了（#295）。
             const QString activeTx = m_repairState.transactionId;
             const QString resolvedTx =
                 resolved.arguments.value(QStringLiteral("transactionId")).toString();
@@ -707,12 +760,15 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 5. 重复检测：同一状态、同参数、上次成功过 → 直接回上次结果。
     //    只对读类（只读/联网读）成立 —— 写与启动每次都真执行，去重会让用户以为动过而其实没动。
     //    若采集工具的磁盘现场指纹已变化（例如会话外又崩了一次），不复用旧缓存。
+    //    `skill.load` 不走这里：回全文还是短句由第 8 步按加载记账与压缩情况决定。走去重会把
+    //    上一次的全文原样再回一遍，或者压缩后把模型该拿到的全文挡成「已复用」。
     const bool dedupeEligible =
         (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
         internal != QStringLiteral("mods.dependencyGraph") &&
         internal != QStringLiteral("mods.listIssues") &&
         // artifact.read 每次都重新走外发确认（脱敏 + 严格模式逐次审批），不能用去重缓存绕过。
-        internal != QStringLiteral("artifact.read");
+        internal != QStringLiteral("artifact.read") &&
+        internal != QStringLiteral("skill.load");
     bool staleFingerprint = false;
     if (dedupeEligible && AgentRepairState::isCollectTool(internal) && m_fingerprint) {
         const auto ev = m_repairState.evidence.constFind(signature);
@@ -760,6 +816,17 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
 
     // 6. 预算：同一状态下做过的次数用完就要申请，不是硬上限。
+    //    按故障事件计的那几样（崩溃快照这类）先看现场：磁盘指纹变了就是新现场（又崩了一次、
+    //    文件被改过），旧额度跟着作废；不然验证失败之后模型只能去申请追加额度，而现场明明
+    //    已经换了一份（阶段 C）。
+    if (m_perIncident.contains(internal) && m_fingerprint) {
+        const QString current = m_fingerprint();
+        const QString last = m_incidentFingerprints.value(internal);
+        if (!current.isEmpty() && !last.isEmpty() && current != last) {
+            m_usedIncident.insert(internal, 0);
+            m_incidentFingerprints.insert(internal, current);
+        }
+    }
     const int limit = budgetFor(internal);
     if (limit > 0 && usedFor(internal) >= limit) {
         return fail(QCoreApplication::translate(
@@ -802,6 +869,14 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
 
     // 8. 派发。内层（复合引擎）还会判白名单、只读、已批准计划与 Auto-safe。
+    //    `skill.load` 要按本会话的加载记账决定回全文还是只回摘要（#317 E5）：派发前推一份。
+    //    压缩之后：正文仍在上下文里的（窗口里原样发、或被压缩投影捡回）照旧算已加载、只回短句；
+    //    没捡回来的从清单里拿掉，让它回全文。已经按压缩筛过，所以 compacted 传 false。
+    QStringList skillsInContext;
+    for (const QString &id : m_repairState.loadedSkills) {
+        if (!skillLostToCompaction(id)) skillsInContext.append(id);
+    }
+    m_inner->setSkillLoadState(skillsInContext, false);
     AgentToolResult result = m_inner->invoke(routed);
     countUse(internal);
     if (result.status == AgentToolResult::Status::Pending) {
@@ -826,12 +901,68 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     return result;
 }
 
+void AgentExecutionController::renumberEvidence(const QString &internal, AgentToolResult *result) {
+    if (result == nullptr) return;
+    const QJsonArray evidence = result->data.value(QStringLiteral("evidence")).toArray();
+    const QJsonArray evidenceIds = result->data.value(QStringLiteral("evidenceIds")).toArray();
+    if (evidence.isEmpty() && evidenceIds.isEmpty()) return;
+    // 只给**这一条结果自己产出的**证据重新编号：映射表来自 `evidence[].id`。
+    QHash<QString, QString> assigned;
+    const auto globalId = [this, &assigned](const QString &local) {
+        const auto it = assigned.constFind(local);
+        if (it != assigned.constEnd()) return it.value();
+        QString id;
+        do {
+            id = QStringLiteral("E%1").arg(++m_evidenceSeq);
+        } while (knownEvidenceIds().contains(id));
+        assigned.insert(local, id);
+        return id;
+    };
+    if (!evidence.isEmpty()) {
+        QJsonArray renamed;
+        for (const QJsonValue &value : evidence) {
+            QJsonObject item = value.toObject();
+            const QString local = item.value(QStringLiteral("id")).toString();
+            if (!local.isEmpty()) item.insert(QStringLiteral("id"), globalId(local));
+            if (!item.contains(QStringLiteral("tool"))) item.insert(QStringLiteral("tool"), internal);
+            renamed.append(item);
+        }
+        result->data.insert(QStringLiteral("evidence"), renamed);
+    }
+    // `evidenceIds` 里不在映射表中的那些**已经是全局号**（`workflow.finish` 回显的已知证据、
+    // 证据复用那条路回放的旧 id）：再编一次会把模型引用的 id 换成对不上的一条。
+    if (!evidenceIds.isEmpty()) {
+        QJsonArray renamed;
+        for (const QJsonValue &value : evidenceIds) {
+            const QString id = value.toString();
+            const auto mapped = assigned.constFind(id);
+            renamed.append(mapped != assigned.constEnd() ? QJsonValue(mapped.value()) : value);
+        }
+        result->data.insert(QStringLiteral("evidenceIds"), renamed);
+    }
+}
+
 void AgentExecutionController::sealHardFailure(const Agent::ToolCall &routed,
                                               const AgentToolResult &result) {
     // 参数被 `$from` 改写过时封模型原始那一发：改写后的签名是计划那一步的，同批的兄弟调用
     // 会拿到同一份改写参数，按它封口就变成连坐（#296）。
     const QString signature = signatureOf(routed);
     m_hardFailures.insert(m_rewriteOrigin.value(signature, signature), result);
+}
+
+void AgentExecutionController::attachPlanSkillToRejectedResult(AgentToolResult *result) {
+    if (result == nullptr || result->status == AgentToolResult::Status::Ok) return;
+    const QString code = result->data.value(QStringLiteral("errorCode")).toString();
+    if (code != QLatin1String("invalid_arguments") &&
+        code != QLatin1String("missing_required_context")) {
+        return;
+    }
+    const QStringList attached = AgentSkillLibrary::attachSkillsToToolResult(
+        result, {QStringLiteral("repair-plan")}, &m_repairState);
+    if (!attached.isEmpty()) {
+        noteSkillsInContext(attached);
+        if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+    }
 }
 
 void AgentExecutionController::recordStepResult(const Agent::ToolCall &call,
@@ -849,10 +980,27 @@ void AgentExecutionController::recordStepResult(const Agent::ToolCall &call,
     for (AgentPlanArguments::StepResult &existing : m_stepResults) {
         if (existing.index == planIndex) {
             existing.data = data;
+            persistStepOutputs(planIndex, data);
             return;
         }
     }
     m_stepResults.append(AgentPlanArguments::StepResult{planIndex, data});
+    persistStepOutputs(planIndex, data);
+}
+
+void AgentExecutionController::persistStepOutputs(int planIndex, const QJsonObject &data) {
+    // 只落 id 类小标量：重启之后 `$from` 靠它续上（阶段 C）。
+    const QJsonObject outputs = persistableStepOutputs(data);
+    const QString slot = QString::number(planIndex);
+    const bool had = m_repairState.plan.stepOutputs.contains(slot);
+    if (outputs.isEmpty()) {
+        if (!had) return;
+        m_repairState.plan.stepOutputs.remove(slot);
+    } else {
+        if (had && m_repairState.plan.stepOutputs.value(slot).toObject() == outputs) return;
+        m_repairState.plan.stepOutputs.insert(slot, outputs);
+    }
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 
 void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentToolResult &result,
@@ -860,6 +1008,12 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     const QString internal = AgentToolRegistry::internalName(routed.name);
     const AgentToolSpec spec = AgentToolRegistry::find(internal);
     const bool wasBlocked = m_phase == Phase::Blocked;
+    // 本处置首次发现崩溃：这条工具结果要附 crash-rescue + repair-plan（#317 E3）。
+    bool firstCrash = false;
+
+    // 证据 id 统一编成本次事故里的全局号：各子引擎都从 `E1` 起编，连着跑三个诊断工具
+    // 就得到三个 `E1`，`workflow.finish` 引用的到底是哪一条分不清（阶段 C）。
+    renumberEvidence(internal, &result);
 
     // 规则拒绝的结果：把卡上给玩家看的那句写进结果（落盘后重开会话也读得到）。给模型的原句不动。
     if (result.status != AgentToolResult::Status::Ok && result.status != AgentToolResult::Status::Pending &&
@@ -878,7 +1032,19 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
                 if (!version.isEmpty()) m_resolvedVersions.insert(version, project);
             }
         }
-        observeCrashDetection(internal, routed, result);
+        firstCrash = observeCrashDetection(internal, routed, result);
+        if (internal == QStringLiteral("skill.load")) {
+            // #317 E1：加载记账。压缩状态块与自动附上都靠这份去重；同一 id 只记一次。
+            const QString loaded = result.data.value(QStringLiteral("id")).toString();
+            if (!loaded.isEmpty() && !m_repairState.loadedSkills.contains(loaded)) {
+                m_repairState.loadedSkills.append(loaded);
+                if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+            }
+            // 回了全文：正文就在这条工具结果里，之后不再算「压缩丢掉的」。
+            if (!loaded.isEmpty() && result.data.contains(QStringLiteral("text"))) {
+                noteSkillsInContext({loaded});
+            }
+        }
         if ((spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
             internal != QStringLiteral("workflow.startNewIncident") &&
             internal != QStringLiteral("mods.dependencyGraph") &&
@@ -911,6 +1077,7 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             if (internal == QStringLiteral("workflow.submitPlan") &&
                 !result.data.value(QStringLiteral("reusedRepeat")).toBool()) {
                 m_stepResults.clear();
+                m_repairState.plan.stepOutputs = QJsonObject{};
             }
             m_rewriteOrigin.clear();
         }
@@ -927,6 +1094,13 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             if (!m_repairState.transactionId.isEmpty()) {
                 m_repairState.transactionId.clear();
                 if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+            }
+            // 回滚之后这份计划写下的东西全部作废：旧步骤结果里的 `workspaceId` / `transactionId`
+            // 指回一个已经结束的事务，后面的 `$from` 再取到它只会撞 transaction_conflict。
+            if (routed.arguments.value(QStringLiteral("action")).toString() ==
+                QLatin1String("rollback")) {
+                m_stepResults.clear();
+                m_repairState.plan.stepOutputs = QJsonObject{};
             }
         }
         if (internal == QStringLiteral("workflow.finish")) {
@@ -993,6 +1167,22 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             }
             m_batchCache.insert(signatureOf(routed), result);
         }
+    }
+    // #317 E3：自动附上的 skill 正文放在这一层的两处复用缓存（`m_cache` / `m_batchCache`）之后：
+    // 缓存里存的是原样结果，复用回来不会把同一段正文再带一次。
+    if (firstCrash) {
+        const QStringList attached = AgentSkillLibrary::attachSkillsToToolResult(
+            &result, {QStringLiteral("crash-rescue"), QStringLiteral("repair-plan")},
+            &m_repairState);
+        if (!attached.isEmpty()) {
+            noteSkillsInContext(attached);
+            if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+        }
+    }
+    if (internal == QStringLiteral("workflow.submitPlan") ||
+        internal == QStringLiteral("workflow.amendPlan")) {
+        // 计划被本地校验拒收：把 repair-plan 附在这条工具结果上（同样在缓存之后）。
+        attachPlanSkillToRejectedResult(&result);
     }
     if (wasBlocked) m_phase = Phase::Blocked;
     else advancePhase(internal, result);
@@ -1063,6 +1253,9 @@ void AgentExecutionController::syncPlanRecord() {
         m_planSynced = false;
     } else {
         after = planRecordOf(*m_workflow);
+        // 步骤结果跟着状态走：换计划（提交新计划）与回滚在 `onResult` 里显式清空，
+        // 其余情况（改计划、只是又跑了一步）原样带着。
+        after.stepOutputs = before.stepOutputs;
         // 批准时间跟着同一份计划走：之前已经是这份计划的批准状态才沿用，计划换了（哈希变了）
         // 或者上一次压根没批准（重启读回的那份一律 approved=false）都按这次批准重新记。
         if (after.approved && before.approved && !before.sha256.isEmpty() &&

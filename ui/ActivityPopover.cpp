@@ -88,7 +88,6 @@ QPushButton *iconButton(const QString &icon, const QString &tip, const QString &
     button->setFixedSize(26, 26);
     button->setToolTip(tip);
     button->setAccessibleName(tip);
-    button->setCursor(Qt::PointingHandCursor);
     return button;
 }
 
@@ -96,7 +95,6 @@ QPushButton *textButton(const QString &text, const QString &name, QWidget *paren
     auto *button = new QPushButton(text, parent);
     button->setObjectName(name);
     Theme::markButton(button, Theme::ButtonKind::Ghost);
-    button->setCursor(Qt::PointingHandCursor);
     return button;
 }
 
@@ -104,7 +102,6 @@ QPushButton *textButton(const QString &text, const QString &name, QWidget *paren
 class ClickRow : public QWidget {
 public:
     ClickRow(std::function<void()> onClick, QWidget *parent) : QWidget(parent), m_onClick(std::move(onClick)) {
-        if (m_onClick) setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover);
     }
 
@@ -123,7 +120,6 @@ public:
                 if (qobject_cast<QPushButton *>(p)) { insideButton = true; break; }
             }
             if (insideButton) continue;
-            child->setCursor(Qt::PointingHandCursor);
             child->installEventFilter(this);
         }
     }

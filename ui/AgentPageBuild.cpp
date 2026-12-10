@@ -1,6 +1,6 @@
 /**
  * @file AgentPageBuild.cpp
- * @brief 智能体页的构造分段：页头、对话流、模式行、输入岛、会话抽屉与接线（见 AgentPage.hpp）。
+ * @brief 智能体页的构造分段：页头、对话流、胶囊行、输入岛、会话抽屉与接线（见 AgentPage.hpp）。
  *
  * 构造函数只按顺序调用这几个 build 函数；每段的父子关系、间距和先后与拆开前一致。
  */
@@ -224,7 +224,6 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
     // 长会话窗口：只画末尾一段消息，更早的点这个按钮再补一页（2000 条一次全摆约 3.8 s）。
     m_loadEarlier = new QPushButton(QCoreApplication::translate("AgentPage", "显示更早的消息"), m_messageHost);
     m_loadEarlier->setObjectName(QStringLiteral("agentLoadEarlier"));
-    m_loadEarlier->setCursor(Qt::PointingHandCursor);
     m_loadEarlier->hide();
     connect(m_loadEarlier, &QPushButton::clicked, this, &AgentPage::loadEarlier);
     m_messageLayout->addWidget(m_loadEarlier, 0, Qt::AlignHCenter);
@@ -249,7 +248,6 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
         h->addWidget(m_noticeText);
         m_noticeAction = new QPushButton(m_notice);
         m_noticeAction->setObjectName(QStringLiteral("agentNoticeAction"));
-        m_noticeAction->setCursor(Qt::PointingHandCursor);
         Theme::markButton(m_noticeAction, Theme::ButtonKind::Ghost);
         m_noticeAction->hide();
         connect(m_noticeAction, &QPushButton::clicked, this, &AgentPage::newSessionRequested);
@@ -288,7 +286,7 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
 
 void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
     // ---------- 胶囊行 ----------
-    // 右对齐的 Auto-safe 与「思考：…」两颗胶囊；都不显示时整行收起（refreshChipBar）。
+    // 右对齐的「思考：…」胶囊；不显示时整行收起（refreshChipBar）。
     m_chipBar = new QWidget(chat);
     m_chipBar->setObjectName(QStringLiteral("agentChipBar"));
     m_chipBar->setMaximumWidth(kColumnMax);
@@ -303,20 +301,9 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
     m_workflowStatus->setAlignment(Qt::AlignHCenter);
     m_workflowStatus->setMaximumWidth(kColumnMax);
     m_workflowStatus->hide();
-    // Auto-safe：隔离副本里的改动自动走，提交前仍确认一次（S5.7）。除启动游戏外都出现。
-    m_autoSafeButton = new QPushButton(QStringLiteral("Auto-safe"), m_chipBar);
-    m_autoSafeButton->setObjectName(QStringLiteral("agentAutoSafeButton"));
-    m_autoSafeButton->setCheckable(true);
-    m_autoSafeButton->setCursor(Qt::PointingHandCursor);
-    m_autoSafeButton->setAccessibleName(QStringLiteral("Auto-safe"));
-    Theme::markButton(m_autoSafeButton, Theme::ButtonKind::Ghost);
-    connect(m_autoSafeButton, &QPushButton::toggled, this,
-            [this](bool checked) { emit autoSafeToggled(checked); });
-    m_autoSafeButton->hide();
     // 思考强度：一颗循环胶囊（和 pi 的 /thinking 同一个手感）——点一下换下一档。
     m_reasoningChip = new QPushButton(m_chipBar);
     m_reasoningChip->setObjectName(QStringLiteral("agentReasoningChip"));
-    m_reasoningChip->setCursor(Qt::PointingHandCursor);
     m_reasoningChip->setAccessibleName(QCoreApplication::translate("AgentPage", "思考强度"));
     Theme::markButton(m_reasoningChip, Theme::ButtonKind::Ghost);
     connect(m_reasoningChip, &QPushButton::clicked, this, [this] {
@@ -328,7 +315,6 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
         emit reasoningLevelChosen(entry.first);
     });
     m_reasoningChip->hide();
-    chipLayout->addWidget(m_autoSafeButton);
     chipLayout->addWidget(m_reasoningChip);
     m_chipBar->hide();
     {
@@ -366,7 +352,6 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
         h->addWidget(label, 1);
         auto *button = new QPushButton(QCoreApplication::translate("AgentPage", "新建会话"), m_longHint);
         button->setObjectName(QStringLiteral("agentLongHintAction"));
-        button->setCursor(Qt::PointingHandCursor);
         Theme::markButton(button, Theme::ButtonKind::Ghost);
         connect(button, &QPushButton::clicked, this, &AgentPage::newSessionRequested);
         h->addWidget(button);
@@ -379,6 +364,7 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
 
     // ---------- 输入岛 ----------
     auto *composerRow = new ComposerBox(chat);
+    m_composerRow = composerRow;
     composerRow->setObjectName(QStringLiteral("agentComposerRow"));
     composerRow->setMaximumWidth(kColumnMax);
     auto *composerLayout = new QVBoxLayout(composerRow);
@@ -397,6 +383,63 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
     auto *composerBar = new QHBoxLayout;
     composerBar->setContentsMargins(0, 0, 0, 0);
     composerBar->setSpacing(6);
+
+    // 权限档选择器（#317 E5）：输入框底栏左侧，与页头胶囊同一套尺寸和圆角。
+    m_permissionButton = new QPushButton(composerRow);
+    m_permissionButton->setObjectName(QStringLiteral("agentPermissionButton"));
+    m_permissionButton->setFocusPolicy(Qt::StrongFocus);
+    m_permissionButton->setAutoDefault(false);
+    m_permissionButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    styleCapsule(
+        m_permissionButton, 30, [] { return Theme::tokens().hover; },
+        [] { return Theme::tokens().subtle; }, [] { return Theme::tokens().text; });
+    {
+        auto *row = new QHBoxLayout(m_permissionButton);
+        row->setContentsMargins(12, 0, 10, 0);
+        row->setSpacing(6);
+        m_permissionValue = new QLabel(m_permissionButton);
+        m_permissionValue->setObjectName(QStringLiteral("agentPermissionValue"));
+        m_permissionValue->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_permissionValue->setFont(pxFont(m_permissionValue->font(), 13, QFont::Medium));
+        auto *chevron = new QLabel(m_permissionButton);
+        chevron->setAttribute(Qt::WA_TransparentForMouseEvents);
+        chevron->setFixedSize(12, 12);
+        chevron->setAlignment(Qt::AlignCenter);
+        const auto tint = [value = m_permissionValue, chevron] {
+            const Theme::Tokens t = Theme::tokens();
+            value->setStyleSheet(
+                QStringLiteral("background: transparent; color: %1;").arg(t.text.name(QColor::HexArgb)));
+            chevron->setStyleSheet(QStringLiteral("background: transparent;"));
+            chevron->setPixmap(VersionIcons::chevron(true, 11, t.secondary));
+        };
+        tint();
+        Theme::follow(m_permissionButton, tint);
+        row->addWidget(m_permissionValue);
+        row->addWidget(chevron);
+    }
+    m_permissionButton->installEventFilter(this);
+    setPermissionMode(QStringLiteral("auto"));
+    composerBar->addWidget(m_permissionButton);
+    composerBar->addSpacing(4);
+
+    // 严格外发开着时的一颗胶囊：它与权限档正交，自动审批 / 完全访问下仍把读取与平台查询
+    // 锁成逐次确认。不亮出来的话，用户只会以为档位没生效（连切五次「完全访问」仍弹卡）。
+    m_strictChip = new QPushButton(composerRow);
+    m_strictChip->setObjectName(QStringLiteral("agentStrictEgressChip"));
+    m_strictChip->setFocusPolicy(Qt::StrongFocus);
+    m_strictChip->setAutoDefault(false);
+    m_strictChip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    Theme::markButton(m_strictChip, Theme::ButtonKind::Ghost);
+    m_strictChip->setText(QCoreApplication::translate("AgentPage", "严格外发已开"));
+    m_strictChip->setAccessibleName(
+        QCoreApplication::translate("AgentPage", "严格外发模式已开启，点此关闭"));
+    m_strictChip->setToolTip(QCoreApplication::translate(
+        "AgentPage", "严格外发模式开着：读取与平台查询仍逐次确认。点此关闭。"));
+    connect(m_strictChip, &QPushButton::clicked, this, &AgentPage::strictEgressDisableRequested);
+    m_strictChip->hide();
+    composerBar->addWidget(m_strictChip);
+    composerBar->addSpacing(4);
+
     m_keyHint = new QLabel(QCoreApplication::translate("AgentPage", "Enter 发送 · Shift+Enter 换行"), composerRow);
     m_keyHint->setObjectName(QStringLiteral("agentComposerHint"));
     m_keyHint->setFont(pxFont(m_keyHint->font(), 12.5));
@@ -416,7 +459,6 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
     // 427：未配置时发送位换成这颗「配置 API」，有没有历史对话都在同一处。
     m_configure = new QPushButton(QCoreApplication::translate("AgentPage", "配置 API"), composerRow);
     m_configure->setObjectName(QStringLiteral("agentConfigureButton"));
-    m_configure->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_configure, Theme::ButtonKind::Primary);
     composerBar->addWidget(m_configure);
     composerBar->addWidget(m_send);
@@ -507,9 +549,14 @@ void AgentPage::wire() {
     });
     connect(m_instanceChip, &QPushButton::clicked, this, [this] {
         if (m_drawerOpen) closeSessionDrawer(false);
+        if (m_instanceMenu != nullptr && m_instanceMenu->isVisible()) {
+            m_instanceMenu->close();
+            return;
+        }
         emit instanceChipRequested();
     });
     connect(m_moreButton, &QPushButton::clicked, this, &AgentPage::openMoreMenu);
+    connect(m_permissionButton, &QPushButton::clicked, this, &AgentPage::openPermissionMenu);
     connect(m_send, &QPushButton::clicked, this, [this] {
         if (!m_configured) return;
         scrollToLatest();

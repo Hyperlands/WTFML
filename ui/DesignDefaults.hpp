@@ -22,9 +22,12 @@
 
 #pragma once
 
+#include <QRectF>
 #include <QStyledItemDelegate>
 
 class QAbstractItemDelegate;
+class QAbstractItemView;
+class QModelIndex;
 class QPainter;
 class QRect;
 class QStyleOptionHeader;
@@ -75,5 +78,22 @@ constexpr int cellTextInset() { return 11; }
 /// @p roundLeft / @p roundRight：多列时只有一行首尾两格是圆的，中间几格方着接上。
 void paintRowBlock(QPainter *painter, const QRect &cell, bool selected, bool hovered, bool roundLeft = true,
                    bool roundRight = true);
+
+/// 选中块的外框（视口坐标）+ 圆角半径。**唯一出处**：各代理画选中 / 悬停底、条目视图的键盘焦点框
+/// 都从下面这几个函数取，外框、圆角、左右内缩才不会各算各的（issue #328）。
+struct SelectionBlock {
+    QRectF rect;
+    qreal radius = 0;
+};
+/// `ListRowDelegate` 的整格圆角块（实例行）。
+SelectionBlock listRowBlock(const QRect &cell);
+/// 默认行代理 / 分组列表的内缩圆角块（内缩 3/2；多列时只有首尾两格是圆的，见 `paintRowBlock`）。
+SelectionBlock rowBlock(const QRect &cell, bool roundLeft = true, bool roundRight = true);
+/// 侧栏导航那一列的内缩圆角块。
+SelectionBlock navRowBlock(const QRect &cell);
+/// 交给样式铺满整格的选中底（版本树、实例树的卡片行）：方块。
+SelectionBlock cellBlock(const QRect &cell);
+/// @p index 那一行此刻画出来的选中块（视口坐标）；按视图上挂的代理分派。取不到时 `rect` 为空。
+SelectionBlock selectionBlock(const QAbstractItemView *view, const QModelIndex &index);
 
 }  // namespace DesignDefaults

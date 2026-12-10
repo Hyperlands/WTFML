@@ -489,6 +489,7 @@ int UiLoadingStateShots(QApplication &app);
 int UiDetailChipShots(QApplication &app);
 int UiHomeGreetingShots(QApplication &app);
 int UiAccountKindShots(QApplication &app);
+int UiAccountFixShots(QApplication &app);
 // 自定义背景图的离屏样张（设置页那一组 + 设了图之后的主页与设置页）。
 int UiBackgroundShots(QApplication &app);
 int UiThemeCheck(QApplication &app);

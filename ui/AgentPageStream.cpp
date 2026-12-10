@@ -26,6 +26,29 @@ void AgentPage::insertStreamWidget(QWidget *widget) {
     m_messageLayout->insertWidget(m_messageLayout->indexOf(m_notice), widget);
 }
 
+int AgentPage::anchoredInsertIndex(const QString &afterMessageId) const {
+    const int tail = m_messageLayout->indexOf(m_notice);
+    if (afterMessageId.isEmpty()) return tail;
+    AgentMessageView *anchorView = m_views.value(afterMessageId, nullptr);
+    if (anchorView == nullptr) {
+        // 锚点消息被长会话窗口折在前面时，不把旧卡堆到最新消息之后。
+        const int idx = messageIndex(afterMessageId);
+        if (idx >= 0 && idx < m_visibleFrom) return streamStartIndex();
+        return tail;
+    }
+    int pos = m_messageLayout->indexOf(anchorView);
+    if (pos < 0) return tail;
+    ++pos;
+    // 同一条消息后挂着多张卡时，按先后排在同锚点卡片之后。
+    while (pos < tail) {
+        QLayoutItem *item = m_messageLayout->itemAt(pos);
+        QWidget *w = item != nullptr ? item->widget() : nullptr;
+        if (w == nullptr || w->property("afterMessageId").toString() != afterMessageId) break;
+        ++pos;
+    }
+    return pos;
+}
+
 void AgentPage::setMessages(const QList<AgentView::Message> &messages) {
     clearMessages();
     m_allMessages = messages;
@@ -109,11 +132,14 @@ void AgentPage::clearMessages() {
     m_views.clear();
     for (AgentMessageView *view : views) {
         m_messageLayout->removeWidget(view);
+        view->hide();
+        view->setParent(nullptr);
         view->deleteLater();
     }
     m_allMessages.clear();
     m_visibleFrom = 0;
     clearToolCards();
+    clearAutoExecutedCards();
     hideApproval();
     updateLoadEarlier();
     updateEmptyState();
@@ -198,8 +224,9 @@ void AgentPage::upsertToolCard(const AgentView::ToolCard &card) {
     AgentToolCard *view = m_toolCards.value(card.id, nullptr);
     if (view == nullptr) {
         view = new AgentToolCard(card, m_messageHost);
+        view->setProperty("afterMessageId", card.afterMessageId);
         m_toolCards.insert(card.id, view);
-        insertStreamWidget(view);
+        m_messageLayout->insertWidget(anchoredInsertIndex(card.afterMessageId), view);
     } else {
         view->setCard(card);
     }
@@ -212,6 +239,57 @@ void AgentPage::clearToolCards() {
     m_toolCards.clear();
     for (AgentToolCard *card : cards) {
         m_messageLayout->removeWidget(card);
+        card->hide();
+        card->setParent(nullptr);
+        card->deleteLater();
+    }
+    updateEmptyState();
+}
+
+void AgentPage::setAutoExecutedCards(const QList<AgentView::AutoExecutedCard> &cards) {
+    clearAutoExecutedCards();
+    for (const AgentView::AutoExecutedCard &card : cards) upsertAutoExecutedCard(card);
+}
+
+void AgentPage::upsertAutoExecutedCard(const AgentView::AutoExecutedCard &card) {
+    if (card.id.isEmpty()) return;
+    AgentAutoExecutedCard *view = m_autoExecutedCards.value(card.id, nullptr);
+    if (view == nullptr) {
+        view = new AgentAutoExecutedCard(card, m_messageHost);
+        connect(view, &AgentAutoExecutedCard::undoRequested, this,
+                &AgentPage::autoExecutedUndoRequested);
+        m_autoExecutedCards.insert(card.id, view);
+        // 优先紧跟在同 id（call.id）的工具卡之后；无对应工具卡时按 afterMessageId 插回原位。
+        if (AgentToolCard *pairedTool = m_toolCards.value(card.id, nullptr);
+            pairedTool != nullptr) {
+            const int toolPos = m_messageLayout->indexOf(pairedTool);
+            const QString anchor = !card.afterMessageId.isEmpty()
+                                       ? card.afterMessageId
+                                       : pairedTool->property("afterMessageId").toString();
+            view->setProperty("afterMessageId", anchor);
+            if (toolPos >= 0) {
+                m_messageLayout->insertWidget(toolPos + 1, view);
+            } else {
+                m_messageLayout->insertWidget(anchoredInsertIndex(anchor), view);
+            }
+        } else {
+            view->setProperty("afterMessageId", card.afterMessageId);
+            m_messageLayout->insertWidget(anchoredInsertIndex(card.afterMessageId), view);
+        }
+    } else {
+        view->setCard(card);
+    }
+    updateEmptyState();
+    scrollToLatestIfSticky();
+}
+
+void AgentPage::clearAutoExecutedCards() {
+    const auto cards = m_autoExecutedCards;
+    m_autoExecutedCards.clear();
+    for (AgentAutoExecutedCard *card : cards) {
+        m_messageLayout->removeWidget(card);
+        card->hide();
+        card->setParent(nullptr);
         card->deleteLater();
     }
     updateEmptyState();

@@ -118,6 +118,10 @@ QPixmap chevron(bool expanded, int size, const QColor &color);
 /// @param color 线的颜色。
 QPixmap chevronUp(int size, const QColor &color);
 
+/// 朝下箭头（∨）绕中心顺时针旋转 @p degrees 度（0° 朝下、180° 朝上），供可编辑下拉框行尾箭头开合旋转动画使用。
+/// 与 `chevron()` 共用同一套折线坐标与笔宽比例，2x 采样保证任意角度和分数缩放下清晰。
+QPixmap chevronRotated(qreal degrees, int size, const QColor &color);
+
 /// 一支**有杆的上箭头**（↑）：一条竖直的杆 + 顶上一个实心三角箭头。实例页每一条实例行
 /// 行尾那颗「置顶」按钮画的就是它。
 ///

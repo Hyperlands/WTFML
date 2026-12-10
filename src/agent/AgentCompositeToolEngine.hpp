@@ -3,7 +3,7 @@
  * @brief 把文件工具、启动器工具、工作流工具（以及后续 MCP）合成一个给 `AgentLoop` 用的引擎。
  *
  * 分派按内部工具名走 `handles()`，不试错调用；审批请求记住是哪个子引擎发出来的，决定时
- * 只交回给那一个。技能白名单、只读与失败阶段这三道闸也在这里——子引擎不知道当前是哪个模式，
+ * 只交回给那一个。技能白名单、只读与失败阶段这三道闸也在这里——子引擎不知道当前是哪个会话，
  * 也不该知道。计划批准覆盖哪一步（`AgentWorkflow::planCovers()`）在这里判，判完把结论填进
  * 统一审批入口的 `Context`；子引擎只按 `Verdict` 执行。
  */
@@ -18,6 +18,7 @@
 #include <QHash>
 #include <QList>
 #include <QPair>
+#include <QSet>
 #include <QString>
 
 #include <functional>
@@ -37,6 +38,13 @@ public:
         m_autoSafeSessionId = sessionId;
         m_autoSafeInstanceId = instanceId;
     }
+    /// 当前权限档（#317）：控制器从 `AgentSettings::permissionMode()` 同步。
+    void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
+    AgentPermissionMode permissionMode() const { return m_permissionMode; }
+    void setStrictEgress(bool strict) { m_strictEgress = strict; }
+    /// 完全访问档自动执行完成后的回调：产出工具名、摘要与还原句柄，供控制器发信号给界面。
+    using AutoExecutedSink = std::function<void(const AgentApprovalPolicy::AutoExecutedRecord &)>;
+    void setAutoExecutedSink(AutoExecutedSink sink) { m_autoExecutedSink = std::move(sink); }
     /// 本处置的活动事务 {transactionId, workspaceId}；没有就回 {}。由控制器从任务状态现查
     /// （#209 B2-3）：Auto-safe 不再自己留一份会和任务状态分叉的事务副本。
     using TransactionSource = std::function<QPair<QString, QString>()>;
@@ -49,6 +57,10 @@ public:
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
     AgentToolResult resolveSessionApproval(const QString &approvalId) override;
+    /// 权限档 / 严格外发变了之后重算一张还挂着的审批卡：按**现在的**档位与外发结论再判一次。
+    /// @return true = 新档位允许（调用方直接走 `resolveApproval(id, true)` 放行，与用户点「允许」同一条路）；
+    ///         false = 仍需人工确认（卡原样留着）或这张卡已经不在。
+    bool pendingApprovalAllowsNow(const QString &approvalId) const;
     void cancelPending() override;
     bool committing() const override;
     bool handles(const QString &internalName) const override;
@@ -56,6 +68,8 @@ public:
     void setCompletionSink(AgentToolSink sink) override;
     /// 一轮工具调用开始：往下转给每个子引擎（执行控制器靠它清掉上一批的同参复用表）。
     void beginToolBatch() override;
+    /// 会话内的 skill 记账往下转（只有 `skill.load` 用，见 `AgentToolEngine`）。
+    void setSkillLoadState(const QStringList &loadedIds, bool compacted) override;
 
     /// 当前错误/拒绝对话用的一句人话（给 UI 的提示用）。
 private:
@@ -83,14 +97,21 @@ private:
                                             bool sessionScope);
     /// 记审计需要的节点：repair.begin 绑事务、repair.verify 记验证、repair.finish 收尾写审计。
     void observeResult(const Agent::ToolCall &call, AgentToolResult *result);
+    void notifyAutoExecuted(const Agent::ToolCall &call, const AgentToolResult &result) const;
 
     QList<AgentToolEngine *> m_engines;
     AgentWorkflow *m_workflow = nullptr;
     AgentAutoSafe::Authorizer *m_autoSafe = nullptr;
     QString m_autoSafeSessionId;
     QString m_autoSafeInstanceId;
+    AgentPermissionMode m_permissionMode = AgentPermissionMode::Ask;
+    bool m_strictEgress = false;
     TransactionSource m_transactionSource;
+    AutoExecutedSink m_autoExecutedSink;
     QHash<QString, AgentToolEngine *> m_approvalOwner;
     QHash<QString, Agent::ToolCall> m_approvalCalls;
+    /// 挂起的那张卡本身（外发结论、档位等）：重评估时要拿它当时的外发结论再判一遍。
+    QHash<QString, QJsonObject> m_approvalRequests;
+    QSet<QString> m_pendingAutoExecuted;
     AgentToolSink m_sink;
 };

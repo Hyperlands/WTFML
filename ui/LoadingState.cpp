@@ -135,7 +135,6 @@ public:
         m_leaving = false;
         m_retry->hide();
         m_inlineRetry = QRect();
-        unsetCursor();
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         setProperty("state", QStringLiteral("loading"));
         setAccessibleName(m_text);
@@ -213,10 +212,6 @@ protected:
     }
 
     // 一行那种出错态的「重试」是画出来的文字按钮（宿主太矮，放不下一颗真按钮）。
-    void mouseMoveEvent(QMouseEvent *event) override {
-        if (m_inlineRetry.contains(event->position().toPoint())) setCursor(Qt::PointingHandCursor);
-        else unsetCursor();
-    }
     void mouseReleaseEvent(QMouseEvent *event) override {
         if (event->button() != Qt::LeftButton || !m_error || !m_inlineRetry.contains(event->position().toPoint()))
             return;

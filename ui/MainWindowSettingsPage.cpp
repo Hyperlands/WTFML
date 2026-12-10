@@ -39,6 +39,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QtGlobal>
 
 #include "MainWindowPageLayout.hpp"
 using namespace MainWindowPageLayout;
@@ -124,7 +125,7 @@ SettingsGroup *addGroup(const SettingsPanel &panel, const QString &title) {
 SettingsParts::SettingsRow *addRow(SettingsGroup *group, const QString &label, QWidget *control,
                                    Placement placement = Placement::Column, const QString &help = QString(),
                                    const QString &tip = QString()) {
-    return group->addRow(RowSpec{label, help, tip, placement}, control);
+    return group->addRow(RowSpec{label, help, tip, placement, QString()}, control);
 }
 
 /// 开关行：勾选框自己画成 40×22 的开关，标签在左。
@@ -168,7 +169,6 @@ QWidget *hbox(QWidget *parent, const QList<QWidget *> &items, int spacing = 8) {
 QPushButton *textButton(const QString &text, QWidget *parent) {
     auto *button = new QPushButton(text, parent);
     Theme::markButton(button, Theme::ButtonKind::Ghost);
-    button->setCursor(Qt::PointingHandCursor);
     QFont font = QApplication::font();  // 按钮用系统字（手写体只留品牌 / 主页大标题 / 页标题 / 空状态）
     font.setPixelSize(Theme::textSize(Theme::TextRole::Body));
     font.setWeight(QFont::Medium);
@@ -326,7 +326,6 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     // 单击（没拖动）才算点：按下与松开在同一点。
     javaPathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     javaPathLabel->setProperty("wtfmlFieldLabel", true);
-    javaPathLabel->setCursor(Qt::PointingHandCursor);
     javaPathLabel->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "点击打开 Java 管理"));
     javaPathLabel->installEventFilter(new LabelClickToButton(javaPathLabel, javaManageButton));
     // 全局这一层挑中的 Java 对不上时直接报错，不替用户换也不问；实例层单独钉的 Java 对不上时会弹框问
@@ -469,6 +468,21 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     extraJvmArgsCommit = new SettingsParts::CommitOnFocusOut(extraJvmArgsEdit);
     addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "全局额外参数"), extraJvmArgsEdit, Placement::Wide,
            QCoreApplication::translate("MainWindowSettingsPage", "实例参数优先于全局。"));
+
+    // 「启动包装器」：在 java 前面插一条命令与它的参数（BepInEx / 性能采样器 / 启动脚本
+    // 那一类）。空着 = 不插，启动命令与从前逐字一致。
+    //
+    // 和上面那一格同一个提交时机（失焦 / Ctrl+Enter）：包装参数是**直接拼进命令行**的东西，
+    // 半截输进去的一次启动会拿一个拆不开的包装器去起进程。
+    launchWrapperEdit = new QLineEdit(form);
+    launchWrapperEdit->setObjectName(launchWrapperEditName());
+    launchWrapperEdit->setPlaceholderText(QStringLiteral("\"D:/tools/wrapper.exe\" --flag"));
+    InputSizing::longValue(launchWrapperEdit, "启动包装器：程序与参数，长度不定");  // i18n-ignore
+    launchWrapperCommit = new SettingsParts::CommitOnFocusOut(launchWrapperEdit);
+    addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "启动包装器"), launchWrapperEdit,
+           Placement::Wide,
+           QCoreApplication::translate("MainWindowSettingsPage",
+                                       "在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。"));
 
     SettingsGroup *data = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动器数据"));
     clearLauncherCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清除缓存…"), form);
@@ -891,6 +905,10 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     panel.layout->addStretch(1);
 }
 
+QString MainWindowUI::aboutQtVersionText() {
+    return QString::fromLatin1(qVersion());
+}
+
 void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("about"));
     QWidget *form = panel.form;
@@ -904,6 +922,45 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     version->setText(applicationVersion.isEmpty() ? QStringLiteral("—") : applicationVersion);
     version->setTextInteractionFlags(Qt::TextSelectableByMouse);
     addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "版本"), version, Placement::Natural);
+
+    // Qt 版本跟着编 exe 的那份 Qt 走（`qVersion()`），不抄 CMakePresets 里的路径。
+    SettingsGroup *runtime = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "运行环境"));
+    auto *qtVersion = new QLabel(aboutQtVersionText(), form);
+    qtVersion->setObjectName(aboutQtVersionLabelName());
+    qtVersion->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 版本"), qtVersion,
+           Placement::Natural,
+           QCoreApplication::translate("MainWindowSettingsPage", "界面、网络与并发使用的 Qt 框架。"));
+    {
+        auto *button = textButton(QCoreApplication::translate("MainWindowSettingsPage", "查看许可证"), form);
+        button->setObjectName(aboutQtLicenseButtonName());
+        button->setToolTip(aboutQtLicenseUrl());
+        QObject::connect(button, &QPushButton::clicked, button,
+                         [] { QDesktopServices::openUrl(QUrl(MainWindowUI::aboutQtLicenseUrl())); });
+        addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 许可"), button,
+               Placement::Natural,
+               QCoreApplication::translate("MainWindowSettingsPage", "Qt 6 以 LGPLv3 / GPLv3 提供。"));
+    }
+
+    // 鸣谢与作者都是「一行一个人」：行标题是账号、点开是主页；鸣谢多一行小字说明帮了什么忙。
+    // 空控件占着右侧控件列，让这一行仍然走 SettingsRow 的左右两栏与圆角底。
+    const auto addPerson = [&](SettingsGroup *group, const QString &account, const QString &help) {
+        auto *row = group->addRow(RowSpec{account, help, QString(), Placement::Natural, aboutPersonUrl(account)},
+                                  new QWidget(form));
+        row->label()->setObjectName(aboutPersonLabelName(account));
+    };
+
+    SettingsGroup *thanks = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "鸣谢"));
+    addPerson(thanks, QStringLiteral("z0z0r4"),
+              QCoreApplication::translate("MainWindowSettingsPage", "提供了 MCIM 获取模组信息的帮助"));
+    addPerson(thanks, QStringLiteral("bangbang93"),
+              QCoreApplication::translate("MainWindowSettingsPage", "提供 BMCLAPI 镜像源下载帮助"));
+
+    SettingsGroup *authors = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "作者"));
+    for (const QString &account : {QStringLiteral("mydosu"), QStringLiteral("0x7fffff"),
+                                   QStringLiteral("LoserKugua"), QStringLiteral("awa108")}) {
+        addPerson(authors, account, QString());
+    }
 
     SettingsGroup *license = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "许可"));
     {

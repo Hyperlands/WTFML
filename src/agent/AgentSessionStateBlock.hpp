@@ -23,7 +23,6 @@ namespace AgentSessionStateBlock {
 struct Input {
     QString instanceId;
     QString instanceName;
-    QString skillId;
     /// 本处置的活动事务与它的工作区（现查出来的；没有就都空）。
     QString transactionId;
     QString workspaceId;
@@ -36,6 +35,9 @@ struct Input {
     QStringList sealedCalls;
     QList<AgentRepairState::WriteRecord> writes;
     QList<AgentRepairState::ResolvedProject> resolvedProjects;
+    /// 本会话已经加载过的内置 skill id（#317 E1）：正文可能已经被摘要掉，写清「加载过什么、
+    /// 要细节再 skill.load」。
+    QStringList loadedSkills;
 };
 
 /// 状态块正文。@p input 里什么都没有时也照出（各行写 `none`）：格式固定，前缀才稳定。

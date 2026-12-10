@@ -112,6 +112,9 @@ public:
         QString id;
         QString name;
         bool running = false;
+        /// 参与搜索的串（显示名 / 目录名 / 自定义名 / 实际游戏版本 / 加载器名与版本）。
+        /// 由控制器用 `InstanceFilter::textsFor()` 算好；空串时选择弹层只按 `name` 匹配。
+        QString searchText;
     };
 
     /// 提取那一趟勾了哪几样（对应 `Presets::CaptureSelection`）。
@@ -247,6 +250,9 @@ public:
     /// 而 `groupIdRole()` 是 `UserRole + 1` —— 撞上去的症状是每一行都被当成组头。
     static constexpr int rowIdRole() { return Qt::UserRole; }
     static constexpr int rowBrokenRole() { return Qt::UserRole + 21; }
+    /// 两个实例下拉框里那一条的搜索材料（`InstanceItem::searchText`）。
+    /// ★ 从 +24 起，避开预设行那几格（+20 / +21 / +22 / +23）。
+    static constexpr int instanceSearchRole() { return Qt::UserRole + 24; }
     static QString newButtonName() { return QStringLiteral("presetNewButton"); }
     static QString duplicateButtonName() { return QStringLiteral("presetDuplicateButton"); }
     static QString deleteButtonName() { return QStringLiteral("presetDeleteButton"); }
@@ -388,6 +394,9 @@ private:
     QTreeWidget *m_detailNav = nullptr;
     QStackedWidget *m_detailPages = nullptr;
     PresetEditorPage *m_embeddedEditor = nullptr;
+    /// 刚离开编辑器，**这一下别自动再开一份**（见 requestOverviewEditor()）。
+    /// 用户亲手点一行预设 / 点左栏「概览」时清掉；换了一份预设也清掉。
+    bool m_overviewEditorSuppressed = false;
 
     friend class PresetCapturePanel;
     PresetCapturePanel *m_capturePanel = nullptr;

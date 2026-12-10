@@ -1,5 +1,6 @@
 #include "ListRowDelegate.hpp"
 
+#include "DesignDefaults.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -75,7 +76,8 @@ void ListRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     }
     if (hovered || selected) {
         QPainterPath bg;
-        bg.addRoundedRect(QRectF(r), kRadius, kRadius);
+        const DesignDefaults::SelectionBlock block = DesignDefaults::listRowBlock(r);
+        bg.addRoundedRect(block.rect, block.radius, block.radius);
         painter->fillPath(bg, selected ? t.selected : t.hover);
     }
 

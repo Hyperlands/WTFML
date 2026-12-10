@@ -15,9 +15,11 @@
 #include "Glass.hpp"
 #include "GlassPopover.hpp"
 #include "Theme.hpp"
+#include "VersionIcons.hpp"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
+#include <QAction>
 #include <QApplication>
 #include <QBoxLayout>
 #include <QComboBox>
@@ -28,21 +30,30 @@
 #include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QHelpEvent>
+#include <QHoverEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QListView>
 #include <QLinearGradient>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QParallelAnimationGroup>
+#include <QPersistentModelIndex>
+#include <QPixmap>
 #include <QPointer>
 #include <QPropertyAnimation>
 #include <QScreen>
 #include <QScrollBar>
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QTimer>
 #include <QToolButton>
+#include <QVariantAnimation>
 #include <QWindow>
+#include <QtMath>
 
 #include <cstring>
 
@@ -55,7 +66,9 @@ namespace {
 // 规格（`.tongxi/设计稿/r2`，tokens-r2 §3 / §6）
 constexpr qreal kTooltipRadius = 8;                       // 提示比弹层小一号
 constexpr qreal kPopupRadius = GlassPopover::kRadius;     // 14：和窗口里那些浮层卡片同一个圆角
-constexpr int kPopupFadeMs = GlassPopover::kFadeMs;       // 150ms：同上，同一个淡入时长
+constexpr int kPopupFadeMs = Popups::openDurationMs();    // 150ms：统一弹层打开淡入时长
+constexpr int kPopupCloseMs = Popups::closeDurationMs();  // 120ms：统一弹层收起淡出时长
+constexpr int kPopupSlidePx = Popups::slideDistancePx();  // 6px：统一弹层轻滑距
 constexpr int kPopupPadding = 6;        // 弹层内边距
 constexpr int kTooltipDelayMs = 500;    // 停 500ms 才出
 constexpr int kTooltipFadeMs = 120;     // 淡入时长（只动透明度）
@@ -216,9 +229,7 @@ protected:
             break;
         case QEvent::Hide:
         case QEvent::Close:
-            if (m_shadow != nullptr) {
-                m_shadow->hide();
-            }
+            hideShadow();
             break;
         default:
             break;
@@ -227,12 +238,44 @@ protected:
     }
 
 private:
+    void hideShadow() {
+        if (m_shadow == nullptr || !m_shadow->isVisible()) {
+            return;
+        }
+        if (!Anim::enabled()) {
+            m_shadow->hide();
+            return;
+        }
+        if (!m_hideAnim.isNull()) {
+            m_hideAnim->stop();
+            m_hideAnim->deleteLater();
+        }
+        auto *fade = new QPropertyAnimation(m_shadow, "windowOpacity", m_shadow);
+        fade->setDuration(kPopupCloseMs);
+        fade->setStartValue(m_shadow->windowOpacity());
+        fade->setEndValue(0.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(fade, &QPropertyAnimation::finished, m_shadow, [shadow = QPointer<PopupShadow>(m_shadow)] {
+            if (!shadow.isNull()) {
+                shadow->hide();
+                shadow->setWindowOpacity(1.0);
+            }
+        });
+        m_hideAnim = fade;
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
     void sync() {
         if (m_popup.isNull() || !m_popup->isVisible()) {
             return;
         }
         if (m_shadow == nullptr) {
             m_shadow = new PopupShadow;
+        }
+        if (!m_hideAnim.isNull()) {
+            m_hideAnim->stop();
+            m_hideAnim->deleteLater();
+            m_shadow->setWindowOpacity(1.0);
         }
         const QRect target = m_popup->geometry().adjusted(-kShadowSpread, -kShadowSpread, kShadowSpread, kShadowSpread);
         if (m_shadow->geometry() != target) {
@@ -255,6 +298,7 @@ private:
 
     QPointer<QWidget> m_popup;
     PopupShadow *m_shadow = nullptr;
+    QPointer<QPropertyAnimation> m_hideAnim;
 };
 
 // ---------------------------------------------------------------------------
@@ -264,7 +308,8 @@ private:
 class TooltipBubble : public QWidget {
 public:
     TooltipBubble()
-        : QWidget(nullptr, Qt::ToolTip | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
+        : QWidget(nullptr, Qt::ToolTip | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint |
+                               Qt::WindowTransparentForInput) {
         setObjectName(QStringLiteral("wtfmlTooltip"));
         Popups::preparePopup(this);
         setAttribute(Qt::WA_ShowWithoutActivating);
@@ -273,18 +318,48 @@ public:
         setFont(Theme::textFont(font(), Theme::TextRole::Caption));
     }
 
-    /// @p maxWidth 正文最宽多少（已按屏幕可用区收过）；一行放不下就按它换行，放得下的框就跟着文字变窄。
+    /// @p maxWidth 正文最宽多少（已按屏幕可用区收过）；一行放不下就按词换行，仅单个超宽词/路径在词内断开。
     void setBody(const QString &text, int maxWidth) {
         m_text = text;
-        const QFontMetrics metrics(font());
-        QRect box = metrics.boundingRect(QRect(0, 0, maxWidth, 4000), kBodyFlags, text);
-        if (!text.contains(QLatin1Char('\n'))) {
-            // 一行放得下：框就是这一行的宽；放不下：撑到上限、按它换行（换行后的紧贴宽度比上限窄一个字，
-            // 别把它当成"一行放得下"又撑回整行宽）。
-            const int oneLine = metrics.horizontalAdvance(text) + 1;
-            box.setWidth(oneLine <= maxWidth ? oneLine : maxWidth);
+        QString normalized = text;
+        normalized.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+        normalized.replace(QLatin1Char('\n'), QChar::LineSeparator);
+
+        m_layout.setText(normalized);
+        m_layout.setFont(font());
+        QTextOption option(Qt::AlignLeft);
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        m_layout.setTextOption(option);
+
+        const qreal leading = qMax<qreal>(0.0, QFontMetricsF(font()).leading());
+        qreal maxLineWidth = 0.0;
+        qreal y = 0.0;
+        QStringList wrappedLines;
+        m_layout.beginLayout();
+        for (int lineIndex = 0;; ++lineIndex) {
+            QTextLine line = m_layout.createLine();
+            if (!line.isValid()) {
+                break;
+            }
+            line.setLineWidth(maxWidth);
+            if (lineIndex > 0) {
+                y += leading;
+            }
+            line.setPosition(QPointF(0.0, y));
+            maxLineWidth = qMax(maxLineWidth, line.naturalTextWidth());
+            y += line.height();
+            wrappedLines.append(normalized.mid(line.textStart(), line.textLength()).trimmed());
         }
-        resize(box.width() + 20, box.height() + 12);  // 内边距 10 / 6
+        m_layout.endLayout();
+
+        m_contentHeight = y;
+        setProperty("wrappedLines", wrappedLines);
+        const int boxWidth = qBound(1, qCeil(maxLineWidth) + 1, maxWidth);
+        const int boxHeight = qMax(1, qCeil(y));
+        resize(boxWidth + 20, boxHeight + 12);  // 内边距 10 / 6
+        // 等尺寸换字时（例如连续两条折成 2 行、同尺寸的简介）resize() 是空操作，
+        // 不会自动发 PaintEvent；必须显式 update()，否则屏幕仍停留在上一项的旧位图。
+        update();
     }
 
     QString body() const { return m_text; }
@@ -323,13 +398,14 @@ protected:
         QPainter painter(this);
         Popups::paintSurface(painter, QRectF(rect()), kTooltipRadius);
         painter.setPen(Theme::tokens().text);
-        painter.drawText(rect().adjusted(10, 6, -10, -6), Qt::AlignLeft | Qt::AlignVCenter | kBodyFlags, m_text);
+        const qreal topOffset = qMax<qreal>(6.0, (height() - m_contentHeight) / 2.0);
+        m_layout.draw(&painter, QPointF(10.0, topOffset));
     }
 
 private:
-    // 词边界换行；整段没有空格的（路径、长英文串）也能在任意处断开。
-    static constexpr int kBodyFlags = Qt::TextWordWrap | Qt::TextWrapAnywhere;
     QString m_text;
+    QTextLayout m_layout;
+    qreal m_contentHeight = 0.0;
     QPointer<QPropertyAnimation> m_fade;
 };
 
@@ -385,15 +461,37 @@ bool hitsTip(const QWidget *widget, const QPoint &globalPos) {
 // tooltip 的调度：进控件 500ms 才出、离开后延一拍收、1 秒内换到相邻控件不等
 // ---------------------------------------------------------------------------
 
+class TooltipDriver;
+QPointer<TooltipDriver> g_tooltipDriver;
+
 class TooltipDriver : public QObject {
 public:
     explicit TooltipDriver(QApplication &app) : QObject(&app) {
         setObjectName(QStringLiteral("wtfmlTooltipDriver"));
+        g_tooltipDriver = this;
         app.installEventFilter(this);
         m_delay.setSingleShot(true);
         m_delay.setInterval(kTooltipDelayMs);
         QObject::connect(&m_delay, &QTimer::timeout, this, [this] {
             if (m_pending.isNull()) {
+                return;
+            }
+            if (!m_pendingView.isNull()) {
+                if (!m_pendingView->isVisible() || !m_pendingView->viewport()->isVisible()) {
+                    return;
+                }
+                const QModelIndex current = m_hasPendingPos
+                    ? m_pendingView->indexAt(m_pendingViewportPos)
+                    : QModelIndex(m_pendingIndex);
+                if (!current.isValid()) {
+                    return;
+                }
+                const QString text = current.data(Qt::ToolTipRole).toString();
+                if (text.isEmpty()) {
+                    return;
+                }
+                const QPoint globalPos = m_hasPendingPos ? m_pendingGlobalPos : QCursor::pos();
+                showItemTip(m_pendingView.data(), current, text, globalPos);
                 return;
             }
             // 等的这 500ms 里鼠标可能已经挪开了（挪到文字之外）：那一刻再量一次。
@@ -407,13 +505,57 @@ public:
         QObject::connect(&m_hideGuard, &QTimer::timeout, this, [this] { hideNow(); });
     }
 
+    /// 供 `Popups::showTooltip()` 登记当前气泡归属的视图条目（包括代理在 helpEvent 里直接弹出的）。
+    void noteShown(const QWidget *anchor, const QPoint &globalPos) {
+        QAbstractItemView *view = itemViewFor(const_cast<QWidget *>(anchor));
+        if (view != nullptr && view->viewport() != nullptr) {
+            m_activeView = view;
+            m_activeIndex = view->indexAt(view->viewport()->mapFromGlobal(globalPos));
+            watchActiveView(view);
+        } else {
+            noteHidden();
+        }
+    }
+
+    void noteHidden() {
+        watchActiveView(nullptr);
+        m_activeView.clear();
+        m_activeIndex = QPersistentModelIndex();
+    }
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         switch (event->type()) {
+        case QEvent::HoverMove: {
+            auto *widget = qobject_cast<QWidget *>(watched);
+            if (widget == nullptr || !widget->isVisible() || widget == bubble()) {
+                return false;
+            }
+            if (QAbstractItemView *view = itemViewFor(widget)) {
+                auto *hover = static_cast<QHoverEvent *>(event);
+                const QPoint localPos = hover->position().toPoint();
+                handleItemViewHover(view, widget, localPos, widget->mapToGlobal(localPos));
+            }
+            return false;
+        }
         case QEvent::Enter:
         case QEvent::MouseMove: {
             auto *widget = qobject_cast<QWidget *>(watched);
             if (widget == nullptr || !widget->isVisible() || widget == bubble()) {
+                return false;
+            }
+            if (QAbstractItemView *view = itemViewFor(widget)) {
+                if (event->type() == QEvent::MouseMove) {
+                    auto *mouse = static_cast<QMouseEvent *>(event);
+                    handleItemViewHover(view, widget, mouse->position().toPoint(),
+                                        mouse->globalPosition().toPoint());
+                } else if (view->viewport() != nullptr) {
+                    const QPoint globalPos = QCursor::pos();
+                    const QPoint vpPos = view->viewport()->mapFromGlobal(globalPos);
+                    if (view->viewport()->rect().contains(vpPos)) {
+                        handleItemViewHover(view, view->viewport(), vpPos, globalPos);
+                    }
+                }
                 return false;
             }
             // 提示亮着时跟着鼠标走（只挪位置，文字不变）：停在哪就出现在哪。
@@ -429,14 +571,14 @@ protected:
             }
             if (!hitsTip(widget, QCursor::pos())) {
                 // 落在画出来的那截字之外：这一格现在不算悬停（等着的计时也作废）。
-                m_delay.stop();
-                m_pending.clear();
+                clearPending();
                 hideSoon();
                 return false;
             }
             if (event->type() == QEvent::MouseMove && m_pending == widget) {
                 return false;  // 已经在这颗上等着了：别把 500ms 从头再数一遍
             }
+            clearPending();
             m_pending = widget;
             m_hideGuard.stop();
             if (bubble()->isVisible() ||
@@ -457,8 +599,19 @@ protected:
                 return true;
             }
             auto *help = static_cast<QHelpEvent *>(event);
-            const QString text = textAt(widget, help->pos());
+            QAbstractItemView *view = itemViewFor(widget);
+            const QModelIndex itemIndex = view != nullptr
+                ? view->indexAt(viewportPosFor(view, widget, help->pos()))
+                : QModelIndex();
+            const QString text = view != nullptr
+                ? (itemIndex.isValid() ? itemIndex.data(Qt::ToolTipRole).toString() : QString())
+                : widget->toolTip();
             if (text.isEmpty()) {
+                if (view != nullptr && bubble()->isVisible() && m_activeView == view &&
+                    itemIndex != m_activeIndex) {
+                    clearPending();
+                    hideNow();
+                }
                 return false;  // 条目自带的提示由代理自己叫 `showTooltip()`，这里别抢
             }
             if (!hitsTip(widget, help->globalPos())) {
@@ -466,24 +619,52 @@ protected:
             }
             m_delay.stop();
             m_hideGuard.stop();
-            m_pending = widget;
+            m_pending = view != nullptr ? view->viewport() : widget;
             // 位置只看鼠标：`help->globalPos()` 是 Qt 起计时那一刻的坐标，鼠标早挪走了，
             // 照它摆就是提示往回跳一下。
-            Popups::showTooltip(text, QCursor::pos(), widget);
+            if (view != nullptr) {
+                m_pendingView = view;
+                m_pendingIndex = itemIndex;
+                m_pendingViewportPos = viewportPosFor(view, widget, help->pos());
+                m_pendingGlobalPos = help->globalPos();
+                m_hasPendingPos = true;
+                showItemTip(view, itemIndex, text, QCursor::pos());
+            } else {
+                m_pendingView.clear();
+                m_pendingIndex = QPersistentModelIndex();
+                m_hasPendingPos = false;
+                Popups::showTooltip(text, QCursor::pos(), widget);
+            }
             return true;
         }
         case QEvent::Leave:
-            m_delay.stop();
-            m_pending.clear();
-            hideSoon();  // 延一拍：从这一格挪到紧挨着的那一格时，提示原地换字、不收起重弹
+        case QEvent::HoverLeave: {
+            clearPending();
+            auto *widget = qobject_cast<QWidget *>(watched);
+            if (QAbstractItemView *view = itemViewFor(widget);
+                view != nullptr && m_activeView == view) {
+                hideNow();  // 移出列表视口立刻清空条目描述，不留残影
+            } else {
+                hideSoon();  // 延一拍：从这一格挪到紧挨着的那一格时，提示原地换字、不收起重弹
+            }
             return false;
+        }
         case QEvent::Hide:
+            if (watched == bubble()) {
+                return false;
+            }
+            clearPending();
+            hideNow();
+            return false;
+        case QEvent::Wheel:
+            clearPending();
+            // 滚轮滚动时不留 1 秒唤醒窗，避免滚动过程中划过的中间行闪现气泡或滞留在新行上。
+            hideNow(/*allowWake=*/false);
+            return false;
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
-        case QEvent::Wheel:
         case QEvent::KeyPress:
-            m_delay.stop();
-            m_pending.clear();
+            clearPending();
             hideNow();
             return false;
         default:
@@ -492,22 +673,163 @@ protected:
     }
 
 private:
-    /// 这一格现在该说哪句：条目看 `ToolTipRole`，别的控件看 `toolTip`。
-    static QString textAt(QWidget *widget, const QPoint &pos) {
+    static QAbstractItemView *itemViewFor(QWidget *widget) {
         if (auto *view = qobject_cast<QAbstractItemView *>(widget)) {
-            const QModelIndex index = view->indexAt(pos);
-            return index.isValid() ? index.data(Qt::ToolTipRole).toString() : QString();
+            return view;
         }
-        // 列表 / 树的视口：事件打在 viewport 上，条目要从父级那只 view 问。
-        if (widget->parentWidget() != nullptr) {
+        if (widget != nullptr && widget->parentWidget() != nullptr) {
             if (auto *view = qobject_cast<QAbstractItemView *>(widget->parentWidget())) {
                 if (widget == view->viewport()) {
-                    const QModelIndex index = view->indexAt(pos);
-                    return index.isValid() ? index.data(Qt::ToolTipRole).toString() : QString();
+                    return view;
                 }
             }
         }
-        return widget->toolTip();
+        return nullptr;
+    }
+
+    static QPoint viewportPosFor(QAbstractItemView *view, QWidget *widget, const QPoint &widgetPos) {
+        return widget == view->viewport() ? widgetPos : view->viewport()->mapFrom(widget, widgetPos);
+    }
+
+    void showItemTip(QAbstractItemView *view, const QModelIndex &index, const QString &text,
+                     const QPoint &globalPos) {
+        Popups::showTooltip(text, globalPos, view->viewport());
+        // 以命中时的精确 index 覆盖 noteShown 里的坐标反查，兼容离屏合成事件（真鼠标不在控件上）。
+        m_activeView = view;
+        m_activeIndex = index;
+        watchActiveView(view);
+    }
+
+    void watchActiveView(QAbstractItemView *view) {
+        if (m_watchedView == view) {
+            return;
+        }
+        QObject::disconnect(m_vScrollConn);
+        QObject::disconnect(m_hScrollConn);
+        QObject::disconnect(m_modelResetConn);
+        QObject::disconnect(m_rowsRemovedConn);
+        QObject::disconnect(m_rowsInsertedConn);
+        QObject::disconnect(m_layoutChangedConn);
+        m_watchedView = view;
+        if (view == nullptr) {
+            return;
+        }
+        const auto onScroll = [this, guard = QPointer<QAbstractItemView>(view)] {
+            if (m_activeView == guard) {
+                clearPending();
+                hideNow(/*allowWake=*/false);
+            }
+        };
+        if (QScrollBar *vsb = view->verticalScrollBar()) {
+            m_vScrollConn = QObject::connect(vsb, &QScrollBar::valueChanged, this, onScroll);
+        }
+        if (QScrollBar *hsb = view->horizontalScrollBar()) {
+            m_hScrollConn = QObject::connect(hsb, &QScrollBar::valueChanged, this, onScroll);
+        }
+        if (QAbstractItemModel *model = view->model()) {
+            const auto onModelReset = [this, guard = QPointer<QAbstractItemView>(view)] {
+                if (m_activeView == guard) {
+                    clearPending();
+                    hideNow(/*allowWake=*/false);
+                }
+            };
+            const auto onModelMutated = [this, guard = QPointer<QAbstractItemView>(view)] {
+                if (m_activeView != guard || guard.isNull()) {
+                    return;
+                }
+                if (!m_activeIndex.isValid()) {
+                    clearPending();
+                    hideNow(/*allowWake=*/false);
+                    return;
+                }
+                if (QWidget *vp = guard->viewport()) {
+                    const QPoint vpPos = vp->mapFromGlobal(QCursor::pos());
+                    if (vp->rect().contains(vpPos) && guard->indexAt(vpPos) != m_activeIndex) {
+                        clearPending();
+                        hideNow(/*allowWake=*/false);
+                    }
+                }
+            };
+            m_modelResetConn = QObject::connect(model, &QAbstractItemModel::modelReset, this, onModelReset);
+            m_rowsRemovedConn = QObject::connect(model, &QAbstractItemModel::rowsRemoved, this, onModelMutated);
+            m_rowsInsertedConn = QObject::connect(model, &QAbstractItemModel::rowsInserted, this, onModelMutated);
+            m_layoutChangedConn = QObject::connect(model, &QAbstractItemModel::layoutChanged, this, onModelMutated);
+        }
+    }
+
+    /// 列表/树视口内的悬停调度：同视口内换项不触发 Leave/Enter，必须按当前命中的 index 实时切字或清空。
+    void handleItemViewHover(QAbstractItemView *view, QWidget *widget,
+                             const QPoint &localPos, const QPoint &globalPos) {
+        if (view->viewport() == nullptr) {
+            return;
+        }
+        const QPoint vpPos = viewportPosFor(view, widget, localPos);
+        const QModelIndex index = view->indexAt(vpPos);
+        const QString text = index.isValid() ? index.data(Qt::ToolTipRole).toString() : QString();
+
+        if (bubble()->isVisible() && m_activeView == view) {
+            if (!index.isValid() || index != m_activeIndex) {
+                if (text.isEmpty()) {
+                    clearPending();
+                    hideNow();
+                    return;
+                }
+                m_delay.stop();
+                m_hideGuard.stop();
+                m_pending = view->viewport();
+                m_pendingView = view;
+                m_pendingIndex = index;
+                m_pendingViewportPos = vpPos;
+                m_pendingGlobalPos = globalPos;
+                m_hasPendingPos = true;
+                showItemTip(view, index, text, globalPos);
+                return;
+            }
+            if (!text.isEmpty() && bubble()->body() != text) {
+                showItemTip(view, index, text, globalPos);
+            } else {
+                Popups::moveTooltipTo(globalPos);
+            }
+            m_hideGuard.stop();
+            return;
+        }
+
+        if (text.isEmpty()) {
+            if (m_pendingView == view) {
+                clearPending();
+            }
+            return;
+        }
+
+        if (m_pendingView == view && m_pendingIndex == index) {
+            m_pendingViewportPos = vpPos;
+            m_pendingGlobalPos = globalPos;
+            m_hasPendingPos = true;
+            return;
+        }
+
+        m_pending = view->viewport();
+        m_pendingView = view;
+        m_pendingIndex = index;
+        m_pendingViewportPos = vpPos;
+        m_pendingGlobalPos = globalPos;
+        m_hasPendingPos = true;
+        m_hideGuard.stop();
+        if (bubble()->isVisible() ||
+            QDateTime::currentMSecsSinceEpoch() - m_lastHideMs < kTooltipWakeMs) {
+            m_delay.stop();
+            showItemTip(view, index, text, globalPos);
+        } else {
+            m_delay.start();
+        }
+    }
+
+    void clearPending() {
+        m_delay.stop();
+        m_pending.clear();
+        m_pendingView.clear();
+        m_pendingIndex = QPersistentModelIndex();
+        m_hasPendingPos = false;
     }
 
     /// 延一拍再收（见 `kTooltipSwapMs`）。下一格马上出提示的话会把它取消。
@@ -517,19 +839,36 @@ private:
         }
     }
 
-    void hideNow() {
+    void hideNow(bool allowWake = true) {
         m_hideGuard.stop();
+        noteHidden();
         TooltipBubble *tip = bubble();
         if (tip->isVisible()) {
             tip->stopFade();
             tip->hide();
-            m_lastHideMs = QDateTime::currentMSecsSinceEpoch();
+            m_lastHideMs = allowWake ? QDateTime::currentMSecsSinceEpoch() : 0;
+        } else if (!allowWake) {
+            m_lastHideMs = 0;
         }
     }
 
     QTimer m_delay;
     QTimer m_hideGuard;
     QPointer<QWidget> m_pending;
+    QPointer<QAbstractItemView> m_pendingView;
+    QPersistentModelIndex m_pendingIndex;
+    QPoint m_pendingViewportPos;
+    QPoint m_pendingGlobalPos;
+    bool m_hasPendingPos = false;
+    QPointer<QAbstractItemView> m_activeView;
+    QPersistentModelIndex m_activeIndex;
+    QPointer<QAbstractItemView> m_watchedView;
+    QMetaObject::Connection m_vScrollConn;
+    QMetaObject::Connection m_hScrollConn;
+    QMetaObject::Connection m_modelResetConn;
+    QMetaObject::Connection m_rowsRemovedConn;
+    QMetaObject::Connection m_rowsInsertedConn;
+    QMetaObject::Connection m_layoutChangedConn;
     qint64 m_lastHideMs = 0;
 };
 
@@ -565,9 +904,14 @@ public:
         const QRect box = row.adjusted(4, 1, -4, -1);  // 项之间留 2px：紧凑，但两块高亮不粘成一条
         const bool selected = (option.state & QStyle::State_Selected) != 0;
         const bool hover = (option.state & QStyle::State_MouseOver) != 0;
-        // ★ 下拉弹层里 Qt 让"选中"跟着鼠标 / ↑↓ 走，所以 State_Selected 是"指着的那一项"，
-        // 不是下拉框现在的值 —— 当前值要问下拉框自己。
-        const bool current = m_combo.isNull() ? selected : index.row() == m_combo->currentIndex();
+        // ★ 下拉弹层里只给两种底色：与框里当前值相同的那一行（current），以及鼠标悬停/键盘指着的那一行（pointed）。
+        // Qt 会让 State_Selected 跟着鼠标 / ↑↓ 走，所以当前值要问下拉框自己；可编辑框空着时任何一行都不是 current。
+        const bool current = m_combo.isNull()
+            ? selected
+            : (m_combo->isEditable()
+                   ? (!m_combo->currentText().trimmed().isEmpty() &&
+                      index.data(Qt::DisplayRole).toString() == m_combo->currentText().trimmed())
+                   : index.row() == m_combo->currentIndex());
         const bool pointed = m_combo.isNull() ? hover : (selected || hover);
         painter->setPen(Qt::NoPen);
         if (current) {
@@ -649,16 +993,19 @@ public:
             // Qt 每次弹出都会把那两块重新摆出来，而且在 show 之后还要再跑一趟
             // `updateScrollers()`：当场藏一次不够，排到下一拍再藏一次。
             hideScrollers();
+            syncInitialSelection();
             if (Anim::enabled()) {
                 m_popup->setWindowOpacity(0.0);  // 摆到位、起动效之前别在 Qt 摆的位置上闪一帧
             }
-            m_combo->update();  // 框换展开态（细边转强调色，Theme.cpp ComboOutlinePainter 画）
+            m_combo->update();  // 框换展开态（底色切为强调淡底）
             QTimer::singleShot(0, this, [this] {
                 if (m_popup.isNull() || !m_popup->isVisible()) return;
                 hideScrollers();
+                syncInitialSelection();
                 fitPopup();
                 if (m_search && m_search->isVisible()) m_search->setFocus(Qt::PopupFocusReason);
                 // 从框下沿往下滑出来（翻到上方时从框上沿往上），同时淡入。
+                Popups::setSlideOffset(m_popup.data(), m_above ? kPopupGap : -kPopupGap);
                 m_slide = fadeIn(m_popup.data(), kPopupFadeMs, m_above ? kPopupGap : -kPopupGap);
             });
         } else if (event->type() == QEvent::Hide) {
@@ -686,6 +1033,7 @@ private:
             m_popup = popup;
             popup->installEventFilter(this);
             Popups::preparePopup(popup);  // 上屏了才挂得上 DWM 背板：每次换容器补一趟
+            Popups::setCustomOpenAnimation(popup, true);  // ComboDecorator 在 fitPopup() 后自己播滑入淡入
             popup->setAutoFillBackground(false);
             m_view->setFrameShape(QFrame::NoFrame);
             // 这一份只给弹层里那张表：底归玻璃给，别自己铺一块不透明的。
@@ -894,12 +1242,12 @@ private:
     }
 
     void ensureSearch() {
-        if (m_combo->count() <= kSearchAfterItems) {
+        if (m_combo->isEditable() || m_combo->count() <= kSearchAfterItems) {
             if (m_search) {
                 m_search->clear();
                 m_search->hide();
             }
-            return;  // 短列表不要搜索框
+            return;  // 可编辑框自己就能打字，短列表也不需要弹层搜索框
         }
         if (m_search.isNull()) {
             auto *popup = m_popup.data();
@@ -942,6 +1290,23 @@ private:
         return false;
     }
 
+    /// 框里没有值（currentIndex == -1 或可编辑框为空）时，打开弹层不预先选中任何一行，
+    /// 避免第一项在没有悬停时就亮着底色。
+    void syncInitialSelection() {
+        if (m_combo.isNull() || m_view.isNull()) return;
+        int activeRow = m_combo->currentIndex();
+        if (m_combo->isEditable()) {
+            const QString text = m_combo->currentText().trimmed();
+            activeRow = text.isEmpty() ? -1 : m_combo->findText(text);
+        }
+        if (activeRow < 0) {
+            m_view->clearSelection();
+            m_view->setCurrentIndex(QModelIndex());
+        } else {
+            m_view->setCurrentIndex(m_combo->model()->index(activeRow, m_combo->modelColumn()));
+        }
+    }
+
     void applyFilter(const QString &query) {
         auto *list = qobject_cast<QListView *>(m_view.data());
         if (list == nullptr) {
@@ -957,8 +1322,10 @@ private:
                 firstVisible = row;
             }
         }
-        if (firstVisible >= 0) {
+        if (!needle.isEmpty() && firstVisible >= 0) {
             m_view->setCurrentIndex(m_combo->model()->index(firstVisible, m_combo->modelColumn()));
+        } else {
+            syncInitialSelection();
         }
         fitPopup();
         hideScrollers();
@@ -1082,7 +1449,7 @@ protected:
             // Polish 先于 HWND：旗标和半透明这时挂才算数（`preparePopup()` 的注释）。
             Popups::preparePopup(popup);
         } else if (type == QEvent::Show) {
-            fadeIn(popup, kPopupFadeMs, 4);
+            // 打开 / 收起动效由 preparePopup() 挂上的 PopupMotion 统一接管，这里只负责补全列表宽。
             if (qobject_cast<QMenu *>(watched) == nullptr) {
                 fitListWidthLater(static_cast<QAbstractItemView *>(popup));
             }
@@ -1118,6 +1485,307 @@ private:
     }
 };
 
+/// 收起动画期间护住触发控件 / 锚点矩形：动画还没播完时再点同一锚点只吞事件、不重开也不闪。
+/// 随 @p guardOwner（残影窗）一起析构，动画结束即自动撤掉。
+class ClosingAnchorGuard final : public QObject {
+public:
+    ClosingAnchorGuard(QWidget *anchor, QRect anchorGlobal, QWidget *replayHost, QObject *guardOwner)
+        : QObject(guardOwner), m_anchor(anchor), m_anchorGlobal(anchorGlobal), m_replayHost(replayHost) {
+        setObjectName(QStringLiteral("wtfmlClosingAnchorGuard"));
+        if (qApp != nullptr) qApp->installEventFilter(this);
+    }
+
+    ~ClosingAnchorGuard() override {
+        if (qApp != nullptr) qApp->removeEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        const QEvent::Type type = event->type();
+        if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
+            type != QEvent::MouseButtonDblClick) {
+            return false;
+        }
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (widget == nullptr) return false;
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (!m_anchor.isNull()) {
+            if (widget == m_anchor.data() || m_anchor->isAncestorOf(widget)) {
+                mouse->accept();
+                return true;
+            }
+            return false;
+        }
+        if (m_anchorGlobal.isValid() && m_anchorGlobal.contains(mouse->globalPosition().toPoint())) {
+            if (m_replayHost.isNull() || widget == m_replayHost.data() || m_replayHost->isAncestorOf(widget)) {
+                mouse->accept();
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    QPointer<QWidget> m_anchor;
+    QRect m_anchorGlobal;
+    QPointer<QWidget> m_replayHost;
+};
+
+/// 弹层收起时的点击穿透残影窗：真 `Qt::Popup` / `QMenu` 立刻隐藏并释放抓取（不阻塞 `exec()` 或模态窗），
+/// 残影窗在原位承接 120ms 淡出 + 轻滑回，完成后自删。
+class PopupCloseGhost final : public QWidget {
+public:
+    static PopupCloseGhost *spawn(QWidget *source, int slideToY) {
+        if (source == nullptr || !Anim::enabled() || QCoreApplication::closingDown()) return nullptr;
+        if (source->width() <= 0 || source->height() <= 0) return nullptr;
+        if (source->windowOpacity() <= 0.05) return nullptr;
+        if (QWidget *parent = source->parentWidget();
+            parent != nullptr && parent->window() != nullptr && !parent->window()->isVisible()) {
+            return nullptr;
+        }
+        const qreal dpr = qMax(1.0, source->devicePixelRatioF());
+        QPixmap snap(qMax(1, qRound(source->width() * dpr)), qMax(1, qRound(source->height() * dpr)));
+        snap.setDevicePixelRatio(dpr);
+        snap.fill(Qt::transparent);
+        source->render(&snap, QPoint(), QRegion(),
+                       QWidget::DrawWindowBackground | QWidget::DrawChildren);
+        auto *ghost = new PopupCloseGhost(std::move(snap));
+        const QPoint startPos = source->pos();
+        const qreal startOpacity = qBound(0.0, source->windowOpacity(), 1.0);
+        ghost->setGeometry(QRect(startPos, source->size()));
+        ghost->setWindowOpacity(startOpacity);
+        ghost->show();
+        auto *group = new QParallelAnimationGroup(ghost);
+        auto *fade = new QPropertyAnimation(ghost, "windowOpacity", group);
+        fade->setDuration(kPopupCloseMs);
+        fade->setStartValue(startOpacity);
+        fade->setEndValue(0.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        group->addAnimation(fade);
+        if (slideToY != 0) {
+            auto *slide = new QPropertyAnimation(ghost, "pos", group);
+            slide->setDuration(kPopupCloseMs);
+            slide->setStartValue(startPos);
+            slide->setEndValue(startPos + QPoint(0, slideToY));
+            slide->setEasingCurve(QEasingCurve::OutCubic);
+            group->addAnimation(slide);
+        }
+        QObject::connect(group, &QParallelAnimationGroup::finished, ghost, [ghost] {
+            ghost->hide();
+            ghost->deleteLater();
+        });
+        if (qApp != nullptr) {
+            QObject::connect(qApp, &QCoreApplication::aboutToQuit, ghost, &QObject::deleteLater);
+        }
+        group->start(QAbstractAnimation::DeleteWhenStopped);
+        return ghost;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.drawPixmap(0, 0, m_pixmap);
+    }
+
+private:
+    explicit PopupCloseGhost(QPixmap pixmap)
+        : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint |
+                               Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus),
+          m_pixmap(std::move(pixmap)) {
+        setObjectName(QStringLiteral("wtfmlPopupCloseGhost"));
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setAttribute(Qt::WA_ShowWithoutActivating, true);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_DeleteOnClose, true);
+        setFocusPolicy(Qt::NoFocus);
+    }
+
+    QPixmap m_pixmap;
+};
+
+class OutsidePressGuard final : public QObject {
+public:
+    OutsidePressGuard(QWidget *popup, Popups::OutsidePressPolicy policy)
+        : QObject(popup), m_popup(popup), m_policy(std::move(policy)) {
+        setObjectName(QStringLiteral("wtfmlPopupOutsidePressGuard"));
+        popup->installEventFilter(this);
+    }
+
+    void setPolicy(Popups::OutsidePressPolicy policy) { m_policy = std::move(policy); }
+    void setAnchorMeta(QWidget *anchor, const QRect &anchorGlobal, QWidget *replayHost) {
+        m_anchorWidget = anchor;
+        m_anchorGlobal = anchorGlobal;
+        m_anchorReplayHost = replayHost;
+    }
+    QWidget *anchorWidget() const { return m_anchorWidget.data(); }
+    QRect anchorGlobalRect() const {
+        if (!m_anchorWidget.isNull() && m_anchorWidget->isVisible()) {
+            return QRect(m_anchorWidget->mapToGlobal(QPoint(0, 0)), m_anchorWidget->size());
+        }
+        return m_anchorGlobal;
+    }
+    QWidget *anchorReplayHost() const { return m_anchorReplayHost.data(); }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (m_popup.isNull() || watched != m_popup.data()) return false;
+        const QEvent::Type type = event->type();
+        if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonDblClick) return false;
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (m_popup->rect().contains(mouse->position().toPoint())) return false;
+        const QPoint global = mouse->globalPosition().toPoint();
+        const bool suppress =
+            m_policy.shouldSuppressReplay && m_policy.shouldSuppressReplay(global);
+        if (!suppress && !m_policy.closeOnUnclaimed) return false;
+        // 拷贝回调与宿主：WA_DeleteOnClose 弹层在 close() 后若立刻处理事件可能析构本对象。
+        auto afterDismiss = m_policy.afterDismiss;
+        const QPointer<QWidget> replayHost = m_policy.replayHost;
+        if (suppress) {
+            // **必须赶在 close() 之前**：Qt 是在关窗（hide_helper / closePopup）那一刻读这个属性的。
+            m_popup->setAttribute(Qt::WA_NoMouseReplay, true);
+            if (!replayHost.isNull()) {
+                replayHost->setAttribute(Qt::WA_NoMouseReplay, true);
+            }
+        }
+        m_popup->close();
+        if (suppress && afterDismiss) {
+            afterDismiss(global);
+        }
+        mouse->accept();
+        return true;
+    }
+
+private:
+    QPointer<QWidget> m_popup;
+    Popups::OutsidePressPolicy m_policy;
+    QPointer<QWidget> m_anchorWidget;
+    QRect m_anchorGlobal;
+    QPointer<QWidget> m_anchorReplayHost;
+};
+
+/// 挂在所有 `Qt::Popup`（含 `QMenu`）上的统一开合动效：打开 150ms 淡入+轻滑，收起 120ms 残影淡出+轻滑回，
+/// 并在收起动画期间挂 `ClosingAnchorGuard` 护住触发按钮。
+class PopupMotion final : public QObject {
+public:
+    explicit PopupMotion(QWidget *popup) : QObject(popup), m_popup(popup) {
+        setObjectName(QStringLiteral("wtfmlPopupMotion"));
+        popup->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (m_popup.isNull() || watched != m_popup.data()) return false;
+        switch (event->type()) {
+        case QEvent::Show:
+            onShow();
+            return false;
+        case QEvent::Close:
+        case QEvent::Hide:
+            onCloseOrHide();
+            return false;
+        default:
+            return false;
+        }
+    }
+
+private:
+    OutsidePressGuard *anchorGuard() const {
+        return dynamic_cast<OutsidePressGuard *>(
+            m_popup->findChild<QObject *>(QStringLiteral("wtfmlPopupOutsidePressGuard"),
+                                          Qt::FindDirectChildrenOnly));
+    }
+
+    int resolveSlideOffset() const {
+        const QVariant explicitDy = m_popup->property("wtfmlPopupSlideOffset");
+        if (explicitDy.isValid()) return explicitDy.toInt();
+        if (const auto *guard = anchorGuard()) {
+            const QRect anchorRect = guard->anchorGlobalRect();
+            if (anchorRect.isValid()) {
+                // 弹层在锚点上方（如权限档下拉）则从下往上滑入（+dy），在下方则从上往下滑入（-dy）。
+                return m_popup->geometry().center().y() < anchorRect.center().y()
+                           ? kPopupSlidePx
+                           : -kPopupSlidePx;
+            }
+        }
+        return -kPopupSlidePx;
+    }
+
+    void onShow() {
+        m_closeSpawned = false;
+        if (!m_closeGhost.isNull()) {
+            m_closeGhost->hide();
+            m_closeGhost->deleteLater();
+            m_closeGhost.clear();
+        }
+        if (m_popup->property("wtfmlCustomOpenAnim").toBool()) {
+            return;
+        }
+        if (!m_openGroup.isNull()) {
+            m_openGroup->stop();
+            m_openGroup->deleteLater();
+            m_openGroup.clear();
+        }
+        if (!Anim::enabled()) {
+            m_popup->setWindowOpacity(1.0);
+            return;
+        }
+        const int dy = resolveSlideOffset();
+        m_lastSlideOffset = dy;
+        const QPoint target = m_popup->pos();
+        m_popup->setWindowOpacity(0.0);
+        auto *group = new QParallelAnimationGroup(m_popup);
+        auto *fade = new QPropertyAnimation(m_popup, "windowOpacity", group);
+        fade->setDuration(kPopupFadeMs);
+        fade->setStartValue(0.0);
+        fade->setEndValue(1.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        group->addAnimation(fade);
+        if (dy != 0) {
+            m_popup->move(target + QPoint(0, dy));
+            auto *slide = new QPropertyAnimation(m_popup, "pos", group);
+            slide->setDuration(kPopupFadeMs);
+            slide->setStartValue(target + QPoint(0, dy));
+            slide->setEndValue(target);
+            slide->setEasingCurve(QEasingCurve::OutCubic);
+            group->addAnimation(slide);
+        }
+        m_openGroup = group;
+        group->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
+    void onCloseOrHide() {
+        if (m_closeSpawned) return;
+        m_closeSpawned = true;
+        if (!m_openGroup.isNull()) {
+            m_openGroup->stop();
+            m_openGroup->deleteLater();
+            m_openGroup.clear();
+        }
+        const int dy = m_popup->property("wtfmlPopupSlideOffset").isValid()
+                           ? m_popup->property("wtfmlPopupSlideOffset").toInt()
+                           : m_lastSlideOffset;
+        PopupCloseGhost *ghost = PopupCloseGhost::spawn(m_popup, dy);
+        m_closeGhost = ghost;
+        if (ghost != nullptr) {
+            if (const auto *guard = anchorGuard()) {
+                if (QWidget *anchor = guard->anchorWidget()) {
+                    Popups::guardClosingAnchor(anchor, ghost);
+                } else if (const QRect rect = guard->anchorGlobalRect(); rect.isValid()) {
+                    Popups::guardClosingAnchorRect(rect, guard->anchorReplayHost(), ghost);
+                }
+            }
+        }
+        // 复位不透明度，确保同一弹层实例下次打开（或测试中关动效打开）不会残留中间透明值。
+        m_popup->setWindowOpacity(1.0);
+    }
+
+    QPointer<QWidget> m_popup;
+    QPointer<QParallelAnimationGroup> m_openGroup;
+    QPointer<PopupCloseGhost> m_closeGhost;
+    int m_lastSlideOffset = -kPopupSlidePx;
+    bool m_closeSpawned = false;
+};
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -1144,6 +1812,10 @@ void Popups::preparePopup(QWidget *popup) {
     if (shadowed && popup->findChild<QObject *>(QStringLiteral("wtfmlPopupShadowFollower"), Qt::FindDirectChildrenOnly) == nullptr) {
         new PopupShadowFollower(popup);
     }
+    if (popup->windowType() == Qt::Popup &&
+        popup->findChild<QObject *>(QStringLiteral("wtfmlPopupMotion"), Qt::FindDirectChildrenOnly) == nullptr) {
+        new PopupMotion(popup);
+    }
     if (!popup->windowFlags().testFlag(Qt::FramelessWindowHint)) {
         // 没上屏之前改旗标都算数（QMenu 在 Polish 时平台窗口已经建了，Qt 会按新旗标重建）；
         // 已经显示出来再改，Qt 要先藏起来销毁重建，弹层会闪没。
@@ -1161,6 +1833,82 @@ void Popups::preparePopup(QWidget *popup) {
     if (Glass::systemBackdrop() && popup->windowHandle() != nullptr) {
         applyTransientBackdrop(popup);
     }
+}
+
+void Popups::setSlideOffset(QWidget *popup, int dy) {
+    if (popup != nullptr) popup->setProperty("wtfmlPopupSlideOffset", dy);
+}
+
+void Popups::setCustomOpenAnimation(QWidget *popup, bool custom) {
+    if (popup != nullptr) popup->setProperty("wtfmlCustomOpenAnim", custom);
+}
+
+void Popups::animateOpen(QWidget *window, int slideFromY) {
+    fadeIn(window, kPopupFadeMs, slideFromY);
+}
+
+void Popups::animateClose(QWidget *window, int slideToY) {
+    PopupCloseGhost::spawn(window, slideToY);
+}
+
+void Popups::guardClosingAnchor(QWidget *anchor, QObject *guardOwner) {
+    if (anchor == nullptr || guardOwner == nullptr) return;
+    new ClosingAnchorGuard(anchor, QRect(), nullptr, guardOwner);
+}
+
+void Popups::guardClosingAnchorRect(const QRect &anchorGlobal, QWidget *replayHost, QObject *guardOwner) {
+    if (!anchorGlobal.isValid() || guardOwner == nullptr) return;
+    new ClosingAnchorGuard(nullptr, anchorGlobal, replayHost, guardOwner);
+}
+
+void Popups::installOutsidePressPolicy(QWidget *popup, OutsidePressPolicy policy) {
+    if (popup == nullptr) return;
+    if (auto *existing = dynamic_cast<OutsidePressGuard *>(
+            popup->findChild<QObject *>(QStringLiteral("wtfmlPopupOutsidePressGuard"),
+                                        Qt::FindDirectChildrenOnly))) {
+        existing->setPolicy(std::move(policy));
+        return;
+    }
+    new OutsidePressGuard(popup, std::move(policy));
+}
+
+void Popups::suppressAnchorReplay(QWidget *popup, QWidget *anchor) {
+    if (popup == nullptr || anchor == nullptr) return;
+    const QPointer<QWidget> anchorGuard(anchor);
+    OutsidePressPolicy policy;
+    policy.shouldSuppressReplay = [anchorGuard](const QPoint &globalPos) {
+        if (anchorGuard.isNull() || !anchorGuard->isVisible()) return false;
+        return anchorGuard->rect().contains(anchorGuard->mapFromGlobal(globalPos));
+    };
+    policy.replayHost = anchor;
+    installOutsidePressPolicy(popup, std::move(policy));
+    if (auto *guard = dynamic_cast<OutsidePressGuard *>(
+            popup->findChild<QObject *>(QStringLiteral("wtfmlPopupOutsidePressGuard"),
+                                        Qt::FindDirectChildrenOnly))) {
+        guard->setAnchorMeta(anchor, QRect(), anchor);
+    }
+}
+
+void Popups::suppressAnchorReplay(QWidget *popup, const QRect &anchorGlobal, QWidget *replayHost) {
+    if (popup == nullptr || !anchorGlobal.isValid()) return;
+    OutsidePressPolicy policy;
+    policy.shouldSuppressReplay = [anchorGlobal](const QPoint &globalPos) {
+        return anchorGlobal.contains(globalPos);
+    };
+    policy.replayHost = replayHost;
+    installOutsidePressPolicy(popup, std::move(policy));
+    if (auto *guard = dynamic_cast<OutsidePressGuard *>(
+            popup->findChild<QObject *>(QStringLiteral("wtfmlPopupOutsidePressGuard"),
+                                        Qt::FindDirectChildrenOnly))) {
+        guard->setAnchorMeta(nullptr, anchorGlobal, replayHost);
+    }
+}
+
+void Popups::suppressOutsideReplay(QWidget *popup) {
+    if (popup == nullptr) return;
+    OutsidePressPolicy policy;
+    policy.shouldSuppressReplay = [](const QPoint &) { return true; };
+    installOutsidePressPolicy(popup, std::move(policy));
 }
 
 void Popups::showTooltip(const QString &text, const QPoint &globalPos, const QWidget *anchor) {
@@ -1182,6 +1930,9 @@ void Popups::showTooltip(const QString &text, const QPoint &globalPos, const QWi
     if (!wasVisible) {
         tip->fadeIn(kTooltipFadeMs);
     }
+    if (!g_tooltipDriver.isNull()) {
+        g_tooltipDriver->noteShown(anchor, globalPos);
+    }
 }
 
 void Popups::moveTooltipTo(const QPoint &globalPos) {
@@ -1192,6 +1943,9 @@ void Popups::moveTooltipTo(const QPoint &globalPos) {
 }
 
 void Popups::hideTooltip() {
+    if (!g_tooltipDriver.isNull()) {
+        g_tooltipDriver->noteHidden();
+    }
     TooltipBubble *tip = bubble();
     if (tip->isVisible()) {
         tip->stopFade();
@@ -1229,6 +1983,123 @@ bool Popups::isTextButton(const QWidget *widget) {
         return false;
     }
     return !button->text().trimmed().isEmpty();
+}
+
+QAction *Popups::attachComboChevron(QComboBox *combo, const QString &tooltip) {
+    if (combo == nullptr || combo->lineEdit() == nullptr) {
+        return nullptr;
+    }
+    class ComboChevronController final : public QObject {
+    public:
+        ComboChevronController(QComboBox *target, const QString &tip)
+            : QObject(target), m_combo(target) {
+            setObjectName(QStringLiteral("wtfmlComboChevron"));
+            QLineEdit *edit = target->lineEdit();
+            m_action = edit->addAction(QIcon(), QLineEdit::TrailingPosition);
+            if (!tip.isEmpty()) m_action->setToolTip(tip);
+            m_combo->setProperty("wtfmlChevronAngle", 0.0);
+            repaintIcon();
+            Theme::follow(target, [this] { repaintIcon(); });
+            QObject::connect(m_action, &QAction::triggered, this, [this] {
+                if (m_combo.isNull()) return;
+                QWidget *popup = m_combo->view() != nullptr ? m_combo->view()->window() : nullptr;
+                if (popup != nullptr && popup->isVisible()) {
+                    m_combo->hidePopup();
+                } else {
+                    m_combo->showPopup();
+                }
+            });
+            attachViewWatcher();
+        }
+
+        QAction *action() const { return m_action; }
+
+    protected:
+        bool eventFilter(QObject *watched, QEvent *event) override {
+            if (watched == m_view.data()) {
+                if (event->type() == QEvent::Show) {
+                    if (QWidget *popup = m_view->window()) {
+                        if (QToolButton *btn = actionButton()) {
+                            Popups::suppressAnchorReplay(popup, btn);
+                        }
+                    }
+                    animateTo(180.0, kPopupFadeMs);
+                } else if (event->type() == QEvent::Hide) {
+                    animateTo(0.0, kPopupCloseMs);
+                }
+            }
+            return QObject::eventFilter(watched, event);
+        }
+
+    private:
+        void attachViewWatcher() {
+            if (m_combo.isNull()) return;
+            QAbstractItemView *view = m_combo->view();
+            if (view == nullptr || m_view.data() == view) return;
+            if (!m_view.isNull()) m_view->removeEventFilter(this);
+            m_view = view;
+            m_view->installEventFilter(this);
+        }
+
+        QToolButton *actionButton() const {
+            if (m_combo.isNull() || m_combo->lineEdit() == nullptr || m_action == nullptr) return nullptr;
+            for (QToolButton *btn : m_combo->lineEdit()->findChildren<QToolButton *>(
+                     QString(), Qt::FindDirectChildrenOnly)) {
+                if (btn->defaultAction() == m_action) return btn;
+            }
+            return nullptr;
+        }
+
+        void setAngle(qreal degrees) {
+            m_angle = qBound(0.0, degrees, 180.0);
+            if (!m_combo.isNull()) m_combo->setProperty("wtfmlChevronAngle", m_angle);
+            repaintIcon();
+        }
+
+        void animateTo(qreal target, int durationMs) {
+            if (m_anim != nullptr) {
+                m_anim->stop();
+                m_anim->deleteLater();
+                m_anim = nullptr;
+            }
+            if (!Anim::enabled() || qFuzzyCompare(m_angle + 1.0, target + 1.0)) {
+                setAngle(target);
+                return;
+            }
+            auto *anim = new QVariantAnimation(this);
+            anim->setDuration(durationMs);
+            anim->setStartValue(m_angle);
+            anim->setEndValue(target);
+            anim->setEasingCurve(QEasingCurve::OutCubic);
+            QObject::connect(anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+                setAngle(v.toReal());
+            });
+            QObject::connect(anim, &QVariantAnimation::finished, this, [this, target, anim] {
+                if (m_anim == anim) m_anim = nullptr;
+                setAngle(target);
+            });
+            m_anim = anim;
+            anim->start(QAbstractAnimation::DeleteWhenStopped);
+        }
+
+        void repaintIcon() {
+            if (m_action == nullptr) return;
+            m_action->setIcon(QIcon(VersionIcons::chevronRotated(m_angle, 14, Theme::tokens().secondary)));
+        }
+
+        QPointer<QComboBox> m_combo;
+        QPointer<QAbstractItemView> m_view;
+        QAction *m_action = nullptr;
+        QPointer<QVariantAnimation> m_anim;
+        qreal m_angle = 0.0;
+    };
+
+    if (QObject *existing = combo->findChild<QObject *>(
+            QStringLiteral("wtfmlComboChevron"), Qt::FindDirectChildrenOnly)) {
+        return static_cast<ComboChevronController *>(existing)->action();
+    }
+    auto *controller = new ComboChevronController(combo, tooltip);
+    return controller->action();
 }
 
 void Popups::install(QApplication &app) {

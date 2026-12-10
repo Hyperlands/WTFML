@@ -1,5 +1,5 @@
 # This manifest is embedded verbatim in C++; keep checkout bytes deterministic.
 assets/assetdirector/known-sets.json text eol=lf
 
-# Embedded agent prompts are checked against byte budgets.
-assets/agent/prompts/*.md text eol=lf
+# Agent prompts and skills are embedded verbatim and byte-budgeted (#318).
+assets/agent/**/*.md text eol=lf

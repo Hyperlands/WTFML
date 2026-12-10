@@ -72,7 +72,6 @@ class PopRow final : public QAbstractButton {
 public:
     explicit PopRow(QWidget *parent) : QAbstractButton(parent) {
         setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
     }
     void setOn(bool on) { m_on = on; }
@@ -403,7 +402,6 @@ public:
                                              std::function<void()> fn) {
             auto *b = new QPushButton(text, this);
             b->setObjectName(name);
-            b->setCursor(Qt::PointingHandCursor);
             Theme::markButton(b, Theme::ButtonKind::Ghost);
             QFont f = b->font();
             f.setPixelSize(Theme::textSize(Theme::TextRole::Body));
@@ -533,7 +531,6 @@ public:
             for (int i = 1; i < rows.size(); ++i) {
                 auto *login = new QPushButton(rows.at(i).title, this);
                 login->setObjectName(QStringLiteral("accountPopoverRow%1").arg(i));
-                login->setCursor(Qt::PointingHandCursor);
                 Theme::markButton(login, Theme::ButtonKind::Primary);
                 connectAction(login, rows.at(i).key);
                 box->addSpacing(4);

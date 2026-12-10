@@ -89,7 +89,7 @@ QJsonObject PlanRecord::toJson() const {
     for (const PlanStepRecord &step : steps) {
         array.append(step.toJson());
     }
-    return QJsonObject{{QStringLiteral("sha256"), sha256},
+    QJsonObject object{{QStringLiteral("sha256"), sha256},
                        {QStringLiteral("goal"), goal},
                        {QStringLiteral("steps"), array},
                        {QStringLiteral("approved"), approved},
@@ -97,6 +97,8 @@ QJsonObject PlanRecord::toJson() const {
                        {QStringLiteral("executedSteps"), executedSteps},
                        {QStringLiteral("failedSteps"), failedSteps},
                        {QStringLiteral("workflowStage"), workflowStage}};
+    if (!stepOutputs.isEmpty()) object.insert(QStringLiteral("stepOutputs"), stepOutputs);
+    return object;
 }
 
 PlanRecord PlanRecord::fromJson(const QJsonObject &object) {
@@ -111,6 +113,7 @@ PlanRecord PlanRecord::fromJson(const QJsonObject &object) {
     plan.executedSteps = object.value(QStringLiteral("executedSteps")).toInt(0);
     plan.failedSteps = object.value(QStringLiteral("failedSteps")).toInt(0);
     plan.workflowStage = object.value(QStringLiteral("workflowStage")).toString();
+    plan.stepOutputs = object.value(QStringLiteral("stepOutputs")).toObject();
     return plan;
 }
 
@@ -218,7 +221,8 @@ QJsonObject State::toJson() const {
         {QStringLiteral("plan"), planValue},
         {QStringLiteral("changes"), changeArray},
         {QStringLiteral("writes"), writeArray},
-        {QStringLiteral("resolvedProjects"), resolvedArray}};
+        {QStringLiteral("resolvedProjects"), resolvedArray},
+        {QStringLiteral("loadedSkills"), QJsonArray::fromStringList(loadedSkills)}};
 }
 
 State State::fromJson(const QJsonObject &object) {
@@ -241,7 +245,7 @@ State State::fromJson(const QJsonObject &object) {
         state.crashKey = nested.value(QStringLiteral("crashKey")).toString();
         state.crashAt = nested.value(QStringLiteral("crashAt")).toString();
     } else {
-        // schema 1 迁移：起因记 "legacy"，开始时间留空（旧档没记），模式取 `skill`。
+        // schema 1 迁移：起因记 "legacy"，开始时间留空（旧档没记），`mode` 取 `skill`。
         state.incidentId = object.value(QStringLiteral("incidentId")).toString();
         state.incidentReason = QString::fromLatin1(Reason::kLegacy);
         state.skill = object.value(QStringLiteral("skill")).toString();
@@ -279,6 +283,10 @@ State State::fromJson(const QJsonObject &object) {
     for (const QJsonValue &value : object.value(QStringLiteral("resolvedProjects")).toArray()) {
         const ResolvedProject resolved = ResolvedProject::fromJson(value.toObject());
         if (!resolved.fileName.isEmpty()) state.resolvedProjects.append(resolved);
+    }
+    for (const QJsonValue &value : object.value(QStringLiteral("loadedSkills")).toArray()) {
+        const QString id = value.toString();
+        if (!id.isEmpty() && !state.loadedSkills.contains(id)) state.loadedSkills.append(id);
     }
     for (const QJsonValue &value : object.value(QStringLiteral("evidence")).toArray()) {
         const Evidence evidence = Evidence::fromJson(value.toObject());
@@ -463,6 +471,8 @@ void carryOverSessionWrites(State *next, const State &previous) {
     }
     next->writes = previous.writes;
     next->resolvedProjects = previous.resolvedProjects;
+    // 已加载的 skill 也是「这个会话已经教过模型什么」：换一次事故不清，自动附上才继续去重。
+    next->loadedSkills = previous.loadedSkills;
 }
 
 bool hasResumeProgress(const State &state) {

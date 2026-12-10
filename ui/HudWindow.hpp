@@ -70,6 +70,9 @@ public:
         QString title;
         QString subtitle;  ///< 例如「Fabric 1.21.11」
         QIcon icon;        ///< 空的话画方块图标，和主页切换弹层一样
+        /// 主页「切换实例」弹层用的那串搜索材料（自定义名 / 真实版本 / 加载器 / 文件夹名）。
+        /// 本地搜索和那边是同一份数据；空串时只按标题、副标题和 id 匹配。
+        QString searchKeywords;
     };
 
     explicit HudWindow(QWidget *parent = nullptr);
@@ -100,10 +103,12 @@ public:
     void showLaunchFailure(const QString &reason);
     static int failureVisibleMs() { return 6000; }
 
-    /// 智能体有没有配好 API。没配：输入框只读、占位「配置 API 后可输入」、点它发 `apiSettingsRequested()`。
+    /// 智能体有没有配好 API。没配：输入框可写，按本地实例名 / 版本号搜索，↑↓ 移动，回车或点击选中为当前实例（不启动）。
+    /// 配好之后仍是智能体输入框（回车交 `submitted`）。
     void setAgentConfigured(bool configured);
     bool agentConfigured() const { return m_configured; }
     static QString configuredPlaceholder();
+    static QString localSearchPlaceholder();
 
     /// HUD 自己的覆盖层（登录卡摆在这里）：住在下方浮层里，有提示时浮层才出现。
     OverlayHost *overlay() const { return m_overlay; }
@@ -162,6 +167,8 @@ public slots:
     void clearLaunchNeedsLogin();
     /// 控制器的一行提示（如停止后「已停止生成，已保留收到的部分。」）：淡字一行，不是失败。HUD 不自己写文案。
     void showNotice(const QString &text);
+    /// 智能体页换会话或新建对话时清空浮层对话，不回放旧消息（#317 E6）。
+    void resetConversation();
 
 signals:
     /// 品牌标单击、失败行「展开」：回到完整界面。
@@ -188,9 +195,6 @@ signals:
     void approvalSessionAllowed();
     /// Thinking 时点了 ▷ 位的「停止」。
     void stopRequested();
-    /// 未配置时点输入框（鼠标、回车、空格）。
-    void apiSettingsRequested();
-
 protected:
     void paintEvent(QPaintEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -225,12 +229,29 @@ private:
     int autoCollapseDelayMs() const;
     /// 按当前状态和鼠标悬停重算自动收起计时（有新内容时从头算）。
     void refreshAutoCollapse();
+    /// 未配置 API 时，按输入框里的词筛本地实例，结果摆进下方浮层。
+    void refreshSearchResults(bool forceRebuild = false);
+    void hideSearchResults();
+    void setSearchHighlight(int index);
+    void moveSearchHighlight(int delta);
+    void selectSearchResult();
+    static bool instanceMatches(const Instance &instance, const QStringList &terms);
 
     TitleBarButton *m_brand = nullptr;
     HudParts::PlayButton *m_play = nullptr;
     HudParts::InstanceChip *m_chip = nullptr;
     QLineEdit *m_input = nullptr;
     QLabel *m_hint = nullptr;
+    QWidget *m_searchResults = nullptr;
+    QScrollArea *m_searchScroll = nullptr;
+    QWidget *m_searchRowsHost = nullptr;
+    QVBoxLayout *m_searchRowsLayout = nullptr;
+    QLabel *m_searchEmpty = nullptr;
+    QList<HudParts::InstanceRow *> m_searchRows;
+    /// 命中的实例在 `m_instances` 里的下标；与 `m_searchRows` 同序。
+    QList<int> m_searchMatches;
+    int m_searchHighlight = -1;
+    bool m_searchActive = false;
     HudParts::IconButton *m_minimize = nullptr;
 
     HudParts::InstancePopup *m_popup = nullptr;

@@ -411,7 +411,6 @@ QPushButton *makeGlyphButton(QWidget *parent, const QString &objectName, Glyph g
     button->setToolTip(tooltip);
     button->setAccessibleName(tooltip);
     button->setAutoDefault(false);
-    button->setCursor(Qt::PointingHandCursor);
     Theme::markButton(button, Theme::ButtonKind::Ghost);
     const auto paint = [button, glyph] { button->setIcon(glyphIcon(glyph, Theme::tokens().secondary)); };
     paint();
@@ -824,7 +823,6 @@ public:
         setObjectName(ToolboxPage::toolCellName(tool));
         setFlat(true);
         setAttribute(Qt::WA_Hover);
-        setCursor(Qt::PointingHandCursor);
         setAccessibleName(text());
         setAccessibleDescription(m_summary);
         // 高度写进自己的样式表：全局按钮样式在 polish 时会改写 min/max 高。
@@ -851,10 +849,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 13, 13);
+            p.drawRoundedRect(box.adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), 13, 13);
         }
         const QRect tile(14, (height() - 36) / 2, 36, 36);
         p.setPen(Qt::NoPen);
@@ -1031,7 +1029,6 @@ QPushButton *makeCrumbButton(QWidget *parent, const QString &objectName, const Q
     auto *button = new QPushButton(text, parent);
     button->setObjectName(objectName);
     button->setFlat(true);
-    button->setCursor(Qt::PointingHandCursor);
     button->setAttribute(Qt::WA_Hover);
     QFont font = Theme::handFont(button->font(), Theme::HandFont::KaiLight);
     font.setPixelSize(26);
@@ -1974,7 +1971,6 @@ void ToolboxPage::setTextPalette(const QList<PaletteEntry> &entries) {
         button->setToolTip(QCoreApplication::translate("ToolboxPage", "%1（§%2）").arg(entry.name, entry.code));
         button->setAccessibleName(button->toolTip());
         button->setAutoDefault(false);
-        button->setCursor(Qt::PointingHandCursor);
         if (entry.isColor) {
             // 颜色码那一颗：画成一颗它自己颜色的圆点，字母用反差色（颜色就是它的样子）。
             const QColor color(entry.rgbHex);

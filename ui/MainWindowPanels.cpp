@@ -265,7 +265,7 @@ public:
                    const QList<MainWindowUI::PanelRow> &rows, const ActionCallback &onAction,
                    const OutsidePressHandler &onOutsidePress, QWidget *parent)
         : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint), m_anchor(anchor),
-          m_alignRight(alignRight), m_dropDown(dropDown), m_onOutsidePress(onOutsidePress) {
+          m_alignRight(alignRight), m_dropDown(dropDown) {
         setObjectName(MainWindowUI::bottomBarPanelName());
         // 底色比底栏再深一档：它是压在内容区上面的一块，得从底下那堆东西里分出来。
         // **不写死颜色**：从当前调色板推出来，浅色/深色主题下都成立（和底栏同一个路数）。
@@ -275,6 +275,10 @@ public:
         // 主题换了之后下一次打开自然就是新的（`Theme::follow()` 的 NOTE 那一段）。
         // 圆角面：窗口本身透明，面在 paintEvent 里画（四角才是圆的）。
         Popups::preparePopup(this);
+        Popups::setCustomOpenAnimation(this, true);
+        Popups::setSlideOffset(this, dropDown ? -Anim::panelSlideDistance() : Anim::panelSlideDistance());
+        Popups::installOutsidePressPolicy(
+            this, {onOutsidePress.claimed, onOutsidePress.dismissed, nullptr, true});
         QPalette panelPalette = QApplication::palette();
         panelPalette.setColor(QPalette::Window, Theme::partBackground(Theme::Part::Panel));
         setPalette(panelPalette);
@@ -377,65 +381,6 @@ protected:
         QWidget::keyPressEvent(event);
     }
 
-    /// 点在面板**外面**的那一下（面板开着的时侯，外面那一下是**投递给面板自己**的 ——
-    /// 局部坐标在框外，底下那颗按钮一个事件都收不到；见文件头那段）。
-    /// 返回 true = 这一下已经办完了（不要再去走基类那套）。
-    ///
-    /// NOTE: 【为什么要在这里把坐标交出去】外面那一下是"面板该收了"，而"换到另一块面板"
-    /// 只有在这里才办得到（那颗按钮收不到任何事件）。所以认"外面是哪儿"这件事由
-    /// 回调办（它才知道那两颗按钮在哪），面板只管收自己。
-    /// NOTE: 【为什么要压 Qt 的重放】Qt 在关一块 Qt::Popup 的时候，如果光标不在它几何里，
-    /// 会把这同一个 press **重放**给光标底下那个控件（`QApplicationPrivate::closePopup`
-    /// → `replayMousePress` → `QWidgetWindow::handleMouseEvent` 尾巴上那段；
-    /// Windows 上那个 style hint 是 true）。那一下落在底栏那颗按钮上就是**又一次点击**：
-    /// · 点的是**另一颗** → 我们刚替用户把那一块开出来，重放这一下又把它收回去
-    /// （看上去就是"点了没反应，得点两下"）；
-    /// · 点的是**同一颗** → 我们刚收回去，重放这一下又开出来（看上去就是"收不回去"）。
-    /// `Qt::WA_NoMouseReplay` 就是干这个的（QMenu 对它自己那颗按钮也是这么办的，
-    /// 见 `QMenuPrivate::noReplayFor`）。**必须在 close() 之前钉上** —— Qt 是关窗
-    /// （`hide_helper`）那一刻读这个属性。属性会被 Qt 在"这个控件又收到鼠标事件"时
-    /// 清掉，所以挂在构造里没用，只能在这儿按需要钉。
-    bool handleOutsidePress(QMouseEvent *event) {
-        const QPoint local = event->position().toPoint();
-        if (rect().contains(local)) {
-            return false;  // 落在面板自己身上：照旧往下走
-        }
-        const QPoint global = event->globalPosition().toPoint();
-        const bool claimed = m_onOutsidePress.claimed && m_onOutsidePress.claimed(global);
-        if (claimed) {
-            // **必须赶在这里**（close() 之前）：Qt 是关窗那一刻读这个属性的。
-            setAttribute(Qt::WA_NoMouseReplay, true);
-        }
-        close();
-        // 收回去之后才轮到"要不要接着开另一块"：那一下要开的那一块，是**这一块已经收掉
-        // 之后**才该出现的（顺序反了的话，新面板会被底下那段"收旧"再关一次）。
-        if (claimed && m_onOutsidePress.dismissed) {
-            m_onOutsidePress.dismissed(global);
-        }
-        event->accept();
-        return true;
-    }
-
-    /**
-     * @brief 点在面板外面的那一下 = "面板该收回了"。落点是不是底栏那两颗按钮、要不要换一块，
-     * 由回调说了算（见 handleOutsidePress()）。
-     */
-    void mousePressEvent(QMouseEvent *event) override {
-        if (handleOutsidePress(event)) {
-            return;
-        }
-        QWidget::mousePressEvent(event);
-    }
-
-    /// 点得**快**的时候，这"外面的一下"到的是双击事件（Windows 上第二发就是它，见
-    /// ui/RowActivation.hpp 那段）—— 同一个处理，不接的话那一下还是白点。
-    void mouseDoubleClickEvent(QMouseEvent *event) override {
-        if (handleOutsidePress(event)) {
-            return;
-        }
-        QWidget::mouseDoubleClickEvent(event);
-    }
-
     /// 和其他浮层同一张磨砂面（`Popups::paintSurface()`），调色板只给行取色。
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
@@ -447,7 +392,6 @@ private:
     bool m_alignRight = false;
     /// 挂在锚点下面（往下弹）还是上面（往上弹），见构造函数那段。
     bool m_dropDown = false;
-    OutsidePressHandler m_onOutsidePress;
 };
 
 /// 底栏整条那一块布的调色板：底比窗口底色深一档（用户单独改过就是那个）。
@@ -568,10 +512,10 @@ protected:
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
             QPen ring(Theme::focusRingColor(palette()));
-            ring.setWidthF(2.0);
+            ring.setWidthF(Theme::focusRingWidth());
             p.setPen(ring);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), Theme::controlRadius(), Theme::controlRadius());
+            p.drawRoundedRect(QRectF(rect()).adjusted(Theme::focusRingInset(), Theme::focusRingInset(), -Theme::focusRingInset(), -Theme::focusRingInset()), Theme::controlRadius(), Theme::controlRadius());
         }
     }
 
@@ -737,7 +681,6 @@ public:
         // 行尾那颗齿轮按自己的 24 来（报一句见 `Theme::markIconButton()`：`min-height`
         // 连 `setFixedSize()` 都拦不住）。
         Theme::markIconButton(gear);
-        gear->setCursor(Qt::PointingHandCursor);
         gear->setToolTip(row.assistant
                              ? QCoreApplication::translate("MainWindowUI", "更多操作。内置条目无法移除或删除。")
                              : QCoreApplication::translate("MainWindowUI", "更多操作"));
@@ -800,6 +743,7 @@ public:
         // NOTE: 每次现建 ⇒ 不用挂 follow()（和底栏面板同一条）。
         // 17 号反馈之后浮层只有一种面：磨砂玻璃（窗外挂系统瞬态亚克力），不再铺不透明底。
         Popups::preparePopup(this);
+        Popups::suppressAnchorReplay(this, anchor);
         setAutoFillBackground(false);
         const QPalette menuPalette = palette();  // 里面那几项的外观仍按调色板取色
 
@@ -865,7 +809,6 @@ public:
             button->setToolTip(protectedFolder
                                    ? QCoreApplication::translate("MainWindowUI", "默认游戏目录，此项操作不可用")
                                    : MainWindowUI::folderActionTooltip(a));
-            button->setCursor(Qt::PointingHandCursor);
             QObject::connect(button, &QPushButton::clicked, button,
                              [dispatch, a]() { dispatch(a); });
             box->addWidget(button);
@@ -902,19 +845,6 @@ protected:
             return;
         }
         QWidget::keyPressEvent(event);
-    }
-
-    /// 点在**自己那颗齿轮**上 = "再点一次收回"，这里自己把框关掉（和底栏那块面板同一个
-    /// 理由：Qt::Popup 有把这一下重放给下面控件那条路数，两条路都只关不开，所以怎么点
-    /// 都不会再冒出一块新的）。
-    void mousePressEvent(QMouseEvent *event) override {
-        if (m_anchor != nullptr &&
-            m_anchor->rect().contains(m_anchor->mapFromGlobal(event->globalPosition().toPoint()))) {
-            close();
-            event->accept();
-            return;
-        }
-        QWidget::mousePressEvent(event);
     }
 
     /// 一圈细边：同一档深浅在浅色主题下几乎看不出边界，分不出"框到哪为止"。
@@ -993,11 +923,10 @@ public:
     GroupMenu(const MainWindowUI::GroupRow &row, const QRect &anchorGlobal,
               const ActionCallback &onAction, QWidget *replayHost, QWidget *parent)
         : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint),
-          m_anchorGlobal(anchorGlobal),
-          m_groupId(row.groupId),
-          m_replayHost(replayHost) {
+          m_groupId(row.groupId) {
         setObjectName(MainWindowUI::groupMenuName());
         applyMenuPalette();
+        Popups::suppressAnchorReplay(this, anchorGlobal, replayHost);
 
         QWidget *const deferContext = parent;
         const auto dispatch = [this, deferContext, onAction](int action) {
@@ -1032,7 +961,6 @@ public:
             // "能点时说什么 / 不能点时说什么"。
             button->setEnabled(MainWindowUI::groupActionEnabled(a, row));
             button->setToolTip(MainWindowUI::groupActionTooltip(a, row));
-            button->setCursor(Qt::PointingHandCursor);
             QObject::connect(button, &QPushButton::clicked, button, [dispatch, a]() { dispatch(a); });
             box->addWidget(button);
         }
@@ -1043,11 +971,10 @@ public:
     GroupMenu(const QList<MainWindowUI::GroupRow> &rows, const QRect &anchorGlobal,
               const PickCallback &onPick, QWidget *replayHost, QWidget *parent)
         : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint),
-          m_anchorGlobal(anchorGlobal),
-          m_pick(true),
-          m_replayHost(replayHost) {
+          m_pick(true) {
         setObjectName(MainWindowUI::groupMenuName());
         applyMenuPalette();
+        Popups::suppressAnchorReplay(this, anchorGlobal, replayHost);
 
         QWidget *const deferContext = parent;
         const auto dispatch = [this, deferContext, onPick](const QString &groupId) {
@@ -1079,7 +1006,6 @@ public:
             button->setToolTip(row.containsSelected
                                    ? QCoreApplication::translate("MainWindowUI", "所选实例已在此分组中")
                                    : QCoreApplication::translate("MainWindowUI", "将此实例移入此分组"));
-            button->setCursor(Qt::PointingHandCursor);
             const QString groupId = row.groupId;
             QObject::connect(button, &QPushButton::clicked, button,
                              [dispatch, groupId]() { dispatch(groupId); });
@@ -1122,22 +1048,6 @@ protected:
         QWidget::keyPressEvent(event);
     }
 
-    void mousePressEvent(QMouseEvent *event) override {
-        if (handleAnchorPress(event)) {
-            return;
-        }
-        QWidget::mousePressEvent(event);
-    }
-
-    /// 点得**快**的时候，第二发及以后到的是双击事件（Windows 上就是它，见
-    /// ui/RowActivation.hpp 那段）—— 同一个处理，不接的话"再点一下收回"就成了白点。
-    void mouseDoubleClickEvent(QMouseEvent *event) override {
-        if (handleAnchorPress(event)) {
-            return;
-        }
-        QWidget::mouseDoubleClickEvent(event);
-    }
-
     /// 一圈细边（和 FolderMenu 那条同一个理由）：同一档深浅在浅色主题下几乎看不出边界，
     /// 分不出"框到哪为止"。
     void paintEvent(QPaintEvent *) override {
@@ -1178,36 +1088,9 @@ private:
         return sheet;
     }
 
-    /// 落在**自己那颗齿轮**上 = "再点一次收回"。
-    ///
-    /// NOTE: 【为什么要压 Qt 的重放】和底栏那两块面板同一条：Qt 关一块 Qt::Popup 的时候，
-    /// 如果光标不在它几何里，会把这同一个 press **重放**给光标底下那个控件。那颗
-    /// 齿轮在**树的行里**，重放那一下落到 viewport 上 —— 而那一格正是"点齿轮"的
-    /// 命中格（见 MainWindow::eventFilter），于是菜单刚收回去又会被自己弹开，看着
-    /// 就是"收不回去"。`WA_NoMouseReplay` 干的就是这个，**必须在 close() 之前钉**
-    /// （Qt 是关窗那一刻读它；属性会被 Qt 在"这个控件又收到鼠标事件"时清掉，所以
-    /// 挂在构造里没用）。popup 这一侧和**接重放那一侧**都钉：文档说这个属性是给
-    /// popup 用的，但重放是"投递给下面那个控件"的，两处都钉才两种路径都盖住。
-    /// @return true = 这一下已经办完了（不要再去走基类那套）。
-    bool handleAnchorPress(QMouseEvent *event) {
-        if (!m_anchorGlobal.contains(event->globalPosition().toPoint())) {
-            return false;  // 落在框自己身上（或者别处）：照旧往下走
-        }
-        setAttribute(Qt::WA_NoMouseReplay, true);
-        if (m_replayHost != nullptr) {
-            m_replayHost->setAttribute(Qt::WA_NoMouseReplay, true);
-        }
-        close();
-        event->accept();
-        return true;
-    }
-
-    /// 那颗齿轮占的全局矩形（贴它弹、也按它认"再点一次"）。
-    QRect m_anchorGlobal;
     /// 动作菜单伺候的是哪一组（挑目标那个框不用它，留空串）。
     QString m_groupId;
     bool m_pick = false;
-    QWidget *m_replayHost = nullptr;
 };
 
 }  // namespace
@@ -1314,7 +1197,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     // （"文字和箭头挤在一起、显示不全"），鼠标划过时那块
     // 高亮框也成了一长条。宽度钉死 + 高度铺满，这一格才真的是"占住底栏那一块"。
     runStateButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    runStateButton->setCursor(Qt::PointingHandCursor);
     runStateButton->setToolTip(MainWindowUI::bottomBarRunPanelTip());
     applyBottomBarButtonStyle(runStateButton, bottomBar->palette());
     QHBoxLayout *runStateRow = new QHBoxLayout(runStateButton);
@@ -1344,7 +1226,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     taskSummaryButton->setObjectName(taskSummaryButtonName());
     // 竖直方向铺满，理由同另外两颗（QPushButton 默认 Fixed，会让这一格只有一行字那么高）。
     taskSummaryButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    taskSummaryButton->setCursor(Qt::PointingHandCursor);
     taskSummaryButton->setToolTip(MainWindowUI::taskSummaryTip());
     applyBottomBarButtonStyle(taskSummaryButton, bottomBar->palette());
 
@@ -1529,7 +1410,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     accountButton->setFixedWidth(MainWindowUI::bottomBarAccountButtonWidth());
     // 竖直方向铺满，理由同左边那颗（默认 Fixed 会让这一格只有一行字那么高）。
     accountButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-    accountButton->setCursor(Qt::PointingHandCursor);
     accountButton->setToolTip(QCoreApplication::translate("MainWindowUI", "查看账号信息"));
     applyBottomBarButtonStyle(accountButton, bottomBar->palette());
     QHBoxLayout *accountRow = new QHBoxLayout(accountButton);
@@ -1552,7 +1432,6 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     toolboxButton = new RailNavButton(QCoreApplication::translate("MainWindowPanels", "工具箱"), bottomBar);
     toolboxButton->setObjectName(toolboxButtonName());
     toolboxButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-    toolboxButton->setCursor(Qt::PointingHandCursor);
     toolboxButton->setToolTip(QCoreApplication::translate("MainWindowPanels", "工具箱"));
     toolboxButton->setCheckable(true);
     toolboxButton->setAttribute(Qt::WA_Hover, true);
@@ -2057,7 +1936,6 @@ void MainWindowUI::openTaskCenterPanel(const QString &taskKey) {
         auto *closeButton = new QPushButton(QCoreApplication::translate("MainWindowPanels", "关闭"), header);
         closeButton->setObjectName(QStringLiteral("taskCenterPromptClose"));
         Theme::markButton(closeButton, Theme::ButtonKind::Neutral);
-        closeButton->setCursor(Qt::PointingHandCursor);
         QObject::connect(closeButton, &QPushButton::clicked, overlayHost, [this] { overlayHost->dismiss(); });
         headerLayout->addWidget(closeButton);
         workspaceLayout->addWidget(header);
@@ -2399,9 +2277,8 @@ void MainWindowUI::setRunPanelAvailable(bool available) {
     }
     m_runPanelAvailable = available;
     // 点不动的那一格仍收鼠标：悬停要能显示「未运行」（图标轨里这一格没有字，靠它说明状态）。
-    // 点不开由 toggleBottomBarPanel() 里的 m_runPanelAvailable 把住；这里收掉手型指针和悬停 / 按下底色。
+    // 点不开由 toggleBottomBarPanel() 里的 m_runPanelAvailable 把住；这里收掉悬停 / 按下底色。
     // 不用 setEnabled：那会让里面的字跟着变灰；焦点策略也不随状态变。
-    runStateButton->setCursor(available ? Qt::PointingHandCursor : Qt::ArrowCursor);
     runStateButton->setProperty("wtfmlIdle", !available);
     runStateButton->style()->unpolish(runStateButton);
     runStateButton->style()->polish(runStateButton);

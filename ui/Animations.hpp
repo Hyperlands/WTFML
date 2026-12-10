@@ -55,6 +55,7 @@ class QAbstractScrollArea;
 class QApplication;
 class QColor;
 class QProgressBar;
+class QScrollBar;
 class QTreeView;
 class QWidget;
 
@@ -203,8 +204,9 @@ bool installScrollBarAnimation(QApplication &app);
  * 幕布每帧把整块像素（连 alpha）写满，声明为不透明，动画每帧只重绘幕布，
  * 避免重复绘制已被完全遮住的页面。
  */
-/// @p blendFinalFrame 逐渐减弱快照，让窗口直接绘制的页面在收尾前显现。
-void pageAppear(QWidget *widget, bool blendFinalFrame = false);
+/// @p blendFinalFrame 收尾阶段逐渐减弱快照，让窗口直接绘制的页面显现，消除透明离屏快照与
+/// Windows ClearType 子像素文字的跳变（默认开启，所有换页共用）。
+void pageAppear(QWidget *widget, bool blendFinalFrame = true);
 /// 把 `widget` 上正在跑的那一发 `pageAppear()` 立即收到终点（幕布收起，露出真页面）。
 /// 换页半路要拍底图（提示弹出来）时先调它，否则拍进去的是半透明的中间帧。
 void finishPageAppear(QWidget *widget);
@@ -327,6 +329,13 @@ constexpr int wheelEaseMs() { return 150; }
  * 过滤器挂在视口上、随滚动区销毁。
  */
 void installSmoothWheel(QAbstractScrollArea *area, int lineStepPx = 0);
+
+/// 横向条（关闭竖条、允许横滚）的鼠标滚轮转横向平滑滚动：到左右尽头时不吞事件，交回外层页面继续竖滚。
+/// `installSmoothWheel()` 已对所有「竖条 AlwaysOff 且有横向范围」的滚动区自动生效；这里提供显式入口与步长覆盖。
+void installSmoothHorizontalWheel(QAbstractScrollArea *area, int lineStepPx = 0);
+
+/// 把任意滚动条平滑滚到 @p target（`OutCubic`、`durationMs` 毫秒）；用户手动拖动或动效关闭时立刻让位 / 一步到位。
+void smoothScrollTo(QScrollBar *bar, int target, int durationMs = wheelEaseMs());
 
 }  // namespace Anim
 

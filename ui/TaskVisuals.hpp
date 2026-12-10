@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QSet>
 
+#include "Popups.hpp"
 #include "TaskCenterPanel.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -152,12 +153,16 @@ public:
     explicit ActionOverflow(QWidget *parent, const QString &objectName) {
         m_more = new QPushButton(QCoreApplication::translate("TaskVisuals", "更多…"), parent);
         m_more->setObjectName(objectName);
-        m_more->setCursor(Qt::PointingHandCursor);
         Theme::markButton(m_more, Theme::ButtonKind::Ghost);
         m_menu = new QMenu(m_more);
         m_menu->setObjectName(objectName + QStringLiteral("Menu"));
+        Popups::suppressAnchorReplay(m_menu, m_more);
         // 只捕按钮和菜单本身（它们跟着父控件走）：这个对象可能先于按钮被换掉。
         QObject::connect(m_more, &QPushButton::clicked, m_more, [more = m_more, menu = m_menu] {
+            if (menu->isVisible()) {
+                menu->close();
+                return;
+            }
             menu->popup(more->mapToGlobal(QPoint(0, -menu->sizeHint().height() - 4)));
         });
         m_more->hide();

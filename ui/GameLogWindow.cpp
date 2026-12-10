@@ -10,6 +10,7 @@
 // 一样，直接引那一份，不为一个三十行的小类再开一个头文件）。
 #include "MainWindowUI.hpp"
 #include "Glass.hpp"
+#include "Popups.hpp"
 #include "TitleBar.hpp"
 #include "WindowChrome.hpp"
 #include "ElidedLabel.hpp"
@@ -318,9 +319,9 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         m_moreButton->setObjectName(moreButtonName());
         m_moreButton->setToolTip(tr("更多操作"));
         m_moreButton->setIcon(VersionIcons::line(QStringLiteral("dots"), 16, Theme::tokens().secondary));
-        m_moreButton->setCursor(Qt::PointingHandCursor);
         Theme::markButton(m_moreButton, Theme::ButtonKind::Ghost);
         auto *menu = new QMenu(m_moreButton);
+        Popups::suppressAnchorReplay(menu, m_moreButton);
         m_copyAction = menu->addAction(tr("复制全部"));
         m_exportLogAction = menu->addAction(exportLogButtonText());
         m_exportLogAction->setToolTip(exportLogButtonTooltip());
@@ -333,6 +334,10 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         m_clearAction = menu->addAction(clearButtonText());
         m_clearAction->setToolTip(tr("仅清空此窗口中的内容，日志文件不受影响。"));
         connect(m_moreButton, &QPushButton::clicked, this, [this, menu]() {
+            if (menu->isVisible()) {
+                menu->close();
+                return;
+            }
             menu->popup(m_moreButton->mapToGlobal(QPoint(m_moreButton->width() - menu->sizeHint().width(),
                                                          m_moreButton->height() + 4)));
         });

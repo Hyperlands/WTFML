@@ -377,6 +377,15 @@ public:
     /// 设置优先级并立刻落盘。
     void setProcessPriority(ProcessPriority priority);
 
+    /// 启动包装器（wrapper）那一行：在 java 前面插一条命令和它的参数。
+    ///
+    /// 空 = 没配，启动命令与从前逐字一致。存的是**用户填的那一行原文**（引号原样留着），
+    /// 拆词与校验在 `launcher/LaunchWrapper`：读侧写侧共用同一个出处，这里不解释它。
+    QString launchWrapper() const { return m_launchWrapper; }
+
+    /// 设置包装器并立刻落盘。空串 = 清掉这一项（键照样写，值写成空）。
+    void setLaunchWrapper(const QString &command);
+
     /// 游戏窗口大小的取值范围；load()/save() 都拿它钳位。
     ///
     /// NOTE: 界面那一份是 MainWindowUI::windowMinWidth() 那一组 —— **必须和这里一样**
@@ -506,6 +515,8 @@ private:
     int m_gameWindowWidth = 854;
     int m_gameWindowHeight = 480;
     ProcessPriority m_processPriority = ProcessPriority::Normal;
+    /// 启动包装器那一行（见 `launchWrapper()`）。空 = 没配。
+    QString m_launchWrapper;
     /// 主窗口大小（见 `mainWindowSize()`）。默认空 = 没记过。
     QSize m_mainWindowSize;
     /// 两条启动提醒。**默认开**：它们是"挡一下手滑"的，默认关就等于没做。

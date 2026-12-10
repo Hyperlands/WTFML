@@ -1,53 +1,43 @@
 /**
  * @file AgentSkill.cpp
- * @brief 内置技能清单（编译进程序，不从远程下载）；提示词正文在 assets/agent/prompts。
+ * @brief 唯一的会话定义（#317 E3 去模式）：常驻 core.md + skill 索引，全部内置工具一个白名单。
  */
 
 #include "AgentSkill.hpp"
 
 #include "AgentPromptLibrary.hpp"
+#include "AgentSettings.hpp"
 #include "AgentTool.hpp"
 
 #include <QCoreApplication>
 
 namespace {
 
-/// 主入口（`general` 与 `crash-rescue`）的工具清单：`AgentToolRegistry` 里登记的全部内置工具
-/// 减去 `play.*`，再加 MCP 工具（#209 决定 1）。
+/// 白名单：`AgentToolRegistry` 里登记的全部内置工具（含 `play.*` 与 `skill.load`），加执行
+/// 控制器自己的两个工具（追加预算 / 上报阻塞，它们没有进注册表）与 MCP 工具。
 ///
-/// 从注册表现取而不是手写，是为了以后新加工具不会漏登记；`play.*` 只由 HUD 发起的启动游戏
-/// 用。执行控制器自己的两个工具（追加预算 / 上报阻塞）没有进注册表，得在这里显式列上，
-/// 否则下发时会被白名单过滤掉。
-QStringList mainTools() {
-    static const QStringList tools = [] {
-        QStringList list;
-        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
-            if (!spec.name.startsWith(QLatin1String("play."))) list.append(spec.name);
-        }
-        list.append(QStringLiteral("workflow.requestBudget"));
-        list.append(QStringLiteral("workflow.reportBlocked"));
-        list.append(QStringLiteral("mcp__*"));
-        return list;
-    }();
-    return tools;
-}
-
-/// 启动游戏模式：白名单**恰好**是这 7 个工具（方案 §5.3、D13）。不锁实例，也没有任何
-/// 按会话实例工作的 `fs.*` / `mods.*` 工具。
-QStringList playTools() {
-    return {QStringLiteral("play.instances"),
-            QStringLiteral("play.launch"),
-            QStringLiteral("play.gameVersions"),
-            QStringLiteral("play.loaderVersions"),
-            QStringLiteral("play.searchModpacks"),
-            QStringLiteral("play.modpackVersions"),
-            QStringLiteral("play.install")};
+/// 两个按配置下发的例外按**当前设置**算：设置很少改，改了从下一条消息起生效，会话内多一次
+/// 前缀缓存失效可接受（`docs/features/AGENT.md` #317）。设置没变时清单也不变：
+/// - `command.diagnose` 只在「允许诊断命令」开着时下发；
+/// - `web.*` 只在配了 SearXNG 端点时下发。
+QStringList allTools() {
+    const bool diagnoseEnabled = AgentSettings::diagnoseCommandsEnabled();
+    const bool webEnabled = !AgentSettings::webSearchEndpoint().isEmpty();
+    QStringList list;
+    for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+        if (spec.name == QStringLiteral("command.diagnose") && !diagnoseEnabled) continue;
+        if (spec.name.startsWith(QLatin1String("web.")) && !webEnabled) continue;
+        list.append(spec.name);
+    }
+    list.append(QStringLiteral("workflow.requestBudget"));
+    list.append(QStringLiteral("workflow.reportBlocked"));
+    list.append(QStringLiteral("mcp__*"));
+    return list;
 }
 
 AgentSkill make(const QString &id, const QString &name, const QString &description,
-                const QString &promptId, bool includeRepairProtocol, QStringList tools,
-                bool readOnly, bool requiresPlan, const QStringList &requiredTools,
-                const QString &completion, int promptVersion = 1) {
+                const QString &promptId, QStringList tools, bool readOnly, bool requiresPlan,
+                int promptVersion = 1) {
     AgentSkill skill;
     skill.id = id;
     skill.name = name;
@@ -55,18 +45,15 @@ AgentSkill make(const QString &id, const QString &name, const QString &descripti
     skill.promptId = promptId;
     skill.promptVersion = promptVersion;
     QString problem;
-    const AgentPrompt prompt =
-        AgentPromptLibrary::compose(promptId, includeRepairProtocol, &problem);
+    const AgentPrompt prompt = AgentPromptLibrary::composeCore(&problem);
     skill.systemPrompt = prompt.text;
     skill.commonPromptLength = prompt.commonLength;
     skill.promptHash = prompt.hash;
     skill.promptProblem = problem;
     skill.allowedTools = tools;
-    skill.requiredTools = requiredTools;
     skill.readOnly = readOnly;
     skill.requiresPlan = requiresPlan;
-    skill.completionCriteria = completion;
-    skill.maxSteps = 0;  // 不限制计划步数：修复类模式要能一次列完几十个模组的动作
+    skill.maxSteps = 0;  // 不限制计划步数：修复类工具链要能一次列完几十个模组的动作
     skill.version = 1;
     return skill;
 }
@@ -75,30 +62,11 @@ AgentSkill make(const QString &id, const QString &name, const QString &descripti
 
 QList<AgentSkill> AgentSkillRegistry::builtins() {
     QList<AgentSkill> list;
-
-    // 主入口：除 `play.*` 外的全部内置工具，加 MCP 工具。计划可选，写操作靠审批规则管。
+    // 唯一的会话定义。id 仍是 `general`：旧会话（`crash-rescue` / `play`）读回落这里，免迁移。
     list.append(make(
-        QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "自由对话"),
-        QCoreApplication::translate("AgentSkill", "主入口：除启动游戏外的全部内置工具，写操作逐次确认，多步修复可先提交计划一次批准。"),
-        QStringLiteral("general"), true, mainTools(), false, false, {}, {}, 10));
-
-    // 崩溃急救：工具与 general 完全相同，只换提示词；检测到崩溃时自动进入（§2.3）。
-    list.append(make(
-        QStringLiteral("crash-rescue"), QCoreApplication::translate("AgentSkill", "崩溃急救"),
-        QCoreApplication::translate("AgentSkill", "支持诊断、计划、逐步审批修复与验证，每步均可拒绝或回滚。"),
-        QStringLiteral("crash_rescue"), true, mainTools(), false, false,
-        {QStringLiteral("diagnostics.crash")},
-        QStringLiteral("Plan approved; results for every step; at least one evidence item; verification step completed; report states rollback method and unresolved items."),  // i18n-ignore
-        18));
-
-    // 启动游戏：只由 HUD 发起，不进模式胶囊（方案 P4）。
-    list.append(make(
-        QStringLiteral("play"), QCoreApplication::translate("AgentSkill", "启动游戏"),
-        QCoreApplication::translate("AgentSkill", "查找、安装并启动实例：已有实例直接启动，没有则逐步确认后安装。"),
-        QStringLiteral("play"), false, playTools(), false, false, {},
-        QStringLiteral("Requested instance launched, or an install approved once and queued for auto-launch."),  // i18n-ignore
-        3));
-
+        QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "智能体"),
+        QCoreApplication::translate("AgentSkill", "主入口：全部内置工具，写操作按权限档审批，多步修复可先提交计划一次批准。"),
+        QStringLiteral("core"), allTools(), false, false, 11));
     return list;
 }
 

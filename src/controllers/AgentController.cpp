@@ -22,6 +22,8 @@
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentLaunchHost.hpp"
+#include "agent/AgentLoaderInstall.hpp"
+#include "agent/AgentLoaderTransaction.hpp"
 #include "agent/AgentTestLaunchToolEngine.hpp"
 #include "agent/AgentRepairHost.hpp"
 #include "agent/AgentModHost.hpp"
@@ -29,6 +31,7 @@
 #include "agent/AgentPlayHost.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentSkillToolEngine.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "agent/McpTypes.hpp"
 
@@ -62,6 +65,40 @@
 
 using namespace AgentControllerInternals;
 
+namespace {
+
+QString latestVisibleMessageId(const QList<Agent::Message> &messages) {
+    for (qsizetype i = messages.size() - 1; i >= 0; --i) {
+        if (messages.at(i).role != Agent::Role::Tool && !messages.at(i).id.isEmpty()) {
+            return messages.at(i).id;
+        }
+    }
+    return QString();
+}
+
+/// 找出某次工具调用（call.id）归属的可见消息 id：先按 assistant.toolCalls / tool 消息精确匹配，找不到返回空。
+QString anchorForToolCall(const QList<Agent::Message> &messages, const QString &toolCallId) {
+    if (toolCallId.isEmpty()) return QString();
+    QString lastVisible;
+    for (const Agent::Message &message : messages) {
+        if (message.role != Agent::Role::Tool) {
+            lastVisible = message.id;
+            if (message.role == Agent::Role::Assistant) {
+                for (const Agent::ToolCall &call : message.toolCalls) {
+                    if (call.id == toolCallId) return message.id;
+                }
+            }
+            continue;
+        }
+        if (message.toolCallId == toolCallId || message.id == toolCallId) {
+            return lastVisible;
+        }
+    }
+    return QString();
+}
+
+}  // namespace
+
 AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject *parent)
     : QObject(parent),
       m_page(page),
@@ -89,17 +126,15 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     });
     m_taskLedger = new AgentTaskLedger(&m_workflow, this);
     m_taskLedger->setContextProvider([this] {
-        AgentTaskLedger::Context context{m_session.meta.id, m_session.meta.instanceLock.id,
-                                         m_session.meta.instanceLock.name};
-        context.hudSession = isHudSession();
-        return context;
+        return AgentTaskLedger::Context{m_session.meta.id, m_session.meta.instanceLock.id,
+                                        m_session.meta.instanceLock.name};
     });
     m_taskLedger->attach(m_loop);
     m_toolEngine = new AgentFileToolEngine(
         &m_files, &m_artifacts, [this](QString *problem) { return toolContext(problem); });
     m_toolEngine->setStrictEgress(AgentSettings::strictEgress());
     // Stage 2：文件工具 + 启动器工具 + 工作流工具合成一个引擎交给 Loop。技能白名单与
-    // “写步骤必须在已批准计划里”这两道闸在复合层，子引擎不知道当前是哪个模式。
+    // “写步骤必须在已批准计划里”这两道闸在复合层，子引擎不知道当前是哪个会话。
     m_workflow.setSkill(usableSkill(QStringLiteral("general")));
     m_launcherTools = new AgentLauncherTools(
         nullptr, [this](QString *problem) { return toolContext(problem); });
@@ -115,6 +150,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_modTools->setArtifactStore(&m_artifacts);
     m_workflowEngine = new AgentWorkflowEngine(&m_workflow);
     m_workflowEngine->setInstanceNameProvider([this] { return m_session.meta.instanceLock.name; });
+    // #317 E1：按需加载的内置 skill（`skill.load`）。只读，不走审批。
+    m_skillTools = new AgentSkillToolEngine;
     // Stage 2A：MCP。确认闸在 McpTrustStore，生命周期在 McpManager；这里的引擎只管
     // 逐次审批与异步交付。配置读不出来就当作没有服务器，不阻断其它功能。
     QString mcpProblem;
@@ -133,6 +170,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     // 「启动游戏」（HUD 的 play 技能）：7 个工具只认宿主那张表，宿主由主窗口事后接上
     // （`setPlayHost()`）。不接上时工具调用一律回「宿主未接入」，不会偷偷降级。
     m_playTools = new AgentPlayToolEngine(nullptr);
+    m_permissionMode = AgentSettings::permissionMode();
     m_compositeEngine = new AgentCompositeToolEngine;
     m_compositeEngine->addEngine(m_toolEngine);
     m_compositeEngine->addEngine(m_launcherTools);
@@ -140,18 +178,27 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->addEngine(m_repairTools);
     m_compositeEngine->addEngine(m_modTools);
     m_compositeEngine->addEngine(m_workflowEngine);
+    m_compositeEngine->addEngine(m_skillTools);
     m_compositeEngine->addEngine(m_mcpTools);
     m_compositeEngine->addEngine(m_webTools);
     m_compositeEngine->addEngine(m_commandTools);
     m_compositeEngine->addEngine(m_playTools);
     m_compositeEngine->setWorkflow(&m_workflow);
-    // Stage 5.7：Auto-safe 事务授权（默认关闭，不随会话记忆）。
+    m_compositeEngine->setStrictEgress(AgentSettings::strictEgress());
+    m_compositeEngine->setPermissionMode(m_permissionMode);
+    m_playTools->setStrictEgress(AgentSettings::strictEgress());
+    m_playTools->setPermissionMode(m_permissionMode);
+    // #317：Auto-safe 授权器由权限档驱动（auto / full 常开，继续负责事务绑定与 audit.json 审计）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
     // 事务工具读同一份授权：开关状态只有一个来源，验证失败自动回滚也看它。
     m_repairTools->setAutoSafe(&m_autoSafe);
     // #209 B2-3：Auto-safe 的事务与工作区不再自己留副本，每次工具调用前从本处置的任务状态现查。
     m_compositeEngine->setTransactionSource([this]() { return incidentTransaction(); });
-    syncAutoSafeContext();
+    m_compositeEngine->setAutoExecutedSink(
+        [this](const AgentApprovalPolicy::AutoExecutedRecord &record) {
+            recordAutoExecuted(record);
+        });
+    syncAutoSafeForPermissionMode();
     // 模型 → 执行控制器 → 复合引擎 → 各工具。状态机、参数校验、预算、去重都在中间这一层。
     m_execution = new AgentExecutionController();
     m_execution->setEngine(m_compositeEngine);
@@ -252,7 +299,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             "回复达到单次输出上限被截断，已保留收到的部分。"
             "可在「API 与模型设置」里调大「单次最多输出」后重试。");
         if (m_page != nullptr) m_page->showNotice(notice);
-        if (isHudSession()) emit hudNotice(notice);
+        emit hudNotice(notice);
     });
     connect(m_loop, &AgentLoop::turnFinished, this, [this](const Agent::Message &message) {
         // 收尾这一份就是终态：攒着的流式旧稿（状态还是 Streaming）一定得丢掉，
@@ -322,6 +369,10 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         if (m_page == nullptr) return;
         AgentView::ToolCard card;
         card.id = call.id;
+        card.afterMessageId = anchorForToolCall(m_session.messages, call.id);
+        if (card.afterMessageId.isEmpty()) {
+            card.afterMessageId = latestVisibleMessageId(m_session.messages);
+        }
         card.title = toolCardTitle(call.name);
         card.summary = QCoreApplication::translate("AgentController", "参数已接收");
         card.detail = AgentToolDetailText::format(call.name, call.arguments);
@@ -336,6 +387,10 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 if (m_page == nullptr) return;
                 AgentView::ToolCard card;
                 card.id = call.id;
+                card.afterMessageId = anchorForToolCall(m_session.messages, call.id);
+                if (card.afterMessageId.isEmpty()) {
+                    card.afterMessageId = latestVisibleMessageId(m_session.messages);
+                }
                 card.title = toolCardTitle(call.name);
                 const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(
                     call.name, result.status == AgentToolResult::Status::Ok, result.error.kind,
@@ -373,6 +428,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             });
 
     loadInitialSession();
+    syncAutoSafeForPermissionMode();
+    refreshChipBar();
     refreshApiState();
 }
 
@@ -399,7 +456,13 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::instanceChipRequested, this, &AgentController::onInstanceMenuRequested);
     connect(m_page, &AgentPage::instanceChosen, this, &AgentController::onInstanceChosen);
     connect(m_page, &AgentPage::sessionExportRequested, this, &AgentController::onExport);
-    connect(m_page, &AgentPage::autoSafeToggled, this, &AgentController::onAutoSafeToggled);
+    connect(m_page, &AgentPage::permissionModeChosen, this, [this](const QString &modeKey) {
+        setPermissionMode(AgentSettings::permissionModeFromKey(modeKey));
+    });
+    connect(m_page, &AgentPage::strictEgressDisableRequested, this,
+            [this] { applyStrictEgress(false); });
+    connect(m_page, &AgentPage::autoExecutedUndoRequested, this,
+            &AgentController::onAutoExecutedUndo);
     connect(m_page, &AgentPage::reasoningLevelChosen, this, [this](const QString &level) {
         m_profile.reasoningEffort = level;
         AgentSettings::saveProfile(m_profile, nullptr);
@@ -424,6 +487,11 @@ void AgentController::wirePage() {
     connect(m_loop, &AgentLoop::compacted, this,
             [this](const AgentContextCompactor::State &state) {
                 m_session.summary = state.toJson();
+                // 压缩投影会捡回历史里的 skill 正文；没捡回来的才允许 skill.load 回全文（#317）。
+                if (m_execution != nullptr) {
+                    m_execution->setCompacted(
+                        true, AgentContextCompactor::skillIdsInContext(m_loop->history()));
+                }
                 // 端点返回 ContextOverflow 后触发压缩时，末尾可能留着上一趟的空流式占位气泡；
                 // 先移掉它再插压缩说明，保证说明行排在本轮助手消息之前（与 85% 主动压缩一致）。
                 while (!m_session.messages.isEmpty()) {
@@ -502,7 +570,7 @@ void AgentController::wirePage() {
                                 "Auto-safe 已绑定事务 %1：隔离副本内的修改与测试启动不再逐步确认。")
                                 .arg(result.data.value(QStringLiteral("transactionId")).toString()));
                     }
-                    refreshAutoSafeUi();
+                    refreshExecutionUi();
                 }
                 if (tool == QStringLiteral("repair.finish")) {
                     // 事务收尾不关 Auto-safe（开关是「这次对话」的）：只把事务绑定清掉，
@@ -519,7 +587,7 @@ void AgentController::wirePage() {
                                     .arg(audit.value(QStringLiteral("path")).toString())
                                     .arg(audit.value(QStringLiteral("launches")).toInt()));
                         }
-                        refreshAutoSafeUi();
+                        refreshExecutionUi();
                     }
                 }
             });
@@ -553,6 +621,8 @@ void AgentController::shutdown() {
         m_launcherTools = nullptr;
         delete m_workflowEngine;
         m_workflowEngine = nullptr;
+        delete m_skillTools;
+        m_skillTools = nullptr;
         delete m_mcpTools;
         m_mcpTools = nullptr;
         delete m_webTools;
@@ -640,10 +710,229 @@ bool AgentController::openTaskSession(Tasks::TaskId id) {
 }
 
 void AgentController::onPageHidden() {
-    // HUD 会话不在这条页签上，离页不该停它（方案 §4.4 第 4 条）：HUD 收起、切页、
-    // 展开到完整界面都接着跑。
-    if (isHudSession()) return;
-    if (m_loop->busy()) onStop();
+    // #317 E6：回合在跑时在 HUD 与完整界面或各页签之间切换，不再打断正在进行的回合。
 }
 
 void AgentController::onPageShown() { updateInstanceChip(); }
+
+void AgentController::setDeleteInstanceHandler(DeleteInstanceHandler handler) {
+    m_deleteInstanceHandler = std::move(handler);
+}
+
+namespace {
+
+QString undoLabelForKind(AgentApprovalPolicy::UndoKind kind) {
+    using AgentApprovalPolicy::UndoKind;
+    switch (kind) {
+    case UndoKind::BackupRestore:
+    case UndoKind::LoaderRollback:
+        return QCoreApplication::translate("AgentController", "还原");
+    case UndoKind::DiscardLoaderDir:
+        return QCoreApplication::translate("AgentController", "撤销安装");
+    case UndoKind::DeleteInstance:
+        return QCoreApplication::translate("AgentController", "删除此实例");
+    case UndoKind::None:
+        return QString();
+    }
+    return QString();
+}
+
+AgentView::AutoExecutedCard viewAutoExecutedCard(const QJsonObject &entry) {
+    const auto record = AgentApprovalPolicy::AutoExecutedRecord::fromJson(entry);
+    AgentView::AutoExecutedCard card;
+    card.id = record.id;
+    card.toolName = record.toolName;
+    card.displayName = record.displayName.isEmpty() ? record.toolName : record.displayName;
+    card.summary = record.summary;
+    card.undoLabel = undoLabelForKind(record.undoKind);
+    card.canUndo = record.canUndo();
+    card.undone = entry.value(QStringLiteral("undone")).toBool();
+    card.errorText = entry.value(QStringLiteral("undoError")).toString();
+    card.afterMessageId = entry.value(QStringLiteral("afterMessageId")).toString();
+    return card;
+}
+
+}  // namespace
+
+void AgentController::recordAutoExecutedForTest(
+    const AgentApprovalPolicy::AutoExecutedRecord &record) {
+    recordAutoExecuted(record);
+}
+
+void AgentController::recordAutoExecuted(const AgentApprovalPolicy::AutoExecutedRecord &record) {
+    AgentApprovalPolicy::AutoExecutedRecord stored = record;
+    if (stored.id.isEmpty()) stored.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (stored.sessionId.isEmpty()) stored.sessionId = m_session.meta.id;
+    if (stored.instanceId.isEmpty()) stored.instanceId = m_session.meta.instanceLock.id;
+    if (!stored.executedAt.isValid()) stored.executedAt = QDateTime::currentDateTimeUtc();
+
+    QJsonObject entry = stored.toJson();
+    entry.insert(QStringLiteral("undone"), false);
+    entry.insert(QStringLiteral("undoError"), QString());
+    QString afterMsgId = anchorForToolCall(m_session.messages, stored.id);
+    if (afterMsgId.isEmpty()) afterMsgId = latestVisibleMessageId(m_session.messages);
+    if (!afterMsgId.isEmpty()) entry.insert(QStringLiteral("afterMessageId"), afterMsgId);
+
+    bool replaced = false;
+    for (int i = 0; i < m_session.autoExecuted.size(); ++i) {
+        const QJsonObject existing = m_session.autoExecuted.at(i).toObject();
+        if (existing.value(QStringLiteral("id")).toString() == stored.id) {
+            if (afterMsgId.isEmpty() && existing.contains(QStringLiteral("afterMessageId"))) {
+                entry.insert(QStringLiteral("afterMessageId"),
+                             existing.value(QStringLiteral("afterMessageId")).toString());
+            }
+            m_session.autoExecuted[i] = entry;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) m_session.autoExecuted.append(entry);
+    if (!m_session.meta.id.isEmpty()) flushSave(false);
+
+    if (m_page != nullptr) {
+        m_page->upsertAutoExecutedCard(viewAutoExecutedCard(entry));
+    }
+
+    AgentSessionLog::append(
+        m_session.meta.id, QStringLiteral("full-access"),
+        QStringLiteral("auto-executed id=%1 tool=%2 undo=%3")
+            .arg(stored.id, stored.toolName,
+                 AgentApprovalPolicy::AutoExecutedRecord::undoKindKey(stored.undoKind)));
+    emit autoExecuted(stored);
+}
+
+QList<AgentView::AutoExecutedCard> AgentController::autoExecutedCardsFromSession() const {
+    QList<AgentView::AutoExecutedCard> cards;
+    cards.reserve(m_session.autoExecuted.size());
+    for (const QJsonValue &value : m_session.autoExecuted) {
+        if (!value.isObject()) continue;
+        AgentView::AutoExecutedCard card = viewAutoExecutedCard(value.toObject());
+        if (card.afterMessageId.isEmpty()) {
+            card.afterMessageId = anchorForToolCall(m_session.messages, card.id);
+        }
+        if (!card.id.isEmpty()) cards.append(card);
+    }
+    return cards;
+}
+
+void AgentController::onAutoExecutedUndo(const QString &recordId) {
+    int index = -1;
+    for (int i = 0; i < m_session.autoExecuted.size(); ++i) {
+        if (m_session.autoExecuted.at(i).toObject().value(QStringLiteral("id")).toString() ==
+            recordId) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0) return;
+
+    QJsonObject entry = m_session.autoExecuted.at(index).toObject();
+    if (entry.value(QStringLiteral("undone")).toBool()) return;
+
+    const auto record = AgentApprovalPolicy::AutoExecutedRecord::fromJson(entry);
+    if (!record.canUndo()) return;
+
+    bool ok = false;
+    bool cancelled = false;
+    QString problem;
+
+    using AgentApprovalPolicy::UndoKind;
+    switch (record.undoKind) {
+    case UndoKind::BackupRestore: {
+        const QString backupId = record.undoHandle.value(QStringLiteral("backupId")).toString();
+        if (m_launcherHost == nullptr) {
+            problem = QCoreApplication::translate("AgentController", "备份恢复入口不可用。");
+        } else if (backupId.isEmpty()) {
+            problem = QCoreApplication::translate("AgentController", "缺少可还原的备份编号。");
+        } else {
+            QString preRestoreBackupId;
+            QStringList skippedSettings;
+            QStringList keptModified;
+            const QString sessionId =
+                record.sessionId.isEmpty() ? m_session.meta.id : record.sessionId;
+            ok = m_launcherHost->restoreBackup(sessionId, backupId, &preRestoreBackupId, &problem,
+                                               &skippedSettings, &keptModified);
+            if (!ok && problem.isEmpty()) {
+                problem = QCoreApplication::translate("AgentController", "还原备份失败。");
+            }
+        }
+        break;
+    }
+    case UndoKind::LoaderRollback: {
+        const QString txRecordId = record.undoHandle.value(QStringLiteral("recordId")).toString();
+        if (txRecordId.isEmpty()) {
+            problem = QCoreApplication::translate("AgentController", "缺少加载器快照记录。");
+        } else {
+            bool alreadyMatches = false;
+            ok = AgentLoaderTransaction::restore(txRecordId, &alreadyMatches, &problem);
+            if (ok) {
+                AgentLoaderTransaction::setState(
+                    txRecordId, QStringLiteral("rolled_back"),
+                    QStringLiteral("undone from auto-executed card"), nullptr);
+                // 盘上那几份换回去了：宿主的 json / meta 缓存要丢掉。
+                if (m_launcherHost != nullptr) {
+                    const AgentLoaderTransaction::Record restored =
+                        AgentLoaderTransaction::load(txRecordId);
+                    if (!restored.instanceId.isEmpty()) {
+                        m_launcherHost->invalidateVersionCache(restored.instanceId);
+                    }
+                }
+            } else if (problem.isEmpty()) {
+                problem = QCoreApplication::translate("AgentController", "还原加载器配置失败。");
+            }
+        }
+        break;
+    }
+    case UndoKind::DiscardLoaderDir: {
+        const QString targetVersionId =
+            record.undoHandle.value(QStringLiteral("targetVersionId")).toString();
+        if (targetVersionId.isEmpty()) {
+            problem = QCoreApplication::translate("AgentController", "缺少要撤销的加载器目录。");
+        } else {
+            QString removed;
+            ok = AgentLoaderInstall::discardHalfInstalled(targetVersionId, &removed);
+            if (!ok) {
+                problem = QCoreApplication::translate(
+                    "AgentController", "无法撤销安装：目标加载器目录不存在或已变更。");
+            }
+        }
+        break;
+    }
+    case UndoKind::DeleteInstance: {
+        const QString instanceName =
+            record.undoHandle.value(QStringLiteral("instanceName")).toString();
+        if (instanceName.isEmpty()) {
+            problem = QCoreApplication::translate("AgentController", "缺少要删除的实例名称。");
+        } else if (!m_deleteInstanceHandler) {
+            problem = QCoreApplication::translate("AgentController", "实例删除入口不可用。");
+        } else {
+            // 走启动器现有的 confirmDeleteInstance（含确认框与占用闸）；用户取消时不视为错误。
+            ok = m_deleteInstanceHandler(instanceName);
+            if (!ok) cancelled = true;
+        }
+        break;
+    }
+    case UndoKind::None:
+        return;
+    }
+
+    if (ok) {
+        entry.insert(QStringLiteral("undone"), true);
+        entry.insert(QStringLiteral("undoError"), QString());
+    } else if (!cancelled) {
+        entry.insert(QStringLiteral("undoError"), problem);
+    } else {
+        entry.insert(QStringLiteral("undoError"), QString());
+    }
+    m_session.autoExecuted[index] = entry;
+    if (!m_session.meta.id.isEmpty()) flushSave(false);
+    if (m_page != nullptr) m_page->upsertAutoExecutedCard(viewAutoExecutedCard(entry));
+
+    AgentSessionLog::append(
+        m_session.meta.id, QStringLiteral("full-access"),
+        QStringLiteral("undo id=%1 kind=%2 result=%3")
+            .arg(recordId,
+                 AgentApprovalPolicy::AutoExecutedRecord::undoKindKey(record.undoKind),
+                 ok ? QStringLiteral("ok")
+                    : (cancelled ? QStringLiteral("cancelled") : QStringLiteral("error"))));
+}

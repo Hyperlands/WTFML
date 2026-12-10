@@ -332,6 +332,7 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
@@ -440,11 +441,13 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
     egressRequest.kind = AgentEgressPolicy::Kind::InstanceMetadata;
     egressRequest.content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
     egressRequest.strictMode = context.strictEgress;
+    egressRequest.autoApproveReads = context.permissionMode != AgentPermissionMode::Ask;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(egressRequest);
     AgentApprovalPolicy::Context policyContext;
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     policyContext.hasEgressDecision = true;
     policyContext.egressDecision = egress.decision;
     policyContext.egressReason = egress.reason;
@@ -474,7 +477,9 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
             "AgentRepairToolEngine", "不提供本会话放行，每次均需重新确认。");
         pending.egress = egressObject;
         pending.data = std::move(data);
-        return approvalRequired(pending);
+        AgentToolResult asked = approvalRequired(pending);
+        AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+        return asked;
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
@@ -514,6 +519,7 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
@@ -711,6 +717,7 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
@@ -770,6 +777,7 @@ AgentToolResult AgentRepairToolEngine::handleStatus(const Agent::ToolCall &call,
     policyContext.sessionId = context.sessionId;
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
+    policyContext.permissionMode = context.permissionMode;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,

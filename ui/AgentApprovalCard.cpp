@@ -131,7 +131,7 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_summary->setWordWrap(true);
     m_summary->setTextFormat(Qt::PlainText);
     layout->addWidget(m_summary);
-    // play 模式的几行「名称 值」（HUD「安装并启动」）；平时藏着。
+    // play 技能的几行「名称 值」（HUD「安装并启动」）；平时藏着。
     m_playRows = new QWidget(this);
     m_playRows->setObjectName(QStringLiteral("agentApprovalPlayRows"));
     m_playForm = new QFormLayout(m_playRows);
@@ -158,7 +158,6 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     layout->addWidget(m_preview);
     m_previewToggle = new QPushButton(tr("展开全文"), this);
     m_previewToggle->setObjectName(QStringLiteral("agentApprovalPreviewToggle"));
-    m_previewToggle->setCursor(Qt::PointingHandCursor);
     m_previewToggle->setFocusPolicy(Qt::StrongFocus);
     m_previewToggle->setAutoDefault(false);
     m_previewToggle->setDefault(false);
@@ -195,6 +194,13 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_egress->setForegroundRole(QPalette::PlaceholderText);
     m_egress->setFont(Theme::textFont(m_egress->font(), Theme::TextRole::Caption));
     layout->addWidget(m_egress);
+    // 为什么还要人工确认：策略回退到逐次确认的原因（严格外发、不在自动审批覆盖范围内等）。
+    m_reason = new QLabel(this);
+    m_reason->setObjectName(QStringLiteral("agentApprovalReason"));
+    m_reason->setWordWrap(true);
+    m_reason->setTextFormat(Qt::PlainText);
+    m_reason->setFont(Theme::textFont(m_reason->font(), Theme::TextRole::Caption));
+    layout->addWidget(m_reason);
     auto *buttons = new QHBoxLayout;
     // 只有联网工具会让这个按钮出现，所以文案说“来源”而不是“目录”。
     m_sessionAllow = new QPushButton(tr("本会话允许此来源"), this);
@@ -242,6 +248,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     m_target->setVisible(!playMode);
     m_summary->setVisible(!playMode);
     m_egress->setVisible(!playMode);
+    m_reason->setVisible(!playMode);
     if (playMode) {
         setPlayRows(play);
         m_playRows->show();
@@ -285,6 +292,12 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     const QString egressReason = egress.value(QStringLiteral("reason")).toString();
     m_egress->setText(tr("外发：%1").arg(egressReason));
     m_egress->setVisible(leavesHost && !egressReason.isEmpty());
+    // 策略回退到逐次确认的原因（切了自动审批 / 完全访问仍弹卡时一眼能看出为什么）。
+    // 外发行已经显示了同一句话时不再重复画一遍。
+    const QString blockedReason = request.value(QStringLiteral("autoSafeReason")).toString();
+    const bool duplicateEgress = leavesHost && !egressReason.isEmpty() && blockedReason == egressReason;
+    m_reason->setText(blockedReason);
+    m_reason->setVisible(!blockedReason.isEmpty() && !duplicateEgress);
     m_sessionAllow->setVisible(
         request.value(QStringLiteral("sessionAllowAvailable")).toBool(false));
 }
@@ -425,10 +438,9 @@ void AgentApprovalCard::updatePreviewToggleStyle() {
         "QPushButton { border: none; border-radius: 6px; padding: 3px 6px; background: transparent;"
         " color: %1; text-align: left; }"
         "QPushButton:hover { background: %2; }"
-        "QPushButton[wtfmlKeyboardFocus=\"true\"]:focus { border: 2px solid %3; padding: 1px 4px; }")
-                                       .arg(ink.name(QColor::HexArgb),
-                                            t.hover.name(QColor::HexArgb),
-                                            Theme::focusRingColor(palette()).name(QColor::HexArgb)));
+        "")
+                                       .arg(ink.name(QColor::HexArgb), t.hover.name(QColor::HexArgb)));
+    m_previewToggle->setProperty("wtfmlRingRadius", 6);  // 键盘焦点环由 Theme 的 FocusRingPainter 画（1.5px）
 }
 
 void AgentApprovalCard::updatePreviewHeight() {

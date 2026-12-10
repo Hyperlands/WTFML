@@ -5,6 +5,7 @@
  */
 #include "InstanceFilesPage.hpp"
 #include "Animations.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 #include "UpdateGlyph.hpp"
@@ -110,9 +111,12 @@ public:
     QIconEngine *clone() const override { return new PanelActionIconEngine(m_action); }
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override {
         const auto colors = Theme::tokens();
-        const QColor ink = mode == QIcon::Disabled ? colors.disabled
-            : m_action == 5 ? Theme::textTone(colors.dangerInk, colors.danger)
+        QColor ink = m_action == 5 ? Theme::textTone(colors.dangerInk, colors.danger)
             : m_action == 2 ? Theme::textTone(colors.accentInk, colors.primary) : colors.text;
+        if (mode == QIcon::Disabled) {
+            ink = colors.text;
+            ink.setAlphaF(0.38);
+        }
         panelActionIcon(m_action, ink).paint(painter, rect, Qt::AlignCenter, QIcon::Normal, state);
     }
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override {
@@ -171,6 +175,7 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     idleRow->addWidget(headerMore);
     connect(headerMore, &QPushButton::clicked, this, [this, headerMore] {
         QMenu menu(this);
+        Popups::suppressAnchorReplay(&menu, headerMore);
         menu.addAction(VersionIcons::actionIcon(VersionIcons::Action::Refresh), tr("刷新列表"), m_refresh, &QPushButton::click);
         auto *copy = menu.addAction(panelActionIcon(3, Theme::tokens().text), tr("复制文件夹路径"));
         connect(copy, &QAction::triggered, this, [this] {
@@ -215,6 +220,7 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     connect(more, &QPushButton::clicked, this, [this, more] {
         const auto paths = selectedPathList();
         QMenu menu(this);
+        Popups::suppressAnchorReplay(&menu, more);
         const auto menuIcon = [](int action) { return panelActionIcon(action, Theme::tokens().text); };
         for (bool move : {false, true}) {
             auto *transfer = menu.addAction(menuIcon(move ? 4 : 3), move ? tr("移动到其它实例") : tr("复制到其它实例"));

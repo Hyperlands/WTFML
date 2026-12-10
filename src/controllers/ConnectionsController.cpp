@@ -7,6 +7,7 @@
 #include "MainWindowUI.hpp"
 #include "SettingsPageParts.hpp"
 #include "OverlayHost.hpp"
+#include "Popups.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceFilesPage.hpp"
 #include "TaskCenterPanel.hpp"
@@ -198,8 +199,10 @@ void ConnectionsController::setup() {
                     } else {
                         const QRect more = ListRowDelegate::actionRect(serverList->visualRect(index),
                                                                        ListRowDelegate::Action::More);
+                        const QRect moreGlobal(serverList->viewport()->mapToGlobal(more.topLeft()), more.size());
                         m_owner->m_serverMenu->showFor(
-                            id, serverList->viewport()->mapToGlobal(more.bottomLeft()));
+                            id, serverList->viewport()->mapToGlobal(more.bottomLeft()),
+                            moreGlobal, serverList->viewport());
                     }
                 });
             }
@@ -396,6 +399,8 @@ void ConnectionsController::setup() {
             menu->addAction(MainWindowUI::rowDeleteInstanceTipText(), m_owner,
                             [this, id] { m_owner->confirmDeleteInstance(id); });
             const QRect more = ListRowDelegate::actionRect(tree->visualRect(index), ListRowDelegate::Action::More);
+            const QRect moreGlobal(tree->viewport()->mapToGlobal(more.topLeft()), more.size());
+            Popups::suppressAnchorReplay(menu, moreGlobal, tree->viewport());
             menu->popup(tree->viewport()->mapToGlobal(more.bottomLeft()));
         });
     }
@@ -975,6 +980,9 @@ void ConnectionsController::setup() {
     // 而它是直接塞进命令行的东西，半条参数会让游戏起不来。改为失焦（或 Ctrl+Enter）即存。
     connect(m_owner->m_ui->getExtraJvmArgsCommit(), &SettingsParts::CommitOnFocusOut::committed, m_owner,
             &MainWindow::onApplyExtraJvmArgsClicked);
+    // 「启动包装器」同一个提交时机、同一个理由：它也是直接拼进命令行的东西。
+    connect(m_owner->m_ui->getLaunchWrapperCommit(), &SettingsParts::CommitOnFocusOut::committed,
+            m_owner, &MainWindow::onApplyLaunchWrapper);
     // 「背景图」那一节（主页左栏 / 页面背景）。四颗控件**每改一下都立刻生效、也立刻落盘**
     // —— 改的是"界面长什么样"，改完看不见效果等于没改。
     // NOTE: 下标只用来取这一行，**认它是哪一块靠 `partKey`**（见 MainWindowUI::ThemeImageRow）。

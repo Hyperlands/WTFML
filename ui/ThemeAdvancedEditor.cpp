@@ -22,7 +22,7 @@ ThemeAdvancedEditor::ThemeAdvancedEditor(QWidget *parent) : QWidget(parent), m_s
     body->setObjectName("themeAdvancedBody");
     body->hide();
     layout->addWidget(body);
-    auto *motion = new SettingsParts::FoldMotion(body);
+    auto *motion = new SettingsParts::FoldMotion(body, /*fillsSpace=*/false, toggle);
     connect(toggle, &QAbstractButton::toggled, this, [motion](bool open) { motion->setOpen(open); });
     auto *form = new QFormLayout(body);
     form->setContentsMargins(0, 4, 0, 0);

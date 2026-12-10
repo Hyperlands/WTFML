@@ -3094,95 +3094,184 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                                   .join(QLatin1Char(',')));
                     }
 
-                    // ---- R19b-6 计划已经批准，再调 install：仍然出卡 ----
+                    // ---- R19b-6 计划批准覆盖 resources.install（#317 E4）----
+                    // 这条在 #317 E4 之后改成了「计划批准覆盖 install」：`resources.install` 不在
+                    // 6 项底线清单（`alwaysConfirm`）里，计划批准覆盖（第 5c 段）排在三档判定之前，
+                    // 所以逐项确认 / 自动审批（默认） / 完全访问三档在计划批准后都不再单独弹卡，
+                    // 原先「批准后出卡 → 点取消 → 盘上为空」不再适用。
+                    // 「用户没同意就一个文件都不下」改为在计划未批准时验证：自动审批（默认）档下
+                    // 计划未批就调 install 仍弹确认卡、取消后盘上为空；批准计划后三档均直接执行并
+                    // 按计划装上文件。
                     {
-                        const QString instanceId = QStringLiteral("r19b-plan");
-                        const QString sessionId = QStringLiteral("r19b-session-6");
-                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
-                                             QStringLiteral("Fabric"));
-                        recognizeHeadlessInstance(window, instanceId);
-                        seedAgentSessionLock(sessionId, instanceId);
-                        const QByteArray body("r19b-plan-bytes");
-                        api.files.insert(QStringLiteral("/files/r19b-plan.jar"), body);
-                        api.versions.insert(
-                            QStringLiteral("r19b-plan"),
-                            QJsonDocument(installScriptVersions(
-                                              api, QStringLiteral("r19b-plan-1.0"),
-                                              QStringLiteral("1.0"),
-                                              QStringLiteral("/files/r19b-plan.jar"),
-                                              QStringLiteral("r19b-plan-1.0.jar"), body))
-                                .toJson(QJsonDocument::Compact));
+                        const auto runPlanInstallTier =
+                            [&](AgentPermissionMode mode, const QString &tag,
+                                const QString &tierLabel, bool checkUnapprovedFirst) {
+                                const QString instanceId = QStringLiteral("r19b-plan-") + tag;
+                                const QString sessionId = QStringLiteral("r19b-session-6-") + tag;
+                                const QString projectId = QStringLiteral("r19b-plan-") + tag;
+                                const QString filePath =
+                                    QStringLiteral("/files/r19b-plan-%1.jar").arg(tag);
+                                const QString fileName =
+                                    QStringLiteral("r19b-plan-%1-1.0.jar").arg(tag);
+                                seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                                     QStringLiteral("Fabric"));
+                                recognizeHeadlessInstance(window, instanceId);
+                                seedAgentSessionLock(sessionId, instanceId);
+                                const QByteArray body =
+                                    QByteArray("r19b-plan-bytes-") + tag.toUtf8();
+                                api.files.insert(filePath, body);
+                                api.versions.insert(
+                                    projectId,
+                                    QJsonDocument(installScriptVersions(
+                                                      api, projectId + QStringLiteral("-1.0"),
+                                                      QStringLiteral("1.0"), filePath, fileName,
+                                                      body))
+                                        .toJson(QJsonDocument::Compact));
 
-                        AgentLauncherHostImpl host(&window);
-                        AgentToolContext context;
-                        context.sessionId = sessionId;
-                        context.instanceId = instanceId;
-                        context.instanceName = QStringLiteral("R19b 计划");
-                        context.rootPath = AppPaths::versionDir(instanceId);
-                        InstallScript script(&host, context);
+                                AgentLauncherHostImpl host(&window);
+                                AgentToolContext context;
+                                context.sessionId = sessionId;
+                                context.instanceId = instanceId;
+                                context.instanceName = QStringLiteral("R19b 计划 ") + tierLabel;
+                                context.rootPath = AppPaths::versionDir(instanceId);
+                                InstallScript script(&host, context);
 
-                        const QJsonObject arguments{{QStringLiteral("kind"),
-                                                     QStringLiteral("mod")},
-                                                    {QStringLiteral("projectId"),
-                                                     QStringLiteral("r19b-plan")}};
-                        AgentWorkflow workflow;
-                        workflow.setSkill(
-                            AgentSkillRegistry::find(QStringLiteral("general")));
-                        AgentPlanStep step;
-                        step.tool = QStringLiteral("resources.install");
-                        step.arguments = arguments;
-                        // 计划至少要带一步验证（`workflow.submitPlan` 的规矩）。
-                        AgentPlanStep verifyStep;
-                        verifyStep.tool = QStringLiteral("mods.list");
-                        verifyStep.verify = true;
-                        QString planProblem;
-                        check(workflow.submitPlan(QStringLiteral("装上 R19b 计划模组"),
-                                                  {step, verifyStep}, &planProblem),
-                              "R19b-6 前提：计划提交得上去", planProblem);
-                        check(!workflow.planCovers(QStringLiteral("resources.install"),
-                                                   arguments),
-                              "R19b-6 前提：计划没批准时这一步不算计划内");
-                        workflow.approvePlan(true);
-                        check(workflow.planCovers(QStringLiteral("resources.install"),
-                                                  arguments),
-                              "R19b-6 前提：计划批准后这一发正是计划里的那一步");
+                                const QJsonObject arguments{
+                                    {QStringLiteral("kind"), QStringLiteral("mod")},
+                                    {QStringLiteral("projectId"), projectId}};
+                                AgentWorkflow workflow;
+                                workflow.setSkill(
+                                    AgentSkillRegistry::find(QStringLiteral("general")));
+                                AgentPlanStep step;
+                                step.tool = QStringLiteral("resources.install");
+                                step.arguments = arguments;
+                                // 计划至少要带一步验证（`workflow.submitPlan` 的规矩）。
+                                AgentPlanStep verifyStep;
+                                verifyStep.tool = QStringLiteral("mods.list");
+                                verifyStep.verify = true;
+                                QString planProblem;
+                                check(workflow.submitPlan(QStringLiteral("装上 R19b 计划模组"),
+                                                          {step, verifyStep}, &planProblem),
+                                      QStringLiteral("R19b-6（%1）前提：计划提交得上去")
+                                          .arg(tierLabel)
+                                          .toUtf8()
+                                          .constData(),
+                                      planProblem);
+                                check(!workflow.planCovers(QStringLiteral("resources.install"),
+                                                           arguments),
+                                      QStringLiteral("R19b-6（%1）前提：计划没批准时这一步不算计划内")
+                                          .arg(tierLabel)
+                                          .toUtf8()
+                                          .constData());
 
-                        AgentCompositeToolEngine composite;
-                        composite.addEngine(&script.tools());
-                        composite.setWorkflow(&workflow);
-                        QList<AgentToolResult> delivered;
-                        composite.setCompletionSink(
-                            [&delivered](const Agent::ToolCall &,
-                                         const AgentToolResult &result) {
-                                delivered.append(result);
-                            });
-                        Agent::ToolCall call;
-                        call.id = QStringLiteral("r19b-6-install");
-                        call.name = QStringLiteral("resources.install");
-                        call.arguments = arguments;
-                        const AgentToolResult pending = composite.invoke(call);
-                        check(pending.status == AgentToolResult::Status::Pending &&
-                                  pumpUntil([&delivered] { return !delivered.isEmpty(); },
-                                            InstallScript::kWaitMs),
-                              "★ R19b-6 计划内的一发 install 走到了工具层");
-                        const AgentToolResult card =
-                            delivered.isEmpty() ? AgentToolResult{} : delivered.constLast();
-                        check(card.status == AgentToolResult::Status::ApprovalRequired,
-                              "★ R19b-6 计划已经批准，再调 resources.install 仍然出卡",
-                              card.summary);
-                        check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty(),
-                              "★ R19b-6 卡没点之前一个文件都没下");
-                        const AgentToolResult denied = composite.resolveApproval(
-                            card.approval.value(QStringLiteral("approvalId")).toString(), false);
-                        check(denied.status == AgentToolResult::Status::Error,
-                              "R19b-6 这一发点「取消」收干净", denied.summary);
-                        check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty() &&
-                                  !api.requests.contains(
-                                      QStringLiteral("/files/r19b-plan.jar")),
-                              "★ R19b-6 取消之后盘上还是空的",
-                              headlessDirFiles(instanceId, QStringLiteral("mods"))
-                                  .join(QLatin1Char(',')));
-                        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                                AgentCompositeToolEngine composite;
+                                composite.setPermissionMode(mode);
+                                composite.addEngine(&script.tools());
+                                composite.setWorkflow(&workflow);
+                                QList<AgentToolResult> delivered;
+                                composite.setCompletionSink(
+                                    [&delivered](const Agent::ToolCall &,
+                                                 const AgentToolResult &result) {
+                                        delivered.append(result);
+                                    });
+
+                                if (checkUnapprovedFirst) {
+                                    Agent::ToolCall unapprovedCall;
+                                    unapprovedCall.id = QStringLiteral("r19b-6-unapproved-") + tag;
+                                    unapprovedCall.name = QStringLiteral("resources.install");
+                                    unapprovedCall.arguments = arguments;
+                                    const AgentToolResult pendingCard =
+                                        composite.invoke(unapprovedCall);
+                                    check(pendingCard.status == AgentToolResult::Status::Pending &&
+                                              pumpUntil(
+                                                  [&delivered] { return !delivered.isEmpty(); },
+                                                  InstallScript::kWaitMs),
+                                          "★ R19b-6 计划没批准时调 resources.install 走到了工具层");
+                                    const AgentToolResult card = delivered.isEmpty()
+                                                                     ? AgentToolResult{}
+                                                                     : delivered.constLast();
+                                    check(card.status ==
+                                              AgentToolResult::Status::ApprovalRequired,
+                                          "★ R19b-6 计划没批准时（自动审批默认档）仍弹确认卡",
+                                          card.summary);
+                                    check(headlessDirFiles(instanceId, QStringLiteral("mods"))
+                                                  .isEmpty() &&
+                                              !api.requests.contains(filePath),
+                                          "★ R19b-6 计划没批准时一个文件都没下");
+                                    const AgentToolResult denied = composite.resolveApproval(
+                                        card.approval.value(QStringLiteral("approvalId"))
+                                            .toString(),
+                                        false);
+                                    check(denied.status == AgentToolResult::Status::Error &&
+                                              headlessDirFiles(instanceId, QStringLiteral("mods"))
+                                                  .isEmpty() &&
+                                              !api.requests.contains(filePath),
+                                          "★ R19b-6 计划没批准且取消后盘上仍为空", denied.summary);
+                                    delivered.clear();
+                                }
+
+                                workflow.approvePlan(true);
+                                check(workflow.planCovers(QStringLiteral("resources.install"),
+                                                          arguments),
+                                      QStringLiteral("R19b-6（%1）前提：计划批准后这一发正是计划里的那一步")
+                                          .arg(tierLabel)
+                                          .toUtf8()
+                                          .constData());
+
+                                Agent::ToolCall call;
+                                call.id = QStringLiteral("r19b-6-install-") + tag;
+                                call.name = QStringLiteral("resources.install");
+                                call.arguments = arguments;
+                                const AgentToolResult pending = composite.invoke(call);
+                                check(pending.status == AgentToolResult::Status::Pending &&
+                                          pumpUntil([&delivered] { return !delivered.isEmpty(); },
+                                                    InstallScript::kWaitMs),
+                                      QStringLiteral("★ R19b-6（%1）计划批准后 install 异步完成")
+                                          .arg(tierLabel)
+                                          .toUtf8()
+                                          .constData());
+                                const AgentToolResult outcome = delivered.isEmpty()
+                                                                    ? AgentToolResult{}
+                                                                    : delivered.constLast();
+                                bool anyApprovalCard = false;
+                                for (const AgentToolResult &r : delivered) {
+                                    if (r.status == AgentToolResult::Status::ApprovalRequired) {
+                                        anyApprovalCard = true;
+                                        break;
+                                    }
+                                }
+                                check(!anyApprovalCard &&
+                                          outcome.status == AgentToolResult::Status::Ok,
+                                      QStringLiteral("★ R19b-6（%1）计划批准后直接执行，不再弹卡")
+                                          .arg(tierLabel)
+                                          .toUtf8()
+                                          .constData(),
+                                      outcome.summary);
+                                check(headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                                              QStringList{fileName} &&
+                                          readHeadlessFile(QDir(modsOf(instanceId))
+                                                               .filePath(fileName)) == body &&
+                                          !outcome.data.value(QStringLiteral("backupId"))
+                                               .toString()
+                                               .isEmpty(),
+                                      QStringLiteral("★ R19b-6（%1）文件按计划装上且留了备份")
+                                          .arg(tierLabel)
+                                          .toUtf8()
+                                          .constData(),
+                                      headlessDirFiles(instanceId, QStringLiteral("mods"))
+                                          .join(QLatin1Char(',')));
+                                QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                            };
+
+                        runPlanInstallTier(AgentPermissionMode::Auto, QStringLiteral("auto"),
+                                           QStringLiteral("自动审批"),
+                                           /*checkUnapprovedFirst=*/true);
+                        runPlanInstallTier(AgentPermissionMode::Ask, QStringLiteral("ask"),
+                                           QStringLiteral("逐项确认"),
+                                           /*checkUnapprovedFirst=*/false);
+                        runPlanInstallTier(AgentPermissionMode::Full, QStringLiteral("full"),
+                                           QStringLiteral("完全访问"),
+                                           /*checkUnapprovedFirst=*/false);
                     }
 
                     // ---- R19b-7 修复事务进行中调 install：transaction_conflict、不出卡 ----

@@ -117,6 +117,9 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
         bool filterTextsOk = stack != nullptr;
         bool filterGuardOk = stack != nullptr;
         bool filterMaxWidthOk = stack != nullptr;
+        bool versionArrowOk = stack != nullptr;
+        bool filterHeightOk = stack != nullptr;
+        QString filterHeightProblem;
         QString filterRowProblem;
         for (int i = 0; i < keys.size() && stack != nullptr; ++i) {
             // 「游戏」和「服务端」都不是资源搜索页（前者是版本树 + 安装页，后者只有一句
@@ -144,8 +147,7 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
             searchEditsOk = searchEditsOk && search != nullptr && !hint.isEmpty() &&
                             search->placeholderText() == hint && versionCombo != nullptr &&
                             versionCombo->isEditable() && versionCombo->lineEdit() != nullptr &&
-                            versionCombo->placeholderText() ==
-                                MainWindowUI::downloadFilterVersionPlaceholder() &&
+                            versionCombo->placeholderText().isEmpty() &&
                             // 可输入的框上"回车就把框里的字追进清单"这条**必须**关掉
                             // （Qt 的默认 InsertAtBottom：手打一个版本号按一次回车就多一条，
                             // 而追进去的那一项永远也搜不出东西来）。行为那一半在
@@ -166,7 +168,9 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
             treeShapeOk = treeShapeOk && delegate != nullptr &&
                           delegate->iconSize() == MainWindowUI::resourceTreeIconSize() &&
                           delegate->rowIconSize() == MainWindowUI::resourceTreeIconSize() &&
-                          delegate->leafArrow() && delegate->leafVerb() == QStringLiteral("下载");
+                          delegate->leafArrow() && delegate->leafVerb() == QStringLiteral("下载") &&
+                          tree->hasMouseTracking() && tree->viewport() != nullptr &&
+                          tree->viewport()->hasMouseTracking();
             treesOk = treesOk && treeShapeOk;
 
             // ③ 筛子那一行：该有的那几件按名字数一遍
@@ -251,12 +255,77 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
                                        MainWindowUI::downloadFilterMinimumContentsLength();
             }
 
+            // 版本框行尾有个展开箭头，点它弹出版本清单（可编辑框点框内是输入，样式表又没有 drop-down 区）。
+            if (versionCombo != nullptr && versionCombo->lineEdit() != nullptr) {
+                const QList<QAction *> actions = versionCombo->lineEdit()->actions();
+                const bool hadItems = versionCombo->count() > 0;
+                if (!hadItems) versionCombo->addItem(QStringLiteral("1.21.4"));
+                if (actions.size() == 1) actions.first()->trigger();
+                versionArrowOk = versionArrowOk && actions.size() == 1 && versionCombo->view()->isVisible();
+                versionCombo->hidePopup();
+                if (!hadItems) versionCombo->clear();
+            } else {
+                versionArrowOk = false;
+            }
+
+            // 筛选框和搜索栏一样高（可见外框的像素对齐在 UiThemePaletteChecks 里量）；标签和框垂直居中；
+            // 筛选行与下面的列表之间留得出间距。
+            if (search != nullptr && tree != nullptr) {
+                stack->setCurrentIndex(i);
+                QApplication::processEvents();
+                for (const QString &comboName : comboNames) {
+                    QComboBox *combo = page->findChild<QComboBox *>(comboName);
+                    if (combo == nullptr || combo->height() != search->height()) {
+                        filterHeightOk = false;
+                        filterHeightProblem = QStringLiteral("%1 %2：框 %3、搜索栏 %4")
+                                                  .arg(key, comboName)
+                                                  .arg(combo != nullptr ? combo->height() : -1)
+                                                  .arg(search->height());
+                    }
+                    // 标签和框垂直居中对齐：框左边紧挨着的那个 QLabel 与它同一条水平中线。
+                    if (combo != nullptr && combo->isVisible()) {
+                        const QPoint comboTop = combo->mapTo(page, QPoint());
+                        for (const QLabel *label : page->findChildren<QLabel *>()) {
+                            if (!label->isVisible()) continue;
+                            const QPoint labelTop = label->mapTo(page, QPoint());
+                            const int space = comboTop.x() - (labelTop.x() + label->width());
+                            if (space < 0 || space > 8 || qAbs(labelTop.y() - comboTop.y()) > 20) continue;
+                            if (qAbs((labelTop.y() + label->height() / 2) - (comboTop.y() + combo->height() / 2)) > 1) {
+                                filterHeightOk = false;
+                                filterHeightProblem = QStringLiteral("%1 %2 的标签没有和框垂直居中").arg(key, comboName);
+                            }
+                        }
+                    }
+                }
+                // 筛选框下沿到列表上沿至少留 16px（搜索栏到筛选行之间是 10px 间距 + 3px 透明边）。
+                const QComboBox *firstCombo = page->findChild<QComboBox *>(comboNames.first());
+                const int gap = firstCombo == nullptr ? -1
+                                                      : tree->mapTo(page, QPoint()).y() -
+                                                            (firstCombo->mapTo(page, QPoint()).y() + firstCombo->height());
+                if (gap < 16) {
+                    filterHeightOk = false;
+                    filterHeightProblem = QStringLiteral("%1 筛选框到列表的间距 %2").arg(key).arg(gap);
+                }
+                stack->setCurrentIndex(MainWindowUI::downloadCategoryGameIndex());
+            }
+
             pagesOk = pagesOk && search != nullptr && tree != nullptr;
         }
+        check(filterHeightOk, "资源页筛选行：版本 / 加载器 / 来源 / 类型四个下拉框和搜索栏同高、标签与框垂直居中、筛选行与列表之间有间距",
+              filterHeightProblem);
+        check(versionArrowOk, "资源页的「版本」框行尾有展开箭头，点它弹出版本清单（下拉 + 手输两样都行）");
         check(pagesOk, "其余几页每页都有一个搜索框 + 一棵资源树（点进去不是一片空白）");
         check(searchEditsOk,
               "几页的名称框提示文字就是这一页那一句，版本那一格可编辑（能自己打）、而且回车"
               "**不往清单里追项**（InsertPolicy 是 NoInsert）");
+        {
+            // 游戏栏搜索框右边不再有「全部 / 正式版 / 快照 / 远古版」那组筛选（和下面的分组重复）。
+            QWidget *gamePage = stack != nullptr ? stack->widget(MainWindowUI::downloadCategoryGameIndex()) : nullptr;
+            bool hasSegment = false;
+            for (QPushButton *button : (gamePage != nullptr ? gamePage->findChildren<QPushButton *>() : QList<QPushButton *>()))
+                hasSegment = hasSegment || button->property("wtfmlSegment").toBool();
+            check(gamePage != nullptr && !hasSegment, "游戏栏版本树上方没有分段筛选条（只剩搜索框）");
+        }
         check(treesOk, "那几页那棵树：表头藏着、根不装饰、一列、用同一个代理、图标 32、叶子画箭头");
         check(filterRowsOk,
               "那一行筛子上的控件一个不多一个不少（模组加载器只在模组页、导入口只在整合包页）",

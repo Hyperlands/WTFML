@@ -24,40 +24,38 @@
 #include <QTimer>
 #include <QUuid>
 
-using namespace AgentControllerInternals;
+#include <utility>
 
-bool AgentController::startHudSession() {
-    // 空会话复用与新建都走「新对话」那条路（`ensureBlankSession()`）；在飞的那一段先停。
-    if (!ensureBlankSession()) return false;
-    m_hudSessionId = m_session.meta.id;
-    updateHeader();
-    refreshSessions();
-    return true;
-}
+using namespace AgentControllerInternals;
 
 void AgentController::sendFromHud(const QString &text) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() || m_loop->busy()) return;
-    // 会话生命周期（§4.1）：HUD 这一段还活着就接着用，走到终态之后 B7 会 `endHudSession()`，
-    // 下一次提交因此另起一条。
-    if (!isHudSession() && !startHudSession()) return;
-    // HUD 的每一句话都走「启动游戏」：不进模式胶囊（P4），也不锁实例（§5.2）。
-    const AgentSkill play = AgentSkillRegistry::find(QStringLiteral("play"));
-    if (play.id.isEmpty() || !play.promptAvailable()) {
-        logPromptProblem(play);
+    // #317 E6：HUD 跟随智能体页当前会话。无会话时新建一条；当前会话不可用（加密未解锁、
+    // 已归档、损坏等）时另建空会话并切过去，在 HUD 出一行「已新建对话。」。
+    if (m_session.meta.id.isEmpty()) {
+        if (!ensureBlankSession(/*resetHud=*/false)) return;
+        updateHeader();
+        refreshSessions();
+    } else if (!isCurrentSessionUsable()) {
+        m_session = {};
+        if (!ensureBlankSession(/*resetHud=*/false)) return;
+        updateHeader();
+        refreshSessions();
+        emit hudNotice(QCoreApplication::translate("AgentController", "已新建对话。"));
+    }
+    // 去模式之后 HUD 不再切技能：同一套工具、同一份系统提示。常驻提示词不可用时照旧报错。
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
         const QString notice = QCoreApplication::translate(
-            "AgentController", "「启动游戏」模式的提示词不可用，请重启启动器后再试。");
+            "AgentController", "智能体的提示词不可用，请重启启动器后再试。");
         if (m_page != nullptr) m_page->showNotice(notice);
-        if (isHudSession()) emit hudFailed(notice);  // 否则 HUD 停在「正在想」
+        emit hudFailed(notice);  // 否则 HUD 停在「正在想」
         return;
     }
-    if (m_workflow.skill().id != play.id) {
-        m_workflow.setSkill(play);
-        // HUD 新开 play 会话归入 new_session：旧会话的计划与 Auto-safe 不带进来。
-        startIncident(AgentRepairState::Reason::kNewSession);
-    }
-    m_session.meta.skill = play.id;
-    applySkillToLoop();
+    // HUD 的每条消息都带 Surface 提示；play 手册只在没加载过时附一次（#317 E3）。
+    m_pendingHudMessage = true;
+    m_pendingAttachSkills.append(QStringLiteral("play"));
     refreshChipBar();
     onSend(trimmed);
 }
@@ -66,21 +64,24 @@ void AgentController::onSend(const QString &text) {
     if (m_loop->busy()) return;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) return;
+    // 这两个标记只对**这一条**消息有效：HUD 的 Surface 行与待附带的 skill（#317 E3）。
+    const bool fromHud = std::exchange(m_pendingHudMessage, false);
+    QStringList attachSkills = std::exchange(m_pendingAttachSkills, QStringList{});
 
     refreshApiState();
     const QString problem = configurationProblem();
     if (!problem.isEmpty()) {
         if (m_page != nullptr) m_page->showNotice(problem);
-        if (isHudSession()) emit hudFailed(problem);
+        emit hudFailed(problem);
         openSettings();
         return;
     }
     if (!m_workflow.skill().promptAvailable()) {
         logPromptProblem(m_workflow.skill());
         const QString notice = QCoreApplication::translate(
-            "AgentController", "当前模式的提示词不可用，请重启启动器后再试。");
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。");
         if (m_page != nullptr) m_page->showNotice(notice);
-        if (isHudSession()) emit hudFailed(notice);
+        emit hudFailed(notice);
         return;
     }
     if (m_session.meta.id.isEmpty()) {
@@ -91,10 +92,8 @@ void AgentController::onSend(const QString &text) {
             return;
         }
         m_session = created;
-        // 新会话从一次新的处置开始。会话建出来之前打开的 Auto-safe 属于这一次处置
-        // （那时候还没有上一次处置可以作废），别在这里关掉它；授权里空着的 sessionId
-        // 在这里认领新会话 —— 不认领的话，附着在旧会话上的复核会让它第一发工具调用就失效。
-        startIncident(AgentRepairState::Reason::kNewSession, /*keepAutoSafe=*/true);
+        // 新会话从一次新的处置开始，并按当前权限档同步 Auto-safe 认领新会话。
+        startIncident(AgentRepairState::Reason::kNewSession);
         if (m_autoSafe.adoptSession(m_session.meta.id)) syncAutoSafeContext();
     }
 
@@ -131,6 +130,22 @@ void AgentController::onSend(const QString &text) {
         AgentRepairState::attachResumeNotice(&user, m_pendingResume, transaction.first,
                                              transaction.second);
         m_pendingResume = AgentRepairState::State{};
+    }
+    // HUD 的固定提示：只进 `modelContext`，不动系统提示，对前缀缓存无影响（#317 A.2）。
+    if (fromHud) {
+        user.modelContext += QStringLiteral(
+            "\nSurface: HUD (small window). Keep replies to at most two short sentences.");
+    }
+    // 旧会话：处置有 crashKey、但 crash-rescue 还没加载过（卡片转发前建的会话、或旧版本写下的
+    // 会话）。附一次就记进 loadedSkills，之后不再重复（#317 E3）。
+    const AgentRepairState::State repairState =
+        m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
+    if (!repairState.crashKey.isEmpty() &&
+        !repairState.loadedSkills.contains(QStringLiteral("crash-rescue"))) {
+        attachSkills << QStringLiteral("crash-rescue") << QStringLiteral("repair-plan");
+    }
+    if (m_execution != nullptr && !attachSkills.isEmpty()) {
+        m_execution->attachSkillsToUserMessage(&user, attachSkills);
     }
     user.status = Agent::MessageStatus::Complete;
     user.createdAt = QDateTime::currentDateTimeUtc();
@@ -177,7 +192,7 @@ void AgentController::onStop() {
     setPageStreaming(false);
     const QString notice = QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。");
     if (m_page != nullptr) m_page->showNotice(notice);
-    if (isHudSession()) emit hudNotice(notice);
+    emit hudNotice(notice);
     refreshSessions();
 }
 
@@ -207,15 +222,6 @@ void AgentController::notePlayOutcome(const QString &sessionId, const QString &t
     }
     upsertAssistant(note);
     flushSave(true);
-}
-
-bool AgentController::showHudSession() {
-    if (m_hudSessionId.isEmpty()) return false;
-    if (m_session.meta.id != m_hudSessionId) {
-        selectSession(m_hudSessionId);
-        refreshSessions();
-    }
-    return true;
 }
 
 void AgentController::onRetry(const QString &messageId) {

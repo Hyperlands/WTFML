@@ -115,6 +115,24 @@ struct ToolCard {
     ToolCardStatus status = ToolCardStatus::Pending;
     /// 该工具风险是否可能改动状态（不是 ReadOnly / NetworkRead，含 ExternalMcp）。
     bool mutating = false;
+    /// 重绘会话时插在哪条可见消息之后；空 = 追加到流末尾（兼容旧数据）。
+    QString afterMessageId;
+};
+
+/// 完全访问档自动执行后的只读通知卡（#317 E5）：工具显示名、摘要、可选还原按钮与状态。
+struct AutoExecutedCard {
+    QString id;
+    QString toolName;
+    QString displayName;
+    QString summary;
+    /// 还原按钮文案（「还原」/「撤销安装」/「删除此实例」）；不可还原时为空。
+    QString undoLabel;
+    bool canUndo = false;
+    bool undone = false;
+    /// 还原失败时显示在卡片上的原因；空则隐藏。
+    QString errorText;
+    /// 重绘会话时插在哪条可见消息之后（若有同 id 工具卡则优先紧跟该工具卡后）。
+    QString afterMessageId;
 };
 
 }  // namespace AgentView

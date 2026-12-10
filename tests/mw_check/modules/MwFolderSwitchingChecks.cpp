@@ -155,7 +155,7 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                     }
                 }
                 // 数的是**实例条目**（instanceItemsOf 跳过组头）。沙盒里本来没有
-                // wtfml.folders，开这个窗的时候产品把那五个默认组种了进去
+                // wtfml.folders，开这个窗的时候产品把那六个默认组种了进去
                 // （用户要的那五个），于是树是**分组**的 —— 三个实例一条不少，
                 // 只是各挂在「可安装mod」/「原版」底下。
                 const QList<QTreeWidgetItem *> unsorted = instanceItemsOf(instances);

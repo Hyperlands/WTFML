@@ -39,12 +39,18 @@ inline QJsonObject normalized(const QJsonObject &stored, const QStringList &opti
     return out;
 }
 
+/// 单页是否应当出现在导航与「显示页面」勾选态里：版本支持（可用）且未被用户关闭。
+inline bool isShown(const QString &key, const QHash<QString, bool> &available,
+                    const QJsonObject &overrides) {
+    return available.value(key, true) && overrides.value(key).toBool(true);
+}
+
 /// 左栏那一列该摆哪些键：钉死的在前；可选的只留"这一页可用 **且** 没被勾掉"的。
 inline QStringList visible(const QStringList &pinnedKeys, const QStringList &optionalKeys,
                            const QHash<QString, bool> &available, const QJsonObject &overrides) {
     QStringList out = pinnedKeys;
     for (const QString &key : optionalKeys) {
-        if (available.value(key, true) && overrides.value(key).toBool(true)) {
+        if (isShown(key, available, overrides)) {
             out.append(key);
         }
     }

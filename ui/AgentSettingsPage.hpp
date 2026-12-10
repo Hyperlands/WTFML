@@ -59,7 +59,7 @@ public:
     void setModelsNote(const QString &text, bool error = false);
     /// 列模型失败：清掉拉到的列表（回落内置清单），把原因按错误显示。
     void setModelsError(const QString &reason);
-    /// 当前选中的模型 id：下拉模式取选中项，手填模式取输入框。
+    /// 当前选中的模型 id：下拉框取选中项，手填取输入框。
     QString currentModelId() const;
 
 signals:

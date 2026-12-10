@@ -19,9 +19,11 @@
 #include "util/AppPaths.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
 
@@ -34,6 +36,7 @@ AgentApprovalPolicy::Context policyContext(const AgentToolContext &context, bool
     policy.sessionId = context.sessionId;
     policy.instanceId = context.instanceId;
     policy.strictEgress = strictEgress;
+    policy.permissionMode = context.permissionMode;
     policy.checkPreconditions = false;
     return policy;
 }
@@ -765,20 +768,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             record.id, verified ? QStringLiteral("installed") : QStringLiteral("failed"),
             verified ? QString() : verifyProblem, nullptr);
         if (!verified && !expectedId.isEmpty()) {
-            // 扁平版本目录（没有 `inheritsFrom`）不是“坏了”，是另一条路（#303）：回可行动的
-            // `invalid_arguments` 并说清续着做，而不是把一条模型无法自纠的 `integrity_failure` 丢回去。
-            if (flatJson) {
-                return errorResult(
-                    Agent::ErrorKind::ToolError,
-                    QCoreApplication::translate(
-                        "AgentLauncherTools",
-                        "已有扁平版本目录 %1（版本 json 没有 inheritsFrom，自带客户端与库，"
-                        "不需要继承父版本）。它不能当加载器目录挂到实例上：要挂的话请直接调 "
-                        "loader.attach(loaderId=\"%1\")；要一个能继承原版的加载器目录，就清掉旧目录"
-                        "后重装。")
-                        .arg(expectedId),
-                    QStringLiteral("invalid_arguments"));
-            }
+            // 扁平版本目录（没有 `inheritsFrom`）现在是**合法形态**：核对通过就是装好了，
+            // 结果里把 `layout` 告诉模型。只有真的缺东西才往下走清理那一路。
             // 其他地方核对不过：这次装出来的半成品版本目录不再留着，下一轮才不会撞到残缺目录。
             QString removed;
             if (mayOwnTarget && installedId == expectedId &&
@@ -805,11 +796,18 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         out.summary = QCoreApplication::translate("AgentLauncherTools",
                                                   "已装好加载器 %1 %2；要用它请再调 loader.attach。")
                           .arg(pending.loaderKind, pending.loaderVersion);
+        const QString finalLoaderId = !installedId.isEmpty() ? installedId : expectedId;
         out.data = QJsonObject{
             {QStringLiteral("loaderKind"), pending.loaderKind},
             {QStringLiteral("loaderVersion"), pending.loaderVersion},
             {QStringLiteral("minecraftVersion"), pending.minecraftVersion},
             {QStringLiteral("targetVersionId"), expectedId},
+            {QStringLiteral("installedLoaderId"), finalLoaderId},
+            // 装出来的目录是哪种形状：扁平自包含（flat）还是继承型薄壳（inherited）。
+            // `loader.attach` 按这个分两条路走，模型看得到就知道下一步会发生什么。
+            {QStringLiteral("layout"), flatJson ? QStringLiteral("flat")
+                                                : QStringLiteral("inherited")},
+            {QStringLiteral("createdNewDir"), mayOwnTarget},
             {QStringLiteral("installRecordId"), record.id},
             {QStringLiteral("verified"), verified},
             {QStringLiteral("attached"), false},
@@ -827,16 +825,78 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         return out;
     }
     case Pending::Kind::LoaderRollback: {
+        const AgentLoaderTransaction::Record record =
+            AgentLoaderTransaction::load(pending.recordId);
+        // 写回前先给当前 versions/<id>/<id>.json 存一份可校验快照，保证完全访问下可一键还原。
+        QString preRollbackRecordId;
+        if (!record.id.isEmpty() && !record.relativeJsonPath.isEmpty()) {
+            const QString target = AppPaths::minecraftDir() + QLatin1Char('/') +
+                                   record.relativeJsonPath;
+            QFile current(target);
+            const bool currentExists = current.open(QIODevice::ReadOnly);
+            const QByteArray currentBytes = currentExists ? current.readAll() : QByteArray();
+            if (currentExists) current.close();
+            const QString currentSha =
+                currentExists
+                    ? QString::fromLatin1(
+                          QCryptographicHash::hash(currentBytes, QCryptographicHash::Sha256)
+                              .toHex())
+                    : QString();
+            const bool willModify = record.oldSha256.isEmpty()
+                                        ? currentExists
+                                        : (!currentExists || currentSha != record.oldSha256);
+            if (willModify) {
+                QString currentLoaderId;
+                if (currentExists) {
+                    currentLoaderId = QJsonDocument::fromJson(currentBytes)
+                                          .object()
+                                          .value(QStringLiteral("inheritsFrom"))
+                                          .toString();
+                }
+                // 记录里还有哪几份（meta / 客户端 jar）就一并存 pre-image：
+                // 扁平实例的回滚会动那几份，只存 json 的话「撤销回滚」还原不回去。
+                QList<AgentLoaderTransaction::FilePreImage> extras;
+                for (const AgentLoaderTransaction::ExtraFile &file : record.extraFiles) {
+                    AgentLoaderTransaction::FilePreImage image;
+                    image.relativePath = file.relativePath;
+                    QFile extra(AppPaths::minecraftDir() + QLatin1Char('/') + file.relativePath);
+                    if (extra.open(QIODevice::ReadOnly)) {
+                        image.bytes = extra.readAll();
+                        image.existed = true;
+                        extra.close();
+                    }
+                    extras.append(image);
+                }
+                AgentLoaderTransaction::Record preRecord;
+                QString prepProblem;
+                if (!AgentLoaderTransaction::prepare(record.instanceId, record.relativeJsonPath,
+                                                     currentBytes, currentExists, extras,
+                                                     currentLoaderId,
+                                                     record.oldLoaderId, &preRecord,
+                                                     &prepProblem)) {
+                    return errorResult(Agent::ErrorKind::ToolError, prepProblem,
+                                       QStringLiteral("integrity_failure"));
+                }
+                // 标为 pre_rollback：不干扰 latestForInstance()，但 restore(preRollbackRecordId) 可还原。
+                AgentLoaderTransaction::setState(preRecord.id, QStringLiteral("pre_rollback"),
+                                                 QString(), nullptr);
+                preRollbackRecordId = preRecord.id;
+            }
+        }
         bool already = false;
         QString problem;
         if (!AgentLoaderTransaction::restore(pending.recordId, &already, &problem)) {
+            if (!preRollbackRecordId.isEmpty()) {
+                AgentLoaderTransaction::setState(preRollbackRecordId, QStringLiteral("failed"),
+                                                 problem, nullptr);
+            }
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("not_found"));
         }
-        const AgentLoaderTransaction::Record record =
-            AgentLoaderTransaction::load(pending.recordId);
         AgentLoaderTransaction::setState(pending.recordId, QStringLiteral("rolled_back"), QString(),
                                          nullptr);
+        // 盘上那几份换回去了：宿主的 json / meta 缓存要丢掉，否则界面与启动参数还按新 json 算。
+        if (m_host != nullptr) m_host->invalidateVersionCache(record.instanceId);
         AgentToolResult out;
         out.status = AgentToolResult::Status::Ok;
         out.summary = already
@@ -844,17 +904,24 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                                         "已经恢复过了（状态一致，无需再改）。")
                           : QCoreApplication::translate("AgentLauncherTools",
                                                         "已恢复原加载器配置；共享文件未删除。");
-        // 回滚只恢复那一个文件；加载器目录与 libraries 一律保留（可能被别人共享）。
+        // 回滚只恢复记录里那几份文件（json / meta / 客户端 jar）；加载器目录与 libraries
+        // 一律保留（可能被别人共享）。
+        QJsonArray restored{QStringLiteral("versions/%1/%1.json").arg(record.instanceId)};
+        for (const AgentLoaderTransaction::ExtraFile &file : record.extraFiles) {
+            restored.append(file.relativePath);
+        }
         out.data = QJsonObject{
             {QStringLiteral("success"), true},
             {QStringLiteral("alreadyMatched"), already},
-            {QStringLiteral("restored"),
-             QJsonArray{QStringLiteral("versions/%1/%1.json").arg(record.instanceId)}},
+            {QStringLiteral("restored"), restored},
             {QStringLiteral("retained"),
              QJsonArray{QStringLiteral("versions/%1/").arg(record.newLoaderId),
                         QStringLiteral("libraries/")}},
             {QStringLiteral("cleanupRequired"), false},
             {QStringLiteral("recordId"), record.id}};
+        if (!preRollbackRecordId.isEmpty()) {
+            out.data.insert(QStringLiteral("preRollbackRecordId"), preRollbackRecordId);
+        }
         return out;
     }
     case Pending::Kind::ResourceInstall:

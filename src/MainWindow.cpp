@@ -369,6 +369,9 @@ MainWindow::MainWindow(QWidget *parent)
             }
             return list;
         });
+        // #317 E5：「已自动执行」卡的「删除此实例」必须走启动器现有删除流程（含确认框与占用闸）。
+        m_agentController->setDeleteInstanceHandler(
+            [this](const QString &instanceId) { return confirmDeleteInstance(instanceId); });
         connect(m_ui->getTabWidget(), &QTabWidget::currentChanged, m_agentController,
                 [this](int index) {
                     if (index != MainWindowUI::agentTabIndex()) {
@@ -411,7 +414,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_downloadQueue = new DownloadQueueController(*this);
     // #130：智能体控制器建得比任务中心早，账本在这里补接。
     if (m_agentController != nullptr) m_agentController->setTaskManager(m_activityCenter->tasks());
-    // 「启动游戏」模式（HUD 输入框交给 play 技能）：宿主接到实例清单、启动与那两条安装入口上；
+    // play 技能（「启动游戏」，HUD 输入框交给它）：宿主接到实例清单、启动与那两条安装入口上；
     // 「确认一次就装完再启动」那一条只放内存（方案 §6.1、§6.3）。
     m_playAfterInstall = new PlayAfterInstall(this);
     m_playAfterInstall->setTaskManager(m_activityCenter->tasks());
@@ -1120,10 +1123,6 @@ MainWindow::MainWindow(QWidget *parent)
                 launchInstance(key);
                 return;
             }
-            // Select = 设为当前实例。
-            QComboBox *combo = m_ui->getInstalledVersionCombo();
-            const int row = combo == nullptr ? -1 : combo->findData(key);
-            if (row >= 0) combo->setCurrentIndex(row);
         });
     // ---------- 主页「每日一言」 ----------
     // 建在 setupConnections() 之前：设置页那个开关的槽要它。取句全在后台异步，

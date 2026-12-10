@@ -483,12 +483,16 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentApprovalPolicy</name>
         <message>
-            <source>当前模式下不能执行此操作。</source>
-            <translation>This action isn't allowed in the current mode.</translation>
+            <source>诊断命令未开启。</source>
+            <translation>Diagnostic commands are off.</translation>
         </message>
         <message>
-            <source>当前为只读模式，不能修改。</source>
-            <translation>Changes aren't allowed in read-only mode.</translation>
+            <source>未配置联网搜索。</source>
+            <translation>Web search isn't configured.</translation>
+        </message>
+        <message>
+            <source>当前会话只读，不能修改。</source>
+            <translation>This session is read-only; changes aren't allowed.</translation>
         </message>
         <message>
             <source>前面的步骤已失败，暂时不能继续修改。</source>
@@ -720,12 +724,20 @@ Select "Sign out" to try again.</translation>
             <translation>Auto-safe denied: %1</translation>
         </message>
         <message>
-            <source>当前模式（%1）不允许调用 %2。</source>
-            <translation>Current mode (%1) doesn't allow calling %2.</translation>
+            <source>诊断命令未开启：需在智能体设置中打开「允许诊断命令」。</source>
+            <translation>Diagnostic commands are off: turn on Allow diagnostic commands in the assistant settings.</translation>
         </message>
         <message>
-            <source>当前模式（%1）为只读，不能执行写操作。</source>
-            <translation>Current mode (%1) is read-only; write actions aren't allowed.</translation>
+            <source>未配置联网搜索端点（SearXNG），联网工具不可用。</source>
+            <translation>No web search endpoint (SearXNG) is configured, so web tools aren't available.</translation>
+        </message>
+        <message>
+            <source>此工具在当前会话中不可用。</source>
+            <translation>This tool isn't available in this session.</translation>
+        </message>
+        <message>
+            <source>当前会话为只读，不能执行写操作。</source>
+            <translation>This session is read-only; write actions aren't allowed.</translation>
         </message>
         <message>
             <source>计划已停在这一步，不能再写入：%1</source>
@@ -750,6 +762,62 @@ Select "Sign out" to try again.</translation>
     </context>
     <context>
         <name>AgentController</name>
+        <message>
+            <source>还原</source>
+            <translation>Restore</translation>
+        </message>
+        <message>
+            <source>撤销安装</source>
+            <translation>Undo install</translation>
+        </message>
+        <message>
+            <source>删除此实例</source>
+            <translation>Delete instance</translation>
+        </message>
+        <message>
+            <source>已自动执行：%1</source>
+            <translation>Auto-executed: %1</translation>
+        </message>
+        <message>
+            <source>已新建对话。</source>
+            <translation>Started a new chat.</translation>
+        </message>
+        <message>
+            <source>备份恢复入口不可用。</source>
+            <translation>Backup restore isn't available.</translation>
+        </message>
+        <message>
+            <source>缺少可还原的备份编号。</source>
+            <translation>Missing backup ID to restore.</translation>
+        </message>
+        <message>
+            <source>还原备份失败。</source>
+            <translation>Couldn't restore backup.</translation>
+        </message>
+        <message>
+            <source>缺少加载器快照记录。</source>
+            <translation>Missing loader snapshot record.</translation>
+        </message>
+        <message>
+            <source>还原加载器配置失败。</source>
+            <translation>Couldn't restore loader configuration.</translation>
+        </message>
+        <message>
+            <source>缺少要撤销的加载器目录。</source>
+            <translation>Missing loader folder to undo.</translation>
+        </message>
+        <message>
+            <source>无法撤销安装：目标加载器目录不存在或已变更。</source>
+            <translation>Can't undo install: target loader folder is missing or changed.</translation>
+        </message>
+        <message>
+            <source>缺少要删除的实例名称。</source>
+            <translation>Missing instance name to delete.</translation>
+        </message>
+        <message>
+            <source>实例删除入口不可用。</source>
+            <translation>Instance deletion isn't available.</translation>
+        </message>
         <message>
             <source>回复达到单次输出上限被截断，已保留收到的部分。可在「API 与模型设置」里调大「单次最多输出」后重试。</source>
             <translation>The reply hit the max output limit and was cut off; the part received is kept. Raise "Max output tokens" in API and model settings, then retry.</translation>
@@ -875,10 +943,6 @@ Select "Sign out" to try again.</translation>
             <translation>Couldn't save instance lock setting: %1</translation>
         </message>
         <message>
-            <source>崩溃急救模式的提示词不可用，请重启启动器后再试。</source>
-            <translation>The Crash rescue prompt isn't available; restart the launcher and try again.</translation>
-        </message>
-        <message>
             <source>「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
 
 %2</source>
@@ -895,12 +959,8 @@ Select "Sign out" to try again.</translation>
             <translation>Confirm each step</translation>
         </message>
         <message>
-            <source>「启动游戏」模式的提示词不可用，请重启启动器后再试。</source>
-            <translation>The Launch Game prompt is unavailable. Restart the launcher and try again.</translation>
-        </message>
-        <message>
-            <source>当前模式的提示词不可用，请重启启动器后再试。</source>
-            <translation>The prompt for the current mode isn't available; restart the launcher and try again.</translation>
+            <source>智能体提示词不可用，请重启启动器后再试。</source>
+            <translation>The Agent prompt isn't available; restart the launcher and try again.</translation>
         </message>
         <message>
             <source>是否开启 Auto-safe</source>
@@ -1095,10 +1155,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>崩溃急救 · %1</source>
             <translation>Crash rescue · %1</translation>
-        </message>
-        <message>
-            <source>Auto-safe 在启动游戏模式里不可用。</source>
-            <translation>Auto-safe is not available in Play mode.</translation>
         </message>
         <message>
             <source>等待事务</source>
@@ -2505,10 +2561,6 @@ Location: %4
             <translation>Repair transaction %1 in progress; install with mods.installFix inside the transaction and pass workspaceId instead of writing to the original instance.</translation>
         </message>
         <message>
-            <source>崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，再在事务里用 mods.installFix 并带 workspaceId。</source>
-            <translation>Crash Rescue mode can't install into the original instance: open a transaction with repair.begin, then use mods.installFix inside it with workspaceId.</translation>
-        </message>
-        <message>
             <source>安装已取消。</source>
             <translation>Installation canceled.</translation>
         </message>
@@ -3773,7 +3825,50 @@ Location: %4
         </message>
     </context>
     <context>
+        <name>AgentAutoExecutedCard</name>
+        <message>
+            <source>已自动执行</source>
+            <translation>Auto-executed</translation>
+        </message>
+        <message>
+            <source>还原</source>
+            <translation>Restore</translation>
+        </message>
+        <message>
+            <source>已还原</source>
+            <translation>Restored</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentPage</name>
+        <message>
+            <source>逐项确认</source>
+            <translation>Ask every time</translation>
+        </message>
+        <message>
+            <source>除只读查询和已批准的计划外，每项操作都先询问。</source>
+            <translation>Ask before every action except read-only queries and approved plan steps.</translation>
+        </message>
+        <message>
+            <source>自动审批</source>
+            <translation>Auto-approve</translation>
+        </message>
+        <message>
+            <source>在隔离副本中修改、测试和查询平台时自动执行，改动原实例前询问。</source>
+            <translation>Run isolated copy edits, test launches, and platform queries automatically; ask before changing the original instance.</translation>
+        </message>
+        <message>
+            <source>完全访问</source>
+            <translation>Full access</translation>
+        </message>
+        <message>
+            <source>提交修改、安装资源、新建实例也自动执行；执行前自动备份，可随时还原。</source>
+            <translation>Also commit changes, install resources, and create instances automatically; back up beforehand so you can restore anytime.</translation>
+        </message>
+        <message>
+            <source>权限档：%1</source>
+            <translation>Permission tier: %1</translation>
+        </message>
         <message>
             <source>新建会话</source>
             <translation>New chat</translation>
@@ -5131,8 +5226,8 @@ Start a new chat for each separate problem.</translation>
     <context>
         <name>AgentSkill</name>
         <message>
-            <source>自由对话</source>
-            <translation>Free chat</translation>
+            <source>智能体</source>
+            <translation>Assistant</translation>
         </message>
         <message>
             <source>主入口：除启动游戏外的全部内置工具，写操作逐次确认，多步修复可先提交计划一次批准。</source>
@@ -5684,12 +5779,12 @@ Start a new chat for each separate problem.</translation>
             <translation>%1 cannot be a workflow tool.</translation>
         </message>
         <message>
-            <source>%1 的工具 %2 不在当前模式白名单内。</source>
-            <translation>%1 tool %2 isn't allowed in current mode.</translation>
+            <source>%1 的工具 %2 在当前会话中不可用。</source>
+            <translation>%1 tool %2 isn't available in this session.</translation>
         </message>
         <message>
-            <source>%1 为写操作，当前模式仅限只读。</source>
-            <translation>%1 is a write action; current mode is read-only.</translation>
+            <source>%1 为写操作，当前会话仅限只读。</source>
+            <translation>%1 is a write action; this session is read-only.</translation>
         </message>
         <message>
             <source>%1：%2</source>
@@ -9342,8 +9437,8 @@ Instance is ready; preset partially applied:
     <context>
         <name>DownloadFilterController</name>
         <message>
-            <source>全部来源</source>
-            <translation>All sources</translation>
+            <source>全部</source>
+            <translation>All</translation>
         </message>
         <message>
             <source>正在重新获取游戏版本列表…</source>
@@ -11142,6 +11237,14 @@ Restore defaults?</translation>
         <message>
             <source>描述想玩的版本或整合包…</source>
             <translation>Describe the version or modpack you want to play…</translation>
+        </message>
+        <message>
+            <source>输入版本名或版本号</source>
+            <translation>Enter version name or number</translation>
+        </message>
+        <message>
+            <source>没有匹配的实例</source>
+            <translation>No matching instances</translation>
         </message>
         <message>
             <source>停止</source>
@@ -13794,6 +13897,10 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Legacy</translation>
         </message>
         <message>
+            <source>愚人节版</source>
+            <translation>April Fools</translation>
+        </message>
+        <message>
             <source>无法打开 %1，分组设置未保存。</source>
             <translation>Can't open %1; group settings weren't saved.</translation>
         </message>
@@ -14978,6 +15085,18 @@ In-place upgrade keeps all user files.</translation>
         <message>
             <source>、</source>
             <translation>, </translation>
+        </message>
+        <message>
+            <source>启动包装器</source>
+            <translation>Launch wrapper</translation>
+        </message>
+        <message>
+            <source>在 Java 命令前插入，留空表示不包装。</source>
+            <translation>Prepended to the Java command. Leave empty for no wrapper.</translation>
+        </message>
+        <message>
+            <source>含空格的路径要加双引号；参数里不能带双引号。留空表示不包装。</source>
+            <translation>Quote paths that contain spaces. Wrapper arguments cannot contain double quotes. Leave empty for no wrapper.</translation>
         </message>
     </context>
     <context>
@@ -16595,6 +16714,14 @@ Re-import the modpack with the same instance name to resume downloading.</transl
             <translation>Could not refresh the sign-in token (%1); starting offline instead.</translation>
         </message>
         <message>
+            <source>确定</source>
+            <translation>OK</translation>
+        </message>
+        <message>
+            <source>去登录</source>
+            <translation>Sign in</translation>
+        </message>
+        <message>
             <source>登录缺失</source>
             <translation>Sign-in required</translation>
         </message>
@@ -16904,6 +17031,33 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
             <translation>Allocating %1 MiB of heap for this modpack launch. The recommendation is %2 MiB.</translation>
         </message>
+        <message>
+            <source>无法使用启动包装器：%1</source>
+            <translation>Launch wrapper cannot be used: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>LaunchWrapper</name>
+        <message>
+            <source>包装参数里的双引号没有闭合。</source>
+            <translation>Unclosed double quote in the launch wrapper arguments.</translation>
+        </message>
+        <message>
+            <source>包装参数填了，但包装器程序为空。</source>
+            <translation>Wrapper arguments are set, but the wrapper program is empty.</translation>
+        </message>
+        <message>
+            <source>包装器程序含空格，请用双引号把路径包起来。</source>
+            <translation>The wrapper program contains spaces. Put the path in double quotes.</translation>
+        </message>
+        <message>
+            <source>包装参数里不能带双引号（不入 cmd 的反引号写法不存在）。</source>
+            <translation>Wrapper arguments cannot contain double quotes.</translation>
+        </message>
+        <message>
+            <source>包装器不存在：%1</source>
+            <translation>Wrapper not found: %1</translation>
+        </message>
     </context>
     <context>
         <name>LaunchHistory</name>
@@ -17117,6 +17271,18 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>（空）</source>
             <translation>(empty)</translation>
+        </message>
+        <message>
+            <source>启动包装器已保存，但这一行不能用：%1</source>
+            <translation>Launch wrapper saved, but this line cannot be used: %1</translation>
+        </message>
+        <message>
+            <source>已清除启动包装器。</source>
+            <translation>Launch wrapper cleared.</translation>
+        </message>
+        <message>
+            <source>已保存启动包装器：%1</source>
+            <translation>Launch wrapper saved: %1</translation>
         </message>
     </context>
     <context>
@@ -20838,6 +21004,50 @@ You can undo the last update in "Update center".</translation>
             <source>源码与许可原文在 GitHub 上公开。</source>
             <translation>Source code and the license text are available on GitHub.</translation>
         </message>
+        <message>
+            <source>运行环境</source>
+            <translation>Runtime</translation>
+        </message>
+        <message>
+            <source>Qt 版本</source>
+            <translation>Qt version</translation>
+        </message>
+        <message>
+            <source>界面、网络与并发使用的 Qt 框架。</source>
+            <translation>The Qt framework behind the interface, networking, and concurrency.</translation>
+        </message>
+        <message>
+            <source>Qt 许可</source>
+            <translation>Qt license</translation>
+        </message>
+        <message>
+            <source>Qt 6 以 LGPLv3 / GPLv3 提供。</source>
+            <translation>Qt 6 is available under LGPLv3 / GPLv3.</translation>
+        </message>
+        <message>
+            <source>鸣谢</source>
+            <translation>Credits</translation>
+        </message>
+        <message>
+            <source>提供了 MCIM 获取模组信息的帮助</source>
+            <translation>Provided help with fetching mod info through MCIM.</translation>
+        </message>
+        <message>
+            <source>提供 BMCLAPI 镜像源下载帮助</source>
+            <translation>Provided help with BMCLAPI mirror downloads.</translation>
+        </message>
+        <message>
+            <source>作者</source>
+            <translation>Authors</translation>
+        </message>
+        <message>
+            <source>启动包装器</source>
+            <translation>Launch wrapper</translation>
+        </message>
+        <message>
+            <source>在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。</source>
+            <translation>Prepended to the Java command. Quote paths that contain spaces. Leave empty for no wrapper.</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowUI</name>
@@ -21344,10 +21554,6 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>清空条件</source>
             <translation>Clear filters</translation>
-        </message>
-        <message>
-            <source>全部版本</source>
-            <translation>All versions</translation>
         </message>
         <message>
             <source>实例</source>
@@ -37773,6 +37979,22 @@ Install incomplete; check folder permissions and retry.</translation>
         <message>
             <source>最新版本</source>
             <translation>Latest</translation>
+        </message>
+        <message>
+            <source>最新正式版</source>
+            <translation>Latest release</translation>
+        </message>
+        <message>
+            <source>最新快照版</source>
+            <translation>Latest snapshot</translation>
+        </message>
+        <message>
+            <source>最新正式版，发布于 %1</source>
+            <translation>Latest release, published %1</translation>
+        </message>
+        <message>
+            <source>最新快照版，发布于 %1</source>
+            <translation>Latest snapshot, published %1</translation>
         </message>
     </context>
     <context>
