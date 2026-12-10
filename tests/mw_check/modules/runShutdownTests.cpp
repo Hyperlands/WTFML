@@ -47,7 +47,7 @@ void runShutdownTests() {
 
     // 夹具：一个装好的实例 + `mods/` 底下一个**假 jar**（反查那一趟就是拿盘上那几个
     // jar 的 sha1 去发请求的，有一个就够）。
-    const QString idV = QStringLiteral("1.97.3");
+    const QString idV = QStringLiteral("1.20.1");
     const QDir versionsDir(root.path() + QStringLiteral("/versions"));
     makeInstalledVersion(versionsDir, idV);
     makeVersionMeta(versionsDir, idV,

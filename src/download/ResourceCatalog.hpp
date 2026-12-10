@@ -640,7 +640,7 @@ QString hitMetaLine(const Hit &hit);
 ///
 /// 组的次序：游戏版本**新的在前**，同一个游戏版本里按加载器的固定次序
 /// （fabric / forge / neoforge / quilt），通用那一组排最后。组**里面**的顺序原样保留
-/// （接口给的是新的在前，见 parseVersions）。
+/// （`parseVersions()` 已经按发布日期排成新的在前）。
 ///
 /// `preferredLoader`（ 加，**小写**，空 = 没人在乎）：「把**这个**加载器的
 /// 那些组排在前面」。详情页从某个实例点进来时用实例自己的加载器 —— 要求「对应的
@@ -751,12 +751,10 @@ QString versionsRequestKey(const QString &projectId, const QString &gameVersion,
 /// "这一批名字永远填不上"，而屏幕上看不出任何异常。
 QString projectsRequestKey(const QStringList &projectIds, Source source = Source::Modrinth);
 
-/// 拿两份真响应逐条核过 `date_published`（各 12 条和 22 条，都严格递减），
-/// 所以界面直接从上往下画就是了，**不要再反向遍历一次**。这个坑值得写下来：一开始
-/// 按"接口大概是从旧到新"的直觉写了个反向，结果列表头条是最老的那个版本，而且不报错。
-///
-/// 这一层刻意不自己排 —— 写一个"1.9 和 1.10 谁新"的比较器，错了同样不会有任何东西报警，
-/// 而接口本来就是按发布时间排好的。
+/// 两份真响应的 `date_published` 各 12 条和 22 条、都严格递减，但接口顺序不是契约：
+/// 这一层出去之前按 `datePublished`（CurseForge 那边是 `fileDate`）稳定降序排一次，
+/// 更新检查由此拿得到"最新"的兜底。**不要按版本号自己比大小** —— "1.9 和 1.10 谁新"
+/// 写错了不会有任何东西报警。
 ///
 /// 【两个来源的形状：按根判，调用方不用管】
 /// 响应根是**数组** = Modrinth（`/project/{id}/version`）；是**对象里带 `data`** =
@@ -777,6 +775,12 @@ QList<VersionEntry> parseVersions(const QByteArray &json);
 /// 那一发没成的话形状根本不对（错误正文是个对象），`parseVersions` 就是把这一条当"这份不是
 /// 版本清单"处理的。单独有个函数是为了能拿真响应当夹具离线钉住那三处翻译（见 parseVersions）。
 QList<VersionEntry> parseCurseForgeVersions(const QByteArray &json);
+
+/// 按发布日期（`VersionEntry::datePublished`）稳定降序排一份版本列表。
+///
+/// 解析器出去之前已经排过一次；更新检查再调一次，是因为它手上的列表也可能来自别处
+/// （测试、将来的缓存）。时间读不出来的条目排在能读出来的后面，彼此保持原顺序。
+QList<VersionEntry> versionsNewestFirst(const QList<VersionEntry> &versions);
 
 // ---------- 前置模组（这一轮只留接口）----------
 
