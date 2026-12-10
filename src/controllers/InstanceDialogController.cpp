@@ -318,7 +318,8 @@ QString defaultGroupIdFor(const VersionDisplayParts &part, const VersionManager 
     case VersionCategory::Channel::Release: return existing(InstanceGroupStore::DefaultKind::Vanilla);
     case VersionCategory::Channel::Snapshot: return existing(InstanceGroupStore::DefaultKind::Snapshot);
     case VersionCategory::Channel::Old: return existing(InstanceGroupStore::DefaultKind::Old);
-    case VersionCategory::Channel::AprilFools: break;
+    case VersionCategory::Channel::AprilFools:
+        return existing(InstanceGroupStore::DefaultKind::AprilFools);
     }
     return {};
 }
@@ -660,7 +661,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         const QString loaderName = InstancePagesController::loaderName(
             parts, m_owner->m_versionManager, &loaderVersion);
         const QString loader = loaderName.isEmpty()
-                                   ? tr("原版")
+                                   ? MainWindowViewData::instanceChannelLabel(
+                                         m_owner->m_versionManager, versionId)
                                    : (loaderName + QLatin1Char(' ') + loaderVersion).trimmed();
         dialog.setHeaderMeta(loader + QStringLiteral(" · Minecraft ") + game);
     }
