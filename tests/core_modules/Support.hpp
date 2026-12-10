@@ -1684,6 +1684,8 @@ void runQuickPlayTests(const QString &metaDir);
 // 是个定值 —— 这一条是整个文件里唯一能钉住"时间那一格长什么样"的办法。
 void runErrorReportTests();
 int runLaunchScriptExportTests();
+/// 启动包装器（wrapper）：拆词 / 校验 / 与控制台命令合成（见 launcher/LaunchWrapper.hpp）。
+void runLaunchWrapperTests(const QString &sandbox);
 
 // =========================================================================
 // ZJ. 「复制实例」和「导入世界 / 世界改名」

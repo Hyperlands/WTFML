@@ -39,6 +39,13 @@ class PresetEditorPage final : public QDialog {
 
     /// 概览页底部挂一块外部控件（预设内容列表 / 操作）。控件仍由调用方持有。
     void setOverviewExtra(QWidget *widget);
+    /// 「我不再拥有外面那一块了」—— 只摘掉、**不重建**这一页。
+    ///
+    /// NOTE: 不能用 `setOverviewExtra(nullptr)` 代替：那一句会走 `setDocument()` →
+    /// `rebuildPages()`，把整页（含模组表、选项表）拆了重建一遍 —— 而调用它的场合是
+    /// "这一页马上就要被删掉"，那一趟纯属白花，还会在宿主那里多留一套刚建出来的表
+    /// 控件（验证工程按 objectName 找 "那个表" 就会找到刚建的那份空表）。
+    void releaseOverviewExtra();
     void addCapturePage(QWidget *panel);
     void removeCapturePage();
     /// 「从实例选择」模组时的候选项提供者。

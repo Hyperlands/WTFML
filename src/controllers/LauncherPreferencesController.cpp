@@ -3,6 +3,7 @@
 #include "MainWindowUI.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/VersionManager.hpp"
+#include "launcher/LaunchWrapper.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "InlineMessage.hpp"
 
@@ -224,4 +225,21 @@ void LauncherPreferencesController::applyExtraJvmArgs() {
     m_javaSettings->setExtraJvmArgs(args);
     m_javaSettings->save();
     log(tr("已保存全局 JVM 参数：%1").arg(args.isEmpty() ? tr("（空）") : args));
+}
+
+void LauncherPreferencesController::applyLaunchWrapper(const QString &command) {
+    const QString text = command.trimmed();
+    QString error;
+    const LaunchWrapper::Command parsed = LaunchWrapper::parse(text, &error);
+    if (error.isEmpty() && !parsed.isEmpty()) {
+        // 拆得开就再问一句"能不能用"（程序空、带空格、参数带引号）。盘上那条**不查**：
+        // 编辑这一格的人可能只是把路径先写下来，真要启动那一次才判（见 LaunchController）。
+        LaunchWrapper::resolve(parsed, QStringLiteral("java"), {}, &error);
+    }
+    m_settings->setLaunchWrapper(text);
+    if (!error.isEmpty()) {
+        log(tr("启动包装器已保存，但这一行不能用：%1").arg(error));
+        return;
+    }
+    log(text.isEmpty() ? tr("已清除启动包装器。") : tr("已保存启动包装器：%1").arg(text));
 }

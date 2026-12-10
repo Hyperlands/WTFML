@@ -15086,6 +15086,18 @@ In-place upgrade keeps all user files.</translation>
             <source>、</source>
             <translation>, </translation>
         </message>
+        <message>
+            <source>启动包装器</source>
+            <translation>Launch wrapper</translation>
+        </message>
+        <message>
+            <source>在 Java 命令前插入，留空表示不包装。</source>
+            <translation>Prepended to the Java command. Leave empty for no wrapper.</translation>
+        </message>
+        <message>
+            <source>含空格的路径要加双引号；参数里不能带双引号。留空表示不包装。</source>
+            <translation>Quote paths that contain spaces. Wrapper arguments cannot contain double quotes. Leave empty for no wrapper.</translation>
+        </message>
     </context>
     <context>
         <name>InstanceTransferController</name>
@@ -17019,6 +17031,33 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
             <translation>Allocating %1 MiB of heap for this modpack launch. The recommendation is %2 MiB.</translation>
         </message>
+        <message>
+            <source>无法使用启动包装器：%1</source>
+            <translation>Launch wrapper cannot be used: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>LaunchWrapper</name>
+        <message>
+            <source>包装参数里的双引号没有闭合。</source>
+            <translation>Unclosed double quote in the launch wrapper arguments.</translation>
+        </message>
+        <message>
+            <source>包装参数填了，但包装器程序为空。</source>
+            <translation>Wrapper arguments are set, but the wrapper program is empty.</translation>
+        </message>
+        <message>
+            <source>包装器程序含空格，请用双引号把路径包起来。</source>
+            <translation>The wrapper program contains spaces. Put the path in double quotes.</translation>
+        </message>
+        <message>
+            <source>包装参数里不能带双引号（不入 cmd 的反引号写法不存在）。</source>
+            <translation>Wrapper arguments cannot contain double quotes.</translation>
+        </message>
+        <message>
+            <source>包装器不存在：%1</source>
+            <translation>Wrapper not found: %1</translation>
+        </message>
     </context>
     <context>
         <name>LaunchHistory</name>
@@ -17232,6 +17271,18 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>（空）</source>
             <translation>(empty)</translation>
+        </message>
+        <message>
+            <source>启动包装器已保存，但这一行不能用：%1</source>
+            <translation>Launch wrapper saved, but this line cannot be used: %1</translation>
+        </message>
+        <message>
+            <source>已清除启动包装器。</source>
+            <translation>Launch wrapper cleared.</translation>
+        </message>
+        <message>
+            <source>已保存启动包装器：%1</source>
+            <translation>Launch wrapper saved: %1</translation>
         </message>
     </context>
     <context>
@@ -20988,6 +21039,14 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>作者</source>
             <translation>Authors</translation>
+        </message>
+        <message>
+            <source>启动包装器</source>
+            <translation>Launch wrapper</translation>
+        </message>
+        <message>
+            <source>在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。</source>
+            <translation>Prepended to the Java command. Quote paths that contain spaces. Leave empty for no wrapper.</translation>
         </message>
     </context>
     <context>

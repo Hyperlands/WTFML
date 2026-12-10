@@ -270,6 +270,10 @@ void PresetEditorPage::setOverviewExtra(QWidget *widget) {
     setDocument(document(false));
 }
 
+void PresetEditorPage::releaseOverviewExtra() {
+    m_overviewExtra = nullptr;
+}
+
 void PresetEditorPage::setPackIconProvider(std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> provider) {
     m_packIconProvider = std::move(provider);
     for (auto *table : std::as_const(m_packs)) requestPackIcons(table);
