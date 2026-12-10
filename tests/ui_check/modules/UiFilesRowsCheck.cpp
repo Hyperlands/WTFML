@@ -5,14 +5,18 @@
 
 #include "Popups.hpp"
 #include "OverlayHost.hpp"
+#include "VersionIcons.hpp"
 
 #include <QHelpEvent>
+#include <QImage>
 #include <QKeyEvent>
 #include <QMainWindow>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QScrollBar>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <cmath>
 
 int UiFilesRowsCheck(QApplication &app) {
     app.setStyle(Theme::createStyle());
@@ -499,6 +503,168 @@ int UiFilesRowsCheck(QApplication &app) {
         expect(selectedRows() == selectionBefore && detailRequests == 0 && updateRequests.size() == 1,
                "right clicks on the arrow change neither selection nor update requests", selectedRows());
         delete arrowPage;
+    }
+
+    // ---- 回归：模组行尾删除钮悬停照常出底、变红，且在 1.0/1.25/1.5 缩放下图标零位移并严格居中于悬停底 ----
+    {
+        Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+        Theme::apply(app);
+        page.setBatchMode(true);
+        const QString path0 = list->item(0)->data(InstanceFilesPage::pathRole()).toString();
+        page.setResourceForPath(path0, QStringLiteral("Sodium"));
+        app.processEvents();
+
+        const QIcon quietDelete = VersionIcons::actionIcon(VersionIcons::Action::QuietDelete);
+        const QRect rowRect = list->visualItemRect(list->item(0));
+        const QRect delRect = page.rowActionRect(0, InstanceFilesPage::RowAction::Delete);
+        const QRect detRect = page.rowActionRect(0, InstanceFilesPage::RowAction::Detail);
+
+        const auto hoverAt = [&](const QPoint &pos) {
+            QMouseEvent move(QEvent::MouseMove, QPointF(pos), QPointF(viewport->mapToGlobal(pos)), Qt::NoButton,
+                             Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(viewport, &move);
+        };
+        const auto renderRow = [&](qreal dpr) {
+            const int w = qRound(rowRect.width() * dpr);
+            const int h = qRound(rowRect.height() * dpr);
+            QImage canvas(QSize(w, h), QImage::Format_ARGB32_Premultiplied);
+            canvas.setDevicePixelRatio(dpr);
+            canvas.fill(Theme::tokens().page);
+            QPainter p(&canvas);
+            p.translate(-rowRect.topLeft());
+            QStyleOptionViewItem opt;
+            opt.initFrom(list);
+            opt.rect = rowRect;
+            opt.font = list->font();
+            opt.palette = list->palette();
+            list->itemDelegate()->paint(&p, opt, list->indexFromItem(list->item(0)));
+            return canvas.convertToFormat(QImage::Format_ARGB32);
+        };
+
+        struct Metrics {
+            int x0 = 999999, x1 = -1, y0 = 999999, y1 = -1;
+            double cx = 0.0, cy = 0.0;
+            int maxRedExcess = 0;
+        };
+        const auto measureIcon = [](const QImage &img, const QRect &pixBox, const QColor &bg) {
+            Metrics m;
+            double sum = 0.0;
+            for (int y = pixBox.top(); y <= pixBox.bottom(); ++y) {
+                for (int x = pixBox.left(); x <= pixBox.right(); ++x) {
+                    const QRgb px = img.pixel(x, y);
+                    const double dr = qRed(px) - bg.red();
+                    const double dg = qGreen(px) - bg.green();
+                    const double db = qBlue(px) - bg.blue();
+                    const double dist = std::sqrt(dr * dr + dg * dg + db * db);
+                    if (dist > 30.0) {
+                        m.x0 = qMin(m.x0, x);
+                        m.x1 = qMax(m.x1, x);
+                        m.y0 = qMin(m.y0, y);
+                        m.y1 = qMax(m.y1, y);
+                        sum += dist;
+                        m.cx += x * dist;
+                        m.cy += y * dist;
+                        m.maxRedExcess = qMax(m.maxRedExcess, qRed(px) - qMax(qGreen(px), qBlue(px)));
+                    }
+                }
+            }
+            if (sum > 0.0) {
+                m.cx /= sum;
+                m.cy /= sum;
+            }
+            return m;
+        };
+
+        for (const qreal dpr : {1.0, 1.25, 1.5}) {
+            // ① ActionIconEngine::scaledPixmap 返回同物理尺寸、同 DPR、同 alpha 遮罩的 Normal / Active 图。
+            const QPixmap pmNorm = quietDelete.pixmap(QSize(20, 20), dpr, QIcon::Normal, QIcon::Off);
+            const QPixmap pmAct = quietDelete.pixmap(QSize(20, 20), dpr, QIcon::Active, QIcon::Off);
+            const int expectSide = qRound(20.0 * dpr);
+            const QImage imgN = pmNorm.toImage().convertToFormat(QImage::Format_ARGB32);
+            const QImage imgA = pmAct.toImage().convertToFormat(QImage::Format_ARGB32);
+            int alphaMismatches = 0;
+            if (imgN.size() == imgA.size()) {
+                for (int y = 0; y < imgN.height(); ++y)
+                    for (int x = 0; x < imgN.width(); ++x)
+                        if (qAbs(qAlpha(imgN.pixel(x, y)) - qAlpha(imgA.pixel(x, y))) > 1) ++alphaMismatches;
+            }
+            expect(pmNorm.size() == QSize(expectSide, expectSide) && pmAct.size() == QSize(expectSide, expectSide) &&
+                       qFuzzyCompare(pmNorm.devicePixelRatio(), dpr) && qFuzzyCompare(pmAct.devicePixelRatio(), dpr) &&
+                       alphaMismatches == 0,
+                   "QuietDelete scaledPixmap matches size, dpr, and alpha mask across Normal/Active",
+                   QStringLiteral("dpr=%1 norm=%2x%3 act=%4x%5 mismatch=%6")
+                       .arg(dpr).arg(pmNorm.width()).arg(pmNorm.height())
+                       .arg(pmAct.width()).arg(pmAct.height()).arg(alphaMismatches));
+
+            // ② 真实代理渲染：静止（悬停行名）vs 悬停删除钮 vs 悬停详情钮。
+            hoverAt(page.rowGeometry(0).name.center());
+            const QImage restImg = renderRow(dpr);
+            hoverAt(delRect.center());
+            const QImage delImg = renderRow(dpr);
+            hoverAt(detRect.center());
+            const QImage detImg = renderRow(dpr);
+
+            const auto toPixRect = [&](const QRect &r) {
+                const QRect rel = r.translated(-rowRect.topLeft());
+                return QRect(qMax(0, int(std::floor(rel.left() * dpr)) - 2),
+                             qMax(0, int(std::floor(rel.top() * dpr)) - 2),
+                             int(std::ceil(rel.width() * dpr)) + 4,
+                             int(std::ceil(rel.height() * dpr)) + 4)
+                    .intersected(restImg.rect());
+            };
+            const QRect delBox = toPixRect(delRect);
+            const QRect detBox = toPixRect(detRect);
+
+            // 找删除钮悬停底的物理外框（对比 delImg 与 restImg）。
+            int px0 = 999999, px1 = -1, py0 = 999999, py1 = -1;
+            for (int y = delBox.top(); y <= delBox.bottom(); ++y) {
+                for (int x = delBox.left(); x <= delBox.right(); ++x) {
+                    const QRgb a = restImg.pixel(x, y);
+                    const QRgb b = delImg.pixel(x, y);
+                    if (qAbs(qRed(b) - qRed(a)) > 3 || qAbs(qGreen(b) - qGreen(a)) > 3 ||
+                        qAbs(qBlue(b) - qBlue(a)) > 3) {
+                        px0 = qMin(px0, x);
+                        px1 = qMax(px1, x);
+                        py0 = qMin(py0, y);
+                        py1 = qMax(py1, y);
+                    }
+                }
+            }
+            const QColor restBg = restImg.pixelColor(delBox.left(), delBox.top());
+            // 取悬停底左缘中点（避开 8px 圆角切掉的四角，1.5× 下不会落在底外）。
+            const QColor hoverBg = delImg.pixelColor(qMin(px0 + 3, delBox.right()), (py0 + py1) / 2);
+            const Metrics delRest = measureIcon(restImg, delBox, restBg);
+            const Metrics delHover = measureIcon(delImg, delBox, hoverBg);
+            const Metrics detRest = measureIcon(restImg, detBox, restBg);
+            const Metrics detHover = measureIcon(detImg, detBox, hoverBg);
+
+            const bool pillShown = px1 > px0 && py1 > py0 && hoverBg != restBg;
+            const bool turnsRed = delHover.maxRedExcess >= 40 && delRest.maxRedExcess < 15;
+            const bool delStill = delRest.x0 == delHover.x0 && delRest.x1 == delHover.x1 &&
+                                  delRest.y0 == delHover.y0 && delRest.y1 == delHover.y1 &&
+                                  std::abs(delHover.cx - delRest.cx) < 0.08 &&
+                                  std::abs(delHover.cy - delRest.cy) < 0.08;
+            const bool detStill = detRest.x0 == detHover.x0 && detRest.x1 == detHover.x1 &&
+                                  detRest.y0 == detHover.y0 && detRest.y1 == detHover.y1 &&
+                                  std::abs(detHover.cx - detRest.cx) < 0.08 &&
+                                  std::abs(detHover.cy - detRest.cy) < 0.08;
+            const int leftGap = delHover.x0 - px0;
+            const int rightGap = px1 - delHover.x1;
+            const int topGap = delHover.y0 - py0;
+            const int bottomGap = py1 - delHover.y1;
+            const bool centeredInPill = qAbs(leftGap - rightGap) <= 1 && qAbs(topGap - bottomGap) <= 1;
+
+            expect(pillShown && turnsRed && delStill && detStill && centeredInPill,
+                   "delete hover shows pill, turns red, does not shift icon, and centers icon in pill",
+                   QStringLiteral("dpr=%1 pill=%2 red=%3(%4) delDelta=(%5,%6) detDelta=(%7,%8) gaps=L%9/R%10/T%11/B%12")
+                       .arg(dpr).arg(pillShown).arg(turnsRed).arg(delHover.maxRedExcess)
+                       .arg(delHover.cx - delRest.cx, 0, 'f', 3).arg(delHover.cy - delRest.cy, 0, 'f', 3)
+                       .arg(detHover.cx - detRest.cx, 0, 'f', 3).arg(detHover.cy - detRest.cy, 0, 'f', 3)
+                       .arg(leftGap).arg(rightGap).arg(topGap).arg(bottomGap));
+        }
+
+        Theme::setSpec(Theme::defaultSpec());
+        Theme::apply(app);
     }
 
     printf("%s files-rows: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);

@@ -268,22 +268,47 @@ public:
         };
         const auto drawButton = [&](const QRect &rect, RowAction action, const QIcon &icon, int side) {
             if (rect.isNull()) return;
+            const bool enabled = m_page->actionEnabled(item, action);
+            const bool isHovered = hoveredAction(action);
             QStyleOptionToolButton button;
             button.initFrom(m_page->m_buttonProbe);
             button.rect = rect;
             button.palette = palette;
             button.state = QStyle::State_AutoRaise;
-            if (m_page->actionEnabled(item, action)) button.state |= QStyle::State_Enabled;
-            if (hoveredAction(action)) button.state |= QStyle::State_MouseOver;
-            if (pressed(action) && hoveredAction(action)) button.state |= QStyle::State_Sunken;
+            if (enabled) button.state |= QStyle::State_Enabled;
+            if (isHovered) button.state |= QStyle::State_MouseOver;
+            if (pressed(action) && isHovered) button.state |= QStyle::State_Sunken;
             button.subControls = QStyle::SC_ToolButton;
-            button.activeSubControls = hoveredAction(action) ? QStyle::SC_ToolButton : QStyle::SC_None;
+            button.activeSubControls = isHovered ? QStyle::SC_ToolButton : QStyle::SC_None;
             button.toolButtonStyle = Qt::ToolButtonIconOnly;
             button.features = QStyleOptionToolButton::None;
             button.iconSize = QSize(side, side);
-            button.icon = icon;
+            // 只交由样式画悬停 / 按下圆角底，不经 QStyleSheetStyle 的不对称 padding（1px 2px 1px 1px）摆图标：
+            // 否则 28×27 钮里 20×20 图标在 125% 下会左偏、上偏（与底边差 2 物理像素），悬停出底时显得图标往左上错位。
+            // 图标按设备像素居中贴在 rect 正中，静止与悬停落点完全一致。
+            button.icon = QIcon();
             QStyle *style = m_page->m_buttonProbe->style();
             style->drawComplexControl(QStyle::CC_ToolButton, &button, painter, m_page->m_buttonProbe);
+            if (!icon.isNull() && side > 0) {
+                const QIcon::Mode mode = !enabled ? QIcon::Disabled
+                                       : isHovered ? QIcon::Active
+                                                   : QIcon::Normal;
+                const qreal dpr = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
+                const QPixmap pm = icon.pixmap(QSize(side, side), dpr, mode, QIcon::Off);
+                if (!pm.isNull()) {
+                    const QTransform dev = painter->deviceTransform();
+                    const QPointF devCenter = dev.map(QRectF(rect).center());
+                    const QPointF devTopLeft(qRound(devCenter.x() - pm.width() / 2.0),
+                                             qRound(devCenter.y() - pm.height() / 2.0));
+                    bool invertible = false;
+                    const QTransform inv = dev.inverted(&invertible);
+                    const QPointF at = invertible
+                        ? inv.map(devTopLeft)
+                        : QPointF(rect.x() + (rect.width() - pm.deviceIndependentSize().width()) / 2.0,
+                                  rect.y() + (rect.height() - pm.deviceIndependentSize().height()) / 2.0);
+                    painter->drawPixmap(at, pm);
+                }
+            }
         };
         // 键盘走到这一行时同样露出（鼠标悬停之外的另一条路）。
         const int glyphSide = MainWindowUI::instanceFileActionGlyphSize();

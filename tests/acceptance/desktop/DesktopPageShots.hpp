@@ -354,7 +354,8 @@ inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
     return &w;
 }
 
-/// #40 行尾开关 / 删除钮悬停：@p which 0 = 光标在第一行但不在任何一格上（对照），1 = 悬停开关，2 = 悬停删除钮。
+/// 行尾详情 / 开关 / 删除钮悬停：@p which 0 = 光标在第一行但不在任何一格上（对照），1 = 悬停开关，
+/// 2 = 悬停删除钮，3 = 悬停详情钮。
 inline QWidget *rowEndHover(MainWindow &w, int which) {
     openModsPage(w);
     QTimer::singleShot(500, &w, [&w, which] {
@@ -363,10 +364,13 @@ inline QWidget *rowEndHover(MainWindow &w, int which) {
             if (one->isVisible()) dialog = one;
         InstanceFilesPage *files = dialog != nullptr ? dialog->filesPage(QStringLiteral("mod")) : nullptr;
         if (files == nullptr || files->list()->count() < 1) return;
+        const QString path0 = files->list()->item(0)->data(InstanceFilesPage::pathRole()).toString();
+        files->setResourceForPath(path0, QStringLiteral("Sodium"));
         using Action = InstanceFilesPage::RowAction;
         QWidget *viewport = files->list()->viewport();
         const QRect cell = which == 1   ? files->rowActionRect(0, Action::Toggle)
                            : which == 2 ? files->rowActionRect(0, Action::Delete)
+                           : which == 3 ? files->rowActionRect(0, Action::Detail)
                                         : files->rowGeometry(0).name;
         const QPoint at = which == 0 ? cell.center() - QPoint(cell.width() / 4, 0) : cell.center();
         QCursor::setPos(viewport->mapToGlobal(at));
@@ -517,6 +521,11 @@ inline QList<Shot> shots() {
     for (const auto &[name, which] : {std::pair{"row-hover-none", 0}, std::pair{"row-hover-toggle", 1},
                                       std::pair{"row-hover-delete", 2}}) {
         list.append({QString::fromLatin1(name) + ".png", "emerald",
+                     [which](MainWindow &w, const Fixture &) { return rowEndHover(w, which); }});
+    }
+    for (const auto &[name, which] : {std::pair{"row-hover-dark-none", 0}, std::pair{"row-hover-dark-detail", 3},
+                                      std::pair{"row-hover-dark-delete", 2}}) {
+        list.append({QString::fromLatin1(name) + ".png", "dark",
                      [which](MainWindow &w, const Fixture &) { return rowEndHover(w, which); }});
     }
     return list;

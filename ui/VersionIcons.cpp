@@ -29,10 +29,13 @@ public:
     QIconEngine *clone() const override { return new ActionIconEngine(m_action); }
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State) override {
         const auto tokens = Theme::tokens();
+        // QuietDelete 悬停改用主题令牌的 danger（深色 #F09393 与次要墨 #A9ADBF 等亮度，避免纯红 #FF6B6B 在深底上
+        // 亮度骤降和 RGB 子像素重心左偏造成的视觉跳动）；用户显式覆写过 danger 语义色时仍尊重覆写。
+        const QColor quietDanger = Theme::current().danger.isValid() ? Theme::current().danger : tokens.danger;
         const QColor ink = mode == QIcon::Disabled ? tokens.disabled
             : m_action == VersionIcons::Action::Delete ? Theme::dangerColor(QApplication::palette())
             : m_action == VersionIcons::Action::QuietDelete
-                ? (mode == QIcon::Active ? Theme::dangerColor(QApplication::palette()) : tokens.secondary)
+                ? (mode == QIcon::Active ? quietDanger : tokens.secondary)
             : (Theme::isDark() ? Theme::accentShade(Theme::AccentShade::Pure) : tokens.primary);
         const int side = qMin(size.width(), size.height());
         switch (m_action) {
@@ -46,10 +49,17 @@ public:
         }
         return {};
     }
+    QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
+        const qreal ratio = scale > 0.0 ? scale : 1.0;
+        const QSize pixelSize(qMax(1, qRound(size.width() * ratio)), qMax(1, qRound(size.height() * ratio)));
+        QPixmap image = pixmap(pixelSize, mode, state);
+        image.setDevicePixelRatio(ratio);
+        return image;
+    }
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override {
-        const qreal ratio = painter->device()->devicePixelRatioF();
-        const QPixmap image = pixmap(rect.size() * ratio, mode, state);
-        painter->drawPixmap(rect, image);
+        const qreal ratio = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
+        const QPixmap image = scaledPixmap(rect.size(), mode, state, ratio);
+        painter->drawPixmap(rect.topLeft(), image);
     }
 private:
     VersionIcons::Action m_action;
