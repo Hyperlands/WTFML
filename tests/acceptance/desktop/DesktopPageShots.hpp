@@ -7,16 +7,25 @@
 #include "AgentSettingsPage.hpp"
 #include "GameLogWindow.hpp"
 #include "InlineMessage.hpp"
+#include "InstanceFilesPage.hpp"
+#include "InstanceSettingsDialog.hpp"
 #include "JavaMismatchDialog.hpp"
 #include "OverlayHost.hpp"
+#include "Popups.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "SkinModel.hpp"
+#include "util/AppPaths.hpp"
 #include "WorldSettingsPage.hpp"
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QAction>
+#include <QCursor>
+#include <QDir>
+#include <QFile>
+#include <QHelpEvent>
+#include <QMouseEvent>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
@@ -288,6 +297,57 @@ inline QWidget *worldPage(MainWindow &w, bool open, bool confirm) {
     return &w;
 }
 
+/// #352 更新箭头：模组页第一行是「两边都有来源」、第二行「只有 Modrinth」的可更新模组；@p rightClick 为真时
+/// 右键第一行的箭头（弹「查看更新日志」选站框），否则悬停它并弹出三行提示。
+inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    w.ui()->overlay()->evict();
+    DesignShots::seedHome(w);
+    const QString mods = AppPaths::versionDir(QStringLiteral("create")) + QStringLiteral("/mods/");
+    QDir().mkpath(mods);
+    for (const char *name : {"create-1.20.1-0.5.1.f.jar", "jei-1.20.1-forge-15.3.0.4.jar", "appleskin-forge-2.5.1.jar"}) {
+        QFile file(mods + QLatin1String(name));
+        if (!file.exists() && file.open(QIODevice::WriteOnly)) file.write("stub");
+    }
+    QMetaObject::invokeMethod(&w, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
+                              Q_ARG(QString, QStringLiteral("mod")));
+    QTimer::singleShot(500, &w, [&w, rightClick] {
+        InstanceSettingsDialog *dialog = nullptr;
+        for (auto *one : w.findChildren<InstanceSettingsDialog *>())
+            if (one->isVisible()) dialog = one;
+        InstanceFilesPage *files = dialog != nullptr ? dialog->filesPage(QStringLiteral("mod")) : nullptr;
+        if (files == nullptr || files->list()->count() < 2) return;
+        const auto pathAt = [files](int row) {
+            return files->list()->item(row)->data(InstanceFilesPage::pathRole()).toString();
+        };
+        const QString modrinth = QStringLiteral("https://modrinth.com/mod/LNytGWDc/changelog?g=1.20.1");
+        const QString curseforge = QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/create/files");
+        QHash<QString, UpdateArrowInfo> info;
+        info.insert(pathAt(0), {QStringLiteral("0.5.1.f"), QStringLiteral("5 个月前"), QStringLiteral("0.5.1.j"),
+                                QStringLiteral("14 天前"), modrinth, curseforge});
+        info.insert(pathAt(1), {QStringLiteral("15.3.0.4"), QStringLiteral("8 个月前"), QStringLiteral("15.3.0.8"),
+                                QStringLiteral("2 小时前"), modrinth, QString()});
+        files->setUpdateResult({pathAt(0), pathAt(1)}, true, info);
+        QWidget *viewport = files->list()->viewport();
+        const QPoint center = files->rowActionRect(0, InstanceFilesPage::RowAction::Update).center();
+        QCursor::setPos(viewport->mapToGlobal(center));  // 提示驱动按真光标位置判断要不要藏
+        QMouseEvent move(QEvent::MouseMove, QPointF(center), QPointF(viewport->mapToGlobal(center)),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &move);
+        if (rightClick) {
+            QTimer::singleShot(100, viewport, [viewport, center] {
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(center), QPointF(viewport->mapToGlobal(center)),
+                                  Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+                QApplication::sendEvent(viewport, &press);  // 问话框是嵌套事件循环，截图的定时器在里面照常跑
+            });
+        } else {
+            QHelpEvent help(QEvent::ToolTip, center, viewport->mapToGlobal(center));
+            QApplication::sendEvent(viewport, &help);
+        }
+    });
+    return &w;
+}
+
 inline QList<Shot> shots() {
     QList<Shot> list;
     for (const QString theme : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")}) {
@@ -422,6 +482,9 @@ inline QList<Shot> shots() {
             }});
         }
     }
+    list.append({"update-arrow-hover.png", "emerald", [](MainWindow &w, const Fixture &) { return updateArrow(w, false); },
+                 true});
+    list.append({"update-arrow-choose-site.png", "emerald", [](MainWindow &w, const Fixture &) { return updateArrow(w, true); }});
     return list;
 }
 
@@ -461,6 +524,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 for (QWidget *top : QApplication::topLevelWidgets())
                     if (auto *menu = qobject_cast<QMenu *>(top); menu && menu->isVisible())
                         painter.drawPixmap(target->mapFromGlobal(menu->pos()), menu->grab());
+                // 悬停提示也是独立的顶层窗口：按它的几何找出来合成进图。
+                if (Popups::tooltipVisible())
+                    for (QWidget *top : QApplication::topLevelWidgets())
+                        if (top->isVisible() && top->geometry() == Popups::tooltipGeometry())
+                            painter.drawPixmap(target->mapFromGlobal(top->pos()), top->grab());
             }
             const bool saved = !image.isNull() && image.save(root + QLatin1Char('/') + shot.file);
             report.append(QJsonObject{{"file", shot.file}, {"saved", saved}});
