@@ -49,6 +49,7 @@
 #include <QSignalBlocker>
 #include <QSize>
 #include <QUrl>
+#include <QDesktopServices>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -249,6 +250,8 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                         this, &InstanceSettingsDialog::modTransferRequested);
                 connect(files, &InstanceFilesPage::checkSelectedUpdatesRequested,
                         this, &InstanceSettingsDialog::modCheckSelectedUpdatesRequested);
+                connect(files, &InstanceFilesPage::updateChangelogRequested, this,
+                        [](const QString &url) { QDesktopServices::openUrl(QUrl(url)); });
                 connect(files, &InstanceFilesPage::projectWebsiteRequested,
                         this, &InstanceSettingsDialog::modWebsiteRequested);
                 connect(files, &InstanceFilesPage::inspectDependenciesRequested,
@@ -428,7 +431,7 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
             for (auto it = m_pendingFileResources.constBegin(); it != m_pendingFileResources.constEnd(); ++it)
                 files->setResourceForPath(it.key(), it.value());
             if (m_hasPendingUpdates)
-                files->setUpdateResult(m_pendingOutdatedPaths, m_pendingUpdatesChecked);
+                files->setUpdateResult(m_pendingOutdatedPaths, m_pendingUpdatesChecked, m_pendingUpdateInfo);
             });
     }
 }

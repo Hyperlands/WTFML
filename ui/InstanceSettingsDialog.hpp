@@ -59,6 +59,7 @@
 #include "WorldSettingsPage.hpp"
 // `actionButtonHeight()` 报的是全应用动作按钮那一档（见那条注释）。
 #include "Theme.hpp"
+#include "UpdateArrowInfo.hpp"
 
 class ConfigFileEditorPage;
 class InstanceFilesPage;
@@ -615,7 +616,9 @@ public:
     /// NOTE: 这个实例正在跑一趟检测的时候用户**换了实例**的话，回来的那一份是按
     /// **那一趟的实例**递的 —— 所以调用方（MainWindow）只在自己那趟的实例上喊它
     /// （见 finishUpdateCheck 里"先记账再递"那一段）。
-    void setFileUpdates(const QStringList &outdatedPaths, bool checked);
+    /// @param info 那些条目更新箭头的悬停提示和右键更新日志要的数据（见 UpdateArrowInfo）。
+    void setFileUpdates(const QStringList &outdatedPaths, bool checked,
+                        const QHash<QString, UpdateArrowInfo> &info = {});
 
     /// 给某一条文件行换上它的**真图标**（见 InstanceFilesPage::setIconForPath）。
     ///
@@ -2248,6 +2251,7 @@ private:
     QHash<QString, QPixmap> m_pendingFileIcons;
     QHash<QString, QString> m_pendingFileResources;
     QStringList m_pendingOutdatedPaths;
+    QHash<QString, UpdateArrowInfo> m_pendingUpdateInfo;
     bool m_hasPendingUpdates = false;
     /// 首次露面时播一次换页动画（同一个对话框只播一次）。
     bool m_firstShowAnimated = false;
