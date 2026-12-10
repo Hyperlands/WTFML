@@ -361,6 +361,30 @@ int UiFilesRowsCheck(QApplication &app) {
         arrowPage->refresh();
         app.processEvents();
 
+        // 回归（用户实测箭头压住文件名末尾）：箭头左边界必须在文字右边界右边 6px 以上，而且命中矩形就是画出来的那个。
+        // 文字宽度用和画笔同一个设备（视口）的度量算；画过之后命中矩形取自画的时候量到的边界。
+        {
+            const QFontMetrics deviceMetrics(arrowList->font(), arrowList->viewport());
+            for (const QString &rowName : {QStringLiteral("both.jar"), QStringLiteral("none.jar"), longName}) {
+                const int row = arrowRow(rowName);
+                const QRect before = arrowPage->rowActionRect(row, Action::Update);
+                arrowPage->grab();
+                const QRect after = arrowPage->rowActionRect(row, Action::Update);
+                const QRect nameCell = arrowPage->rowGeometry(row).name;
+                const QString shown =
+                    deviceMetrics.elidedText(rowName, Qt::ElideMiddle, qMax(0, nameCell.width() - 24));
+                const int textRight = nameCell.left() + deviceMetrics.horizontalAdvance(shown) - 1;
+                const int expectedLeft = qMin(textRight + 7, nameCell.right() - 17);
+                expect(after.left() >= expectedLeft && after.right() <= nameCell.right(),
+                       "update arrow sits right of the drawn text without overlap and inside the name cell",
+                       QStringLiteral("%1 left=%2 need>=%3 right=%4 cellRight=%5")
+                           .arg(rowName).arg(after.left()).arg(expectedLeft).arg(after.right()).arg(nameCell.right()));
+                expect(before == after, "hit rect before and after painting is the same rect",
+                       QStringLiteral("%1 before=%2,%3 after=%4,%5").arg(rowName).arg(before.left()).arg(before.top())
+                           .arg(after.left()).arg(after.top()));
+            }
+        }
+
         // ② 悬停：光标变手形，提示三行 / 只有前两行 / 没有括号那一段。
         QWidget *arrowViewport = arrowList->viewport();
         const auto sendMouse = [&](QEvent::Type type, const QPoint &pos, Qt::MouseButton button,

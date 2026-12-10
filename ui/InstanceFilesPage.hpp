@@ -87,6 +87,7 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QList>
+#include <QPair>
 #include <QPointer>
 #include <QSet>
 #include <QString>
@@ -960,6 +961,8 @@ private:
     /// 名字后面那颗更新箭头在视口里的位置（空矩形 = 这一行没有）。画和命中都认它，和代理里
     /// 画名字用同一套省略规则；@p font 是画名字用的字体。
     QRect updateMarkRect(const QListWidgetItem *item, const RowGeometry &g, const QFont &font) const;
+    /// 箭头矩形：左边界在文字右边界（@p textRight，含）右边 6px，贴不下时靠在名字格右缘。
+    static QRect updateMarkAfter(const QRect &nameCell, int textRight);
     /// 这一条箭头能去的更新日志页（Modrinth 在前）。
     QStringList changelogUrls(const QString &path) const;
     /// 右键箭头：两边都有来源时问一句，一边就直接发，没有就不响应。
@@ -1193,6 +1196,8 @@ private:
     QSet<QString> m_outdatedPaths;
     /// 悬停提示和右键更新日志要的数据（见 UpdateArrowInfo），按路径存，随 setUpdateResult 整份换。
     QHash<QString, UpdateArrowInfo> m_updateInfo;
+    /// 代理上一次画某一行时**实际**放箭头的位置（路径 → {当时的名字格, 箭头矩形}），命中检测读它。
+    QHash<QString, QPair<QRect, QRect>> m_drawnUpdateMarks;
     /// 这个实例查过更新没有（见 setUpdateResult）。
     bool m_updateChecked = false;
 

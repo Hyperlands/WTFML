@@ -242,9 +242,15 @@ public:
         }
         painter->setPen(nameInk);
         const QRect textRect = g.name.adjusted(0, 0, -updateSpace, 0);
-        painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, nameShown);
-        // 箭头的位置和命中是同一处算的（updateMarkRect），在行尾那几格之后画。
-        const QRect updateMark = m_page->updateMarkRect(item, g, nameFont);
+        QRect textBounds;
+        painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, nameShown, &textBounds);
+        // 箭头紧跟**这次实际画出来的**文字边界（跟随画笔解析后的字体和设备 DPI），并记下来给命中用：
+        // 命中区域就是画出来的这个矩形，不靠另一套度量去估。
+        QRect updateMark;
+        if (hasUpdate && g.name.width() >= updateSpace) {
+            updateMark = InstanceFilesPage::updateMarkAfter(g.name, textBounds.right());
+            m_page->m_drawnUpdateMarks.insert(path, {g.name, updateMark});
+        }
 
         const QFont metaFont = Theme::textFont(option.font, Theme::TextRole::Caption);
         const QFontMetrics metaMetrics(metaFont);
@@ -462,21 +468,28 @@ void InstanceFilesPage::triggerRowAction(const QString &path, RowAction action) 
     }
 }
 
+QRect InstanceFilesPage::updateMarkAfter(const QRect &nameCell, int textRight) {
+    constexpr int size = 18;
+    return QRect(qMin(textRight + 7, nameCell.right() - size + 1), nameCell.center().y() - size / 2 + 1, size,
+                 size);
+}
+
 QRect InstanceFilesPage::updateMarkRect(const QListWidgetItem *item, const RowGeometry &g,
                                         const QFont &font) const {
-    if (item == nullptr || !m_outdatedPaths.contains(item->data(pathRole()).toString())) return QRect();
-    constexpr int size = 18;
-    constexpr int space = size + 6;  // 名字让出来的宽度：箭头 + 间距
-    if (g.name.width() < space) return QRect();
+    const QString path = item != nullptr ? item->data(pathRole()).toString() : QString();
+    if (!m_outdatedPaths.contains(path) || g.name.width() < 24) return QRect();
+    // 画过的行：用画的时候量出来的矩形（名字格没变就有效）。
+    const auto drawn = m_drawnUpdateMarks.constFind(path);
+    if (drawn != m_drawnUpdateMarks.constEnd() && drawn->first == g.name) return drawn->second;
+    // 还没画过（或名字格变了）：按视口这个设备量，和画笔用的是同一套度量。
     // 名字那一格的字符串尾巴上缀着 " ↑"（见 nameTextWithUpdateMark），量名字时先去掉。
     QString name = item->data(Qt::AccessibleTextRole).toString();
     const QString suffix = QStringLiteral(" ") + updateArrowText();
     if (name.endsWith(suffix)) name.chop(suffix.size());
-    const QFontMetrics metrics(font);
-    const int textWidth = metrics.horizontalAdvance(
-        metrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - space)));
-    const int left = qMin(g.name.left() + textWidth + 6, g.name.right() - size + 1);
-    return QRect(left, g.name.center().y() - size / 2 + 1, size, size);
+    const QFontMetrics metrics(font, m_list != nullptr ? static_cast<const QPaintDevice *>(m_list->viewport()) : nullptr);
+    const QString shown = metrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - 24));
+    const int textWidth = qMax(metrics.horizontalAdvance(shown), metrics.boundingRect(shown).width());
+    return updateMarkAfter(g.name, g.name.left() + textWidth - 1);
 }
 
 QStringList InstanceFilesPage::changelogUrls(const QString &path) const {

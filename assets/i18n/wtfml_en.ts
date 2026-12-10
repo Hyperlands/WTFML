@@ -13621,10 +13621,6 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Which site do you want to view the changelog on?</translation>
         </message>
         <message>
-            <source>取消</source>
-            <translation>Cancel</translation>
-        </message>
-        <message>
             <source>仅显示%1。</source>
             <translation>Show %1 only.</translation>
         </message>

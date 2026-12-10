@@ -305,8 +305,10 @@ inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
     DesignShots::seedHome(w);
     const QString mods = AppPaths::versionDir(QStringLiteral("create")) + QStringLiteral("/mods/");
     QDir().mkpath(mods);
-    for (const char *name : {"create-1.20.1-0.5.1.f.jar", "jei-1.20.1-forge-15.3.0.4.jar", "appleskin-forge-2.5.1.jar"}) {
-        QFile file(mods + QLatin1String(name));
+    for (const QString &name : {QStringLiteral("[钠] sodium-fabric-0.8.12+mc1.21.11.jar"),
+                                 QStringLiteral("[实体纹理特性] entity texture features 1.21.11-fabric-7.1.jar"),
+                                 QStringLiteral("[实体模型特性] entity model features-3.2.4-1.21.11-fabric-with-a-very-long-name-to-force-elision.jar")}) {
+        QFile file(mods + name);
         if (!file.exists() && file.open(QIODevice::WriteOnly)) file.write("stub");
     }
     QMetaObject::invokeMethod(&w, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
