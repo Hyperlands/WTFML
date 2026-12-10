@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include <QUrlQuery>
 #include "download/ResourceStore.hpp"
 
 #include <QEventLoop>
@@ -448,6 +449,59 @@ void runDownloadConcurrencyTests() {
         check(completions == 1 && urlsOk &&
                   (status == 200 ? reason.isEmpty() : reason.contains(QString::number(status))),
               "Modrinth 版本请求在暂时性故障时切换一次，保留筛选和最终错误", reason);
+    }
+
+    {
+        // #351：CurseForge `/files` 默认只回第一页 50 条。详情页要全量时必须真的翻页，
+        // 而且只在最后一页发一次 versionsFinished。
+        const auto page = [](int start, int count) {
+            QJsonArray data;
+            for (int i = 0; i < count; ++i) {
+                const int number = start + i;
+                data.append(QJsonObject{
+                    {QStringLiteral("id"), number},
+                    {QStringLiteral("displayName"), QStringLiteral("v%1").arg(number)},
+                    {QStringLiteral("fileName"), QStringLiteral("mod-%1.jar").arg(number)},
+                    {QStringLiteral("fileDate"), QStringLiteral("2026-01-01T00:00:00Z")},
+                    {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("26.2")}},
+                    {QStringLiteral("modLoaderType"), 4},
+                });
+            }
+            return QJsonDocument(QJsonObject{{QStringLiteral("data"), data}}).toJson();
+        };
+        ManifestRaceNetwork *network = nullptr;
+        ResourceStore store(nullptr, [&](QObject *owner) {
+            network = new ManifestRaceNetwork(owner, [&](const QUrl &url, int) {
+                const int index = QUrlQuery(url).queryItemValue(QStringLiteral("index")).toInt();
+                return qMakePair(index == 0 ? page(0, 50) : page(50, 3), 200);
+            });
+            return network;
+        });
+        store.setCurseForgeApiBaseOverride(QStringLiteral("http://cf.test"));
+        QEventLoop loop;
+        QList<ResourceCatalog::VersionEntry> got;
+        int completions = 0;
+        QString problem;
+        QObject::connect(&store, &ResourceStore::versionsFinished, &loop,
+                         [&](const QString &, const auto &versions, const QString &why) {
+            got = versions;
+            problem = why;
+            ++completions;
+            loop.quit();
+        });
+        store.fetchVersions(QStringLiteral("cf-pages"), QStringLiteral("394468"),
+                            ResourceCatalog::Source::CurseForge, QString(), QString(), true);
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        loop.exec();
+        bool askedIndex = false;
+        for (const QUrl &url : network->urls) {
+            if (QUrlQuery(url).queryItemValue(QStringLiteral("index")) == QStringLiteral("50")) {
+                askedIndex = true;
+            }
+        }
+        check(completions == 1 && problem.isEmpty() && got.size() == 53 && askedIndex &&
+                  network->requests == 2,
+              "CurseForge 全量版本按 index 翻页并只发一次完成", problem);
     }
 
 }

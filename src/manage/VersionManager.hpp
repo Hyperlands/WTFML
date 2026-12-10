@@ -674,6 +674,11 @@ public:
     /// 前奏里还没开批次，那几段要靠调用方自己记的实例名（见 installingVersionIds()）。
     QString busyVersionId() const;
 
+    /// 当前这一批资源下载**真正会写**的绝对路径（空 = 不是在资源下载，或者这一批
+    /// 没有登记路径）。实例文件页的启用/禁用拿它做路径级冲突判断：只挡这几个文件，
+    /// 同一个实例里其它模组仍可切换。
+    QSet<QString> activeResourceDownloadPaths() const;
+
     // 下载源：官方 / 镜像。转发给内部的 DownloadManager，界面只跟这一层打交道。
     // 改完立刻对**之后发出的**请求生效：库和客户端 jar 的地址在批次开头一次算完，那部分
     // 不会改道；但 5000+ 个 asset 的地址是解析完 asset index 才拼的（而索引回复要等网络），
@@ -1962,6 +1967,9 @@ private:
         bool running = false;
         bool preserveExisting = false;
         QString label;
+        /// 这一批**真正会写**的绝对路径（`dir/filename`）。实例文件页的启用/禁用
+        /// 用它做路径级判断：只挡这几个文件，同实例的其它模组仍可切换。
+        QSet<QString> targetPaths;
         void reset() { *this = ResourceDownload(); }
     };
     ResourceDownload m_resourceDownload;

@@ -694,6 +694,10 @@ QString VersionManager::busyVersionId() const {
     return m_ownBatchOpen ? m_currentVersionDownloading : QString();
 }
 
+QSet<QString> VersionManager::activeResourceDownloadPaths() const {
+    return m_resourceDownload.running ? m_resourceDownload.targetPaths : QSet<QString>();
+}
+
 void VersionManager::setUseMirror(bool useMirror) { downloadManager->setUseMirror(useMirror); }
 
 void VersionManager::setDownloadConcurrency(int count) {
@@ -1309,7 +1313,9 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
     }
 
     QStringList paths;
+    QSet<QString> targetPaths;
     paths.reserve(files.size());
+    targetPaths.reserve(files.size());
     for (const ResourceFile &file : files) {
         // 文件名来自接口，**不能**直接往盘上拼：里面出现 `../` 或者一个绝对路径，写出去的
         // 位置就不在目标目录里了。这不是防谁，是"接口给的东西要当数据看"这条底线 ——
@@ -1330,7 +1336,9 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
         // NOTE: `dir` 是我们自己拼的绝对路径（来自 `QFileInfo::absolutePath()`），**不是**
         // 接口给的东西 —— 所以这里不需要再防它一次（要防的是 `filename`，上面刚防过）。
         const QString dir = file.dir.isEmpty() ? destinationDir : file.dir;
-        paths.append(dir + QLatin1Char('/') + file.filename);
+        const QString path = dir + QLatin1Char('/') + file.filename;
+        paths.append(path);
+        targetPaths.insert(QDir::cleanPath(path));
     }
 
     // 这一批在写哪个实例记进 m_currentVersionDownloading（缓存那一类传空串 = 谁都不锁）。
@@ -1344,6 +1352,7 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
     m_resourceDownload.running = true;
     m_resourceDownload.preserveExisting = preserveExisting;
     m_resourceDownload.label = label;
+    m_resourceDownload.targetPaths = targetPaths;
     downloadManager->setAllowOverwrite(!preserveExisting);
 
     beginOwnBatch();

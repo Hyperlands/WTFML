@@ -109,15 +109,23 @@ int runPresetInstallChecks() {
             !ok && !detail.isEmpty() ? (" [" + detail + "]").toUtf8().constData() : "");
         if (!ok) ++failures;
     };
-    const auto pump = [](const std::function<bool()> &done) {
+    const auto pumpFor = [](const std::function<bool()> &done, int limitMs) {
         QElapsedTimer deadline;
         deadline.start();
-        while (!done() && deadline.elapsed() < 4000) {
+        while (!done() && deadline.elapsed() < limitMs) {
             QApplication::processEvents();
             QThread::msleep(1);
         }
         QApplication::processEvents();
         return done();
+    };
+    const auto pump = [&pumpFor](const std::function<bool()> &done) {
+        return pumpFor(done, 4000);
+    };
+    /// 32 MiB 本地文件的后台哈希在慢 runner 上会超过 4 秒（CI #319）；这一档只给
+    /// 预设安装那几段用，普通界面断言仍按 4 秒判"没有立刻发生"。
+    const auto pumpSlow = [&pumpFor](const std::function<bool()> &done) {
+        return pumpFor(done, 30000);
     };
     struct CatalogGate {
         QSemaphore entered, release;
@@ -732,7 +740,7 @@ int runPresetInstallChecks() {
             QApplication::processEvents();
             check(task.isNull() && !finished, "destroyed initial snapshot owner never delivers a completion callback");
         } else {
-            check(pump([&]{return finished;}), "initial snapshot reaches a bounded completion");
+            check(pumpSlow([&]{return finished;}), "initial snapshot reaches a bounded completion");
             check(mode == "normal" ? result.ok : (!result.ok && (mode != "cancel" || result.cancelled)),
                   "initial snapshot accepts normal state and rejects cancelled or changed state");
         }
@@ -760,7 +768,7 @@ int runPresetInstallChecks() {
         bool finished = false; Presets::PresetModInstaller::Result result;
         holdPresetDownload = true; const int before = presetFileRequests;
         task->start({ref}, root, "1.20.1", "fabric", {}, [] { return false; }, [&](auto value) { result = value; finished = true; });
-        const bool paused = pump([&] { return presetFileRequests > before; }) && task && task->pauseDownload();
+        const bool paused = pumpSlow([&] { return presetFileRequests > before; }) && task && task->pauseDownload();
         check(paused, "live preset download pauses before asynchronous target scan");
         holdPresetDownload = false;
         if (!paused) { if (task) task->cancel(); continue; }
@@ -777,12 +785,12 @@ int runPresetInstallChecks() {
         check(!task->resumeDownload(), "preset resume rejects duplicate directory scans");
         if (mode == "cancel") task->cancel();
         if (mode == "changed") {
-            check(pump([&] { return activity.tasks()->snapshot(id).detail.contains(QStringLiteral("外部修改")); }) && !finished &&
+            check(pumpSlow([&] { return activity.tasks()->snapshot(id).detail.contains(QStringLiteral("外部修改")); }) && !finished &&
                 !QFileInfo::exists(root + "/mods/main.jar") && QFileInfo::exists(root + "/mods/external.json"),
                 "changed directory blocks resume and preserves the external user file");
             if (task) task->cancel();
         } else {
-            check(pump([&] { return finished; }) && (mode == "cancel" ? result.cancelled : result.ok),
+            check(pumpSlow([&] { return finished; }) && (mode == "cancel" ? result.cancelled : result.ok),
                 "background preset scan resumes successfully or honours cancellation");
             check(QFileInfo::exists(root + "/mods/main.jar") == (mode == "resume"),
                 "cancelled directory scan never deploys a mod");

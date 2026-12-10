@@ -1738,6 +1738,13 @@ void runResourceCatalogTests() {
                   urlParam(files, QStringLiteral("gameVersion")) == QStringLiteral("1.21.1") &&
                   urlParam(files, QStringLiteral("modLoaderType")) == QStringLiteral("4"),
               "Z7e 版本列表：问哪个项目的哪个游戏版本", files);
+        // 详情页要全量：CurseForge 默认只回第一页 50 条，翻页参数必须真的拼进地址。
+        const QString paged = ResourceCatalog::versionsUrl(
+            QStringLiteral("238222"), QStringLiteral("1.21.1"), QStringLiteral("4"),
+            ResourceCatalog::Source::CurseForge, fakeBase, 1, 50);
+        check(urlParam(paged, QStringLiteral("index")) == QStringLiteral("1") &&
+                  urlParam(paged, QStringLiteral("pageSize")) == QStringLiteral("50"),
+              "Z7e 版本列表翻页：index/pageSize 拼进 CurseForge 地址", paged);
     }
 
     section("Z7e2. 加载器那一格：显示名 / 数字键 → 那一边要的词形");

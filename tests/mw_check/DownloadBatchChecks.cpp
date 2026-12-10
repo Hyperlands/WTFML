@@ -754,8 +754,13 @@ int runDownloadBatchChecks(QApplication &app) {
             {{url, "a.bin", sha1, payload.size(), {}}, {url, "b.bin", sha1, payload.size(), {}}}) && controller.pause(id),
             "real VersionManager resource executor pauses through the activity controller");
         expect(terminals == 0 && manager.isDownloading() && manager.busyVersionId() == "test-instance", "paused resource batch retains instance ownership without a spurious failure");
+        const QSet<QString> targets = manager.activeResourceDownloadPaths();
+        expect(targets.contains(QDir::cleanPath(root + "/mods/a.bin")) &&
+                   targets.contains(QDir::cleanPath(root + "/mods/b.bin")) && targets.size() == 2,
+               "resource batch exposes exactly the files it will write");
         expect(controller.resume(id) && wait([&] { return terminals == 1; }) && succeeded && read(root + "/mods/a.bin") == payload && read(root + "/mods/b.bin") == payload,
             "resource continuation preserves its original VM completion wiring and completes exactly once");
+        expect(manager.activeResourceDownloadPaths().isEmpty(), "finished resource batch releases its write targets");
 
         const auto instance = root + "/versions/core-test"; QDir().mkpath(instance);
         const QJsonObject json{{"id", "core-test"}, {"mainClass", "test.Main"}, {"libraries", QJsonArray()},

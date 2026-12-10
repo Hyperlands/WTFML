@@ -1686,7 +1686,8 @@ const FileEntry *VersionEntry::primaryFile() const {
 }
 
 QString versionsUrl(const QString &projectId, const QString &gameVersion,
-                    const QString &loader, Source source, const QString &apiBase) {
+                    const QString &loader, Source source, const QString &apiBase,
+                    int index, int pageSize) {
     // 加载器**先按来源翻一遍**（`loaderRequestValue()`，唯一出处）：两边要的词形不是一套
     // （Modrinth 是小写词、CurseForge 是数字），而递一个对不上的上去**不报错、只是筛不出
     // 东西**。 之前这一层收的是**显示名**（`instanceLoaderName()` 给的「Fabric」），
@@ -1704,6 +1705,14 @@ QString versionsUrl(const QString &projectId, const QString &gameVersion,
             // 这里要的**就是数字**（`loaderRequestValue()` 已经翻好了）—— 传一个 `fabric`
             // 上去不会报错，只是筛不出东西。
             params.append(QStringLiteral("modLoaderType=") + enc(loaderParam));
+        }
+        // 这一家的 `/files` **默认只回第一页 50 条**。详情页要全量时由调用方把
+        // index/pageSize 递进来逐页翻；负值 = 不翻页（老调用点保持原样）。
+        if (index >= 0) {
+            params.append(QStringLiteral("index=") + QString::number(index));
+        }
+        if (pageSize > 0) {
+            params.append(QStringLiteral("pageSize=") + QString::number(pageSize));
         }
         QString url = curseForgeApiRoot(apiBase) + QStringLiteral("/mods/") + enc(projectId) +
                       QStringLiteral("/files");
