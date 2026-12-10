@@ -75,6 +75,10 @@ private:
         /// 这个 sha1 的答案**时（作者只往 CF 传过那一版 / 这个哈希不在 Modrinth 的表里），
         /// 这一栏**退回问 CurseForge** —— 见 `onUpdateCheckLatestFinished()` 那一处。
         ///
+        /// NOTE: "两家都认得出"这件事**必须能跨会话**（同一个文件下次不会再重查一遍）：
+        /// `InstanceIconLookup` 的盘上缓存一个文件记主身份 + `fallbacks`（#354）。那一版只留
+        /// 一条时这一栏永远是空的 —— Modrinth 那条身份早被 CurseForge 挤掉了。
+        ///
         /// NOTE: 这一栏非空 ⇒ `batchItems` 非空（能押在这儿的前提就是"同一个文件 Modrinth
         /// 也认出来了"，那种文件一定在 `batchItems` 里）—— 所以"只有它非空才收尾"那句
         /// 判据（`pendingBatchKeys` 非空）一定立着。

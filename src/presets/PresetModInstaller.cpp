@@ -277,15 +277,42 @@ void PresetModInstaller::readInventory(bool beforeCommit) {
         QStringList paths;
         for (const auto &file : inventory.files) paths.append(file.path);
         const auto cached = InstanceIconLookup::lookup(paths, options);
-        QHash<QString, InstanceIconLookup::Found> byPath;
-        // 同一个文件两家都认出来时只留主身份（Modrinth，见 #353）：拿 CurseForge 那条
-        // 写进 `projectKey` 会把这个文件记成另一个项目，下一次安装就判成"已装"。
+        // 一个文件可能有**两条**身份（两家都认得它，见 `InstanceIconLookup::Result::found`
+        // 那段）。安装记录里写的是哪一家就认哪一家；记录里没写才按来源优先级挑（Modrinth
+        // 优先，`dedupeByPriority()`）。只认主身份的话，从 CurseForge 装进来的那一条会被
+        // 判成"缓存与安装记录冲突"，而那本来只是两家各有一份。
+        QHash<QString, QList<InstanceIconLookup::Found>> identitiesByPath;
+        for (const auto &found : cached.found) identitiesByPath[found.path].append(found);
+        QHash<QString, InstanceIconLookup::Found> preferred;
         for (const auto &found : InstanceIconLookup::dedupeByPriority(cached.found))
-            byPath.insert(found.path, found);
+            preferred.insert(found.path, found);
         for (auto &file : inventory.files) {
-            const auto found = byPath.value(file.path);
-            if (found.sha1.isEmpty() || found.sha1.compare(file.sha1, Qt::CaseInsensitive) != 0
-                || found.hit.projectId.isEmpty()) continue;
+            // 这一条身份对不对得上盘上那个文件、以及安装记录里那个项目号。
+            const auto matchesRecord = [&file](const InstanceIconLookup::Found &candidate) {
+                if (candidate.sha1.isEmpty() ||
+                    candidate.sha1.compare(file.sha1, Qt::CaseInsensitive) != 0 ||
+                    candidate.hit.projectId.isEmpty() || file.projectKey.isEmpty()) {
+                    return false;
+                }
+                return ResourceCatalog::sourceKey(candidate.hit.source) + QLatin1Char(':') +
+                           candidate.hit.projectId == file.projectKey;
+            };
+            InstanceIconLookup::Found found;
+            bool picked = false;
+            for (const auto &candidate : identitiesByPath.value(file.path)) {
+                if (!matchesRecord(candidate)) continue;
+                found = candidate;
+                picked = true;
+                break;
+            }
+            if (!picked) {
+                found = preferred.value(file.path);
+                if (found.sha1.isEmpty() ||
+                    found.sha1.compare(file.sha1, Qt::CaseInsensitive) != 0 ||
+                    found.hit.projectId.isEmpty()) {
+                    continue;
+                }
+            }
             const QString key = ResourceCatalog::sourceKey(found.hit.source) + QLatin1Char(':') + found.hit.projectId;
             if (!file.projectKey.isEmpty() && (file.projectKey != key
                 || (!file.versionId.isEmpty() && !found.currentVersion.id.isEmpty() && file.versionId != found.currentVersion.id))) {

@@ -709,6 +709,118 @@ void runInstanceIconLookupTests() {
         QFile::remove(cachePath);
     }
 
+    // ---------- ⑦ 两家都认得同一个文件：两条身份都要留下来（#354）----------
+    //
+    // 同一个文件 Modrinth 按 sha1 认得出、CurseForge 按指纹也认得出，`Result::found` 里就该
+    // 有两条，盘上那份缓存里也该是两条。只留一条（后写进去的那一家）的后果见 T32 第六节：
+    // 下一趟「检查更新」只问剩下的那一家，另一家早发布的新版永远看不见。
+    // `dedupeByPriority()` 也钉在这里：「一个文件一行」的那几处都读它 —— `found` 的顺序是
+    // 两份哈希表给的，靠"最后一条赢"的话同一个文件在不同运行里会换一个身份。
+    {
+        const QString dualJar = workDir + QStringLiteral("/dual-source.jar");
+        writeFileAt(dualJar, QByteArray(333, 'D'));
+        ModpackExport::FileHashes hDual;
+        const bool dualHashed = ModpackExport::hashFile(dualJar, true, &hDual, &hashError);
+        check(dualHashed && hDual.fingerprintOk,
+              "T22.7 两家都认得的那个夹具算出了 sha1 + 指纹", hashError);
+        if (dualHashed) {
+            const int dualCfModId = 778899;
+            api.modrinthReply =
+                QByteArrayLiteral("{\"") + hDual.sha1.toUtf8() +
+                QByteArrayLiteral("\":{\"project_id\":\"DUALMOD\",\"version_number\":\"1.0\","
+                                  "\"files\":[{\"hashes\":{\"sha1\":\"") +
+                hDual.sha1.toUtf8() +
+                QByteArrayLiteral("\",\"sha512\":\"d1\"},\"url\":\"https://cdn.modrinth.com/"
+                                  "data/dual.jar\",\"filename\":\"dual-source.jar\","
+                                  "\"size\":333}]}}");
+            api.modrinthProjectsReply =
+                QByteArrayLiteral("[{\"id\":\"DUALMOD\",\"title\":\"两家都认得\","
+                                  "\"slug\":\"dual\",\"description\":\"两家各有一份身份\","
+                                  "\"game_versions\":[\"1.21.1\"],\"loaders\":[\"fabric\"]}]");
+            api.curseForgeReply =
+                QByteArrayLiteral("{\"data\":{\"exactMatches\":[{\"id\":778899,\"file\":{"
+                                  "\"id\":778899,\"modId\":") +
+                QByteArray::number(dualCfModId) +
+                QByteArrayLiteral(",\"displayName\":\"dual\",\"fileName\":\"dual-source.jar\","
+                                  "\"fileFingerprint\":") +
+                QByteArray::number(hDual.fingerprint) +
+                QByteArrayLiteral(",\"fileLength\":333,\"isAvailable\":true,\"downloadUrl\":null,"
+                                  "\"hashes\":[]}}],\"unmatchedFingerprints\":[]}}");
+            api.curseForgeModsReply =
+                QByteArrayLiteral("{\"data\":[{\"id\":") + QByteArray::number(dualCfModId) +
+                QByteArrayLiteral(",\"name\":\"两家都认得\",\"slug\":\"dual\","
+                                  "\"summary\":\"两家各有一份身份\","
+                                  "\"logo\":{\"thumbnailUrl\":\"https://media.forgecdn.net/dt.png\","
+                                  "\"url\":\"https://media.forgecdn.net/du.png\"}}]}");
+            InstanceIconLookup::Options dual = options;
+            dual.cacheDir = AppPaths::instanceIconCacheDir();
+            dual.cacheKey = QStringLiteral("T22dualInstance");
+            const QString dualCachePath = InstanceIconLookup::cachePath(dual);
+            QFile::remove(dualCachePath);
+
+            const auto identityIds = [](const QList<InstanceIconLookup::Found> &found) {
+                QSet<QString> ids;
+                for (const InstanceIconLookup::Found &entry : found) {
+                    ids.insert(entry.hit.iconCacheId());
+                }
+                return ids;
+            };
+            const InstanceIconLookup::Result first = InstanceIconLookup::lookup({dualJar}, dual);
+            const QSet<QString> expectedIds{QStringLiteral("modrinth-DUALMOD"),
+                                            QStringLiteral("curseforge-%1").arg(dualCfModId)};
+            check(first.found.size() == 2 && identityIds(first.found) == expectedIds,
+                  "★★ T22.7 两家都认出来 ⇒ **两条**身份（一条 Modrinth、一条 CurseForge）",
+                  QString::number(first.found.size()));
+
+            const QList<InstanceIconLookup::Found> preferred =
+                InstanceIconLookup::dedupeByPriority(first.found);
+            check(preferred.size() == 1 &&
+                      preferred.first().hit.source == ResourceCatalog::Source::Modrinth,
+                  "★ T22.7 「一个文件一行」的那几处读出来的是 Modrinth 那一条（来源优先级）",
+                  preferred.isEmpty() ? QString() : preferred.first().hit.iconCacheId());
+
+            QByteArray cacheBytes;
+            {
+                QFile file(dualCachePath);
+                if (file.open(QIODevice::ReadOnly)) {
+                    cacheBytes = file.readAll();
+                }
+            }
+            const QJsonObject cacheRoot = QJsonDocument::fromJson(cacheBytes).object();
+            const QJsonObject cachedRow = cacheRoot.value(QStringLiteral("files"))
+                                              .toObject()
+                                              .value(dualJar)
+                                              .toObject();
+            const QJsonArray cachedFallbacks = cachedRow.value(QStringLiteral("fallbacks")).toArray();
+            check(cacheRoot.value(QStringLiteral("version")).toInt() ==
+                          InstanceIconLookup::kCacheVersion &&
+                      cachedRow.value(QStringLiteral("hit"))
+                              .toObject()
+                              .value(QStringLiteral("projectId"))
+                              .toString() == QStringLiteral("DUALMOD") &&
+                      cachedFallbacks.size() == 1,
+                  "★★ T22.7 盘上那份缓存里这个文件也是**两条**身份（主身份 + `fallbacks` 一条）——"
+                  " 写盘时只留一条就是 #354",
+                  QStringLiteral("version=%1 主身份=%2 fallbacks=%3")
+                      .arg(cacheRoot.value(QStringLiteral("version")).toInt())
+                      .arg(cachedRow.value(QStringLiteral("hit"))
+                               .toObject()
+                               .value(QStringLiteral("projectId"))
+                               .toString())
+                      .arg(cachedFallbacks.size()));
+
+            const int beforeSecond = api.requests.size();
+            const InstanceIconLookup::Result second = InstanceIconLookup::lookup({dualJar}, dual);
+            check(api.requests.size() == beforeSecond && second.hashed == 0 &&
+                      second.found.size() == 2 && identityIds(second.found) == expectedIds,
+                  "★★ T22.7 第二趟从盘上读回来还是那两条（一个请求都不发、一个字节都不重算）",
+                  QStringLiteral("问了 %1 发、found=%2")
+                      .arg(api.requests.size() - beforeSecond)
+                      .arg(second.found.size()));
+            QFile::remove(dualCachePath);
+        }
+    }
+
     AppPaths::setMinecraftDir(originalDir);
     check(AppPaths::minecraftDir() == originalDir, "T22.9 数据根目录换回来了");
 }

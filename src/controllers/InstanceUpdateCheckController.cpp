@@ -178,6 +178,11 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
     // 下面那两条记录（路径逐字同一个）只有**第一条**该往下走。
     // 必须**单独走一趟**：`result.found` 的顺序不定（两份回复都是哈希表），
     // 边遍历边攒的话，"CurseForge 那条"完全可能排在"Modrinth 那条"前面。
+    //
+    // NOTE: 这两条**都可能是从盘上那份缓存里读出来的**（`InstanceIconLookup` 一个文件
+    // 记主身份 + `fallbacks`，见那边 `CacheEntry`）。只留下一条的那个 bug 就是 #354：那一版
+    // 缓存里后写进去的 CurseForge 把 Modrinth 挤掉了，于是这一段里 `modrinthPaths` 永远
+    // 不含那个文件，下面批量那一发对它根本不发 —— 而 CurseForge 上「最新」就是盘上这一版。
     QSet<QString> modrinthPaths;
     for (const InstanceIconLookup::Found &found : result.found) {
         if (found.hit.projectId.isEmpty()) {
