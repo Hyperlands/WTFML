@@ -701,9 +701,11 @@ MainWindow::MainWindow(QWidget *parent)
                 }
                 // 资源下载（装一个模组 / 更新一批模组）只写它自己那几个目标文件；
                 // 同实例的其它模组可以照常启用/禁用（#350）。实例级安装、复制、
-                // 备份、还原仍然整目录锁死。
+                // 备份、还原仍然整目录锁死 —— 「还原」那一档连还没轮到的批次也算
+                // （`isRestoring()` 时整份名单都是忙的），不能只按现在在跑的那一批放行。
                 const bool instanceLevelCheck =
-                    m_installOccupancy.modifying(id) || m_fileOperationOccupancy.contains(id);
+                    m_installOccupancy.modifying(id) || m_fileOperationOccupancy.contains(id) ||
+                    (m_downloadBatches != nullptr && m_downloadBatches->isRestoring());
                 const QSet<QString> activeTargets =
                     m_versionManager != nullptr ? m_versionManager->activeResourceDownloadPaths()
                                                 : QSet<QString>();
@@ -719,7 +721,9 @@ MainWindow::MainWindow(QWidget *parent)
                     const QString target = identity(path);
                     bool hitsTarget = false;
                     for (const QString &active : activeTargets) {
-                        if (identity(active) == target) {
+                        // 大小写不敏感：Windows 上 `Sodium.jar` 和 `sodium.jar` 是同一个文件
+                        // （盘上那个名字可能是用户改过的，而目标路径用的是接口给的那一串）。
+                        if (identity(active).compare(target, Qt::CaseInsensitive) == 0) {
                             hitsTarget = true;
                             break;
                         }

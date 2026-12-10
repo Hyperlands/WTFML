@@ -1065,22 +1065,37 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             // `focusRingColor()` 的返回值是不够的（环根本没上屏照样过）。
             {
                 QWidget ringHost;
-                ringHost.resize(160, 72);
+                ringHost.resize(160, 112);
+                auto *beforeEdit = new QLineEdit(&ringHost);
+                beforeEdit->setGeometry(24, 12, 112, 28);
                 auto *ringButton = new QPushButton(QStringLiteral("确定"), &ringHost);
-                ringButton->setGeometry(24, 18, 112, 36);
+                ringButton->setGeometry(24, 56, 112, 36);
+                QWidget::setTabOrder(beforeEdit, ringButton);
                 ringHost.show();
-                // 用 Tab 进来的焦点（真按 Tab 键也是这一档）——`setFocusPolicy` 没动过，
-                // 所以这一句同时也盯着"按钮默认可聚焦"这件事。
-                ringButton->setFocus(Qt::TabFocusReason);
                 ringHost.activateWindow();
-                // 这一档现在只认**真的按键**（藏起焦点控件时 Qt 交接焦点也报
-                // TabFocusReason ⇒ 不能拿那个理由当"用户按了 Tab"，见 Theme.cpp 那段）。
-                // 所以照真路先送一发普通按键，再送 FocusIn。
-                QKeyEvent keyboardInput(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
-                QApplication::sendEvent(ringButton, &keyboardInput);
-                QFocusEvent keyboardFocus(QEvent::FocusIn, Qt::TabFocusReason);
-                QApplication::sendEvent(ringButton, &keyboardFocus);
                 QApplication::processEvents();
+                // 必须先让宿主完成窗口激活，再走真实的键盘 Tab 路径：
+                // 1) `show()` / `activateWindow()` 之后的窗口激活在 `processEvents()` 里才送达，
+                //    Qt 会给窗口内的焦点控件发一发真正的 `FocusIn(ActiveWindowFocusReason)`；
+                //    若在激活前手工伪造 `Key_A` + `FocusIn(TabFocusReason)`，随后到达的
+                //    `ActiveWindowFocusReason` 会按新判据把 `wtfmlKeyboardFocus` 清掉。
+                // 2) `ControlFocusVisibility`（`ui/Theme.cpp`）同时要求最近一次输入是键盘且
+                //    `FocusIn` 理由是 Tab / Backtab / Shortcut。先聚焦前一个控件再发真实的
+                //    `Qt::Key_Tab`，让 Qt 自己沿焦点链把焦点移到 `ringButton`，与真机按 Tab
+                //    等价；`setFocusPolicy` 未动，同时也守着按钮默认可由 Tab 到达。
+                const auto pressTabFrom = [](QWidget *from) {
+                    QKeyEvent tabPress(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+                    QApplication::sendEvent(from, &tabPress);
+                    QWidget *releaseTarget = QApplication::focusWidget() != nullptr
+                                                 ? QApplication::focusWidget()
+                                                 : from;
+                    QKeyEvent tabRelease(QEvent::KeyRelease, Qt::Key_Tab, Qt::NoModifier);
+                    QApplication::sendEvent(releaseTarget, &tabRelease);
+                    QApplication::processEvents();
+                };
+                beforeEdit->setFocus(Qt::OtherFocusReason);
+                QApplication::processEvents();
+                pressTabFrom(beforeEdit);
                 check(ringButton->hasFocus() &&
                           ringButton->property("wtfmlKeyboardFocus").toBool(),
                       "★★ 键盘焦点进来了 ⇒ `wtfmlKeyboardFocus` 属性摆上"
@@ -1092,16 +1107,20 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                                    ? QStringLiteral("开")
                                    : QStringLiteral("关")));
 
-                const QImage ringShot = captureWidget(ringButton);
                 const QColor ringInk = Theme::focusRingColor(ringButton->palette());
-                int ringHits = 0;
-                for (int y = 0; y < ringShot.height(); ++y) {
-                    for (int x = 0; x < ringShot.width(); ++x) {
-                        if (colorDistance(ringShot.pixelColor(x, y), ringInk) <= 40) {
-                            ++ringHits;
+                const auto countRingPixels = [&](QWidget *widget) {
+                    const QImage shot = captureWidget(widget);
+                    int hits = 0;
+                    for (int y = 0; y < shot.height(); ++y) {
+                        for (int x = 0; x < shot.width(); ++x) {
+                            if (colorDistance(shot.pixelColor(x, y), ringInk) <= 40) {
+                                ++hits;
+                            }
                         }
                     }
-                }
+                    return hits;
+                };
+                const int ringHits = countRingPixels(ringButton);
                 check(ringButton->hasFocus() && ringInk.isValid() && ringHits > 0,
                       "★★ 拿着键盘焦点的控件四周真画了一圈主题色（基样式那圈虚线上屏之后"
                       "看不见，等于没有）",
@@ -1137,14 +1156,26 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                 QApplication::processEvents();
 
                 {
-                    // ① 鼠标按下先到（真点击就是这一路）：键盘那一档收掉。
+                    // ① 鼠标按下先到（真点击就是这一路）：键盘那一档收掉、不再画环。
                     const QPoint center = ringButton->rect().center();
                     QMouseEvent mousePress(QEvent::MouseButtonPress, QPointF(center),
                                            QPointF(ringButton->mapToGlobal(center)),
                                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QMouseEvent mouseRelease(QEvent::MouseButtonRelease, QPointF(center),
+                                             QPointF(ringButton->mapToGlobal(center)),
+                                             Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
                     QApplication::sendEvent(ringButton, &mousePress);
-                    check(!ringButton->property("wtfmlKeyboardFocus").toBool(),
-                          "★ 鼠标按下就把键盘那一档收掉（上面那一圈环是给键盘的）");
+                    QApplication::sendEvent(ringButton, &mouseRelease);
+                    QApplication::processEvents();
+                    const int mouseRingHits = countRingPixels(ringButton);
+                    check(!ringButton->property("wtfmlKeyboardFocus").toBool() &&
+                              mouseRingHits == 0,
+                          "★ 鼠标按下就把键盘那一档收掉、不再画环（上面那一圈环是给键盘的）",
+                          QStringLiteral("属性 %1 / 环 %2 个像素")
+                              .arg(ringButton->property("wtfmlKeyboardFocus").toBool()
+                                       ? QStringLiteral("开")
+                                       : QStringLiteral("关"))
+                              .arg(mouseRingHits));
 
                     // ② 切页交接过来的焦点：理由写着 TabFocusReason，前面**没有任何按键**。
                     QFocusEvent handoff(QEvent::FocusIn, Qt::TabFocusReason);
@@ -1153,12 +1184,39 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                           "★★ 切页时 Qt 交接焦点（`TabFocusReason`）**不算键盘操作** —— "
                           "新页面上那颗页面级按钮不会凭空亮一圈绿框（用户报的那一幕）");
 
-                    // ③ 反方向：真按键之后那一发照旧点亮（别把键盘用户一起挡了）。
-                    QKeyEvent realKey(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
-                    QApplication::sendEvent(ringButton, &realKey);
-                    QApplication::sendEvent(ringButton, &handoff);
-                    check(ringButton->property("wtfmlKeyboardFocus").toBool(),
-                          "★★ 真按键之后焦点进来照旧点亮（键盘那一档没被一起挡掉）");
+                    // ③ 反方向：真按 Tab 之后焦点进来照旧点亮（别把键盘用户一起挡了）。
+                    beforeEdit->setFocus(Qt::OtherFocusReason);
+                    QApplication::processEvents();
+                    pressTabFrom(beforeEdit);
+                    check(ringButton->hasFocus() &&
+                              ringButton->property("wtfmlKeyboardFocus").toBool(),
+                          "★★ 真按 Tab 之后焦点进来照旧点亮（键盘那一档没被一起挡掉）",
+                          QStringLiteral("焦点 %1 / 属性 %2")
+                              .arg(ringButton->hasFocus() ? QStringLiteral("有")
+                                                          : QStringLiteral("无"),
+                                   ringButton->property("wtfmlKeyboardFocus").toBool()
+                                       ? QStringLiteral("开")
+                                       : QStringLiteral("关")));
+
+                    // ④ 反向断言：即使最近一次输入仍是键盘（刚按过 Tab），程序直接
+                    // `setFocus(Qt::OtherFocusReason)` 给焦点也不是键盘导航 ⇒ 不挂属性、不画环。
+                    beforeEdit->setFocus(Qt::OtherFocusReason);
+                    QApplication::processEvents();
+                    ringButton->setFocus(Qt::OtherFocusReason);
+                    QApplication::processEvents();
+                    const int otherFocusRingHits = countRingPixels(ringButton);
+                    check(ringButton->hasFocus() &&
+                              !ringButton->property("wtfmlKeyboardFocus").toBool() &&
+                              otherFocusRingHits == 0,
+                          "★★ 程序直接 `setFocus(OtherFocusReason)` 不画键盘焦点环"
+                          "（即使最近一次输入是键盘）",
+                          QStringLiteral("焦点 %1 / 属性 %2 / 环 %3 个像素")
+                              .arg(ringButton->hasFocus() ? QStringLiteral("有")
+                                                          : QStringLiteral("无"),
+                                   ringButton->property("wtfmlKeyboardFocus").toBool()
+                                       ? QStringLiteral("开")
+                                       : QStringLiteral("关"))
+                              .arg(otherFocusRingHits));
                 }
             }
 

@@ -323,6 +323,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     ItemViewContextMenu::install(m_list);  // 菜单键 / Shift+F10：弹在当前行
     connect(m_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        if (actionAt(pos) == RowAction::Update) return;  // 右键箭头 = 看更新日志，不弹菜单
         QString path;
         if (const QListWidgetItem *item = m_list->itemAt(pos)) {
             path = item->data(pathRole()).toString();

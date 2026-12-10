@@ -4,9 +4,11 @@
 #include "UiInstanceFilesTestHelpers.hpp"
 
 #include "Popups.hpp"
+#include "OverlayHost.hpp"
 
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QMainWindow>
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QTemporaryDir>
@@ -257,6 +259,246 @@ int UiFilesRowsCheck(QApplication &app) {
         expect(folder != nullptr && folderHint == kExpectedHeaderFolderHint,
                "instanceHeaderFolder sizeHint matches 77590b05 baseline (26x25)",
                QStringLiteral("folder=%1x%2").arg(folderHint.width()).arg(folderHint.height()));
+    }
+
+
+    // ---- 更新箭头（#352）：命中区域、悬停提示、左键只更新这一条、右键看更新日志 ----
+    {
+        QTemporaryDir arrowScratch(QDir::current().filePath(QStringLiteral(".files-arrow-XXXXXX")));
+        expect(arrowScratch.isValid(), "arrow fixture dir is created");
+        const QString arrowMods = arrowScratch.path() + QStringLiteral("/mods");
+        const QString longName = QStringLiteral("a-very-long-mod-name-that-cannot-fit-in-a-narrow-name-column-1.0.0.jar");
+        for (const QString &name : {QStringLiteral("both.jar"), QStringLiteral("modrinth.jar"),
+                                    QStringLiteral("none.jar"), QStringLiteral("current.jar"), longName}) {
+            uiMkFile(arrowMods + QLatin1Char('/') + name);
+        }
+        const auto arrowPath = [&arrowMods](const QString &name) { return arrowMods + QLatin1Char('/') + name; };
+
+        QMainWindow hostWindow;
+        auto *anchor = new QWidget(&hostWindow);
+        hostWindow.setCentralWidget(anchor);
+        auto *host = new OverlayHost(anchor, &hostWindow);
+        hostWindow.resize(900, 620);
+        hostWindow.show();
+        host->setGeometry(0, 0, 900, 620);
+        host->show();  // 覆盖层平时藏着；页挂在它底下要它露着才有几何
+        auto *arrowPage = new InstanceFilesPage(host);
+        arrowPage->setBatchMode(true);
+        arrowPage->resize(900, 560);
+        arrowPage->setDirectory(arrowMods);
+        arrowPage->show();
+
+        const QString modrinthUrl = QStringLiteral("https://modrinth.com/mod/l6YH9Als/changelog?g=26.2");
+        const QString curseforgeUrl = QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/sodium/files");
+        QHash<QString, UpdateArrowInfo> info;
+        info.insert(arrowPath(QStringLiteral("both.jar")),
+                    {QStringLiteral("0.5.0"), QStringLiteral("14 天前"), QStringLiteral("0.6.0"),
+                     QStringLiteral("2 小时前"), modrinthUrl, curseforgeUrl});
+        info.insert(arrowPath(QStringLiteral("modrinth.jar")),
+                    {QStringLiteral("1.0"), QString(), QStringLiteral("1.1"), QString(), modrinthUrl, QString()});
+        info.insert(arrowPath(QStringLiteral("none.jar")),
+                    {QStringLiteral("2.0"), QStringLiteral("3 个月前"), QStringLiteral("2.1"),
+                     QStringLiteral("5 分钟前"), QString(), QString()});
+        info.insert(arrowPath(longName), {QStringLiteral("3.0"), QString(), QStringLiteral("3.1"), QString(),
+                                          QString(), curseforgeUrl});
+        arrowPage->setUpdateResult({arrowPath(QStringLiteral("both.jar")), arrowPath(QStringLiteral("modrinth.jar")),
+                                    arrowPath(QStringLiteral("none.jar")), arrowPath(longName)},
+                                   true, info);
+        arrowPage->refresh();
+        app.processEvents();
+
+        QListWidget *arrowList = arrowPage->list();
+        const auto arrowRow = [&](const QString &name) {
+            for (int row = 0; row < arrowList->count(); ++row)
+                if (QFileInfo(uiItemPath(arrowPage, row)).fileName() == name) return row;
+            return -1;
+        };
+        const int bothRow = arrowRow(QStringLiteral("both.jar"));
+        const int modrinthRow = arrowRow(QStringLiteral("modrinth.jar"));
+        const int noneRow = arrowRow(QStringLiteral("none.jar"));
+        const int currentRow = arrowRow(QStringLiteral("current.jar"));
+        const int longRow = arrowRow(longName);
+        expect(bothRow >= 0 && modrinthRow >= 0 && noneRow >= 0 && currentRow >= 0 && longRow >= 0,
+               "arrow fixture lists five rows",
+               QStringLiteral("viewport %1x%2").arg(arrowList->viewport()->width()).arg(arrowList->viewport()->height()));
+
+        // ① 命中区域：可更新的行有、紧跟名字、落在名字那一格里；不可更新的行没有。
+        using Action = InstanceFilesPage::RowAction;
+        const QRect bothMark = arrowPage->rowActionRect(bothRow, Action::Update);
+        const InstanceFilesPage::RowGeometry bothGeometry = arrowPage->rowGeometry(bothRow);
+        const auto insideNameCell = [](const QRect &mark, const QRect &name) {
+            return !mark.isNull() && mark.left() >= name.left() && mark.right() <= name.right();
+        };
+        expect(insideNameCell(bothMark, bothGeometry.name) && bothMark.left() > bothGeometry.name.left(),
+               "update arrow sits inside the name cell after the name");
+        expect(arrowPage->rowActionRect(currentRow, Action::Update).isNull() &&
+                   !arrowPage->rowActionEnabled(currentRow, Action::Update),
+               "an up-to-date row has no update arrow");
+        expect(arrowPage->rowActionToolTip(currentRow, Action::Update).isEmpty(),
+               "an up-to-date row has no arrow tooltip");
+
+        // 名字被省略号截断时：把页收窄到装不下长名字，箭头仍在名字那一格内、不压到行尾那几格。
+        arrowPage->resize(420, 560);
+        app.processEvents();
+        arrowPage->refresh();
+        app.processEvents();
+        arrowPage->grab();  // 画一遍，名字那一格才记得有没有收省略号
+        const QRect longMark = arrowPage->rowActionRect(longRow, Action::Update);
+        const InstanceFilesPage::RowGeometry longGeometry = arrowPage->rowGeometry(longRow);
+        expect(arrowPage->rowNameElided(longRow) && insideNameCell(longMark, longGeometry.name),
+               "elided name still gets an in-cell update arrow",
+               QStringLiteral("elided=%1 mark=%2,%3 name=%4,%5+%6")
+                   .arg(arrowPage->rowNameElided(longRow))
+                   .arg(longMark.left())
+                   .arg(longMark.right())
+                   .arg(longGeometry.name.left())
+                   .arg(longGeometry.name.right())
+                   .arg(longGeometry.name.width()));
+        expect(!longGeometry.detail.isNull() && longMark.right() < longGeometry.detail.left() && longMark.right() <= longGeometry.name.right(),
+               "elided arrow does not overlap the row-end cells");
+        arrowPage->resize(900, 560);
+        app.processEvents();
+        arrowPage->refresh();
+        app.processEvents();
+
+        // 回归（用户实测箭头压住文件名末尾）：箭头左边界必须在文字右边界右边 6px 以上，而且命中矩形就是画出来的那个。
+        // 文字宽度用和画笔同一个设备（视口）的度量算；画过之后命中矩形取自画的时候量到的边界。
+        {
+            const QFontMetrics deviceMetrics(arrowList->font(), arrowList->viewport());
+            for (const QString &rowName : {QStringLiteral("both.jar"), QStringLiteral("none.jar"), longName}) {
+                const int row = arrowRow(rowName);
+                const QRect before = arrowPage->rowActionRect(row, Action::Update);
+                arrowPage->grab();
+                const QRect after = arrowPage->rowActionRect(row, Action::Update);
+                const QRect nameCell = arrowPage->rowGeometry(row).name;
+                const QString shown = deviceMetrics.elidedText(
+                    rowName, Qt::ElideMiddle, qMax(0, nameCell.width() - InstanceFilesPage::updateMarkSpace(deviceMetrics)));
+                const int textRight = nameCell.left() + deviceMetrics.horizontalAdvance(shown) - 1;
+                const QRect glyph = InstanceFilesPage::updateGlyphRect(after);
+                const int spaceWidth = deviceMetrics.horizontalAdvance(QLatin1Char(' '));
+                const int hitPad = (after.width() - glyph.width()) / 2;
+                const int expectedLeft = qMin(textRight + 1 + spaceWidth, nameCell.right() + 1 - hitPad - glyph.width());
+                expect(glyph.left() >= expectedLeft - 1 && glyph.left() > textRight && after.right() <= nameCell.right(),
+                       "update arrow sits right of the drawn text without overlap and inside the name cell",
+                       QStringLiteral("%1 left=%2 need>=%3 right=%4 cellRight=%5")
+                           .arg(rowName).arg(glyph.left()).arg(expectedLeft).arg(after.right()).arg(nameCell.right()));
+                // 箭头和名字字体一样大：可见高度不超过字高，也不比中文字矮（同一套设备度量量出来的墨迹高度）。
+                const int charInk = deviceMetrics.tightBoundingRect(QStringLiteral("字")).height();
+                expect(glyph.height() <= deviceMetrics.height() && glyph.height() == charInk && glyph.width() == glyph.height(),
+                       "update arrow is as tall as a CJK character of the name font",
+                       QStringLiteral("%1 glyph=%2x%3 charInk=%4 fontHeight=%5")
+                           .arg(rowName).arg(glyph.width()).arg(glyph.height()).arg(charInk).arg(deviceMetrics.height()));
+                // 间距约一个空格宽（不超过两个），不是原来写死的 6px。
+                expect(glyph.left() - textRight - 1 <= 2 * spaceWidth + 1 || glyph.left() == nameCell.right() + 1 - hitPad - glyph.width(),
+                       "gap between text and update arrow is about one space",
+                       QStringLiteral("%1 gap=%2 space=%3").arg(rowName).arg(glyph.left() - textRight - 1).arg(spaceWidth));
+                expect(before == after, "hit rect before and after painting is the same rect",
+                       QStringLiteral("%1 before=%2,%3 after=%4,%5").arg(rowName).arg(before.left()).arg(before.top())
+                           .arg(after.left()).arg(after.top()));
+            }
+        }
+
+        // ② 悬停：光标变手形，提示三行 / 只有前两行 / 没有括号那一段。
+        QWidget *arrowViewport = arrowList->viewport();
+        const auto sendMouse = [&](QEvent::Type type, const QPoint &pos, Qt::MouseButton button,
+                                   Qt::MouseButtons buttons) {
+            QMouseEvent event(type, pos, arrowViewport->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(arrowViewport, &event);
+        };
+        const QPoint bothCenter = arrowPage->rowActionRect(arrowRow(QStringLiteral("both.jar")), Action::Update).center();
+        sendMouse(QEvent::MouseMove, bothCenter, Qt::NoButton, Qt::NoButton);
+        expect(arrowViewport->cursor().shape() == Qt::ArrowCursor,
+               "hovering the arrow keeps the arrow cursor (#324: no hand cursor)");
+        expect(arrowList->item(bothRow)->toolTip().isEmpty(),
+               "row items carry no ToolTipRole, so the global tooltip driver cannot shadow cell tips");
+        expect(arrowPage->rowActionToolTip(bothRow, Action::Update) ==
+                   QStringLiteral("当前版本：0.5.0（14 天前）\n最新版本：0.6.0（2 小时前）\n单击以更新，右键查看更新日志。"),
+               "two sources: three-line tooltip with relative times",
+               arrowPage->rowActionToolTip(bothRow, Action::Update));
+        expect(arrowPage->rowActionToolTip(modrinthRow, Action::Update) ==
+                   QStringLiteral("当前版本：1.0\n最新版本：1.1\n单击以更新，右键查看更新日志。"),
+               "missing times drop the parenthesis part",
+               arrowPage->rowActionToolTip(modrinthRow, Action::Update));
+        expect(arrowPage->rowActionToolTip(noneRow, Action::Update) ==
+                   QStringLiteral("当前版本：2.0（3 个月前）\n最新版本：2.1（5 分钟前）\n单击以更新。"),
+               "no source: tooltip ends with the click-to-update line only",
+               arrowPage->rowActionToolTip(noneRow, Action::Update));
+
+        // ③ 左键：只发这一条路径的更新请求，不改选中、不开详情。
+        QStringList updateRequests;
+        int detailRequests = 0;
+        QStringList changelogUrls;
+        QObject::connect(arrowPage, &InstanceFilesPage::batchUpdateRequested, arrowPage,
+                         [&updateRequests](const QStringList &paths) { updateRequests.append(paths.join(QLatin1Char('|'))); });
+        QObject::connect(arrowPage, &InstanceFilesPage::detailRequested, arrowPage,
+                         [&detailRequests](const QString &) { ++detailRequests; });
+        QObject::connect(arrowPage, &InstanceFilesPage::updateChangelogRequested, arrowPage,
+                         [&changelogUrls](const QString &url) { changelogUrls.append(url); });
+        arrowList->item(currentRow)->setSelected(true);
+        app.processEvents();
+        const auto selectedRows = [&arrowList]() {
+            QStringList names;
+            for (const QListWidgetItem *item : arrowList->selectedItems())
+                names.append(QFileInfo(item->data(InstanceFilesPage::pathRole()).toString()).fileName());
+            names.sort();
+            return names.join(QLatin1Char(','));
+        };
+        const QString selectionBefore = selectedRows();
+        expect(arrowPage->clickRowAction(bothRow, Action::Update), "left-clicking the arrow is accepted");
+        expect(updateRequests == QStringList{arrowPath(QStringLiteral("both.jar"))},
+               "left click requests an update of that single path", updateRequests.join(QStringLiteral(" ; ")));
+        expect(selectedRows() == selectionBefore && detailRequests == 0,
+               "left click on the arrow leaves selection and detail untouched", selectedRows());
+
+        // ④ 右键：两边来源 → 弹框选；一边 → 直接开；没有 → 不响应。右键都不改选中。
+        const auto rightClickArrow = [&](int row) {
+            const QPoint pos = arrowPage->rowActionRect(row, Action::Update).center();
+            sendMouse(QEvent::MouseButtonPress, pos, Qt::RightButton, Qt::RightButton);
+            sendMouse(QEvent::MouseButtonRelease, pos, Qt::RightButton, Qt::NoButton);
+        };
+        QString promptTitle, promptText, promptButtons;
+        const auto answerPrompt = [&](int index) {
+            QTimer::singleShot(0, host, [&, index] {
+                auto *box = host->findChild<InlineMessageBox *>();
+                if (box == nullptr) return;
+                if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) promptTitle = title->text();
+                if (auto *text = box->findChild<QLabel *>(InlineMessageBox::textLabelName())) promptText = text->text();
+                QStringList labels;
+                for (int i = 0; i < 3; ++i)
+                    if (auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(i)))
+                        labels.append(button->text());
+                promptButtons = labels.join(QLatin1Char('|'));
+                if (auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(index))) button->click();
+                else box->close();
+            });
+        };
+        answerPrompt(1);  // CurseForge
+        rightClickArrow(bothRow);
+        expect(promptTitle == QStringLiteral("查看更新日志") &&
+                   promptText == QStringLiteral("要在哪个网站上查看更新日志？") &&
+                   promptButtons == QStringLiteral("Modrinth|CurseForge|取消"),
+               "two sources: right click asks which site", promptTitle + QLatin1Char('/') + promptText + QLatin1Char('/') + promptButtons);
+        expect(changelogUrls == QStringList{curseforgeUrl}, "choosing CurseForge opens the CurseForge page",
+               changelogUrls.join(QStringLiteral(" ; ")));
+        changelogUrls.clear();
+        answerPrompt(0);  // Modrinth
+        rightClickArrow(bothRow);
+        expect(changelogUrls == QStringList{modrinthUrl}, "choosing Modrinth opens the Modrinth changelog",
+               changelogUrls.join(QStringLiteral(" ; ")));
+        changelogUrls.clear();
+        answerPrompt(2);  // 取消
+        rightClickArrow(bothRow);
+        expect(changelogUrls.isEmpty(), "cancel opens nothing");
+        rightClickArrow(modrinthRow);
+        expect(changelogUrls == QStringList{modrinthUrl} && host->findChild<InlineMessageBox *>() == nullptr,
+               "one source: opens it directly without asking", changelogUrls.join(QStringLiteral(" ; ")));
+        changelogUrls.clear();
+        rightClickArrow(noneRow);
+        expect(changelogUrls.isEmpty() && host->findChild<InlineMessageBox *>() == nullptr,
+               "no source: right click does nothing");
+        expect(selectedRows() == selectionBefore && detailRequests == 0 && updateRequests.size() == 1,
+               "right clicks on the arrow change neither selection nor update requests", selectedRows());
+        delete arrowPage;
     }
 
     printf("%s files-rows: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);

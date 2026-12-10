@@ -87,12 +87,16 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QList>
+#include <QFontMetrics>
+#include <QPair>
 #include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QElapsedTimer>
 #include <QWidget>
+
+#include "UpdateArrowInfo.hpp"
 
 class QAbstractButton;
 class ElidedLabel;
@@ -306,11 +310,13 @@ public:
     /// 禁用着的那条带着 `.disabled`）。这一份是**整份**，不是追加。
     /// @param checked 这个实例查过没有。**「没查过」和「查过、没有」是两件事**：
     /// 前者选「可更新」时显示尚无检查结果，后者该说"都是最新的"。
+    /// @param info 名字后面那颗箭头的悬停提示和右键更新日志要的数据（按路径，整份换掉）。
     ///
     /// NOTE: 这一层只认路径 ⇒ 它在"盘上那一条现在叫什么"这件事上跟 refresh() 同一条口径
     /// （两边都是 `pathRole()`），所以禁用/启用之后路径变了、这一条也就不在表里了
     /// —— 那正是对的：改过名之后上一趟查出来的结论本来就不作数了。
-    void setUpdateResult(const QStringList &outdatedPaths, bool checked);
+    void setUpdateResult(const QStringList &outdatedPaths, bool checked,
+                         const QHash<QString, UpdateArrowInfo> &info = {});
     bool updateChecked() const { return m_updateChecked; }
 
     /// 这一页看哪个目录（绝对路径）。**由调用方算好递进来** —— 目录名是 MC 的约定，
@@ -465,8 +471,9 @@ public:
     // 行号会随 refresh() 变，所以别跨 refresh 存着。
     QListWidget *list() const { return m_list; }
 
-    /// 行尾那几格（`[详情][开关][笔][垃圾桶]`，按页开关决定有哪几格）。
-    enum class RowAction { None, Detail, Toggle, Edit, Delete };
+    /// 行尾那几格（`[详情][开关][笔][垃圾桶]`，按页开关决定有哪几格），外加名字后面那颗更新箭头
+    /// （`Update`，只有 `m_outdatedPaths` 里的行有；它跟着名字走，位置由 updateMarkRect() 算）。
+    enum class RowAction { None, Detail, Toggle, Edit, Delete, Update };
     /// 第 row 行各格在**视口坐标**里的矩形（代理画和点击命中都认它）。这一行没有的格子是空矩形。
     /// 「详情」那一格**只在悬停那一行画**，但这里照样给出它的位置（藏着时留着占位，名字一列不抖）。
     struct RowGeometry {
@@ -474,6 +481,11 @@ public:
     };
     RowGeometry rowGeometry(int row) const;
     QRect rowActionRect(int row, RowAction action) const;
+    /// 更新箭头名字后要让出的宽度：一个空格宽的间距 + 箭头 + 点击区域右边多出的那几像素。
+    /// 尺寸全从 @p metrics（画名字用的那套带设备的度量）取，字号变了箭头跟着变。
+    static int updateMarkSpace(const QFontMetrics &metrics);
+    /// 点击区域（rowActionRect(Update) 给的矩形）里真正画出来的那个箭头。
+    static QRect updateGlyphRect(const QRect &hitRect);
     /// 那一格点不点得动：只有「详情」会灰（资源没认出来，`m_resourceTips` 里没有这一条）。
     bool rowActionEnabled(int row, RowAction action) const;
     /// 那一格的悬停提示（开关说「禁用 / 启用所选文件」、垃圾桶说删什么、详情说去哪）。
@@ -555,6 +567,8 @@ public:
     static int isDirRole() { return Qt::UserRole + 2; }
     /// 名字底下那行小字（大小 / 时间；目录行先是「正在统计…」，算完换成真数）。
     static int metaRole() { return Qt::UserRole + 3; }
+    /// 行首图标和名字两格的悬停提示（整条路径，本地写法）。
+    static int pathTipRole() { return Qt::UserRole + 4; }
 
     /// 禁用的写法：把后缀**接在完整文件名后面**（`X.jar` → `X.jar.disabled`），
     /// 启用就是把它去掉。**不是**改扩展名也不是移到别的目录 —— 游戏扫 mods 的时候
@@ -840,6 +854,10 @@ signals:
     /// 只收一批，见 MainWindow::updateInstanceFiles() 里那段）。
     void batchUpdateRequested(const QStringList &paths);
 
+    /// 用户右键了名字后面那颗更新箭头，并选定了要看更新日志的那个网站。**这一层不自己开**
+    /// （开浏览器是接的人的事）。两边都有来源时已经问过「要在哪个网站上查看更新日志？」。
+    void updateChangelogRequested(const QString &url);
+
     /// 用户点了悬浮操作条上的**「禁用」/「启用」**：把选中的这些整体改成那个状态。
     /// @param paths 选中且需要改变状态的文件绝对路径（禁用着的那些带 `.disabled`）；不含目录。
     /// @param disable true = 禁用（挂后缀），false = 启用（去后缀）。
@@ -946,6 +964,16 @@ private:
     bool actionEnabled(const QListWidgetItem *item, RowAction action) const;
     /// 点中一格之后真办的事（发哪个信号）。
     void triggerRowAction(const QString &path, RowAction action);
+    /// 名字后面那颗更新箭头在视口里的位置（空矩形 = 这一行没有）。画和命中都认它，和代理里
+    /// 画名字用同一套省略规则；@p font 是画名字用的字体。
+    QRect updateMarkRect(const QListWidgetItem *item, const RowGeometry &g, const QFont &font) const;
+    /// 点击区域：箭头和字（中文字）一样高、底边和字的底边齐，左边隔一个空格宽，贴不下时靠在名字格右缘；
+    /// 四周比可见箭头各多几像素。@p textRight 是画出来的文字右边界（含）。
+    static QRect updateMarkAfter(const QRect &nameCell, int textRight, const QFontMetrics &metrics);
+    /// 这一条箭头能去的更新日志页（Modrinth 在前）。
+    QStringList changelogUrls(const QString &path) const;
+    /// 右键箭头：两边都有来源时问一句，一边就直接发，没有就不响应。
+    void requestUpdateChangelog(const QString &path);
     /// 按路径找条目（找不到 = 那一行已经不在了，nullptr）。
     QListWidgetItem *itemForPath(const QString &path) const;
     /// 行尾工具按钮的大小（问那颗藏着的探针，跟着样式表走）。
@@ -1173,6 +1201,10 @@ private:
     /// 查出来**有新版本**的那些条目的路径（见 setUpdateResult）。在表里 = 这一条可更新。
     /// NOTE: 空表 + `m_updateChecked` 为假 = "还没查过"，那是两件事（见 updateNotCheckedText）。
     QSet<QString> m_outdatedPaths;
+    /// 悬停提示和右键更新日志要的数据（见 UpdateArrowInfo），按路径存，随 setUpdateResult 整份换。
+    QHash<QString, UpdateArrowInfo> m_updateInfo;
+    /// 代理上一次画某一行时**实际**放箭头的位置（路径 → {当时的名字格, 箭头矩形}），命中检测读它。
+    QHash<QString, QPair<QRect, QRect>> m_drawnUpdateMarks;
     /// 这个实例查过更新没有（见 setUpdateResult）。
     bool m_updateChecked = false;
 

@@ -50,7 +50,11 @@ void runDroppedFileTests() {
     // 另外三类各建一个目录，好让"落点对不对"有个确凿的判据（`folderForKind` 那三个名字）。
     const QString instanceDir = root.path() + QStringLiteral("/versions/") + idV;
     const QString otherInstanceDir = root.path() + QStringLiteral("/versions/") + idOther;
-    writeFileAt(instanceDir + QStringLiteral("/wtfml.meta"), R"({"realVersion":"1.21.1"})");
+    // `realVersion` 必须是**假版本清单里有的**那个（`FakeNetwork` 的
+    // `/version_manifest_v2.json`；「O. 恢复现场」之后那几节拿到的也是它）：清单拉到之后
+    // `instanceGameVersion()` 只认清单里的 id，不在表里的话下面「装到哪个实例」那一行就
+    // 只剩「加载器不符」——「版本不符」那一半当场消失（#340 之后这条红过）。
+    writeFileAt(instanceDir + QStringLiteral("/wtfml.meta"), R"({"realVersion":"1.20.1"})");
 
     // 拖进来的东西：两个模组 + 一个资源包 + 一个认不出来的。
     const QString work = root.path() + QStringLiteral("/drop-src");

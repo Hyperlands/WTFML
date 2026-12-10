@@ -34,7 +34,7 @@ QString upgradeRequestKey(const QString &gameVersion);
 QString hudRequestKey(const QString &gameVersion);
 
 /// 默认选哪一条：**最新正式版**；一条正式版都没有时取最新一条；空表回 -1。
-/// @p versions 按接口给的顺序（新的在前，见 `ResourceCatalog::parseVersions()`）。
+/// @p versions 是 `ResourceCatalog::parseVersions()` 的输出（已按发布日期新的在前）。
 int defaultVersionIndex(const QList<ResourceCatalog::VersionEntry> &versions);
 
 /// 界面上写的版本号：`0.119.4+1.21.4` → `0.119.4`；没有 `+` 的原样返回。

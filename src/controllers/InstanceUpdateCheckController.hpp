@@ -42,6 +42,9 @@ private:
         bool lookupFailed = false;
         /// 这一趟查的是哪个实例（回来时按它认人：用户在等着的时候完全可能换了实例设置页）。
         QString instanceId;
+        /// 这一趟开始时的目标（游戏版本 / 加载器 / 来源）。整趟用同一份：钥匙、请求体和
+        /// 判定读的都是它，中途重读实例 meta 会让前后两半对不上（#349）。
+        ModDependencies::Target target;
         /// 还差几发没回来。**只有它到 0 才收尾** —— 少等一发的话，报告里会凭空少几条，
         /// 而屏幕上一点异常都没有（"这个模组已经是最新的"和"没查到"是两句话）。
         int pending = 0;
@@ -72,13 +75,18 @@ private:
         /// 这个 sha1 的答案**时（作者只往 CF 传过那一版 / 这个哈希不在 Modrinth 的表里），
         /// 这一栏**退回问 CurseForge** —— 见 `onUpdateCheckLatestFinished()` 那一处。
         ///
+        /// NOTE: "两家都认得出"这件事**必须能跨会话**（同一个文件下次不会再重查一遍）：
+        /// `InstanceIconLookup` 的盘上缓存一个文件记主身份 + `fallbacks`（#354）。那一版只留
+        /// 一条时这一栏永远是空的 —— Modrinth 那条身份早被 CurseForge 挤掉了。
+        ///
         /// NOTE: 这一栏非空 ⇒ `batchItems` 非空（能押在这儿的前提就是"同一个文件 Modrinth
         /// 也认出来了"，那种文件一定在 `batchItems` 里）—— 所以"只有它非空才收尾"那句
         /// 判据（`pendingBatchKeys` 非空）一定立着。
         QHash<QString, QList<ModDependencies::InstalledItem>> fallbackItems;
         QList<ModDependencies::UpdateVerdict> verdicts;
-        /// NOTE: 值就是 `judgeUpdate()` 看的那一份 `versions.first()`（判"最新"和拿"最新
-        /// 那一版"必须是同一句话，不另算一份）。
+        /// NOTE: 值就是 `judgeUpdate()` 认定"最新"的那一条（先按发布日期排序、再筛掉
+        /// 不支持目标实例的版本；**不是**接口顺序的第一条）。判"最新"和拿"最新那一版"
+        /// 必须是同一句话，不另算一份。
         QHash<QString, ResourceCatalog::VersionEntry> latestByPath;
         QString lookupNote;
         /// 点「检查更新」那一颗按钮时开着的那一页。**弱引用** —— 结果回来的时候这一页

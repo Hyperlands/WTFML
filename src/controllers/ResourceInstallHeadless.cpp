@@ -173,6 +173,10 @@ QString installedModFileName(const QString &instanceId, const QString &installed
     options.cacheKey = instanceId;
     options.cacheOnly = true;
     const InstanceIconLookup::Result result = InstanceIconLookup::lookup(candidates, options);
+    // 这一问是**「这个项目装没装」**（键 `<来源>-<项目号>`），不是「这个文件是哪个资源」：
+    // 两家都认出来的文件两条身份都算数。收成一条（只留 Modrinth）的话，从 CurseForge 装
+    // 一个和 Modrinth 上另一个项目同文件的项目时这里就答「没装」—— 于是装上第二个 jar，
+    // 游戏启动时报重复模组（#283 D2-2 挡的正是这个）。
     for (const InstanceIconLookup::Found &found : result.found) {
         if (found.hit.iconCacheId() == installedKey) return QFileInfo(found.path).fileName();
     }
@@ -569,6 +573,7 @@ void ResourceInstallController::startHeadlessInstalledLookup(quint64 id, const Q
     QThread *thread = QThread::create([this, candidates, options, id, installedKey]() {
         const InstanceIconLookup::Result result = InstanceIconLookup::lookup(candidates, options);
         QString installedFile;
+        // 和 `installedModFileName()` 同一句：这一问是「这个项目装没装」，两条身份都算数。
         for (const InstanceIconLookup::Found &found : result.found) {
             if (found.hit.iconCacheId() != installedKey) continue;
             installedFile = QFileInfo(found.path).fileName();

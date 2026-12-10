@@ -24,7 +24,9 @@
 #include "InstanceFilesPage.hpp"
 
 #include "Animations.hpp"
+#include "InlineMessage.hpp"
 #include "InstanceFilesPageInternals.hpp"
+#include "OverlayHost.hpp"
 #include "Popups.hpp"
 #include "MainWindowUI.hpp"
 #include "Theme.hpp"
@@ -161,7 +163,7 @@ public:
             text = m_page->actionToolTip(item, action);
         } else if (g.icon.contains(event->pos()) || g.name.contains(event->pos())) {
             // 行首图标和名字两格挂整条路径（名字被省略掉的那一截靠它看全）。
-            text = item->toolTip();
+            text = item->data(pathTipRole()).toString();
         }
         if (text.isEmpty()) {
             Popups::hideTooltip();
@@ -231,8 +233,7 @@ public:
         if (hasUpdate && name.endsWith(updateSuffix)) name.chop(updateSuffix.size());
         painter->setFont(nameFont);
         const QFontMetrics nameMetrics = painter->fontMetrics();
-        const int updateSize = hasUpdate ? 18 : 0;
-        const int updateSpace = hasUpdate ? updateSize + 6 : 0;
+        const int updateSpace = hasUpdate ? InstanceFilesPage::updateMarkSpace(nameMetrics) : 0;
         const QString nameShown = nameMetrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - updateSpace));
         if (nameShown != name) {
             m_page->m_elidedNames.insert(path);
@@ -240,15 +241,15 @@ public:
             m_page->m_elidedNames.remove(path);
         }
         painter->setPen(nameInk);
-        QRect textBounds;
         const QRect textRect = g.name.adjusted(0, 0, -updateSpace, 0);
+        QRect textBounds;
         painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, nameShown, &textBounds);
+        // 箭头紧跟**这次实际画出来的**文字边界（跟随画笔解析后的字体和设备 DPI），并记下来给命中用：
+        // 命中区域就是画出来的这个矩形，不靠另一套度量去估。
+        QRect updateMark;
         if (hasUpdate && g.name.width() >= updateSpace) {
-            // 使用这次 drawText 的实际边界，跟随画笔解析后的字体和设备 DPI。
-            const int left = qMin(textBounds.right() + 7, g.name.right() - updateSize + 1);
-            const QRect mark(left,
-                             g.name.center().y() - updateSize / 2 + 1, updateSize, updateSize);
-            UpdateGlyph::icon(nameInk).paint(painter, mark);
+            updateMark = InstanceFilesPage::updateMarkAfter(g.name, textBounds.right(), nameMetrics);
+            m_page->m_drawnUpdateMarks.insert(path, {g.name, updateMark});
         }
 
         const QFont metaFont = Theme::textFont(option.font, Theme::TextRole::Caption);
@@ -265,7 +266,7 @@ public:
         const auto hoveredAction = [&](RowAction action) {
             return hovered && m_page->m_hoverAction == action;
         };
-        const auto drawButton = [&](const QRect &rect, RowAction action, VersionIcons::Action glyph) {
+        const auto drawButton = [&](const QRect &rect, RowAction action, const QIcon &icon, int side) {
             if (rect.isNull()) return;
             QStyleOptionToolButton button;
             button.initFrom(m_page->m_buttonProbe);
@@ -279,23 +280,32 @@ public:
             button.activeSubControls = hoveredAction(action) ? QStyle::SC_ToolButton : QStyle::SC_None;
             button.toolButtonStyle = Qt::ToolButtonIconOnly;
             button.features = QStyleOptionToolButton::None;
-            const int side = MainWindowUI::instanceFileActionGlyphSize();
             button.iconSize = QSize(side, side);
-            button.icon = VersionIcons::actionIcon(glyph);
+            button.icon = icon;
             QStyle *style = m_page->m_buttonProbe->style();
             style->drawComplexControl(QStyle::CC_ToolButton, &button, painter, m_page->m_buttonProbe);
         };
         // 键盘走到这一行时同样露出（鼠标悬停之外的另一条路）。
+        const int glyphSide = MainWindowUI::instanceFileActionGlyphSize();
         if (hovered || Theme::isKeyboardCurrentRow(option, index)) {
-            drawButton(g.detail, RowAction::Detail, VersionIcons::Action::Details);
+            drawButton(g.detail, RowAction::Detail, VersionIcons::actionIcon(VersionIcons::Action::Details),
+                       glyphSide);
         }
         if (!g.toggle.isNull()) {
             ToggleSwitch::paintSwitch(painter, g.toggle, palette.color(QPalette::Accent),
                                       item->checkState() == Qt::Checked, hoveredAction(RowAction::Toggle),
                                       pressed(RowAction::Toggle) && hoveredAction(RowAction::Toggle), true);
         }
-        drawButton(g.edit, RowAction::Edit, VersionIcons::Action::Edit);
-        drawButton(g.remove, RowAction::Delete, VersionIcons::Action::QuietDelete);
+        drawButton(g.edit, RowAction::Edit, VersionIcons::actionIcon(VersionIcons::Action::Edit), glyphSide);
+        drawButton(g.remove, RowAction::Delete, VersionIcons::actionIcon(VersionIcons::Action::QuietDelete),
+                   glyphSide);
+        if (!updateMark.isNull()) {
+            if (hoveredAction(RowAction::Update) || pressed(RowAction::Update)) {
+                // 悬停 / 按下：底就是点击区域，和行尾按钮同一套样式，箭头居中。
+                drawButton(updateMark, RowAction::Update, QIcon(), 0);
+            }
+            UpdateGlyph::paint(painter, InstanceFilesPage::updateGlyphRect(updateMark), nameInk);
+        }
         painter->restore();
     }
 
@@ -381,6 +391,7 @@ bool InstanceFilesPage::rowHasAction(const QListWidgetItem *item, RowAction acti
     case RowAction::Toggle: return m_canToggle && !isDir;
     case RowAction::Edit: return m_canEdit && isDir;
     case RowAction::Delete: return m_canDelete;
+    case RowAction::Update: return m_outdatedPaths.contains(item->data(pathRole()).toString());
     case RowAction::None: break;
     }
     return false;
@@ -408,6 +419,21 @@ QString InstanceFilesPage::actionToolTip(const QListWidgetItem *item, RowAction 
                                                    : tr("%1所选文件，保留原文件。").arg(toggleOnText());
     case RowAction::Edit: return tr("编辑存档名称和游戏规则。");
     case RowAction::Delete: return isDir ? tr("删除文件夹及其内容。") : tr("删除文件。");
+    case RowAction::Update: {
+        const QString path = item->data(pathRole()).toString();
+        const UpdateArrowInfo info = m_updateInfo.value(path);
+        QStringList lines;
+        if (!info.currentVersion.isEmpty())
+            lines.append(info.currentAge.isEmpty()
+                             ? tr("当前版本：%1").arg(info.currentVersion)
+                             : tr("当前版本：%1（%2）").arg(info.currentVersion, info.currentAge));
+        if (!info.latestVersion.isEmpty())
+            lines.append(info.latestAge.isEmpty()
+                             ? tr("最新版本：%1").arg(info.latestVersion)
+                             : tr("最新版本：%1（%2）").arg(info.latestVersion, info.latestAge));
+        lines.append(changelogUrls(path).isEmpty() ? tr("单击以更新。") : tr("单击以更新，右键查看更新日志。"));
+        return lines.join(QLatin1Char('\n'));
+    }
     case RowAction::None: break;
     }
     return QString();
@@ -420,6 +446,7 @@ InstanceFilesPage::RowAction InstanceFilesPage::actionAt(const QPoint &pos, int 
     if (item == nullptr) return RowAction::None;
     if (rowOut != nullptr) *rowOut = m_list->row(item);
     const RowGeometry g = layoutRow(m_list->visualItemRect(item), item->data(isDirRole()).toBool());
+    if (updateMarkRect(item, g, m_list->font()).contains(pos)) return RowAction::Update;
     if (g.toggle.contains(pos)) return RowAction::Toggle;
     if (g.edit.contains(pos)) return RowAction::Edit;
     if (g.remove.contains(pos)) return RowAction::Delete;
@@ -434,8 +461,87 @@ void InstanceFilesPage::triggerRowAction(const QString &path, RowAction action) 
     case RowAction::Toggle: requestToggle(path); break;
     case RowAction::Edit: emit editRequested(path); break;
     case RowAction::Delete: emit deleteRequested(path); break;
+    case RowAction::Update: emit batchUpdateRequested({path}); break;
     case RowAction::None: break;
     }
+}
+
+namespace {
+constexpr int kUpdateHitPad = 2;  // 点击区域比可见箭头每边多出的像素
+
+// 箭头的尺寸全从名字字体的度量来：边长 = 中文字的墨迹高度，间距 = 一个空格宽。
+struct UpdateMarkSize {
+    int side;
+    int gap;
+    int inkTop;  // 相对基线（负数 = 在基线上方）
+};
+
+UpdateMarkSize updateMarkSize(const QFontMetrics &metrics) {
+    const QRect ink = metrics.tightBoundingRect(QStringLiteral("字"));  // i18n-ignore
+    const int side = ink.height() > 0 ? ink.height() : metrics.ascent();
+    const int top = ink.height() > 0 ? ink.top() : -metrics.ascent();
+    return {side, qMax(metrics.horizontalAdvance(QLatin1Char(' ')), kUpdateHitPad + 1), top};
+}
+} // namespace
+
+int InstanceFilesPage::updateMarkSpace(const QFontMetrics &metrics) {
+    const UpdateMarkSize size = updateMarkSize(metrics);
+    return size.gap + size.side + kUpdateHitPad;
+}
+
+QRect InstanceFilesPage::updateGlyphRect(const QRect &hitRect) {
+    return hitRect.adjusted(kUpdateHitPad, kUpdateHitPad, -kUpdateHitPad, -kUpdateHitPad);
+}
+
+QRect InstanceFilesPage::updateMarkAfter(const QRect &nameCell, int textRight, const QFontMetrics &metrics) {
+    const UpdateMarkSize size = updateMarkSize(metrics);
+    // drawText 竖直居中画一行：行顶 = 格顶 + (格高 - 行高) / 2，基线 = 行顶 + ascent。
+    const int baseline = nameCell.top() + (nameCell.height() - metrics.height()) / 2 + metrics.ascent();
+    const int left = qMin(textRight + 1 + size.gap, nameCell.right() + 1 - kUpdateHitPad - size.side);
+    return QRect(left, baseline + size.inkTop, size.side, size.side)
+        .adjusted(-kUpdateHitPad, -kUpdateHitPad, kUpdateHitPad, kUpdateHitPad);
+}
+
+QRect InstanceFilesPage::updateMarkRect(const QListWidgetItem *item, const RowGeometry &g,
+                                        const QFont &font) const {
+    const QString path = item != nullptr ? item->data(pathRole()).toString() : QString();
+    if (!m_outdatedPaths.contains(path)) return QRect();
+    // 画过的行：用画的时候量出来的矩形（名字格没变就有效）。
+    const auto drawn = m_drawnUpdateMarks.constFind(path);
+    if (drawn != m_drawnUpdateMarks.constEnd() && drawn->first == g.name) return drawn->second;
+    // 还没画过（或名字格变了）：按视口这个设备量，和画笔用的是同一套度量。
+    // 名字那一格的字符串尾巴上缀着 " ↑"（见 nameTextWithUpdateMark），量名字时先去掉。
+    QString name = item->data(Qt::AccessibleTextRole).toString();
+    const QString suffix = QStringLiteral(" ") + updateArrowText();
+    if (name.endsWith(suffix)) name.chop(suffix.size());
+    const QFontMetrics metrics(font, m_list != nullptr ? static_cast<const QPaintDevice *>(m_list->viewport()) : nullptr);
+    const int space = updateMarkSpace(metrics);
+    if (g.name.width() < space) return QRect();
+    const QString shown = metrics.elidedText(name, Qt::ElideMiddle, qMax(0, g.name.width() - space));
+    const int textWidth = qMax(metrics.horizontalAdvance(shown), metrics.boundingRect(shown).width());
+    return updateMarkAfter(g.name, g.name.left() + textWidth - 1, metrics);
+}
+
+QStringList InstanceFilesPage::changelogUrls(const QString &path) const {
+    const UpdateArrowInfo info = m_updateInfo.value(path);
+    QStringList urls;
+    if (!info.modrinthChangelogUrl.isEmpty()) urls.append(info.modrinthChangelogUrl);
+    if (!info.curseforgeChangelogUrl.isEmpty()) urls.append(info.curseforgeChangelogUrl);
+    return urls;
+}
+
+void InstanceFilesPage::requestUpdateChangelog(const QString &path) {
+    const QStringList urls = changelogUrls(path);
+    if (urls.isEmpty()) return;
+    int choice = 0;
+    if (urls.size() > 1) {
+        choice = InlineMessage::ask(OverlayHost::forWidget(this), MessageKind::Question,
+                                    tr("查看更新日志"), tr("要在哪个网站上查看更新日志？"),
+                                    {QStringLiteral("Modrinth"), QStringLiteral("CurseForge"), tr("取消")},
+                                    -1, -1, true);
+        if (choice < 0 || choice >= urls.size()) return;
+    }
+    emit updateChangelogRequested(urls.at(choice));
 }
 
 QListWidgetItem *InstanceFilesPage::itemForPath(const QString &path) const {
@@ -476,6 +582,9 @@ QRect InstanceFilesPage::rowActionRect(int row, RowAction action) const {
     case RowAction::Toggle: return g.toggle;
     case RowAction::Edit: return g.edit;
     case RowAction::Delete: return g.remove;
+    case RowAction::Update:
+        if (m_list == nullptr) return QRect();
+        return updateMarkRect(m_list->item(row), g, m_list->font());
     case RowAction::None: break;
     }
     return QRect();
@@ -563,7 +672,9 @@ QListWidgetItem *InstanceFilesPage::makeItem(const Entry &entry) {
     item->setData(Qt::AccessibleTextRole,
                   nameTextWithUpdateMark(entry.displayName, m_outdatedPaths.contains(entry.path)));
     // 整条路径挂在悬停提示上（行首图标和名字两格，见 RowDelegate::helpEvent）。
-    item->setToolTip(QDir::toNativeSeparators(entry.path));
+    // 不放 ToolTipRole：全局提示驱动（Popups）见到条目有 ToolTipRole 就整行都弹它，
+    // 行尾那几格和更新箭头自己的提示就被盖掉了。
+    item->setData(pathTipRole(), QDir::toNativeSeparators(entry.path));
 
     // 「12.3 MB / 12:00」。文件夹没有有意义的大小（Windows 上 info.size() 对目录给的是
     // 目录项自己的字节数），给一个破折号比给一个假数字好；可编辑的目录（存档）递归统计，

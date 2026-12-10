@@ -675,7 +675,8 @@ int runModActionPanelChecks() {
         {"hit", ResourceCatalog::hitToJson(hit)},
         {"currentVersion", QJsonObject{{"id", "old"}, {"version_number", "1.0"}, {"dependencies", QJsonArray{}}}}};
     const QString cacheFile = InstanceIconLookup::cachePath(cacheOptions);
-    if (!writeFile(cacheFile, QJsonDocument(QJsonObject{{"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson())) return 1;
+    if (!writeFile(cacheFile, QJsonDocument(QJsonObject{{"version", InstanceIconLookup::kCacheVersion},
+                                 {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson())) return 1;
     const auto cacheFirst = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     const auto cacheSecond = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     check(cacheFirst.hashed == 0 && cacheSecond.found.size() == 1 &&
@@ -686,7 +687,8 @@ int runModActionPanelChecks() {
     cachedMetadata.insert(QStringLiteral("dependencies"), QJsonArray{QJsonObject{
         {"project_id", "dep"}, {"version_id", "pin"}, {"dependency_type", "required"}}});
     cacheEntry.insert(QStringLiteral("currentVersion"), cachedMetadata);
-    if (!writeFile(cacheFile, QJsonDocument(QJsonObject{{"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson())) return 1;
+    if (!writeFile(cacheFile, QJsonDocument(QJsonObject{{"version", InstanceIconLookup::kCacheVersion},
+                                 {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson())) return 1;
     InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     const auto cachedDependencies = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     check(cachedDependencies.found.size() == 1 && cachedDependencies.found.first().currentVersion.dependencies.size() == 1 &&
@@ -759,7 +761,8 @@ int runModActionPanelChecks() {
           "read-only cache miss never hashes, contacts a provider, or creates cache files");
     cacheOptions.cacheKey = QStringLiteral("preview-cache");
     cacheEntry.remove(QStringLiteral("currentVersion"));
-    const QByteArray oldCache = QJsonDocument(QJsonObject{{"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson();
+    const QByteArray oldCache = QJsonDocument(QJsonObject{{"version", InstanceIconLookup::kCacheVersion},
+                                 {"files", QJsonObject{{cachedFile.absoluteFilePath(), cacheEntry}}}}).toJson();
     if (!writeFile(cacheFile, oldCache)) return 1;
     const auto oldReadOnly = InstanceIconLookup::lookup({cachedFile.absoluteFilePath()}, cacheOptions);
     check(oldReadOnly.found.size() == 1 && oldReadOnly.found.first().currentVersion.id.isEmpty() && readFile(cacheFile) == oldCache,
