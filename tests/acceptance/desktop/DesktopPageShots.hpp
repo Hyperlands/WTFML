@@ -299,7 +299,7 @@ inline QWidget *worldPage(MainWindow &w, bool open, bool confirm) {
 
 /// #352 更新箭头：模组页第一行是「两边都有来源」、第二行「只有 Modrinth」的可更新模组；@p rightClick 为真时
 /// 右键第一行的箭头（弹「查看更新日志」选站框），否则悬停它并弹出三行提示。
-inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
+inline void openModsPage(MainWindow &w) {
     w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
     w.ui()->overlay()->evict();
     DesignShots::seedHome(w);
@@ -313,6 +313,10 @@ inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
     }
     QMetaObject::invokeMethod(&w, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
                               Q_ARG(QString, QStringLiteral("mod")));
+}
+
+inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
+    openModsPage(w);
     QTimer::singleShot(500, &w, [&w, rightClick] {
         InstanceSettingsDialog *dialog = nullptr;
         for (auto *one : w.findChildren<InstanceSettingsDialog *>())
@@ -346,6 +350,29 @@ inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
             QHelpEvent help(QEvent::ToolTip, center, viewport->mapToGlobal(center));
             QApplication::sendEvent(viewport, &help);
         }
+    });
+    return &w;
+}
+
+/// #40 行尾开关 / 删除钮悬停：@p which 0 = 光标在第一行但不在任何一格上（对照），1 = 悬停开关，2 = 悬停删除钮。
+inline QWidget *rowEndHover(MainWindow &w, int which) {
+    openModsPage(w);
+    QTimer::singleShot(500, &w, [&w, which] {
+        InstanceSettingsDialog *dialog = nullptr;
+        for (auto *one : w.findChildren<InstanceSettingsDialog *>())
+            if (one->isVisible()) dialog = one;
+        InstanceFilesPage *files = dialog != nullptr ? dialog->filesPage(QStringLiteral("mod")) : nullptr;
+        if (files == nullptr || files->list()->count() < 1) return;
+        using Action = InstanceFilesPage::RowAction;
+        QWidget *viewport = files->list()->viewport();
+        const QRect cell = which == 1   ? files->rowActionRect(0, Action::Toggle)
+                           : which == 2 ? files->rowActionRect(0, Action::Delete)
+                                        : files->rowGeometry(0).name;
+        const QPoint at = which == 0 ? cell.center() - QPoint(cell.width() / 4, 0) : cell.center();
+        QCursor::setPos(viewport->mapToGlobal(at));
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(viewport->mapToGlobal(at)), Qt::NoButton,
+                         Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &move);
     });
     return &w;
 }
@@ -487,6 +514,11 @@ inline QList<Shot> shots() {
     list.append({"update-arrow-hover.png", "emerald", [](MainWindow &w, const Fixture &) { return updateArrow(w, false); },
                  true});
     list.append({"update-arrow-choose-site.png", "emerald", [](MainWindow &w, const Fixture &) { return updateArrow(w, true); }});
+    for (const auto &[name, which] : {std::pair{"row-hover-none", 0}, std::pair{"row-hover-toggle", 1},
+                                      std::pair{"row-hover-delete", 2}}) {
+        list.append({QString::fromLatin1(name) + ".png", "emerald",
+                     [which](MainWindow &w, const Fixture &) { return rowEndHover(w, which); }});
+    }
     return list;
 }
 
