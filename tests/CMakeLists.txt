@@ -802,6 +802,9 @@ set_tests_properties(wtfml.test-modules PROPERTIES LABELS "tooling" TIMEOUT 60)
 # 表面登记：新写的对话框 / showPage 页面没登记进 sweep 的表面清单就红（见 tools/check-surface-registry.ps1）。
 wtfml_add_test(NAME wtfml.surface-registry COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-surface-registry.ps1")
 set_tests_properties(wtfml.surface-registry PROPERTIES LABELS "tooling" TIMEOUT 120)
+# 智能体发布检查：提示词/知识文件预算、审批闸调用点、危险开关默认值（见 tools/check-agent-release.ps1）。
+wtfml_add_test(NAME wtfml.agent-release COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-agent-release.ps1")
+set_tests_properties(wtfml.agent-release PROPERTIES LABELS "tooling" TIMEOUT 120)
 if(NOT DEFINED WTFML_BUILD_NETWORK_DIAG OR WTFML_BUILD_NETWORK_DIAG)
     wtfml_add_test(NAME wtfml.ci-partitions COMMAND pwsh -NoProfile -File "${REPO_ROOT}/tools/check-ci-partitions.ps1"
         -BuildDir "${CMAKE_BINARY_DIR}")
