@@ -43,7 +43,7 @@ void runInstanceUpdateFilterTests() {
     // 一个报得出游戏版本号和加载器的实例：那一趟版本列表就是按这两样问的（和 T24 同一个
     // 手法）。报不出东西的实例量不出来 —— 问出去的 URL 里那两段是空的，而"筛子空了"和
     // "接线断了"在屏幕上是一个样子。
-    const QString idV = QStringLiteral("1.96.3");
+    const QString idV = QStringLiteral("1.20.1");
     const QDir versionsDir(root.path() + QStringLiteral("/versions"));
     makeInstalledVersion(versionsDir, idV);
     makeVersionMeta(versionsDir, idV,
@@ -90,7 +90,7 @@ void runInstanceUpdateFilterTests() {
         QByteArrayLiteral("[{\"id\":\"") + project.toUtf8() +
         QByteArrayLiteral("\",\"title\":\"") + modTitle.toUtf8() +
         QByteArrayLiteral("\",\"slug\":\"mod-b\",\"description\":\"一个模组\","
-                          "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"fabric\"]}]");
+                          "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"]}]");
     // `GET /v2/project/<项目号>/version`：**两条**版本，缺一条都判不出"可更新"。
     //
     // `judgeUpdate()` 的判法是"盘上这一份的 sha1 在列表里排第几"：**排在 0 才是最新的**，
@@ -101,12 +101,12 @@ void runInstanceUpdateFilterTests() {
     // 两种都**不会有**"可更新"，而屏幕上的样子和"功能没做"一模一样。
     api.modrinthVersionListReply = QByteArrayLiteral(
         "[{\"id\":\"VNEW\",\"version_number\":\"2.0\",\"date_published\":\"2026-09-01T00:00:00Z\","
-        "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"fabric\"],\"files\":[{\"hashes\":{"
+        "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"],\"files\":[{\"hashes\":{"
         "\"sha1\":\"1111111111111111111111111111111111111111\",\"sha512\":\"aa\"},"
         "\"url\":\"https://cdn.modrinth.com/data/mod-b-2.0.jar\",\"filename\":"
         "\"模组乙-2.0.jar\",\"size\":10,\"primary\":true}]},"
         "{\"id\":\"VOLD\",\"version_number\":\"1.0\",\"date_published\":\"2025-01-01T00:00:00Z\","
-        "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"fabric\"],\"files\":[{\"hashes\":{"
+        "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"],\"files\":[{\"hashes\":{"
         "\"sha1\":\"") +
         hMod.sha1.toUtf8() +
         QByteArrayLiteral("\",\"sha512\":\"bb\"},\"url\":\"https://cdn.modrinth.com/data/"
@@ -115,7 +115,7 @@ void runInstanceUpdateFilterTests() {
         QByteArrayLiteral("{\"") + hMod.sha1.toUtf8() +
         QByteArrayLiteral("\":{\"id\":\"VNEW\",\"version_number\":\"2.0\","
                           "\"date_published\":\"2026-09-01T00:00:00Z\","
-                          "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"fabric\"],"
+                          "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"],"
                           "\"files\":[{\"hashes\":{"
                           "\"sha1\":\"1111111111111111111111111111111111111111\","
                           "\"sha512\":\"aa\"},"

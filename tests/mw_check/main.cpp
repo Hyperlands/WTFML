@@ -3358,6 +3358,20 @@ int main(int argc, char *argv[]) {
         check(!QDir(versionsDir.absolutePath()).exists() &&
                   !QDir(settingsDir).exists(),
               "沙盒已清理");
+
+        // 这一节之后还有几十节（AH / AJ / ZI / T19…T46）要造 MainWindow。上面那一删
+        // 把开头 installFakeNetworkSettings() 写进去的五条假接口地址一并删了 —— 不补回来
+        // 的话那些窗口构造时打的是真 launchermeta.mojang.com（清单那条还会先问 bmclapi
+        // 镜像），整份 wtfml.main-window 的时长和树里有什么就又归网络管（#340）。
+        // 删完立刻补回去，后面各节就仍然只打本地夹具；它们自己覆盖的那几条键在节尾照旧还原。
+        installFakeNetworkSettings(fakeNet);
+        {
+            QSettings sandbox;
+            check(sandbox.value(QStringLiteral("Launcher/VersionManifestUrl")).toString() ==
+                      fakeNet.versionManifestUrl(),
+                  "O 节清理之后假接口地址补了回来（后面各节不碰外网）",
+                  sandbox.value(QStringLiteral("Launcher/VersionManifestUrl")).toString());
+        }
     }
 
     header("ZG. 离线账号那张脸：算得出来就用官方默认皮肤，算不出来退回内置 Steve");
@@ -3390,8 +3404,18 @@ int main(int argc, char *argv[]) {
             raw.setValue(QStringLiteral("Launcher/TitleText"), QStringLiteral("我的启动器"));
             raw.sync();
         }
+        const int manifestHitsBefore = fakeNet.count(QStringLiteral("/version_manifest_v2.json"));
         MainWindow withStaleTitle;
         QApplication::processEvents();
+        // O 节清理后必须把假接口地址补回去（见那一段）。这里拿一个真窗口当哨兵：它一构造
+        // 就发版本清单，落在夹具上才说明 O 之后各节没在打真地址。
+        check(pumpUntil([&fakeNet, manifestHitsBefore] {
+                  return fakeNet.count(QStringLiteral("/version_manifest_v2.json")) >
+                         manifestHitsBefore;
+              }, 5000),
+              "★ AI0 O 节之后造的窗口，版本清单请求仍落在本地假接口上",
+              QStringLiteral("夹具收到 %1 发")
+                  .arg(fakeNet.count(QStringLiteral("/version_manifest_v2.json"))));
         TitleBar *staleStrip =
             withStaleTitle.ui() != nullptr ? withStaleTitle.ui()->titleBar() : nullptr;
         check(staleStrip != nullptr &&

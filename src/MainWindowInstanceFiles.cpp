@@ -334,7 +334,46 @@ void MainWindow::pushInstanceFileUpdates(InstanceSettingsDialog *dialog,
     // 所以留在这一层，不归 InstanceIconController。
     const auto it = m_instanceOutdatedPaths.constFind(instanceId);
     const bool checked = it != m_instanceOutdatedPaths.constEnd();
-    dialog->setFileUpdates(checked ? it.value() : QStringList(), checked);
+    // 箭头的悬停提示（当前 / 最新版本和发布时间）和右键更新日志的链接，取自同一趟检测的结论。
+    QHash<QString, UpdateArrowInfo> info;
+    if (checked) {
+        const QString gameVersion =
+            dependencyTargetFor(instanceId, ResourceCatalog::Source::Modrinth).gameVersion;
+        const auto targets = m_instanceUpdateTargets.value(instanceId);
+        for (const auto &verdict : m_instanceUpdateResults.value(instanceId).verdicts) {
+            if (verdict.state != ModDependencies::UpdateState::Outdated) continue;
+            const auto target = targets.value(verdict.item.path);
+            UpdateArrowInfo entry;
+            entry.currentVersion = verdict.currentVersion.versionNumber;
+            entry.currentAge = ResourceCatalog::relativeTimeText(verdict.currentVersion.datePublished);
+            entry.latestVersion =
+                target.versionNumber.isEmpty() ? verdict.latestVersionNumber : target.versionNumber;
+            entry.latestAge = ResourceCatalog::relativeTimeText(target.datePublished);
+            // 一条已装的模组只记着一个来源（检测时问到的那一家）：只有那一边有链接。
+            if (verdict.item.source == ResourceCatalog::Source::Modrinth) {
+                if (!verdict.item.projectId.isEmpty()) {
+                    entry.modrinthChangelogUrl =
+                        ResourceCatalog::projectPageUrl(ResourceCatalog::Source::Modrinth,
+                                                        ResourceCatalog::Kind::Mod, verdict.item.projectId) +
+                        QStringLiteral("/changelog") +
+                        (gameVersion.isEmpty()
+                             ? QString()
+                             : QStringLiteral("?g=") + QString::fromLatin1(QUrl::toPercentEncoding(gameVersion)));
+                }
+            } else {
+                // CurseForge 的网址按 slug 拼，slug 在文件页反查回来的那份命中里。
+                QString key;
+                const QString slug = m_instanceIconController->fileResourceIconKey(verdict.item.path, &key)
+                                         ? m_resourceHits.value(key).slug
+                                         : QString();
+                const QString page = ResourceCatalog::projectPageUrl(
+                    ResourceCatalog::Source::CurseForge, ResourceCatalog::Kind::Mod, slug);
+                if (!page.isEmpty()) entry.curseforgeChangelogUrl = page + QStringLiteral("/files");
+            }
+            info.insert(verdict.item.path, entry);
+        }
+    }
+    dialog->setFileUpdates(checked ? it.value() : QStringList(), checked, info);
 }
 
 bool MainWindow::applyInstanceSettings(const QString &versionId,

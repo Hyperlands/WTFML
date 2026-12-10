@@ -571,6 +571,7 @@ void InstanceSettingsDialog::ensurePage(const QString &key) {
         m_pendingFileResources.clear();
         m_hasPendingUpdates = false;
         m_pendingOutdatedPaths.clear();
+        m_pendingUpdateInfo.clear();
     }
     // 新造出来的控件要接上"改了就写"那几条线 —— 构造末尾那一次 watchEditors() 扫不到它们。
     //
@@ -1462,12 +1463,14 @@ void InstanceSettingsDialog::refreshFilePages() {
     }
 }
 
-void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bool checked) {
+void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bool checked,
+                                            const QHash<QString, UpdateArrowInfo> &info) {
     // 只有**开得了「可更新」那一格**的页接（现在只有模组页，见构造里 setCanFilterUpdates
     // 那一条）。别的页上那一格根本不在，喂给它只是让它白白记着一份用不上的名单
     // （而有名单就会有"下一次刷新之后它还在"这类问题）。
     if (filePagesPending()) {
         m_pendingOutdatedPaths = outdatedPaths;
+        m_pendingUpdateInfo = info;
         m_pendingUpdatesChecked = checked;
         m_hasPendingUpdates = true;
     }
@@ -1475,7 +1478,7 @@ void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bo
         if (it.value() == nullptr || !it.value()->canFilterUpdates()) {
             continue;
         }
-        it.value()->setUpdateResult(outdatedPaths, checked);
+        it.value()->setUpdateResult(outdatedPaths, checked, info);
     }
 }
 

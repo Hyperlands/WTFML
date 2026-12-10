@@ -628,6 +628,28 @@ int UiThemeCheck(QApplication &app) {
                 expect(toggle.grab().toImage().pixelColor(trackPoint) == t.primaryHover,
                        "emerald switch hover uses palette brand hover");
             }
+            // #40：悬停只换色，圆点不放大。同一枚开关悬停前后画出来的圆点（实心像素）数量必须一样。
+            for (const bool on : {false, true}) {
+                const auto knobPixels = [&](bool hovered) {
+                    QImage image(QSize(ToggleSwitch::switchWidth(), ToggleSwitch::switchHeight()),
+                                 QImage::Format_ARGB32_Premultiplied);
+                    image.fill(Qt::transparent);
+                    QPainter painter(&image);
+                    ToggleSwitch::paintSwitch(&painter, image.rect(), t.primary, on, hovered, false, true);
+                    painter.end();
+                    const QRgb knobInk = (on ? t.onPrimary : t.secondary).rgb();
+                    int count = 0;
+                    for (int y = 0; y < image.height(); ++y)
+                        for (int x = 0; x < image.width(); ++x)
+                            if ((image.pixel(x, y) & 0xffffff) == (knobInk & 0xffffff)) ++count;
+                    return count;
+                };
+                const int rest = knobPixels(false);
+                const int hover = knobPixels(true);
+                expect(rest > 0 && rest == hover,
+                       QStringLiteral("★ 开关悬停时圆点大小不变（只换色，不放大）：on=%1 rest=%2 hover=%3")
+                           .arg(on).arg(rest).arg(hover).toUtf8().constData());
+            }
             toggle.hide();
             QSettings().setValue(QStringLiteral("Look/LogColors"), true);
             GameLogWindow log(QStringLiteral("Theme check"));

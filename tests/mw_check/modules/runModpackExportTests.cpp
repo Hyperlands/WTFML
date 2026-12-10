@@ -104,19 +104,24 @@ void runModpackExportTests() {
     // 不像版本号、那份 json 里也没有 inheritsFrom，所以"基于哪个原版"和"装的什么加载器"
     // **只有那份 json 自己说得出来**（clientVersion + libraries）。这条夹具的作用就是让
     // 这一点一路验到清单上。
-    // clientVersion 故意挑一个**和上面那条链末端不一样的真版本号**（1.18.2 vs 1.20.1）：
+    // clientVersion 故意挑一个**和上面那条链末端不一样的真版本号**（1.21.4 vs 1.20.1）：
     // 这样"清单里那一格是从这份 json 自己读出来的"才有分辨力 —— 编一个 `1.98.7` 出来的话
     // 它在两种模式下都过不了闸（见本节开头 ②），而要是哪天代码错拿了别处那一格（比如
     // 顺到了 idVanilla），两个不同的真版本号当场就对不上。
+    //
+    // 这个版本号还必须**在假版本清单里**（`FakeNetwork` 的 `/version_manifest_v2.json`，
+    // 「O. 恢复现场」之后那几节拿到的也是它）：清单一旦拉到，`instanceGameVersion()` 的每一
+    // 格都只认清单里的 id（见 runInstanceFileResourceTests 里那段），挑一个不在表里的会让
+    // 导出停在「无法识别原版游戏版本」上 —— #340 补回假接口地址之后这条就是这么红的。
     const QString idP = QStringLiteral("T21海波篮子");
     makeInstalledVersion(versionsDir, idP);
     writeFileAt(versionsDir.filePath(idP + QStringLiteral("/") + idP + QStringLiteral(".json")),
-                QByteArrayLiteral("{\"id\":\"T21海波篮子\",\"clientVersion\":\"1.18.2\","
+                QByteArrayLiteral("{\"id\":\"T21海波篮子\",\"clientVersion\":\"1.21.4\","
                                   "\"type\":\"release\","
                                   "\"mainClass\":\"net.fabricmc.loader.impl.launch.knot.KnotClient\","
                                   "\"libraries\":[{\"name\":\"net.fabricmc:fabric-loader:0.16.14\"},"
                                   "{\"name\":\"org.ow2.asm:asm:9.7\"}],"
-                                  "\"arguments\":{\"game\":[],\"jvm\":[]},\"assets\":\"1.18.2\"}"));
+                                  "\"arguments\":{\"game\":[],\"jvm\":[]},\"assets\":\"1.21.4\"}"));
     makeVersionMeta(versionsDir, idP, QByteArrayLiteral("{\"name\":\"T21 海波篮子\"}"));
     const QString dirP = AppPaths::versionDir(idP);
     writeFileAt(dirP + QStringLiteral("/mods/known.jar"), bytesKnown);
@@ -579,9 +584,9 @@ void runModpackExportTests() {
             check(roundP.ok, "★ T21.8 这个包我们自己的解析器也读得回来（= 别人装得回来）",
                   roundP.problem);
             if (roundP.ok) {
-                check(roundP.pack.gameVersion == QStringLiteral("1.18.2"),
+                check(roundP.pack.gameVersion == QStringLiteral("1.21.4"),
                       "★★ T21.8 gameVersion 是从那份 json 自己的 clientVersion 读出来的"
-                      "（1.18.2 这一格没有别的来源：目录名不像版本号、链上一步都走不动；"
+                      "（1.21.4 这一格没有别的来源：目录名不像版本号、链上一步都走不动；"
                       "而且它**故意不等于**上面链末端那个 1.20.1 —— 拿错了哪一格当场对不上）",
                       roundP.pack.gameVersion);
                 check(roundP.pack.loaderKey == ModpackImport::fabricLoaderKey() &&
