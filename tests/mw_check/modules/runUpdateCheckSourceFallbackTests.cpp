@@ -601,7 +601,7 @@ void runUpdateCheckSourceFallbackTests() {
         QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, idV));
         QApplication::processEvents();
     }
-    // ---------- ⑥ 目标认不出来：一条更新检查请求都不发，整批判「说不清」（#349） ----------
+    // ---------- ⑦ 目标认不出来：一条更新检查请求都不发，整批判「说不清」（#349） ----------
     {
         const int lookupsBefore = api.count(QStringLiteral("modrinth-version-files"));
         const int batchesBefore = api.count(QStringLiteral("modrinth-version-files-update"));
@@ -632,19 +632,19 @@ void runUpdateCheckSourceFallbackTests() {
                     },
                     5000);
             check(finishedNow,
-                  "T32.6 目标认不出来时这一趟当场收尾（不挂后台线程）",
+                  "T32.7 目标认不出来时这一趟当场收尾（不挂后台线程）",
                   QStringLiteral("updateChecked=%1").arg(mods != nullptr ? int(mods->updateChecked()) : -1));
             check(controller->findChild<QThread *>() == nullptr,
-                  "T32.6 目标认不出来时不启动反查线程");
+                  "T32.7 目标认不出来时不启动反查线程");
             const QString log = messagesSnapshot().join(QLatin1Char('\n'));
             check(log.contains(ModDependencies::updateTargetUnknownText(false, false)) &&
                       log.contains(QStringLiteral("认不出目标的模组.jar")),
-                  "★★ T32.6 报告写清「无法确定实例的游戏版本和加载器」，并且列出那个模组",
+                  "★★ T32.7 报告写清「无法确定实例的游戏版本和加载器」，并且列出那个模组",
                   log.right(800));
             check(api.count(QStringLiteral("modrinth-version-files")) == lookupsBefore &&
                       api.count(QStringLiteral("modrinth-version-files-update")) == batchesBefore &&
                       api.count(QStringLiteral("curseforge-fingerprints")) == curseForgeBefore,
-                  "★★ T32.6 空目标**一条更新检查请求都不发**（反查 / 批量 / CurseForge 都不发）",
+                  "★★ T32.7 空目标**一条更新检查请求都不发**（反查 / 批量 / CurseForge 都不发）",
                   QStringLiteral("反查 %1→%2，批量 %3→%4，CF %5→%6")
                       .arg(lookupsBefore)
                       .arg(api.count(QStringLiteral("modrinth-version-files")))
@@ -654,7 +654,7 @@ void runUpdateCheckSourceFallbackTests() {
                       .arg(api.count(QStringLiteral("curseforge-fingerprints"))));
             const auto records = activity->tasks()->finished();
             check(records.size() == 1 && records.first().state == Tasks::TaskState::Failed,
-                  "T32.6 整批说不清仍在任务中心记一条失败（原因就在详情里）",
+                  "T32.7 整批说不清仍在任务中心记一条失败（原因就在详情里）",
                   QStringLiteral("%1 件").arg(records.size()));
             host->closeOverlay();
         });
