@@ -14,7 +14,7 @@ int UiGroupEditorChecks() {
         counts.insert(packId, 3);
         counts.insert(modId, 1);
 
-        // 五个默认分组（"恢复默认"要换成它们）。id 照产品里那五个写死的值 —— 这一节不
+        // 六个默认分组（"恢复默认"要换成它们）。id 照产品里那六个写死的值 —— 这一节不
         // 依赖 InstanceGroupStore（ui/ 不 include src/ 那条规矩），但**形状**要和它一样。
         QList<Group> defaults;
         defaults.append({QStringLiteral("default-pinned"), QStringLiteral("收藏"), true});
@@ -22,6 +22,7 @@ int UiGroupEditorChecks() {
         defaults.append({QStringLiteral("default-vanilla"), QStringLiteral("原版"), true});
         defaults.append({QStringLiteral("default-snapshot"), QStringLiteral("快照版"), true});
         defaults.append({QStringLiteral("default-old"), QStringLiteral("远古版"), true});
+        defaults.append({QStringLiteral("default-aprilfools"), QStringLiteral("愚人节版"), true});
         QHash<QString, int> defaultCounts;
         defaultCounts.insert(QStringLiteral("default-vanilla"), 2);
 
@@ -777,9 +778,9 @@ int UiGroupEditorChecks() {
         // 直接驱动那一半（产品里走的是上面那个确认框，确认之后调的就是它）。
         const QList<Group> beforeRestore = dialog.groups();
         check(dialog.restoreDefaults(), "恢复默认分组设置");
-        check(dialog.groups() == defaults, "组清单换成五个默认分组（顺序也照默认那份）");
+        check(dialog.groups() == defaults, "组清单换成六个默认分组（顺序也照默认那份）");
         check(dialog.groups() != beforeRestore, "对照：换之前确实是另一份（这条防的是测试自己写错）");
-        check(list != nullptr && list->count() == 5, "列表里五条",
+        check(list != nullptr && list->count() == 6, "列表里六条",
               QString::number(list != nullptr ? list->count() : -1));
         check(list != nullptr && list->item(0) != nullptr &&
                   list->item(0)->text() ==

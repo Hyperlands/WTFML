@@ -194,7 +194,7 @@ void runAgentToolDetailTextTests() {
         const auto hasAsciiIdentifier = [](const QString &text) {
             // camelCase（workspaceId）、带点的工具名（repair.begin）、下划线名（permission_denied）。
             static const QRegularExpression identifier(
-                QStringLiteral("[A-Za-z]+[A-Z][A-Za-z]*|[A-Za-z]+\.[A-Za-z]+|[A-Za-z]+_[A-Za-z_]+"));
+                QStringLiteral("[A-Za-z]+[A-Z][A-Za-z]*|[A-Za-z]+\\.[A-Za-z]+|[A-Za-z]+_[A-Za-z_]+"));
             return identifier.match(text).hasMatch();
         };
         // 事务进行中直接改原实例：模型那句带 workspaceId，卡上不能有。

@@ -13897,6 +13897,10 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Legacy</translation>
         </message>
         <message>
+            <source>愚人节版</source>
+            <translation>April Fools</translation>
+        </message>
+        <message>
             <source>无法打开 %1，分组设置未保存。</source>
             <translation>Can't open %1; group settings weren't saved.</translation>
         </message>

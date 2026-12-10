@@ -1615,7 +1615,11 @@ int UiPopupCheck(QApplication &app) {
         presets.showPreset(preset.id, preset.name, {}, {}, {});
         presets.setInstances({{QStringLiteral("a"), QStringLiteral("原版")},
                               {QStringLiteral("b"), QStringLiteral("海波篮子")},
-                              {QStringLiteral("c"), QStringLiteral("测试世界")}}, QStringLiteral("a"));
+                              {QStringLiteral("c"), QStringLiteral("测试世界")},
+                              {QStringLiteral("d"), QStringLiteral("老整合包"), false,
+                               QStringLiteral("老整合包 老整合包-1.7.10 1.7.10 Fabric 0.16.9 "
+                                              "tf-魔改实例")}},
+                             QStringLiteral("a"));
         window.show();
         window.activateWindow();
         expect(overlay.showPage(&presets, QStringLiteral("预设管理")), "Preset management opens in the production overlay");
@@ -1656,13 +1660,42 @@ int UiPopupCheck(QApplication &app) {
                 if (!combo || !search || !list) continue;
                 QInputMethodEvent composing(QStringLiteral("hai"), {});
                 QApplication::sendEvent(search, &composing);
-                expect(search->text().isEmpty() && list->model()->rowCount() == 3,
+                expect(search->text().isEmpty() && list->model()->rowCount() == 4,
                        "Uncommitted pinyin leaves the full instance list visible");
                 QInputMethodEvent input;
                 input.setCommitString(QStringLiteral("海波"));
                 QApplication::sendEvent(search, &input);
                 expect(search->text() == QStringLiteral("海波") && list->model()->rowCount() == 1,
                        "Committed Chinese filters the instance list");
+                // 同一份搜索材料也认"实际游戏版本 / 加载器版本 / 目录名"，不只是显示名。
+                // （显示名「老整合包」里一个字都没有 1.7.10 / Fabric / tf-魔改。）
+                search->clear();
+                QInputMethodEvent version;
+                version.setCommitString(QStringLiteral("1.7.10"));
+                QApplication::sendEvent(search, &version);
+                expect(search->text() == QStringLiteral("1.7.10") && list->model()->rowCount() == 1 &&
+                           list->model()->index(0, 0).data().toString() == QStringLiteral("老整合包"),
+                       "Instance picker matches the actual game version, not just the display name",
+                       QStringLiteral("%1 项").arg(list->model()->rowCount()));
+                search->clear();
+                QInputMethodEvent loader;
+                loader.setCommitString(QStringLiteral("0.16.9"));
+                QApplication::sendEvent(search, &loader);
+                expect(search->text() == QStringLiteral("0.16.9") && list->model()->rowCount() == 1,
+                       "Instance picker matches the loader version");
+                search->clear();
+                QInputMethodEvent folder;
+                folder.setCommitString(QStringLiteral("tf-魔改"));
+                QApplication::sendEvent(search, &folder);
+                expect(search->text() == QStringLiteral("tf-魔改") && list->model()->rowCount() == 1,
+                       "Instance picker matches the instance folder name");
+                // 回到「海波」，下面的回车选择仍按原来那一条走。
+                search->clear();
+                QInputMethodEvent back;
+                back.setCommitString(QStringLiteral("海波"));
+                QApplication::sendEvent(search, &back);
+                expect(search->text() == QStringLiteral("海波") && list->model()->rowCount() == 1,
+                       "Switching the query back leaves one matching instance");
                 QKeyEvent choose(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
                 QApplication::sendEvent(search, &choose);
                 expect(combo->currentData().toString() == QStringLiteral("b") && !search->isVisible()

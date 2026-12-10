@@ -77,6 +77,7 @@ private:
     QPushButton *m_previewToggle = nullptr;
     QLabel *m_backup = nullptr;
     QLabel *m_egress = nullptr;
+    QLabel *m_reason = nullptr;
     QPushButton *m_allow = nullptr;
     QPushButton *m_deny = nullptr;
     QPushButton *m_sessionAllow = nullptr;

@@ -451,15 +451,54 @@ void runAgentReliabilityTests() {
         half.insert(QStringLiteral("id"), target);
         check(writeAll(AppPaths::versionJsonPath(target),
                        QJsonDocument(half).toJson(QJsonDocument::Compact)),
-              "R6 夹具：写一份缺 inheritsFrom 的 json");
+              "R6 夹具：写一份只有 id 的扁平 json");
         bool flatJson = false;
         check(!AgentLoaderInstall::verifyInstalled(record, &verifyProblem, &flatJson) &&
-                  verifyProblem.contains(QStringLiteral("inheritsFrom")) && flatJson,
-              "R6 核对：缺 inheritsFrom 时不算装好，但单独标出“扁平版本目录”", verifyProblem);
+                  verifyProblem.contains(QStringLiteral("mainClass")) && flatJson,
+              "R6 核对：扁平目录缺 mainClass 时不算装好，并单独标出“扁平目录”", verifyProblem);
+
+        // 扁平自包含目录（mainClass / clientVersion / 客户端 jar / 加载器坐标齐全）算装好：
+        // WTFML 自己的安装器装出来的就是这一种，以前一律被判成“坏了”。
+        QJsonObject flat;
+        flat.insert(QStringLiteral("id"), target);
+        flat.insert(QStringLiteral("mainClass"),
+                    QStringLiteral("net.fabricmc.loader.impl.launch.knot.KnotClient"));
+        flat.insert(QStringLiteral("clientVersion"), mc);
+        flat.insert(QStringLiteral("libraries"),
+                    QJsonArray{QJsonObject{{QStringLiteral("name"),
+                                            QStringLiteral("net.fabricmc:fabric-loader:0.20.1")}}});
+        check(writeAll(AppPaths::versionJsonPath(target),
+                       QJsonDocument(flat).toJson(QJsonDocument::Compact)),
+              "R6 夹具：写一份完整的扁平 json");
+        check(writeAll(AppPaths::versionJarPath(target), QByteArrayLiteral("client-jar-bytes")),
+              "R6 夹具：写客户端 jar");
+        bool flatOk = false;
+        check(AgentLoaderInstall::verifyInstalled(record, &verifyProblem, &flatOk) && flatOk,
+              "★★★★ R6 核对：扁平自包含目录算装好", verifyProblem);
+
+        // 少客户端 jar、clientVersion 对不上：都不算装好，并点名缺的是什么。
+        QFile::remove(AppPaths::versionJarPath(target));
+        check(!AgentLoaderInstall::verifyInstalled(record, &verifyProblem, &flatJson) &&
+                  verifyProblem.contains(QStringLiteral("JAR")),
+              "R6 核对：扁平目录缺客户端 jar 时点名", verifyProblem);
+        QJsonObject wrongGame = flat;
+        wrongGame.insert(QStringLiteral("clientVersion"), QStringLiteral("26.1"));
+        check(writeAll(AppPaths::versionJsonPath(target),
+                       QJsonDocument(wrongGame).toJson(QJsonDocument::Compact)) &&
+                  !AgentLoaderInstall::verifyInstalled(record, &verifyProblem, &flatJson) &&
+                  verifyProblem.contains(QStringLiteral("26.1")),
+              "R6 核对：clientVersion 与要装的不一致时点名", verifyProblem);
+
+        // 扁平目录现在可以清理（它就是本次装出来的东西），但玩家在用的实例目录一律不碰。
         QString removed;
+        QDir().mkpath(versionDir + QStringLiteral("/mods"));
         check(!AgentLoaderInstall::discardHalfInstalled(target, &removed) &&
                   QFileInfo::exists(versionDir),
-              "R6 清理：保留扁平版本目录");
+              "★★★★ R6 清理：目录里有 mods/ 时一律不碰");
+        QDir(versionDir + QStringLiteral("/mods")).removeRecursively();
+        check(AgentLoaderInstall::discardHalfInstalled(target, &removed) && removed == target &&
+                  !QFileInfo::exists(versionDir),
+              "R6 清理：本次新建的扁平目录可以清理", removed);
 
         QJsonObject library;
         library.insert(QStringLiteral("path"), QStringLiteral("net/fabricmc/missing-lib.jar"));

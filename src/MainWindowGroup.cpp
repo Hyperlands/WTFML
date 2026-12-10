@@ -12,7 +12,7 @@
  *
  * 【判据不在这一层】
  *
- * 组与成员的规则在 `manage/InstanceGroupStore`（含五个默认组的种子）；
+ * 组与成员的规则在 `manage/InstanceGroupStore`（含六个默认组的种子）；
  * 组行的几何（齿轮占哪一格、三角画在哪）在 `ui/InstanceGroupDelegate`；
  * 快照与"哪一格灰着"在 `controllers/MainWindowViewData` 的 `groupRowFor` 那一家。
  */

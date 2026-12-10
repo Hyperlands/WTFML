@@ -422,6 +422,24 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
     composerBar->addWidget(m_permissionButton);
     composerBar->addSpacing(4);
 
+    // 严格外发开着时的一颗胶囊：它与权限档正交，自动审批 / 完全访问下仍把读取与平台查询
+    // 锁成逐次确认。不亮出来的话，用户只会以为档位没生效（连切五次「完全访问」仍弹卡）。
+    m_strictChip = new QPushButton(composerRow);
+    m_strictChip->setObjectName(QStringLiteral("agentStrictEgressChip"));
+    m_strictChip->setFocusPolicy(Qt::StrongFocus);
+    m_strictChip->setAutoDefault(false);
+    m_strictChip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    Theme::markButton(m_strictChip, Theme::ButtonKind::Ghost);
+    m_strictChip->setText(QCoreApplication::translate("AgentPage", "严格外发已开"));
+    m_strictChip->setAccessibleName(
+        QCoreApplication::translate("AgentPage", "严格外发模式已开启，点此关闭"));
+    m_strictChip->setToolTip(QCoreApplication::translate(
+        "AgentPage", "严格外发模式开着：读取与平台查询仍逐次确认。点此关闭。"));
+    connect(m_strictChip, &QPushButton::clicked, this, &AgentPage::strictEgressDisableRequested);
+    m_strictChip->hide();
+    composerBar->addWidget(m_strictChip);
+    composerBar->addSpacing(4);
+
     m_keyHint = new QLabel(QCoreApplication::translate("AgentPage", "Enter 发送 · Shift+Enter 换行"), composerRow);
     m_keyHint->setObjectName(QStringLiteral("agentComposerHint"));
     m_keyHint->setFont(pxFont(m_keyHint->font(), 12.5));

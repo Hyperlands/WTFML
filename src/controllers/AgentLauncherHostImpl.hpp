@@ -77,6 +77,7 @@ public:
     bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
                               const QString &loaderVersion,
                               const LoaderInstallCompletion &done, QString *problem) override;
+    void invalidateVersionCache(const QString &instanceId) override;
     bool searchResources(const QString &sessionId,
                          const AgentHostResourceSearchRequest &request,
                          const ResourceSearchCompletion &done, QString *problem,

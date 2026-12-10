@@ -15,8 +15,9 @@
 
 namespace {
 
-constexpr int kMaxGoalLength = 500;
-constexpr int kMaxReasonLength = 300;
+// 上限与 `AgentWorkflowEngine::specs()` 里的 schema 一一对应：改一处要同时改另一处。
+constexpr int kMaxGoalLength = 1000;
+constexpr int kMaxReasonLength = 600;
 
 /// 等价工具组：组里任一个碰过就算满足（#317 E3 起只用于「崩溃处置要先拿现场」）。
 ///
@@ -272,7 +273,9 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
             }
         }
         if (step.reason.size() > kMaxReasonLength) {
-            return fail(QCoreApplication::translate("AgentWorkflow", "%1 的说明过长。").arg(label));
+            return fail(QCoreApplication::translate("AgentWorkflow", "%1 的说明过长（上限 %2 字）。")
+                            .arg(label)
+                            .arg(kMaxReasonLength));
         }
         if (isRepairStep(step)) hasRepair = true;
         AgentPlanStep normalizedStep = step;
@@ -317,11 +320,15 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
         // 模板给全：`goal` 是顶层字段，不在 steps 里。
         return fail(QCoreApplication::translate(
             "AgentWorkflow",
-            "计划缺少目标：顶层 `goal`（≤ 500 字）没有写。整个参数是 "\
+            "计划缺少目标：顶层 `goal`（≤ %1 字）没有写。整个参数是 "\
             "{\"goal\":\"…\",\"steps\":[{\"tool\":\"…\",\"arguments\":{},\"reason\":\"…\"}]}；"
-            "`goal` 与 `steps` 平级。"));
+            "`goal` 与 `steps` 平级。")
+            .arg(kMaxGoalLength));
     }
-    if (goal.size() > kMaxGoalLength) return fail(QCoreApplication::translate("AgentWorkflow", "计划目标过长（上限 500 字）。"));
+    if (goal.size() > kMaxGoalLength) {
+        return fail(QCoreApplication::translate("AgentWorkflow", "计划目标过长（上限 %1 字）。")
+                        .arg(kMaxGoalLength));
+    }
     QList<AgentPlanStep> normalized;
     if (!validateSteps(steps, &normalized, problem)) return false;
 
@@ -465,6 +472,22 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
     for (const QJsonValue &value : result.data.value(QStringLiteral("evidence")).toArray()) {
         const QString id = value.toObject().value(QStringLiteral("id")).toString();
         if (!id.isEmpty() && !m_evidenceIds.contains(id)) m_evidenceIds.append(id);
+    }
+    // 失败之后事务已经回滚：这份计划写下的东西全部作废，回到 Collect 重新规划或单步做。
+    // 不退出来的话，工作流一直停在 Failed，`repair.begin` / `loader.install` 这类写工具会
+    // 被审批闸按「计划已停在这一步」一直拦着，模型只能反复交同一份计划。
+    if (m_stage == AgentWorkflowStage::Failed && result.status == AgentToolResult::Status::Ok &&
+        AgentToolRegistry::internalName(call.name) == QStringLiteral("repair.finish") &&
+        call.arguments.value(QStringLiteral("action")).toString() == QLatin1String("rollback")) {
+        m_steps.clear();
+        m_goal.clear();
+        m_planApproved = false;
+        m_executedSteps = 0;
+        m_failedSteps = 0;
+        m_failureReason.clear();
+        m_verified = false;
+        m_stage = AgentWorkflowStage::Collect;
+        return;
     }
     if (m_stage != AgentWorkflowStage::Execute && m_stage != AgentWorkflowStage::Verify) return;
     if (m_steps.isEmpty()) return;

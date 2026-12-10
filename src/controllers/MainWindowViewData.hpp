@@ -141,6 +141,8 @@ GameWindowOverride toWindowOverride(const InstanceSettingsDialog::Override &from
 QString instanceLoaderName(const VersionDisplayParts &parts, const VersionManager *versions,
                            QString *versionOut = nullptr);
 QString loaderGroupKey(const QString &loaderName);
+/// 没装加载器的实例在列表第二列 / 设置页页眉上该写的分类名（正式版 -> 原版）。
+QString instanceChannelLabel(const VersionManager *versions, const QString &versionId);
 QPixmap instanceRowMark(const VersionDisplayParts &part, const VersionManager *versions, int size);
 QPixmap instanceCoverMark(const VersionDisplayParts &part, int size);
 QSet<QString> knownGroupIdsOf(const InstanceGroupStore *groups);

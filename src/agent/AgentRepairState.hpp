@@ -96,6 +96,9 @@ struct PlanRecord {
     int executedSteps = 0;
     int failedSteps = 0;
     QString workflowStage;  ///< `AgentWorkflow::stageName()`
+    /// 已执行步骤留下的 id 类小标量（键 = 步骤下标）：重启后 `$from` 引用靠它续上。
+    /// 只收白名单字段（`transactionId` / `workspaceId` 这类），不存文件内容与日志原文。
+    QJsonObject stepOutputs;
     bool isEmpty() const { return sha256.isEmpty(); }
     QJsonObject toJson() const;
     static PlanRecord fromJson(const QJsonObject &object);

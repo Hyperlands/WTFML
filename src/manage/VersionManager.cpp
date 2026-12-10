@@ -1384,6 +1384,26 @@ void VersionManager::clearVersionJsonCache() {
     m_metaCache.clear();
 }
 
+void VersionManager::invalidateVersionCache(const QString &versionId) {
+    if (versionId.isEmpty()) {
+        return;
+    }
+    versionJsons.remove(versionId);
+    mergedVersionJsons.remove(versionId);
+    m_unreadableVersionJsons.remove(InstanceFiles::jsonPath(versionId));
+    m_metaCache.remove(AppPaths::versionMetaPath(versionId));
+    // 继承链告警的键是 `versionId + '\n' + parentId`：父版本换了一个之后，那句旧告警
+    // 不该再压住新的那条，所以按前缀整批丢。
+    const QString prefix = versionId + QLatin1Char('\n');
+    for (auto it = m_reportedInheritance.begin(); it != m_reportedInheritance.end();) {
+        if (it->startsWith(prefix)) {
+            it = m_reportedInheritance.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 QJsonObject VersionManager::rawVersionJson(const QString &versionId) const {
     const auto cached = versionJsons.constFind(versionId);
     if (cached != versionJsons.constEnd()) {

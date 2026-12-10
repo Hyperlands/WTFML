@@ -39,6 +39,7 @@ void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
                     if (!approvalId.isEmpty()) {
                         m_approvalOwner.insert(approvalId, engine);
                         m_approvalCalls.insert(approvalId, call);
+                        m_approvalRequests.insert(approvalId, result.approval);
                     }
                     if (m_sink) m_sink(call, result);
                     return;
@@ -334,6 +335,7 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
             if (!approvalId.isEmpty()) {
                 m_approvalOwner.insert(approvalId, engine);
                 m_approvalCalls.insert(approvalId, routed);
+                m_approvalRequests.insert(approvalId, result.approval);
             }
             return result;
         }
@@ -355,6 +357,46 @@ AgentToolResult AgentCompositeToolEngine::resolveApproval(const QString &approva
     return resolveApprovalInternal(approvalId, approved, false);
 }
 
+bool AgentCompositeToolEngine::pendingApprovalAllowsNow(const QString &approvalId) const {
+    if (approvalId.isEmpty() || !m_approvalOwner.contains(approvalId)) return false;
+    const Agent::ToolCall call = m_approvalCalls.value(approvalId);
+    if (call.name.isEmpty()) return false;
+    AgentApprovalPolicy::Context context = policyContext(call, false);
+    const QString internal = AgentToolRegistry::internalName(call.name);
+    // 平台查询能弹出审批卡就说明宿主已接入；不置 true 时 `mods.analyzeCompatibility` /
+    // `mods.verifyFiles` 会误按「未接平台」直接放行，连严格外发都会漏放。
+    if (internal == QStringLiteral("mods.analyzeCompatibility") ||
+        internal == QStringLiteral("mods.verifyFiles")) {
+        context.modHostAvailable = true;
+    }
+    // 外发只读卡要按**现在的** `m_strictEgress` 与 `m_permissionMode` 重算外发结论：
+    // 直接照抄建卡当时存的 `decision == "confirm"` 会让切档 / 关严格外发永远放行不了只读卡。
+    const QJsonObject egress = m_approvalRequests.value(approvalId)
+                                   .value(QStringLiteral("egress"))
+                                   .toObject();
+    if (!egress.isEmpty()) {
+        const QString decision = egress.value(QStringLiteral("decision")).toString();
+        const QString kindText = egress.value(QStringLiteral("kind")).toString();
+        AgentEgressPolicy::Kind kind = AgentEgressPolicy::Kind::OtherText;
+        if (decision == QLatin1String("block")) {
+            context.hasEgressDecision = true;
+            context.egressDecision = AgentEgressPolicy::Decision::Block;
+            context.egressReason = egress.value(QStringLiteral("reason")).toString();
+        } else if (AgentEgressPolicy::kindFromKey(kindText, &kind)) {
+            AgentEgressPolicy::Request request;
+            request.kind = kind;
+            request.toolName = internal;
+            request.strictMode = m_strictEgress;
+            request.autoApproveReads = m_permissionMode != AgentPermissionMode::Ask;
+            const AgentEgressPolicy::Result evaluated = AgentEgressPolicy::evaluate(request);
+            context.hasEgressDecision = true;
+            context.egressDecision = evaluated.decision;
+            context.egressReason = evaluated.reason;
+        }
+    }
+    return AgentApprovalPolicy::decide(call, context).action == AgentApprovalPolicy::Action::Allow;
+}
+
 AgentToolResult AgentCompositeToolEngine::resolveSessionApproval(const QString &approvalId) {
     return resolveApprovalInternal(approvalId, true, true);
 }
@@ -363,6 +405,7 @@ AgentToolResult AgentCompositeToolEngine::resolveApprovalInternal(const QString 
                                                                  bool approved,
                                                                  bool sessionScope) {
     AgentToolEngine *engine = m_approvalOwner.take(approvalId);
+    m_approvalRequests.remove(approvalId);
     if (engine == nullptr) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;
@@ -389,6 +432,7 @@ AgentToolResult AgentCompositeToolEngine::resolveApprovalInternal(const QString 
 void AgentCompositeToolEngine::cancelPending() {
     m_approvalOwner.clear();
     m_approvalCalls.clear();
+    m_approvalRequests.clear();
     m_pendingAutoExecuted.clear();
     for (AgentToolEngine *engine : m_engines) engine->cancelPending();
 }

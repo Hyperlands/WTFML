@@ -110,12 +110,47 @@ void AgentController::setPermissionMode(AgentPermissionMode mode) {
     AgentSessionLog::append(m_session.meta.id, QStringLiteral("permission"),
                             QStringLiteral("mode=%1").arg(AgentSettings::permissionModeKey(mode)));
     refreshPermissionModeUi();
+    // 已经弹出来的那张卡按新档位重算一次：切到自动审批 / 完全访问后能放行的直接放行，
+    // 用户不用再手动点一遍（原先切档对挂起的卡毫无作用）。
+    resolvePendingApprovalIfAllowed(QStringLiteral("permission-mode"));
     if (changed) emit permissionModeChanged(mode);
+}
+
+void AgentController::applyStrictEgress(bool strict) {
+    AgentSettings::setStrictEgress(strict);
+    if (m_toolEngine != nullptr) m_toolEngine->setStrictEgress(strict);
+    if (m_launcherTools != nullptr) m_launcherTools->setStrictEgress(strict);
+    if (m_compositeEngine != nullptr) m_compositeEngine->setStrictEgress(strict);
+    if (m_playTools != nullptr) m_playTools->setStrictEgress(strict);
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("permission"),
+                            QStringLiteral("strictEgress=%1").arg(strict ? QStringLiteral("on")
+                                                                         : QStringLiteral("off")));
+    refreshPermissionModeUi();
+    resolvePendingApprovalIfAllowed(QStringLiteral("strict-egress"));
+}
+
+bool AgentController::resolvePendingApprovalIfAllowed(const QString &trigger) {
+    if (m_compositeEngine == nullptr || m_loop == nullptr) return false;
+    // 只有循环真在等这张卡时才动它：读回来的旧会话里那张卡不在飞，动了只会把卡清掉。
+    if (m_loop->state() != AgentLoop::State::AwaitingApproval) return false;
+    if (m_session.meta.id.isEmpty() || m_session.pendingApproval.isEmpty()) return false;
+    const QString approvalId =
+        m_session.pendingApproval.value(QStringLiteral("approvalId")).toString();
+    if (approvalId.isEmpty()) return false;
+    if (!m_compositeEngine->pendingApprovalAllowsNow(approvalId)) return false;
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("approval"),
+                            QStringLiteral("auto-resolved approvalId=%1 trigger=%2")
+                                .arg(approvalId, trigger));
+    onApproval(true);
+    return true;
 }
 
 void AgentController::refreshPermissionModeUi() {
     if (m_page == nullptr) return;
     m_page->setPermissionMode(AgentSettings::permissionModeKey(m_permissionMode));
+    // 严格外发与权限档正交：自动审批 / 完全访问下它仍把读取与平台查询锁成逐次确认，
+    // 页面上必须看得见，否则用户只会以为档位没生效。
+    m_page->setStrictEgressHint(AgentSettings::strictEgress());
 }
 
 void AgentController::syncAutoSafeForPermissionMode() {
