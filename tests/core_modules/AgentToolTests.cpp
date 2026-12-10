@@ -317,6 +317,27 @@ void runAgentToolTests() {
               tooLongProblem);
         check(tooLongProblem.contains(QStringLiteral("maxLength")),
               "#317 超长的拒绝理由点名 maxLength", tooLongProblem);
+        // 阶段 C：只说「超了」模型不知道要缩到多少，报错里带上实际长度与上限。
+        check(tooLongProblem.contains(QStringLiteral("2000 > 1024")),
+              "超长的拒绝理由带实际长度与上限", tooLongProblem);
+        // 模型视图不发关键字，但上限数字要说给模型听：写进该字段的 description。
+        const QJsonObject modelPath = AgentToolRegistry::modelSchema(fsReadSpec.schema)
+                                          .value(QStringLiteral("properties"))
+                                          .toObject()
+                                          .value(QStringLiteral("path"))
+                                          .toObject();
+        check(modelPath.value(QStringLiteral("description")).toString().contains(
+                  QStringLiteral("1024")),
+              "模型视图的 description 写明长度上限",
+              modelPath.value(QStringLiteral("description")).toString());
+        // 本来就填不满的大上限不写进 description，免得白占上下文。
+        const QJsonObject modelContent = AgentToolRegistry::modelSchema(fsReadSpec.schema)
+                                             .value(QStringLiteral("properties"))
+                                             .toObject()
+                                             .value(QStringLiteral("maxBytes"))
+                                             .toObject();
+        check(!modelContent.contains(QStringLiteral("description")),
+              "大上限（1 MB 这类）不写进 description");
 
         // 复合引擎 `schemas()` 是实际发给模型的那一路：它也必须过滤，且只过滤内置工具
         // （MCP 工具的 schema 由第三方服务器声明，原样下发）。
@@ -380,6 +401,48 @@ void runAgentToolTests() {
     check(namesAllowed.ok() &&
               namesAllowed.data.value(QStringLiteral("names")).toString().contains("notes.txt"),
           "工具：允许后返回脱敏文件名清单");
+
+    // 逐次确认时卡上要写明原因（原先 reason 为空，用户切了档也不知道为什么还要确认）。
+    {
+        const AgentToolResult asked = engine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired &&
+                  !asked.approval.value(QStringLiteral("autoSafeReason")).toString().isEmpty(),
+              "工具：逐次确认的卡带拦截原因");
+        engine.cancelPending();
+    }
+    // 自动审批 / 完全访问档（非严格模式）：完整文件名清单直接返回，不再弹卡。
+    {
+        AgentToolContext fullContext = context;
+        fullContext.permissionMode = AgentPermissionMode::Full;
+        AgentFileToolEngine fullEngine(&files, &artifacts,
+                                       [fullContext](QString *) { return fullContext; });
+        const AgentToolResult names = fullEngine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(names.status == AgentToolResult::Status::Ok &&
+                  names.data.value(QStringLiteral("names")).toString().contains("notes.txt"),
+              "工具：完全访问档完整文件名清单直接返回", names.summary);
+        const AgentToolResult configRead = fullEngine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
+        check(configRead.status == AgentToolResult::Status::Ok &&
+                  configRead.data.value(QStringLiteral("content")).toString().contains("4096"),
+              "工具：完全访问档配置文件读取直接返回", configRead.summary);
+        // 严格外发开着时仍逐次确认，并且卡上写明是严格模式。
+        AgentToolContext strictContext = fullContext;
+        strictContext.strictEgress = true;
+        AgentFileToolEngine strictEngine(&files, &artifacts,
+                                         [strictContext](QString *) { return strictContext; });
+        const AgentToolResult strictNames = strictEngine.invoke(callFor(
+            QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
+        check(strictNames.status == AgentToolResult::Status::ApprovalRequired &&
+                  strictNames.approval.value(QStringLiteral("autoSafeReason"))
+                      .toString()
+                      .contains(QStringLiteral("严格")),
+              "工具：严格外发压过完全访问档，且卡上写明原因",
+              strictNames.approval.value(QStringLiteral("autoSafeReason")).toString());
+        strictEngine.cancelPending();
+    }
 
     const AgentToolResult readConfig = engine.invoke(callFor(
         QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));

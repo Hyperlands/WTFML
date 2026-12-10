@@ -45,6 +45,9 @@ struct RowSpec {
     QString help;  ///< 常驻说明；默认不写
     QString tip;   ///< 标签旁 ⓘ 的悬停内容；空则不画
     Placement placement = Placement::Column;
+    /// 行标题要打开的外链（「关于」页的人名）。非空时标题按链接画：主题强调色、
+    /// 手型光标、键盘可聚焦，点开交给系统浏览器；空则仍是普通文字。
+    QString labelUrl;
 };
 
 /// 一行。窄于 kStackBelow 时在 resizeEvent 里把控件挪到标签下面。

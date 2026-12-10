@@ -235,7 +235,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("loader.install"),
                      QCoreApplication::translate("AgentLauncherTools", "安装加载器版本"),
                      QStringLiteral("把指定加载器版本装成独立的版本目录（versions/<loaderId>/），"  // i18n-ignore
-                                    "不改任何实例；装完用 loader.attach 切过去。"),  // i18n-ignore
+                                    "不改任何实例；装出来的是扁平自包含目录（自带客户端与库），"  // i18n-ignore
+                                    "装完用 loader.attach 切过去。"),  // i18n-ignore
                      AgentRisk::Destructive,
                      objectSchema({QStringLiteral("loaderVersion")},
                                   {{QStringLiteral("loaderVersion"),
@@ -244,8 +245,9 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                    {QStringLiteral("reason"), stringField(QStringLiteral("string"), 300)}})));
     list.append(spec(QStringLiteral("loader.attach"),
                      QCoreApplication::translate("AgentLauncherTools", "切换实例加载器"),
-                     QStringLiteral("把锁定实例切到一个已装好的加载器目录：先快照旧 json，"  // i18n-ignore
-                                    "再原子改写 inheritsFrom；旧目录保留。"),  // i18n-ignore
+                     QStringLiteral("把锁定实例切到一个已装好的加载器目录：扁平实例原子替换整份版本 json"  // i18n-ignore
+                                    "（libraries / mainClass / 参数）并同步 wtfml.meta，继承型实例只改"  // i18n-ignore
+                                    " inheritsFrom；改前存可校验快照，可用 loader.rollback 还原；旧目录保留。"),  // i18n-ignore
                      AgentRisk::Destructive,
                      objectSchema({QStringLiteral("loaderId")},
                                   {{QStringLiteral("loaderId"), stringField(QStringLiteral("string"), 64)}})));
@@ -258,8 +260,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                         stringField(QStringLiteral("string"), 32)}})));
     list.append(spec(QStringLiteral("loader.rollback"),
                      QCoreApplication::translate("AgentLauncherTools", "回滚加载器切换"),
-                     QStringLiteral("把实例 json 恢复到上次 loader.attach 之前；"  // i18n-ignore
-                                    "只改这一个文件，可重复调用。"),  // i18n-ignore
+                     QStringLiteral("把实例恢复到上次 loader.attach 之前：还原版本 json、wtfml.meta 与"  // i18n-ignore
+                                    "客户端 jar（记录里有哪几份就还原哪几份）；可重复调用。"),  // i18n-ignore
                      AgentRisk::Write,
                      objectSchema({}, {{QStringLiteral("recordId"),
                                         stringField(QStringLiteral("string"), 80)}})));
@@ -299,6 +301,7 @@ QStringList AgentLauncherTools::settingsKeys() {
             QStringLiteral("java.autoSelect"),
             QStringLiteral("java.path"),
             QStringLiteral("args.extraJvm"),
+            QStringLiteral("launch.wrapper"),
             QStringLiteral("launch.afterLaunch"),
             QStringLiteral("launch.showGameLog"),
             QStringLiteral("launch.processPriority")};
@@ -412,6 +415,8 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     request.relativePath = relative;
     request.content = content;
     request.strictMode = context.strictEgress || m_strictEgress;
+    // 自动审批 / 完全访问档：实例内已脱敏的只读内容不再逐次确认（严格模式仍逐次）。
+    request.autoApproveReads = context.permissionMode != AgentPermissionMode::Ask;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
     AgentApprovalPolicy::Context policy;
     policy.sessionId = context.sessionId;
@@ -454,6 +459,8 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
             : QCoreApplication::translate("AgentLauncherTools",
                                           "不提供本会话放行，每次均需重新确认。"),
         egressObject);
+    // 策略回退到逐次确认的原因贴到卡上：切了自动审批 / 完全访问仍弹卡时，用户能一眼看出原因。
+    AgentApprovalPolicy::annotateApprovalReason(verdict, &result);
     // 平台查询里只有 `resources.search` 做了会话级放行（`decide()` 已在 verdict 上标了）。
     if (verdict.sessionAllowAvailable) {
         result.approval.insert(QStringLiteral("sessionAllowAvailable"), true);

@@ -1916,6 +1916,50 @@ int UiHudChecks(QApplication &app) {
         }
     }
 
+    // ---- 4. 本地搜索认实际游戏版本 / 加载器版本 / 目录名，不只显示名（#336） ----
+    {
+        HudWindow hud;
+        hud.setInstances(
+            {{QStringLiteral("merged"), QStringLiteral("老整合包"), QStringLiteral("Fabric"), QIcon(),
+              QStringLiteral("老整合包 老整合包-1.7.10 1.7.10 Fabric 0.16.9 tf-魔改实例")},
+             {QStringLiteral("other"), QStringLiteral("测试世界"), QStringLiteral("原版 1.20.1"),
+              QIcon(), QStringLiteral("测试世界 1.20.1 原版")}},
+            QStringLiteral("merged"));
+        hud.setAgentConfigured(false);
+        placeDefault(hud);
+        hud.show();
+        pump();
+        auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
+        const auto resultRows = [&hud] {
+            QStringList ids;
+            for (auto *row : hud.findChildren<QAbstractButton *>(QStringLiteral("hudLocalSearchRow")))
+                if (row->parentWidget() != nullptr && !row->isHidden())
+                    ids.append(row->property("hudInstanceId").toString());
+            return ids;
+        };
+        if (input != nullptr) {
+            input->setText(QStringLiteral("1.7.10"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("merged")},
+                  "★ 未配置：HUD 本地搜索认实际游戏版本（显示名里没有 1.7.10）",
+                  resultRows().join(QLatin1Char('|')));
+            input->setText(QStringLiteral("0.16.9"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("merged")},
+                  "★ 未配置：HUD 本地搜索认加载器版本", resultRows().join(QLatin1Char('|')));
+            input->setText(QStringLiteral("tf-魔改"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("merged")},
+                  "★ 未配置：HUD 本地搜索认实例目录名", resultRows().join(QLatin1Char('|')));
+            input->setText(QStringLiteral("1.20.1"));
+            pump();
+            check(resultRows() == QStringList{QStringLiteral("other")},
+                  "未配置：别的实例照旧按显示名 / 副标题命中", resultRows().join(QLatin1Char('|')));
+        } else {
+            check(false, "未配置：HUD 输入框找得到（#336 那几条的前提）");
+        }
+    }
+
     // ---- 开发用样张：只在设了 WTFML_HUD_SHOT_DIR 时存图（不进断言路径、不进启动器）。浮层里只有用户一句和小方，深 / 浅各一张 ----
     if (const QString shotDir = qEnvironmentVariable("WTFML_HUD_SHOT_DIR"); !shotDir.isEmpty()) {
         // 离屏平台没有中文字体，样张里的汉字会是方框：借系统的微软雅黑画。

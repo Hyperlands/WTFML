@@ -202,8 +202,21 @@ void AgentPage::setPermissionMode(const QString &modeKey) {
     m_permissionValue->setText(title);
     m_permissionButton->setAccessibleName(
         QCoreApplication::translate("AgentPage", "权限档：%1").arg(title));
-    m_permissionButton->setToolTip(title + QLatin1Char('\n') + description);
+    QString tip = title + QLatin1Char('\n') + description;
+    if (m_strictEgress) {
+        tip += QLatin1Char('\n') +
+               QCoreApplication::translate("AgentPage",
+                                           "严格外发模式开着：读取与平台查询仍逐次确认。");
+    }
+    m_permissionButton->setToolTip(tip);
     m_permissionButton->setMinimumWidth(m_permissionButton->layout()->sizeHint().width());
+}
+
+void AgentPage::setStrictEgressHint(bool strict) {
+    m_strictEgress = strict;
+    if (m_strictChip != nullptr) m_strictChip->setVisible(strict);
+    // 权限档胶囊的悬停说明里也带一句：切档时就知道还有这一层。
+    setPermissionMode(m_permissionMode);
 }
 
 QString AgentPage::permissionModeText() const {

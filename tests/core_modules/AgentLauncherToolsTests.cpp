@@ -44,6 +44,11 @@ void writeFile(const QString &path, const QByteArray &bytes) {
     if (file.open(QIODevice::WriteOnly)) file.write(bytes);
 }
 
+QByteArray readFile(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
 AgentToolContext contextFor() {
     AgentToolContext context;
     context.sessionId = QStringLiteral("session-1");
@@ -58,6 +63,44 @@ AgentToolContext contextFor() {
 QString approvalIdOf(const AgentToolResult &result) {
     return result.approval.value(QStringLiteral("approvalId")).toString();
 }
+
+/// 读真盘的加载器状态夹具：默认那个假宿主只回一份固定状态，认不出扁平实例，
+/// `loader.verify` / `loader.attach` 的判据就无从验起。
+class DiskLoaderHost : public AgentLauncherTestHost {
+public:
+    bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override {
+        Q_UNUSED(problem);
+        QFile file(AppPaths::versionJsonPath(instanceId));
+        const bool jsonExists = file.open(QIODevice::ReadOnly);
+        const QJsonObject object =
+            jsonExists ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject{};
+        const QString loaderId = object.value(QStringLiteral("inheritsFrom")).toString();
+        QString kind;
+        QString version;
+        for (const QJsonValue &value : object.value(QStringLiteral("libraries")).toArray()) {
+            const QStringList parts =
+                value.toObject().value(QStringLiteral("name")).toString().split(QLatin1Char(':'));
+            if (parts.size() >= 3 && parts.at(1) == QStringLiteral("fabric-loader")) {
+                kind = QStringLiteral("fabric");
+                version = parts.at(2);
+            }
+        }
+        *data = QJsonObject{
+            {QStringLiteral("instanceId"), instanceId},
+            {QStringLiteral("loaderId"), loaderId},
+            {QStringLiteral("loaderType"), kind},
+            {QStringLiteral("loaderVersion"), version},
+            {QStringLiteral("minecraftVersion"),
+             object.value(QStringLiteral("clientVersion")).toString()},
+            {QStringLiteral("jsonExists"), jsonExists},
+            {QStringLiteral("loaderDirExists"),
+             !loaderId.isEmpty() && QFileInfo::exists(AppPaths::versionDir(loaderId))},
+            {QStringLiteral("layout"), !loaderId.isEmpty() ? QStringLiteral("inherited")
+                                    : !kind.isEmpty()     ? QStringLiteral("flat")
+                                                          : QStringLiteral("vanilla")}};
+        return true;
+    }
+};
 
 }  // namespace
 
@@ -109,6 +152,12 @@ void runAgentLauncherToolsTests() {
                                        QStringLiteral("C:/Java/bin/java.exe")}};
 
     AgentLauncherTools tools(&host, [](QString *) { return contextFor(); });
+    /// 只读会话那一把：`loader.inspect` 要如实说“装不了”。
+    AgentLauncherTools readOnlyTools(&host, [](QString *) {
+        AgentToolContext context = contextFor();
+        context.readOnly = true;
+        return context;
+    });
 
     // ---------- 只读：实例清单 ----------
     AgentToolResult result = tools.invoke(callFor(QStringLiteral("instance.list")));
@@ -411,17 +460,58 @@ void runAgentLauncherToolsTests() {
               inspected.summary);
         check(inspected.data.value(QStringLiteral("available")).toBool(),
               "启动器工具：0.20.1 在可用列表里");
-        check(!inspected.data.value(QStringLiteral("canInstall")).toBool() &&
-                  inspected.data.value(QStringLiteral("requiredCapability")).toString() ==
+        // 可写会话里如实说“能装”，并给出下一步；只读会话才说装不了、缺哪个能力。
+        check(inspected.data.value(QStringLiteral("canInstall")).toBool() &&
+                  !inspected.data.contains(QStringLiteral("requiredCapability")) &&
+                  inspected.data.value(QStringLiteral("note")).toString().contains(
+                      QStringLiteral("loader.install")),
+              "★★★★ loader.inspect：可写会话如实说能装并给下一步",
+              inspected.data.value(QStringLiteral("note")).toString());
+
+        AgentToolResult readOnlyInspected = readOnlyTools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("0.20.1")}}));
+        check(!readOnlyInspected.data.value(QStringLiteral("canInstall")).toBool() &&
+                  readOnlyInspected.data.value(QStringLiteral("requiredCapability")).toString() ==
                       QStringLiteral("loader.install"),
-              "启动器工具：只读模式如实说装不了、缺哪个能力");
+              "★★★★ loader.inspect：只读会话如实说装不了、缺哪个能力");
 
         AgentToolResult missing = tools.invoke(callFor(
             QStringLiteral("loader.inspect"),
             QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("9.9.9")}}));
         check(missing.status == AgentToolResult::Status::Ok &&
-                  !missing.data.value(QStringLiteral("available")).toBool(),
-              "启动器工具：不存在的版本如实报不可用");
+                  !missing.data.value(QStringLiteral("available")).toBool() &&
+                  !missing.data.value(QStringLiteral("canInstall")).toBool(),
+              "启动器工具：不存在的版本如实报不可用、装不了");
+    }
+
+    // ---------- 新旧判断：按列表索引位置比，不做字符串大小比较 ----------
+    {
+        AgentLauncherTestHost versionedHost;
+        AgentDiagnosticProjection::InstanceFacts versioned;
+        versioned.instanceId = QStringLiteral("1.20.1-Fabric");
+        versioned.minecraftVersion = QStringLiteral("1.20.1");
+        versioned.loaderName = QStringLiteral("Fabric");
+        versioned.loaderVersion = QStringLiteral("0.19.5");
+        versionedHost.instances.append(versioned);
+        AgentLauncherTools versionedTools(&versionedHost, [](QString *) { return contextFor(); });
+        const AgentToolResult newer = versionedTools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("0.20.1")}}));
+        check(newer.data.value(QStringLiteral("isNewerKnown")).toBool() &&
+                  newer.data.value(QStringLiteral("isNewer")).toBool(),
+              "★★★★ loader.inspect：0.20.1 比当前 0.19.5 新");
+        const AgentToolResult older = versionedTools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("0.18.0")}}));
+        check(older.data.value(QStringLiteral("isNewerKnown")).toBool() &&
+                  !older.data.value(QStringLiteral("isNewer")).toBool(),
+              "★★★★ loader.inspect：0.18.0 比当前 0.19.5 旧");
+        const AgentToolResult unknown = versionedTools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("9.9.9")}}));
+        check(!unknown.data.value(QStringLiteral("isNewerKnown")).toBool(),
+              "loader.inspect：目标不在列表里时不装懂，比不了新旧");
     }
 
     // ---------- #303：装完核对撞上扁平版本目录时回可行动的 invalid_arguments ----------
@@ -431,12 +521,10 @@ void runAgentLauncherToolsTests() {
         AppPaths::setMinecraftDir(flatFixture.path());
         const QString flatId = QStringLiteral("fabric-loader-0.18.0-26.2");
         QDir().mkpath(AppPaths::versionDir(flatId));
-        QFile flatJson(AppPaths::versionJsonPath(flatId));
-        check(flatJson.open(QIODevice::WriteOnly), "★ #303 扁平日录夹具：写版本 json",
-              flatJson.fileName());
-        // 自带客户端与库、没有 inheritsFrom：正是“装一半就停了”的那个形状。
-        flatJson.write(R"({"id":"fabric-loader-0.18.0-26.2","mainClass":"x"})");
-        flatJson.close();
+        // 残缺的扁平目录：只有 id 与 mainClass（没有 libraries / clientVersion / 客户端 jar）。
+        // 那是“装一半就停了”的形状，核对必须不过。
+        writeFile(AppPaths::versionJsonPath(flatId),
+                  QByteArrayLiteral(R"({"id":"fabric-loader-0.18.0-26.2","mainClass":"x"})"));
 
         host.installedLoader.clear();
         AgentToolResult installCard = tools.invoke(callFor(
@@ -444,21 +532,48 @@ void runAgentLauncherToolsTests() {
             QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")},
                         {QStringLiteral("loaderVersion"), QStringLiteral("0.18.0")}}));
         check(installCard.status == AgentToolResult::Status::ApprovalRequired,
-              "★ #303 loader.install 照常出卡", installCard.summary);
-        const AgentToolResult flatResult =
+              "★ loader.install 照常出卡", installCard.summary);
+        const AgentToolResult brokenResult =
             tools.resolveApproval(approvalIdOf(installCard), true);
-        check(flatResult.status == AgentToolResult::Status::Error &&
-                  flatResult.data.value(QStringLiteral("errorCode")).toString() ==
-                      QStringLiteral("invalid_arguments") &&
-                  flatResult.summary.contains(QStringLiteral("inheritsFrom")) &&
-                  flatResult.summary.contains(QStringLiteral("loader.attach")) &&
-                  flatResult.summary.contains(flatId),
-              "★ #303 loader.install：扁平版本目录回 invalid_arguments 并指向 loader.attach",
-              flatResult.summary);
+        check(brokenResult.status == AgentToolResult::Status::Error &&
+                  brokenResult.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("integrity_failure"),
+              "★ loader.install：残缺的扁平目录如实报核对失败", brokenResult.summary);
         check(QFileInfo::exists(AppPaths::versionJsonPath(flatId)),
-              "★ #303 loader.install：扁平目录不是自己造的半成品，原样留着不删");
+              "★ loader.install：不是本次新建的目录，原样留着不删");
 
+        // 本次装出来的**完整**扁平目录（自带客户端与库）算装好，layout=flat。
         const QString target = QStringLiteral("fabric-loader-0.20.1-26.2");
+        const auto writeFlat = [&](const QString &) {
+            QDir().mkpath(AppPaths::versionDir(target));
+            writeFile(AppPaths::versionJsonPath(target),
+                      QByteArrayLiteral(
+                          R"({"id":"fabric-loader-0.20.1-26.2",)"
+                          R"("mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+                          R"("clientVersion":"26.2",)"
+                          R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.20.1"}]})"));
+            writeFile(AppPaths::versionJarPath(target), QByteArrayLiteral("client-jar-bytes"));
+            writeFile(AppPaths::versionMetaPath(target),
+                      QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.20.1",)"
+                                        R"("realVersion":"26.2","schemaVersion":1})"));
+        };
+        host.loaderInstallFixture = writeFlat;
+        const AgentToolResult flatCard = tools.invoke(callFor(
+            QStringLiteral("loader.install"),
+            QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")},
+                        {QStringLiteral("loaderVersion"), QStringLiteral("0.20.1")}}));
+        const AgentToolResult flatResult = tools.resolveApproval(approvalIdOf(flatCard), true);
+        host.loaderInstallFixture = {};
+        check(flatResult.status == AgentToolResult::Status::Ok &&
+                  flatResult.data.value(QStringLiteral("layout")).toString() ==
+                      QStringLiteral("flat") &&
+                  flatResult.data.value(QStringLiteral("verified")).toBool() &&
+                  flatResult.data.value(QStringLiteral("nextStep")).toString() ==
+                      QStringLiteral("loader.attach"),
+              "★★★★ loader.install：完整的扁平自包含目录算装好，并报 layout=flat",
+              flatResult.summary);
+        QDir(AppPaths::versionDir(target)).removeRecursively();
+
         const auto writeIncomplete = [&](const QString &) {
             QDir().mkpath(AppPaths::versionDir(target));
             QFile json(AppPaths::versionJsonPath(target));
@@ -483,6 +598,166 @@ void runAgentLauncherToolsTests() {
         check(existing.data.value(QStringLiteral("removedVersionDir")).isUndefined() &&
                   QFileInfo::exists(AppPaths::versionJsonPath(target)),
               "#303 安装前已存在的目录保留", existing.summary);
+        AppPaths::setMinecraftDir(previousDir);
+    }
+
+    // ---------- 扁平实例切加载器：整份换核心 + 同步 meta + 回滚整份还原 ----------
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir flatFixture;
+        AppPaths::setMinecraftDir(flatFixture.path());
+        const QString instanceId = QStringLiteral("1.20.1-Fabric");
+        const QString loaderId = QStringLiteral("fabric-loader-0.20.1-26.2");
+        QDir().mkpath(AppPaths::versionDir(instanceId));
+        QDir().mkpath(AppPaths::versionDir(loaderId));
+        const QByteArray oldJson = QByteArrayLiteral(
+            R"({"id":"1.20.1-Fabric","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+            R"("clientVersion":"26.2","customField":"keep-me",)"
+            R"("arguments":{"default-user-jvm":[{"value":["-Xmx4G"]}],"game":["--username"]},)"
+            R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.19.5"}]})");
+        const QByteArray oldMeta = QByteArrayLiteral(
+            R"({"instanceId":"uuid-1","loaderName":"Fabric","loaderVersion":"0.19.5",)"
+            R"("realVersion":"26.2","schemaVersion":1})");
+        const QByteArray oldJar = QByteArrayLiteral("old-client-jar");
+        writeFile(AppPaths::versionJsonPath(instanceId), oldJson);
+        writeFile(AppPaths::versionMetaPath(instanceId), oldMeta);
+        writeFile(AppPaths::versionJarPath(instanceId), oldJar);
+        writeFile(AppPaths::versionJsonPath(loaderId),
+                  QByteArrayLiteral(
+                      R"({"id":"fabric-loader-0.20.1-26.2",)"
+                      R"("mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+                      R"("clientVersion":"26.2",)"
+                      R"("arguments":{"game":["--username","${auth_player_name}"]},)"
+                      R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.20.1"}]})"));
+        writeFile(AppPaths::versionJarPath(loaderId), oldJar);
+        writeFile(AppPaths::versionMetaPath(loaderId),
+                  QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.20.1",)"
+                                    R"("realVersion":"26.2","schemaVersion":1})"));
+
+        DiskLoaderHost diskHost;
+        AgentLauncherTools diskTools(&diskHost, [](QString *) { return contextFor(); });
+
+        // 切之前：loader.verify 认得出扁平实例与真实版本号。
+        const AgentToolResult before = diskTools.invoke(callFor(
+            QStringLiteral("loader.verify"),
+            QJsonObject{{QStringLiteral("expectLoaderVersion"), QStringLiteral("0.19.5")}}));
+        check(before.status == AgentToolResult::Status::Ok &&
+                  before.data.value(QStringLiteral("layout")).toString() == QStringLiteral("flat") &&
+                  before.data.value(QStringLiteral("loaderAvailable")).toBool() &&
+                  before.data.value(QStringLiteral("matches")).toBool(),
+              "★★★★ loader.verify：扁平实例认得出加载器与版本（不再报“没有可用目录”）",
+              before.summary);
+
+        const AgentToolResult attachCard = diskTools.invoke(
+            callFor(QStringLiteral("loader.attach"), QJsonObject{{QStringLiteral("loaderId"), loaderId}}));
+        check(attachCard.status == AgentToolResult::Status::ApprovalRequired,
+              "loader.attach 照常出卡", attachCard.summary);
+        const AgentToolResult attached = diskTools.resolveApproval(approvalIdOf(attachCard), true);
+        check(attached.status == AgentToolResult::Status::Ok &&
+                  attached.data.value(QStringLiteral("changed")).toBool() &&
+                  attached.data.value(QStringLiteral("layout")).toString() == QStringLiteral("flat"),
+              "★★★★ loader.attach：扁平实例走整份换核心", attached.summary);
+
+        const QByteArray newJson = readFile(AppPaths::versionJsonPath(instanceId));
+        check(newJson.contains("net.fabricmc:fabric-loader:0.20.1") &&
+                  !newJson.contains("0.19.5") && !newJson.contains("inheritsFrom"),
+              "★★★★ loader.attach：旧加载器坐标被彻底换掉，不留 inheritsFrom");
+        check(newJson.contains("keep-me") && newJson.contains("-Xmx4G"),
+              "★★★★ loader.attach：非核心自定义字段与用户 JVM 参数原样保留");
+        const QByteArray newMeta = readFile(AppPaths::versionMetaPath(instanceId));
+        check(newMeta.contains("uuid-1") && newMeta.contains("0.20.1"),
+              "★★★★ loader.attach：wtfml.meta 的加载器版本换了，instanceId 保留");
+
+        const AgentToolResult after = diskTools.invoke(callFor(
+            QStringLiteral("loader.verify"),
+            QJsonObject{{QStringLiteral("expectLoaderVersion"), QStringLiteral("0.20.1")}}));
+        check(after.data.value(QStringLiteral("matches")).toBool(),
+              "★★★★ loader.verify：切完之后 matches=true", after.summary);
+
+        // 已经是目标版本：幂等，不再重写。
+        const AgentToolResult again = diskTools.invoke(
+            callFor(QStringLiteral("loader.attach"), QJsonObject{{QStringLiteral("loaderId"), loaderId}}));
+        check(again.status == AgentToolResult::Status::Ok &&
+                  !again.data.value(QStringLiteral("changed")).toBool(),
+              "★★★★ loader.attach：扁平实例已是目标版本时幂等成功", again.summary);
+
+        // 回滚：三份一起还原。
+        const AgentToolResult rollbackCard =
+            diskTools.invoke(callFor(QStringLiteral("loader.rollback")));
+        check(rollbackCard.status == AgentToolResult::Status::ApprovalRequired,
+              "loader.rollback 照常出卡", rollbackCard.summary);
+        const AgentToolResult rolled = diskTools.resolveApproval(approvalIdOf(rollbackCard), true);
+        check(rolled.status == AgentToolResult::Status::Ok, "★★★★ loader.rollback：回滚成功",
+              rolled.summary);
+        check(readFile(AppPaths::versionJsonPath(instanceId)) == oldJson,
+              "★★★★ loader.rollback：版本 json 逐字节还原");
+        check(readFile(AppPaths::versionMetaPath(instanceId)) == oldMeta,
+              "★★★★ loader.rollback：wtfml.meta 逐字节还原");
+        AppPaths::setMinecraftDir(previousDir);
+    }
+
+    // ---------- 扁平实例挂到**继承型**加载器目录：清掉旧核心，写成干净的薄壳 json ----------
+    // 源是扁平、目标是继承型时不能整份换核心（那会剥掉目标的 inheritsFrom、丢掉整个原版库链），
+    // 但也不能只改 id / inheritsFrom —— 源里那套旧 libraries 会靠「子赢」规则盖住目标加载器。
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir thinFixture;
+        AppPaths::setMinecraftDir(thinFixture.path());
+        const QString instanceId = QStringLiteral("flat-to-thin");
+        const QString loaderId = QStringLiteral("fabric-loader-0.20.1-26.2");
+        QDir().mkpath(AppPaths::versionDir(instanceId));
+        QDir().mkpath(AppPaths::versionDir(loaderId));
+        const QByteArray oldJson = QByteArrayLiteral(
+            R"({"id":"flat-to-thin","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient",)"
+            R"("clientVersion":"26.2","customField":"keep-me",)"
+            R"("arguments":{"default-user-jvm":[{"value":["-Xmx4G"]}],"game":["--username"]},)"
+            R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.19.5"}]})");
+        const QByteArray oldMeta = QByteArrayLiteral(
+            R"({"instanceId":"uuid-thin","loaderName":"Fabric","loaderVersion":"0.19.5",)"
+            R"("realVersion":"26.2","schemaVersion":1})");
+        writeFile(AppPaths::versionJsonPath(instanceId), oldJson);
+        writeFile(AppPaths::versionMetaPath(instanceId), oldMeta);
+        // 目标是继承型薄壳目录：inheritsFrom 指向原版，库链靠它。
+        writeFile(AppPaths::versionJsonPath(loaderId),
+                  QByteArrayLiteral(
+                      R"({"id":"fabric-loader-0.20.1-26.2","inheritsFrom":"26.2","type":"release",)"
+                      R"("libraries":[{"name":"net.fabricmc:fabric-loader:0.20.1"}]})"));
+        writeFile(AppPaths::versionMetaPath(loaderId),
+                  QByteArrayLiteral(R"({"loaderName":"Fabric","loaderVersion":"0.20.1",)"
+                                    R"("realVersion":"26.2","schemaVersion":1})"));
+
+        DiskLoaderHost thinHost;
+        AgentToolContext thinContext = contextFor();
+        thinContext.instanceId = instanceId;
+        thinContext.rootPath = AppPaths::versionDir(instanceId);
+        AgentLauncherTools thinTools(&thinHost, [thinContext](QString *) { return thinContext; });
+        const AgentToolResult card = thinTools.invoke(
+            callFor(QStringLiteral("loader.attach"), QJsonObject{{QStringLiteral("loaderId"), loaderId}}));
+        check(card.status == AgentToolResult::Status::ApprovalRequired, "薄壳挂载：loader.attach 出卡",
+              card.summary);
+        const AgentToolResult attached = thinTools.resolveApproval(approvalIdOf(card), true);
+        check(attached.status == AgentToolResult::Status::Ok &&
+                  attached.data.value(QStringLiteral("layout")).toString() ==
+                      QStringLiteral("inherited"),
+              "★★★★ loader.attach：扁平实例挂继承型目录写成薄壳 json", attached.summary);
+        const QByteArray newJson = readFile(AppPaths::versionJsonPath(instanceId));
+        check(newJson.contains("\"inheritsFrom\": \"fabric-loader-0.20.1-26.2\"") ||
+                  newJson.contains("\"inheritsFrom\":\"fabric-loader-0.20.1-26.2\""),
+              "★★★★ loader.attach：薄壳 json 的 inheritsFrom 指向目标目录", newJson.left(200));
+        check(!newJson.contains("0.19.5") && !newJson.contains("KnotClient") &&
+                  !newJson.contains("\"libraries\""),
+              "★★★★ loader.attach：源里那套旧核心（libraries / mainClass）一个不剩");
+        check(newJson.contains("keep-me") && newJson.contains("-Xmx4G"),
+              "★★★★ loader.attach：非核心自定义字段与用户 JVM 参数原样保留");
+        check(readFile(AppPaths::versionMetaPath(instanceId)).contains("0.20.1"),
+              "★★★★ loader.attach：wtfml.meta 的加载器版本换成目标的");
+
+        const AgentToolResult rollbackCard = thinTools.invoke(callFor(QStringLiteral("loader.rollback")));
+        const AgentToolResult rolled = thinTools.resolveApproval(approvalIdOf(rollbackCard), true);
+        check(rolled.status == AgentToolResult::Status::Ok &&
+                  readFile(AppPaths::versionJsonPath(instanceId)) == oldJson &&
+                  readFile(AppPaths::versionMetaPath(instanceId)) == oldMeta,
+              "★★★★ loader.rollback：薄壳化之后逐字节还原", rolled.summary);
         AppPaths::setMinecraftDir(previousDir);
     }
 

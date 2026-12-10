@@ -179,10 +179,15 @@ bool alwaysConfirm(const Agent::ToolCall &call) {
     }
     // D9 诊断命令：默认关，开了也三档逐次确认。
     if (name == QStringLiteral("command.diagnose")) return true;
-    // 底线清单：`java.path` / `args.extraJvm`、`saves/` 下写、`backup.restore`、`instance.repairCore`。
+    // 底线清单：`java.path` / `args.extraJvm` / `launch.wrapper`、`saves/` 下写、
+    // `backup.restore`、`instance.repairCore`。
+    //
+    // NOTE: `launch.wrapper` 和 `args.extraJvm` 同一档：它往 java 前面插一条**任意命令**，
+    // 比一条 JVM 参数更能干坏事。跟着一条走，不然底线清单就等于给这一项开了个口子。
     if (name == QStringLiteral("settings.set")) {
         const QString key = argumentText(call, "key");
-        return key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm");
+        return key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm") ||
+               key == QStringLiteral("launch.wrapper");
     }
     if (name == QStringLiteral("fs.write")) return isWorldPath(argumentText(call, "path"));
     return name == QStringLiteral("backup.restore") || name == QStringLiteral("instance.repairCore");
@@ -204,6 +209,12 @@ QString rememberSystemTextReason(const QString &message) {
     const int cut = message.indexOf(QChar(0xFF1A));  // 全角冒号
     if (cut > 0) rememberPlayerReason(message, message.left(cut) + QChar(0x3002));
     return message;
+}
+
+void annotateApprovalReason(const Verdict &verdict, AgentToolResult *result) {
+    if (result == nullptr || result->status != AgentToolResult::Status::ApprovalRequired) return;
+    if (verdict.reason.isEmpty()) return;
+    result->approval.insert(QStringLiteral("autoSafeReason"), verdict.reason);
 }
 
 Verdict decide(const Agent::ToolCall &call, const Context &context) {
@@ -442,6 +453,13 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     }
 
     // 7. 按权限档与工具类别判定；严格外发（D11）与权限档正交，开着时外发确认一律逐次。
+    //    逐次确认时把原因写进 Verdict：子引擎会把它贴到审批卡上、会话日志里也有，
+    //    免得用户切了自动审批 / 完全访问却只看到一张没有理由的卡。
+    const QString strictReason = context.strictEgress
+                                     ? QCoreApplication::translate(
+                                           "AgentApprovalPolicy",
+                                           "严格外发模式已开启，此操作需逐次确认；可在智能体设置中关闭严格模式。")
+                                     : QString();
     if (name == QStringLiteral("repair.verify")) return allow();
     if (name == QStringLiteral("repair.finish")) {
         if (argumentText(call, "action") == QStringLiteral("rollback")) return allow();
@@ -481,13 +499,13 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     }
     if (name == QStringLiteral("web.search") || name == QStringLiteral("web.fetch")) {
         if (!context.strictEgress && (fullTier || context.webHostSessionAllowed)) return allow();
-        return ask();
+        return ask(strictReason);
     }
     if (name == QStringLiteral("resources.search")) {
         if (!context.strictEgress && (platformAuto || context.modPlatformSessionApproved)) {
             return allow();
         }
-        return ask();
+        return ask(strictReason);
     }
     if (name == QStringLiteral("mods.analyzeCompatibility") ||
         name == QStringLiteral("mods.verifyFiles")) {
@@ -499,7 +517,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         if (!context.strictEgress && (platformAuto || context.modPlatformSessionApproved)) {
             return allow();
         }
-        return ask();
+        return ask(strictReason);
     }
     if (name == QStringLiteral("mods.listVersions") ||
         name == QStringLiteral("mods.resolveProject") ||
@@ -507,13 +525,15 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         name == QStringLiteral("play.searchModpacks") ||
         name == QStringLiteral("play.modpackVersions")) {
         if (!context.strictEgress && platformAuto) return allow();
-        return ask();
+        return ask(strictReason);
     }
-    if (name == QStringLiteral("fs.listNames")) return ask();
     if (isWriteRisk(risk)) return ask();
     if (context.hasEgressDecision &&
         context.egressDecision == AgentEgressPolicy::Decision::Confirm) {
-        return ask();
+        // 只读外发（文件名清单、配置、普通文本、完整实例列表、日志）：自动审批 / 完全访问档
+        // 放行已脱敏的内容（由 AgentEgressPolicy 按权限档给出 Auto）；逐项确认与严格模式逐次。
+        // `fs.listNames` 不再无条件逐次确认 —— 那一条让「切到完全访问仍弹卡」变成常态。
+        return ask(context.egressReason.isEmpty() ? strictReason : context.egressReason);
     }
     return allow();
 }

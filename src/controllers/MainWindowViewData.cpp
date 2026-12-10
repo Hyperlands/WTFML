@@ -213,7 +213,7 @@ void fillInstanceTree(QTreeWidget *tree, const QList<InstanceGroupBucket> &bucke
             // 每一个读 currentItem() 的地方都绕不过去。
             parent->setFlags(parent->flags() & ~Qt::ItemIsSelectable);
             // 展开还是收着**由那一组自己记着**（bucket.expanded ← wtfml.folders 里那一格）：
-            // 用户点一下组行就翻过来并落盘，于是"下次打开还照这样画"。默认那五个组都是
+            // 用户点一下组行就翻过来并落盘，于是"下次打开还照这样画"。默认那几个组都是
             // 展开的（新组的默认值也一样）—— 折起来的组里有什么，用户得点一下才知道。
             parent->setExpanded(bucket.expanded);
         }
@@ -524,6 +524,7 @@ JavaSettingsOverride toSettingsOverride(const InstanceSettingsDialog::Override &
     to.xms = from.xms;
     to.autoMemory = from.autoMemory;
     to.extraJvmArgs = from.extraJvmArgs;
+    to.launchWrapper = from.launchWrapper;
     return to;
 }
 
@@ -654,6 +655,28 @@ int versionChannelIndexOf(const VersionManager *versions, const QString &version
     return VersionCategory::channelIndex(versionChannelOf(versions, versionId));
 }
 
+/// 没装加载器的实例在列表第二列 / 设置页页眉上该写的分类名。
+///
+/// 正式版写「原版」（实例页一直这么叫，那个字不跟着下载页的「正式版」走），其余照分类名：
+/// 快照版 / 远古版 / 愚人节版。愚人节版那条是本函数存在的一半理由 —— 它的 type 也是
+/// snapshot，按「有加载器吗」一刀切会把它写成「原版」（见 #337 那张截图）。
+QString instanceChannelLabel(const VersionManager *versions, const QString &versionId) {
+    const auto groupName = [](InstanceGroupStore::DefaultKind kind) {
+        return InstanceGroupStore::defaultGroupName(kind);
+    };
+    switch (versionChannelOf(versions, versionId)) {
+    case VersionCategory::Channel::Release:
+        return groupName(InstanceGroupStore::DefaultKind::Vanilla);
+    case VersionCategory::Channel::Snapshot:
+        return groupName(InstanceGroupStore::DefaultKind::Snapshot);
+    case VersionCategory::Channel::Old:
+        return groupName(InstanceGroupStore::DefaultKind::Old);
+    case VersionCategory::Channel::AprilFools:
+        return groupName(InstanceGroupStore::DefaultKind::AprilFools);
+    }
+    return groupName(InstanceGroupStore::DefaultKind::Vanilla);
+}
+
 /// 这个实例**实际**基于哪个加载器 —— 给界面看的名字（空串 = 没认出来）。
 /// @param versionOut 认出来时顺手带上加载器版本（只有"加载器对不上"那道闸要用它）。
 ///
@@ -776,14 +799,13 @@ QSet<QString> knownGroupIdsOf(const InstanceGroupStore *groups) {
 
 /// 一个实例**默认**该归到哪个默认组 —— 只给"用户还从来没给它表过态"的实例用（见调用点）。
 ///
-/// 判据就是那五个组名：
+/// 判据就是那六个组名：
 /// - 装了模组加载器 → 可安装mod（判据见 instanceLoaderName()：**不只** wtfml.meta 那一格，
 /// 版本 json 自己说的也算 —— PCL 那类合并实例 meta 里是空的，只按 meta 判会把装了加载器的
 /// 实例全扔进「原版」，而「可安装mod」永远是空的）；
-/// - 否则按版本分类：正式版 → 原版、快照版 → 快照版、远古版 → 远古版；
-/// - **愚人节版没有对应的默认组**，返回空串 = 未分组。那五个里没有它，而把
-/// 它塞进快照版是替用户做主（愚人节版的 type 也全是 snapshot，正是这个"顺理成章"
-/// 的错法，见 VersionCategory.hpp 文件头）。
+/// - 否则按版本分类：正式版 → 原版、快照版 → 快照版、远古版 → 远古版、愚人节版 → 愚人节版。
+/// 愚人节版按 **id** 判，不看 type（那份 type 全是 snapshot，按 type 判会把它塞进快照版，
+/// 正是 VersionCategory.hpp 文件头说的那个错法）。
 ///
 /// @param known 这一份 .minecraft 里**现在真的还在**的那些组 id。默认组被用户删掉之后
 /// 它就不在 known 里了，于是一整组实例自动落到「未分组」—— 这正是「组被删掉后版本
@@ -814,7 +836,7 @@ QString defaultGroupIdFor(const VersionDisplayParts &part, const VersionManager 
     case VersionCategory::Channel::Old:
         return existing(InstanceGroupStore::DefaultKind::Old);
     case VersionCategory::Channel::AprilFools:
-        break;
+        return existing(InstanceGroupStore::DefaultKind::AprilFools);
     }
     return QString();
 }

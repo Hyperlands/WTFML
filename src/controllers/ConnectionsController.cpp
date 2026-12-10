@@ -980,6 +980,9 @@ void ConnectionsController::setup() {
     // 而它是直接塞进命令行的东西，半条参数会让游戏起不来。改为失焦（或 Ctrl+Enter）即存。
     connect(m_owner->m_ui->getExtraJvmArgsCommit(), &SettingsParts::CommitOnFocusOut::committed, m_owner,
             &MainWindow::onApplyExtraJvmArgsClicked);
+    // 「启动包装器」同一个提交时机、同一个理由：它也是直接拼进命令行的东西。
+    connect(m_owner->m_ui->getLaunchWrapperCommit(), &SettingsParts::CommitOnFocusOut::committed,
+            m_owner, &MainWindow::onApplyLaunchWrapper);
     // 「背景图」那一节（主页左栏 / 页面背景）。四颗控件**每改一下都立刻生效、也立刻落盘**
     // —— 改的是"界面长什么样"，改完看不见效果等于没改。
     // NOTE: 下标只用来取这一行，**认它是哪一块靠 `partKey`**（见 MainWindowUI::ThemeImageRow）。

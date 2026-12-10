@@ -187,6 +187,7 @@ set(HEADER_FILES
     src/launcher/LibraryRules.hpp
     # 「导出启动脚本」那份 .bat 的正文（纯值进、文本出，验证工程逐条钉住）。
     src/launcher/LaunchScriptExport.hpp
+    src/launcher/LaunchWrapper.hpp
     src/launcher/ProcessPriority.hpp
     src/launcher/VersionInheritance.hpp
     src/auth/AuthManager.hpp
@@ -583,6 +584,7 @@ set(SOURCE_FILES
     src/controllers/ServerListController.cpp
     src/launcher/LauncherManager.cpp
     src/launcher/AsciiPathAlias.cpp
+    src/launcher/LaunchWrapper.cpp
     src/launcher/ProcessPathLimit.cpp
     src/launcher/VersionInheritance.cpp
     src/auth/AuthManager.cpp

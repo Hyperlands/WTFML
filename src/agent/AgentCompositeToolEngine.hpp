@@ -57,6 +57,10 @@ public:
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
     AgentToolResult resolveSessionApproval(const QString &approvalId) override;
+    /// 权限档 / 严格外发变了之后重算一张还挂着的审批卡：按**现在的**档位与外发结论再判一次。
+    /// @return true = 新档位允许（调用方直接走 `resolveApproval(id, true)` 放行，与用户点「允许」同一条路）；
+    ///         false = 仍需人工确认（卡原样留着）或这张卡已经不在。
+    bool pendingApprovalAllowsNow(const QString &approvalId) const;
     void cancelPending() override;
     bool committing() const override;
     bool handles(const QString &internalName) const override;
@@ -106,6 +110,8 @@ private:
     AutoExecutedSink m_autoExecutedSink;
     QHash<QString, AgentToolEngine *> m_approvalOwner;
     QHash<QString, Agent::ToolCall> m_approvalCalls;
+    /// 挂起的那张卡本身（外发结论、档位等）：重评估时要拿它当时的外发结论再判一遍。
+    QHash<QString, QJsonObject> m_approvalRequests;
     QSet<QString> m_pendingAutoExecuted;
     AgentToolSink m_sink;
 };

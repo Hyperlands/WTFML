@@ -137,5 +137,91 @@ void runAgentLoaderTransactionTests() {
         QDir(AppPaths::versionDir(freshId)).removeRecursively();
     }
 
+    // ---------------------------------------------------------------- schema 2：附加文件一并存、一并还原
+    {
+        const QString flatId = QStringLiteral("loader-test-flat");
+        const QString flatRelative = QStringLiteral("versions/%1/%1.json").arg(flatId);
+        const QString metaRelative =
+            QStringLiteral("versions/%1/%2").arg(flatId, AppPaths::versionMetaFileName());
+        const QString jarRelative = QStringLiteral("versions/%1/%1.jar").arg(flatId);
+        const QString jsonPath = AppPaths::minecraftDir() + QLatin1Char('/') + flatRelative;
+        const QString metaPath = AppPaths::minecraftDir() + QLatin1Char('/') + metaRelative;
+        const QString jarPath = AppPaths::minecraftDir() + QLatin1Char('/') + jarRelative;
+        QDir(AppPaths::versionDir(flatId)).removeRecursively();
+
+        const QString originalJson = QStringLiteral("{\"id\":\"%1\",\"libraries\":[]}").arg(flatId);
+        const QString originalMeta = QStringLiteral(
+            "{\"instanceId\":\"uuid-1\",\"loaderName\":\"Fabric\",\"loaderVersion\":\"0.19.5\","
+            "\"schemaVersion\":1}");
+        const QString originalJar = QStringLiteral("old-client-jar-bytes");
+        check(writeAll(jsonPath, originalJson), "扁平快照夹具：写旧 json");
+        check(writeAll(metaPath, originalMeta), "扁平快照夹具：写旧 wtfml.meta");
+        check(writeAll(jarPath, originalJar), "扁平快照夹具：写旧客户端 jar");
+
+        AgentLoaderTransaction::FilePreImage metaImage;
+        metaImage.relativePath = metaRelative;
+        metaImage.bytes = originalMeta.toUtf8();
+        metaImage.existed = true;
+        AgentLoaderTransaction::FilePreImage jarImage;
+        jarImage.relativePath = jarRelative;
+        jarImage.bytes = originalJar.toUtf8();
+        jarImage.existed = true;
+
+        AgentLoaderTransaction::Record record;
+        QString problem;
+        check(AgentLoaderTransaction::prepare(flatId, flatRelative, originalJson.toUtf8(), true,
+                                              {metaImage, jarImage}, QString(),
+                                              QStringLiteral("fabric-loader-0.20.1-26.2"),
+                                              &record, &problem),
+              "★★★★ 扁平快照：json / meta / jar 三份一起落盘", problem);
+        check(record.extraFiles.size() == 2 &&
+                  record.extraFiles.at(0).relativePath == metaRelative &&
+                  !record.extraFiles.at(0).oldSha256.isEmpty(),
+              "扁平快照：清单里记下两份额外文件及其哈希");
+        const QJsonObject info = AgentLoaderTransaction::snapshotInfo(record.id);
+        check(info.value(QStringLiteral("extraFiles")).toArray().size() == 2,
+              "扁平快照：snapshotInfo 看得到额外文件");
+
+        // 模拟扁平 attach：三份都被换掉。
+        check(writeAll(jsonPath, QStringLiteral("{\"id\":\"%1\",\"libraries\":[1]}").arg(flatId)),
+              "扁平快照：模拟切换后的 json");
+        check(writeAll(metaPath, QStringLiteral("{\"loaderVersion\":\"0.20.1\"}")),
+              "扁平快照：模拟切换后的 meta");
+        check(writeAll(jarPath, QStringLiteral("new-client-jar-bytes")),
+              "扁平快照：模拟切换后的 jar");
+        check(AgentLoaderTransaction::setState(record.id, QStringLiteral("applied"), QString(),
+                                               nullptr),
+              "扁平快照：状态记为 applied");
+
+        bool already = true;
+        QString restoreProblem;
+        check(AgentLoaderTransaction::restore(record.id, &already, &restoreProblem),
+              "★★★★ 扁平回滚：三份一起恢复", restoreProblem);
+        check(!already, "扁平回滚：这次不是已一致那一档");
+        check(readAll(jsonPath) == originalJson, "扁平回滚：json 回到原样");
+        check(readAll(metaPath) == originalMeta, "★★★★ 扁平回滚：wtfml.meta 回到原样");
+        check(readAll(jarPath) == originalJar,
+              "★★★★ 扁平回滚：客户端 jar 回到原样");
+
+        // 幂等：三份都已经一致。
+        bool alreadyAgain = false;
+        check(AgentLoaderTransaction::restore(record.id, &alreadyAgain, &restoreProblem) &&
+                  alreadyAgain,
+              "扁平回滚：重复调用报本来就已经一致", restoreProblem);
+
+        // schema 1 的旧记录没有 extraFiles：照旧只还原 json，不报错。
+        QJsonObject legacy;
+        legacy.insert(QStringLiteral("schema"), 1);
+        legacy.insert(QStringLiteral("id"), QStringLiteral("loader-legacy"));
+        legacy.insert(QStringLiteral("instanceId"), flatId);
+        legacy.insert(QStringLiteral("relativeJsonPath"), flatRelative);
+        legacy.insert(QStringLiteral("oldSha256"), QStringLiteral("deadbeef"));
+        const AgentLoaderTransaction::Record legacyRecord =
+            AgentLoaderTransaction::Record::fromJson(legacy);
+        check(legacyRecord.extraFiles.isEmpty() && legacyRecord.relativeJsonPath == flatRelative,
+              "schema 1 记录：读回来没有额外文件，不报错");
+        QDir(AppPaths::versionDir(flatId)).removeRecursively();
+    }
+
     QDir(AppPaths::versionDir(instanceId)).removeRecursively();
 }

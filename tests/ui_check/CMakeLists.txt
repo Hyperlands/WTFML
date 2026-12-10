@@ -205,6 +205,11 @@ if(EXISTS ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp)
     target_sources(wtfml_ui_runtime PRIVATE ${REPO_ROOT}/src/launcher/AsciiPathAlias.cpp
                                     ${REPO_ROOT}/src/launcher/AsciiPathAlias.hpp)
 endif()
+# 启动包装器（wrapper）：理由同上，有才加。
+if(EXISTS ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp)
+    target_sources(wtfml_ui_runtime PRIVATE ${REPO_ROOT}/src/launcher/LaunchWrapper.cpp
+                                    ${REPO_ROOT}/src/launcher/LaunchWrapper.hpp)
+endif()
 # ZipUtil 是 InstanceFiles.cpp 要的（`mainClassJavaMajor()` 要读 jar 里
 # 那个 class 文件的头 6、7 字节来判这个主类编给哪个 Java）。少了它链接期报的是
 # `undefined reference to ZipUtil::readEntry(QString const&, QString const&, …)` ——
@@ -476,7 +481,8 @@ set_tests_properties(wtfml.lifecycle PROPERTIES
 )
 set_tests_properties(wtfml.ui-refresh PROPERTIES
     LABELS "ui"
-    TIMEOUT 30
+    # 本机空载 20 秒上下，CI 的两核机器上与同分片并行时超过 30 秒（2026-12-09 ci-ui 就是这么超时的）。
+    TIMEOUT 90
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 # 真 windows 平台插件：窗口摆到屏外、不激活，量真 HWND 上的 WM_NCHITTEST / 标题栏 / 原生子窗口。

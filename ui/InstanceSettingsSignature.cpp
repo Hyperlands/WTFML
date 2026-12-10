@@ -22,6 +22,7 @@ QStringList signatureOf(const Inputs &inputs) {
     result << optionalText(inputs.javaPath) << optionalNumber(inputs.xmx)
            << optionalNumber(inputs.xms) << optionalFlag(inputs.autoMemory)
            << optionalText(inputs.extraJvmArgs)
+           << optionalText(inputs.launchWrapper)
            << optionalText(inputs.windowMode) << optionalNumber(inputs.windowWidth)
            << optionalNumber(inputs.windowHeight)
            << inputs.appendArgs
