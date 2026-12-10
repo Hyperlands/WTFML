@@ -216,7 +216,7 @@ void seedInstalledModIdentity(const QString &instanceId, const QString &jarPath,
         {QStringLiteral("hit"), ResourceCatalog::hitToJson(hit)}};
     writeFileAt(cachePath,
                 QJsonDocument(QJsonObject{
-                    {QStringLiteral("version"), 1},
+                    {QStringLiteral("version"), InstanceIconLookup::kCacheVersion},
                     {QStringLiteral("files"), QJsonObject{{info.absoluteFilePath(), row}}}})
                     .toJson(QJsonDocument::Compact));
 }

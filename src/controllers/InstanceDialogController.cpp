@@ -1730,7 +1730,10 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 options.cacheOnly = true;
                 const auto cached = InstanceIconLookup::lookup(currentPaths, options);
                 QHash<QString, InstanceIconLookup::Found> byPath;
-                for (const auto &found : cached.found) byPath.insert(found.path, found);
+                // 同一个文件两家都认出来时只留主身份（Modrinth，见 #353）：CurseForge 那条
+                // 是给「检查更新」的兜底，拿来结算"这个是哪个资源"会换掉名字与项目号。
+                for (const auto &found : InstanceIconLookup::dedupeByPriority(cached.found))
+                    byPath.insert(found.path, found);
                 QHash<QString, ModDependencies::UpdateVerdict> checked;
                 for (const auto &entry : m_owner->m_instanceUpdateResults.value(targetId).verdicts)
                     checked.insert(entry.item.path, entry);
