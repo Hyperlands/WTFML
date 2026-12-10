@@ -41,7 +41,7 @@ void runUpdateCheckSourceFallbackTests() {
     QDir().mkpath(root.path() + QStringLiteral("/assets"));
 
     // 报得出游戏版本号和加载器的实例（和 T28 同一个手法、同一个理由）。
-    const QString idV = QStringLiteral("1.96.3");
+    const QString idV = QStringLiteral("1.20.1");
     const QDir versionsDir(root.path() + QStringLiteral("/versions"));
     makeInstalledVersion(versionsDir, idV);
     makeVersionMeta(versionsDir, idV,
@@ -94,7 +94,7 @@ void runUpdateCheckSourceFallbackTests() {
         QByteArrayLiteral("[{\"id\":\"") + dualProject.toUtf8() +
         QByteArrayLiteral("\",\"title\":\"") + dualTitle.toUtf8() +
         QByteArrayLiteral("\",\"slug\":\"dual\",\"description\":\"两家都有的模组\","
-                          "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"fabric\"]}]");
+                          "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"]}]");
     // 批量那一发**什么都不答**（一个空对象）—— 这就是"这个哈希在 Modrinth 的表里没有"
     // （或者它在这个游戏版本+加载器下没有版本）。这一条正是 T32 的正题：这一拨必须
     // **退回问 CurseForge**，而不是把这一条判成"说不清"了事。
@@ -139,17 +139,17 @@ void runUpdateCheckSourceFallbackTests() {
     // · 9002（只有 CF 认得的）：**一条，就是盘上这一份** ⇒ "已是最新"。
     // （存成一份：后面第 ③ 段「部分资源没查成」要再用这份完整列表。）
     const QByteArray dualVersionList =
-        QByteArrayLiteral("{\"data\":[{\"id\":90011,\"displayName\":\"2.0 for Fabric 1.96.3\","
+        QByteArrayLiteral("{\"data\":[{\"id\":90011,\"displayName\":\"2.0 for Fabric 1.20.1\","
                           "\"fileName\":\"双认模组-2.0.jar\",\"fileDate\":\"2026-09-01T00:00:00Z\","
                           "\"releaseType\":1,\"downloadCount\":100,"
-                          "\"gameVersions\":[\"1.96.3\",\"Fabric\"],\"fileLength\":10,"
+                          "\"gameVersions\":[\"1.20.1\",\"Fabric\"],\"fileLength\":10,"
                           "\"hashes\":[{\"algo\":1,\"value\":"
                           "\"2222222222222222222222222222222222222222\"}],"
                           "\"downloadUrl\":\"https://edge.forgecdn.net/files/dual-2.0.jar\"},"
-                          "{\"id\":90010,\"displayName\":\"1.0 for Fabric 1.96.3\","
+                          "{\"id\":90010,\"displayName\":\"1.0 for Fabric 1.20.1\","
                           "\"fileName\":\"双认模组.jar\",\"fileDate\":\"2025-01-01T00:00:00Z\","
                           "\"releaseType\":1,\"downloadCount\":10,"
-                          "\"gameVersions\":[\"1.96.3\",\"Fabric\"],\"fileLength\":10,"
+                          "\"gameVersions\":[\"1.20.1\",\"Fabric\"],\"fileLength\":10,"
                           "\"hashes\":[{\"algo\":1,\"value\":\"") +
             hDual.sha1.toUtf8() +
             QByteArrayLiteral("\"}],"
@@ -157,10 +157,10 @@ void runUpdateCheckSourceFallbackTests() {
     api.curseForgeVersionListByMod.insert(QString::number(dualModId), dualVersionList);
     api.curseForgeVersionListByMod.insert(
         QString::number(cfOnlyModId),
-        QByteArrayLiteral("{\"data\":[{\"id\":90021,\"displayName\":\"1.0 for Fabric 1.96.3\","
+        QByteArrayLiteral("{\"data\":[{\"id\":90021,\"displayName\":\"1.0 for Fabric 1.20.1\","
                           "\"fileName\":\"只有CF认得的模组.jar\","
                           "\"fileDate\":\"2025-06-01T00:00:00Z\",\"releaseType\":1,"
-                          "\"downloadCount\":5,\"gameVersions\":[\"1.96.3\",\"Fabric\"],"
+                          "\"downloadCount\":5,\"gameVersions\":[\"1.20.1\",\"Fabric\"],"
                           "\"fileLength\":10,\"hashes\":[{\"algo\":1,\"value\":\"") +
             hOnly.sha1.toUtf8() + QByteArrayLiteral("\"}],"
                                                      "\"downloadUrl\":\"https://edge.forgecdn."
@@ -438,12 +438,12 @@ void runUpdateCheckSourceFallbackTests() {
             api.modrinthProjectsReply =
                 QByteArrayLiteral("[{\"id\":\"TESTPACK\",\"title\":\"测试材质包\","
                                   "\"slug\":\"testpack\",\"description\":\"#175 用的资源包\","
-                                  "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"minecraft\"]}]");
+                                  "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"minecraft\"]}]");
             api.modrinthVersionFilesUpdateReply =
                 QByteArrayLiteral("{\"") + packSha +
                 QByteArrayLiteral("\":{\"id\":\"PACKV1\",\"version_number\":\"1.0\","
                                   "\"date_published\":\"2025-01-01T00:00:00Z\","
-                                  "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"minecraft\"],"
+                                  "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"minecraft\"],"
                                   "\"files\":[{\"hashes\":{\"sha1\":\"") +
                 packSha +
                 QByteArrayLiteral("\",\"sha512\":\"cafe\"},\"url\":\"https://cdn.modrinth.com/data/"

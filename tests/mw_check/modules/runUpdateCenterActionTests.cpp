@@ -46,7 +46,7 @@ void runUpdateCenterActionTests() {
     QDir().mkpath(root.path() + QStringLiteral("/assets"));
 
     // 报得出游戏版本号和加载器的实例（和 T28/T32 同一个手法、同一个理由）。
-    const QString idV = QStringLiteral("1.97.4");
+    const QString idV = QStringLiteral("1.20.1");
     const QDir versionsDir(root.path() + QStringLiteral("/versions"));
     makeInstalledVersion(versionsDir, idV);
     makeVersionMeta(versionsDir, idV,
@@ -95,7 +95,7 @@ void runUpdateCenterActionTests() {
         QByteArrayLiteral("[{\"id\":\"") + project.toUtf8() +
         QByteArrayLiteral("\",\"title\":\"") + modTitle.toUtf8() +
         QByteArrayLiteral("\",\"slug\":\"uc\",\"description\":\"一个模组\","
-                          "\"game_versions\":[\"1.97.4\"],\"loaders\":[\"fabric\"]}]");
+                          "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"]}]");
     // `POST /v2/version_files/update`：那一拨要换上的那一版（判"可更新"靠的就是它 ——
     // 这一条的文件 sha1 和盘上那份**不一样**）。
     api.modrinthVersionFilesUpdateReply =
@@ -103,7 +103,7 @@ void runUpdateCenterActionTests() {
         QByteArrayLiteral("\":{\"id\":\"") + targetVersionId.toUtf8() +
         QByteArrayLiteral("\",\"version_number\":\"") + targetVersionNumber.toUtf8() +
         QByteArrayLiteral("\",\"date_published\":\"2026-09-01T00:00:00Z\","
-                          "\"game_versions\":[\"1.97.4\"],\"loaders\":[\"fabric\"],"
+                          "\"game_versions\":[\"1.20.1\"],\"loaders\":[\"fabric\"],"
                           "\"files\":[{\"hashes\":{"
                           "\"sha1\":\"2222222222222222222222222222222222222222\","
                           "\"sha512\":\"aa\"},"
