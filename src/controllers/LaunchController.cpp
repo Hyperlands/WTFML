@@ -784,8 +784,11 @@ void LaunchController::onStartButtonClicked() {
     // 逐字节一致 —— 那是绝大多数实例的处境，也是这条改动必须保住的性质。
     const JavaSettingsOverride override =
         javaOverrideFromJson(m_owner->m_versionManager->versionMeta(versionId));
-    EffectiveJavaSettings javaSettings =
-        resolveJavaSettings(m_owner->m_javaSettings->effective(), override);
+    // 全局包装器存在 LauncherSettings 里（它和进程优先级同一层，不在 GlobalJavaSettings
+    // 那份运行时设置里）。`resolveLaunchSettings()` 先把它放进全局那一份，实例覆盖与
+    // 「空串 = 这个实例不要」才都在同一套规矩里生效。
+    EffectiveJavaSettings javaSettings = resolveLaunchSettings(
+        m_owner->m_javaSettings->effective(), m_owner->m_settings->launchWrapper(), override);
 
     // 实例覆盖了 Java 路径 = 这个实例是**手动档**：全局那个「自动」开关不许盖掉它。
     // 不这么判的话，用户给某个实例钉死的 Java 会在下一次启动时被"按版本要求自动挑"

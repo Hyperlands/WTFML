@@ -168,7 +168,9 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
             treeShapeOk = treeShapeOk && delegate != nullptr &&
                           delegate->iconSize() == MainWindowUI::resourceTreeIconSize() &&
                           delegate->rowIconSize() == MainWindowUI::resourceTreeIconSize() &&
-                          delegate->leafArrow() && delegate->leafVerb() == QStringLiteral("下载");
+                          delegate->leafArrow() && delegate->leafVerb() == QStringLiteral("下载") &&
+                          tree->hasMouseTracking() && tree->viewport() != nullptr &&
+                          tree->viewport()->hasMouseTracking();
             treesOk = treesOk && treeShapeOk;
 
             // ③ 筛子那一行：该有的那几件按名字数一遍

@@ -68,6 +68,15 @@ void AgentExecutionController::setRepairState(const QString &sessionId,
         m_repairState.plan.approved = false;
         m_repairState.plan.workflowStage = QStringLiteral("restored");
     }
+    // 已执行步骤留下的 id 类结果跟着状态一起读回来：重启后 `$from` 引用不至于断档（阶段 C）。
+    m_stepResults.clear();
+    for (auto it = m_repairState.plan.stepOutputs.constBegin();
+         it != m_repairState.plan.stepOutputs.constEnd(); ++it) {
+        bool ok = false;
+        const int index = it.key().toInt(&ok);
+        if (!ok || index < 0) continue;
+        m_stepResults.append(AgentPlanArguments::StepResult{index, it.value().toObject()});
+    }
     // 工作流里没有这份计划，`syncPlanRecord()` 不能把它清掉。
     m_planSynced = false;
     // P6（Q8）：从盘上读回的阶段映射到内存阶段，避免第一个只读工具把盘上的 stage 覆盖成 collecting。
@@ -310,6 +319,8 @@ void AgentExecutionController::beginIncident() {
     m_phase = Phase::Collecting;
     m_used.clear();
     m_usedIncident.clear();
+    m_incidentFingerprints.clear();
+    m_evidenceSeq = 0;
     m_cache.clear();
     m_batchCache.clear();
     m_batchEpoch = -1;
@@ -418,6 +429,8 @@ int AgentExecutionController::usedFor(const QString &internal) const {
 void AgentExecutionController::countUse(const QString &internal) {
     if (m_perIncident.contains(internal)) {
         m_usedIncident[internal] = m_usedIncident.value(internal, 0) + 1;
+        // 记下这次采集时的现场指纹：下次预算撞顶时靠它判「现场换过没有」。
+        if (m_fingerprint) m_incidentFingerprints.insert(internal, m_fingerprint());
         return;
     }
     m_used[internal] = m_used.value(internal, 0) + 1;
@@ -483,9 +496,11 @@ QJsonObject AgentExecutionController::budgetSchema() {
 }
 
 QJsonObject AgentExecutionController::blockedSchema() {
+    // 上限放宽（阶段 C）：500/200 字在写清「为什么走不通」时不够用，模型写满被本地校验拒收，
+    // 报错里又只有一句「超长」，只能反复削字数。
     return objectSchema(
         {QStringLiteral("task"), QStringLiteral("reason"), QStringLiteral("detail")},
-        {{QStringLiteral("task"), stringField(200)},
+        {{QStringLiteral("task"), stringField(400)},
          {QStringLiteral("reason"),
           QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                       {QStringLiteral("enum"),
@@ -495,7 +510,7 @@ QJsonObject AgentExecutionController::blockedSchema() {
                             QStringLiteral("missing_information"),
                             QStringLiteral("not_retryable")})}}},
          {QStringLiteral("requiredCapability"), stringField(120)},
-         {QStringLiteral("detail"), stringField(500)},
+         {QStringLiteral("detail"), stringField(2000)},
          {QStringLiteral("rootCause"),
           QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                       {QStringLiteral("maxLength"), 64},

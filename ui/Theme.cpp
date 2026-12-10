@@ -404,12 +404,16 @@ protected:
             if (reason == Qt::MouseFocusReason) {
                 m_keyboard = false;
             }
-            // 三个分支同一条判据（"最后一次输入是不是键盘"）：按钮看样式表、输入类控件由
-            // `setKeyboard()` 标里外两层、自绘环的控件读同一个属性。**别按 `reason()` 判** ——
-            // 换页交接和真按 Tab 报的是同一个理由，那样鼠标换页后新页第一个控件就会亮一圈。
-            setVisible(button, m_keyboard);
-            setRingOwner(qobject_cast<QWidget *>(watched), m_keyboard);
-            setKeyboard(watched, m_keyboard);
+            // 三个分支同一条判据：最后一次输入是键盘，且理由是键盘导航（Tab / Backtab / Shortcut）。
+            // 弹层收起交回（PopupFocusReason）、窗口重新激活（ActiveWindowFocusReason）、程序 setFocus
+            // （OtherFocusReason）和鼠标点击都不画环；换页藏掉旧控件时 Qt 也报 TabFocusReason，所以仍必须
+            // 同时要求 m_keyboard 为真。
+            const bool keyboardNav = m_keyboard &&
+                (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason ||
+                 reason == Qt::ShortcutFocusReason);
+            setVisible(button, keyboardNav);
+            setRingOwner(qobject_cast<QWidget *>(watched), keyboardNav);
+            setKeyboard(watched, keyboardNav);
         } else if (event->type() == QEvent::FocusOut) {
             clampSpin(qobject_cast<QWidget *>(watched));
             setKeyboard(watched, false);
@@ -436,7 +440,7 @@ private:
     }
     /// 焦点落在哪一格：数字框 / 可编辑下拉框的 `focusProxy` 是**里面**那一格 `QLineEdit`，
     /// 而 3px 淡环要画在外面那一圈上 —— 所以里头那一格和外面那一层一起标。
-    /// 里面那一格身上虽然也挂着属性，但它的边框被 `QAbstractSpinBox QLineEdit` 那条复位成
+    /// 里面那一格身上虽然也挂着属性，但它的边框被 `QAbstractSpinBox > QLineEdit` 那条复位成
     /// `none`，画不出第二条环。
     static void setKeyboard(QObject *watched, bool on) {
         auto *widget = qobject_cast<QWidget *>(watched);
@@ -2849,12 +2853,13 @@ QString widgetStyleSheet() {
                .arg(DesignDefaults::cellTextInset());
     // **数字框 / 下拉框里面那一格也是 `QLineEdit`** —— 上面那条会连它一起框上，画出来
     // 就是"框里还套着一个框"（自旋框自己已经有一圈边了）。这一条把它按回去。
-    // 用**后代**选择器（Qt 的 `>` 子选择器不可靠，后代选择器一定生效）。
+    // 用直接子选择器 `>`：内嵌输入框是 QComboBox / QAbstractSpinBox 的直接子控件，
+    // 而不可编辑长列表弹层顶上的搜索框 `wtfmlPopupSearch` 嵌在弹层容器里（孙控件），不能被命中。
     // **高度那两位也要按回去**（`min-height: 0px` 是有记录的复位写法，见
     // 下面 `markIconButton()` 那一条）。不按回去的话：里面那一格被钉成"内容高 20"，
     // 而它比数字框自己要的 18 还大 ⇒ **反过来把数字框撑到 26** —— 三样等高的意图从
     // 另一头破掉。
-    qss += QStringLiteral("QAbstractSpinBox QLineEdit, QComboBox QLineEdit {"
+    qss += QStringLiteral("QAbstractSpinBox > QLineEdit, QComboBox > QLineEdit {"
                           " border: none; background: transparent; padding: 0;"
                           " min-height: 0px; max-height: 16777215px; }");
 
@@ -3113,14 +3118,14 @@ QString widgetStyleSheet() {
         "QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled"
         " { background-color: palette(light); color: palette(link-visited);"
         " border-color: transparent; }"
-        // 可编辑下拉框 / 数字框的内嵌 QLineEdit：常态、悬停、聚焦、禁用一律透明无边，
-        // 压住上面的 QLineEdit 规则，只露外层下拉框 / 数字框自己的圆角底（避免叠出直角色块）。
-        "QAbstractSpinBox QLineEdit, QComboBox QLineEdit"
+        // 可编辑下拉框 / 数字框的内嵌 QLineEdit：用直接子选择器 `>`，常态、悬停、聚焦、禁用一律透明无边，
+        // 只作用到内嵌输入框（不误伤不可编辑长列表弹层容器里的 `wtfmlPopupSearch`）。
+        "QAbstractSpinBox > QLineEdit, QComboBox > QLineEdit"
         " { background-color: transparent; border: none; border-radius: 0px;"
         " padding: 0px; margin: 0px; min-height: 0px; max-height: 16777215px; }"
-        "QAbstractSpinBox QLineEdit:hover:enabled, QComboBox QLineEdit:hover:enabled,"
-        " QAbstractSpinBox QLineEdit:focus, QComboBox QLineEdit:focus,"
-        " QAbstractSpinBox QLineEdit:disabled, QComboBox QLineEdit:disabled"
+        "QAbstractSpinBox > QLineEdit:hover:enabled, QComboBox > QLineEdit:hover:enabled,"
+        " QAbstractSpinBox > QLineEdit:focus, QComboBox > QLineEdit:focus,"
+        " QAbstractSpinBox > QLineEdit:disabled, QComboBox > QLineEdit:disabled"
         " { background-color: transparent; border: none; }"
         // 多行文本框：和输入框同一族（fill-soft 底、透明 3px 边、同圆角），键盘焦点同一圈淡环。
         // 原生框与视口底由 DesignDefaults 撤掉；自己挂了样式表的（聊天输入、日志）照旧以那份为准。

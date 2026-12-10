@@ -99,6 +99,21 @@ EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
                                           const JavaSettingsOverride &override);
 
 /**
+ * @brief 合成一次启动 / 导出要用的 Java 值，并把全局启动包装器接进来。
+ *
+ * 包装器存在 `LauncherSettings`（它和进程优先级同一层），**不在**
+ * `GlobalJavaSettings::effective()` 那份运行时值里。启动与导出两条路都走这一句，
+ * 不然设置页里配的全局包装器永远到不了命令行。
+ *
+ * @param global 全局运行时值（`GlobalJavaSettings::effective()`）。
+ * @param globalLaunchWrapper 全局包装器那一行（`LauncherSettings::launchWrapper()`）。
+ * @param override 这个实例的覆盖。
+ */
+EffectiveJavaSettings resolveLaunchSettings(const EffectiveJavaSettings &global,
+                                            const QString &globalLaunchWrapper,
+                                            const JavaSettingsOverride &override);
+
+/**
  * @brief wtfml.meta 里 javaPath 那个键的名字。
  *
  * 读侧（javaOverrideFromJson / javaOverrideToJson）和写侧共用这一个出处。写侧出现在

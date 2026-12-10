@@ -435,6 +435,8 @@ int MwAgentChecks(QApplication &app) {
         info.name = QStringLiteral("MW 实例");
         info.gameRootId = AgentInstanceLocks::gameRootId(root);
         controller->setInstanceContextForTest(root, info);
+        // 这一节验的是审批流：切到逐项确认档（默认的自动审批档下实例内脱敏只读不再弹卡）。
+        controller->setPermissionMode(AgentPermissionMode::Ask);
         fake.toolCallNext = true;
         fake.toolRounds = 0;
         controller->sendForTest(QStringLiteral("看看配置"));
@@ -579,6 +581,7 @@ int MwAgentChecks(QApplication &app) {
             QCoreApplication::processEvents();
         }
         QDir(root).removeRecursively();
+        controller->setPermissionMode(AgentPermissionMode::Auto);
     }
 
     // Stage 2：会话与技能 + 启动器工具（真 MainWindow 里的宿主）+ 计划闸。
@@ -677,6 +680,8 @@ int MwAgentChecks(QApplication &app) {
         crashCall.id = QStringLiteral("mw-crash-1");
         crashCall.name = QStringLiteral("crash.list");
         crashCall.arguments = QJsonObject{{QStringLiteral("detail"), QStringLiteral("full")}};
+        // 完整文件名清单在自动审批 / 完全访问档自动读取；这一节验审批流，切到逐项确认档。
+        controller->setPermissionMode(AgentPermissionMode::Ask);
         const AgentToolResult crashList = controller->compositeEngine()->invoke(crashCall);
         check(crashList.status == AgentToolResult::Status::ApprovalRequired,
               "真窗口：崩溃报告文件名清单要审批");
@@ -687,6 +692,14 @@ int MwAgentChecks(QApplication &app) {
               crashApproved.summary);
         check(crashApproved.summary.contains(QStringLiteral("1 份")),
               "真窗口：只统计到 1 份崩溃报告", crashApproved.summary);
+        // 自动审批档下同一发不再弹卡（实例内已脱敏的只读）。
+        controller->setPermissionMode(AgentPermissionMode::Auto);
+        Agent::ToolCall crashAutoCall = crashCall;
+        crashAutoCall.id = QStringLiteral("mw-crash-1b");
+        const AgentToolResult crashAuto = controller->compositeEngine()->invoke(crashAutoCall);
+        check(crashAuto.status == AgentToolResult::Status::Ok &&
+                  crashAuto.summary.contains(QStringLiteral("1 份")),
+              "真窗口：自动审批档下 crash.list 不再弹卡", crashAuto.summary);
 
         Agent::ToolCall logCall;
         logCall.id = QStringLiteral("mw-log-1");
@@ -1569,6 +1582,8 @@ int MwAgentChecks(QApplication &app) {
               "#215 加密会话：会话已切到加密存储", encryptProblem);
 
         const QString plain = QStringLiteral("加密会话里的这条原文不该进日志");
+        // 这一节验的是审批流：切到逐项确认档（默认的自动审批档下实例内脱敏只读不再弹卡）。
+        controller->setPermissionMode(AgentPermissionMode::Ask);
         fake.toolCallNext = true;
         fake.toolRounds = 0;
         controller->sendForTest(plain);
@@ -1604,6 +1619,7 @@ int MwAgentChecks(QApplication &app) {
         fake.toolCallNext = false;
         fake.toolRounds = 0;
         QDir(root).removeRecursively();
+        controller->setPermissionMode(AgentPermissionMode::Auto);
     }
 
     // #211-1 控制器端到端：触发压缩（写入本地 System 说明）后本轮聊天失败，点重试能重新发出并完成。

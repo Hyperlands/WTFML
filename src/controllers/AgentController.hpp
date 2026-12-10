@@ -136,6 +136,10 @@ public:
     /// 全局权限档（#317：ask / auto / full，缺省 auto）。
     AgentPermissionMode permissionMode() const { return m_permissionMode; }
     void setPermissionMode(AgentPermissionMode mode);
+    /// 严格外发开关（设置页那颗勾）：改了之后同步所有引擎，并重算挂起的审批卡。
+    void applyStrictEgress(bool strict);
+    /// 测试专用：把严格外发设成 @p strict（与设置页保存走同一条路）。
+    void setStrictEgressForTest(bool strict) { applyStrictEgress(strict); }
     /// 测试专用：注入一条完全访问自动执行记录，走与真实工具相同的入会话与画卡路径。
     void recordAutoExecutedForTest(const AgentApprovalPolicy::AutoExecutedRecord &record);
 
@@ -153,9 +157,9 @@ public:
         return m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
     }
 
-    /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 输入框据此只读 / 可写（#432 §4.3）。
+    /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 据此在本地实例搜索和智能体输入之间切换。
     bool isConfigured() const { return m_configured; }
-    /// HUD 点只读输入框：打开 API 设置。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
+    /// 打开 API 设置（测试与验收脚本直接用）。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
     void openSettingsFromHud() { openSettings(); }
 
     // ---------- HUD：输入框交给智能体（#317 E6：跟随智能体页当前打开的会话） ----------
@@ -264,6 +268,9 @@ private:
     AgentInstanceInfo lockedInstance() const;
     void onApproval(bool approved);
     void onSessionApproval();
+    /// 权限档 / 严格外发变了之后重算挂起的那张审批卡：新档位允许就直接放行。
+    /// @return true = 已自动放行。
+    bool resolvePendingApprovalIfAllowed(const QString &trigger);
     void refreshPermissionModeUi();
     void recordAutoExecuted(const AgentApprovalPolicy::AutoExecutedRecord &record);
     void onAutoExecutedUndo(const QString &recordId);

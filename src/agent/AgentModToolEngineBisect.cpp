@@ -70,7 +70,8 @@ void AgentModToolEngine::startBisect(const Pending &pending) {
         m_run.pending = pending;
         m_active = true;
         finishWithError(m_run, Agent::ErrorKind::ToolError,
-                        QCoreApplication::translate("AgentModToolEngine", "测试启动宿主未接入。"));  // i18n-ignore
+                        QCoreApplication::translate("AgentModToolEngine", "测试启动宿主未接入。"),  // i18n-ignore
+                        QStringLiteral("missing_required_context"));
         return;
     }
     m_active = true;

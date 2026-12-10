@@ -1099,7 +1099,6 @@ bool AgentLauncherHostImpl::loaderStatus(const QString &instanceId, QJsonObject 
         }
         return false;
     }
-    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(instanceId);
     // 实例 json 的 `inheritsFrom` 就是它挂在哪一个加载器目录上（自立的原版实例为空）。
     const QString relative =
         QStringLiteral("versions/%1/%1.json").arg(instanceId);
@@ -1110,18 +1109,44 @@ bool AgentLauncherHostImpl::loaderStatus(const QString &instanceId, QJsonObject 
         const QJsonObject object = QJsonDocument::fromJson(json.readAll()).object();
         loaderId = object.value(QStringLiteral("inheritsFrom")).toString();
     }
+    // 加载器类型与版本走 `factsFor()`：它能直接从版本 json 的 `libraries` 里认出
+    // `net.fabricmc:fabric-loader:<ver>`（扁平实例就靠这一条），而 `displayParts()` 只读
+    // `wtfml.meta` —— meta 里缺 `loaderVersion` 时它是空串，于是扁平实例会被报成“没装加载器”。
+    const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
+    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(instanceId);
+    const QString loaderType = !facts.loaderName.isEmpty() ? facts.loaderName.toLower()
+                                                          : parts.loaderName.toLower();
+    const QString loaderVersion =
+        !facts.loaderVersion.isEmpty() ? facts.loaderVersion : parts.loaderVersion;
+    const QString minecraftVersion =
+        !facts.minecraftVersion.isEmpty()
+            ? facts.minecraftVersion
+            : m_owner->m_versionManager->instanceMinecraftVersion(instanceId);
+    // 三种形状：挂在外部加载器目录上（inherited）、自己就是扁平自包含目录（flat）、原版。
+    const QString layout = !loaderId.isEmpty()  ? QStringLiteral("inherited")
+                          : !loaderType.isEmpty() ? QStringLiteral("flat")
+                                                  : QStringLiteral("vanilla");
+    const bool loaderDirExists =
+        !loaderId.isEmpty() && QFileInfo::exists(AppPaths::versionDir(loaderId));
     *data = QJsonObject{{QStringLiteral("instanceId"), instanceId},
                         {QStringLiteral("loaderId"), loaderId},
-                        {QStringLiteral("loaderType"), parts.loaderName.toLower()},
-                        {QStringLiteral("loaderVersion"), parts.loaderVersion},
-                        {QStringLiteral("minecraftVersion"),
-                         m_owner->m_versionManager->instanceMinecraftVersion(instanceId)},
+                        {QStringLiteral("loaderType"), loaderType},
+                        {QStringLiteral("loaderVersion"), loaderVersion},
+                        {QStringLiteral("minecraftVersion"), minecraftVersion},
                         {QStringLiteral("relativeJsonPath"), relative},
                         {QStringLiteral("jsonExists"), jsonExists},
-                        {QStringLiteral("loaderDirExists"),
-                         !loaderId.isEmpty() &&
-                             QFileInfo::exists(AppPaths::versionDir(loaderId))}};
+                        {QStringLiteral("loaderDirExists"), loaderDirExists},
+                        {QStringLiteral("layout"), layout},
+                        // 扁平实例没有外部目录可查：json 在、加载器认得出来就是可用。
+                        {QStringLiteral("loaderAvailable"),
+                         layout == QStringLiteral("flat") ? (jsonExists && !loaderType.isEmpty())
+                                                          : loaderDirExists}};
     return true;
+}
+
+void AgentLauncherHostImpl::invalidateVersionCache(const QString &instanceId) {
+    if (m_owner == nullptr || m_owner->m_versionManager == nullptr) return;
+    m_owner->m_versionManager->invalidateVersionCache(instanceId);
 }
 
 bool AgentLauncherHostImpl::installLoaderVersion(const QString &minecraftVersion,

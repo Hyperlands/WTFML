@@ -127,20 +127,23 @@ void runLaunchWrapperTests(const QString &sandbox) {
         global.javaPath = QStringLiteral("C:/jdk/bin/java.exe");
         global.xmx = 4096;
         global.xms = 1024;
-        global.launchWrapper = QStringLiteral("C:/tools/global.exe");
+        // 全局包装器在 LauncherSettings，不在 EffectiveJavaSettings 里：走合成的入口
+        // 必须单独把它传进来，不然设置页里配的那一份永远到不了命令行。
+        const QString globalWrapper = QStringLiteral("C:/tools/global.exe");
 
         JavaSettingsOverride followAll;
-        check(resolveJavaSettings(global, followAll).launchWrapper == global.launchWrapper,
+        check(resolveLaunchSettings(global, globalWrapper, followAll).launchWrapper == globalWrapper,
               "LW5 没有覆盖时跟随全局那一份包装器");
 
         JavaSettingsOverride own;
         own.launchWrapper = QStringLiteral("C:/tools/mine.exe --flag");
-        check(resolveJavaSettings(global, own).launchWrapper == *own.launchWrapper,
+        check(resolveLaunchSettings(global, globalWrapper, own).launchWrapper == *own.launchWrapper,
               "LW5 实例覆盖时用实例那一份");
 
         JavaSettingsOverride disabled;
         disabled.launchWrapper = QString();
-        check(resolveJavaSettings(global, disabled).launchWrapper.isEmpty() && !disabled.isEmpty(),
+        check(resolveLaunchSettings(global, globalWrapper, disabled).launchWrapper.isEmpty() &&
+                  !disabled.isEmpty(),
               "LW5 实例把包装器设成空串 = 明确不要（不能退回全局那一份）");
 
         // meta 那一条路：写进去的是 Null 还是值，读回来必须对得上。

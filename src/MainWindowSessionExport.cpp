@@ -320,8 +320,10 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
     // 和 LauncherManager 那边"从 PATH 找"是同一个兜底。
     const JavaSettingsOverride override =
         javaOverrideFromJson(m_versionManager->versionMeta(versionId));
-    EffectiveJavaSettings javaSettings =
-        resolveJavaSettings(m_javaSettings->effective(), override);
+    // 全局包装器在 LauncherSettings 里，不在 GlobalJavaSettings 那份运行时设置里；
+    // `resolveLaunchSettings()` 把它接进全局那一份再叠实例覆盖。
+    EffectiveJavaSettings javaSettings = resolveLaunchSettings(
+        m_javaSettings->effective(), m_settings->launchWrapper(), override);
     resolveMemoryForLaunch(versionId, javaSettings, override);
 
     // 正文（引号规矩、`%` 写两遍、本地代码页那句注释、令牌换成环境变量引用、拼完再过一道

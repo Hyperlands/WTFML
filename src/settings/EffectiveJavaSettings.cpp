@@ -89,6 +89,14 @@ EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
     return result;
 }
 
+EffectiveJavaSettings resolveLaunchSettings(const EffectiveJavaSettings &global,
+                                            const QString &globalLaunchWrapper,
+                                            const JavaSettingsOverride &override) {
+    EffectiveJavaSettings mergedGlobal = global;
+    mergedGlobal.launchWrapper = globalLaunchWrapper;
+    return resolveJavaSettings(mergedGlobal, override);
+}
+
 JavaSettingsOverride javaOverrideFromJson(const QJsonObject &meta) {
     JavaSettingsOverride override;
     override.javaPath = readString(meta, javaPathMetaField());

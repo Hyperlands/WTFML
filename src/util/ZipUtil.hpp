@@ -31,6 +31,33 @@ QHash<QString, ArchiveMetadata> readMetadataBatch(const QStringList &archives,
     const QStringList &entryNames, QString *problem = nullptr,
     const std::function<bool()> &cancelled = {});
 
+/// 一个外层归档里**嵌套 JAR** 认出来的 id。
+struct NestedModIds {
+    QStringList ids;                    ///< 嵌套 JAR 声明的 mod id（去重，按读到的顺序）
+    QStringList providedIds;            ///< 嵌套 JAR 声明的 `provides`
+    QHash<QString, QString> versions;   ///< id → 声明的版本号
+    QString problem;                    ///< 非空 = 这个归档没读完（原因写在里面）
+    bool truncated = false;             ///< 撞到上限（maxJars / 时间预算）
+};
+
+/**
+ * @brief 批量读外层归档**声明的**嵌套 JAR（`fabric.mod.json` / `quilt.mod.json` 的 `jars[].file`）
+ *        里带的 mod id / provides / 版本号。
+ *
+ * 整批只起**一个** PowerShell 进程，嵌套条目全部在内存里开（`MemoryStream` → 第二个
+ * `ZipArchive`），不落盘、不逐个起进程 —— `collectEmbeddedIds()` 那条老路每个嵌套 JAR 起一次
+ * 进程，`fabric-api` 那种 50+ 子模块的包会被拖到分钟级，于是调用方只敢读前 8 个，
+ * 剩下的被当成“缺前置”。
+ *
+ * @param maxJars 单个外层归档最多读多少个嵌套条目（深度 2：外层声明的 + 嵌套自己再声明的）。
+ * @param maxEntryBytes 单个嵌套条目的大小上限（声明长度超过就跳过，不读进内存）。
+ * @return 以归档路径为键；没读到任何东西的归档不在表里。
+ */
+QHash<QString, NestedModIds> readNestedModIdsBatch(const QStringList &archives, int maxJars,
+                                                   qint64 maxEntryBytes,
+                                                   QString *problem = nullptr,
+                                                   const std::function<bool()> &cancelled = {});
+
 /// 打包时的一条：归档里叫什么（`/` 分隔）↔ 盘上哪一份文件。
 struct ZipSource {
     QString entryName;   ///< 归档里的名字，**`/` 分隔**（不是 `\`，见 createZip）

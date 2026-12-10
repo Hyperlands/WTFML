@@ -34,7 +34,9 @@
 
 #include <functional>
 
+class QAction;
 class QApplication;
+class QComboBox;
 class QObject;
 class QPainter;
 class QWidget;
@@ -98,6 +100,11 @@ void suppressAnchorReplay(QWidget *popup, const QRect &anchorGlobal, QWidget *re
 void suppressOutsideReplay(QWidget *popup);
 /// 通用入口：自定义外部按下命中判据与关后回调（如底栏多面板切换）。
 void installOutsidePressPolicy(QWidget *popup, OutsidePressPolicy policy);
+
+/// 给可编辑下拉框的内嵌输入框行尾挂一颗随弹层开合平滑旋转（0° 朝下 ↔ 180° 朝上）的箭头动作。
+/// 旋转时长对齐 `openDurationMs()` / `closeDurationMs()`，弹层展开时再点箭头只收起不重开，颜色随主题更新。
+/// 当前角度实时写入 @p combo 的 `wtfmlChevronAngle` 动态属性（0.0 ~ 180.0）。
+QAction *attachComboChevron(QComboBox *combo, const QString &tooltip = QString());
 
 /// 自己弹一条提示（列表代理那种 `QToolTip::showText` 的去处用它）。
 /// 落在 @p globalPos（鼠标）右下方，放不下翻到另一侧；`anchor` 不参与定位，只为调用方不用改。

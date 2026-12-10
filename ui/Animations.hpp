@@ -204,8 +204,9 @@ bool installScrollBarAnimation(QApplication &app);
  * 幕布每帧把整块像素（连 alpha）写满，声明为不透明，动画每帧只重绘幕布，
  * 避免重复绘制已被完全遮住的页面。
  */
-/// @p blendFinalFrame 逐渐减弱快照，让窗口直接绘制的页面在收尾前显现。
-void pageAppear(QWidget *widget, bool blendFinalFrame = false);
+/// @p blendFinalFrame 收尾阶段逐渐减弱快照，让窗口直接绘制的页面显现，消除透明离屏快照与
+/// Windows ClearType 子像素文字的跳变（默认开启，所有换页共用）。
+void pageAppear(QWidget *widget, bool blendFinalFrame = true);
 /// 把 `widget` 上正在跑的那一发 `pageAppear()` 立即收到终点（幕布收起，露出真页面）。
 /// 换页半路要拍底图（提示弹出来）时先调它，否则拍进去的是半透明的中间帧。
 void finishPageAppear(QWidget *widget);
