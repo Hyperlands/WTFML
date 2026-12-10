@@ -649,6 +649,7 @@ add_mw_module(mw_check_tool_features ToolFeatureChecks.cpp runToolFeatureChecks)
 add_mw_module(mw_check_preset_install PresetInstallChecks.cpp runPresetInstallChecks)
 target_sources(mw_check_preset_install_case PRIVATE PresetManifestChecks.cpp)
 target_sources(mw_check_preset_install_case PRIVATE PresetPreviewChecks.cpp)
+target_sources(mw_check_preset_install_case PRIVATE PresetNavigationChecks.cpp)
 target_sources(mw_check_preset_install_case PRIVATE PresetDependencyChecks.cpp)
 add_mw_module(mw_check_instance_upgrade InstanceUpgradeChecks.cpp runInstanceUpgradeChecks)
 # HUD 的非交互安装入口（#444）：enqueueInstall / resolveInstallerJava / installModpackConfirmed。

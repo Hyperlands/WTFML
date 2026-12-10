@@ -2,6 +2,7 @@
 #include "PresetDependencyChecks.hpp"
 #include "PresetManifestChecks.hpp"
 #include "PresetPreviewChecks.hpp"
+#include "PresetNavigationChecks.hpp"
 #include "Theme.hpp"
 #include "InlineMessage.hpp"
 #include <QJsonObject>
@@ -1929,6 +1930,7 @@ int runPresetInstallChecks() {
     }
     failures += runPresetManifestChecks();
     failures += runPresetPreviewChecks();
+    failures += runPresetNavigationChecks();
     failures += runPresetDependencyChecks();
     return failures ? 1 : 0;
 }

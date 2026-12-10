@@ -454,6 +454,8 @@ void PresetManagePage::buildListLayer() {
                     return;
                 }
                 if (item != nullptr && !itemIsBroken(item)) {
+                    // 用户亲手点了这一份 ⇒ 概览可以再自动开编辑器（见 removeEmbeddedEditor）。
+                    m_overviewEditorSuppressed = false;
                     showDetailLayer(true);
                 }
             });
@@ -601,12 +603,98 @@ void PresetManagePage::buildDetailLayer() {
             }
         }
         // 读取失败或用户取消离开时，左栏回到右侧仍在显示的标签。
-        const QSignalBlocker blocker(m_detailNav);
-        m_detailNav->setCurrentItem(previous);
+        // ★ 这一下发**必须晚一拍**。`currentItemChanged` 是在树自己把"当前行"换过去
+        // 的那条栈上发出来的，同一栈里再 `setCurrentItem(previous)` 是一次"改回原值"，
+        // 而树那一刻记着的**还是旧值** —— 于是这一句等于空操作，用户的点击留在原地。
+        // 症状就是 #332 报的那三条"点了没反应 / 退不出去"：取消离开之后左栏停在被点的
+        // 那一行，再点同一行连信号都不发了（当前项没变）。
+        // 排到下一轮事件循环再做，届时树记的已经是新值。
+        //
+        // NOTE: 收尾还要再核一次"用户没在这之间又点了别的行" —— 那样这一发就该作废，
+        // 由新那一条自己的恢复逻辑接手。
+        // NOTE: 记的是**行号**不是指针。这一拍之间左栏可能被整棵重建（`enableEditorTabs()`
+        // 插进来那几组、`removeEmbeddedEditor()` 换回详情页），那时拿旧指针比
+        // `currentItem()` 比的是已经释放过的内存。
+        const auto rowOf = [](QTreeWidgetItem *target) {
+            QTreeWidgetItem *parent = target != nullptr ? target->parent() : nullptr;
+            QWidget *tree = parent != nullptr ? parent->treeWidget() : (target != nullptr ? target->treeWidget() : nullptr);
+            if (target == nullptr || tree == nullptr) {
+                return QPair<int, int>{-1, -1};
+            }
+            if (parent == nullptr) {
+                return QPair<int, int>{-1, static_cast<QTreeWidget *>(tree)->indexOfTopLevelItem(target)};
+            }
+            return QPair<int, int>{static_cast<QTreeWidget *>(tree)->indexOfTopLevelItem(parent),
+                                   parent->indexOfChild(target)};
+        };
+        const QPair<int, int> restoreRow = rowOf(previous);
+        const QPair<int, int> rejectedRow = rowOf(item);
+        // 先**当场**摆回去：绝大多数路上这一下就成（用户的点击之前，树记着的还是原值）。
+        {
+            const QSignalBlocker blocker(m_detailNav);
+            m_detailNav->setCurrentItem(previous);
+            if (m_detailNav->currentItem() == previous) {
+                if (!m_embeddedEditor) {
+                    const QVariant page = previous != nullptr ? previous->data(0, kDetailPageRole)
+                                                              : QVariant();
+                    m_detailPages->setCurrentIndex(page.isValid() ? page.toInt() : 0);
+                }
+                return;
+            }
+        }
+        // 当场没摆回去（离开检查里有嵌套事件循环，那一圈把树的当前行落定了）⇒ 下一拍再做。
+        const QPointer<PresetManagePage> guard(this);
+        QTimer::singleShot(0, this, [guard, restoreRow, rejectedRow] {
+            if (!guard || restoreRow.second < 0 || guard->m_detailNav == nullptr) {
+                return;
+            }
+            const auto itemAt = [guard](const QPair<int, int> &row) -> QTreeWidgetItem * {
+                if (row.second < 0) {
+                    return nullptr;
+                }
+                QTreeWidgetItem *parent = row.first >= 0 ? guard->m_detailNav->topLevelItem(row.first)
+                                                         : nullptr;
+                if (row.first >= 0 && parent == nullptr) {
+                    return nullptr;
+                }
+                return parent != nullptr ? parent->child(row.second)
+                                        : guard->m_detailNav->topLevelItem(row.second);
+            };
+            QTreeWidgetItem *const restoreTo = itemAt(restoreRow);
+            if (restoreTo == nullptr || guard->m_detailNav->currentItem() != itemAt(rejectedRow)) {
+                return;
+            }
+            const QSignalBlocker blocker(guard->m_detailNav);
+            guard->m_detailNav->setCurrentItem(restoreTo);
+            // ★ 右栏**只在没有编辑器的时候**才跟着左栏走。编辑器还开着的时候右栏当前页
+            // 就是编辑器本身（概览也摆在它里面），这里再 `setCurrentIndex(0)` 会把右栏
+            // 从编辑器换回「详情概览」那一张普通页 —— 用户看到的是"左栏写着概览、右边
+            // 忽然变回只读的预设内容"，而编辑器还在内存里挂着（下一次点左栏就是往一个
+            // 不显示的栈里翻页，看着像点了没反应）。
+            if (!guard->m_embeddedEditor) {
+                const QVariant page = restoreTo->data(0, kDetailPageRole);
+                guard->m_detailPages->setCurrentIndex(page.isValid() ? page.toInt() : 0);
+            }
+        });
     });
     connectRowActivation(m_detailNav, [](QTreeWidgetItem *item) {
         item->setExpanded(!item->isExpanded());
     }, [](const QTreeWidgetItem *item) { return item && item->childCount() > 0; });
+    // 「概览」那一行再点一下 = 我要编辑这一份。`currentItemChanged` 在"已经停在概览上"
+    // 时**不发**，而离开编辑器之后左栏正好就停在概览 —— 少了这一条，那一行点了没反应，
+    // 用户只能先点别的节再点回来。
+    connect(m_detailNav, &QTreeWidget::itemClicked, this,
+            [this](QTreeWidgetItem *item, int) {
+        if (item == nullptr || m_embeddedEditor != nullptr || m_detailNav->topLevelItemCount() == 0 ||
+            item != m_detailNav->topLevelItem(0)) {
+            return;
+        }
+        if (!item->data(0, kEditorSectionRole).isValid() || currentPresetId().isEmpty()) {
+            return;
+        }
+        m_overviewEditorSuppressed = false;
+        emit editSectionRequested(currentPresetId(), 0);
+    });
     connect(m_applyButton, &QPushButton::clicked, this, [this] { requestApply(false); });
     m_layers->addWidget(m_detailLayer);
 }
@@ -656,13 +744,28 @@ void PresetManagePage::embedEditor(PresetEditorPage *editor) {
 void PresetManagePage::removeEmbeddedEditor() {
     auto *editor = m_embeddedEditor;
     m_embeddedEditor = nullptr;
-    if (editor) editor->overviewRequested = {};
+    // 这一位管的是"刚离开编辑器，别当场又开一份"（见 requestOverviewEditor()）。
+    // 用户再点一行预设 / 点左栏某一节时会把它清掉。
+    m_overviewEditorSuppressed = editor != nullptr;
+    if (editor) {
+        editor->overviewRequested = {};
+        // ★ 先把编辑器手里那格**摘掉**，再挪回详情页。顺序反了就是一条野指针：
+        // `setOverviewExtra(nullptr)` 是唯一的"我不再拥有它"的声明，而编辑器收尾前
+        // 任何一次 `setDocument()`（保存回调、图标回来、`showProblem`）都会走
+        // `rebuildPages()`，那里第一句就是"外面那格先收回来"——
+        // 于是这一格又被挂回**正在被 deleteLater 的编辑器**上，编辑器一删它跟着没，
+        // 而 `m_detailOverviewLayout` 还记着它。下一次刷详情就是往一块已经释放的
+        // 控件上 addWidget（用户看到的是点一下「返回」就闪退）。
+        editor->releaseOverviewExtra();
+    }
     if (m_presetContentSection != nullptr && editor != nullptr &&
         editor->isAncestorOf(m_presetContentSection)) {
         m_presetContentSection->setParent(m_detailPages->widget(0));
-        if (m_detailOverviewLayout != nullptr) {
-            m_detailOverviewLayout->addWidget(m_presetContentSection);
-        }
+    }
+    if (m_presetContentSection != nullptr && editor != nullptr &&
+        m_detailOverviewLayout != nullptr &&
+        m_presetContentSection->parentWidget() == m_detailPages->widget(0)) {
+        m_detailOverviewLayout->addWidget(m_presetContentSection);
         m_presetContentSection->show();
         m_sectionHeading->show();
         m_sectionList->show();
@@ -1091,12 +1194,24 @@ void PresetManagePage::showDetailLayer(bool detail) {
     auto *next = detail ? m_detailLayer : m_listLayer;
     if (next == m_layers->currentWidget()) return;
     if (!detail) showApplyStatus({});
+    // 回列表 = 用户明确离开了这一份 ⇒ 下次再进来该照常开概览编辑器。
+    if (!detail) m_overviewEditorSuppressed = false;
     emit detailVisibilityChanged(detail);
     m_layers->setCurrentWidget(next);
     if (detail) requestOverviewEditor();
 }
 
 void PresetManagePage::requestOverviewEditor() {
+    // 刚离开编辑器 ⇒ 这一下**不自动再开一份**。
+    //
+    // 没有这一条的症状就是 #332 报的那个"退不出去"：离开编辑器之后控制器会刷一次列表，
+    // 刷完那条 `presetSelected` 一路走到 `showPreset()`，而它结尾就是这一句 —— 于是
+    // 用户按「返回 / 不保存」的同一瞬间又开了一份新的概览编辑器，看起来像"按了没反应"，
+    // 再按一次又开一份。想继续编辑的用户点一下那一行预设（或左栏「概览」）就能再打开，
+    // 那两个入口会把这个标志清掉。
+    if (m_overviewEditorSuppressed) {
+        return;
+    }
     const QString id = m_currentId;
     const auto ready = [this, id] {
         if (m_layers->currentWidget() != m_detailLayer || m_embeddedEditor ||
@@ -1408,6 +1523,10 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
                                   const QString &description, const QString &categoryText,
                                   const QList<SectionItem> &sections) {
     m_detailsAvailable = true;
+    if (m_currentId != id) {
+        // 换了另一份：抑制作废（用户看的是新的一份，该照常开概览）。
+        m_overviewEditorSuppressed = false;
+    }
     m_currentId = id;
     LoadingState::finish(m_sectionList);
     m_nameEdit->setText(name);
