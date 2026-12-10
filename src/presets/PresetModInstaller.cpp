@@ -278,7 +278,10 @@ void PresetModInstaller::readInventory(bool beforeCommit) {
         for (const auto &file : inventory.files) paths.append(file.path);
         const auto cached = InstanceIconLookup::lookup(paths, options);
         QHash<QString, InstanceIconLookup::Found> byPath;
-        for (const auto &found : cached.found) byPath.insert(found.path, found);
+        // 同一个文件两家都认出来时只留主身份（Modrinth，见 #353）：拿 CurseForge 那条
+        // 写进 `projectKey` 会把这个文件记成另一个项目，下一次安装就判成"已装"。
+        for (const auto &found : InstanceIconLookup::dedupeByPriority(cached.found))
+            byPath.insert(found.path, found);
         for (auto &file : inventory.files) {
             const auto found = byPath.value(file.path);
             if (found.sha1.isEmpty() || found.sha1.compare(file.sha1, Qt::CaseInsensitive) != 0

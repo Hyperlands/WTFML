@@ -173,7 +173,10 @@ QString installedModFileName(const QString &instanceId, const QString &installed
     options.cacheKey = instanceId;
     options.cacheOnly = true;
     const InstanceIconLookup::Result result = InstanceIconLookup::lookup(candidates, options);
-    for (const InstanceIconLookup::Found &found : result.found) {
+    // 同一个文件两家都认出来时只认主身份（Modrinth，见 #353）：用一个数据错的
+    // CurseForge 条目把另一个项目说成"已装"，比报"没装"糟糕。
+    for (const InstanceIconLookup::Found &found :
+         InstanceIconLookup::dedupeByPriority(result.found)) {
         if (found.hit.iconCacheId() == installedKey) return QFileInfo(found.path).fileName();
     }
     return QString();
@@ -569,7 +572,8 @@ void ResourceInstallController::startHeadlessInstalledLookup(quint64 id, const Q
     QThread *thread = QThread::create([this, candidates, options, id, installedKey]() {
         const InstanceIconLookup::Result result = InstanceIconLookup::lookup(candidates, options);
         QString installedFile;
-        for (const InstanceIconLookup::Found &found : result.found) {
+        for (const InstanceIconLookup::Found &found :
+             InstanceIconLookup::dedupeByPriority(result.found)) {
             if (found.hit.iconCacheId() != installedKey) continue;
             installedFile = QFileInfo(found.path).fileName();
             break;
