@@ -13589,6 +13589,38 @@ Use a different instance name to keep the existing progress. To resume that impo
     <context>
         <name>InstanceFilesPage</name>
         <message>
+            <source>当前版本：%1</source>
+            <translation>Current version: %1</translation>
+        </message>
+        <message>
+            <source>当前版本：%1（%2）</source>
+            <translation>Current version: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>最新版本：%1</source>
+            <translation>Latest version: %1</translation>
+        </message>
+        <message>
+            <source>最新版本：%1（%2）</source>
+            <translation>Latest version: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>单击以更新，右键查看更新日志。</source>
+            <translation>Click to update. Right-click to view the changelog.</translation>
+        </message>
+        <message>
+            <source>查看更新日志</source>
+            <translation>View changelog</translation>
+        </message>
+        <message>
+            <source>要在哪个网站上查看更新日志？</source>
+            <translation>Which site do you want to view the changelog on?</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
             <source>仅显示%1。</source>
             <translation>Show %1 only.</translation>
         </message>
