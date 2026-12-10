@@ -118,7 +118,8 @@ int UiDetailEntryChecks(const QString &instanceDisplayName, const QString &insta
             QListWidgetItem *item = row < 0 || page == nullptr ? nullptr : page->list()->item(row);
             if (item == nullptr) return nullptr;
             return std::make_shared<NameCell>(
-                NameCell{item->data(Qt::AccessibleTextRole).toString(), item->toolTip()});
+                NameCell{item->data(Qt::AccessibleTextRole).toString(),
+                         item->data(InstanceFilesPage::pathTipRole()).toString()});
         };
         const auto detailButtonFor = [&rowForPath](Dlg &d, const QString &key,
                                                    const QString &path) -> UiRowCellPtr {

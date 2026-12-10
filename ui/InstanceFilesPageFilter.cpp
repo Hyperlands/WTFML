@@ -261,7 +261,8 @@ void InstanceFilesPage::setStateFilter(StateFilter filter) {
     rebuildRows();
 }
 
-void InstanceFilesPage::setUpdateResult(const QStringList &outdatedPaths, bool checked) {
+void InstanceFilesPage::setUpdateResult(const QStringList &outdatedPaths, bool checked,
+                                        const QHash<QString, UpdateArrowInfo> &info) {
     const QSet<QString> incoming(outdatedPaths.cbegin(), outdatedPaths.cend());
     // 这份名单**每一行都在吃**（那一行名字后面的 ↑ 就是它，见 makeItem
     // 里那段）—— 于是它一变就得把行重列一遍。
@@ -270,6 +271,7 @@ void InstanceFilesPage::setUpdateResult(const QStringList &outdatedPaths, bool c
     const bool changed = (m_outdatedPaths != incoming) || (m_updateChecked != checked);
     m_outdatedPaths = incoming;
     m_updateChecked = checked;
+    m_updateInfo = info;  // 只有悬停提示和右键在读，不用重列
     // 这份名单**三处**在吃：行里那个 ↑、顶上那四颗的字（`可更新(126)`）、以及悬浮条上
     // 「更新」那一颗的灰化（选中的里面有没有一条可更新）。所以无论下面重不重列，
     // 这几处都得跟着重算。
