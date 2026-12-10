@@ -81,10 +81,6 @@ void MainWindow::setupHud() {
         expandToFull();
         m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::downloadTabIndex());
     });
-    connect(m_hud, &HudWindow::apiSettingsRequested, this, [this] {
-        expandToFull();
-        m_agentController->openSettingsFromHud();
-    });
     connect(m_hud, &HudWindow::dragFinished, this, [this] { m_settings->setHudAnchor(m_hud->anchor()); });
     m_hud->setAgentConfigured(m_agentController->isConfigured());
     connect(m_agentController, &AgentController::configuredChanged, m_hud, &HudWindow::setAgentConfigured);
@@ -293,7 +289,8 @@ void MainWindow::refreshHudInstances() {
     QList<HudWindow::Instance> rows;
     for (const MainWindowUI::HomePickerInstance &row :
          HudInstanceOrder::sorted(currentFolderInstancePickerRows(currentId))) {
-        rows.append(HudWindow::Instance{row.id, row.title, row.subtitle, row.icon});
+        rows.append(HudWindow::Instance{row.id, row.title, row.subtitle, row.icon,
+                                        row.searchKeywords});
     }
     m_hud->setInstances(rows, currentId);
 }

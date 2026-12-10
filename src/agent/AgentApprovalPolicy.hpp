@@ -156,6 +156,11 @@ QString rememberSystemTextReason(const QString &message);
 /// 唯一审批入口：技能/计划闸、Auto-safe、D11 外发、会话放行与工具特例都在这里判。
 Verdict decide(const Agent::ToolCall &call, const Context &context);
 
+/// 策略回退到逐次确认（`Action::AskUser`）时把原因贴到审批请求上：审批卡与会话日志
+/// （`approval requested … reason=`）都看得到「为什么还要人工确认」。
+/// 只读与外发读的卡不经过复合层替点「允许」，子引擎自己贴这一行。
+void annotateApprovalReason(const Verdict &verdict, AgentToolResult *result);
+
 /// 组装持久化/展示用的审批请求（不含“已批准”字段）。
 QJsonObject request(const QString &toolName, const QString &displayName, const QString &target,
                     const QString &summary, const QString &preview, const QString &diff,

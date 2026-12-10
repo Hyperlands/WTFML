@@ -169,6 +169,7 @@ AgentToolContext AgentController::toolContext(QString *problem) {
     context.providerHost = QUrl(m_profile.baseUrl).host();
     context.strictEgress = AgentSettings::strictEgress();
     context.permissionMode = m_permissionMode;
+    context.readOnly = m_workflow.readOnly();
     if (context.sessionId.isEmpty()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentController", "新建会话后再使用文件工具。");

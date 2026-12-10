@@ -1228,7 +1228,7 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
             if (!canAnimate()) return;
             DesignDefaults::settlePageLayout(page);
             if (!tabs || !page || tabs->currentWidget() != page || !page->isVisible() || !canAnimate()) return;
-            Anim::pageAppear(tabs, /*blendFinalFrame=*/index == instancesTabIndex());
+            Anim::pageAppear(tabs);
         }, Qt::QueuedConnection);
     });
 

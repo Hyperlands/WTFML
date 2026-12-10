@@ -7,6 +7,8 @@ void runDownloadFilterTests() {
     check(api.start(), "ZI0 本地假接口起来了");
     FakeResourceApi modrinth;
     check(modrinth.start(), "ZI0 Modrinth 本地假接口起来了");
+    FakeNetwork manifestNet;
+    check(manifestNet.start(), "ZI0 版本清单本地假接口起来了");
     modrinth.searchBody = QByteArrayLiteral(R"({"hits":[{
         "project_id":"1546263","title":"同号项目","slug":"same-id","versions":["1.21.1"]
     }],"offset":0,"limit":20,"total_hits":1})");
@@ -22,19 +24,26 @@ void runDownloadFilterTests() {
 
     // 接口根地址是 MainWindow **构造那一刻**从 QSettings 读进去的（LauncherSettings 构造 +
     // 构造里那句 syncCurseForgeSettings），所以必须"先写 ini、再造窗口"（和 AA10 同一个做法）。
+    // 同时覆盖版本清单地址：前面 O 节清理了 settingsDir，不覆盖的话 MainWindow 构造时会打真
+    // launchermeta.mojang.com，远端最新正式版回包快于 ZI1 时会把版本框变成 13 项。
     const QString kBaseKey = QStringLiteral("Launcher/CurseForgeApiBase");
     const QString modrinthKey = QStringLiteral("Launcher/ModrinthApiBase");
+    const QString manifestKey = QStringLiteral("Launcher/VersionManifestUrl");
     const QVariant previousModrinth = QSettings().value(modrinthKey);
-    const auto restoreModrinth = qScopeGuard([&] {
+    const QVariant previousManifest = QSettings().value(manifestKey);
+    const auto restoreOverrides = qScopeGuard([&] {
         QSettings sandbox;
         if (previousModrinth.isValid()) sandbox.setValue(modrinthKey, previousModrinth);
         else sandbox.remove(modrinthKey);
+        if (previousManifest.isValid()) sandbox.setValue(manifestKey, previousManifest);
+        else sandbox.remove(manifestKey);
         sandbox.sync();
     });
     {
         QSettings sandbox;
         sandbox.setValue(kBaseKey, api.baseUrl());
         sandbox.setValue(modrinthKey, modrinth.baseUrl().chopped(1) + QLatin1Char('2'));
+        sandbox.setValue(manifestKey, manifestNet.versionManifestUrl());
         sandbox.sync();
     }
     // 身份：一个**新加的离线账号**（外观走本地，不发请求）。
@@ -160,6 +169,11 @@ void runDownloadFilterTests() {
                   "ZI1 在线最高正式版已在固定表内时不重复插入",
                   builtDup.join(u','));
 
+            check(pumpUntil([&] {
+                      return manifestNet.count(QStringLiteral("/version_manifest_v2.json")) >= 1;
+                  }, 5000),
+                  "ZI1 启动时的版本清单请求打到本地假接口（不碰外网）");
+            QApplication::processEvents();
             QStringList comboItems;
             for (int i = 0; i < versionCombo->count(); ++i) comboItems << versionCombo->itemText(i);
             check(comboItems == expectedFixed && versionCombo->currentIndex() == -1 &&

@@ -51,7 +51,7 @@ public:
     static int sidebarWidth();
     static int sidebarNarrowWidth();
     static QString relativeTime(const QDateTime &when, const QDateTime &now);
-    /// 没配 API 时输入框的占位文字；HUD 输入框也用这一句（同一条译文）。
+    /// 智能体页没配 API 时输入框的占位文字。
     static QString unconfiguredPlaceholder();
 
     bool isSessionDrawerOpen() const { return m_drawerOpen; }
@@ -98,6 +98,9 @@ public:
     void setPermissionMode(const QString &modeKey);
     QString permissionMode() const { return m_permissionMode; }
     QString permissionModeText() const;
+    /// 严格外发开着时在权限档旁亮一颗警示胶囊（点了发 strictEgressDisableRequested）。
+    /// 它与权限档正交：自动审批 / 完全访问下仍把读取与平台查询锁成逐次确认，页面上必须看得见。
+    void setStrictEgressHint(bool strict);
     /// 「实例」胶囊右半边的值：已关联的实例名，未关联时是主页当前实例或「无」。
     void setInstanceChip(const QString &text, bool locked);
     /// 弹出实例下拉：第一行「跟随主页」，下面每个实例一行；@p lockedId 为空表示跟随主页。
@@ -146,6 +149,8 @@ signals:
     void approvalSessionAllowed(const QString &approvalId);
     /// 在输入框权限档下拉里选了一项（ask / auto / full）。
     void permissionModeChosen(const QString &modeKey);
+    /// 点了权限档旁那颗「严格外发已开」胶囊：请求关掉严格外发模式。
+    void strictEgressDisableRequested();
     /// 点了「已自动执行」卡上的还原按钮。
     void autoExecutedUndoRequested(const QString &recordId);
     /// 用户点了「思考强度」，换了下一档（走一轮：off → low → medium → high → off）。
@@ -229,6 +234,8 @@ private:
     QWidget *m_composerRow = nullptr;
     QPushButton *m_permissionButton = nullptr;
     QLabel *m_permissionValue = nullptr;
+    QPushButton *m_strictChip = nullptr;
+    bool m_strictEgress = false;
     QString m_permissionMode = QStringLiteral("auto");
     AgentComposer *m_composer = nullptr;
     QLabel *m_keyHint = nullptr;

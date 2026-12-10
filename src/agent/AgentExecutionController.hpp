@@ -184,6 +184,10 @@ private:
     void onResult(const Agent::ToolCall &call, AgentToolResult &result, int planIndex);
     /// 按步号记一份计划步骤结果（`$from` 从这里取值）；只记计划里这一格自己的工具。
     void recordStepResult(const Agent::ToolCall &call, const QJsonObject &data, int planIndex);
+    /// 把这一步结果里的 id 类小标量写进持久化状态（重启后 `$from` 靠它续上）。
+    void persistStepOutputs(int planIndex, const QJsonObject &data);
+    /// 把这条结果里的证据 id 统一编成本次事故里的全局号（`E1`、`E2`、`E3`…）。
+    void renumberEvidence(const QString &internal, AgentToolResult *result);
     /// 记一次硬错误封口：参数被 `$from` 改写过时记模型原始签名，否则记改写后的签名。
     void sealHardFailure(const Agent::ToolCall &routed, const AgentToolResult &result);
     /// 写类工具成功一次：记一条「哪个工具、写了哪些路径、落在哪个事务」（#299 / #300）。
@@ -224,6 +228,10 @@ private:
     /// 按**故障事件**计的用量：整个处置里只有这些次数，状态变了也不回额度
     /// （崩溃快照就是这类：一次事故只看一份现场）。
     QHash<QString, int> m_usedIncident;
+    /// 按故障事件计的那几样上次采集时的现场指纹：指纹变了就是新现场，额度跟着作废。
+    QHash<QString, QString> m_incidentFingerprints;
+    /// 本次事故里的证据序号（`E<n>`）：各子引擎都从 `E1` 起编，这一层统一往后编。
+    int m_evidenceSeq = 0;
     /// 额度外追加的次数（`workflow.requestBudget` 批的），跨 epoch 保留。
     QHash<QString, int> m_bonus;
 

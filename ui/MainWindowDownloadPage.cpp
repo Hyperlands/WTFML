@@ -1096,17 +1096,8 @@ void MainWindowUI::setupDownloadResourcePages() {
         // 也搜不出东西来（它不在任何一家接口的版本表里）。
         versionCombo->setInsertPolicy(QComboBox::NoInsert);
         // 样式表把下拉框的 drop-down 宽度设成 0（普通下拉框点框内任何位置都弹），可编辑的这一格点框内
-        // 是在输入，所以在行尾补一个箭头，点它展开版本清单。
-        {
-            QAction *arrow = versionCombo->lineEdit()->addAction(QIcon(), QLineEdit::TrailingPosition);
-            arrow->setToolTip(downloadFilterVersionLabel());
-            const auto tint = [arrow] {
-                arrow->setIcon(QIcon(VersionIcons::chevron(true, 14, Theme::tokens().secondary)));
-            };
-            tint();
-            Theme::follow(versionCombo, tint);
-            QObject::connect(arrow, &QAction::triggered, versionCombo, [versionCombo] { versionCombo->showPopup(); });
-        }
+        // 是在输入，所以在行尾挂一颗共用的可旋转下拉箭头，点它展开/收起版本清单。
+        Popups::attachComboChevron(versionCombo, downloadFilterVersionLabel());
         versionGroup->addWidget(versionCombo);
 
         // 模组加载器：**只有模组那一页有**（模组加载器只在模组那一栏存在）。

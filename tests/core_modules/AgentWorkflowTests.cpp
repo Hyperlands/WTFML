@@ -431,6 +431,53 @@ void runAgentWorkflowTests() {
               gated2.summary);
     }
 
+    // ---------- 阶段 C：失败后 repair.finish(rollback) 解锁 ----------
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        const QJsonObject beginArgs{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        const QJsonObject finishArgs{{QStringLiteral("transactionId"), QStringLiteral("tx-rollback")},
+                                     {QStringLiteral("action"), QStringLiteral("rollback")}};
+        QString problem;
+        check(wf.submitPlan(QStringLiteral("失败后回滚"),
+                            {stepFor(QStringLiteral("repair.begin"), beginArgs),
+                             stepFor(QStringLiteral("diagnostics.startup"), {}, QStringLiteral("验证"), true)},
+                            &problem),
+              "阶段 C 夹具：计划可提交", problem);
+        wf.approvePlan(true);
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs),
+                        okResultWithEvidence(QStringLiteral("E1")));
+        // 第 2 步（验证）失败：工作流停在 Failed，写工具全被闸住。
+        wf.recordResult(callFor(QStringLiteral("diagnostics.startup")), failedResult());
+        check(wf.stage() == AgentWorkflowStage::Failed, "阶段 C 夹具：失败后停在 Failed");
+
+        StubEngine finishEngine;
+        finishEngine.name = QStringLiteral("repair.finish");
+        finishEngine.last = okResultWithEvidence(QStringLiteral("E2"));
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&finishEngine);
+        composite.setWorkflow(&wf);
+        const AgentToolResult rolled = composite.invoke(
+            callFor(QStringLiteral("repair.finish"), finishArgs));
+        check(rolled.status == AgentToolResult::Status::Ok &&
+                  wf.stage() == AgentWorkflowStage::Collect && !wf.planApproved() &&
+                  wf.planSteps().isEmpty() && wf.failureReason().isEmpty(),
+              "阶段 C：事务回滚成功后工作流回到 Collect，失败的计划作废",
+              wf.stageName());
+
+        // 回到 Collect 之后写工具不再被「计划已停在这一步」拦着。
+        StubEngine beginEngine;
+        beginEngine.name = QStringLiteral("repair.begin");
+        beginEngine.last = okResultWithEvidence(QStringLiteral("E3"));
+        composite.addEngine(&beginEngine);
+        const AgentToolResult rebegun = composite.invoke(callFor(QStringLiteral("repair.begin"), beginArgs));
+        check(rebegun.status == AgentToolResult::Status::Ok && beginEngine.calls == 1,
+              "阶段 C：回滚之后 repair.begin 不再被工作流闸拦", rebegun.summary);
+        // 证据不跟着清：回滚之后报告仍要引它们。
+        check(wf.evidenceIds().contains(QStringLiteral("E1")),
+              "阶段 C：回滚不丢已经采到的证据");
+    }
+
     // ---------- 完成闸：证据 + 计划 + 验证 ----------
     AgentWorkflow second;
     // #317 E3：崩溃处置要有「拿到现场」这一步，要求的工具从技能挪到了处置上。

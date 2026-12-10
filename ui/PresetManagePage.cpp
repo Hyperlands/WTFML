@@ -26,6 +26,7 @@
 #include "RowActivation.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
+#include "util/SearchText.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -74,12 +75,44 @@ constexpr int kPlanListHeight = 132;
 constexpr int kDetailPageRole = Qt::UserRole;
 constexpr int kEditorSectionRole = Qt::UserRole + 1;
 
+// 实例选择弹层的过滤：显示名或搜索材料（目录名 / 自定义名 / 实际游戏版本 /
+// 加载器名与版本）命中任意一个即可。分词规则与实例页、主页切换弹层同一套
+// （`SearchText::matchesAll()`），所以「1.20 forge」这种两个词的打法也认。
+class InstanceSearchProxy final : public QSortFilterProxyModel {
+public:
+    explicit InstanceSearchProxy(QObject *parent = nullptr) : QSortFilterProxyModel(parent) {
+        setFilterCaseSensitivity(Qt::CaseInsensitive);
+    }
+
+    void setQuery(const QString &text) {
+        beginFilterChange();
+        m_tokens = text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        endFilterChange(Direction::Rows);
+    }
+
+protected:
+    bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override {
+        if (m_tokens.isEmpty()) {
+            return true;
+        }
+        const QModelIndex index = sourceModel()->index(sourceRow, 0, sourceParent);
+        const QStringList fields{
+            index.data(PresetManagePage::instanceSearchRole()).toString(),
+            index.data(Qt::DisplayRole).toString(),
+        };
+        return SearchText::matchesAll(fields, m_tokens);
+    }
+
+private:
+    QStringList m_tokens;
+};
+
 // 搜索框留在活动窗口内，Windows 输入法可以把预编辑和候选提交交给它。
 class InstanceChoicePopover final : public GlassPopover {
 public:
     explicit InstanceChoicePopover(QComboBox *combo)
         : GlassPopover(combo), m_combo(combo), m_search(new QLineEdit(this)),
-          m_list(new QListView(this)), m_matches(new QSortFilterProxyModel(this)) {
+          m_list(new QListView(this)), m_matches(new InstanceSearchProxy(this)) {
         setObjectName(QStringLiteral("presetInstanceChoicePopover"));
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(10, 10, 10, 10);
@@ -92,8 +125,6 @@ public:
         layout->addWidget(m_search);
 
         m_matches->setSourceModel(combo->model());
-        m_matches->setFilterCaseSensitivity(Qt::CaseInsensitive);
-        m_matches->setFilterKeyColumn(combo->modelColumn());
         m_list->setObjectName(QStringLiteral("presetInstanceChoiceList"));
         m_list->setModel(m_matches);
         m_list->setModelColumn(combo->modelColumn());
@@ -105,7 +136,7 @@ public:
         setFocusProxy(m_search);
 
         connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
-            m_matches->setFilterFixedString(text.trimmed());
+            m_matches->setQuery(text);
             m_list->setCurrentIndex(m_matches->index(0, m_list->modelColumn()));
         });
         connect(m_list, &QListView::clicked, this, [this](const QModelIndex &index) { choose(index); });
@@ -167,7 +198,7 @@ private:
     QPointer<QComboBox> m_combo;
     QLineEdit *m_search;
     QListView *m_list;
-    QSortFilterProxyModel *m_matches;
+    InstanceSearchProxy *m_matches;
     bool m_composing = false;
 };
 
@@ -1578,6 +1609,8 @@ void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem>
             text = QCoreApplication::translate("PresetManagePage", "%1（正在运行）").arg(text);
         }
         combo->addItem(text, instance.id);
+        combo->setItemData(combo->count() - 1, instance.searchText,
+                           PresetManagePage::instanceSearchRole());
         if (instance.id == keep) {
             selectRow = combo->count() - 1;
         }

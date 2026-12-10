@@ -1069,6 +1069,15 @@ public:
     // 全按它算），而游戏自己去读新目录的 json。详见 .cpp 里那段。
     void clearVersionJsonCache();
 
+    /// 丢掉**某一个版本**的 json / meta 缓存：有人直接在盘上改了 `versions/<id>/` 里的
+    /// `<id>.json` 或 `wtfml.meta` 之后喊这一句（智能体 `loader.attach` / `loader.rollback`
+    /// 走的就是这条路）。不喊的症状：合并结果与加载器识别仍按旧 json 算，
+    /// 切完加载器之后实例行与启动参数还是旧的。
+    ///
+    /// NOTE: `wtfml.meta` 那张表自己会比修改时刻与字节数，但同长度重写（只改版本号那几位）
+    /// 可能落在同一个时间戳粒度里 —— 这里直接把那格丢掉，不靠那个判据。
+    void invalidateVersionCache(const QString &versionId);
+
     // 这个版本的继承链有没有问题：没问题返回空串，有问题返回给用户看的一句话（父版本
     // 没装 / 链成环 / 链太长）。
     //

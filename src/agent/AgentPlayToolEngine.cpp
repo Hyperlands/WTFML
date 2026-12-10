@@ -253,7 +253,9 @@ AgentToolResult AgentPlayToolEngine::invoke(const Agent::ToolCall &call) {
         if (verdict.action == AgentApprovalPolicy::Action::AskUser &&
             (internal == QStringLiteral("play.searchModpacks") ||
              internal == QStringLiteral("play.modpackVersions"))) {
-            return platformQueryApproval(routed);
+            AgentToolResult asked = platformQueryApproval(routed);
+            AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+            return asked;
         }
     }
     if (internal == QStringLiteral("play.instances")) return handleInstances(routed);

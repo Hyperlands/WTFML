@@ -11239,6 +11239,14 @@ Restore defaults?</translation>
             <translation>Describe the version or modpack you want to play…</translation>
         </message>
         <message>
+            <source>输入版本名或版本号</source>
+            <translation>Enter version name or number</translation>
+        </message>
+        <message>
+            <source>没有匹配的实例</source>
+            <translation>No matching instances</translation>
+        </message>
+        <message>
             <source>停止</source>
             <translation>Stop</translation>
         </message>
@@ -13887,6 +13895,10 @@ Use a different instance name to keep the existing progress. To resume that impo
         <message>
             <source>远古版</source>
             <translation>Legacy</translation>
+        </message>
+        <message>
+            <source>愚人节版</source>
+            <translation>April Fools</translation>
         </message>
         <message>
             <source>无法打开 %1，分组设置未保存。</source>

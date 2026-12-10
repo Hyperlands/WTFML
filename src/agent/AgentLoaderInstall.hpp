@@ -57,9 +57,12 @@ bool prepare(const QString &instanceId, const QString &loaderKind,
 /// 记下 staging 目录（准备开始下载）。
 bool setStaging(const QString &recordId, const QString &stagingDir, QString *problem);
 
-/// 装完核对：目录在、版本 json 可解析、`libraries/` 里该有的都在。缺什么都写进 @p problem。
-/// @param flatJsonOut 可选：版本 json **没有** `inheritsFrom` 时置 true（#303：那是自带的扁平版本
-///        目录，不是“装坏了”，调用方按另一条路回答）。
+/// 装完核对：目录在、版本 json 可解析、声明的库文件都在。缺什么都写进 @p problem。
+///
+/// 两种合法形态都算装好：`inheritsFrom` 在（继承型薄壳 json）与不在（**扁平自包含目录**：
+/// 自带客户端 JAR、完整 `libraries`、`mainClass` 与 `clientVersion`，WTFML 自己的安装器装出来的
+/// 就是这一种）。扁平目录额外核对客户端 JAR、加载器坐标与 Minecraft 版本。
+/// @param flatJsonOut 可选：版本 json **没有** `inheritsFrom` 时置 true（只告知形态，不算失败）。
 bool verifyInstalled(const Record &record, QString *problem, bool *flatJsonOut = nullptr);
 
 /// 改状态。找不到记录返回 false。
@@ -74,9 +77,18 @@ Record load(const QString &recordId);
 Record latestForTarget(const QString &targetVersionId);
 QJsonObject info(const QString &recordId);
 
+/// 从版本 json 的 `libraries` 里认出加载器（种类键 + 版本号）。
+///
+/// 判据是 maven 坐标的 artifact 段：`fabric-loader` / `quilt-loader` / `forge` / `neoforge`。
+/// 扁平实例与刚装好的加载器目录都靠这一条（`wtfml.meta` 里没写那两格时也只有这一条可读）。
+/// @return 认出来了返回 true；@p kindOut 给 `fabric` / `quilt` / `forge` / `neoforge`。
+bool detectLoader(const QJsonObject &versionJson, QString *kindOut, QString *versionOut);
+
 /// 清理本次新建且核对失败的派生版本目录。调用方须确认安装前目录不存在，
 /// 安装回报的 ID 与预期相同，并且游戏目录没有切换。
-/// 核对路径、目录类型与 JSON 身份后，仅处理该版本目录。
+/// 核对路径、目录类型与 JSON 身份（`id` 与目录名一致）后，仅处理该版本目录；
+/// 目录里已经有 `mods/` `saves/` `config/` `logs/` `crash-reports/` 任一个时不碰
+/// （那是玩家已经在用的实例目录，不是刚装出来的加载器目录）。
 bool discardHalfInstalled(const QString &targetVersionId, QString *removedOut = nullptr);
 
 }  // namespace AgentLoaderInstall

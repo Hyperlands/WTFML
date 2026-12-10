@@ -8,10 +8,13 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include "InlineMessage.hpp"
+#include "AgentSecretEdit.hpp"
+#include "Popups.hpp"
 #include "SettingsPageParts.hpp"
 #include <QComboBox>
 #include <QImage>
 #include <QLineEdit>
+#include <QToolButton>
 #include <QVBoxLayout>
 int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
     // ---------- ⑬ 动效那一层 ----------
@@ -406,6 +409,72 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
                       .arg(opaque));
         }
 
+        // —— 换页收尾前后（含奇数坐标分数缩放）：快照亚像素相位对齐，图标与文字零跳变 ——
+        {
+            QWidget oddHost;
+            oddHost.resize(360, 160);
+            oddHost.setAutoFillBackground(true);
+            QPalette pal = oddHost.palette();
+            pal.setColor(QPalette::Window, Theme::tokens().page);
+            oddHost.setPalette(pal);
+            auto *oddPage = new QWidget(&oddHost);
+            oddPage->setGeometry(11, 13, 330, 130);  // 奇数坐标：在 125%/150% 缩放下落在小数设备像素上
+            auto *oddLayout = new QVBoxLayout(oddPage);
+            oddLayout->setContentsMargins(0, 0, 0, 0);
+            auto *oddTree = new QTreeWidget(oddPage);
+            oddTree->setHeaderHidden(true);
+            oddTree->setFrameShape(QFrame::NoFrame);
+            oddTree->setRootIsDecorated(false);
+            oddTree->setColumnCount(1);
+            oddTree->setItemDelegate(new VersionTreeDelegate(oddTree, true));
+            auto *grp = new QTreeWidgetItem(oddTree);
+            grp->setText(0, QStringLiteral("最新版本"));
+            grp->setExpanded(true);
+            auto *leaf = new QTreeWidgetItem(grp);
+            leaf->setText(0, QStringLiteral("26.3"));
+            leaf->setData(0, MainWindowUI::rowSubTextRole(), QStringLiteral("最新正式版，发布于 2026-09-15"));
+            leaf->setData(0, MainWindowUI::rowIconRole(),
+                          VersionIcons::versionChannelMark(0, MainWindowUI::versionTreeIconSize()));
+            oddLayout->addWidget(oddTree);
+            oddHost.show();
+            QApplication::processEvents();
+
+            bool alignedOk = true;
+            QString summary;
+            for (const bool blend : {false, true}) {
+                Anim::pageAppear(oddPage, blend);
+                QWidget *c = curtainOf(oddPage);
+                if (c != nullptr) {
+                    for (QVariantAnimation *a : c->findChildren<QVariantAnimation *>()) {
+                        a->pause();
+                        a->setCurrentTime(qMax(0, a->duration() - 1));
+                    }
+                }
+                QApplication::processEvents();
+                const QImage beforeFinish = oddHost.grab().toImage();
+                Anim::finishPageAppear(oddPage);
+                QApplication::processEvents();
+                const QImage afterFinish = oddHost.grab().toImage();
+                int diffGt12 = 0, maxCh = 0;
+                for (int y = 0; y < beforeFinish.height() && y < afterFinish.height(); ++y) {
+                    for (int x = 0; x < beforeFinish.width() && x < afterFinish.width(); ++x) {
+                        const QColor a = beforeFinish.pixelColor(x, y);
+                        const QColor b = afterFinish.pixelColor(x, y);
+                        const int m = qMax(qAbs(a.red() - b.red()),
+                                           qMax(qAbs(a.green() - b.green()), qAbs(a.blue() - b.blue())));
+                        if (m > 12) ++diffGt12;
+                        if (m > maxCh) maxCh = m;
+                    }
+                }
+                if (diffGt12 > 0 || maxCh > 4) alignedOk = false;
+                summary += QStringLiteral("blend=%1(>12:%2 max=%3) ").arg(blend ? 1 : 0).arg(diffGt12).arg(maxCh);
+            }
+            oddHost.hide();
+            check(alignedOk,
+                  "★★ ⑬ 奇数坐标换页收尾前后（纯快照与末段混合）图标与文字零跳变",
+                  QStringLiteral("dpr=%1 %2").arg(oddHost.devicePixelRatioF(), 0, 'f', 2).arg(summary.trimmed()));
+        }
+
         // —— 按下按钮那一下：装上过滤器，用真的鼠标事件走一趟 ——
         QPushButton *probe = new QPushButton(QStringLiteral("按下看看"), &host);
         probe->setGeometry(10, 10, 120, 30);
@@ -588,6 +657,88 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
             check(allAligned && allFeedback,
                   "★★ ⑬ 四类真实按钮（分段条 / 左导航图标 / 胶囊 / 普通按钮）在 1.0x 与 1.5x 按下时文字图标包围框零偏移且保留底色反馈",
                   summary.trimmed());
+        }
+
+        // —— 输入框行尾图标按钮（下拉箭头 / 清除 × / 密码显隐眼睛）按下不叠压暗层 ——
+        {
+            QWidget iconHost;
+            iconHost.resize(360, 180);
+            auto *layout = new QVBoxLayout(&iconHost);
+
+            auto *verCombo = new QComboBox(&iconHost);
+            verCombo->setEditable(true);
+            verCombo->addItems({QStringLiteral("26.3"), QStringLiteral("26.2")});
+            verCombo->setCurrentIndex(-1);
+            verCombo->clearEditText();
+            QAction *arrowAction = Popups::attachComboChevron(verCombo, QStringLiteral("版本"));
+            layout->addWidget(verCombo);
+
+            auto *clearEdit = new QLineEdit(&iconHost);
+            clearEdit->setClearButtonEnabled(true);
+            clearEdit->setText(QStringLiteral("test"));
+            layout->addWidget(clearEdit);
+
+            auto *secretEdit = new AgentSecretEdit(&iconHost);
+            layout->addWidget(secretEdit);
+
+            iconHost.show();
+            QApplication::processEvents();
+
+            QToolButton *arrowBtn = nullptr;
+            for (QToolButton *b : verCombo->lineEdit()->findChildren<QToolButton *>(
+                     QString(), Qt::FindDirectChildrenOnly)) {
+                if (b->defaultAction() == arrowAction) {
+                    arrowBtn = b;
+                    break;
+                }
+            }
+            QToolButton *clearBtn = nullptr;
+            for (QToolButton *b : clearEdit->findChildren<QToolButton *>(
+                     QString(), Qt::FindDirectChildrenOnly)) {
+                if (b->isVisible()) {
+                    clearBtn = b;
+                    break;
+                }
+            }
+            QToolButton *eyeBtn = secretEdit->findChild<QToolButton *>();
+
+            const auto pressNoScrim = [](QToolButton *btn, bool checkPixels, QWidget *host) {
+                if (btn == nullptr || !btn->isVisible()) return false;
+                if (QWidget *parent = btn->parentWidget()) parent->setFocus(Qt::MouseFocusReason);
+                QApplication::processEvents();
+                const QPoint orig = btn->mapTo(host, QPoint(0, 0));
+                const QImage before = checkPixels ? host->grab(QRect(orig, btn->size())).toImage() : QImage();
+                const QPoint c(btn->width() / 2, btn->height() / 2);
+                QMouseEvent mp(QEvent::MouseButtonPress, QPointF(c), QPointF(btn->mapToGlobal(c)),
+                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(btn, &mp);
+                QEventLoop hold;
+                QTimer::singleShot(Anim::pressInMs() + 20, &hold, &QEventLoop::quit);
+                hold.exec();
+                QApplication::processEvents();
+                const bool noEffect = btn->graphicsEffect() == nullptr;
+                bool noDarkBlock = true;
+                if (checkPixels && !before.isNull()) {
+                    const QImage after = host->grab(QRect(orig, btn->size())).toImage();
+                    const QColor bg0 = before.pixelColor(2, 2);
+                    const QColor bg1 = after.pixelColor(2, 2);
+                    noDarkBlock = colorDistance(bg0, bg1) <= 4;
+                }
+                const QPoint outside(-50, -50);
+                QMouseEvent mr(QEvent::MouseButtonRelease, QPointF(outside), QPointF(btn->mapToGlobal(outside)),
+                               Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(btn, &mr);
+                QApplication::processEvents();
+                return noEffect && noDarkBlock;
+            };
+
+            const bool okArrow = pressNoScrim(arrowBtn, true, &iconHost);
+            const bool okClear = pressNoScrim(clearBtn, true, &iconHost);
+            const bool okEye = pressNoScrim(eyeBtn, false, &iconHost);
+            iconHost.hide();
+            check(okArrow && okClear && okEye,
+                  "★★ ⑬ 输入框行尾图标按钮（下拉箭头 / 清除 × / 密码显隐眼睛）按下不挂压暗效果、不出现加深块",
+                  QStringLiteral("箭头=%1 清除=%2 眼睛=%3").arg(okArrow ? 1 : 0).arg(okClear ? 1 : 0).arg(okEye ? 1 : 0));
         }
 
         // —— 换页那一发淡的是**一张定住的图**——

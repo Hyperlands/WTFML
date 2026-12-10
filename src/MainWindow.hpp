@@ -2947,6 +2947,9 @@ private:
     struct InstancePageRow {
         InstanceListRowText text;
         QString loaderLabel;
+        /// 这一行参与搜索的串（`InstanceFilter::textsFor()` 一次算好）。
+        /// 放在这里而不是每次敲键现算：`instanceDisplayGameVersion()` 要读版本 json。
+        QStringList searchTexts;
         QString instanceKey;
         QPixmap mark;
         QPixmap cover;

@@ -22,6 +22,16 @@ void runAgentEgressPolicyTests() {
         request.strictMode = strict;
         return AgentEgressPolicy::evaluate(request);
     };
+    const auto autoReads = [](Kind kind, const QString &path = {}, const QString &content = {},
+                              bool strict = false) {
+        Request request;
+        request.kind = kind;
+        request.relativePath = path;
+        request.content = content;
+        request.strictMode = strict;
+        request.autoApproveReads = true;
+        return AgentEgressPolicy::evaluate(request);
+    };
 
     check(decision(Kind::Log, QStringLiteral("logs/latest.log"), QStringLiteral("line")).decision ==
               Decision::Auto,
@@ -58,6 +68,34 @@ void runAgentEgressPolicyTests() {
     check(decision(Kind::CredentialFile, QStringLiteral(".env"), {}, true).decision ==
               Decision::Block,
           "外发：严格模式仍不放开凭据文件");
+
+    // 自动审批 / 完全访问档：实例内已脱敏的只读内容不再逐次确认；严格模式与凭据照旧。
+    check(autoReads(Kind::ConfigFile, QStringLiteral("config/a.toml")).decision == Decision::Auto,
+          "外发：自动审批档配置文件自动读取");
+    check(autoReads(Kind::FileNameList, QStringLiteral("mods")).decision == Decision::Auto,
+          "外发：自动审批档完整文件名清单自动读取");
+    check(autoReads(Kind::OtherText, QStringLiteral("notes.txt")).decision == Decision::Auto,
+          "外发：自动审批档其他文本自动读取");
+    check(autoReads(Kind::InstanceListFull).decision == Decision::Auto,
+          "外发：自动审批档完整实例列表自动读取");
+    check(autoReads(Kind::ConfigFile, QStringLiteral("config/a.toml"), {}, true).decision ==
+              Decision::Confirm,
+          "外发：严格模式压过自动审批档，配置文件仍逐次确认");
+    check(autoReads(Kind::FileNameList, QStringLiteral("mods"), {}, true).decision ==
+              Decision::Confirm,
+          "外发：严格模式压过自动审批档，文件名清单仍逐次确认");
+    check(autoReads(Kind::CredentialFile, QStringLiteral(".env")).decision == Decision::Block,
+          "外发：自动审批档也不放开凭据文件");
+    check(autoReads(Kind::Binary, QStringLiteral("mods/a.jar")).decision == Decision::Block,
+          "外发：自动审批档也不放开二进制");
+    {
+        const AgentEgressPolicy::Result redacted =
+            autoReads(Kind::ConfigFile, QStringLiteral("config/a.toml"),
+                      QStringLiteral("api_key = \"sk-abcdefghijklmnop\""));
+        check(redacted.decision == Decision::Auto && redacted.redactionHits >= 1 &&
+                  !redacted.redactedContent.contains(QStringLiteral("sk-abcdefghijklmnop")),
+              "外发：自动审批档放行的配置同样先脱敏", redacted.redactedContent);
+    }
 
     const auto log = decision(Kind::Log, QStringLiteral("logs/latest.log"),
                               QStringLiteral("password=super-secret-123\naccess_token=abcdefghijk"),
