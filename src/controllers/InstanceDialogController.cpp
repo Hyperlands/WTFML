@@ -564,7 +564,11 @@ void InstanceDialogController::startModAutoDownload(const QString &sourceId,
         return;
     }
     const VersionDisplayParts destParts = m_owner->m_versionManager->displayParts(destId);
-    const QString destGame = destParts.realVersion.isEmpty() ? destParts.id : destParts.realVersion;
+    // 目标实例的游戏版本要拿去平台筛版本：`displayParts().realVersion` 那一格只有我们的安装器
+    // 会写，PCL / HMCL 合并出来的实例是空的，拿目录名顶上去就是拿一个不是版本号的串去筛，一条
+    // 都筛不出来。`instanceGameVersion()` 才是「这个实例基于哪个原版」的出处（装依赖那条路用的
+    // 也是它），认不出来就回空串。
+    const QString destGame = m_owner->m_versionManager->instanceGameVersion(destId);
     const QString destLoader =
         InstancePagesController::loaderName(destParts, m_owner->m_versionManager);
     if (destGame.trimmed().isEmpty()) {
