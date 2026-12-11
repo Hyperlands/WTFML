@@ -6,6 +6,7 @@
 #include "MainWindow.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "MainWindowUI.hpp"
+#include "settings/LauncherSettings.hpp"
 #include "Animations.hpp"
 #include "InlineMessage.hpp"
 #include "Theme.hpp"
@@ -91,6 +92,13 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
         Theme::apply(app);
         // 写入带整合包封面的 ATM10 与 create 实例，经真 MainWindow::updateHomeRecent() 刷新主页实例带。
+        // 「收藏 / 上次游玩」两项的出厂默认是 0（隐藏）：这张样张要看到实例带，就在窗口自己那份
+        // 设置里显式放开到上限 —— 必须改窗口持有的那一份，另起一个 LauncherSettings 只落盘、
+        // 窗口读的还是它构造时加载的值。
+        if (auto *settings = window.findChild<LauncherSettings *>()) {
+            settings->setHomeFavoriteCount(kHomeQuickMaxCount);
+            settings->setHomeRecentCount(kHomeQuickMaxCount);
+        }
         const QString atmId = QStringLiteral("All the Mods 10-8.6");
         const QString atmDir = AppPaths::versionDir(atmId);
         QDir().mkpath(atmDir);

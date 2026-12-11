@@ -480,8 +480,10 @@ private:
     QString m_lastSelectedVersion;
     /// 界面语言档位（`system` / `zh_CN` / `en`）。见上面那一节。
     QString m_language;
-    int m_homeFavoriteCount = 3;
-    int m_homeRecentCount = 3;
+    /// 出厂默认**隐藏**（0）：主页实例带默认不摆「收藏 / 上次游玩」的卡片，
+    /// 设置页那两个数量显示「隐藏」。用户自己调大才摆。
+    int m_homeFavoriteCount = 0;
+    int m_homeRecentCount = 0;
     bool m_homeQuickCollapsed = false;
     QStringList m_folders;
     QString m_currentFolder;
