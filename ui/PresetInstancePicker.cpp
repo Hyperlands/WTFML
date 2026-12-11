@@ -4,6 +4,7 @@
  */
 
 #include "PresetInstancePicker.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "ListRowDelegate.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -34,17 +35,13 @@ PresetInstancePicker::PresetInstancePicker(QList<Instance> instances, Loader loa
 
     auto *top = new QHBoxLayout;
     m_instances = new QComboBox(this);
-    m_instances->setProperty("wtfmlLargeSearch", true);
     for (const Instance &instance : instances) m_instances->addItem(instance.name, instance.id);
     m_instances->setMinimumWidth(220);
     top->addWidget(new QLabel(tr("实例"), this));
     top->addWidget(m_instances, 1);
     layout->addLayout(top);
 
-    m_search = new QLineEdit(this);
-    m_search->setPlaceholderText(searchPlaceholder);
-    m_search->setClearButtonEnabled(true);
-    m_search->setProperty("wtfmlLargeSearch", true);
+    m_search = MainWindowPageLayout::makeSearchEdit(this, QString(), searchPlaceholder);
     layout->addWidget(m_search);
 
     m_list = new QListWidget(this);

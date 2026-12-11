@@ -1,4 +1,5 @@
 #include "PresetOptionsEditor.hpp"
+#include "MainWindowPageLayout.hpp"
 #include <QCoreApplication>
 #include "DesignDefaults.hpp"
 #include "Theme.hpp"
@@ -514,12 +515,9 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
     : QDialog(parent), m_mode(mode) {
     setWindowTitle(QCoreApplication::translate("PresetOptionsEditor", "编辑游戏设置预设")); resize(600, 440);
     auto *layout = new QVBoxLayout(this);
-    auto *search = new QLineEdit(this);
-    search->setObjectName("presetOptionsSearch");
-    search->setPlaceholderText(mode == Mode::Keys
-        ? QCoreApplication::translate("PresetOptionsEditor", "搜索操作或按键")
-        : QCoreApplication::translate("PresetOptionsEditor", "搜索设置"));
-    search->setClearButtonEnabled(true);
+    auto *search = MainWindowPageLayout::makeSearchEdit(this, QStringLiteral("presetOptionsSearch"),
+        mode == Mode::Keys ? QCoreApplication::translate("PresetOptionsEditor", "搜索操作或按键")
+                           : QCoreApplication::translate("PresetOptionsEditor", "搜索设置"));
     layout->addWidget(search);
     const bool paired = mode == Mode::Options;
     auto *pairedTable = paired ? new PairedOptionsTable(this) : nullptr;

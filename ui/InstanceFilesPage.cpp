@@ -3,6 +3,7 @@
  * @brief InstanceFilesPage 的实现（见 .hpp 里那段"六页共用一个形状"）。
  */
 #include "InstanceFilesPage.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "ItemViewContextMenu.hpp"
 #include "../ui/ShellOpenWith.hpp"
 #include <QFileInfo>
@@ -65,13 +66,10 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
         auto *row = new QHBoxLayout(m_searchRow);
         row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(8);
-        m_search = new QLineEdit(m_searchRow);
-        m_search->setObjectName(searchEditName());
-        m_search->setPlaceholderText(searchPlaceholder());
+        m_search = MainWindowPageLayout::makeSearchEdit(m_searchRow, searchEditName(), searchPlaceholder());
         // 有个"清除"小叉（和「配置文件」那一页左边的条目筛选同一个写法）：这一条是
         // **立刻生效**的筛选，而筛完之后那一格按「刷新」是清不掉的（刷新只重读目录）
         // —— 没有小叉的话用户得自己全选删掉，而那正是"以为筛坏了"的那一刻。
-        m_search->setClearButtonEnabled(true);
         // 立刻生效，不走延时器：它只是把行重列一遍，不读盘、不改正文（和 ConfigFileEditorPage
         // 里那条条目筛选同理）。一个目录几十上百条，重建的代价当场就回来了。
         connect(m_search, &QLineEdit::textChanged, this,

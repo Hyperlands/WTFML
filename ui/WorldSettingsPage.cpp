@@ -6,6 +6,7 @@
  */
 
 #include "WorldSettingsPage.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "InputSizing.hpp"
 #include "SettingsPageParts.hpp"
 
@@ -379,11 +380,8 @@ WorldSettingsPage::WorldSettingsPage(QWidget *parent) : QWidget(parent) {
     // 小标题比上面那几行的标签长一点（「世界设置（游戏规则）」），左边那一栏放不下就让它
     // 自己撑开 —— 这一行是"另起一段"，不和上面那四格的标签对齐。
     rulesRow->addWidget(rulesLabel);
-    m_ruleFilter = new QLineEdit(m_fileBody);
+    m_ruleFilter = MainWindowPageLayout::makeSearchEdit(m_fileBody, ruleFilterName(), ruleFilterPlaceholder());
     InputSizing::longValue(m_ruleFilter, "搜索框：筛选规则名，关键词长度不定");  // i18n-ignore
-    m_ruleFilter->setObjectName(ruleFilterName());
-    m_ruleFilter->setPlaceholderText(ruleFilterPlaceholder());
-    m_ruleFilter->setClearButtonEnabled(true);
     // 改字之后**等手停下来**再摆（见 kRuleFilterDelayMs 那一段 ★）：`setWorld()` 里那一发
     // `clear()` 也会走到这儿，所以那边摆完内容要再把计时器停一次（不然会白重摆一遍）。
     m_ruleFilterTimer = new QTimer(this);

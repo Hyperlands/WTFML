@@ -4,6 +4,7 @@
  */
 
 #include "ServerConsolePage.hpp"
+#include "MainWindowPageLayout.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
 
@@ -80,10 +81,7 @@ ServerConsolePage::ServerConsolePage(QWidget *parent) : QDialog(parent) {
         auto *layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(8);
-        m_searchEdit = new QLineEdit(row);
-        m_searchEdit->setObjectName(searchEditName());
-        m_searchEdit->setPlaceholderText(searchPlaceholderText());
-        m_searchEdit->setClearButtonEnabled(true);
+        m_searchEdit = MainWindowPageLayout::makeSearchEdit(row, searchEditName(), searchPlaceholderText());
         InputSizing::longValue(m_searchEdit, QStringLiteral("搜索框：筛选日志行，关键词长度不定"));  // i18n-ignore
         m_searchEdit->setToolTip(
             QCoreApplication::translate("ServerConsolePage", "只筛选当前显示的行；「导出日志…」仍导出完整日志。"));

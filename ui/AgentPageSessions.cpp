@@ -261,7 +261,6 @@ void AgentPage::beginTitleRename() {
     edit->setObjectName(QStringLiteral("agentTitleRenameEdit"));
     edit->setAccessibleName(QCoreApplication::translate("AgentPage", "会话标题"));
     edit->setFont(m_title->font());
-    edit->setFixedHeight(32);
     edit->setMinimumWidth(0);
     edit->setMaximumWidth(420);
     edit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);

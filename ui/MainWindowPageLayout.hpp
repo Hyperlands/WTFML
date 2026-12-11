@@ -219,12 +219,16 @@ void markSurface(QWidget *widget, const QString &value);
 
 void markTextRole(QWidget *label, const QString &value);
 
-/// 搜索框左边那枚放大镜（跟着主题重新着色）。
-void addSearchIcon(QLineEdit *edit);
+/// 实例页 / 服务端页 / 预设管理页筛选行右端那个搜索框的宽度。
+inline constexpr int kListFilterSearchWidth = 280;
+/// 搜索 / 筛选框的**唯一入口**：左边一枚跟着主题着色的放大镜，默认带清除小叉，高度不写
+/// （应用级 QSS 给 `Theme::inputHeight()`，和同排的按钮、筛选片上下齐平）。页面别再自己
+/// `new QLineEdit` 当搜索框、别给它写高度；@p name 为空就不设 objectName。
+/// @p clearButton 只在页面有写明的理由时传 false（例如下载页：旁边已有「清空条件」）。
+QLineEdit *makeSearchEdit(QWidget *parent, const QString &name, const QString &placeholder, bool clearButton = true);
 /// 把搜索框的最小宽取成「占位字实测宽 + 图标与清除钮的留白」，夹在 [lo, hi]：中文占位短，落在 @p lo；
 /// 英文占位长，放宽到放得下（上限 @p hi），不再被省略号截断。
 void fitSearchWidth(QLineEdit *edit, int lo, int hi);
-QLineEdit *makeListFilterSearch(QWidget *parent, const QString &name, const QString &placeholder);
 
 void styleSidebarList(QListWidget *list);
 

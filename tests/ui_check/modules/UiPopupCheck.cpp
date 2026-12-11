@@ -3,6 +3,7 @@
 #include "AgentPage.hpp"
 #include "AgentPageParts.hpp"
 #include "GlassPopover.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "ElidedLabel.hpp"
 #include "PresetManagePage.hpp"
@@ -12,6 +13,7 @@
 #include <QTreeWidget>
 
 #include <QElapsedTimer>
+#include <memory>
 #include <QEventLoop>
 #include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
@@ -907,7 +909,6 @@ int UiPopupCheck(QApplication &app) {
         QApplication::processEvents();
 
         // 长列表：顶上多一条搜索框，键入只留匹配项。
-        longCombo->setProperty("wtfmlLargeSearch", true);
         longCombo->showPopup();
         QApplication::processEvents();
         QAbstractItemView *longView = longCombo->view();
@@ -916,8 +917,8 @@ int UiPopupCheck(QApplication &app) {
                            ? longPopup->findChild<QLineEdit *>(QStringLiteral("wtfmlPopupSearch"))
                            : nullptr;
         expect(search != nullptr, "长列表（45 项）顶上有一条搜索框");
-        expect(search && search->height() >= Theme::inputHeight() + 4,
-               "实例选择的下拉搜索框高于标准输入框",
+        expect(search && search->height() == Theme::inputHeight(),
+               "长列表弹层的搜索框和标准输入框同高（页面不另给高度）",
                QStringLiteral("高度 %1 / 最小高度 %2").arg(search ? search->height() : 0)
                    .arg(search ? search->minimumHeight() : 0));
         // 弹层搜索框是弹层容器的子控件（不是 QComboBox 直接子控件），必须保留普通输入框的底色与内边距，
@@ -935,8 +936,9 @@ int UiPopupCheck(QApplication &app) {
             if (hadFocus) search->setFocus(Qt::PopupFocusReason);
             QApplication::processEvents();
 
-            QLineEdit refEdit;
-            refEdit.setProperty("wtfmlLargeSearch", true);
+            // 参考框走同一个工厂（放大镜占的左内距一样），只比底色与内边距。
+            std::unique_ptr<QLineEdit> refOwner(MainWindowPageLayout::makeSearchEdit(nullptr, QString(), QString()));
+            QLineEdit &refEdit = *refOwner;
             refEdit.setFocusPolicy(Qt::NoFocus);
             refEdit.resize(search->size());
             refEdit.ensurePolished();

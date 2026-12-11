@@ -310,10 +310,8 @@ void MainWindowUI::setupDownloadGamePage() {
     auto *versionFilterLayout = new QHBoxLayout(versionFilterBar);
     versionFilterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     versionFilterLayout->setSpacing(10);
-    versionFilterEdit = new QLineEdit(versionFilterBar);
-    versionFilterEdit->setObjectName(versionFilterEditName());
-    versionFilterEdit->setPlaceholderText(versionFilterPlaceholderText());
-    addSearchIcon(versionFilterEdit);
+    // 不开清除小叉：理由同模组那一栏的搜索框（见 setupDownloadResourcePages() 里那段 NOTE）。
+    versionFilterEdit = makeSearchEdit(versionFilterBar, versionFilterEditName(), versionFilterPlaceholderText(), false);
     versionFilterLayout->addWidget(versionFilterEdit, 1);
     versionFilterHint = new QLabel(versionFilterBar);
     versionFilterHint->setObjectName(versionFilterHintName());
@@ -803,10 +801,8 @@ void MainWindowUI::setupDownloadServerPage() {
     auto *filterLayout = new QHBoxLayout(filterBar);
     filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     filterLayout->setSpacing(10);
-    auto *search = new QLineEdit(filterBar);
-    search->setObjectName(QStringLiteral("serverVersionFilter"));
-    search->setPlaceholderText(versionFilterPlaceholderText());
-    addSearchIcon(search);
+    // 不开清除小叉：同游戏版本那一格。
+    auto *search = makeSearchEdit(filterBar, QStringLiteral("serverVersionFilter"), versionFilterPlaceholderText(), false);
     fitSearchWidth(search, 0, 360);
     filterLayout->addWidget(search, 1);
     auto *hint = new QLabel(filterBar);
@@ -1047,11 +1043,8 @@ void MainWindowUI::setupDownloadResourcePages() {
         // **共用的一颗**、摆在左栏顶上，见 setupUi 里那一句（那一颗有两件事
         // 只有那一层知道：左栏是共用的，而"从实例进来的"这件事本来就与哪一栏无关）。
 
-        auto *search = new QLineEdit(filterRow);
-        search->setObjectName(downloadSearchEditName(categoryKey));
-        search->setPlaceholderText(downloadSearchHint(i));
+        auto *search = makeSearchEdit(filterRow, downloadSearchEditName(categoryKey), downloadSearchHint(i), false);
         InputSizing::longValue(search, "搜索框：关键词长度不定，占满筛选行");  // i18n-ignore
-        addSearchIcon(search);
         filterTop->addWidget(search, 1);
 
         // 四个下拉框共用一套竖设置：宽度按**内容**算（`AdjustToContents`）—— 框里最长那一项

@@ -1,4 +1,5 @@
 #include "ResourcePackPage.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "Theme.hpp"
 #include <QAbstractItemModel>
 #include <QDragMoveEvent>
@@ -18,10 +19,7 @@ ResourcePackPage::ResourcePackPage(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     auto *top = new QHBoxLayout;
-    m_search = new QLineEdit(this);
-    m_search->setObjectName(QStringLiteral("resourcePackSearch"));
-    m_search->setPlaceholderText(tr("搜索可用资源包名称或描述"));
-    m_search->setClearButtonEnabled(true);
+    m_search = MainWindowPageLayout::makeSearchEdit(this, QStringLiteral("resourcePackSearch"), tr("搜索可用资源包名称或描述"));
     top->addWidget(m_search, 1);
     auto *refresh = new QPushButton(tr("刷新"), this);
     refresh->setObjectName(QStringLiteral("resourcePackRefresh"));

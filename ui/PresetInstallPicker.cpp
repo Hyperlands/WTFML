@@ -178,10 +178,9 @@ QLineEdit *addPageTop(QVBoxLayout *layout, QWidget *page, const QString &title, 
     row->addWidget(label, 1);
     QLineEdit *search = nullptr;
     if (searchable) {
-        search = new QLineEdit(page);
-        search->setPlaceholderText(QObject::tr("搜索预设"));
+        // 不开清除小叉：抽屉里预设少，一眼就能删掉几个字；小叉会挤掉这一格本就只有 220 的宽。
+        search = MainWindowPageLayout::makeSearchEdit(page, QString(), QObject::tr("搜索预设"), false);
         search->setFixedWidth(220);
-        MainWindowPageLayout::addSearchIcon(search);
         row->addWidget(search);
     }
     layout->addLayout(row);

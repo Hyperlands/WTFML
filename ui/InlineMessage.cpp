@@ -5,6 +5,7 @@
  */
 
 #include "InlineMessage.hpp"
+#include "MainWindowPageLayout.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -443,10 +444,7 @@ QListWidget *InlineMessageBox::setList(const QStringList &items, int initialRow,
     }
     const bool withSearch = !searchTexts.isEmpty();
     if (withSearch && m_listSearch == nullptr) {
-        m_listSearch = new QLineEdit(this);
-        m_listSearch->setObjectName(listSearchName());
-        m_listSearch->setPlaceholderText(tr("搜索"));
-        m_listSearch->setClearButtonEnabled(true);
+        m_listSearch = MainWindowPageLayout::makeSearchEdit(this, listSearchName(), tr("搜索"));
         m_listSearch->setFixedWidth(OverlayHost::promptContentWidth());
         // 搜索行放在列表**上面**：调用方给的 items 顺序就是原表顺序，过滤只改可见性。
         layout->insertWidget(layout->indexOf(m_list), m_listSearch);

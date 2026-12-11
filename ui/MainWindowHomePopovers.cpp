@@ -236,12 +236,8 @@ public:
         auto *box = new QVBoxLayout(this);
         box->setContentsMargins(0, 0, 0, 0);
         box->setSpacing(4);
-        m_search = new QLineEdit(this);
-        m_search->setObjectName(QStringLiteral("homePickerSearch"));
-        m_search->setPlaceholderText(QCoreApplication::translate("MainWindowUI", "搜索实例"));
-        m_search->setClearButtonEnabled(true);
-        m_search->setFixedHeight(34);
-        addSearchIcon(m_search);
+        m_search = makeSearchEdit(this, QStringLiteral("homePickerSearch"),
+                                  QCoreApplication::translate("MainWindowUI", "搜索实例"));
         box->addWidget(m_search);
         m_list = new QListWidget(this);
         m_list->setObjectName(QStringLiteral("homePickerInstanceList"));

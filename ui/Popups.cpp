@@ -9,6 +9,7 @@
  */
 
 #include "Popups.hpp"
+#include "MainWindowPageLayout.hpp"
 
 #include "Animations.hpp"
 #include "ElidedLabel.hpp"
@@ -1251,11 +1252,7 @@ private:
         }
         if (m_search.isNull()) {
             auto *popup = m_popup.data();
-            m_search = new QLineEdit(popup);
-            m_search->setObjectName(QStringLiteral("wtfmlPopupSearch"));
-            m_search->setPlaceholderText(QObject::tr("搜索…"));
-            m_search->setClearButtonEnabled(true);
-            if (m_combo->property("wtfmlLargeSearch").toBool()) m_search->setProperty("wtfmlLargeSearch", true);
+            m_search = MainWindowPageLayout::makeSearchEdit(popup, QStringLiteral("wtfmlPopupSearch"), QObject::tr("搜索…"));
             m_search->installEventFilter(this);
             if (auto *layout = qobject_cast<QBoxLayout *>(popup->layout())) {
                 layout->insertWidget(0, m_search);

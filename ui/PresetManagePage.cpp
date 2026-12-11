@@ -111,17 +111,15 @@ private:
 class InstanceChoicePopover final : public GlassPopover {
 public:
     explicit InstanceChoicePopover(QComboBox *combo)
-        : GlassPopover(combo), m_combo(combo), m_search(new QLineEdit(this)),
+        : GlassPopover(combo), m_combo(combo),
+          m_search(makeSearchEdit(this, QStringLiteral("presetInstanceChoiceSearch"),
+                                  QCoreApplication::translate("PresetManagePage", "搜索实例"))),
           m_list(new QListView(this)), m_matches(new InstanceSearchProxy(this)) {
         setObjectName(QStringLiteral("presetInstanceChoicePopover"));
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(10, 10, 10, 10);
         layout->setSpacing(6);
-        m_search->setObjectName(QStringLiteral("presetInstanceChoiceSearch"));
-        const QString searchHint = QCoreApplication::translate("PresetManagePage", "搜索实例");
-        m_search->setAccessibleName(searchHint);
-        m_search->setPlaceholderText(searchHint);
-        m_search->setClearButtonEnabled(true);
+        m_search->setAccessibleName(m_search->placeholderText());
         layout->addWidget(m_search);
 
         m_matches->setSourceModel(combo->model());
@@ -381,10 +379,12 @@ void PresetManagePage::buildListLayer() {
     chipScroll->setFrameShape(QFrame::NoFrame);
     chipScroll->setFocusPolicy(Qt::NoFocus);
     chipScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    chipScroll->setFixedHeight(Theme::chipHeight());
+    // 滚动区和右边的搜索框一样高（inputHeight），筛选片上下各让 1px 竖直居中：两者看得见的底才齐平。
+    constexpr int chipInset = (Theme::inputHeight() - Theme::actionHeight()) / 2;
+    chipScroll->setFixedHeight(Theme::inputHeight());
     auto *chipRow = new QWidget;
     m_chipRow = new QHBoxLayout(chipRow);
-    m_chipRow->setContentsMargins(0, 0, 0, 0);
+    m_chipRow->setContentsMargins(0, chipInset, 0, chipInset);
     m_chipRow->setSpacing(kCategoryChipSpacing);
     m_chipRow->setSizeConstraint(QLayout::SetFixedSize);
     chipScroll->setWidget(chipRow);
@@ -395,10 +395,11 @@ void PresetManagePage::buildListLayer() {
     // 横向有溢出时才给滚动条留高度，分类按钮和搜索框仍在同一水平线上。
     auto *chipBar = chipScroll->horizontalScrollBar();
     connect(chipBar, &QScrollBar::rangeChanged, chipScroll, [chipScroll, chipBar](int min, int max) {
-        chipScroll->setFixedHeight(Theme::chipHeight() + (max > min ? chipBar->sizeHint().height() : 0));
+        chipScroll->setFixedHeight(Theme::inputHeight() + (max > min ? chipBar->sizeHint().height() : 0));
     });
 
-    m_searchEdit = makeListFilterSearch(filterBox, QStringLiteral("presetSearchEdit"), tr("搜索名称或说明"));
+    m_searchEdit = makeSearchEdit(filterBox, QStringLiteral("presetSearchEdit"), tr("搜索名称或说明"));
+    m_searchEdit->setFixedWidth(kListFilterSearchWidth);
     fitSearchWidth(m_searchEdit, 0, m_searchEdit->maximumWidth());
     filterLayout->addWidget(m_searchEdit, 0, Qt::AlignTop);
     layout->addWidget(filterBox);

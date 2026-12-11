@@ -1896,8 +1896,8 @@ QWidget *MainWindowUI::setupInstancePage() {
             auto *row = new QHBoxLayout(instanceFilterRow);
             row->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
             row->setSpacing(kFilterRowSpacing);
-            instanceSearchEdit = makeListFilterSearch(instanceFilterRow, instanceSearchName(),
-                                                        instanceSearchPlaceholder());
+            instanceSearchEdit = makeSearchEdit(instanceFilterRow, instanceSearchName(), instanceSearchPlaceholder());
+            instanceSearchEdit->setFixedWidth(kListFilterSearchWidth);
 
             // 四颗 chip **全都建着**（和下载页左栏那六个分类、文件页那四颗筛子同一套做法）：
             // 会变的是"露不露"和"亮不亮"，不是"有没有这一颗"—— 建/不建会让"这一页该有什么"
@@ -2127,8 +2127,9 @@ QWidget *MainWindowUI::setupInstancePage() {
             serverFilters->addWidget(chip);
         }
         serverFilters->addStretch(1);
-        serverSearchEdit = makeListFilterSearch(serverFilterRow, serverSearchName(),
+        serverSearchEdit = makeSearchEdit(serverFilterRow, serverSearchName(),
             QCoreApplication::translate("MainWindowUI", "搜索服务端名称、版本号或类型"));
+        serverSearchEdit->setFixedWidth(kListFilterSearchWidth);
         serverFilters->addWidget(serverSearchEdit);
         serverLayout->addWidget(serverFilterRow);
 

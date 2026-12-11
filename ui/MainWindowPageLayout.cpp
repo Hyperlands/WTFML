@@ -160,13 +160,18 @@ void markTextRole(QWidget *label, const QString &value) {
     label->setProperty(name.constData(), value);
 }
 
-void addSearchIcon(QLineEdit *edit) {
+QLineEdit *makeSearchEdit(QWidget *parent, const QString &name, const QString &placeholder, bool clearButton) {
+    auto *edit = new QLineEdit(parent);
+    if (!name.isEmpty()) edit->setObjectName(name);
+    edit->setPlaceholderText(placeholder);
+    edit->setClearButtonEnabled(clearButton);
     QAction *glass = edit->addAction(QIcon(), QLineEdit::LeadingPosition);
     const auto tint = [glass] {
         glass->setIcon(VersionIcons::line(QStringLiteral("search"), 16, Theme::tokens().secondary));
     };
     tint();
     Theme::follow(edit, tint);
+    return edit;
 }
 
 void fitSearchWidth(QLineEdit *edit, int lo, int hi) {
@@ -174,18 +179,6 @@ void fitSearchWidth(QLineEdit *edit, int lo, int hi) {
     const int wanted = QFontMetrics(font).horizontalAdvance(edit->placeholderText()) + 64;
     edit->setMinimumWidth(qBound(lo, wanted, hi));
     if (edit->maximumWidth() < edit->minimumWidth()) edit->setMaximumWidth(edit->minimumWidth());
-}
-
-QLineEdit *makeListFilterSearch(QWidget *parent, const QString &name, const QString &placeholder) {
-    auto *edit = new QLineEdit(parent);
-    edit->setObjectName(name);
-    edit->setPlaceholderText(placeholder);
-    edit->setClearButtonEnabled(true);
-    edit->setFixedWidth(280);
-    edit->setFixedHeight(Theme::chipHeight());
-    edit->setProperty("wtfmlChipHeight", true);
-    addSearchIcon(edit);
-    return edit;
 }
 
 // 侧栏列表与容器共用一层底色；代理绘制选中/悬停时也拿相同的 Base，避免白色内框。

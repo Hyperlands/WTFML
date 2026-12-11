@@ -1,5 +1,6 @@
 // Maintenance/creation pages, file inspection and transfer/upgrade presentation.
 #include "InstanceSettingsDialog.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "ItemViewContextMenu.hpp"
 #include <QCoreApplication>
 #include "ResourcePackPage.hpp"
@@ -517,10 +518,8 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                 auto *refresh = action(tr("刷新"), [this, key]() { refreshLifecycleFiles(key); });
                 Theme::markRefreshButton(refresh);  // F5 认它
             }
-            auto *search = new QLineEdit(page);
-            search->setObjectName(QStringLiteral("instanceLifecycleSearch_%1").arg(key));
-            search->setPlaceholderText(tr("搜索文件名或路径（空格分隔多个关键词）"));
-            search->setClearButtonEnabled(true);
+            auto *search = MainWindowPageLayout::makeSearchEdit(page, QStringLiteral("instanceLifecycleSearch_%1").arg(key),
+                                                                tr("搜索文件名或路径（空格分隔多个关键词）"));
             addStaticWidget(search);
             auto *result = new QLabel(page);
             result->setObjectName(QStringLiteral("instanceLifecycleResult_%1").arg(key));

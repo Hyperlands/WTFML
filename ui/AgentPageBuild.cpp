@@ -6,6 +6,7 @@
  */
 
 #include "AgentPage.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "AgentPageParts.hpp"
 
 #include "AgentComposer.hpp"
@@ -498,19 +499,8 @@ void AgentPage::buildDrawer() {
     sideLayout->addWidget(sideHeadBox);
     sideLayout->addSpacing(8);
 
-    m_search = new QLineEdit(m_sidebar);
-    m_search->setObjectName(QStringLiteral("agentSessionSearch"));
-    m_search->setPlaceholderText(QCoreApplication::translate("AgentPage", "搜索会话"));
-    m_search->setClearButtonEnabled(true);
-    m_search->setFixedHeight(34);
-    {
-        QAction *glass = m_search->addAction(QIcon(), QLineEdit::LeadingPosition);
-        const auto tint = [glass] {
-            glass->setIcon(VersionIcons::line(QStringLiteral("search"), 16, Theme::tokens().secondary));
-        };
-        tint();
-        Theme::follow(m_search, tint);
-    }
+    m_search = MainWindowPageLayout::makeSearchEdit(m_sidebar, QStringLiteral("agentSessionSearch"),
+                                                    QCoreApplication::translate("AgentPage", "搜索会话"));
     Theme::addScrollGutterAligned(sideLayout, m_search);
     sideLayout->addSpacing(4);
 

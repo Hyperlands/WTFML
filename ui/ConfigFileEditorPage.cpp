@@ -6,6 +6,7 @@
  * （本文件里唯一一处自己画的控件），以及 Esc 那一颗得在这一层接住的原因。
  */
 #include "ConfigFileEditorPage.hpp"
+#include "MainWindowPageLayout.hpp"
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -368,10 +369,7 @@ ConfigFileEditorPage::ConfigFileEditorPage(QWidget *parent) : QWidget(parent) {
     panelColumn->setContentsMargins(0, 0, 0, 0);
     panelColumn->setSpacing(6);
 
-    m_indexFilter = new QLineEdit(m_indexPanel);
-    m_indexFilter->setObjectName(indexFilterName());
-    m_indexFilter->setPlaceholderText(indexFilterPlaceholder());
-    m_indexFilter->setClearButtonEnabled(true);
+    m_indexFilter = MainWindowPageLayout::makeSearchEdit(m_indexPanel, indexFilterName(), indexFilterPlaceholder());
     // 筛选**立刻**生效（不走那台 250 ms 的延时器）：它只是在树上藏几行，不改任何正文，
     // 也就没有"每敲一个字扫全文"那个代价。
     connect(m_indexFilter, &QLineEdit::textChanged, this, [this] { applyIndexFilter(); });

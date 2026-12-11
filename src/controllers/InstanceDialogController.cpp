@@ -1,4 +1,5 @@
 #include "controllers/PresetController.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "presets/PresetModInstaller.hpp"
 #include <algorithm>
 #include <QCoreApplication>
@@ -128,9 +129,7 @@ void showSchematicDetails(OverlayHost *overlay, QWidget *parent, const QString &
     auto *summary = new QLabel(QObject::tr("正在读取原理图方块统计…"), &detail);
     summary->setWordWrap(true);
     layout->addWidget(summary);
-    auto *search = new QLineEdit(&detail);
-    search->setPlaceholderText(QObject::tr("搜索方块名称或 ID，例如石头 / minecraft:stone"));
-    search->setClearButtonEnabled(true);
+    auto *search = MainWindowPageLayout::makeSearchEdit(&detail, QString(), QObject::tr("搜索方块名称或 ID，例如石头 / minecraft:stone"));
     layout->addWidget(search);
     auto *table = new QTableWidget(0, 2, &detail);
     table->setObjectName(QStringLiteral("schematicBlockCounts"));

@@ -212,14 +212,11 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     headLayout->addWidget(settingsTabs);
     headLayout->addStretch(1);
 
-    auto *search = new QLineEdit(headInner);
-    search->setObjectName(settingsSearchEditName());
-    search->setPlaceholderText(QCoreApplication::translate("MainWindowSettingsPage", "搜索设置"));
-    search->setClearButtonEnabled(true);
+    auto *search = makeSearchEdit(headInner, settingsSearchEditName(),
+                                  QCoreApplication::translate("MainWindowSettingsPage", "搜索设置"));
     search->setMinimumWidth(120);
     search->setMaximumWidth(240);
     search->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    addSearchIcon(search);
     headLayout->addWidget(search);
     pageLayout->addWidget(header);
 

@@ -5,6 +5,7 @@
  */
 
 #include "GameLogWindow.hpp"
+#include "MainWindowPageLayout.hpp"
 
 // WheelGuard 住在 MainWindowUI.hpp 里（和 AccountSkinDialog.cpp / InstanceSettingsDialog.cpp
 // 一样，直接引那一份，不为一个三十行的小类再开一个头文件）。
@@ -428,11 +429,8 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
     // 和档位筛选**同时**生效（`RuntimeOutputModel::matches()` 里是交集）：用户既可能
     // "只看 ERROR"，也可能"在全部里找某一串"。搜索只影响**视图**，模型留着全部（导出的
     // 那两份仍然走 `allLogText()` / `logTextFrom()`，不会被搜索框吃掉）。
-    m_searchEdit = new QLineEdit(this);
-    m_searchEdit->setObjectName(searchEditName());
-    m_searchEdit->setPlaceholderText(searchPlaceholderText());
+    m_searchEdit = MainWindowPageLayout::makeSearchEdit(this, searchEditName(), searchPlaceholderText());
     m_searchEdit->setToolTip(searchTooltip());
-    m_searchEdit->setClearButtonEnabled(true);
     connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_model.setSearchText(text);
         rebuildView();

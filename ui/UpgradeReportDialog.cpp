@@ -4,6 +4,7 @@
  */
 
 #include "UpgradeReportDialog.hpp"
+#include "MainWindowPageLayout.hpp"
 
 #include "RowActivation.hpp"
 #include "Theme.hpp"
@@ -101,10 +102,7 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     root->setSpacing(10);
 
     auto *tools = new QHBoxLayout;
-    m_search = new QLineEdit(this);
-    m_search->setObjectName(searchName());
-    m_search->setPlaceholderText(tr("搜索模组名或依据"));
-    m_search->setClearButtonEnabled(true);
+    m_search = MainWindowPageLayout::makeSearchEdit(this, searchName(), tr("搜索模组名或依据"));
     m_bucket = new QComboBox(this);
     m_bucket->setObjectName(bucketFilterName());
     m_bucket->addItem(tr("全部"), -1);
