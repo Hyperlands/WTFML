@@ -519,7 +519,9 @@ QString AuthlibClient::ensureAgentJar(QNetworkAccessManager *manager, QString *e
     // 盘上那份先按哈希认：改过 / 下了一半的文件都不能拿去当 agent。
     {
         QFile existing(path);
-        if (existing.exists() && existing.open(QIODevice::ReadOnly)) {
+        // 先按大小挡一道：盘上那个位置放着一个大文件时（不是我们下的），整份读进内存算哈希
+        // 没有任何意义 —— 超过上限的一律当"不是这个版本的 agent"，重新下载。
+        if (existing.exists() && existing.size() <= kMaxAgentBytes && existing.open(QIODevice::ReadOnly)) {
             const QByteArray digest =
                 QCryptographicHash::hash(existing.readAll(), QCryptographicHash::Sha256).toHex();
             if (digest == want) {
