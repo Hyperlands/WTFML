@@ -544,7 +544,10 @@ void runModpackCompletionTests(const QString &sandbox) {
             check(indexHits >= 1 && officialHits >= 1,
                   QStringLiteral("ZG13 镜像的索引地址被请求 %1 次、官方地址 %2 次")
                       .arg(indexHits).arg(officialHits));
-            const QString landed = AppPaths::assetsDir() + QStringLiteral("/indexes/17.json");
+            // 索引按内容落盘：product 把 version.json 记的 sha1 拼进文件名（AssetNames::storedIndexId），
+            // 「17」只是联网用的官方编号，不再是本地文件名。
+            const QString landed = AppPaths::assetsDir() + QStringLiteral("/indexes/wtfml-sha1-") +
+                                   hash(indexBytes) + QStringLiteral(".json");
             check(QFileInfo(landed).isFile() && QFileInfo(landed).size() == indexBytes.size() &&
                       DownloadManager::calculateFileSha1(landed) == hash(indexBytes),
                   "ZG13 退回官方取回的索引按 version.json 记的 sha1/size 落盘",
@@ -635,7 +638,8 @@ void runModpackCompletionTests(const QString &sandbox) {
             });
             loop.exec();
             check(done && succeeded, "ZG14 assets 是目录联接时整合包导入成功", text);
-            const QString landedIndex = AppPaths::assetsDir() + QStringLiteral("/indexes/17.json");
+            const QString landedIndex = AppPaths::assetsDir() + QStringLiteral("/indexes/wtfml-sha1-") +
+                                        hash(linkIndexBytes) + QStringLiteral(".json");
             check(QFileInfo(landedIndex).isFile() &&
                       DownloadManager::calculateFileSha1(landedIndex) == hash(linkIndexBytes),
                   "ZG14 索引经联接落在共享目录里，内容与 version.json 记的一致");
