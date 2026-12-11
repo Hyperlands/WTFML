@@ -11844,6 +11844,10 @@ Minecraft：%2%3
             <source>关闭</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>搜索</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InstallPageController</name>
@@ -12454,6 +12458,100 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确定</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自动下载同模组匹配的版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例正在运行、安装或处理其它文件，请稍后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法识别目标实例的游戏版本，不能自动下载匹配版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例没有模组加载器，无法自动下载匹配版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选中的文件已不在来源实例的 mods 目录中。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在识别选中的模组…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消自动下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自动下载匹配版本时身份反查未完整完成：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未能识别以下模组所属的平台项目：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在下载匹配版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消自动下载，来源文件未删除。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1：无法识别所属的平台项目</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有找到支持目标游戏版本及加载器的版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已下载 %1 个匹配版本到「%2」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例中已有 %1 个项目，未重复下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标已有的项目保留来源文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已从来源删除 %1 个原模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>以下来源文件未删除（来源已变化或无法删除）：
+%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>以下模组未找到匹配版本或未下载：
+%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>服务器名称</source>
             <translation type="unfinished"></translation>
         </message>
@@ -12658,90 +12756,6 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source> / %1 个文件 / %2</source>
             <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>源或目标目录不可用。</source>
-            <translation>源或目标目录不可用。</translation>
-        </message>
-        <message>
-            <source>正在查找并下载兼容版本…</source>
-            <translation>正在查找并下载兼容版本…</translation>
-        </message>
-        <message>
-            <source>正在校验目标模组…</source>
-            <translation>正在校验目标模组…</translation>
-        </message>
-        <message>
-            <source>未能校验目标模组：%1</source>
-            <translation>未能校验目标模组：%1</translation>
-        </message>
-        <message>
-            <source>已保留源文件：%1</source>
-            <translation>已保留源文件：%1</translation>
-        </message>
-        <message>
-            <source>已跳过停用或不可用的模组：%1</source>
-            <translation>已跳过停用或不可用的模组：%1</translation>
-        </message>
-        <message>
-            <source>无法确认模组来源：%1</source>
-            <translation>无法确认模组来源：%1</translation>
-        </message>
-        <message>
-            <source>下载兼容版本</source>
-            <translation>下载兼容版本</translation>
-        </message>
-        <message>
-            <source>移动原文件</source>
-            <translation>移动原文件</translation>
-        </message>
-        <message>
-            <source>复制原文件</source>
-            <translation>复制原文件</translation>
-        </message>
-        <message>
-            <source>%1
-源实例：%2
-目标实例：%3（%4）
-
-所选模组：%5 项。</source>
-            <translation>%1
-源实例：%2
-目标实例：%3（%4）
-
-所选模组：%5 项。</translation>
-        </message>
-        <message>
-            <source>
-直接使用原文件可能导致游戏无法启动。</source>
-            <translation>
-直接使用原文件可能导致游戏无法启动。</translation>
-        </message>
-        <message>
-            <source>
-下载会按目标实例的版本和加载器选择发行版，并检查必要前置。</source>
-            <translation>
-下载会按目标实例的版本和加载器选择发行版，并检查必要前置。</translation>
-        </message>
-        <message>
-            <source>
-目标文件通过校验后才删除对应的源文件。</source>
-            <translation>
-目标文件通过校验后才删除对应的源文件。</translation>
-        </message>
-        <message>
-            <source>正在识别模组来源…</source>
-            <translation>正在识别模组来源…</translation>
-        </message>
-        <message>
-            <source>目标已校验 %1 个模组，已移除 %2 个源文件；跳过 %3 项，失败 %4 项。%5
-%6</source>
-            <translation>目标已校验 %1 个模组，已移除 %2 个源文件；跳过 %3 项，失败 %4 项。%5
-%6</translation>
-        </message>
-        <message>
-            <source>未知版本</source>
-            <translation>未知版本</translation>
         </message>
     </context>
     <context>
@@ -21665,10 +21679,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>添加账号</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>退出登录</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22823,6 +22833,22 @@ SHA-256：%2
         </message>
         <message>
             <source>无法确认</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确定实例的游戏版本和加载器，未检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确定实例的游戏版本，未检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确定实例的加载器，未检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>接口返回的版本不支持实例的游戏版本或加载器，未采用。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -32624,7 +32650,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已连接，但服务器无响应（等待超时）</source>
+            <source>无法连接，服务器未响应（等待超时）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

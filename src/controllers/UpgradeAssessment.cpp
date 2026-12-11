@@ -213,7 +213,10 @@ Scan scan(const QString &root, const QString &sourceId, const QString &cache,
     options.cacheOnly = identity == nullptr;
     const auto cached = InstanceIconLookup::lookup(paths, options);
     QHash<QString, InstanceIconLookup::Found> identities;
-    for (const auto &entry : cached.found) identities.insert(entry.path, entry);
+    // 同一个文件两家都认出来时只留主身份（Modrinth，见 #353）—— 那条 CurseForge 是
+    // 「检查更新」的兜底，拿它结算升级对比会换成另一个项目。
+    for (const auto &entry : InstanceIconLookup::dedupeByPriority(cached.found))
+        identities.insert(entry.path, entry);
     QHash<QString, QList<QJsonObject>> installedRecords;
     const QString auditPath = QDir(root).filePath(QStringLiteral("wtfml.preset-mod-install.json"));
     QFile audit(auditPath);

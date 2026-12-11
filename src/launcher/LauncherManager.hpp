@@ -169,6 +169,9 @@ public:
      * 这一步**必须由启动器自己发**：版本 json 里那两条在
      * `VersionArguments::isVanillaGameArgument()` 的名单上，json 声明的那一条会被
      * 整条丢掉（和 `--width`/`--height` 同一档）。判据和参数名见 `QuickPlay`。
+     * @param roots 测试启动用的路径覆盖。行参为 nullptr = 普通启动。
+     * @param agentJvmArgs 只属于这一趟的 JVM 参数（现在是第三方认证的 `-javaagent:`）。
+     * 默认空：离线、微软账号和验证工程走的都是空串，命令行上不多出一个字。
      * @return 返回 JVM 参数列表。
      *
      * NOTE: 调用方传 javaMajorVersion <= 0（未传）时按"**沿用旧行为**"处理，不是"一条都
@@ -186,7 +189,8 @@ public:
                                      const GameWindowSettings &window = GameWindowSettings(),
                                      const ScreenWorkArea &screen = ScreenWorkArea(),
                                      const QuickPlay::Target &quickPlay = QuickPlay::Target(),
-                                     const LaunchRoots *roots = nullptr) const;
+                                     const LaunchRoots *roots = nullptr,
+                                     const QStringList &agentJvmArgs = QStringList()) const;
 
     /**
      * @brief 启动一个 Minecraft 游戏进程（新增一份会话）。

@@ -1,4 +1,6 @@
 #include "Support.hpp"
+#include "AgentApprovalCard.hpp"
+#include "AgentPage.hpp"
 #include "AgentPageParts.hpp"
 #include "GlassPopover.hpp"
 #include "Popups.hpp"
@@ -2314,6 +2316,143 @@ int UiPopupCheck(QApplication &app) {
                    QStringLiteral("closed=%1 angle=%2").arg(closedByArrow ? 1 : 0).arg(afterArrow, 0, 'f', 1));
 
             chevronHost.hide();
+            Anim::setEnabled(wasAnim);
+        }
+
+        // ---------- ⑬ 智能体权限档胶囊与审批卡展开钮：共用旋转器（展开 180°、四种收起方式转回 0°） ----------
+        {
+            const bool wasAnim = Anim::enabled();
+            Anim::setEnabled(true);
+            QWidget agentHost;
+            agentHost.resize(860, 640);
+            auto *agentLayout = new QVBoxLayout(&agentHost);
+            agentLayout->setContentsMargins(0, 0, 0, 0);
+            auto *agentPage = new AgentPage(&agentHost);
+            agentLayout->addWidget(agentPage);
+            agentHost.show();
+            app.processEvents();
+
+            auto *permBtn = agentPage->findChild<QPushButton *>(QStringLiteral("agentPermissionButton"));
+            const auto waitUntil = [&app](int ms) {
+                QElapsedTimer t;
+                t.start();
+                while (t.elapsed() < ms) app.processEvents(QEventLoop::AllEvents, 15);
+            };
+            const auto permAngle = [permBtn] {
+                return permBtn != nullptr ? permBtn->property("wtfmlChevronAngle").toReal() : -1.0;
+            };
+            const auto findPermMenu = []() -> QWidget * {
+                for (QWidget *top : QApplication::topLevelWidgets()) {
+                    if (top != nullptr && top->objectName() == QLatin1String("agentPermissionMenu") &&
+                        top->isVisible()) {
+                        return top;
+                    }
+                }
+                return nullptr;
+            };
+
+            expect(permBtn != nullptr && qFuzzyIsNull(permAngle()),
+                   "智能体权限档胶囊箭头初始朝下（0°）",
+                   QStringLiteral("angle=%1").arg(permAngle(), 0, 'f', 1));
+
+            // 展开 → 150ms 后转到 180°
+            if (permBtn != nullptr) permBtn->click();
+            waitUntil(Popups::openDurationMs() + 60);
+            const qreal permOpened = permAngle();
+            expect(findPermMenu() != nullptr && qAbs(permOpened - 180.0) < 0.5,
+                   "智能体权限档胶囊展开后箭头转到朝上（180°）",
+                   QStringLiteral("open=%1 angle=%2").arg(findPermMenu() != nullptr).arg(permOpened, 0, 'f', 1));
+
+            // 方式 1：按 Esc 收起 → 120ms 后转回 0°
+            if (QWidget *menu = findPermMenu()) {
+                QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+                QApplication::sendEvent(menu, &esc);
+            }
+            waitUntil(Popups::closeDurationMs() + 60);
+            const qreal permAfterEsc = permAngle();
+            expect(findPermMenu() == nullptr && qAbs(permAfterEsc) < 0.5,
+                   "权限档弹层按 Esc 收起后箭头转回朝下（0°）",
+                   QStringLiteral("angle=%1").arg(permAfterEsc, 0, 'f', 1));
+
+            // 方式 2：点框外收起 → 转回 0°
+            if (permBtn != nullptr) permBtn->click();
+            waitUntil(Popups::openDurationMs() + 60);
+            if (QWidget *menu = findPermMenu()) {
+                const QPoint outsideLocal(-24, -24);
+                const QPoint outsideGlobal = menu->mapToGlobal(outsideLocal);
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(outsideLocal), QPointF(outsideGlobal),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(menu, &press);
+                if (menu->isVisible()) menu->close();
+            }
+            waitUntil(Popups::closeDurationMs() + 60);
+            const qreal permAfterOutside = permAngle();
+            expect(findPermMenu() == nullptr && qAbs(permAfterOutside) < 0.5,
+                   "权限档弹层点框外收起后箭头转回朝下（0°）",
+                   QStringLiteral("angle=%1").arg(permAfterOutside, 0, 'f', 1));
+
+            // 方式 3：选中一项收起 → 转回 0°
+            if (permBtn != nullptr) permBtn->click();
+            waitUntil(Popups::openDurationMs() + 60);
+            if (QWidget *menu = findPermMenu()) {
+                if (auto *opt = menu->findChild<QPushButton *>(QStringLiteral("agentPermissionOption_confirm"))) {
+                    opt->click();
+                } else {
+                    menu->close();
+                }
+            }
+            waitUntil(Popups::closeDurationMs() + 60);
+            const qreal permAfterPick = permAngle();
+            expect(findPermMenu() == nullptr && qAbs(permAfterPick) < 0.5,
+                   "权限档弹层选中一项收起后箭头转回朝下（0°）",
+                   QStringLiteral("angle=%1").arg(permAfterPick, 0, 'f', 1));
+
+            // 方式 4：再点胶囊只收起不重开且转回 0°
+            if (permBtn != nullptr) permBtn->click();
+            waitUntil(Popups::openDurationMs() + 60);
+            if (permBtn != nullptr) permBtn->click();
+            waitUntil(Popups::closeDurationMs() + 60);
+            const qreal permAfterRetoggle = permAngle();
+            expect(findPermMenu() == nullptr && qAbs(permAfterRetoggle) < 0.5,
+                   "权限档弹层展开后再点胶囊只收起不重开且箭头转回朝下（0°）",
+                   QStringLiteral("open=%1 angle=%2").arg(findPermMenu() != nullptr).arg(permAfterRetoggle, 0, 'f', 1));
+
+            // 同类控件复查：审批卡「展开全文 / 收起」走同一套旋转器（0° ↔ 180°）
+            AgentApprovalCard card(&agentHost);
+            card.setGeometry(12, 12, 520, 320);
+            QStringList previewLines;
+            for (int i = 0; i < 16; ++i) previewLines.append(QStringLiteral("diff line %1").arg(i));
+            card.setRequest(QJsonObject{
+                {QStringLiteral("approvalId"), QStringLiteral("ap-chevron")},
+                {QStringLiteral("displayName"), QStringLiteral("写配置")},
+                {QStringLiteral("target"), QStringLiteral("options.txt")},
+                {QStringLiteral("summary"), QStringLiteral("修改渲染距离")},
+                {QStringLiteral("preview"), previewLines.join(QLatin1Char('\n'))},
+            });
+            card.show();
+            app.processEvents();
+            auto *toggleBtn = card.findChild<QPushButton *>(QStringLiteral("agentApprovalPreviewToggle"));
+            const auto cardAngle = [toggleBtn] {
+                return toggleBtn != nullptr ? toggleBtn->property("wtfmlChevronAngle").toReal() : -1.0;
+            };
+            expect(toggleBtn != nullptr && qFuzzyIsNull(cardAngle()),
+                   "审批卡展开全文箭头初始朝下（0°）",
+                   QStringLiteral("angle=%1").arg(cardAngle(), 0, 'f', 1));
+            if (toggleBtn != nullptr) toggleBtn->click();
+            waitUntil(Popups::openDurationMs() + 60);
+            const qreal cardOpened = cardAngle();
+            expect(qAbs(cardOpened - 180.0) < 0.5,
+                   "审批卡点击展开全文后箭头转到朝上（180°）",
+                   QStringLiteral("angle=%1").arg(cardOpened, 0, 'f', 1));
+            if (toggleBtn != nullptr) toggleBtn->click();
+            waitUntil(Popups::closeDurationMs() + 60);
+            const qreal cardClosed = cardAngle();
+            expect(qAbs(cardClosed) < 0.5,
+                   "审批卡点击收起后箭头转回朝下（0°）",
+                   QStringLiteral("angle=%1").arg(cardClosed, 0, 'f', 1));
+
+            card.hide();
+            agentHost.hide();
             Anim::setEnabled(wasAnim);
         }
 

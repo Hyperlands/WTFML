@@ -12,6 +12,7 @@
  * - 鼠标在视口上移动 / 离开 ⇒ 记下压着哪一行哪一格（悬停底、「详情」露不露、垃圾桶变红）；
  * - 左键按在行尾某一格上 ⇒ 吃掉（不改选择、不起拖动），松开时还在同一格才算点；
  * - 行上右键 ⇒ 打开这一条的详情页，**且保留上一页的选择**。
+ * - 右键名字后面的更新箭头 ⇒ 看更新日志（两边来源先问、一边直接开、没有就不响应），也不选中、不弹菜单。
  *
  * 【几条踩过的坑】
  *
@@ -91,6 +92,12 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
             const QListWidgetItem *item = row >= 0 ? m_list->item(row) : nullptr;
             const QString path = item != nullptr ? item->data(pathRole()).toString() : QString();
             if (mouse->button() == Qt::RightButton) {
+                // 右键更新箭头 = 看更新日志（没有来源就不响应）；这一发吃掉，不选中、不弹菜单。
+                if (action == RowAction::Update) {
+                    requestUpdateChangelog(path);
+                    event->accept();
+                    return true;
+                }
                 // 右键这一发 = 开这一条的详情页，并**保留上一页的选择**。**只认"认得出资源"的
                 // 那些** —— 判据和行尾「详情」那一格逐字相同（`m_resourceTips`）。
                 // 必须吃掉：视图收到右键会先把鼠标底下那一条选中。别的行 / 空白处照旧给右键菜单。

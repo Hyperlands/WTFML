@@ -658,9 +658,11 @@ MainWindow::MainWindow(QWidget *parent)
                 }
                 // 资源下载（装一个模组 / 更新一批模组）只写它自己那几个目标文件；
                 // 同实例的其它模组可以照常启用/禁用（#350）。实例级安装、复制、
-                // 备份、还原仍然整目录锁死。
+                // 备份、还原仍然整目录锁死 —— 「还原」那一档连还没轮到的批次也算
+                // （`isRestoring()` 时整份名单都是忙的），不能只按现在在跑的那一批放行。
                 const bool instanceLevelCheck =
-                    m_installOccupancy.modifying(id) || m_fileOperationOccupancy.contains(id);
+                    m_installOccupancy.modifying(id) || m_fileOperationOccupancy.contains(id) ||
+                    (m_downloadBatches != nullptr && m_downloadBatches->isRestoring());
                 const QSet<QString> activeTargets =
                     m_versionManager != nullptr ? m_versionManager->activeResourceDownloadPaths()
                                                 : QSet<QString>();
@@ -676,7 +678,9 @@ MainWindow::MainWindow(QWidget *parent)
                     const QString target = identity(path);
                     bool hitsTarget = false;
                     for (const QString &active : activeTargets) {
-                        if (identity(active) == target) {
+                        // 大小写不敏感：Windows 上 `Sodium.jar` 和 `sodium.jar` 是同一个文件
+                        // （盘上那个名字可能是用户改过的，而目标路径用的是接口给的那一串）。
+                        if (identity(active).compare(target, Qt::CaseInsensitive) == 0) {
                             hitsTarget = true;
                             break;
                         }
@@ -1244,7 +1248,8 @@ MainWindow::MainWindow(QWidget *parent)
                 }
                 QList<MainWindowUI::PanelRow> rows =
                     recentAccountPanelRows(saved, kAccountPanelLimit, faces);
-                // 末尾两行菜单项（设计稿 .acpop .mi）：一个账号都没有时只摆「登录」。
+                // 末尾的菜单项（设计稿 .acpop .mi）：一个账号都没有时只摆「登录」。
+                // 「添加账号」不在这里摆 —— 它和「管理账号与皮肤」进的是同一页，只留后者。
                 const QColor ink = QApplication::palette().color(QPalette::PlaceholderText);
                 const auto menuRow = [&ink](const QString &key, const QString &title, const QString &icon) {
                     MainWindowUI::PanelRow row;
@@ -1257,7 +1262,6 @@ MainWindow::MainWindow(QWidget *parent)
                 if (saved.isEmpty()) {
                     rows.append(menuRow(kAccountPanelLoginKey, tr("登录"), QString()));
                 } else {
-                    rows.append(menuRow(kAccountPanelAddKey, MainWindowUI::accountAddText(), QStringLiteral("plus")));
                     rows.append(menuRow(kAccountPanelManageKey, MainWindowUI::accountSkinButtonText(),
                                         QStringLiteral("user")));
                     // 登出只有这一个入口（「管理账号与皮肤」里只有删除）：有当前身份时才摆。

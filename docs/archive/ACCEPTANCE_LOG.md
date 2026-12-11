@@ -448,3 +448,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-11｜设置页将三个启动提醒移入「启动 → 启动前」，前置模组检查移入「下载 → 下载时」，保留空白「提示」页签｜启动器构建、设置页迁移断言、ui-language、文档链接、仓库布局、翻译和模块检查通过｜完整 ui 套件的两条键盘焦点环断言失败，换回改动前的设置页与布局用例后同样失败。
 2026-12-11｜将原版按键绑定和游戏选项移入「设置 → 游戏设置」，按键默认折叠，选项常显；旧预设原段保留｜启动器构建、设置页专项断言、ui-language、ui-refresh、install-layout、preset-install、文档及翻译检查通过｜新页编辑暂留界面内；完整 ui 套件仍报两条已复现的焦点环断言。
 2026-12-11｜实例维护增加默认键位与选项的保存和使用入口，设置页签缩短为「游戏」｜启动器构建、workspace 跨实例保存与应用、lifecycle、ui-language 和文档及翻译检查通过｜完整 ui 套件的中文页签断言通过，仍有两条已知的焦点环断言失败。
+2026-12-11｜审核 PR #376 并与 dev 对齐｜MinGW 动态版、静态单文件均可构建，install-layout、lifecycle、workspace、mod-action-panel、preset-install 5/5 通过，仓库布局、文档链接、翻译、界面登记及模块检查通过｜模组复制移动沿用 dev 的 #364 实现，PR 保留游戏默认值与预设主入口下线。

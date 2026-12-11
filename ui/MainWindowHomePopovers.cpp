@@ -231,15 +231,8 @@ public:
 class InstancePickerList final : public QWidget {
 public:
     InstancePickerList(const QList<MainWindowUI::HomePickerInstance> &instances, QWidget *parent,
-                       bool confirmSelection = false, bool groupRecent = true)
-        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection), m_groupRecent(groupRecent) {
-        if (!m_groupRecent) {
-            std::stable_sort(m_instances.begin(), m_instances.end(), [](const auto &a, const auto &b) {
-                if (a.favorite != b.favorite) return a.favorite;
-                if (a.recent != b.recent) return a.recent;
-                return a.recent && a.recentRank < b.recentRank;
-            });
-        }
+                       bool confirmSelection = false)
+        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection) {
         auto *box = new QVBoxLayout(this);
         box->setContentsMargins(0, 0, 0, 0);
         box->setSpacing(4);
@@ -368,7 +361,6 @@ private:
 
     QList<MainWindowUI::HomePickerInstance> m_instances;
     bool m_confirmSelection;
-    const bool m_groupRecent;
     QString m_selectedId;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
@@ -470,10 +462,10 @@ void InstancePickerList::rebuild() {
         m_list->clear();
         const QStringList terms =
             m_search->text().trimmed().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-        if (!terms.isEmpty() || !m_groupRecent) {
-            // 搜索结果和迁移目标只列一次，保持原有排序。
+        if (!terms.isEmpty()) {
+            // 搜的时候只列结果（不分段）。
             for (const auto &instance : m_instances)
-                if (terms.isEmpty() || matches(instance, terms)) addRow(instance);
+                if (matches(instance, terms)) addRow(instance);
         } else {
             QList<MainWindowUI::HomePickerInstance> recent;
             for (const auto &instance : m_instances)
@@ -511,7 +503,7 @@ void InstancePickerList::rebuild() {
 // 账号弹层（设计稿 .acpop）
 // ---------------------------------------------------------------------------
 
-/// 已登录：账号一行一个（头像 32 + 名字 / 类型，当前那个打勾），一道细线，「添加账号」「管理账号与皮肤」。
+/// 已登录：账号一行一个（头像 32 + 名字 / 类型，当前那个打勾），一道细线，「管理账号与皮肤」「退出登录」。
 /// 一个账号都没有：居中一块占位头像 48 +「未登录」+ 一颗「登录」主按钮。
 /// 从锚点（主页右上那颗账号胶囊）下面 8 弹出，右边和它对齐（窄窗时夹在窗口里）。
 class AccountPopover final : public GlassPopover {
@@ -670,20 +662,17 @@ T *openPopover(QWidget *anchor, const QString &name) {
 }  // namespace
 
 QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
-                                                      bool *otherFolder, bool importing, const QString &confirmText) {
-    const QString title = (importing || !otherFolder) ? QCoreApplication::translate("MainWindowUI", "选择目标实例")
+                                                      bool *otherFolder, bool importing) {
+    const QString title = importing ? QCoreApplication::translate("MainWindowUI", "选择目标实例")
                                     : QCoreApplication::translate("MainWindowUI", "目标实例");
-    const QString action = !confirmText.isEmpty() ? confirmText
-        : importing ? QCoreApplication::translate("MainWindowUI", "安装")
-                    : QCoreApplication::translate("MainWindowUI", "下载");
-    QStringList buttons{action};
-    if (otherFolder) buttons.append(QCoreApplication::translate("MainWindowUI", "其他文件夹…"));
-    buttons.append(QCoreApplication::translate("MainWindowUI", "取消"));
+    const QString action = importing ? QCoreApplication::translate("MainWindowUI", "安装")
+                                     : QCoreApplication::translate("MainWindowUI", "下载");
     InlineMessageBox box(MessageKind::Question, title,
-                         otherFolder ? QCoreApplication::translate("MainWindowUI", "请选择目标实例或其他文件夹。") : QString(),
-                         buttons, -1, -1);
+                         QCoreApplication::translate("MainWindowUI", "请选择目标实例或其他文件夹。"),
+                         {action, QCoreApplication::translate("MainWindowUI", "其他文件夹…"),
+                          QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
     box.setObjectName(resourceDownloadInstancePickerName());
-    auto *content = new InstancePickerList(instances, &box, true, otherFolder != nullptr);
+    auto *content = new InstancePickerList(instances, &box, true);
     content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
     box.setContent(content);
     auto *download = box.buttonAt(0);
@@ -693,7 +682,7 @@ QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInsta
     content->onSelectionChanged();
     content->onActivate = [download](const QString &, const QString &) { download->click(); };
     overlay()->execPrompt(&box);
-    if (otherFolder) *otherFolder = box.clickedIndex() == 1;
+    *otherFolder = box.clickedIndex() == 1;
     return box.clickedIndex() == 0 ? content->selectedId() : QString();
 }
 

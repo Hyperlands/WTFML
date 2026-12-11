@@ -34,6 +34,9 @@ public:
         int status = -1;
         QJsonObject json;
         QByteArray raw;
+        /// 原始响应头（名字大小写按服务器发来的那份）。现在是第三方认证发现要读
+        /// `X-Authlib-Injector-API-Location`。
+        QList<QPair<QByteArray, QByteArray>> headers;
         QString networkError;
         bool ok() const { return status >= 200 && status < 300; }
     };

@@ -2,6 +2,8 @@
 
 #include "ModInstallPlan.hpp"
 #include "InstalledModInventory.hpp"
+#include <QHash>
+#include <QSet>
 #include <QObject>
 #include <QJsonArray>
 #include <QDir>
@@ -26,7 +28,15 @@ public:
         int installed = 0;
         int optionalFailures = 0;
         QStringList lines;
-        QHash<QString, ResourceCatalog::FileEntry> verifiedFiles;
+        /// 这一趟真正落进目标 `mods/` 的模组：项目键（`平台:项目号`）→ 文件名。
+        ///
+        /// 只记**下载并提交成功**（含目标里已有内容相同的那一份）的行，不记
+        /// `AlreadyInstalled`（那一项没有新文件），也不记依赖之外的猜测。调用方按它
+        /// 决定"哪些来源文件可以删"——移动语义不能只看 `ok`：整趟可能只成功了一部分。
+        QHash<QString, QString> installedFiles;
+        /// 计划里判为「目标实例已经装着」的项目键。它们没有新文件落盘，但也不算"没找到"：
+        /// 调用方要能区分「已有」和「没有兼容版本」。
+        QSet<QString> alreadyInstalledKeys;
     };
     explicit PresetModInstaller(QObject *parent = nullptr, ResourceStore *store = nullptr);
     ~PresetModInstaller() override;

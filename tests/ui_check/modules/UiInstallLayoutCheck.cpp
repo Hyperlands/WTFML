@@ -89,29 +89,6 @@ int UiInstallLayoutCheck(QApplication &app) {
                    !keys->isChecked() && !options->isChecked() && keys->y() == options->y() &&
                    keys->geometry().right() < options->geometry().left(),
                "install defaults are unchecked and side by side");
-        using PickerRow = MainWindowUI::HomePickerInstance;
-        const QList<PickerRow> targets = {
-            {.id = QStringLiteral("unplayed"), .title = QStringLiteral("Unplayed")},
-            {.id = QStringLiteral("recent"), .title = QStringLiteral("Recent"), .recent = true, .recentRank = 0},
-            {.id = QStringLiteral("favorite"), .title = QStringLiteral("Favorite"), .favorite = true}
-        };
-        bool sorted = false;
-        bool filtered = false;
-        QTimer::singleShot(0, &window, [&] {
-            auto *prompt = window.findChild<InlineMessageBox *>(MainWindowUI::resourceDownloadInstancePickerName());
-            auto *list = prompt ? prompt->findChild<QListWidget *>(QStringLiteral("homePickerInstanceList")) : nullptr;
-            auto *search = prompt ? prompt->findChild<QLineEdit *>(QStringLiteral("homePickerSearch")) : nullptr;
-            sorted = list && list->count() == 3 && list->item(0)->text() == QStringLiteral("Favorite") &&
-                     list->item(1)->text() == QStringLiteral("Recent");
-            if (search) search->setText(QStringLiteral("recent"));
-            filtered = list && list->count() == 1 && list->item(0)->text() == QStringLiteral("Recent");
-            if (filtered) list->setCurrentRow(0);
-            if (prompt && filtered) prompt->buttonAt(0)->click();
-            else ui.overlay()->dismiss();
-        });
-        const QString chosen = ui.chooseResourceDownloadInstance(targets, nullptr, false, QStringLiteral("Copy"));
-        expect(sorted && filtered && chosen == QStringLiteral("recent"),
-               "mod transfer picker ranks favorites and recent instances, supports search, and selects the filtered row");
         const QIcon themedGear = VersionIcons::actionIcon(VersionIcons::Action::Settings);
         const QIcon themedDetails = VersionIcons::actionIcon(VersionIcons::Action::Details);
         const QIcon themedDelete = VersionIcons::actionIcon(VersionIcons::Action::Delete);

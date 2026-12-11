@@ -236,8 +236,10 @@ int UiToolboxLayoutCheck(QApplication &app) {
                     auto *trimButton = page->findChild<QPushButton *>(QStringLiteral("downloadCacheAction1"));
                     auto *expireButton = page->findChild<QPushButton *>(QStringLiteral("downloadCacheAction2"));
                     check(limit != nullptr && trimButton != nullptr && expireButton != nullptr &&
-                              limit->height() == trimButton->height() && trimButton->height() == expireButton->height(),
-                          QStringLiteral("高速下载 %1：缓存上限数字框与两颗整理按钮等高").arg(sizeText),
+                              limit->height() == Theme::inputHeight() && trimButton->height() == Theme::actionHeight() &&
+                              trimButton->height() == expireButton->height() &&
+                              limit->y() + limit->height() / 2 == trimButton->y() + trimButton->height() / 2,
+                          QStringLiteral("高速下载 %1：缓存上限数字框与两颗整理按钮可见底等高（外高各按一档、竖直居中）").arg(sizeText),
                           QStringLiteral("数字框 %1 / 按钮 %2 %3")
                               .arg(limit != nullptr ? limit->height() : -1)
                               .arg(trimButton != nullptr ? trimButton->height() : -1)

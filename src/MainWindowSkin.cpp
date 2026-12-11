@@ -212,6 +212,9 @@ void MainWindow::updateSkinHint() {
         hint->setText(MainWindowUI::skinHintOfflineLoadedText(name));
     } else if (!facts.loggedIn) {
         hint->setText(MainWindowUI::skinHintNotLoggedInText());
+    } else if (facts.thirdParty) {
+        // 第三方账号：不去问官方档案，显示的是内置默认外观（不是"取不到"）。
+        hint->setText(MainWindowUI::skinHintThirdPartyText(name));
     } else if (facts.fetching) {
         hint->setText(MainWindowUI::skinHintLoadingText(name));
     } else {
@@ -224,6 +227,8 @@ void MainWindow::updateSkinHint() {
             note = AccountSkinDialog::previewNoteLocalSkin();
         } else if (facts.offline && facts.offlineDefaultSkinVersionId.isEmpty()) {
             note = AccountSkinDialog::previewNoteSteve();
+        } else if (facts.thirdParty) {
+            note = AccountSkinDialog::previewNoteThirdParty();
         }
         m_accountSkinDialog->setPreviewNote(note);
     }

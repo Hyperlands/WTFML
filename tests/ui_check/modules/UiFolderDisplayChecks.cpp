@@ -118,7 +118,8 @@ int UiFolderDisplayChecks(MainWindowUI &ui, QListWidget * &folderList, QTabWidge
             check(lightDanger.hue() <= 10 || lightDanger.hue() >= 350,
                   "浅底那一档是红（色相在红那一头）",
                   QString("%1 色相 %2").arg(lightDanger.name()).arg(lightDanger.hue()));
-            check(lightDanger.saturation() > 120 && darkDanger.saturation() > 120,
+            // 门槛 80：深色令牌 danger #F09393 是偏粉的浅红（饱和度 99），仍远离灰（≤40）。
+            check(lightDanger.saturation() > 80 && darkDanger.saturation() > 80,
                   "两档都是**饱和的红**（不是灰扑扑的一团）",
                   QString("饱和度 %1 / %2")
                       .arg(lightDanger.saturation())
@@ -278,7 +279,7 @@ int UiFolderDisplayChecks(MainWindowUI &ui, QListWidget * &folderList, QTabWidge
                 for (int y = 0; y < image.height(); ++y) {
                     for (int x = 0; x < image.width(); ++x) {
                         const QColor pixel = image.pixelColor(x, y);
-                        if (pixel.alpha() > 128 && pixel.saturation() > 120 &&
+                        if (pixel.alpha() > 128 && pixel.saturation() > 80 &&  // 80：同上，深色令牌红饱和度 99
                             (pixel.hue() <= 10 || pixel.hue() >= 350)) {
                             return true;
                         }

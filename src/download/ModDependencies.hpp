@@ -50,8 +50,9 @@ namespace ModDependencies {
  *
  * NOTE: `gameVersion` / `loader` 为空**不是错误**，是"这个实例认不出来"（纯原版、或者
  * PCL 那类合并实例读不出版本 json 里的加载器，见 MainWindow 里 `instanceLoaderName()`
- * 那段）。那时候只能是"不筛"—— 问出来的可能是任意一版，**界面得如实说这一条是猜的**，
- * 不能假装筛过。
+ * 那段）。装前置这一路遇到空目标只能"不筛"—— 问出来的可能是任意一版，**界面得如实说
+ * 这一条是猜的**，不能假装筛过。更新检查**不按这条走**：那里空目标一律判 Unknown 且
+ * 不发请求（见 `updateTargetProblem()`），因为接口在没有筛时回的是项目全局最新版。
  */
 struct Target {
     /// 装进哪儿的 id（只用来写日志 / 认人，判据不用它）。
@@ -208,7 +209,7 @@ struct Resolved {
  * （CurseForge 那边 = 作者关掉了第三方分发），都算解不开 —— 那时候界面上要说的正是
  * 文件里那句 `unavailableNote`，不是"找不到版本"。
  *
- * @param versions 问回来的版本列表（顺序 = 接口给的顺序，新的在前）。
+ * @param versions 问回来的版本列表（`parseVersions()` 的输出，已按发布日期新的在前）。
  * @param[out] out 解开了才写。
  * @param[out] why 解不开时写一句中文（**直接能给用户看**）。可以为 nullptr。
  * @return 解开了没有。
@@ -221,6 +222,13 @@ bool resolveDependency(const ResourceCatalog::Dependency &dependency,
 /// 空着的格子不筛；列表里没写游戏版本 / 加载器的那条放行。
 QList<ResourceCatalog::VersionEntry> compatibleVersions(
     const QList<ResourceCatalog::VersionEntry> &versions, const Target &target);
+
+/// 这一版**声明支持**目标实例吗：`gameVersions` 里含目标游戏版本，`loaders` 里含目标
+/// 加载器（两边的词都先按 @p source 翻成接口那一套再比）。@p loaderApplies 为 false 时
+/// 不看加载器。任一目标为空时回 false —— "说不清"不许被当成"不筛"。
+bool versionSupportsTarget(const ResourceCatalog::VersionEntry &version,
+                           const QString &gameVersion, const QString &loader,
+                           ResourceCatalog::Source source, bool loaderApplies = true);
 
 /// 从**已经按目标实例筛过**的版本列表里挑一版（无界面安装用）。
 ///
@@ -362,6 +370,14 @@ UpdateVerdict judgeUpdate(const InstalledItem &item,
                           const QList<ResourceCatalog::VersionEntry> &versions,
                           const QString &problem = QString());
 
+/// 同上，但按目标实例校验：列表里与目标游戏版本 / 加载器不匹配的条目不参与判定；
+/// 一条都不匹配时判 Unknown（`reason` 说明接口回的版本不支持目标实例）。
+/// `item.loaderApplies` 为 false 时不看加载器。目标两样任一为空时也判 Unknown。
+UpdateVerdict judgeUpdate(const InstalledItem &item,
+                          const QList<ResourceCatalog::VersionEntry> &versions,
+                          const Target &target,
+                          const QString &problem = QString());
+
 /**
  * @brief 拿**批量那一发**给的"最新那一版"判盘上这一条是不是最新的。
  *
@@ -383,6 +399,25 @@ UpdateVerdict judgeUpdate(const InstalledItem &item,
 UpdateVerdict judgeUpdateAgainstLatest(const InstalledItem &item,
                                        const ResourceCatalog::VersionEntry &latest,
                                        const QString &problem = QString());
+
+/// 同上，但先校验 `latest` 声明支持目标实例；不匹配就判 Unknown，不把它当成"有新版本"。
+/// `item.loaderApplies` 为 false 时不看加载器。目标两样任一为空时也判 Unknown。
+UpdateVerdict judgeUpdateAgainstLatest(const InstalledItem &item,
+                                       const ResourceCatalog::VersionEntry &latest,
+                                       const Target &target,
+                                       const QString &problem = QString());
+
+/// 更新检查前目标说得清吗：游戏版本和加载器（按 @p source 翻成接口那一套词）都必须
+/// 认出来。说得出回空串；说不清回一句给用户看的中文。
+/// @param loaderApplies 这一批资源要不要看加载器（模组要，资源包 / 光影 / 数据包不要）。
+QString updateTargetProblem(const Target &target, ResourceCatalog::Source source,
+                            bool loaderApplies = true);
+
+/// 目标认不出来时每一条结论的理由（**唯一出处** —— 界面和验证工程都读它）。
+QString updateTargetUnknownText(bool gameVersionKnown, bool loaderKnown);
+
+/// 接口回的版本不支持目标实例时那一条结论的理由。
+QString updateVersionTargetMismatchText();
 
 /// 批量那一发的钥匙（**唯一出处** —— 拼钥匙和"那一槽认不认这一发"读的是同一个字）。
 ///

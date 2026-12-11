@@ -701,7 +701,11 @@ void ResourceStore::requestVersionsPage(const QString &requestKey, const QString
                 requestVersionsPage(requestKey, projectId, source, gameVersion, loader, apiBase);
                 return;
             }
-            emit versionsFinished(requestKey, current.merged, QString());
+            // 每一页各自按发布日期排过（`parseVersions()`），拼起来**不一定**还是全局倒序
+            // —— 接口分页的次序不是契约。合并完再排一次（`versionsNewestFirst()`，#349），
+            // 详情页组里的行序才和不翻页那条路是同一句。
+            emit versionsFinished(requestKey,
+                                  ResourceCatalog::versionsNewestFirst(current.merged), QString());
         });
 }
 

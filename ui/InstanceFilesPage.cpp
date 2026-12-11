@@ -115,6 +115,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     // 它（这几页是同一段循环搭出来的，只多一个 if 反而要多一处"哪几页有"的知识）。
     m_download = new QPushButton(m_pathRow);
     m_download->setObjectName(downloadButtonName());
+    markPageAction(m_download);
     m_download->setVisible(false);
     connect(m_download, &QPushButton::clicked, this, &InstanceFilesPage::downloadRequested);
     pathRow->addWidget(m_download);
@@ -124,6 +125,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     // 动作"，够不着这一页在看哪个目录那件事。
     m_batch = new QPushButton(m_pathRow);
     m_batch->setObjectName(batchButtonName());
+    markPageAction(m_batch);
     // 「批量编辑」= 打开另一层（一般性）；旁边那两颗「下载新 X」「导入世界」是确认性。
     Theme::markButton(m_batch, Theme::ButtonKind::Neutral);
     m_batch->setVisible(false);
@@ -132,6 +134,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
 
     m_import = new QPushButton(m_pathRow);
     m_import->setObjectName(importButtonName());
+    markPageAction(m_import);
     m_import->setVisible(false);
     connect(m_import, &QPushButton::clicked, this, &InstanceFilesPage::importRequested);
     pathRow->addWidget(m_import);
@@ -142,6 +145,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     // 这一层不掺和"那个版本认不认这个参数"。
     m_join = new QPushButton(m_pathRow);
     m_join->setObjectName(joinButtonName());
+    markPageAction(m_join);
     m_join->setVisible(false);
     connect(m_join, &QPushButton::clicked, this,
             [this] { emit joinRequested(currentPath()); });
@@ -149,6 +153,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
 
     m_refresh = new QPushButton(refreshText(), m_pathRow);
     m_refresh->setObjectName(refreshButtonName());
+    markPageAction(m_refresh);
     Theme::markRefreshButton(m_refresh);  // F5 认它
     Theme::markButton(m_refresh, Theme::ButtonKind::Ghost);
     // 刷新是**这一页自己的事**（重新列一遍目录，只有读），不用绕到 MainWindow 去。
@@ -157,6 +162,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
 
     m_openFolder = new QPushButton(openFolderText(), m_pathRow);
     m_openFolder->setObjectName(openFolderButtonName());
+    markPageAction(m_openFolder);
     Theme::markButton(m_openFolder, Theme::ButtonKind::Ghost);
     connect(m_openFolder, &QPushButton::clicked, this, [this] {
         const QStringList dirs = scanDirectories();
@@ -237,6 +243,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
                 const auto filter = static_cast<StateFilter>(i);
                 auto *button = new QPushButton(m_stateButtonsRow);
                 button->setObjectName(stateButtonName(filter));
+                markPageAction(button);
                 button->setCheckable(true);
                 button->setAutoExclusive(true);
                 // 横向不许被挤到 sizeHint 以下：旁边那颗正在过渡变宽时（#183），挤的是搜索框，不是这颗的字。
@@ -323,6 +330,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     ItemViewContextMenu::install(m_list);  // 菜单键 / Shift+F10：弹在当前行
     connect(m_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        if (actionAt(pos) == RowAction::Update) return;  // 右键箭头 = 看更新日志，不弹菜单
         QString path;
         if (const QListWidgetItem *item = m_list->itemAt(pos)) {
             path = item->data(pathRole()).toString();
@@ -379,6 +387,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     infoRow->addWidget(m_info, 1);
     m_infoDetails = new QPushButton(tr("方块详情"), this);
     m_infoDetails->setObjectName(QStringLiteral("instanceSchematicDetails"));
+    markPageAction(m_infoDetails);
     Theme::markButton(m_infoDetails, Theme::ButtonKind::Neutral);
     m_infoDetails->hide();
     infoRow->addWidget(m_infoDetails);
@@ -455,6 +464,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
             const auto action = static_cast<SelectionAction>(i);
             auto *button = new QPushButton(selectionActionText(action), m_selectionBar);
             button->setObjectName(selectionButtonName(action));
+            markPageAction(button);
             // 「窄窗口下这一条怎么让位」：给每一颗一个**按自己那两个字的
             // 宽度算出来的下限**（`QPushButton::minimumSizeHint()` 默认把 `padding: 6px`
             // 那 12 + 边框 2 也算进去，比这个还大 —— 七颗一加起来就顶得这一条比视口还宽，
@@ -665,6 +675,8 @@ void InstanceFilesPage::placeAboveList(QWidget *widget) {
 void InstanceFilesPage::setCompactHeader(QPushButton *leadingAction) {
     if (m_compactHeader) return;
     m_compactHeader = true;
+    // 调用方建好后交进来的那颗也是页内动作（资源包那一页的「启用与顺序」/存档的「世界备份」）。
+    markPageAction(leadingAction);
     // 路径挪去搜索行后这一排只剩按钮：换成可折行的布局，英文放不下时「刷新 / 打开文件夹」折下去。
     delete m_pathRow->layout();
     auto *actions = new FlowLayout(8, 8);

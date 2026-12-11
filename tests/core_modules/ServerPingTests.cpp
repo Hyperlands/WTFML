@@ -606,13 +606,13 @@ void runServerPingTests() {
         const qint64 wallMs = wall.elapsed();
         ServerPing::setTimeoutMs(saved);
 
-        // 这一档必须说成"连上了但它没答话"，**不能**说成"网络不通"：连接明明建起来了，
-        // 说网络不通会把人往查网线的方向带。Qt 在 waitForReadyRead 超时时也会把 error()
-        // 设成 SocketTimeoutError，所以产品那一侧是**按走到哪一步**分的话术，不是照 error()
-        // 翻表 —— 这条断言钉的就是那个区分。
+        // 这一档是"连接建起来了、它一个字都没回"（下面那条 `connections` 钉着），给用户的
+        // 结论写「无法连接」（#368）：这一趟没问出结果。判据仍是**按走到哪一步**分的话术，
+        // 不是照 error() 翻表 —— Qt 在 waitForReadyRead 超时时也会把 error() 设成
+        // SocketTimeoutError。
         check(!status.ok && status.error.contains(QStringLiteral("超时")) &&
-                  status.error.contains(QStringLiteral("无响应")),
-              "ZH8 没人回答 = 「已连接，但服务器无响应（等待超时）」",
+                  status.error.contains(QStringLiteral("未响应")),
+              "ZH8 没人回答 = 「无法连接，服务器未响应（等待超时）」",
               QStringLiteral("「%1」").arg(status.error));
         // 界面上那一格对超时只写两个字（用户 ：「超时的只写超时」），判据是
         // 这一位 —— 所以它必须是**真的判定出来的**，而不是界面上拿 error 那句话的前缀猜的。

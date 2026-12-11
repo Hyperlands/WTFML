@@ -148,8 +148,13 @@ void MainWindow::updateBottomBar() {
     // 名字和账号类型写在头像的悬停提示里；没登录（也不是离线账号）提示「登录」、头像画占位（pixmap 留空）。
     const bool signedIn = offlineIdentity() || m_authManager->loggedIn();
     if (QPushButton *entry = m_ui->getAccountSkinButton()) {
-        const QString type = offlineIdentity() ? MainWindowUI::accountTypeOfflineText()
-                                               : MainWindowUI::homeAccountMicrosoftText();
+        // 第三方认证账号不能写成「微软账号」：那两个字在用户那里就是"正版"的意思。
+        const QString type =
+            offlineIdentity()
+                ? MainWindowUI::accountTypeOfflineText()
+                : (m_authManager->accountKind() == AuthManager::AccountKind::Authlib
+                       ? MainWindowUI::homeAccountAuthlibText()
+                       : MainWindowUI::homeAccountMicrosoftText());
         entry->setToolTip(signedIn ? name + QLatin1Char('\n') + type : MainWindowUI::homeAccountSignInText());
         entry->setAccessibleDescription(entry->toolTip());
     }

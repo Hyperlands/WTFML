@@ -155,6 +155,7 @@ struct Tokens {
     qreal groundGlint;                                      // 落地影下沿反光（白）浓度
     // 当小字用的强调 / 语义色（tokens-extra §21）：浅色主题是加深版；深色预设把强调字提亮一档
     // （选中 chip / 分段 / 徽章 ≥ 4.5:1）；没设的预设用 textTone() 回落到填充色。调色板 `Link` 取 accentInk。
+    // 例外：dangerInk 各主题都等于 danger（每个主题只留一种危险红）。
     QColor accentInk, okInk, warnInk, dangerInk;
 };
 /// 小字该用的语义色：有加深版用加深版，没有（深色主题）用填充色本身。
@@ -580,17 +581,22 @@ QString secondaryTextRoleValue();
 // **样式表自己也要用**的数（动作高度两档 + 圆角），不然同一个数会在 QSS 字符串里再写
 // 一遍（写了就会漂，而漂了只在屏幕上差几像素，谁都看不出来）。
 //
-// 动作高度这一档只管 `QPushButton`。输入框 / 下拉框 / 数字框**仍然是 24**（那是
-// 另一条线，见 `widgetStyleSheet()` 里那段）—— 动作按钮
-// 32、输入控件 24，这是两件事。
+// 动作高度这一档只管 `QPushButton`。输入框 / 下拉框 / 数字框走 `inputHeight()`；
+// 两者的外高不同，**看得见的那块底一样高**（见 `actionHeight()` 那条）。
 //
 // 两处**故意不跟令牌**的（写在这儿免得以后被"顺手统一"掉）：
 // * 主页那颗「启动游戏」是 76（`kStartButtonMinHeight`）—— 它是这一页唯一的主角；
 // * 下载页的「安装」是 40（`MainWindowUI::installButtonMinHeight()`）—— 它是浮在内容区
 // 底部的主操作，字号和别处按钮一样是正文 14。
 
-/// 普通动作按钮（确定 / 取消 / 应用 / 全部那些）的最小高度。
-constexpr int actionHeight() { return 36; }
+/// 输入框 / 下拉框的默认外高（设计稿令牌「控件高 常规」36）。下拉箭头那格跟着整高走。
+constexpr int inputHeight() { return 36; }
+/// 输入框看得见的那块底有多高：四边常驻 3px 透明边，QSS 画圆角底时沿边框中线走
+/// （Qt `QRenderRule::borderClip()` 四边各收进半个边宽），所以是外高减 3。
+constexpr int inputFillHeight() { return inputHeight() - 3; }
+/// 普通动作按钮（确定 / 取消 / 应用 / 全部那些）的外高。按钮只有 1px 透明边、底收进半格，
+/// 外高 = 输入框可见底 + 1：并排摆着（竖直居中）时按钮和输入框的底上下边齐平。
+constexpr int actionHeight() { return inputFillHeight() + 1; }
 /// "页面上唯一最重要的动作"那一档（`ButtonKind::Primary`），比普通动作略高一档。
 constexpr int primaryActionHeight() { return 36; }
 /// 主按钮（`ButtonKind::Primary`，强调色实心）左右内边距与最小总宽。**唯一出处**：
@@ -627,9 +633,6 @@ void markIconButton(QWidget *button);
  * NOTE: 它同时是**资源详情页那排游戏版本 chip** 的高度，两处必须是同一个数。
  */
 constexpr int chipHeight() { return 30; }
-
-/// 输入框 / 下拉框的默认外高（设计稿令牌「控件高 常规」36）。下拉箭头那格跟着整高走。
-constexpr int inputHeight() { return 36; }
 
 /**
  * @brief chip 那颗按钮长什么样（QSS 字符串）。
@@ -902,7 +905,7 @@ QStyle *createStyle();
  * @brief 界面的样子。
  *
  * 语义色（危险 / 警告 / 正常 / 报错）**默认是空的** —— 空的意思不是"没有颜色"，而是
- * "按当前这一档深浅现推"（见 `dangerColor()`），于是深色主题下那处红自动变成浅红。
+ * "用当前主题的出厂值"（危险 = 令牌 danger，见 `dangerColor()`）。
  * 只有用户在预设之外点名要一个色时才写进来。
  */
 struct Spec {
@@ -1035,13 +1038,14 @@ QImage cachedImage(const QString &path);
 /// `OverlayHost::scrimColor()` 用这个名字。
 QColor scrimColor();
 
-/// 语义色。**参数的调色板决定没覆盖时是哪一档**（深底上用亮的、浅底上用深的），
-/// 覆盖过就一律用覆盖的那一个（覆盖优先）。
+/// 语义色。覆盖过就一律用覆盖的那一个（覆盖优先）。
+/// 危险色没覆盖时 = 当前主题的令牌 `tokens().danger`（覆盖过时令牌也已换成覆盖色，两者恒等）；
+/// 参数的调色板只在窗口底被改成和预设相反深浅时起作用（取那一档预设的令牌）。
 QColor dangerColor(const QPalette &palette);
 QColor warningColor(const QPalette &palette);
 QColor okColor(const QPalette &palette);
-/// 表单报错那处红（`installNameErrorColor()`）。和 `dangerColor()` **不是同一个色**：
-/// 浅底那一档 #c0392b 和 #c02828 差一点点，各有各的对比度来历，别顺手合并。
+/// 表单报错那处红（`installNameErrorColor()`）。单独设过「报错」色时用它，否则就是
+/// `dangerColor()`：每个主题全应用只留一个危险红。
 QColor errorTextColor(const QPalette &palette);
 
 // ---------------------------------------------------------------------------

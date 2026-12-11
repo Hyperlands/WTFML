@@ -4,13 +4,19 @@
 #include "UiInstanceFilesTestHelpers.hpp"
 
 #include "Popups.hpp"
+#include "OverlayHost.hpp"
+#include "VersionIcons.hpp"
 
 #include <QHelpEvent>
+#include <QImage>
 #include <QKeyEvent>
+#include <QMainWindow>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QScrollBar>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <cmath>
 
 int UiFilesRowsCheck(QApplication &app) {
     app.setStyle(Theme::createStyle());
@@ -257,6 +263,472 @@ int UiFilesRowsCheck(QApplication &app) {
         expect(folder != nullptr && folderHint == kExpectedHeaderFolderHint,
                "instanceHeaderFolder sizeHint matches 77590b05 baseline (26x25)",
                QStringLiteral("folder=%1x%2").arg(folderHint.width()).arg(folderHint.height()));
+    }
+
+
+    // ---- 更新箭头（#352）：命中区域、悬停提示、左键只更新这一条、右键看更新日志 ----
+    {
+        QTemporaryDir arrowScratch(QDir::current().filePath(QStringLiteral(".files-arrow-XXXXXX")));
+        expect(arrowScratch.isValid(), "arrow fixture dir is created");
+        const QString arrowMods = arrowScratch.path() + QStringLiteral("/mods");
+        const QString longName = QStringLiteral("a-very-long-mod-name-that-cannot-fit-in-a-narrow-name-column-1.0.0.jar");
+        for (const QString &name : {QStringLiteral("both.jar"), QStringLiteral("modrinth.jar"),
+                                    QStringLiteral("none.jar"), QStringLiteral("current.jar"), longName}) {
+            uiMkFile(arrowMods + QLatin1Char('/') + name);
+        }
+        const auto arrowPath = [&arrowMods](const QString &name) { return arrowMods + QLatin1Char('/') + name; };
+
+        QMainWindow hostWindow;
+        auto *anchor = new QWidget(&hostWindow);
+        hostWindow.setCentralWidget(anchor);
+        auto *host = new OverlayHost(anchor, &hostWindow);
+        hostWindow.resize(900, 620);
+        hostWindow.show();
+        host->setGeometry(0, 0, 900, 620);
+        host->show();  // 覆盖层平时藏着；页挂在它底下要它露着才有几何
+        auto *arrowPage = new InstanceFilesPage(host);
+        arrowPage->setBatchMode(true);
+        arrowPage->resize(900, 560);
+        arrowPage->setDirectory(arrowMods);
+        arrowPage->show();
+
+        const QString modrinthUrl = QStringLiteral("https://modrinth.com/mod/l6YH9Als/changelog?g=26.2");
+        const QString curseforgeUrl = QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/sodium/files");
+        QHash<QString, UpdateArrowInfo> info;
+        info.insert(arrowPath(QStringLiteral("both.jar")),
+                    {QStringLiteral("0.5.0"), QStringLiteral("14 天前"), QStringLiteral("0.6.0"),
+                     QStringLiteral("2 小时前"), modrinthUrl, curseforgeUrl});
+        info.insert(arrowPath(QStringLiteral("modrinth.jar")),
+                    {QStringLiteral("1.0"), QString(), QStringLiteral("1.1"), QString(), modrinthUrl, QString()});
+        info.insert(arrowPath(QStringLiteral("none.jar")),
+                    {QStringLiteral("2.0"), QStringLiteral("3 个月前"), QStringLiteral("2.1"),
+                     QStringLiteral("5 分钟前"), QString(), QString()});
+        info.insert(arrowPath(longName), {QStringLiteral("3.0"), QString(), QStringLiteral("3.1"), QString(),
+                                          QString(), curseforgeUrl});
+        arrowPage->setUpdateResult({arrowPath(QStringLiteral("both.jar")), arrowPath(QStringLiteral("modrinth.jar")),
+                                    arrowPath(QStringLiteral("none.jar")), arrowPath(longName)},
+                                   true, info);
+        arrowPage->refresh();
+        app.processEvents();
+
+        QListWidget *arrowList = arrowPage->list();
+        const auto arrowRow = [&](const QString &name) {
+            for (int row = 0; row < arrowList->count(); ++row)
+                if (QFileInfo(uiItemPath(arrowPage, row)).fileName() == name) return row;
+            return -1;
+        };
+        const int bothRow = arrowRow(QStringLiteral("both.jar"));
+        const int modrinthRow = arrowRow(QStringLiteral("modrinth.jar"));
+        const int noneRow = arrowRow(QStringLiteral("none.jar"));
+        const int currentRow = arrowRow(QStringLiteral("current.jar"));
+        const int longRow = arrowRow(longName);
+        expect(bothRow >= 0 && modrinthRow >= 0 && noneRow >= 0 && currentRow >= 0 && longRow >= 0,
+               "arrow fixture lists five rows",
+               QStringLiteral("viewport %1x%2").arg(arrowList->viewport()->width()).arg(arrowList->viewport()->height()));
+
+        // ① 命中区域：可更新的行有、紧跟名字、落在名字那一格里；不可更新的行没有。
+        using Action = InstanceFilesPage::RowAction;
+        const QRect bothMark = arrowPage->rowActionRect(bothRow, Action::Update);
+        const InstanceFilesPage::RowGeometry bothGeometry = arrowPage->rowGeometry(bothRow);
+        const auto insideNameCell = [](const QRect &mark, const QRect &name) {
+            return !mark.isNull() && mark.left() >= name.left() && mark.right() <= name.right();
+        };
+        expect(insideNameCell(bothMark, bothGeometry.name) && bothMark.left() > bothGeometry.name.left(),
+               "update arrow sits inside the name cell after the name");
+        expect(arrowPage->rowActionRect(currentRow, Action::Update).isNull() &&
+                   !arrowPage->rowActionEnabled(currentRow, Action::Update),
+               "an up-to-date row has no update arrow");
+        expect(arrowPage->rowActionToolTip(currentRow, Action::Update).isEmpty(),
+               "an up-to-date row has no arrow tooltip");
+
+        // 名字被省略号截断时：把页收窄到装不下长名字，箭头仍在名字那一格内、不压到行尾那几格。
+        arrowPage->resize(420, 560);
+        app.processEvents();
+        arrowPage->refresh();
+        app.processEvents();
+        arrowPage->grab();  // 画一遍，名字那一格才记得有没有收省略号
+        const QRect longMark = arrowPage->rowActionRect(longRow, Action::Update);
+        const InstanceFilesPage::RowGeometry longGeometry = arrowPage->rowGeometry(longRow);
+        expect(arrowPage->rowNameElided(longRow) && insideNameCell(longMark, longGeometry.name),
+               "elided name still gets an in-cell update arrow",
+               QStringLiteral("elided=%1 mark=%2,%3 name=%4,%5+%6")
+                   .arg(arrowPage->rowNameElided(longRow))
+                   .arg(longMark.left())
+                   .arg(longMark.right())
+                   .arg(longGeometry.name.left())
+                   .arg(longGeometry.name.right())
+                   .arg(longGeometry.name.width()));
+        expect(!longGeometry.detail.isNull() && longMark.right() < longGeometry.detail.left() && longMark.right() <= longGeometry.name.right(),
+               "elided arrow does not overlap the row-end cells");
+        arrowPage->resize(900, 560);
+        app.processEvents();
+        arrowPage->refresh();
+        app.processEvents();
+
+        // 回归（用户实测箭头压住文件名末尾）：箭头左边界必须在文字右边界右边 6px 以上，而且命中矩形就是画出来的那个。
+        // 文字宽度用和画笔同一个设备（视口）的度量算；画过之后命中矩形取自画的时候量到的边界。
+        {
+            const QFontMetrics deviceMetrics(arrowList->font(), arrowList->viewport());
+            for (const QString &rowName : {QStringLiteral("both.jar"), QStringLiteral("none.jar"), longName}) {
+                const int row = arrowRow(rowName);
+                const QRect before = arrowPage->rowActionRect(row, Action::Update);
+                arrowPage->grab();
+                const QRect after = arrowPage->rowActionRect(row, Action::Update);
+                const QRect nameCell = arrowPage->rowGeometry(row).name;
+                const QString shown = deviceMetrics.elidedText(
+                    rowName, Qt::ElideMiddle, qMax(0, nameCell.width() - InstanceFilesPage::updateMarkSpace(deviceMetrics)));
+                const int textRight = nameCell.left() + deviceMetrics.horizontalAdvance(shown) - 1;
+                const QRect glyph = InstanceFilesPage::updateGlyphRect(after);
+                const int spaceWidth = deviceMetrics.horizontalAdvance(QLatin1Char(' '));
+                const int hitPad = (after.width() - glyph.width()) / 2;
+                const int expectedLeft = qMin(textRight + 1 + spaceWidth, nameCell.right() + 1 - hitPad - glyph.width());
+                expect(glyph.left() >= expectedLeft - 1 && glyph.left() > textRight && after.right() <= nameCell.right(),
+                       "update arrow sits right of the drawn text without overlap and inside the name cell",
+                       QStringLiteral("%1 left=%2 need>=%3 right=%4 cellRight=%5")
+                           .arg(rowName).arg(glyph.left()).arg(expectedLeft).arg(after.right()).arg(nameCell.right()));
+                // 箭头和名字字体一样大：可见高度不超过字高，也不比中文字矮（同一套设备度量量出来的墨迹高度）。
+                const int charInk = deviceMetrics.tightBoundingRect(QStringLiteral("字")).height();
+                expect(glyph.height() <= deviceMetrics.height() && glyph.height() == charInk && glyph.width() == glyph.height(),
+                       "update arrow is as tall as a CJK character of the name font",
+                       QStringLiteral("%1 glyph=%2x%3 charInk=%4 fontHeight=%5")
+                           .arg(rowName).arg(glyph.width()).arg(glyph.height()).arg(charInk).arg(deviceMetrics.height()));
+                // 间距约一个空格宽（不超过两个），不是原来写死的 6px。
+                expect(glyph.left() - textRight - 1 <= 2 * spaceWidth + 1 || glyph.left() == nameCell.right() + 1 - hitPad - glyph.width(),
+                       "gap between text and update arrow is about one space",
+                       QStringLiteral("%1 gap=%2 space=%3").arg(rowName).arg(glyph.left() - textRight - 1).arg(spaceWidth));
+                expect(before == after, "hit rect before and after painting is the same rect",
+                       QStringLiteral("%1 before=%2,%3 after=%4,%5").arg(rowName).arg(before.left()).arg(before.top())
+                           .arg(after.left()).arg(after.top()));
+            }
+        }
+
+        // ② 悬停：光标变手形，提示三行 / 只有前两行 / 没有括号那一段。
+        QWidget *arrowViewport = arrowList->viewport();
+        const auto sendMouse = [&](QEvent::Type type, const QPoint &pos, Qt::MouseButton button,
+                                   Qt::MouseButtons buttons) {
+            QMouseEvent event(type, pos, arrowViewport->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(arrowViewport, &event);
+        };
+        const QPoint bothCenter = arrowPage->rowActionRect(arrowRow(QStringLiteral("both.jar")), Action::Update).center();
+        sendMouse(QEvent::MouseMove, bothCenter, Qt::NoButton, Qt::NoButton);
+        expect(arrowViewport->cursor().shape() == Qt::ArrowCursor,
+               "hovering the arrow keeps the arrow cursor (#324: no hand cursor)");
+
+        // 回归：更新箭头悬停底必须是圆角（四个顶角像素保持行底色/透明），不是 QToolButton 半径溢出退化成的方底。
+        {
+            const Theme::Spec prevTheme = Theme::current();
+            Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+            Theme::apply(app);
+            app.processEvents();
+            const QRect rowRect = arrowList->visualItemRect(arrowList->item(bothRow));
+            const QRect markRect = arrowPage->rowActionRect(bothRow, Action::Update);
+            const auto renderArrowRow = [&](qreal dpr) {
+                QImage img(QSize(qRound(rowRect.width() * dpr), qRound(rowRect.height() * dpr)),
+                           QImage::Format_ARGB32_Premultiplied);
+                img.setDevicePixelRatio(dpr);
+                img.fill(Theme::tokens().page);
+                QPainter p(&img);
+                p.translate(-rowRect.topLeft());
+                QStyleOptionViewItem opt;
+                opt.initFrom(arrowList);
+                opt.rect = rowRect;
+                opt.font = arrowList->font();
+                opt.palette = arrowList->palette();
+                arrowList->itemDelegate()->paint(&p, opt, arrowList->indexFromItem(arrowList->item(bothRow)));
+                return img.convertToFormat(QImage::Format_ARGB32);
+            };
+            const auto maxRgbDiff = [](QRgb a, QRgb b) {
+                return qMax(qAbs(qRed(a) - qRed(b)), qMax(qAbs(qGreen(a) - qGreen(b)), qAbs(qBlue(a) - qBlue(b))));
+            };
+            for (const qreal dpr : {1.0, 1.25}) {
+                // 先悬停在同一行名字上（行有悬停底、箭头无悬停底），再悬停在箭头上。
+                sendMouse(QEvent::MouseMove, arrowPage->rowGeometry(bothRow).name.topLeft() + QPoint(2, 2),
+                          Qt::NoButton, Qt::NoButton);
+                const QImage restImg = renderArrowRow(dpr);
+                sendMouse(QEvent::MouseMove, markRect.center(), Qt::NoButton, Qt::NoButton);
+                const QImage hovImg = renderArrowRow(dpr);
+
+                const QRect rel = markRect.translated(-rowRect.topLeft());
+                const int x0 = qBound(0, qRound(rel.left() * dpr), restImg.width() - 1);
+                const int y0 = qBound(0, qRound(rel.top() * dpr), restImg.height() - 1);
+                const int x1 = qBound(0, qRound((rel.right() + 1) * dpr) - 1, restImg.width() - 1);
+                const int y1 = qBound(0, qRound((rel.bottom() + 1) * dpr) - 1, restImg.height() - 1);
+                const int xm = (x0 + x1) / 2;
+                const int ym = (y0 + y1) / 2;
+
+                // 四条直边中点处有悬停底色差，四个极端角像素必须保持与行底一致（无方角填色）。
+                const int edgeDiff = qMax(
+                    qMax(maxRgbDiff(restImg.pixel(xm, y0 + 1), hovImg.pixel(xm, y0 + 1)),
+                         maxRgbDiff(restImg.pixel(xm, y1 - 1), hovImg.pixel(xm, y1 - 1))),
+                    qMax(maxRgbDiff(restImg.pixel(x0 + 1, ym), hovImg.pixel(x0 + 1, ym)),
+                         maxRgbDiff(restImg.pixel(x1 - 1, ym), hovImg.pixel(x1 - 1, ym))));
+                const int cornerDiff = qMax(
+                    qMax(maxRgbDiff(restImg.pixel(x0, y0), hovImg.pixel(x0, y0)),
+                         maxRgbDiff(restImg.pixel(x1, y0), hovImg.pixel(x1, y0))),
+                    qMax(maxRgbDiff(restImg.pixel(x0, y1), hovImg.pixel(x0, y1)),
+                         maxRgbDiff(restImg.pixel(x1, y1), hovImg.pixel(x1, y1))));
+                expect(edgeDiff >= 6 && cornerDiff <= 2,
+                       "update arrow hover background has rounded corners (corners stay at row background)",
+                       QStringLiteral("dpr=%1 box=%2x%3 edgeDiff=%4 cornerDiff=%5")
+                           .arg(dpr).arg(markRect.width()).arg(markRect.height()).arg(edgeDiff).arg(cornerDiff));
+            }
+            Theme::setSpec(prevTheme);
+            Theme::apply(app);
+            app.processEvents();
+            sendMouse(QEvent::MouseMove, bothCenter, Qt::NoButton, Qt::NoButton);
+        }
+        expect(arrowList->item(bothRow)->toolTip().isEmpty(),
+               "row items carry no ToolTipRole, so the global tooltip driver cannot shadow cell tips");
+        expect(arrowPage->rowActionToolTip(bothRow, Action::Update) ==
+                   QStringLiteral("当前版本：0.5.0（14 天前）\n最新版本：0.6.0（2 小时前）\n单击以更新，右键查看更新日志。"),
+               "two sources: three-line tooltip with relative times",
+               arrowPage->rowActionToolTip(bothRow, Action::Update));
+        expect(arrowPage->rowActionToolTip(modrinthRow, Action::Update) ==
+                   QStringLiteral("当前版本：1.0\n最新版本：1.1\n单击以更新，右键查看更新日志。"),
+               "missing times drop the parenthesis part",
+               arrowPage->rowActionToolTip(modrinthRow, Action::Update));
+        expect(arrowPage->rowActionToolTip(noneRow, Action::Update) ==
+                   QStringLiteral("当前版本：2.0（3 个月前）\n最新版本：2.1（5 分钟前）\n单击以更新。"),
+               "no source: tooltip ends with the click-to-update line only",
+               arrowPage->rowActionToolTip(noneRow, Action::Update));
+
+        // ③ 左键：只发这一条路径的更新请求，不改选中、不开详情。
+        QStringList updateRequests;
+        int detailRequests = 0;
+        QStringList changelogUrls;
+        QObject::connect(arrowPage, &InstanceFilesPage::batchUpdateRequested, arrowPage,
+                         [&updateRequests](const QStringList &paths) { updateRequests.append(paths.join(QLatin1Char('|'))); });
+        QObject::connect(arrowPage, &InstanceFilesPage::detailRequested, arrowPage,
+                         [&detailRequests](const QString &) { ++detailRequests; });
+        QObject::connect(arrowPage, &InstanceFilesPage::updateChangelogRequested, arrowPage,
+                         [&changelogUrls](const QString &url) { changelogUrls.append(url); });
+        arrowList->item(currentRow)->setSelected(true);
+        app.processEvents();
+        const auto selectedRows = [&arrowList]() {
+            QStringList names;
+            for (const QListWidgetItem *item : arrowList->selectedItems())
+                names.append(QFileInfo(item->data(InstanceFilesPage::pathRole()).toString()).fileName());
+            names.sort();
+            return names.join(QLatin1Char(','));
+        };
+        const QString selectionBefore = selectedRows();
+        expect(arrowPage->clickRowAction(bothRow, Action::Update), "left-clicking the arrow is accepted");
+        expect(updateRequests == QStringList{arrowPath(QStringLiteral("both.jar"))},
+               "left click requests an update of that single path", updateRequests.join(QStringLiteral(" ; ")));
+        expect(selectedRows() == selectionBefore && detailRequests == 0,
+               "left click on the arrow leaves selection and detail untouched", selectedRows());
+
+        // ④ 右键：两边来源 → 弹框选；一边 → 直接开；没有 → 不响应。右键都不改选中。
+        const auto rightClickArrow = [&](int row) {
+            const QPoint pos = arrowPage->rowActionRect(row, Action::Update).center();
+            sendMouse(QEvent::MouseButtonPress, pos, Qt::RightButton, Qt::RightButton);
+            sendMouse(QEvent::MouseButtonRelease, pos, Qt::RightButton, Qt::NoButton);
+        };
+        QString promptTitle, promptText, promptButtons;
+        const auto answerPrompt = [&](int index) {
+            QTimer::singleShot(0, host, [&, index] {
+                auto *box = host->findChild<InlineMessageBox *>();
+                if (box == nullptr) return;
+                if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) promptTitle = title->text();
+                if (auto *text = box->findChild<QLabel *>(InlineMessageBox::textLabelName())) promptText = text->text();
+                QStringList labels;
+                for (int i = 0; i < 3; ++i)
+                    if (auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(i)))
+                        labels.append(button->text());
+                promptButtons = labels.join(QLatin1Char('|'));
+                if (auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(index))) button->click();
+                else box->close();
+            });
+        };
+        answerPrompt(1);  // CurseForge
+        rightClickArrow(bothRow);
+        expect(promptTitle == QStringLiteral("查看更新日志") &&
+                   promptText == QStringLiteral("要在哪个网站上查看更新日志？") &&
+                   promptButtons == QStringLiteral("Modrinth|CurseForge|取消"),
+               "two sources: right click asks which site", promptTitle + QLatin1Char('/') + promptText + QLatin1Char('/') + promptButtons);
+        expect(changelogUrls == QStringList{curseforgeUrl}, "choosing CurseForge opens the CurseForge page",
+               changelogUrls.join(QStringLiteral(" ; ")));
+        changelogUrls.clear();
+        answerPrompt(0);  // Modrinth
+        rightClickArrow(bothRow);
+        expect(changelogUrls == QStringList{modrinthUrl}, "choosing Modrinth opens the Modrinth changelog",
+               changelogUrls.join(QStringLiteral(" ; ")));
+        changelogUrls.clear();
+        answerPrompt(2);  // 取消
+        rightClickArrow(bothRow);
+        expect(changelogUrls.isEmpty(), "cancel opens nothing");
+        rightClickArrow(modrinthRow);
+        expect(changelogUrls == QStringList{modrinthUrl} && host->findChild<InlineMessageBox *>() == nullptr,
+               "one source: opens it directly without asking", changelogUrls.join(QStringLiteral(" ; ")));
+        changelogUrls.clear();
+        rightClickArrow(noneRow);
+        expect(changelogUrls.isEmpty() && host->findChild<InlineMessageBox *>() == nullptr,
+               "no source: right click does nothing");
+        expect(selectedRows() == selectionBefore && detailRequests == 0 && updateRequests.size() == 1,
+               "right clicks on the arrow change neither selection nor update requests", selectedRows());
+        delete arrowPage;
+    }
+
+    // ---- 回归：模组行尾删除钮悬停照常出底、变红，且在 1.0/1.25/1.5 缩放下图标零位移并严格居中于悬停底 ----
+    {
+        Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+        Theme::apply(app);
+        page.setBatchMode(true);
+        const QString path0 = list->item(0)->data(InstanceFilesPage::pathRole()).toString();
+        page.setResourceForPath(path0, QStringLiteral("Sodium"));
+        app.processEvents();
+
+        const QIcon quietDelete = VersionIcons::actionIcon(VersionIcons::Action::QuietDelete);
+        const QRect rowRect = list->visualItemRect(list->item(0));
+        const QRect delRect = page.rowActionRect(0, InstanceFilesPage::RowAction::Delete);
+        const QRect detRect = page.rowActionRect(0, InstanceFilesPage::RowAction::Detail);
+
+        const auto hoverAt = [&](const QPoint &pos) {
+            QMouseEvent move(QEvent::MouseMove, QPointF(pos), QPointF(viewport->mapToGlobal(pos)), Qt::NoButton,
+                             Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(viewport, &move);
+        };
+        const auto renderRow = [&](qreal dpr) {
+            const int w = qRound(rowRect.width() * dpr);
+            const int h = qRound(rowRect.height() * dpr);
+            QImage canvas(QSize(w, h), QImage::Format_ARGB32_Premultiplied);
+            canvas.setDevicePixelRatio(dpr);
+            canvas.fill(Theme::tokens().page);
+            QPainter p(&canvas);
+            p.translate(-rowRect.topLeft());
+            QStyleOptionViewItem opt;
+            opt.initFrom(list);
+            opt.rect = rowRect;
+            opt.font = list->font();
+            opt.palette = list->palette();
+            list->itemDelegate()->paint(&p, opt, list->indexFromItem(list->item(0)));
+            return canvas.convertToFormat(QImage::Format_ARGB32);
+        };
+
+        struct Metrics {
+            int x0 = 999999, x1 = -1, y0 = 999999, y1 = -1;
+            double cx = 0.0, cy = 0.0;
+            int maxRedExcess = 0;
+        };
+        const auto measureIcon = [](const QImage &img, const QRect &pixBox, const QColor &bg) {
+            Metrics m;
+            double sum = 0.0;
+            for (int y = pixBox.top(); y <= pixBox.bottom(); ++y) {
+                for (int x = pixBox.left(); x <= pixBox.right(); ++x) {
+                    const QRgb px = img.pixel(x, y);
+                    const double dr = qRed(px) - bg.red();
+                    const double dg = qGreen(px) - bg.green();
+                    const double db = qBlue(px) - bg.blue();
+                    const double dist = std::sqrt(dr * dr + dg * dg + db * db);
+                    if (dist > 30.0) {
+                        m.x0 = qMin(m.x0, x);
+                        m.x1 = qMax(m.x1, x);
+                        m.y0 = qMin(m.y0, y);
+                        m.y1 = qMax(m.y1, y);
+                        sum += dist;
+                        m.cx += x * dist;
+                        m.cy += y * dist;
+                        m.maxRedExcess = qMax(m.maxRedExcess, qRed(px) - qMax(qGreen(px), qBlue(px)));
+                    }
+                }
+            }
+            if (sum > 0.0) {
+                m.cx /= sum;
+                m.cy /= sum;
+            }
+            return m;
+        };
+
+        for (const qreal dpr : {1.0, 1.25, 1.5}) {
+            // ① ActionIconEngine::scaledPixmap 返回同物理尺寸、同 DPR、同 alpha 遮罩的 Normal / Active 图。
+            const QPixmap pmNorm = quietDelete.pixmap(QSize(20, 20), dpr, QIcon::Normal, QIcon::Off);
+            const QPixmap pmAct = quietDelete.pixmap(QSize(20, 20), dpr, QIcon::Active, QIcon::Off);
+            const int expectSide = qRound(20.0 * dpr);
+            const QImage imgN = pmNorm.toImage().convertToFormat(QImage::Format_ARGB32);
+            const QImage imgA = pmAct.toImage().convertToFormat(QImage::Format_ARGB32);
+            int alphaMismatches = 0;
+            if (imgN.size() == imgA.size()) {
+                for (int y = 0; y < imgN.height(); ++y)
+                    for (int x = 0; x < imgN.width(); ++x)
+                        if (qAbs(qAlpha(imgN.pixel(x, y)) - qAlpha(imgA.pixel(x, y))) > 1) ++alphaMismatches;
+            }
+            expect(pmNorm.size() == QSize(expectSide, expectSide) && pmAct.size() == QSize(expectSide, expectSide) &&
+                       qFuzzyCompare(pmNorm.devicePixelRatio(), dpr) && qFuzzyCompare(pmAct.devicePixelRatio(), dpr) &&
+                       alphaMismatches == 0,
+                   "QuietDelete scaledPixmap matches size, dpr, and alpha mask across Normal/Active",
+                   QStringLiteral("dpr=%1 norm=%2x%3 act=%4x%5 mismatch=%6")
+                       .arg(dpr).arg(pmNorm.width()).arg(pmNorm.height())
+                       .arg(pmAct.width()).arg(pmAct.height()).arg(alphaMismatches));
+
+            // ② 真实代理渲染：静止（悬停行名）vs 悬停删除钮 vs 悬停详情钮。
+            hoverAt(page.rowGeometry(0).name.center());
+            const QImage restImg = renderRow(dpr);
+            hoverAt(delRect.center());
+            const QImage delImg = renderRow(dpr);
+            hoverAt(detRect.center());
+            const QImage detImg = renderRow(dpr);
+
+            const auto toPixRect = [&](const QRect &r) {
+                const QRect rel = r.translated(-rowRect.topLeft());
+                return QRect(qMax(0, int(std::floor(rel.left() * dpr)) - 2),
+                             qMax(0, int(std::floor(rel.top() * dpr)) - 2),
+                             int(std::ceil(rel.width() * dpr)) + 4,
+                             int(std::ceil(rel.height() * dpr)) + 4)
+                    .intersected(restImg.rect());
+            };
+            const QRect delBox = toPixRect(delRect);
+            const QRect detBox = toPixRect(detRect);
+
+            // 找删除钮悬停底的物理外框（对比 delImg 与 restImg）。
+            int px0 = 999999, px1 = -1, py0 = 999999, py1 = -1;
+            for (int y = delBox.top(); y <= delBox.bottom(); ++y) {
+                for (int x = delBox.left(); x <= delBox.right(); ++x) {
+                    const QRgb a = restImg.pixel(x, y);
+                    const QRgb b = delImg.pixel(x, y);
+                    if (qAbs(qRed(b) - qRed(a)) > 3 || qAbs(qGreen(b) - qGreen(a)) > 3 ||
+                        qAbs(qBlue(b) - qBlue(a)) > 3) {
+                        px0 = qMin(px0, x);
+                        px1 = qMax(px1, x);
+                        py0 = qMin(py0, y);
+                        py1 = qMax(py1, y);
+                    }
+                }
+            }
+            const QColor restBg = restImg.pixelColor(delBox.left(), delBox.top());
+            // 取悬停底左缘中点（避开 8px 圆角切掉的四角，1.5× 下不会落在底外）。
+            const QColor hoverBg = delImg.pixelColor(qMin(px0 + 3, delBox.right()), (py0 + py1) / 2);
+            const Metrics delRest = measureIcon(restImg, delBox, restBg);
+            const Metrics delHover = measureIcon(delImg, delBox, hoverBg);
+            const Metrics detRest = measureIcon(restImg, detBox, restBg);
+            const Metrics detHover = measureIcon(detImg, detBox, hoverBg);
+
+            const bool pillShown = px1 > px0 && py1 > py0 && hoverBg != restBg;
+            const bool turnsRed = delHover.maxRedExcess >= 40 && delRest.maxRedExcess < 15;
+            const bool delStill = delRest.x0 == delHover.x0 && delRest.x1 == delHover.x1 &&
+                                  delRest.y0 == delHover.y0 && delRest.y1 == delHover.y1 &&
+                                  std::abs(delHover.cx - delRest.cx) < 0.08 &&
+                                  std::abs(delHover.cy - delRest.cy) < 0.08;
+            const bool detStill = detRest.x0 == detHover.x0 && detRest.x1 == detHover.x1 &&
+                                  detRest.y0 == detHover.y0 && detRest.y1 == detHover.y1 &&
+                                  std::abs(detHover.cx - detRest.cx) < 0.08 &&
+                                  std::abs(detHover.cy - detRest.cy) < 0.08;
+            const int leftGap = delHover.x0 - px0;
+            const int rightGap = px1 - delHover.x1;
+            const int topGap = delHover.y0 - py0;
+            const int bottomGap = py1 - delHover.y1;
+            const bool centeredInPill = qAbs(leftGap - rightGap) <= 1 && qAbs(topGap - bottomGap) <= 1;
+
+            expect(pillShown && turnsRed && delStill && detStill && centeredInPill,
+                   "delete hover shows pill, turns red, does not shift icon, and centers icon in pill",
+                   QStringLiteral("dpr=%1 pill=%2 red=%3(%4) delDelta=(%5,%6) detDelta=(%7,%8) gaps=L%9/R%10/T%11/B%12")
+                       .arg(dpr).arg(pillShown).arg(turnsRed).arg(delHover.maxRedExcess)
+                       .arg(delHover.cx - delRest.cx, 0, 'f', 3).arg(delHover.cy - delRest.cy, 0, 'f', 3)
+                       .arg(detHover.cx - detRest.cx, 0, 'f', 3).arg(detHover.cy - detRest.cy, 0, 'f', 3)
+                       .arg(leftGap).arg(rightGap).arg(topGap).arg(bottomGap));
+        }
+
+        Theme::setSpec(Theme::defaultSpec());
+        Theme::apply(app);
     }
 
     printf("%s files-rows: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);

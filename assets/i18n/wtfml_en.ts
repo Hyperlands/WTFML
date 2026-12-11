@@ -12142,6 +12142,10 @@ Instance folder: %1</translation>
             <source>关闭</source>
             <translation>Close</translation>
         </message>
+        <message>
+            <source>搜索</source>
+            <translation>Search</translation>
+        </message>
     </context>
     <context>
         <name>InstallPageController</name>
@@ -12771,6 +12775,102 @@ Target file: %3
             <translation>Copy</translation>
         </message>
         <message>
+            <source>选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）</source>
+            <translation>Select a target instance (search by name, version, or loader; existing files aren't overwritten)</translation>
+        </message>
+        <message>
+            <source>您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗</source>
+            <translation>You are about to %1 mods across game versions or mod loaders. Are you sure?</translation>
+        </message>
+        <message>
+            <source>确定</source>
+            <translation>OK</translation>
+        </message>
+        <message>
+            <source>确认</source>
+            <translation>Confirm</translation>
+        </message>
+        <message>
+            <source>自动下载同模组匹配的版本</source>
+            <translation>Download matching mod versions automatically</translation>
+        </message>
+        <message>
+            <source>实例正在运行、安装或处理其它文件，请稍后重试。</source>
+            <translation>The instance is running, installing, or handling other files. Try again later.</translation>
+        </message>
+        <message>
+            <source>无法识别目标实例的游戏版本，不能自动下载匹配版本。</source>
+            <translation>Can't identify the target instance's game version, so matching versions can't be downloaded automatically.</translation>
+        </message>
+        <message>
+            <source>目标实例没有模组加载器，无法自动下载匹配版本。</source>
+            <translation>The target instance has no mod loader, so matching versions can't be downloaded automatically.</translation>
+        </message>
+        <message>
+            <source>选中的文件已不在来源实例的 mods 目录中。</source>
+            <translation>The selected files are no longer in the source instance's mods folder.</translation>
+        </message>
+        <message>
+            <source>正在识别选中的模组…</source>
+            <translation>Identifying selected mods…</translation>
+        </message>
+        <message>
+            <source>已取消自动下载。</source>
+            <translation>Automatic download canceled.</translation>
+        </message>
+        <message>
+            <source>自动下载匹配版本时身份反查未完整完成：%1</source>
+            <translation>Mod identity lookup didn't finish completely while downloading matching versions: %1</translation>
+        </message>
+        <message>
+            <source>未能识别以下模组所属的平台项目：</source>
+            <translation>Couldn't identify the platform project for these mods:</translation>
+        </message>
+        <message>
+            <source>正在下载匹配版本…</source>
+            <translation>Downloading matching versions…</translation>
+        </message>
+        <message>
+            <source>已取消自动下载，来源文件未删除。</source>
+            <translation>Automatic download canceled; source files were kept.</translation>
+        </message>
+        <message>
+            <source>%1：无法识别所属的平台项目</source>
+            <translation>%1: couldn't identify its platform project</translation>
+        </message>
+        <message>
+            <source>没有找到支持目标游戏版本及加载器的版本。</source>
+            <translation>No version supports the target game version and loader.</translation>
+        </message>
+        <message>
+            <source>已下载 %1 个匹配版本到「%2」。</source>
+            <translation>Downloaded %1 matching versions to %2.</translation>
+        </message>
+        <message>
+            <source>目标实例中已有 %1 个项目，未重复下载。</source>
+            <translation>The target instance already has %1 projects; they weren't downloaded again.</translation>
+        </message>
+        <message>
+            <source>目标已有的项目保留来源文件。</source>
+            <translation>Source files are kept for projects already present in the target.</translation>
+        </message>
+        <message>
+            <source>已从来源删除 %1 个原模组。</source>
+            <translation>Deleted %1 original mods from the source.</translation>
+        </message>
+        <message>
+            <source>以下来源文件未删除（来源已变化或无法删除）：
+%1</source>
+            <translation>These source files weren't deleted (the source changed or couldn't be deleted):
+%1</translation>
+        </message>
+        <message>
+            <source>以下模组未找到匹配版本或未下载：
+%1</source>
+            <translation>These mods had no matching version or weren't downloaded:
+%1</translation>
+        </message>
+        <message>
             <source>服务器名称</source>
             <translation>Server name</translation>
         </message>
@@ -12984,90 +13084,6 @@ The corresponding entry in the game's servers.dat will also be removed.</transla
         <message>
             <source> / %1 个文件 / %2</source>
             <translation> / %1 files / %2</translation>
-        </message>
-        <message>
-            <source>源或目标目录不可用。</source>
-            <translation>The source or destination folder is unavailable.</translation>
-        </message>
-        <message>
-            <source>正在查找并下载兼容版本…</source>
-            <translation>Finding and downloading compatible versions…</translation>
-        </message>
-        <message>
-            <source>正在校验目标模组…</source>
-            <translation>Verifying destination mods…</translation>
-        </message>
-        <message>
-            <source>未能校验目标模组：%1</source>
-            <translation>Could not verify the destination mod: %1</translation>
-        </message>
-        <message>
-            <source>已保留源文件：%1</source>
-            <translation>Kept source file: %1</translation>
-        </message>
-        <message>
-            <source>已跳过停用或不可用的模组：%1</source>
-            <translation>Skipped a disabled or unavailable mod: %1</translation>
-        </message>
-        <message>
-            <source>无法确认模组来源：%1</source>
-            <translation>Could not identify the mod source: %1</translation>
-        </message>
-        <message>
-            <source>下载兼容版本</source>
-            <translation>Download compatible versions</translation>
-        </message>
-        <message>
-            <source>移动原文件</source>
-            <translation>Move original files</translation>
-        </message>
-        <message>
-            <source>复制原文件</source>
-            <translation>Copy original files</translation>
-        </message>
-        <message>
-            <source>%1
-源实例：%2
-目标实例：%3（%4）
-
-所选模组：%5 项。</source>
-            <translation>%1
-Source instance: %2
-Destination instance: %3 (%4)
-
-Selected mods: %5.</translation>
-        </message>
-        <message>
-            <source>
-直接使用原文件可能导致游戏无法启动。</source>
-            <translation>
-Using the original files may prevent the game from starting.</translation>
-        </message>
-        <message>
-            <source>
-下载会按目标实例的版本和加载器选择发行版，并检查必要前置。</source>
-            <translation>
-Downloads match the destination game version and loader. Required dependencies are checked.</translation>
-        </message>
-        <message>
-            <source>
-目标文件通过校验后才删除对应的源文件。</source>
-            <translation>
-Source files are removed after their destination files pass verification.</translation>
-        </message>
-        <message>
-            <source>正在识别模组来源…</source>
-            <translation>Identifying mod sources…</translation>
-        </message>
-        <message>
-            <source>目标已校验 %1 个模组，已移除 %2 个源文件；跳过 %3 项，失败 %4 项。%5
-%6</source>
-            <translation>Verified %1 mods at the destination and removed %2 source files. Skipped %3, failed %4.%5
-%6</translation>
-        </message>
-        <message>
-            <source>未知版本</source>
-            <translation>Unknown version</translation>
         </message>
     </context>
     <context>
@@ -13748,6 +13764,38 @@ Use a different instance name to keep the existing progress. To resume that impo
     </context>
     <context>
         <name>InstanceFilesPage</name>
+        <message>
+            <source>当前版本：%1</source>
+            <translation>Current version: %1</translation>
+        </message>
+        <message>
+            <source>当前版本：%1（%2）</source>
+            <translation>Current version: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>最新版本：%1</source>
+            <translation>Latest version: %1</translation>
+        </message>
+        <message>
+            <source>最新版本：%1（%2）</source>
+            <translation>Latest version: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>单击以更新，右键查看更新日志。</source>
+            <translation>Click to update. Right-click to view the changelog.</translation>
+        </message>
+        <message>
+            <source>单击以更新。</source>
+            <translation>Click to update.</translation>
+        </message>
+        <message>
+            <source>查看更新日志</source>
+            <translation>View changelog</translation>
+        </message>
+        <message>
+            <source>要在哪个网站上查看更新日志？</source>
+            <translation>Which site do you want to view the changelog on?</translation>
+        </message>
         <message>
             <source>仅显示%1。</source>
             <translation>Show %1 only.</translation>
@@ -22238,10 +22286,6 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Manage accounts and skins</translation>
         </message>
         <message>
-            <source>添加账号</source>
-            <translation>Add account</translation>
-        </message>
-        <message>
             <source>退出登录</source>
             <translation>Sign out</translation>
         </message>
@@ -23413,6 +23457,22 @@ Installed dependencies in this instance haven't been checked. Download them toge
         <message>
             <source>无法确认</source>
             <translation>Can't verify</translation>
+        </message>
+        <message>
+            <source>无法确定实例的游戏版本和加载器，未检查更新。</source>
+            <translation>Can't determine this instance's Minecraft version or loader, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>无法确定实例的游戏版本，未检查更新。</source>
+            <translation>Can't determine this instance's Minecraft version, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>无法确定实例的加载器，未检查更新。</source>
+            <translation>Can't determine this instance's loader, so updates weren't checked.</translation>
+        </message>
+        <message>
+            <source>接口返回的版本不支持实例的游戏版本或加载器，未采用。</source>
+            <translation>The returned version doesn't support this instance's Minecraft version or loader, so it wasn't used.</translation>
         </message>
     </context>
     <context>
@@ -33313,8 +33373,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Couldn't send request; the connection closed immediately.</translation>
         </message>
         <message>
-            <source>已连接，但服务器无响应（等待超时）</source>
-            <translation>Connected, but the server timed out waiting to respond.</translation>
+            <source>无法连接，服务器未响应（等待超时）</source>
+            <translation>Can't connect: the server didn't respond within the timeout.</translation>
         </message>
         <message>
             <source>服务器未返回状态包</source>

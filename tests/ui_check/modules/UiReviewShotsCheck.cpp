@@ -480,11 +480,6 @@ QList<MainWindowUI::PanelRow> accountRows(bool signedIn) {
     alex.subtitle = QStringLiteral("离线");
     alex.icon = faceMark(QColor(0xc9, 0x7a, 0x3c), QStringLiteral("A"), 32);
     rows.append(alex);
-    MainWindowUI::PanelRow add;
-    add.key = QStringLiteral("add");
-    add.title = QStringLiteral("添加账号");
-    add.menuItem = true;
-    rows.append(add);
     MainWindowUI::PanelRow manage;
     manage.key = QStringLiteral("manage");
     manage.title = QStringLiteral("管理账号与皮肤");

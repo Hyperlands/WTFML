@@ -65,7 +65,7 @@
 ./build/verification-mingw13/tests/verify_agent.exe                      # 核心：工具/提示词/事务/二分/Auto-safe
 ./build/verification-mingw13/tests/ui_check/ui_check_agent.exe           # 智能体页（offscreen）
 ./build/verification-mingw13/tests/mw_check/mw_check_agent.exe           # 真主窗口 + 假模型
-./tools/check-agent-release.ps1                                          # 提示词/知识文件/审批闸/预算
+./tools/check-agent-release.ps1                                          # 提示词/知识文件/审批闸/预算（CTest wtfml.agent-release，CI repo-rules 也跑）
 ```
 
 夹具在 `tests/meta/agent/`（崩溃报告与日志的结构样本）和 `tests/core_modules/Agent*Tests.cpp`（假宿主驱动）。最新计数见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)；验收流水见 [ACCEPTANCE_LOG](../archive/ACCEPTANCE_LOG.md)。100 MB 日志规模测量：`WTFML_AGENT_LOG_SCALE_MB=100 ./build/verification-mingw13/tests/verify_agent.exe`（只打印、不断言）。

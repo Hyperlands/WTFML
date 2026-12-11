@@ -248,10 +248,15 @@ QStringList LaunchController::launchArguments(const QString &versionId, const QJ
     }
     // 由 generateJvmArguments() 决定这三样发成哪些参数（原版那条 has_custom_resolution
     // 规则**用不上**，理由写在那边的 NOTE 里）。
+    //
+    // 第三方认证账号要带一条 `-javaagent:`（authlib-injector）：那一发由
+    // AuthManager 在拿令牌那一步准备好（见 refreshAuthlibSession()），这里只是把它传下去。
+    // 微软 / 离线账号为空，命令行上不多一个字。
     return m_owner->m_launcherManager->generateJvmArguments(
         token, versionId, assetIndexId, versionJson, javaSettings, offlineMode, javaMajorVersion,
         m_owner->m_versionManager->versionJvmArgs(versionId), m_owner->m_authManager->playerName(),
-        m_owner->m_authManager->playerUuid(), window, screen, quickPlay);
+        m_owner->m_authManager->playerUuid(), window, screen, quickPlay, nullptr,
+        m_owner->m_authManager->authlibAgentArguments());
 }
 
 void LaunchController::abortStart(StartCancelSource source) {

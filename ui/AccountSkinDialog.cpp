@@ -425,6 +425,11 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_addMicrosoftAction->setObjectName(addMicrosoftActionName());
     m_addOfflineAction = m_addAccountMenu->addAction(offlineAccountText());
     m_addOfflineAction->setObjectName(addOfflineActionName());
+    m_addAuthlibAction = m_addAccountMenu->addAction(authlibMenuText());
+    m_addAuthlibAction->setObjectName(addAuthlibActionName());
+    m_addAuthlibAction->setToolTip(
+        tr("用一台第三方认证服务器（Yggdrasil / authlib-injector）上的账号登录。"));
+
     {
         auto *addRow = new QHBoxLayout;
         addRow->setContentsMargins(0, 0, 0, 0);
@@ -631,6 +636,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     });
     connect(m_addMicrosoftAction, &QAction::triggered, this, &AccountSkinDialog::loginRequested);
     connect(m_addOfflineAction, &QAction::triggered, this, &AccountSkinDialog::showOfflineAddRow);
+    connect(m_addAuthlibAction, &QAction::triggered, this, &AccountSkinDialog::authlibLoginRequested);
     connect(m_retryButton, &QPushButton::clicked, this, &AccountSkinDialog::refreshRequested);
     connect(m_copyUuidButton, &QPushButton::clicked, this, [this] {
         const QString uuid = selectedUuid();
@@ -852,10 +858,14 @@ void AccountSkinDialog::addAccountRow(const AccountRow &row) {
     item->setData(kReloginRole, relogin);
     // 名字下面那行小字：账号来源；微软账号后面照旧带「登录取自 …」。
     QString source = row.offline ? offlineAccountText() : microsoftAccountText();
+    if (row.authlib) {
+        source = row.serverName.isEmpty() ? authlibAccountText()
+                                          : authlibAccountText() + QStringLiteral(" · ") + row.serverName;
+    }
     const QDateTime saved = QDateTime::fromString(row.savedAt, Qt::ISODate);
     if (relogin) {
         source = needsReloginText();
-    } else if (!row.offline && saved.isValid()) {
+    } else if (!row.offline && !row.authlib && saved.isValid()) {
         source += QStringLiteral(" · ") + tr("登录于 %1").arg(saved.toLocalTime().toString(tr("M 月 d 日")));
     }
     item->setData(kSourceRole, source);

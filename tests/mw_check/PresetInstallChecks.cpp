@@ -905,6 +905,11 @@ int runPresetInstallChecks() {
             "unknown installed optional release is reported without blocking required mods");
         if (scenario == 29) check(mutatedInventory && !QDir(root).exists(),
             "externally removed empty instance is not recreated by the commit phase");
+        if (scenario == 0) check(result.installedFiles.contains(QStringLiteral("modrinth:main")),
+            "success exposes which project produced which installed file");
+        if (scenario == 20) check(result.installedFiles.contains(QStringLiteral("modrinth:main")) &&
+            result.alreadyInstalledKeys.contains(QStringLiteral("modrinth:dep")),
+            "already-installed dependencies are reported separately from downloaded files");
         if (scenario == 0 || scenario == 2)
             check(QFile::exists(root + "/mods/main.jar") && QFile::exists(root + "/mods/dep.jar"), "main mod and required dependency reach the instance");
         if (scenario == 1 || scenario == 3 || scenario == 5 || scenario == 6)

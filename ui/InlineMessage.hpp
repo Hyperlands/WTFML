@@ -107,6 +107,9 @@ public:
      *
      * @param items 每一行显示的字，从左到右就是从上到下。
      * @param initialRow 一开始选中第几行（越界 / −1 = 不选）。
+     * @param searchTexts 每一行参与搜索的串（下标和 @p items 对齐）。非空时列表上面多一行
+     *        搜索框，按实例搜索的同一套分词与拼音规则过滤（见 `util/SearchText.hpp`）；
+     *        空 = 不插搜索框（旧调用点一个字节都不用改）。
      *
      * 高度**不跟条数长**：最多露 `kListVisibleRows` 行，再多就在列表自己内部滚 —— 一页
      * 提示的高度不该由"用户有几个实例"决定（选到一个只有两行的框和选到一个铺满屏幕的框，
@@ -114,13 +117,16 @@ public:
      * NOTE: 和 `setLineEdit()` 一样是**可选的一步**，不进 ctor；也**只能插一张**（再调一次
      * 就是换内容 + 换选中项，不插第二张）。
      */
-    QListWidget *setList(const QStringList &items, int initialRow);
+    QListWidget *setList(const QStringList &items, int initialRow,
+                         const QList<QStringList> &searchTexts = {});
 
     /// 列表里现在选中第几行。**没插过列表、或者一行都没选 = −1**。
     int listRow() const;
 
     /// 插进来的那张列表（没插过就是 nullptr）。给验证工程用。
     QListWidget *listWidget() const { return m_list; }
+    /// 搜索那一行（没走过带搜索的 `setList()` 就是 nullptr）。给验证工程用。
+    QLineEdit *listSearchEdit() const { return m_listSearch; }
 
     /**
      * @brief 在正文下面、按钮行上面补一行**小字**（比正文小一号、颜色浅一档）。
@@ -231,6 +237,8 @@ public:
     static QString lineEditName() { return QStringLiteral("inlineMessageEdit"); }
     /// 插进来的那张列表。**只有走过 `setList()` 的才有。**
     static QString listName() { return QStringLiteral("inlineMessageList"); }
+    /// 列表上面那一行搜索框。**只有带 `searchTexts` 的 `setList()` 才有。**
+    static QString listSearchName() { return QStringLiteral("inlineMessageListSearch"); }
     /**
      * @brief `setList()` 那张列表**最多露几行**（再多就在列表内部滚）。
      *
@@ -289,6 +297,7 @@ private:
     void packButtons(int width);
 
     QList<QPushButton *> m_rowButtons;  ///< 按看得见的顺序：非默认的按下标，默认那颗最后
+    QLineEdit *m_listSearch = nullptr;  ///< `setList()` 的搜索行（只有带 searchTexts 时才有）
     QWidget *m_actionsLead = nullptr;   ///< setContent 挪过来、摆在按钮左边的那一格
     int m_packWidth = 0;
     int m_clicked = -1;
@@ -369,6 +378,18 @@ QString getText(OverlayHost *host, const QString &title, const QString &label,
  */
 bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
                   const QStringList &items, int initialRow, int *rowOut);
+
+/**
+ * @brief 带搜索的 `pickFromList()`：列表上面多一行搜索框。
+ * @param searchTexts 每一行参与搜索的串（下标和 @p items 对齐）。分词、拼音和实例页/主页
+ *        实例选择器同一套（`SearchText::matchesAll`）。空表 = 和上面那一版完全一样。
+ *
+ * 选中行号按**原始行号**回报（不是过滤后可见列表里的行号）：调用方拿它去索引自己那份
+ * 目标表，过滤只改变看得见的那几行。
+ */
+bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
+                  const QStringList &items, const QList<QStringList> &searchTexts,
+                  int initialRow, int *rowOut);
 
 /**
  * @brief 挑一个颜色（`QColorDialog` 的替身）。

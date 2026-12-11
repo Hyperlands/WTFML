@@ -10,6 +10,7 @@
 
 #include "AgentComposer.hpp"
 #include "ElidedLabel.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 
@@ -405,12 +406,16 @@ void AgentPage::buildComposer(QWidget *chat, QVBoxLayout *chatLayout) {
         chevron->setAttribute(Qt::WA_TransparentForMouseEvents);
         chevron->setFixedSize(12, 12);
         chevron->setAlignment(Qt::AlignCenter);
-        const auto tint = [value = m_permissionValue, chevron] {
+        const auto paintChevron = [chevron](qreal angle) {
+            chevron->setPixmap(VersionIcons::chevronRotated(angle, 11, Theme::tokens().secondary));
+        };
+        m_permissionChevron = new Popups::ChevronRotator(m_permissionButton, paintChevron, m_permissionButton);
+        const auto tint = [value = m_permissionValue, chevron, rotator = m_permissionChevron, paintChevron] {
             const Theme::Tokens t = Theme::tokens();
             value->setStyleSheet(
                 QStringLiteral("background: transparent; color: %1;").arg(t.text.name(QColor::HexArgb)));
             chevron->setStyleSheet(QStringLiteral("background: transparent;"));
-            chevron->setPixmap(VersionIcons::chevron(true, 11, t.secondary));
+            paintChevron(rotator->angle());
         };
         tint();
         Theme::follow(m_permissionButton, tint);

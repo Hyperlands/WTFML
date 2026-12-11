@@ -56,6 +56,9 @@ public:
         bool offline = false;
         /// 有登录态（正版账号）。和上面那一格互斥，都假 = 未登录。
         bool loggedIn = false;
+        /// 当前账号是**第三方认证账号**：皮肤由那台认证服务器管，这里显示内置默认外观
+        /// （不去 api.minecraftservices.com 问，也不能上传）。
+        bool thirdParty = false;
         /// 屏幕上现在真的画着一张皮肤（不是退回去的默认外观）。
         bool hasSkin = false;
         /// 那张皮肤还配着披风。

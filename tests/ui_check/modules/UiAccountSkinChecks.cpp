@@ -114,11 +114,14 @@ int UiAccountSkinChecks() {
                 auto *menu = dialog.findChild<QMenu *>(AccountSkinDialog::addAccountMenuName());
                 auto *microsoft = dialog.findChild<QAction *>(AccountSkinDialog::addMicrosoftActionName());
                 auto *offlineAction = dialog.findChild<QAction *>(AccountSkinDialog::addOfflineActionName());
+                auto *authlibAction = dialog.findChild<QAction *>(AccountSkinDialog::addAuthlibActionName());
                 check(menu != nullptr && microsoft != nullptr && offlineAction != nullptr &&
+                          authlibAction != nullptr &&
                           microsoft->text() == AccountSkinDialog::microsoftAccountText() &&
                           offlineAction->text() == AccountSkinDialog::offlineAccountText() &&
-                          microsoft->isEnabled() && menu->actions().size() == 2,
-                      "「添加账号」菜单两项：微软账号 / 离线账号，微软账号默认可选");
+                          authlibAction->text() == AccountSkinDialog::authlibMenuText() &&
+                          microsoft->isEnabled() && menu->actions().size() == 3,
+                      "「添加账号」菜单三项：微软账号 / 离线账号 / 第三方认证，微软账号默认可选");
                 if (microsoft != nullptr && offlineAction != nullptr) {
                     int logins = 0;
                     const auto link = QObject::connect(&dialog, &AccountSkinDialog::loginRequested, &dialog,

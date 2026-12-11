@@ -351,6 +351,9 @@ struct FakeNetwork {
 /// （例如 `wtfml.workspace`）各自构造 `MainWindow` 却什么都没装 ⇒ 那一跑实际打的是
 /// 真 Mojang：断网机器上等满超时，连得上时把当天官方清单塞进树里，而断言全绿。
 /// 凡是 ctest 里会构造 `MainWindow` 的入口都走这里。
+///
+/// 同一进程里整份设置被删掉之后（`main.cpp` 的「O. 恢复现场」）还要**再调一次**：
+/// 那一下删的是整个沙盒 INI，这五条地址跟着一起没，后面再构造的窗口就又去打真地址了。
 static void installFakeNetworkSettings(const FakeNetwork &fakeNet) {
     QSettings sandbox;
     sandbox.setValue(QStringLiteral("Launcher/VersionManifestUrl"),

@@ -50,8 +50,9 @@ int UiRunStateColorsChecks() {
                       .arg(grey.name())
                       .arg(hueOf(grey))
                       .arg(grey.saturation()));
-            // 红：色相贴着 0/360 那一段（360 和 0 是同一个地方，两头都收）
-            check((inBand(red, 0, 20) || inBand(red, 340, 359)) && red.saturation() >= 100,
+            // 红：色相贴着 0/360 那一段（360 和 0 是同一个地方，两头都收）。红是主题令牌 danger：
+            // 深色那一档 #F09393 是偏粉的浅红（饱和度 99），门槛按"明显不是灰"取 80（灰那档 ≤40）。
+            check((inBand(red, 0, 20) || inBand(red, 340, 359)) && red.saturation() >= 80,
                   QStringLiteral("%1：有实例异常退出 → 红色").arg(QString::fromUtf8(names[i])),
                   QStringLiteral("%1 色相 %2 饱和 %3")
                       .arg(red.name())
@@ -72,9 +73,11 @@ int UiRunStateColorsChecks() {
             const int hRed = hueOf(red);
             const int hYellow = hueOf(yellow);
             const int hGreen = hueOf(green);
-            check(qAbs(hYellow - hRed) >= 40 && qAbs(hGreen - hYellow) >= 40 &&
-                      qAbs(hGreen - hRed) >= 40,
-                  QStringLiteral("%1：红/黄/绿的色相两两差得开（≥40）").arg(QString::fromUtf8(names[i])),
+            // 30°：令牌红 #BC5246 在 6°，黄在 40° 上下（设计稿的红与琥珀本来就只差 30 多度，
+            // 明度、饱和度也各不相同），再窄就开始像同一个橙。
+            check(qAbs(hYellow - hRed) >= 30 && qAbs(hGreen - hYellow) >= 30 &&
+                      qAbs(hGreen - hRed) >= 30,
+                  QStringLiteral("%1：红/黄/绿的色相两两差得开（≥30）").arg(QString::fromUtf8(names[i])),
                   QStringLiteral("%1 / %2 / %3").arg(hRed).arg(hYellow).arg(hGreen));
             // 灰和那三个色是**四个不同的色**（灰不能正好等于红 —— 那正是"把没实例画成红"
             // 那件旧事又回来了，而上面所有色相断言都拦不住它）。

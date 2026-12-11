@@ -17,6 +17,7 @@ int main(int argc, char **argv) {
     runDefaultSkinTests(sandbox);
     runAccountSkinTests(sandbox);
     runMicrosoftLoginTests();
+    runAuthlibTests();
     runSettingsSyncRetryTests();
  out()<<"accounts: "<<g_checks-g_failures<<"/"<<g_checks<<"\n"; return g_failures==0 && moduleStatus==0 ? 0 : 1;
 }

@@ -671,9 +671,10 @@ int UiUiRefreshCheck(QApplication &app) {
                 app.processEvents();
                 for (QWidget *control : {static_cast<QWidget *>(filter), static_cast<QWidget *>(search),
                                          static_cast<QWidget *>(clear)}) {
-                    expect(control && control->height() == 36 && control->mapTo(crumb, QPoint(0, 0)).y() >= 0 &&
+                    const int want = control == clear ? Theme::actionHeight() : Theme::inputHeight();
+                    expect(control && control->height() == want && control->mapTo(crumb, QPoint(0, 0)).y() >= 0 &&
                                control->mapTo(crumb, QPoint(0, 0)).y() + control->height() <= crumb->height(),
-                           "36px header control fits inside the breadcrumb row");
+                           "header control (input / button height) fits inside the breadcrumb row");
                 }
                 host->closeOverlay();
                 expect(panel.headerActions()->parentWidget() == &panel, "closing the page returns toolbar ownership safely");

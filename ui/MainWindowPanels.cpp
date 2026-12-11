@@ -1553,15 +1553,12 @@ bool MainWindowUI::paletteIsDark(const QPalette &palette) {
 }
 
 QColor MainWindowUI::folderDangerColor(const QPalette &palette) {
-    // 出厂的深浅两档（#ff6b6b / #c02828）、以及红这一档，都在 Theme 里。
+    // 出厂 = 当前主题的令牌 danger，自定义危险色优先，都在 Theme 里。
     return Theme::dangerColor(palette);
 }
 
 QColor MainWindowUI::installNameErrorColor(const QPalette &palette) {
-    // NOTE: 这一处红和上面那个**故意不是同一个色**：浅底 #c0392b 对窗口底色 #f0f0f0
-    // 4.77:1（够 WCAG 正文那条 4.5:1），#c02828 是另一条来历。深底那一档没法
-    // 照搬同一个 #c0392b（只有 2.26:1），所以借了同一个浅红。理由整段挪进了
-    // `Theme::errorTextColor()`。
+    // 没单独设「报错」色时和上面那个是同一个红（见 `Theme::errorTextColor()`）。
     return Theme::errorTextColor(palette);
 }
 

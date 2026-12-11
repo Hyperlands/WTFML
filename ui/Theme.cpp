@@ -70,6 +70,20 @@ static void initTitleFontResources() { Q_INIT_RESOURCE(icons); }
 namespace Theme {
 bool platformColorSchemeDark();
 
+namespace {
+/// 危险红只有一个来源：令牌 danger。用户在「语义色」里自定义了危险色时，把它叠到令牌上
+/// （danger / dangerInk 换成它，dangerSoft 保留原透明度换色），于是走令牌的、走
+/// `dangerColor()` 的、走调色板 `BrightText` 的三条路同时换。
+void applyDangerOverride(Tokens &t, const QColor &danger) {
+    if (!danger.isValid()) return;
+    QColor soft = danger;
+    soft.setAlphaF(t.dangerSoft.alphaF());
+    t.danger = danger;
+    t.dangerInk = danger;
+    t.dangerSoft = soft;
+}
+}  // namespace
+
 Tokens tokens(const QString &id) {
     if (id == QLatin1String("system")) {
         return tokens(platformColorSchemeDark() ? QStringLiteral("dark")
@@ -79,6 +93,8 @@ Tokens tokens(const QString &id) {
     const auto rgba = [](int r, int g, int b, qreal a) { QColor c(r, g, b); c.setAlphaF(a); return c; };
     if (id == QLatin1String("dark")) {
         // 暮紫：浅薰衣草主按钮配深字（8.6:1），强调字同色。
+        // 危险红每个主题只有一个：danger 与 dangerInk（小字 / 图标）取同一个值。
+        const QColor danger("#F09393");
         static const Tokens dark = {
             .primary = QColor("#B7B3EE"), .deep = QColor("#B7B3EE"), .primaryHover = QColor("#C6C3F4"),
             .primaryPressed = QColor("#A5A1E2"),
@@ -92,18 +108,19 @@ Tokens tokens(const QString &id) {
             .logHint = QColor("#99A9B3"), .logBorder = QColor("#4C6573"), .logDivider = QColor("#34434B"),
             .onPrimary = QColor("#1C1B30"), .accentSoft2 = rgba(183, 179, 238, .09), .fillPress = rgba(255, 255, 255, .09),
             .fillSoftHover = rgba(255, 255, 255, .11),
-            .ok = QColor("#86CFA6"), .warn = QColor("#E6BE73"), .danger = QColor("#F09393"),
+            .ok = QColor("#86CFA6"), .warn = QColor("#E6BE73"), .danger = danger,
             .okSoft = rgba(134, 207, 166, .14), .warnSoft = rgba(230, 190, 115, .14), .dangerSoft = rgba(240, 147, 147, .14),
             .dangerSolid = QColor("#A8585E"), .dangerSolidHover = QColor("#B4646A"), .dangerSolidPressed = QColor("#984F55"),
             .onDanger = QColor("#FFF4F4"),
             .glass = rgba(36, 38, 54, .74), .glassEdge = rgba(255, 255, 255, .10), .scrim = rgba(8, 9, 14, .55),
             .heroInk = QColor("#F4F3FA"), .heroInk2 = rgba(236, 235, 248, .78), .heroVeil = QColor(10, 11, 18),
             .heroScrim = .30, .heroTop = .42, .railFog = 0.0, .groundShade = QColor(6, 6, 14), .groundGlint = .10,
-            .accentInk = QColor("#D4D1F8"), .okInk = QColor("#86CFA6"), .warnInk = QColor("#E6BE73"), .dangerInk = QColor("#F09393")};
+            .accentInk = QColor("#D4D1F8"), .okInk = QColor("#86CFA6"), .warnInk = QColor("#E6BE73"), .dangerInk = danger};
         return dark;
     }
     if (id == QLatin1String("ocean")) {
         // 雾蓝。
+        const QColor danger("#BC5246");  // danger 与 dangerInk 同一个值（每个主题只留一种红）
         static const Tokens ocean = {
             .primary = QColor("#4A7396"), .deep = QColor("#436C8F"), .primaryHover = QColor("#43698A"),
             .primaryPressed = QColor("#395A77"),
@@ -117,17 +134,18 @@ Tokens tokens(const QString &id) {
             .logHint = QColor("#6B7B8B"), .logBorder = QColor("#91B8E0"), .logDivider = QColor("#BCD2EC"),
             .onPrimary = QColor("#FFFFFF"), .accentSoft2 = rgba(74, 115, 150, .08), .fillPress = rgba(26, 52, 80, .09),
             .fillSoftHover = rgba(255, 255, 255, .80),
-            .ok = QColor("#2E875A"), .warn = QColor("#A16D1A"), .danger = QColor("#BC5246"),
+            .ok = QColor("#2E875A"), .warn = QColor("#A16D1A"), .danger = danger,
             .okSoft = rgba(46, 135, 90, .12), .warnSoft = rgba(161, 109, 26, .12), .dangerSoft = rgba(188, 82, 70, .12),
             .dangerSolid = QColor("#A4524A"), .dangerSolidHover = QColor("#964A43"), .dangerSolidPressed = QColor("#86413B"),
             .onDanger = QColor("#FFFFFF"),
             .glass = rgba(249, 251, 253, .80), .glassEdge = rgba(255, 255, 255, .75), .scrim = rgba(30, 44, 60, .22),
             .heroInk = QColor("#172433"), .heroInk2 = rgba(23, 36, 51, .82), .heroVeil = QColor(240, 245, 250),
             .heroScrim = .78, .heroTop = .80, .railFog = .45, .groundShade = QColor(20, 40, 34), .groundGlint = .35,
-            .accentInk = QColor("#2D4961"), .okInk = QColor("#1B4F34"), .warnInk = QColor("#5E3F0E"), .dangerInk = QColor("#74312A")};
+            .accentInk = QColor("#2D4961"), .okInk = QColor("#1B4F34"), .warnInk = QColor("#5E3F0E"), .dangerInk = danger};
         return ocean;
     }
     // 青瓷。
+    const QColor danger("#BC5246");  // danger 与 dangerInk 同一个值（每个主题只留一种红）
     static const Tokens emerald = {
         .primary = QColor("#457F70"), .deep = QColor("#3D7A69"), .primaryHover = QColor("#3E7466"),
         .primaryPressed = QColor("#34625A"),
@@ -141,14 +159,14 @@ Tokens tokens(const QString &id) {
         .logHint = QColor("#64776D"), .logBorder = QColor("#9CCDBB"), .logDivider = QColor("#B2D6C5"),
         .onPrimary = QColor("#FFFFFF"), .accentSoft2 = rgba(69, 127, 112, .08), .fillPress = rgba(24, 60, 48, .09),
         .fillSoftHover = rgba(255, 255, 255, .80),
-        .ok = QColor("#2E875A"), .warn = QColor("#A16D1A"), .danger = QColor("#BC5246"),
+        .ok = QColor("#2E875A"), .warn = QColor("#A16D1A"), .danger = danger,
         .okSoft = rgba(46, 135, 90, .12), .warnSoft = rgba(161, 109, 26, .12), .dangerSoft = rgba(188, 82, 70, .12),
         .dangerSolid = QColor("#A4524A"), .dangerSolidHover = QColor("#964A43"), .dangerSolidPressed = QColor("#86413B"),
         .onDanger = QColor("#FFFFFF"),
         .glass = rgba(250, 252, 251, .80), .glassEdge = rgba(255, 255, 255, .75), .scrim = rgba(30, 50, 44, .22),
         .heroInk = QColor("#16241F"), .heroInk2 = rgba(22, 36, 31, .82), .heroVeil = QColor(240, 246, 243),
         .heroScrim = .78, .heroTop = .80, .railFog = .45, .groundShade = QColor(20, 40, 34), .groundGlint = .35,
-        .accentInk = QColor("#234A3F"), .okInk = QColor("#1B4F34"), .warnInk = QColor("#5E3F0E"), .dangerInk = QColor("#74312A")};
+        .accentInk = QColor("#234A3F"), .okInk = QColor("#1B4F34"), .warnInk = QColor("#5E3F0E"), .dangerInk = danger};
     return emerald;
 }
 
@@ -253,6 +271,7 @@ Tokens tokens() {    const QString preset = current().presetId;
     overrideRole(Role::Button, t.subtle);
     overrideRole(Role::Highlight, t.selected);
     overrideRole(Role::Mid, t.divider);
+    applyDangerOverride(t, current().danger);
     return t;
 }
 
@@ -2621,10 +2640,8 @@ QString widgetStyleSheet() {
     const QString accentInk = paletteRef("link");
     const QString hover = paletteRef("light");
     const QString pressed = paletteRef("highlight");
-    // 次要 / 危险那两档的色。红**故意不取 `dangerColor()`**：那一支是"按深浅现推"的；
-    // 而按钮使用很浅的固定底色，深色预设给出的浅红在这里对比度不够。所以这一档直接钉死
-    // 那个对浅底仍有 4.8:1 的深红，它和 `errorTextColor()` 浅底那一档是同一个。
-    // 红色那一档由 `buildPalette()` 按当前深浅写进 `BrightText`；浅红底在控件级样式里。
+    // 危险那一档的红取调色板 `BrightText`：`buildPalette()` 写进去的是令牌 danger（叠过
+    // 自定义危险色），和 `dangerColor()` 同一个色。样式表里只能念调色板角色，所以走这一格。
     const QString red = paletteRef("bright-text");
     const QString black = paletteRef("text");
     const QString disabledInk = paletteRef("link-visited");
@@ -2640,9 +2657,10 @@ QString widgetStyleSheet() {
     // 2*(6+1) = 14，和样式自己算的**一模一样**。差一点点的话界面上是看不出来，但一堆
     // "这一行放得下几颗按钮"的断言会整片地漂。
     // 圆角走 `buttonRadius()`、**高度走 `actionHeight()`**。
-    // `min-height` 钉成 32：否则一颗按钮多高全看系统字号 + `padding: 6px` 算出来多少
-    // （字号一换就在 30~33 之间飘，"一行里两颗一样高"是碰巧的）。钉成 32 之后它是个
+    // `min-height` 钉死：否则一颗按钮多高全看系统字号 + `padding: 6px` 算出来多少
+    // （字号一换就上下飘，"一行里两颗一样高"是碰巧的）。钉死之后它是个
     // **确定的数**，`Theme::actionHeight()` 那个常量也就是从这儿生效的。
+    // 外高 34 而不是输入框的 36：两者看得见的底一样高（见 `actionHeight()` 那条）。
     constexpr int kButtonChrome = 2 * 6 + 2 * 1;
     QString qss = QStringLiteral(
                       "QPushButton {"
@@ -2665,7 +2683,7 @@ QString widgetStyleSheet() {
     const auto primaryBlock = [](const QString &key, const QString &fill,
                                  const QString &hoverFill, const QString &pressedFill) {
         // 主动作单独高一档（36）。它是页面上唯一一颗实心
-        // 按钮，"这一页最重要的那一下"值得多 4px；其余那颗留在 32 上，一页里两档就够。
+        // 按钮，"这一页最重要的那一下"值得多 2px；其余那颗留在 actionHeight()（34）上，一页里两档就够。
         return QStringLiteral("QPushButton[%1=\"%2\"], QPushButton[%1=\"%2\"]:default:enabled { background-color: %3; color: #ffffff;"
                               " border-color: %3; border-radius: %6px; min-height: %7px;"
                               " padding-left: %8px; padding-right: %8px; min-width: %9px; }"
@@ -3087,7 +3105,8 @@ QString widgetStyleSheet() {
     //
     // ★ 四边**常驻 3px 透明边**：环出现时只换 `border-color`，盒子不长大、字不挪一格。
     // 内容盒 = inputHeight − 上下 3px 边 − 上下 1px padding，默认仍是 36；三种控件同一个盒模型，
-    // 所以并排摆着一样高（那是 W13 的钉子）。
+    // 所以并排摆着一样高（那是 W13 的钉子）。圆角底沿边框中线画，看得见的底是外高 − 3
+    // （`inputFillHeight()`），普通按钮的外高按它定。
     qss += QStringLiteral(
         "QLineEdit, QComboBox, QAbstractSpinBox { background-color: palette(base);"
         " color: palette(text);"
@@ -3136,10 +3155,11 @@ QString widgetStyleSheet() {
         " { background-color: transparent; border: none; padding: 0px; }"
         // 下拉不再有「文字 + ∨」那颗箭头：整块可点（点框内任何位置都会弹），那一格宽度归零。
         "QComboBox::drop-down { width: 0px; border: none; }"
-        // ★ 数字框的内容盒再低 3px：`QStyleSheetStyle` 给 `CT_SpinBox` 算尺寸时会在
-        // 我们这套盒模型之外**再加一圈基样式的框**（实测 36 → 39）。减掉这 3px 才是
-        // 「三样一样高 36」，W13 那条钉子量的是摆进布局之后的 `height()`。
-        "QAbstractSpinBox { min-height: %4px; }"
+        // ★ 数字框上下限一起钉：`QStyleSheetStyle` 给 `CT_SpinBox` 算 sizeHint 时会在
+        // 我们这套盒模型之外**再加一圈基样式的框**（实测 36 → 39），只写 min-height 的话
+        // 它的外高由同一行别的控件定（和 34 高的按钮同排就被压成 34）。min = max 才是恒定 36，
+        // W13 那条钉子量的是摆进布局之后的 `height()`。
+        "QAbstractSpinBox { min-height: %4px; max-height: %4px; }"
         // 上下箭头不画，但滚轮 / ↑↓ / PgUp / PgDn 照旧 —— 那是 QAbstractSpinBox 自己的键盘处理。
         "QAbstractSpinBox::up-button, QAbstractSpinBox::down-button"
         " { width: 0px; height: 0px; border: none; background: transparent; }"
@@ -3213,7 +3233,7 @@ QString widgetStyleSheet() {
         .arg(controlRadius())
         .arg(chipHeight() - 8)    // 内容盒 = chipHeight − 上下 3px 边 − 上下 1px padding
         .arg(inputHeight() - 8)   // 同上，默认 36
-        .arg(inputHeight() - 11)  // 数字框：再让 3px 给基样式多算的那一圈框
+        .arg(inputHeight() - 8)   // 数字框：同一个内容盒，上下限一起钉（见那条规则）
         .arg(inputHeight() + 4);  // 实例搜索框的布局高度下限
     // 分段（设计稿 .seg）：容器 fill-hover；段 ink-2，悬停 fill-hover + ink，按下 fill-press，勾上 accent-soft + accent
     // （勾上的底由 SegmentSlider 垫在按钮下面画，所以这里透明）。
@@ -3381,7 +3401,8 @@ bool isDark() {
 
 QPalette buildPalette(const Spec &spec, const QPalette &base) {
     QPalette palette = base;
-    const Tokens t = tokens(spec.presetId);
+    Tokens t = tokens(spec.presetId);
+    applyDangerOverride(t, spec.danger);  // BrightText（危险档按钮字、报错边）跟着自定义危险色
     palette.setColor(QPalette::Window, t.page);
     palette.setColor(QPalette::Base, t.input);
     palette.setColor(QPalette::AlternateBase, t.main);
@@ -3746,22 +3767,18 @@ QColor scrimColor() {
     return partBackground(Part::Scrim);
 }
 
-namespace {
-
-/// 语义色的出厂值：一深一浅两档。**参数是"算不算深色"**，不是调色板 —— 三个语义色
-/// 都只用得到这一位。
-QColor dangerFor(bool dark) {
-    return dark ? QColor(0xff, 0x6b, 0x6b) : QColor(0xc0, 0x28, 0x28);
-}
-
-}  // namespace
-
 QColor dangerColor(const QPalette &palette) {
-    const QColor override = current().danger;
-    if (override.isValid()) {
-        return override;
+    const Tokens t = tokens();  // 已叠上自定义危险色
+    if (current().danger.isValid()) {
+        return t.danger;
     }
-    return dangerFor(isDarkPalette(palette));
+    // 出厂 = 当前主题的令牌 danger。用户把窗口底改成和预设相反的深浅时，取那一档预设的令牌
+    // （深底上的深红、浅底上的浅红都读不清）。
+    const bool dark = isDarkPalette(palette);
+    if ((tokens(current().presetId).page.lightness() < 128) == dark) {
+        return t.danger;
+    }
+    return tokens(dark ? QStringLiteral("dark") : QStringLiteral("emerald")).danger;
 }
 
 QColor warningColor(const QPalette &palette) {
@@ -3785,13 +3802,8 @@ QColor errorTextColor(const QPalette &palette) {
     if (override.isValid()) {
         return override;
     }
-    // 浅底那一档是写死的 #c0392b（对浅色主题的窗口底色 #f0f0f0
-    // 对比度 4.77:1，够 WCAG 正文那条 4.5:1）。深底那一档没法照搬：同一个 #c0392b 落到
-    // 深色主题的底上只有 2.26:1 —— 名字写错了却看不出底下那行写了什么，等于没有。
-    // 所以借用同一个界面里已经调好的那个浅红（`dangerColor()`）。
-    // NOTE: 两处红**故意**不合并成一个语义色：浅底那一档 #c0392b 和 #c02828 各有各的
-    // 对比度来历（见 `MainWindowUI::installNameErrorColor()` 那段注释）。
-    return isDarkPalette(palette) ? dangerFor(true) : QColor(0xc0, 0x39, 0x2b);
+    // 没单独设报错色时就是危险红：每个主题全应用只留一个红（令牌 danger 或自定义危险色）。
+    return dangerColor(palette);
 }
 
 // ---------------------------------------------------------------------------
