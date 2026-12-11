@@ -217,6 +217,8 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
     auto *folder = new QToolButton(header);
     folder->setObjectName(QStringLiteral("instanceHeaderFolder"));
     folder->setAutoRaise(true);
+    Theme::markIconButton(folder);
+    folder->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
     const auto updateFolderIcon = [folder] {
         folder->setIcon(VersionIcons::line(QStringLiteral("folder"), 18, Theme::tokens().text));
     };

@@ -403,9 +403,11 @@ QIcon colorDotIcon(const QColor &color) {
     return QIcon(pixmap);
 }
 
-/// 小图标钮：Ghost（没底没边，悬停才显底）。text 为空 = 只有图标的方钮。
+/// 小图标钮：Ghost（没底没边，悬停才显底）。text 为空 = 只有图标的方钮（图标档，边长
+/// `Theme::iconButtonSide()`）；带字的是普通动作按钮那一档（`Theme::actionHeight()`）。
 QPushButton *makeGlyphButton(QWidget *parent, const QString &objectName, Glyph glyph, const QString &tooltip,
-                             const QString &text = QString(), int height = 28) {
+                             const QString &text = QString()) {
+    const int height = text.isEmpty() ? Theme::iconButtonSide() : Theme::actionHeight();
     auto *button = new QPushButton(text, parent);
     if (!objectName.isEmpty()) button->setObjectName(objectName);
     button->setToolTip(tooltip);
@@ -416,6 +418,7 @@ QPushButton *makeGlyphButton(QWidget *parent, const QString &objectName, Glyph g
     paint();
     Theme::follow(button, paint);
     button->setIconSize(QSize(16, 16));
+    if (text.isEmpty()) Theme::markIconButton(button);  // 只有图标的方钮归图标档（巡检按 iconButtonSide 量它）
     // 尺寸写进这颗自己的样式表：全局那条按钮最小高度每次 polish 都会把 setFixedSize 的下限改回去。
     const int content = height - 2;  // Ghost 留着 1px 透明边
     button->setStyleSheet(text.isEmpty()
@@ -449,9 +452,9 @@ QWidget *makeNumberField(QWidget *parent, QAbstractSpinBox *spin, bool steppers,
     spin->setFixedWidth(width);
     if (steppers) {
         auto *minus = makeGlyphButton(field, spin->objectName() + QStringLiteral("Minus"), Glyph::Minus,
-                                      QCoreApplication::translate("ToolboxPage", "减一"), QString(), 30);
+                                      QCoreApplication::translate("ToolboxPage", "减一"));
         auto *plus = makeGlyphButton(field, spin->objectName() + QStringLiteral("Plus"), Glyph::Plus,
-                                     QCoreApplication::translate("ToolboxPage", "加一"), QString(), 30);
+                                     QCoreApplication::translate("ToolboxPage", "加一"));
         minus->setFocusPolicy(Qt::NoFocus);
         plus->setFocusPolicy(Qt::NoFocus);
         QObject::connect(minus, &QPushButton::clicked, spin, &QAbstractSpinBox::stepDown);
@@ -1058,7 +1061,7 @@ constexpr int kAnvilNarrowBelow = 640;
 constexpr int kAnvilLevelWidth = 72;   // 等级列宽的下限
 constexpr int kAnvilKindWidth = 128;   // 物品列宽的下限
 constexpr int kAnvilUsesWidth = 88;    // 已用次数列宽的下限
-constexpr int kAnvilRemoveWidth = 32;
+constexpr int kAnvilRemoveWidth = Theme::iconButtonSide();
 
 /// 三列的实际宽：按当前语言的译文实测（文字宽 + 框内左右留白），下限是上面三个原值、上限 200，
 /// 所以中文不变、英文长词（Enchanted Book）不再被切半个字母。表头列宽与行内控件用同一个值。
@@ -1111,8 +1114,7 @@ public:
         kind->setFixedSize(anvilKindWidth(), Theme::inputHeight());
         uses = makeUnitSpin(this, 0, 9, QCoreApplication::translate("ToolboxPage", " 次"), anvilUsesWidth());
         uses->setToolTip(QCoreApplication::translate("ToolboxPage", "在铁砧上使用过的次数。"));
-        remove = makeGlyphButton(this, QStringLiteral("anvilRemoveRow"), Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除此行"),
-                                 QString(), kAnvilRemoveWidth);
+        remove = makeGlyphButton(this, QStringLiteral("anvilRemoveRow"), Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除此行"));
         // 悬停才出现；键盘到达时（焦点在行里）也出现。
         auto *fade = new QGraphicsOpacityEffect(remove);
         fade->setOpacity(0.0);
@@ -1557,7 +1559,7 @@ QWidget *ToolboxPage::buildAnvilPanel() {
     rowButtons->setContentsMargins(0, 6, 0, 0);
     rowButtons->setSpacing(10);
     auto *addRow = makeGlyphButton(panel, QStringLiteral("anvilAddRow"), Glyph::Plus,
-                                   QCoreApplication::translate("ToolboxPage", "在末尾添加一行"), QCoreApplication::translate("ToolboxPage", "添加一行"), 36);
+                                   QCoreApplication::translate("ToolboxPage", "在末尾添加一行"), QCoreApplication::translate("ToolboxPage", "添加一行"));
     auto *renameLabel = new QLabel(QCoreApplication::translate("ToolboxPage", "同时重命名"), panel);
     renameLabel->setProperty(Theme::textRolePropertyName().toUtf8().constData(), Theme::secondaryTextRoleValue());
     auto *rename = new QCheckBox(panel);
@@ -1821,7 +1823,7 @@ QWidget *ToolboxPage::buildTextPanel() {
     m_textHex->setFixedWidth(104);
     m_textHex->setToolTip(QCoreApplication::translate("ToolboxPage", "需 1.16 起。"));
     auto *hexInsert = makeGlyphButton(inputCard, QStringLiteral("textHexInsert"), Glyph::Plus,
-                                      m_textHex->toolTip(), QCoreApplication::translate("ToolboxPage", "插入自定义颜色"), 32);
+                                      m_textHex->toolTip(), QCoreApplication::translate("ToolboxPage", "插入自定义颜色"));
     connect(hexInsert, &QPushButton::clicked, this,
             [this]() { emit textHexColorRequested(m_textHex->text().trimmed()); });
     connect(m_textHex, &QLineEdit::returnPressed, this,
@@ -2648,7 +2650,7 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     glassColor->setObjectName(QStringLiteral("beamGlassColor"));
     glassColor->setMinimumWidth(110);
     auto *glassAdd = makeGlyphButton(beamCard, QStringLiteral("beamGlassAdd"), Glyph::Plus,
-                                     QCoreApplication::translate("ToolboxPage", "将所选玻璃添加到最上层"), QCoreApplication::translate("ToolboxPage", "添加玻璃"), 32);
+                                     QCoreApplication::translate("ToolboxPage", "将所选玻璃添加到最上层"), QCoreApplication::translate("ToolboxPage", "添加玻璃"));
     auto *glassList = new QListWidget(beamCard);
     glassList->setObjectName(QStringLiteral("beamGlassList"));
     glassList->setFrameShape(QFrame::NoFrame);
@@ -3491,7 +3493,8 @@ QWidget *ToolboxPage::buildTrimPanel() {
         button->setObjectName(QStringLiteral("trimResourceAction%1").arg(i)); button->setAutoDefault(false);
         button->setToolTip(tips[i]);
         Theme::markButton(button,Theme::ButtonKind::Ghost);
-        button->setStyleSheet(QStringLiteral("QPushButton { padding: 0px 8px; min-height: 28px; max-height: 28px; }"));
+        button->setStyleSheet(QStringLiteral("QPushButton { padding: 0px 8px; min-height: %1px; max-height: %1px; }")
+                                  .arg(Theme::actionHeight() - 2));  // Ghost 留着 1px 透明边
         connect(button,&QPushButton::clicked,this,[this,i]{emit trimResourcesRequested(i);});
         m_trimResourceButtons.append(button); actions->addWidget(button);
     }

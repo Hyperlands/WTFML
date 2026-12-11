@@ -1498,7 +1498,7 @@ QWidget *MainWindowUI::setupHomePage() {
         // 文字是两行（"启动游戏\n<显示名>"，由 MainWindow::updateStartButtonText() 维护；
         // 高度固定给足，免得两行被压成一行半。
         startButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        startButton->setMinimumHeight(kStartButtonMinHeight);
+        startButton->setMinimumHeight(Theme::startActionHeight());
         QFont startFont = startButton->font();
         startFont.setBold(true);
         startFont = Theme::textFont(startFont, Theme::TextRole::Heading);
@@ -1815,7 +1815,6 @@ QWidget *MainWindowUI::setupInstancePage() {
         addFolderButton = new QPushButton(addFolderText(), instance.left.surface);
         addFolderButton->setObjectName(addFolderButtonName());
         addFolderButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        addFolderButton->setFixedHeight(34);
         addFolderButton->setIconSize(QSize(16, 16));
         const auto styleAddFolder = [button = addFolderButton] {
             const Theme::Tokens t = Theme::tokens();
@@ -1910,7 +1909,7 @@ QWidget *MainWindowUI::setupInstancePage() {
                 button->setObjectName(instanceFilterButtonName(which));
                 button->setCheckable(true);
                 button->setToolTip(instanceFilterTipText(which));
-                // chip 那一档（24px 高、圆角、勾上是实底主题色）—— **和资源详情页那排
+                // chip 那一档（和普通按钮同高、圆角、勾上是实底主题色）—— **和资源详情页那排
                 // 游戏版本同一处出处**（`Theme::markChipButton()`）。
                 Theme::markChipButton(button);
                 instanceFilterButtons.append(button);

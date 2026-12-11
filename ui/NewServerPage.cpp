@@ -273,7 +273,7 @@ NewServerPage::NewServerPage(QWidget *parent) : QDialog(parent) {
     createFont = Theme::textFont(createFont, Theme::TextRole::Body);  // 按钮一律正文 14 系统字（tokens-r2 §1）
     createFont.setWeight(QFont::Medium);
     m_createButton->setFont(createFont);
-    m_createButton->setMinimumHeight(48);
+    m_createButton->setMinimumHeight(Theme::footerActionHeight());
     auto *footer = new QFrame(content);
     footer->setObjectName(QStringLiteral("newServerFooter"));
     auto *footerLayout = new QHBoxLayout(footer);

@@ -659,8 +659,10 @@ QWidget *InlineMessageBox::setContent(QWidget *content, int preferredWidth) {
         if (!findChild<QPushButton *>(QStringLiteral("inlineMessageClose"))) {
         auto *close = new QPushButton(QStringLiteral("×"), this);
         close->setObjectName(QStringLiteral("inlineMessageClose"));
-        close->setAccessibleName(tr("关闭")); close->setFixedSize(32, 32);
+        close->setAccessibleName(tr("关闭"));
         Theme::markButton(close, Theme::ButtonKind::Ghost);
+        Theme::markIconButton(close);
+        close->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
         m_header->addWidget(close);
         connect(close, &QPushButton::clicked, this, &QDialog::reject);
         }

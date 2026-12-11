@@ -70,6 +70,7 @@
 #include <utility>
 
 class QPainter;
+class QAbstractButton;
 class QAbstractScrollArea;
 class QAbstractSpinBox;
 class QCheckBox;
@@ -584,10 +585,10 @@ QString secondaryTextRoleValue();
 // 动作高度这一档只管 `QPushButton`。输入框 / 下拉框 / 数字框走 `inputHeight()`；
 // 两者的外高不同，**看得见的那块底一样高**（见 `actionHeight()` 那条）。
 //
-// 两处**故意不跟令牌**的（写在这儿免得以后被"顺手统一"掉）：
-// * 主页那颗「启动游戏」是 76（`kStartButtonMinHeight`）—— 它是这一页唯一的主角；
-// * 下载页的「安装」是 40（`MainWindowUI::installButtonMinHeight()`）—— 它是浮在内容区
-// 底部的主操作，字号和别处按钮一样是正文 14。
+// 几颗**故意不跟 actionHeight() 那一档**的大号按钮，高度也在这里起名字，页面不写字面量：
+// `startActionHeight()`、`footerActionHeight()`、`railSummaryHeight()`（见各自那一条）。
+// 页面里出现别的高度数字、或输入框 / 筛选片不在本档，`wtfml.surface-sweep` 会红
+// （判据与例外登记见 tests/ui_check/modules/SurfaceScan.hpp 的 scanControlHeights()）。
 
 /// 输入框 / 下拉框的默认外高（设计稿令牌「控件高 常规」36）。下拉箭头那格跟着整高走。
 constexpr int inputHeight() { return 36; }
@@ -604,6 +605,12 @@ constexpr int primaryActionHeight() { return 36; }
 /// 所以「计算」「启动实例」这种两三个字的主按钮不再窄成一条。图标档按钮不吃这一条。
 constexpr int primaryButtonPadX() { return 20; }
 constexpr int primaryButtonMinWidth() { return 88; }
+/// 主页「启动游戏」：两行字（"启动游戏" + 实例名），是这一页唯一的主角。
+constexpr int startActionHeight() { return 76; }
+/// 浮在内容区底部的那颗主操作（下载页「安装」、新建服务端「创建」）。
+constexpr int footerActionHeight() { return 48; }
+/// 导航轨底部「任务摘要」那一格：两行字（标题 + 进度）。
+constexpr int railSummaryHeight() { return 44; }
 
 /// 整页的左右边距（第 3 档，#136）—— 覆盖层与主标签页（管理 / 下载 / 设置 / 智能体 / 工具箱）
 /// 的**唯一出处**，换页时内容不跳。右边这一个是「滑条外缘 → 窗口右缘」；不滚动的控件
@@ -616,6 +623,9 @@ constexpr int pageTitleInsetTop() { return 22; }
 /// 这一位是**图标按钮**（齿轮 / 底栏面板上那几颗 / 详情页顶上的 chip）：它按自己钉死的
 /// 边长来，不跟 `actionHeight()` 那一档。
 QString iconButtonSizeValue();
+/// 普通方形图标钮（只有一个 16px 图标：刷新、复制、删除、关闭）的边长。别的边长要在
+/// SurfaceScan.hpp 的 heightException() 登记理由。
+constexpr int iconButtonSide() { return 28; }
 /// 给一颗按钮钉成"图标按钮"（**只改尺寸那一档**，不动颜色）。和 `markButton()` 一样是
 /// 挂一个动态属性，下一趟按钮样式重算时生效。
 void markIconButton(QWidget *button);
@@ -623,16 +633,6 @@ void markIconButton(QWidget *button);
 // ---------------------------------------------------------------------------
 // chip（可勾选的小按钮）
 // ---------------------------------------------------------------------------
-
-/**
- * @brief 一排 chip 的高度（px）—— **唯一出处**。
- *
- * 24 而不是 `actionHeight()`（32）：chip 是**筛选条件**，不是"按下去会发生一件事"的主
- * 行动按钮。和它并排的搜索框带 `wtfmlChipHeight`，压到同高，两者并排摆着才是"一行控件"。
- *
- * NOTE: 它同时是**资源详情页那排游戏版本 chip** 的高度，两处必须是同一个数。
- */
-constexpr int chipHeight() { return 30; }
 
 /**
  * @brief chip 那颗按钮长什么样（QSS 字符串）。
@@ -649,11 +649,20 @@ constexpr int chipHeight() { return 30; }
  */
 QString chipStyleSheet(const QPalette &palette);
 
+/// chip 的盒子（边、圆角、内边距、高度）那半截 QSS 声明，不带选择器、不带颜色。
+/// `chipStyleSheet()` 和自己配色的筛选片（游戏日志窗按级别上色的五档）共用这一份。
+/// 外高 = `actionHeight()`：和同排的普通按钮一样高，看得见的底和输入框上下齐平。
+QString chipBoxQss();
+
+/// 摆成 chip 的那几件**和颜色无关**的事：固定高 `actionHeight()`、焦点环圆角、横竖不拉伸、
+/// 图标档（让全局 `min-height` 别顶它）、属性 `wtfmlChip`（巡检认它）。颜色由调用方挂。
+void markChipShape(QAbstractButton *button);
+
 /**
  * @brief 把一颗按钮摆成 chip（高度 + 圆角外观 + 换主题重挂），**勾选状态自己摆**。
  *
  * 三件事一起做，因为少任何一件都会留下一个"看着像 chip、其实不是"的按钮：
- * ① `setFixedHeight(chipHeight())`；
+ * ① `markChipShape()`（高度 = `actionHeight()`）；
  * ② `markIconButton()` —— 报一句"我按自己钉的那一档高度来"，否则全局那条
  * `min-height` 会把它顶到 32（口径见 `markIconButton()` 那段）；
  * ③ 挂 chip 样式，并接一条 `Theme::follow()`：QSS 里嵌的是**色名**，主题一换得重算一遍

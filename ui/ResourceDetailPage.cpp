@@ -327,7 +327,7 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     // 鼠标提示里点明快捷键。
     m_showSnapshots->setToolTip(tr("按 Alt 键也能切换"));
     m_showSnapshots->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_showSnapshots->setMinimumHeight(Theme::chipHeight());  // 和第一行 chip 同高，文字才对齐
+    m_showSnapshots->setMinimumHeight(Theme::actionHeight());  // 和第一行 chip 同高，文字才对齐
     connect(m_showSnapshots, &QCheckBox::toggled, this,
             [this](bool checked) { emit showSnapshotsChanged(checked); });
     chipLine->addWidget(m_showSnapshots, 0, Qt::AlignTop);

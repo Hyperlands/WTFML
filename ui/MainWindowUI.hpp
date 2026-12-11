@@ -221,7 +221,7 @@ public:
     /// 展开一条加载器默认只列最新的这么多个版本，其余收在末行「显示全部 %1 个版本」后面。
     static int loaderLatestVersions() { return 5; }
     /// 安装页内容底部留给悬浮「安装」按钮的高度。
-    static int installFooterClearance() { return qMax(48, installButtonMinHeight()) + 40; }
+    static int installFooterClearance() { return installButtonMinHeight() + 40; }
     static QString loaderShowAllText(int total) {
         return QCoreApplication::translate("MainWindowUI", "显示全部 %1 个版本").arg(total);
     }
@@ -693,7 +693,7 @@ public:
     static int pageMargin() { return 20; }
 
     /// 「安装」按钮的最小高度（浮在内容区底部的主操作，字号与其他按钮同为正文 14）。
-    static int installButtonMinHeight() { return 40; }
+    static int installButtonMinHeight() { return Theme::footerActionHeight(); }
     static QString installNameLabelText() {
         return QCoreApplication::translate("MainWindowUI", "版本名称");
     }

@@ -379,7 +379,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_removeButton->setAccessibleName(removeButtonText());
     Theme::markButton(m_removeButton, Theme::ButtonKind::Ghost);
     Theme::markIconButton(m_removeButton);
-    m_removeButton->setFixedSize(30, 30);
+    m_removeButton->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
     m_removeButton->setIconSize(QSize(16, 16));
     {
         const auto tint = [b = m_removeButton] {
@@ -396,7 +396,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_copyUuidButton->setAccessibleName(copyUuidText());
     Theme::markButton(m_copyUuidButton, Theme::ButtonKind::Ghost);
     Theme::markIconButton(m_copyUuidButton);
-    m_copyUuidButton->setFixedSize(30, 30);
+    m_copyUuidButton->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
     m_copyUuidButton->setIconSize(QSize(16, 16));
     {
         const auto tint = [b = m_copyUuidButton] {

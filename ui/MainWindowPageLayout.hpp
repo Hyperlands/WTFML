@@ -56,9 +56,6 @@ inline constexpr int kSettingsLabelWidth = 148;
 /// 必须是同一个数，所以唯一的出处是 MainWindowUI::avatarSize()（见头文件）。
 inline const int kAvatarSize = MainWindowUI::avatarSize();
 
-/// 「启动游戏」按钮的高度。两行文字仍有足够呼吸空间，但不占掉启动卡近一半高度。
-inline constexpr int kStartButtonMinHeight = 76;
-
 /// 主窗口默认大小（首次启动、设置页「恢复默认」）：1024 宽刚好不触发导航轨的窄窗强制折叠。
 inline constexpr int kMainWindowDefaultWidth = 1024;
 inline constexpr int kMainWindowDefaultHeight = 620;

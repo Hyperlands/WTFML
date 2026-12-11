@@ -84,7 +84,7 @@ QWidget *MainWindowUI::setupDownloadPage() {
         Theme::markRefreshButton(downloadHeaderRefreshButton);  // F5 认它
         Theme::markButton(downloadHeaderRefreshButton, Theme::ButtonKind::Ghost);
         Theme::markIconButton(downloadHeaderRefreshButton);
-        downloadHeaderRefreshButton->setFixedSize(28, 28);
+        downloadHeaderRefreshButton->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
         downloadHeaderRefreshButton->setProperty("wtfmlComboTrigger", true);
         downloadHeaderRefreshButton->setProperty("wtfmlIconOnly", true);
         downloadHeaderRefreshButton->setToolTip(downloadHeaderRefreshText());
@@ -636,7 +636,7 @@ void MainWindowUI::setupDownloadGamePage() {
     installFont = Theme::textFont(installFont, Theme::TextRole::Body);  // 按钮一律正文 14 系统字（tokens-r2 §1）
     installFont.setWeight(QFont::Medium);
     installButton->setFont(installFont);
-    installButton->setMinimumHeight(qMax(48, installButtonMinHeight()));
+    installButton->setMinimumHeight(installButtonMinHeight());
     auto *installFooter = new QFrame(installContent);
     installFooter->setObjectName(installFooterName());
     auto *footerLayout = new QHBoxLayout(installFooter);

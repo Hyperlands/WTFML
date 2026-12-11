@@ -85,7 +85,7 @@ QPushButton *iconButton(const QString &icon, const QString &tip, const QString &
     Theme::markButton(button, Theme::ButtonKind::Ghost);
     Theme::markIconButton(button);
     button->setIcon(VersionIcons::line(icon, 16, Theme::tokens().secondary));
-    button->setFixedSize(26, 26);
+    button->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
     button->setToolTip(tip);
     button->setAccessibleName(tip);
     return button;

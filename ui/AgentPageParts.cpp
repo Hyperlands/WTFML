@@ -184,7 +184,7 @@ QPushButton *PopMenu::addRow(const QString &name, const QString &icon, const QSt
     b->setObjectName(name);
     b->setFocusPolicy(Qt::StrongFocus);
     b->setAutoDefault(false);
-    b->setFixedHeight(34);
+    b->setFixedHeight(Theme::actionHeight());
     b->setProperty("on", on);
     Theme::markIconButton(b);
     const auto style = [b, icon, on, danger] {
@@ -192,11 +192,12 @@ QPushButton *PopMenu::addRow(const QString &name, const QString &icon, const QSt
         const QColor ink = danger ? Theme::textTone(t.dangerInk, t.danger) : on ? accentInk() : t.text;
         // 高度写进样式表：全局 QSS 重新 polish 时会把 setFixedHeight 钉的最小高度改回去。
         b->setStyleSheet(QStringLiteral("QPushButton { text-align: left; padding: 0 12px; border: none; border-radius: 8px;"
-                                        " min-height: 34px; max-height: 34px; background: %1; color: %2; }"
+                                        " min-height: %4px; max-height: %4px; background: %1; color: %2; }"
                                         "QPushButton:hover, QPushButton:focus { background: %3; outline: none; }")
                              .arg(on ? t.selected.name(QColor::HexArgb) : QStringLiteral("transparent"),
                                   ink.name(QColor::HexArgb),
-                                  (on ? t.selected : t.hover).name(QColor::HexArgb)));
+                                  (on ? t.selected : t.hover).name(QColor::HexArgb))
+                             .arg(Theme::actionHeight()));
         // 没有图标的行放一枚透明占位，字和有图标的行对齐。
         QPixmap blank(18, 18);
         blank.fill(Qt::transparent);

@@ -100,7 +100,7 @@ int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
                   "—— 得写在那儿）",
                   QString::number(touched));
 
-            // ---------- ④ chip 那一档：24px 高、共用同一份样式表 ----------
+            // ---------- ④ chip 那一档：和普通按钮同高、共用同一份样式表 ----------
             //
             // 和资源详情页那排游戏版本**同一个出处**（`Theme::markChipButton()`）：这两处
             // 各写一份的话，同一种控件在两张页面上会长成两个样子。这一条钉的就是"共用
@@ -108,7 +108,7 @@ int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
             int chipHeightOk = 0;
             int chipStyleOk = 0;
             for (QPushButton *button : chips) {
-                if (button->height() == Theme::chipHeight()) {
+                if (button->height() == Theme::actionHeight()) {
                     ++chipHeightOk;
                 }
                 if (button->styleSheet() == Theme::chipStyleSheet(QApplication::palette()) &&
@@ -116,19 +116,22 @@ int UiInstanceFiltersChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
                     ++chipStyleOk;
                 }
             }
-            check(chipHeightOk == 4 &&
-                      search->height() == Theme::chipHeight(),
-                  "★★ U32.4 四颗都是那一档高度（`Theme::chipHeight()`）—— 全局那条 "
-                  "min-height 顶不动它们（`markIconButton()` 挡在前面）；**搜索框也钉在同一"
-                  "档**（它自然高度是字号算出来的，和旁边差 1px —— 真屏上就是 23 对 24，"
-                  "见 ui_shot 9d）",
-                  QStringLiteral("对上 %1/4 颗（各高 %2/%3/%4/%5），搜索框 %6")
+            // 搜索框外高 inputHeight、筛选片 actionHeight，竖直居中后看得见的底上下齐平：
+            // 输入框的底比外框各收 1.5px、按钮各收 0.5px，所以筛选片的外框比搜索框低 1px。
+            const int fillOffset = (Theme::inputHeight() - Theme::actionHeight()) / 2;
+            check(chipHeightOk == 4 && search->height() == Theme::inputHeight() &&
+                      chips.at(0)->y() == search->y() + fillOffset,
+                  "★★ U32.4 四颗都是普通按钮那一档高度（`Theme::actionHeight()`）、搜索框是输入框那一档"
+                  "（`Theme::inputHeight()`），两者看得见的底上下齐平",
+                  QStringLiteral("对上 %1/4 颗（各高 %2/%3/%4/%5），搜索框 %6，上沿 %7 / %8")
                       .arg(chipHeightOk)
                       .arg(chips.at(0)->height())
                       .arg(chips.at(1)->height())
                       .arg(chips.at(2)->height())
                       .arg(chips.at(3)->height())
-                      .arg(search->height()));
+                      .arg(search->height())
+                      .arg(chips.at(0)->y())
+                      .arg(search->y()));
             check(chipStyleOk == 4,
                   "★ U32.4 四颗各自挂着的就是 `Theme::chipStyleSheet()` 现算的那一份"
                   "（含勾上那一档实底色）—— 不是这一页自己另写一套",

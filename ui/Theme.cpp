@@ -2194,19 +2194,23 @@ QString chipStyleSheet(const QPalette &palette) {
     if (isDarkPalette(palette)) fill.setAlphaF(qMax(fill.alphaF(), 0.11));
     QColor hover = palette.color(QPalette::Shadow);
     if (isDarkPalette(palette)) hover.setAlphaF(qMax(hover.alphaF(), 0.16));
-    // 高度写进 QSS：图标按钮那条 `min-height: 0` 复位会把 C++ 的 setFixedHeight 下限冲掉。
-    // 内容盒 = chipHeight − 上下 1px 边 − 上下 2px padding。
-    return QStringLiteral("QPushButton { border: 1px solid transparent; border-radius: %1px; padding: 2px 14px;"
-                          " background-color: %2; color: %3; min-height: %9px; max-height: %9px; }"
+    return QStringLiteral("QPushButton { %1 background-color: %2; color: %3; }"
                           "QPushButton:hover:!checked { background-color: %4; color: %5; }"
                           "QPushButton:pressed:!checked { background-color: %6; color: %5; }"
                           "QPushButton:checked { background-color: %7; color: %8; }"
-                          "QPushButton:disabled { color: %10; background: transparent; }")
-        .arg(chipHeight() / 2)
-        .arg(fill.name(QColor::HexArgb), c(QPalette::PlaceholderText), hover.name(QColor::HexArgb),
-             c(QPalette::WindowText), c(QPalette::Midlight), c(QPalette::Highlight), c(QPalette::Link))
-        .arg(chipHeight() - 6)
-        .arg(tokens().disabled.name(QColor::HexArgb));
+                          "QPushButton:disabled { color: %9; background: transparent; }")
+        .arg(chipBoxQss(), fill.name(QColor::HexArgb), c(QPalette::PlaceholderText), hover.name(QColor::HexArgb),
+             c(QPalette::WindowText), c(QPalette::Midlight), c(QPalette::Highlight), c(QPalette::Link),
+             tokens().disabled.name(QColor::HexArgb));
+}
+
+QString chipBoxQss() {
+    // 高度写进 QSS：图标按钮那条 `min-height: 0` 复位会把 C++ 的 setFixedHeight 下限冲掉。
+    // 内容盒 = actionHeight − 上下 1px 边 − 上下 2px padding。
+    return QStringLiteral("border: 1px solid transparent; border-radius: %1px; padding: 2px 14px;"
+                          " min-height: %2px; max-height: %2px;")
+        .arg(actionHeight() / 2)
+        .arg(actionHeight() - 6);
 }
 
 void markBadge(QLabel *label, BadgeTone tone) {
@@ -2387,14 +2391,20 @@ void markSegmented(QWidget *container, const QList<QPushButton *> &segments) {
     new SegmentSlider(container, segments);
 }
 
+void markChipShape(QAbstractButton *button) {
+    if (button == nullptr) return;
+    button->setFixedHeight(actionHeight());
+    button->setProperty("wtfmlRingRadius", actionHeight() / 2);  // 键盘焦点环的圆角随胶囊
+    button->setProperty("wtfmlChip", true);
+    button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    markIconButton(button);
+}
+
 void markChipButton(QPushButton *button) {
     if (button == nullptr) {
         return;
     }
-    button->setFixedHeight(chipHeight());
-    button->setProperty("wtfmlRingRadius", chipHeight() / 2);  // 键盘焦点环的圆角随胶囊
-    button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    markIconButton(button);
+    markChipShape(button);
     button->setStyleSheet(chipStyleSheet(QApplication::palette()));
     // 取应用 palette 而不是 button->palette()：换主题时 follow 回调早于调色板下发到子控件，读按钮自己的会拿到旧主题的字色。
     // QSS 里嵌的是色名 ⇒ 主题一换得重算。chip 是**常驻**控件（不像资源详情页那一排是整排
@@ -2596,8 +2606,9 @@ QWidget *makeNumberStepper(QWidget *parent, QAbstractSpinBox *spin, int spinWidt
         button->setFocusPolicy(Qt::NoFocus);  // Tab 只停在数字框上，−/+ 是它的附件
         button->setToolTip(tip);
         button->setAccessibleName(tip);
-        button->setFixedWidth(30);
         markButton(button, ButtonKind::Ghost);
+        markIconButton(button);  // 数字框的附件，归图标档（和工具箱里数字框两侧那对同一个边长）
+        button->setFixedSize(iconButtonSide(), iconButtonSide());
         QFont font = button->font();
         font.setPixelSize(16);
         button->setFont(font);
@@ -3111,12 +3122,9 @@ QString widgetStyleSheet() {
         "QLineEdit, QComboBox, QAbstractSpinBox { background-color: palette(base);"
         " color: palette(text);"
         " border: 3px solid transparent; border-radius: %1px; padding: 1px 8px;"
-        " min-height: %3px; }"
+        " min-height: %2px; }"
         "QLineEdit:hover:enabled, QComboBox:hover:enabled, QAbstractSpinBox:hover:enabled"
         " { background-color: palette(shadow); }"
-        // 和 chip 并排的搜索框（`wtfmlChipHeight`）：QSS 的 min-height 会冲掉 setFixedHeight，高度也写在这儿。
-        "QLineEdit[wtfmlChipHeight=\"true\"] { min-height: %2px; max-height: %2px; }"
-        "QLineEdit[wtfmlLargeSearch=\"true\"] { min-height: %5px; }"
         // 鼠标焦点：底提亮一档，四边仍是透明（**不画线**）。
         "QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QComboBox:on"
         " { background-color: palette(shadow); border-color: transparent; }"
@@ -3159,7 +3167,7 @@ QString widgetStyleSheet() {
         // 我们这套盒模型之外**再加一圈基样式的框**（实测 36 → 39），只写 min-height 的话
         // 它的外高由同一行别的控件定（和 34 高的按钮同排就被压成 34）。min = max 才是恒定 36，
         // W13 那条钉子量的是摆进布局之后的 `height()`。
-        "QAbstractSpinBox { min-height: %4px; max-height: %4px; }"
+        "QAbstractSpinBox { min-height: %3px; max-height: %3px; }"
         // 上下箭头不画，但滚轮 / ↑↓ / PgUp / PgDn 照旧 —— 那是 QAbstractSpinBox 自己的键盘处理。
         "QAbstractSpinBox::up-button, QAbstractSpinBox::down-button"
         " { width: 0px; height: 0px; border: none; background: transparent; }"
@@ -3231,10 +3239,8 @@ QString widgetStyleSheet() {
         "QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled"
         " { background: palette(link-visited); }")
         .arg(controlRadius())
-        .arg(chipHeight() - 8)    // 内容盒 = chipHeight − 上下 3px 边 − 上下 1px padding
-        .arg(inputHeight() - 8)   // 同上，默认 36
-        .arg(inputHeight() - 8)   // 数字框：同一个内容盒，上下限一起钉（见那条规则）
-        .arg(inputHeight() + 4);  // 实例搜索框的布局高度下限
+        .arg(inputHeight() - 8)   // 内容盒 = inputHeight − 上下 3px 边 − 上下 1px padding
+        .arg(inputHeight() - 8);  // 数字框：同一个内容盒，上下限一起钉（见那条规则）
     // 分段（设计稿 .seg）：容器 fill-hover；段 ink-2，悬停 fill-hover + ink，按下 fill-press，勾上 accent-soft + accent
     // （勾上的底由 SegmentSlider 垫在按钮下面画，所以这里透明）。
     qss += QStringLiteral(

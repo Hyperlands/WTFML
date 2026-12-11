@@ -1477,7 +1477,7 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     // NOTE: 中间那一份是一颗按钮（任务摘要），份数照旧是 6 —— 按钮里面那个 layout 的
     // 边距显式清成了 0，所以宽度还是 356 px。
     // 竖排：任务摘要 · 实例状态 · 工具箱。每格一个最小高，轨窄所以都是单列。
-    taskSummaryButton->setMinimumHeight(44);
+    taskSummaryButton->setMinimumHeight(Theme::railSummaryHeight());
     runStateButton->setMinimumHeight(TitleBar::navItemHeight());  // 4+4 边距 + 两行字
     toolboxButton->setFixedHeight(TitleBar::navItemHeight());
     toolboxButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
