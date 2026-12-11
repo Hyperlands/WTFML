@@ -12142,6 +12142,10 @@ Instance folder: %1</translation>
             <source>关闭</source>
             <translation>Close</translation>
         </message>
+        <message>
+            <source>搜索</source>
+            <translation>Search</translation>
+        </message>
     </context>
     <context>
         <name>InstallPageController</name>
@@ -12693,6 +12697,102 @@ Target file: %3
         <message>
             <source>复制</source>
             <translation>Copy</translation>
+        </message>
+        <message>
+            <source>选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）</source>
+            <translation>Select a target instance (search by name, version, or loader; existing files aren't overwritten)</translation>
+        </message>
+        <message>
+            <source>您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗</source>
+            <translation>You are about to %1 mods across game versions or mod loaders. Are you sure?</translation>
+        </message>
+        <message>
+            <source>确定</source>
+            <translation>OK</translation>
+        </message>
+        <message>
+            <source>确认</source>
+            <translation>Confirm</translation>
+        </message>
+        <message>
+            <source>自动下载同模组匹配的版本</source>
+            <translation>Download matching mod versions automatically</translation>
+        </message>
+        <message>
+            <source>实例正在运行、安装或处理其它文件，请稍后重试。</source>
+            <translation>The instance is running, installing, or handling other files. Try again later.</translation>
+        </message>
+        <message>
+            <source>无法识别目标实例的游戏版本，不能自动下载匹配版本。</source>
+            <translation>Can't identify the target instance's game version, so matching versions can't be downloaded automatically.</translation>
+        </message>
+        <message>
+            <source>目标实例没有模组加载器，无法自动下载匹配版本。</source>
+            <translation>The target instance has no mod loader, so matching versions can't be downloaded automatically.</translation>
+        </message>
+        <message>
+            <source>选中的文件已不在来源实例的 mods 目录中。</source>
+            <translation>The selected files are no longer in the source instance's mods folder.</translation>
+        </message>
+        <message>
+            <source>正在识别选中的模组…</source>
+            <translation>Identifying selected mods…</translation>
+        </message>
+        <message>
+            <source>已取消自动下载。</source>
+            <translation>Automatic download canceled.</translation>
+        </message>
+        <message>
+            <source>自动下载匹配版本时身份反查未完整完成：%1</source>
+            <translation>Mod identity lookup didn't finish completely while downloading matching versions: %1</translation>
+        </message>
+        <message>
+            <source>未能识别以下模组所属的平台项目：</source>
+            <translation>Couldn't identify the platform project for these mods:</translation>
+        </message>
+        <message>
+            <source>正在下载匹配版本…</source>
+            <translation>Downloading matching versions…</translation>
+        </message>
+        <message>
+            <source>已取消自动下载，来源文件未删除。</source>
+            <translation>Automatic download canceled; source files were kept.</translation>
+        </message>
+        <message>
+            <source>%1：无法识别所属的平台项目</source>
+            <translation>%1: couldn't identify its platform project</translation>
+        </message>
+        <message>
+            <source>没有找到支持目标游戏版本及加载器的版本。</source>
+            <translation>No version supports the target game version and loader.</translation>
+        </message>
+        <message>
+            <source>已下载 %1 个匹配版本到「%2」。</source>
+            <translation>Downloaded %1 matching versions to %2.</translation>
+        </message>
+        <message>
+            <source>目标实例中已有 %1 个项目，未重复下载。</source>
+            <translation>The target instance already has %1 projects; they weren't downloaded again.</translation>
+        </message>
+        <message>
+            <source>目标已有的项目保留来源文件。</source>
+            <translation>Source files are kept for projects already present in the target.</translation>
+        </message>
+        <message>
+            <source>已从来源删除 %1 个原模组。</source>
+            <translation>Deleted %1 original mods from the source.</translation>
+        </message>
+        <message>
+            <source>以下来源文件未删除（来源已变化或无法删除）：
+%1</source>
+            <translation>These source files weren't deleted (the source changed or couldn't be deleted):
+%1</translation>
+        </message>
+        <message>
+            <source>以下模组未找到匹配版本或未下载：
+%1</source>
+            <translation>These mods had no matching version or weren't downloaded:
+%1</translation>
         </message>
         <message>
             <source>服务器名称</source>
@@ -22064,10 +22164,6 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>管理账号与皮肤</source>
             <translation>Manage accounts and skins</translation>
-        </message>
-        <message>
-            <source>添加账号</source>
-            <translation>Add account</translation>
         </message>
         <message>
             <source>退出登录</source>
@@ -33165,8 +33261,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Couldn't send request; the connection closed immediately.</translation>
         </message>
         <message>
-            <source>已连接，但服务器无响应（等待超时）</source>
-            <translation>Connected, but the server timed out waiting to respond.</translation>
+            <source>无法连接，服务器未响应（等待超时）</source>
+            <translation>Can't connect: the server didn't respond within the timeout.</translation>
         </message>
         <message>
             <source>服务器未返回状态包</source>

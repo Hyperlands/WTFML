@@ -15,6 +15,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
@@ -27,6 +28,7 @@
 #include "OverlayHost.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
+#include "util/SearchText.hpp"
 
 namespace {
 /// `setList()` 那张列表最多露几行（再多就在列表内部滚）。见 setList() 里那段 ★。
@@ -423,7 +425,8 @@ QString InlineMessageBox::lineEditText() const {
     return m_lineEdit != nullptr ? m_lineEdit->text() : QString();
 }
 
-QListWidget *InlineMessageBox::setList(const QStringList &items, int initialRow) {
+QListWidget *InlineMessageBox::setList(const QStringList &items, int initialRow,
+                                        const QList<QStringList> &searchTexts) {
     auto *layout = qobject_cast<QVBoxLayout *>(this->layout());
     Q_ASSERT(layout != nullptr);  // 同 setLineEdit()：布局是本类的实现细节。
     if (m_list == nullptr) {
@@ -438,8 +441,50 @@ QListWidget *InlineMessageBox::setList(const QStringList &items, int initialRow)
         layout->insertWidget(layout->count() - 1, m_list);
         relinkTabOrder();  // 同 setLineEdit：它建得比按钮行晚，Tab 得跟着重排。
     }
+    const bool withSearch = !searchTexts.isEmpty();
+    if (withSearch && m_listSearch == nullptr) {
+        m_listSearch = new QLineEdit(this);
+        m_listSearch->setObjectName(listSearchName());
+        m_listSearch->setPlaceholderText(tr("搜索"));
+        m_listSearch->setClearButtonEnabled(true);
+        m_listSearch->setFixedWidth(OverlayHost::promptContentWidth());
+        // 搜索行放在列表**上面**：调用方给的 items 顺序就是原表顺序，过滤只改可见性。
+        layout->insertWidget(layout->indexOf(m_list), m_listSearch);
+        connect(m_listSearch, &QLineEdit::textChanged, this, [this] {
+            const QStringList tokens =
+                m_listSearch->text().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            int firstVisible = -1;
+            for (int row = 0; row < m_list->count(); ++row) {
+                QListWidgetItem *item = m_list->item(row);
+                const QStringList fields = item->data(Qt::UserRole).toStringList();
+                const bool visible = tokens.isEmpty() || SearchText::matchesAll(fields, tokens);
+                item->setHidden(!visible);
+                if (visible && firstVisible < 0) firstVisible = row;
+            }
+            // 过滤把当前行藏掉时，别让"确定"继续指着一个看不见的实例；没有命中就清空选择
+            // （`pickFromList()` 那一侧按"没选"处理，不替用户挑第一行）。
+            if (m_list->currentRow() < 0 || m_list->currentItem() == nullptr ||
+                m_list->currentItem()->isHidden()) {
+                m_list->setCurrentRow(firstVisible);
+            }
+        });
+        relinkTabOrder();
+    }
+    if (m_listSearch != nullptr) {
+        // 不带搜索的那一档复用同一个框：清空过滤，免得下一次 setList() 还按旧词藏着行。
+        const QSignalBlocker blocker(m_listSearch);
+        m_listSearch->clear();
+        m_listSearch->setVisible(withSearch);
+    }
     m_list->clear();
     m_list->addItems(items);
+    if (withSearch) {
+        for (int row = 0; row < m_list->count(); ++row) {
+            m_list->item(row)->setData(Qt::UserRole, searchTexts.value(row));
+            // 原始下标：过滤之后可见列表里的行号变了，回报给调用方的必须还是原表那一行。
+            m_list->item(row)->setData(Qt::UserRole + 1, row);
+        }
+    }
     if (initialRow >= 0 && initialRow < m_list->count()) {
         m_list->setCurrentRow(initialRow);
     }
@@ -455,7 +500,15 @@ QListWidget *InlineMessageBox::setList(const QStringList &items, int initialRow)
 }
 
 int InlineMessageBox::listRow() const {
-    return m_list != nullptr ? m_list->currentRow() : -1;
+    if (m_list == nullptr) {
+        return -1;
+    }
+    QListWidgetItem *current = m_list->currentItem();
+    if (current == nullptr) {
+        return -1;
+    }
+    const QVariant original = current->data(Qt::UserRole + 1);
+    return original.isValid() ? original.toInt() : m_list->currentRow();
 }
 
 int InlineMessageBox::listVisibleRows() {
@@ -635,6 +688,11 @@ QWidget *InlineMessageBox::setContent(QWidget *content, int preferredWidth) {
 void InlineMessageBox::showEvent(QShowEvent *event) {
     QDialog::showEvent(event);
     m_shown = true;
+    if (m_listSearch != nullptr && m_listSearch->isVisible()) {
+        // 列表带搜索时，点开这一框就该能直接打字（和输入框那一条同一个理由）。
+        m_listSearch->setFocus(Qt::OtherFocusReason);
+        return;
+    }
     if (m_lineEdit == nullptr) {
         // `setContent()` 那一档：那块东西里**第一个输入框**接着这一下（同一条规矩、
         // 同一个理由 —— 用户点开"挑一个颜色"，直接打字就该进那一格）。
@@ -781,6 +839,12 @@ QString getText(OverlayHost *host, const QString &title, const QString &label,
 
 bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
                   const QStringList &items, int initialRow, int *rowOut) {
+    return pickFromList(host, title, text, items, {}, initialRow, rowOut);
+}
+
+bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
+                  const QStringList &items, const QList<QStringList> &searchTexts,
+                  int initialRow, int *rowOut) {
     if (rowOut != nullptr) {
         *rowOut = -1;
     }
@@ -805,7 +869,7 @@ bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
     // "认下这个选择"。破坏性那一格不给：挑一个目标不是危险动作。
     InlineMessageBox box(MessageKind::Question, title, text,
                          QStringList{QObject::tr("确定"), QObject::tr("取消")}, 0, -1);
-    box.setList(items, initialRow);
+    box.setList(items, initialRow, searchTexts);
     if (overTaskCenter) host->execPromptOverTaskCenter(&box);
     else host->execPrompt(&box, false);
     if (box.clickedIndex() != 0) {

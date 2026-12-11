@@ -18,6 +18,14 @@ private:
     /// 存档页的批量复制 / 删除（世界是文件夹，不走文件批量那一套）。
     void applyWorldBatch(InstanceSettingsDialog &dialog, QString instanceId, const QStringList &paths,
                          bool remove);
+    /// 跨版本 / 加载器复制或移动时，给选中的模组在目标实例里下载匹配版本。
+    ///
+    /// 身份反查、版本查询、依赖补齐和落盘都复用 `Presets::PresetModInstaller`；这里只做
+    /// 三件事：把选中的文件换算成平台引用、按目标实例的版本/加载器启动安装器、成功后按
+    /// `move` 删除已经真正落进目标的那些来源文件。找不到匹配版本的那几条不改盘。
+    void startModAutoDownload(const QString &sourceId, const QString &destId,
+                              const QString &destLabel, const QStringList &paths, bool move,
+                              InstanceSettingsDialog *dialog);
 
     MainWindow *m_owner = nullptr;
 };
