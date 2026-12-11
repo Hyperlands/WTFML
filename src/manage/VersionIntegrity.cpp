@@ -10,11 +10,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QJsonParseError>
 #include <QStringList>
 
 #include "../util/AppPaths.hpp"
 #include "InstanceFiles.hpp"
+#include "download/AssetNames.hpp"
 
 namespace VersionIntegrity {
 
@@ -150,9 +150,8 @@ void appendAssetObjects(QList<ExpectedFile> &files, const QJsonObject &objects) 
     for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
         const QJsonObject object = it.value().toObject();
         const QString hash = object.value(QStringLiteral("hash")).toString();
-        // 长度不是 40 的条目装配侧也是直接跳过（parseAndDownloadAssets 里那一句 qWarning），
-        // 这里跟着跳：体检报一个"装配时根本不会去下"的文件，只会是假的告警。
-        if (hash.size() != 40) {
+        // 与下载器使用同一套哈希校验，体检只列出可以补全的资源对象。
+        if (!AssetNames::isSha1Hex(hash)) {
             continue;
         }
         // 落点和装配侧同一条规矩：objects/<hash 前两位>/<hash>。文件名就是 sha1，所以
@@ -199,27 +198,20 @@ QList<ExpectedFile> plan(const QJsonObject &mergedJson, const QString &versionId
                       lib.size, Group::Libraries});
     }
 
-    // ③ 资源索引那个 json。url / id 有一个是空的时候装配侧一句都不下（downloadAssets()
-    // 开头那条早退），所以这里也不列 —— 列了就是无中生有的一条"缺文件"。
+    const QString assetsRoot = AppPaths::assetsDir();
+    const QString indexId = AssetNames::localIndexId(assetsRoot, assetIndex.id, assetIndex.sha1, assetIndex.size);
+    const QString indexPath = indexId.isEmpty() ? QString() : AssetNames::indexPath(assetsRoot, indexId);
     if (!assetIndex.id.isEmpty() && !assetIndex.url.isEmpty()) {
         files.append({QCoreApplication::translate("VersionIntegrity", "资源索引 %1").arg(assetIndex.id),
-                      AppPaths::assetsDir() + QStringLiteral("/indexes/") + assetIndex.id
-                          + QStringLiteral(".json"),
-                      assetIndex.sha1, assetIndex.size, Group::AssetIndex});
+                      indexPath, assetIndex.sha1.toLower(), assetIndex.size, Group::AssetIndex});
     }
 
-    // ④ 资源对象（索引里那份 objects 表）。这是这一层**唯一**的读盘：读的就是上面那条
-    // 索引文件。读不出来（不存在、或者不是 json）时一条都不列 —— 索引缺了这件事本身
-    // 已经在清单上了，用户修它就够，不用再叠 3000 条"资源对象 xx 缺失"的噪声。
-    if (!assetIndex.id.isEmpty()) {
-        QFile indexFile(AppPaths::assetsDir() + QStringLiteral("/indexes/") + assetIndex.id
-                        + QStringLiteral(".json"));
-        if (indexFile.open(QIODevice::ReadOnly)) {
-            QJsonParseError parseError;
-            const QJsonDocument doc = QJsonDocument::fromJson(indexFile.readAll(), &parseError);
-            if (parseError.error == QJsonParseError::NoError && doc.isObject()) {
-                appendAssetObjects(files, doc.object().value(QStringLiteral("objects")).toObject());
-            }
+    // 索引校验失败时，只报告索引本身。等补全后再查这份索引实际需要的资源。
+    if (!indexPath.isEmpty()) {
+        const auto bytes = AssetNames::readIndex(indexPath);
+        if (AssetNames::matchesIndex(bytes, assetIndex.sha1, assetIndex.size)) {
+            const auto doc = QJsonDocument::fromJson(bytes);
+            appendAssetObjects(files, doc.object().value(QStringLiteral("objects")).toObject());
         }
     }
 

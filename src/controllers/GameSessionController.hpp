@@ -141,12 +141,12 @@ public:
     QString sessionLogTail(int sessionId) const;
     QString sessionLogTailErrors(int sessionId) const;
 
-    /// 关启动器那一刻把还开着的日志窗收掉。
-    ///
-    /// 那些窗**没有父窗口**（在 Windows 上"有主的窗"永远压在启动器上面，见
-    /// `ensureGameLogWindow()` 里那段），所以 Qt 不会顺手把它们带走 —— 不自己收的话，
-    /// 关掉启动器之后屏幕上会留着几扇无主的日志窗。
+    /// 应用退出时收掉仍由控制器跟踪的独立日志窗。这些窗口没有父窗口。
     void closeAllGameLogWindows();
+
+    /// 只保留已打开且进程仍在运行的实时日志；应用实际退出时才交出游戏进程。
+    bool keepLiveLogsOnClose();
+    bool isKeepingLiveLogs() const { return m_keepLiveLogs; }
 
     /// 在内置查看器里打开一份日志文件（`.log` / `.txt` / `.log.gz`，认 gzip 头）。
     /// 读盘与解压在工作线程；同一路径已经开着就抬到前面。和游戏会话无关，
@@ -244,6 +244,7 @@ private:
     /// 只有它为真时 onGameFinished() 才会把窗口叫回来 —— 用户自己最小化的窗口
     /// 不该被游戏的退出给弹出来。
     bool m_hiddenForGame = false;
+    bool m_keepLiveLogs = false;
 
     // ---------- ② 日志窗 ----------
 

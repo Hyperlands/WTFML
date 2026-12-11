@@ -17,7 +17,7 @@
  * 和 VersionManager::registerVersionFiles() **同一个来源**：客户端 jar 看
  * `downloads.client`、库走 DownloadManager::extractLibraries()、资源索引走
  * extractAssetIndex()、资源对象照索引 json 里那份 objects 表（DownloadManager 的
- * parseAndDownloadAssets() 用的是同一条规矩）。**两侧要一起改**：那边多下一类东西，
+ * parseAssetIndex() 用的是同一条规矩）。**两侧要一起改**：那边多下一类东西，
  * 这边就会漏检一类（反过来也一样 —— 这边多算一类，体检会报一堆并不存在的问题）。
  *
  * 【深浅两档，各自照抄装配侧的同一条判据】
