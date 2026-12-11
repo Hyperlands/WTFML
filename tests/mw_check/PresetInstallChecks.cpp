@@ -1743,7 +1743,9 @@ int runPresetInstallChecks() {
             if (!filter || !search) return false;
             for (const auto &category : categories) {
                 auto *chip = filter->findChild<QPushButton *>(PresetManagePage::categoryChipName(category.key));
-                if (!chip || chip->mapTo(filter, QPoint()).y() != search->y()) return false;
+                // 34 高的片在 36 高的行里竖直居中。
+                constexpr int inset = (Theme::inputHeight() - Theme::actionHeight()) / 2;
+                if (!chip || chip->mapTo(filter, QPoint()).y() != search->y() + inset) return false;
             }
             return true;
         };

@@ -222,7 +222,9 @@ int UiInstallLayoutCheck(QApplication &app) {
             auto *serverSearch = ui.getServerSearchEdit();
             auto *serverTypeChip = ui.getServerFilterButton(MainWindowUI::ServerFilterButton::Vanilla);
             expect(serverFilterRow && serverSearch && serverTypeChip && serverFilterRow->isVisible() &&
-                       serverTypeChip->geometry().top() == serverSearch->geometry().top() &&
+                       // 34 高的片在 36 高的行里竖直居中。
+                       serverTypeChip->geometry().top() ==
+                           serverSearch->geometry().top() + (Theme::inputHeight() - Theme::actionHeight()) / 2 &&
                        serverTypeChip->geometry().left() == 0 &&
                        // 右缘对齐下面列表的行右缘：筛选行右边让出滑条列（#136）。
                        serverSearch->geometry().right() == serverFilterRow->rect().right() - Theme::scrollBarGutterInset(),
