@@ -121,9 +121,6 @@ constexpr qreal kLogFontPointDelta = 1.0;
 /// 一模一样**：差一点就是"点一下按钮自己变大变小"、整排跟着跳（验证工程里有一条盯着它）。
 QString filterButtonStyle(const QColor &onBg, const QColor &onInk, const QColor &offBg,
                           const QColor &offInk) {
-    // 内边距取 `1px 5px`：两边加起来正好把按钮撑到 **19 px**，
-    // 这一排不因为换了个画法就长高一点。
-
     // 【悬停那一档为什么必须自己写一条】
     //
     // 一旦给控件挂了样式表，Qt 就把这颗按钮整只交给样式表去画 —— 原生 Fusion 那层
@@ -146,11 +143,11 @@ QString filterButtonStyle(const QColor &onBg, const QColor &onInk, const QColor 
     // 变的只是"从哪一档出发、往哪边压"，那是底色自己决定的，别处也一样。
     const QColor hoverBg = offBg.darker(100 + Theme::rowHoverAccentPercent());
 
-    return QStringLiteral("QToolButton { background-color: %1; color: %2; border: 1px solid transparent;"
-                          " border-radius: 12px; padding: 3px 11px; }"
+    // 盒子（边、圆角、内边距、高度）和别处的筛选片同一份（`Theme::chipBoxQss()`），只有颜色是这一档自己的。
+    return QStringLiteral("QToolButton { background-color: %1; color: %2; %6 }"
                           "QToolButton:hover:enabled:!checked { background-color: %3; }"
                           "QToolButton:checked { background-color: %4; color: %5; }")
-        .arg(offBg.name(), offInk.name(), hoverBg.name(), onBg.name(), onInk.name());
+        .arg(offBg.name(), offInk.name(), hoverBg.name(), onBg.name(), onInk.name(), Theme::chipBoxQss());
 }
 
 /// 这一档的**块**格式：底色（铺满整行）在里面。
@@ -395,6 +392,8 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         button->setChecked(true);
         // 只写字，不画图标、不摆箭头 —— 一排小开关，占了宽度就是挤正文。
         button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        // 按级别筛 = 筛选片：高度、圆角、焦点环和别处的胶囊一致；颜色仍是这一档自己的（见下）。
+        Theme::markChipShape(button);
         // 数字是什么、点一下会怎样，写在这里而不是写进那行说明：
         // 说明那一行是给"这个窗是干嘛的"用的，计数这件事只在鼠标停在按钮上时才需要。
         button->setToolTip(filterButtonTooltip());

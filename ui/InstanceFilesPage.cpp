@@ -237,13 +237,12 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
                 button->setObjectName(stateButtonName(filter));
                 button->setCheckable(true);
                 button->setAutoExclusive(true);
-                // 横向不许被挤到 sizeHint 以下：旁边那颗正在过渡变宽时（#183），挤的是搜索框，不是这颗的字。
-                button->setSizePolicy(QSizePolicy::Fixed, button->sizePolicy().verticalPolicy());
                 button->setText(stateFilterButtonText(filter, 0));
                 button->setToolTip(tr("仅显示%1。").arg(stateFilterText(filter)));
-                // 一般性那一档（黑字黑边）：这一排是"筛成什么样"，不是这一页的主语，
-                // 不该和顶上那几颗主行动按钮抢眼睛（和「刷新」「打开文件夹」同一档）。
-                Theme::markButton(button, Theme::ButtonKind::Neutral);
+                // 按条件筛 = 胶囊筛选片（和实例页、服务端页那一排同一个出处），不是动作按钮。
+                // markChipButton 同时把横向钉成 Fixed：旁边那颗正在过渡变宽时（#183），挤的是
+                // 搜索框，不是这颗的字。
+                Theme::markChipButton(button);
                 // 点一下 = 把条件落到这一档上。**没有别的副作用** —— 这一颗只筛条件，
                 // 不发起更新检测（没查过的时候这一颗根本摆不出来，也就没有"点它"这回事）。
                 connect(button, &QPushButton::clicked, this,

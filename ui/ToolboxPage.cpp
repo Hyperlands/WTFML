@@ -2001,8 +2001,6 @@ void ToolboxPage::setTextPalette(const QList<PaletteEntry> &entries) {
         } else {
             // 格式码那一颗：它没有"自己的色"，就按普通 chip 画，字写它的意思。
             Theme::markChipButton(button);
-            button->setFixedHeight(28);
-            button->setStyleSheet(QStringLiteral("padding: 2px 10px; min-height: 18px;"));
             button->setText(entry.code == QStringLiteral("r") ? QCoreApplication::translate("ToolboxPage", "复位") : entry.name);
             styleRow->addWidget(button);
         }

@@ -489,25 +489,36 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                             || key == QStringLiteral("structure");
         if (browse) {
             if (key == QStringLiteral("logs") || key == QStringLiteral("crash")) {
-                auto *log = new QPushButton(tr("游戏日志"), page);
-                auto *crash = new QPushButton(tr("崩溃报告"), page);
-                for (auto *button : {log, crash}) {
-                    button->setCheckable(true);
-                    Theme::markButton(button, Theme::ButtonKind::Neutral);
-                }
-                auto *tabs = new QButtonGroup(page);
-                tabs->setExclusive(true);
-                tabs->addButton(log);
-                tabs->addButton(crash);
+                // 两页之间切换视图 = 分段条（和服务端设置「编辑存档 / 备份」同一个出处），
+                // 容器外高 inputHeight，旁边的「刷新」是普通动作按钮，竖直居中后看得见的底齐平。
+                auto *row = new QWidget(page);
+                row->setObjectName(QStringLiteral("instanceLogViewRow"));
+                auto *rowLayout = new QHBoxLayout(row);
+                rowLayout->setContentsMargins(0, 0, 0, 0);
+                rowLayout->setSpacing(8);
+                auto *segments = new QWidget(row);
+                segments->setObjectName(QStringLiteral("instanceLogViewSegments"));
+                auto *segmentLayout = new QHBoxLayout(segments);
+                segmentLayout->setContentsMargins(3, 3, 3, 3);
+                segmentLayout->setSpacing(2);
+                auto *log = new QPushButton(tr("游戏日志"), segments);
+                auto *crash = new QPushButton(tr("崩溃报告"), segments);
+                segmentLayout->addWidget(log);
+                segmentLayout->addWidget(crash);
+                Theme::markSegmented(segments, {log, crash});
                 log->setChecked(key == QStringLiteral("logs"));
                 crash->setChecked(key == QStringLiteral("crash"));
                 connect(log, &QPushButton::clicked, this, [this] { showPage(QStringLiteral("logs")); });
                 connect(crash, &QPushButton::clicked, this, [this] { showPage(QStringLiteral("crash")); });
-                // 刷新和两档按钮同一行：900×590 下这一页纵向很紧，单独一行会把底下的信息栏挤出可视区。
-                auto *refresh = new QPushButton(tr("刷新"), page);
+                // 刷新和两档同一行：900×590 下这一页纵向很紧，单独一行会把底下的信息栏挤出可视区。
+                auto *refresh = new QPushButton(tr("刷新"), row);
                 Theme::markRefreshButton(refresh);  // F5 认它
+                Theme::markButton(refresh, Theme::ButtonKind::Neutral);
                 connect(refresh, &QPushButton::clicked, this, [this, key]() { refreshLifecycleFiles(key); });
-                buttonRow({log, crash, refresh});
+                rowLayout->addWidget(segments);
+                rowLayout->addWidget(refresh);
+                rowLayout->addStretch(1);
+                addStaticWidget(row);
             }
             hint(key == QStringLiteral("structure")
                      ? tr("存档 generated 目录中的结构文件。双击打开，右键打开目录。")
