@@ -11,13 +11,16 @@
  * `assets/` 外面 —— 而且那条路上是"先建目录、再把下载内容写进去"，等于让一份 json 决定
  * 往盘上哪儿写。
  *
- * 所以这两个名字在**落盘那一层**当数据看（这里就是那一层，纯函数、不碰盘）：索引号必须
+ * 所以这两个名字在**落盘那一层**当数据看（这里统一校验并选择索引文件）：索引号必须
  * 能当**一段文件名**（一套规矩在 `InstanceFiles::validatePathSegment`），哈希必须是
  * 40 位十六进制 —— 后者还顺带保证了 `objects/<前两位>/` 那一段永远是两位十六进制，
  * 而不是 `..`。
  */
 #pragma once
 
+#include <QCryptographicHash>
+#include <QFile>
+#include <QFileInfo>
 #include <QString>
 
 #include "manage/InstanceFiles.hpp"
@@ -53,6 +56,40 @@ inline bool isSafeIndexId(const QString &id) {
         return false;
     }
     return InstanceFiles::validatePathSegment(id).isEmpty();
+}
+
+/// Minecraft 由启动参数选择文件名。官方编号仍用于联网，同一摘要在本地只存一份。
+inline QString storedIndexId(const QString &id, const QString &sha1) {
+    if (!isSafeIndexId(id)) return {};
+    return isSha1Hex(sha1) ? QStringLiteral("wtfml-sha1-") + sha1.toLower() : id;
+}
+
+inline QString indexPath(const QString &assetsRoot, const QString &id) {
+    return assetsRoot + QStringLiteral("/indexes/") + id + QStringLiteral(".json");
+}
+
+constexpr qint64 kMaxIndexBytes = 32 * 1024 * 1024;
+
+inline QByteArray readIndex(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxIndexBytes) return {};
+    const auto bytes = file.read(kMaxIndexBytes + 1);
+    return file.error() == QFileDevice::NoError && bytes.size() <= kMaxIndexBytes ? bytes : QByteArray{};
+}
+
+inline bool matchesIndex(QByteArrayView bytes, const QString &sha1, qint64 size) {
+    return !bytes.isEmpty() && (size <= 0 || bytes.size() == size) &&
+           (sha1.isEmpty() || (isSha1Hex(sha1) &&
+               QLatin1String(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex())
+                   .compare(sha1, Qt::CaseInsensitive) == 0));
+}
+
+/// 老启动器留下的编号文件通过校验后可直接用，新的下载统一写入摘要文件。
+inline QString localIndexId(const QString &assetsRoot, const QString &id, const QString &sha1, qint64 size) {
+    const QString stored = storedIndexId(id, sha1);
+    if (stored.isEmpty() || stored == id || QFileInfo::exists(indexPath(assetsRoot, stored))) return stored;
+    const QString legacyPath = indexPath(assetsRoot, id);
+    return matchesIndex(readIndex(legacyPath), sha1, size) ? id : stored;
 }
 
 } // namespace AssetNames

@@ -1,4 +1,6 @@
 #include "Support.hpp"
+#include "download/AssetNames.hpp"
+#include <QScopeGuard>
 
 int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
     const QString work = sandbox + "/synth";
@@ -13,7 +15,7 @@ int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
         libs << synth::makeRemote(remoteDir, QStringLiteral("libs/lib%1.jar").arg(i),
                                  QStringLiteral("lib-body-%1").arg(i).toUtf8());
     }
-    // 资产索引（DownloadManager 会无条件重取它）
+    // 资产索引
     // asset 对象预先放进 objects/<hash 前两位>/<hash>，名字就是内容的 SHA1
     QJsonObject objects;
     const QString objectsRoot = sandbox + "/assets/objects";
@@ -73,9 +75,7 @@ int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
     const int kAssetObjects = 3;
     // 冷批次**真的下**的那几个：jar 1 + 库 2。3 个对象全在盘上（跳过），索引不计进分母。
     const int kColdDownloads = 3;
-    // 暖批次里只有索引还值得重取（它走 onAssetIndexDownloaded 那条无条件重取的路，
-    // 不经过 fileAlreadyValid，和 VerifyMode 无关），其余 6 项全部跳过 —— 而索引不进分母，
-    // 所以暖批次的分母是 **0**。
+    // 暖批次复用已校验索引，六个已有文件全部跳过，索引仍不计入统计。
     const int kWarmSkipped = kRegisteredJobs - 1;
 
     const auto startGood = [&](const QString &base) {
@@ -123,7 +123,7 @@ int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
         check(!o.busyAfter, "F1 冷批次: 全部结束后 isBusy() 为假");
     }
 
-    // F2 暖批次：先把文件铺好，再跑第二次 —— 除索引（Always）外全部跳过
+    // F2 暖批次：先把文件铺好，再跑第二次 —— 已校验索引复用，其他文件全部跳过
     {
         const BatchObservation first = runBatch(app, startGood(warmBase));
         check(first.emissions == 1 && first.stats.failed == 0,
@@ -137,7 +137,7 @@ int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
               QString::number(o.emissions));
         check(o.success, "F2 暖批次: success == true");
         check(o.stats.skipped == kWarmSkipped,
-              "F2 暖批次: 6 个已存在文件被跳过（索引永远重取）",
+              "F2 暖批次: 6 个已存在文件被跳过，索引不进入统计",
               QString("skipped=%1").arg(o.stats.skipped));
         check(o.stats.total == 0 && o.stats.done == 0,
               "★ F2 暖批次: 一个都不用下 ⇒ 分母是 0（分母里不能塞着 6 个跳过的 + 1 个索引）",
@@ -145,12 +145,10 @@ int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
         check(!o.busyAfter, "F2 暖批次: 结束后 isBusy() 为假");
     }
 
-    // F3 只刷新索引：其余文件都在，只把索引文件删掉
-    // NOTE: 索引现在和 objects 同源，落在 AppPaths::assetsDir()（= 沙盒的 .minecraft/assets）
-    // 下，不再是 base + "/assets"。删它其实是多余的（索引无条件重取），留着是为了
-    // 让这一节的名字对得上它想证明的事。
+    // F3 只刷新索引：保留其他文件，清除已校验的索引副本。
     {
-        QFile::remove(sandbox + "/assets/indexes/synthidx.json");
+        QFile::remove(AssetNames::indexPath(AppPaths::assetsDir(),
+            AssetNames::storedIndexId(QStringLiteral("synthidx"), index.sha1)));
         const BatchObservation o = runBatch(app, startGood(warmBase));
         check(o.emissions == 1, "F3 只刷新索引: 仍然发射 1 次（不能一次都不发）",
               QString::number(o.emissions));
@@ -254,7 +252,8 @@ int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
         ai[QStringLiteral("sha1")] = QString(40, QLatin1Char('0'));
         badIndexJson[QStringLiteral("assetIndex")] = ai;
 
-        const QString indexPath = sandbox + "/assets/indexes/synthidx.json";
+        const QString indexPath = AssetNames::indexPath(AppPaths::assetsDir(),
+            AssetNames::storedIndexId(QStringLiteral("synthidx"), ai.value(QStringLiteral("sha1")).toString()));
         QFile::remove(indexPath);  // 先清掉，才能断言"坏索引没被留在盘上"
 
         const QString badBase = work + "/badindex";
@@ -301,7 +300,8 @@ int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
         ai[QStringLiteral("size")] = brokenIndex.size;
         brokenJson[QStringLiteral("assetIndex")] = ai;
 
-        const QString indexPath = sandbox + "/assets/indexes/brokenidx.json";
+        const QString indexPath = AssetNames::indexPath(AppPaths::assetsDir(),
+            AssetNames::storedIndexId(QStringLiteral("brokenidx"), brokenIndex.sha1));
         QFile::remove(indexPath);  // 先清掉，才能断言"坏索引没被留在盘上"
 
         const QString brokenBase = work + "/brokenindex";
@@ -361,6 +361,58 @@ int runPipelineTests(QCoreApplication &app, const QString &sandbox) {
         check(bogus.stats.total == 0 && bogus.stats.skipped == kWarmSkipped,
               "★ F7 点名表里对不上号的路径什么都不做（分母 0、6 个照旧跳过）",
               QString("total=%1 skipped=%2").arg(bogus.stats.total).arg(bogus.stats.skipped));
+    }
+
+    // 两个版本共用编号 34。镜像返回 404，带摘要的官方索引正文超过 256 KiB。
+    {
+        const QString id = QStringLiteral("34");
+        const QString root = AppPaths::assetsDir();
+        const auto legacyPath = AssetNames::indexPath(root, id);
+        // 让编号索引的摘要区别于前面 F1 已缓存的合成索引。
+        const auto first = QJsonDocument(QJsonObject{{QStringLiteral("objects"), objects}}).toJson() + ' ';
+        const auto second = first + QByteArray(600000, ' ');
+        writeFileAt(legacyPath, first);
+        FakeIconServer mirror, official;
+        mirror.status = 404;
+        official.body = second;
+        const bool listening = mirror.start() && official.start();
+        check(listening, "F8 模拟镜像与官方源均已启动");
+        if (listening) {
+            const auto mirrorBase = QStringLiteral("http://127.0.0.1:%1").arg(mirror.server.serverPort());
+            const auto officialUrl = QStringLiteral("http://127.0.0.1:%1/official/34.json").arg(official.server.serverPort());
+            DownloadManager::setMirrorBaseOverride(mirrorBase);
+            const auto restoreMirror = qScopeGuard([] { DownloadManager::setMirrorBaseOverride({}); });
+            const auto fetch = [&](const QByteArray &bytes) {
+                return runBatch(app, [&](DownloadManager &mgr) {
+                    mgr.setUseMirror(true);
+                    AssetIndex versionIndex;
+                    versionIndex.id = id;
+                    versionIndex.sha1 = synth::sha1Of(bytes);
+                    versionIndex.size = bytes.size();
+                    versionIndex.url = officialUrl;
+                    mgr.downloadAssets(versionIndex);
+                });
+            };
+            const auto secondResult = fetch(second);
+            const auto secondName = QStringLiteral("wtfml-sha1-") + synth::sha1Of(second);
+            const auto secondPath = AssetNames::indexPath(root, secondName);
+            check(secondResult.success && official.requests == 1 && mirror.requests == 1 &&
+                      AssetNames::readIndex(secondPath) == second && AssetNames::readIndex(legacyPath) == first,
+                  "F8 镜像回退能收完大索引，按 SHA-1 落盘并保留编号相同的旧索引");
+            const bool cachedFirst = fetch(first).success;
+            const bool cachedSecond = fetch(second).success;
+            check(cachedFirst && cachedSecond && official.requests == 1 && mirror.requests == 1 &&
+                      AssetNames::localIndexId(root, id, synth::sha1Of(first), first.size()) == id &&
+                      AssetNames::localIndexId(root, id, synth::sha1Of(second), second.size()) == secondName,
+                  "F8 两个版本交替读取索引时分别命中正确内容，且无需网络",
+                  QStringLiteral("cached=%1/%2 mirror=%3 official=%4")
+                      .arg(cachedFirst).arg(cachedSecond).arg(mirror.requests).arg(official.requests));
+            const auto wrong = first + QByteArray(600000, '\t');
+            const auto wrongPath = AssetNames::indexPath(root, QStringLiteral("wtfml-sha1-") + synth::sha1Of(wrong));
+            check(!fetch(wrong).success && !QFile::exists(wrongPath) &&
+                      AssetNames::readIndex(secondPath) == second && AssetNames::readIndex(legacyPath) == first,
+                  "F8 同大小错误摘要的响应不会写盘，也不会损坏已缓存的索引");
+        }
     }
 
     return g_failures == 0 ? 0 : 1;

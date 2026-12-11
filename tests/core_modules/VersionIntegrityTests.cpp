@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "download/AssetNames.hpp"
 
 void runVersionIntegrityTests() {
     section("ZN. 体检（只报不装）：plan / check / Report");
@@ -73,9 +74,10 @@ void runVersionIntegrityTests() {
                   && files.at(1).sha1 == sha1Of(libBytes) && files.at(1).size == libBytes.size(),
               "ZN1 库那一条落在**共用的** <数据目录>/libraries 底下（不是实例目录里）",
               files.at(1).path);
-        check(files.at(2).path == AppPaths::assetsDir() + QStringLiteral("/indexes/5.json")
+        check(files.at(2).path == AssetNames::indexPath(AppPaths::assetsDir(),
+                      QStringLiteral("wtfml-sha1-") + sha1Of(indexBytes))
                   && files.at(2).sha1 == sha1Of(indexBytes),
-              "ZN1 资源索引那一条落在 <数据目录>/assets/indexes/<id>.json",
+              "ZN1 资源索引那一条落在 <数据目录>/assets/indexes/wtfml-sha1-<摘要>.json",
               files.at(2).path);
     }
 
@@ -176,7 +178,7 @@ void runVersionIntegrityTests() {
     // 再看：default 分支那句「读不动」就是为了它在那儿摆着。
 
     // ---------- ZN4. 资源对象：照索引 json 里那份 objects 表列 ----------
-    // 索引 json 的落点由产品自己说了算（<数据目录>/assets/indexes/<id>.json），先按它算出来
+    // 索引 json 的落点由产品自己说了算（<数据目录>/assets/indexes/wtfml-sha1-<摘要>.json），先按它算出来
     // 再写一份**真的**索引（上面那份 3 条清单用的还是个空的）。
     {
         const QString goodHash = sha1Of(QByteArrayLiteral("object-body"));
@@ -186,18 +188,25 @@ void runVersionIntegrityTests() {
             QJsonObject{{QStringLiteral("hash"), goodHash}, {QStringLiteral("size"), 11}};
         objects[QStringLiteral("minecraft/sounds/moo.ogg")] =
             QJsonObject{{QStringLiteral("hash"), shortHash}, {QStringLiteral("size"), 11}};
-        writeFileAt(AppPaths::assetsDir() + QStringLiteral("/indexes/5.json"),
-                    QJsonDocument(QJsonObject{{QStringLiteral("objects"), objects}})
-                        .toJson(QJsonDocument::Compact));
+        const auto bytes = QJsonDocument(QJsonObject{{QStringLiteral("objects"), objects}})
+            .toJson(QJsonDocument::Compact);
+        const auto legacyPath = AssetNames::indexPath(AppPaths::assetsDir(), QStringLiteral("5"));
+        writeFileAt(legacyPath, bytes);
+        const auto originalIndex = mgr.extractAssetIndex(json);
+        const auto originalPlan = VersionIntegrity::plan(json, QStringLiteral("1.99.1"), productLibs, originalIndex);
+        check(originalPlan.size() == 3 && originalPlan.last().path != legacyPath,
+              "ZN4 同编号的旧索引只有摘要相符才可用于当前实例");
 
-        const QList<VersionIntegrity::ExpectedFile> withObjects =
-            VersionIntegrity::plan(json, QStringLiteral("1.99.1"), productLibs,
-                                   mgr.extractAssetIndex(json));
-        // 索引 json 换了内容 ⇒ 它自己那一条的 sha1/size 也跟着对不上了，但**清单条数**不变:
-        // 三条 + 一个资源对象（长度不对的那条被跳过）。
+        auto matchingIndex = originalIndex;
+        matchingIndex.sha1 = sha1Of(bytes);
+        matchingIndex.size = bytes.size();
+        const auto withObjects = VersionIntegrity::plan(json, QStringLiteral("1.99.1"), productLibs, matchingIndex);
+        check(withObjects.size() >= 3 && withObjects.at(2).path == legacyPath,
+              "ZN4 校验匹配的原编号索引可以复用");
         check(withObjects.size() == 4,
               "★ ZN4 资源对象照 objects 表列出来了，长度不是 40 的那条跳过（装配侧也是）",
               QString::number(withObjects.size()));
+        if (withObjects.size() >= 4) {
         const VersionIntegrity::ExpectedFile &object = withObjects.at(3);
         check(object.path == AppPaths::assetsDir() + QStringLiteral("/objects/")
                                  + goodHash.left(2) + QLatin1Char('/') + goodHash,
@@ -220,6 +229,7 @@ void runVersionIntegrityTests() {
         writeFileAt(object.path, QByteArrayLiteral("short"));
         check(VersionIntegrity::check(object).status == VersionIntegrity::Status::WrongSize,
               "★ ZN4 字节数不对 ⇒ WrongSize（这就是「写盘写到一半」在资源对象上的样子）");
+        }
     }
 
     // 索引文件自己缺了：清单里那条会报 Missing，而 objects **一条都不列**（不然会叠 3000

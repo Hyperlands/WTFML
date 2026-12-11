@@ -115,68 +115,32 @@ void DownloadManager::downloadLibraries(const QList<Library> &libraries, const Q
     }
 }
 
-bool DownloadManager::parseAndDownloadAssets(const QString &indexPath, QString *problemOut) {
-    if (problemOut != nullptr) {
-        problemOut->clear();
-    }
-    QFile file(indexPath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        qWarning() << "Failed to open asset index file:" << indexPath;
-        if (problemOut != nullptr) {
-            *problemOut = QStringLiteral("Failed to read the asset index file");
-        }
-        return false;
-    }
-
+QJsonObject DownloadManager::parseAssetIndex(const QByteArray &bytes, QString *problemOut) {
     QJsonParseError error;
-    QJsonDocument json = QJsonDocument::fromJson(file.readAll(), &error);
-    file.close();
-
+    const auto json = QJsonDocument::fromJson(bytes, &error);
     if (error.error != QJsonParseError::NoError) {
-        qWarning() << "Failed to parse asset index JSON:" << error.errorString();
-        if (problemOut != nullptr) {
-            *problemOut = QStringLiteral("Asset index is not valid JSON: %1")
-                              .arg(error.errorString());
-        }
-        return false;
+        if (problemOut) *problemOut = QStringLiteral("Asset index is not valid JSON: %1").arg(error.errorString());
+        return {};
     }
 
-    QJsonObject indexObj = json.object();
-    QJsonObject objects = indexObj["objects"].toObject();
-
-    // 能解析成 JSON 不等于"这就是资源索引"：镜像/代理偶尔会回一段合法 JSON 的错误体
-    // （{"error":...}），少了这一道就会安静地下 0 个对象、整批报成功。
-    if (objects.isEmpty()) {
-        qWarning() << "Asset index has no objects:" << indexPath;
-        if (problemOut != nullptr) {
-            *problemOut = QStringLiteral("Asset index contains no objects");
+    auto objects = json.object().value(QStringLiteral("objects")).toObject();
+    for (auto it = objects.begin(); it != objects.end();) {
+        const auto hash = it.value().toObject().value(QStringLiteral("hash")).toString();
+        if (AssetNames::isSha1Hex(hash)) {
+            ++it;
+        } else {
+            qWarning() << "Invalid hash for asset" << it.key() << ":" << hash;
+            it = objects.erase(it);
         }
-        return false;
     }
+    if (objects.isEmpty() && problemOut) *problemOut = QStringLiteral("Asset index contains no usable objects");
+    return objects;
+}
 
-    if (DownloadDiag::enabled()) {
-        DownloadDiag::line(QStringLiteral("asset-index parsed path=%1 objects=%2")
-                               .arg(QDir::toNativeSeparators(indexPath))
-                               .arg(objects.size()));
-    }
-
-    QString basePath = AppPaths::assetsDir();
-    QString objectsPath = basePath + "/objects";
-
-    int scheduled = 0;
-    for (auto it = objects.begin(); it != objects.end(); ++it) {
-        QString assetName = it.key();
-        QJsonObject assetObj = it.value().toObject();
-        QString hash = assetObj["hash"].toString();
-
-        // 哈希同时是**文件名**（`objects/<前两位>/<整个哈希>`）：只判长度不够 ——
-        // 一串 40 个字符的 `../` 拼接照样能让 `objects/` 底下拼出一条回退路径。
-        // 判"40 位十六进制"之后，前两位那一段必然是两位十六进制，跑不出 objects/。
-        if (!AssetNames::isSha1Hex(hash)) {
-            qWarning() << "Invalid hash for asset" << assetName << ":" << hash;
-            continue;
-        }
-
+void DownloadManager::scheduleAssetObjects(const QJsonObject &objects) {
+    const QString objectsPath = AppPaths::assetsDir() + QStringLiteral("/objects");
+    for (const auto &asset : objects) {
+        const auto hash = asset.toObject().value(QStringLiteral("hash")).toString();
         QString subfolder = hash.left(2);
         QString assetPath = objectsPath + "/" + subfolder + "/" + hash;
 
@@ -192,18 +156,7 @@ bool DownloadManager::parseAndDownloadAssets(const QString &indexPath, QString *
         // 文件名就是 SHA1，所以只按存在性判断：assets 目录已经 3 GB 出头，
         // 每次点下载都把 5000 多个对象重新哈希一遍会让界面卡死好几秒。
         scheduleFile(assetUrl, assetPath, hash, -1, VerifyMode::ExistsOnly, officialAssetUrl);
-        ++scheduled;
     }
-    // 结构对、但一个对象都没排上（每条 hash 都不是 40 位）—— 和上面"没有 objects"同一种
-    // 故障，只是藏得更深。放它过去的话整批照样以 0 个资源报成功。
-    if (scheduled == 0) {
-        qWarning() << "Asset index has no usable objects:" << indexPath;
-        if (problemOut != nullptr) {
-            *problemOut = QStringLiteral("Asset index contains no usable objects");
-        }
-        return false;
-    }
-    return true;
 }
 
 void DownloadManager::downloadClientJar(const QString &versionId, const QString &url,

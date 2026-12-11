@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "download/AssetNames.hpp"
 #include "support/SettingsIsolation.hpp"
 #include "util/MemoryBudget.hpp"
 
@@ -251,6 +252,33 @@ void runLaunchOptionsTests(const QString &sandbox) {
 
         const QJsonObject modern = loadJson(metaDir + "/1.19.json");
         check(!modern.isEmpty(), "ZD4 前提：读到了 1.19 那份夹具");
+
+        {
+            const QString indexId = QStringLiteral("34");
+            const QByteArray legacy("legacy index fixture");
+            const QByteArray updated("updated index fixture");
+            const QString legacySha1 = synth::sha1Of(legacy);
+            const QString updatedSha1 = synth::sha1Of(updated);
+            const QString storedId = AssetNames::storedIndexId(indexId, updatedSha1);
+            const QString root = sandbox + QStringLiteral("/launch-shared-index");
+            const LaunchRoots roots{root, root, root, root, root, root, root};
+            writeFileAt(AssetNames::indexPath(root, indexId), legacy);
+            writeFileAt(AssetNames::indexPath(root, storedId), updated);
+            const auto launchIndex = [&](const QString &sha1, qsizetype size) {
+                QJsonObject json = modern;
+                json[QStringLiteral("assetIndex")] = QJsonObject{
+                    {QStringLiteral("id"), indexId}, {QStringLiteral("sha1"), sha1},
+                    {QStringLiteral("size"), size}};
+                const auto args = launcher.generateJvmArguments(
+                    {}, QStringLiteral("1.19"), indexId, json, jvm, true, 17,
+                    {}, {}, {}, {}, {}, {}, &roots);
+                return valueOfFlag(args, QStringLiteral("--assetIndex"));
+            };
+            check(launchIndex(legacySha1, legacy.size()) == indexId &&
+                      launchIndex(updatedSha1, updated.size()) == storedId &&
+                      launchIndex({}, 0) == indexId,
+                  "ZD4 共用资源索引编号的实例按摘要选择实际文件，无摘要时沿用原编号");
+        }
 
         // ---- (a) 真夹具（那条规则挂在 has_custom_resolution 上，我们传空 feature）----
         {

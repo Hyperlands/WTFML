@@ -8,6 +8,7 @@
 #include "InstanceUpdateFlow.hpp"
 #include "MainWindowViewData.hpp"
 #include "download/ResourceStore.hpp"
+#include "download/AssetNames.hpp"
 
 #include "MainWindow.hpp"
 #include "manage/BackupFiles.hpp"
@@ -118,8 +119,10 @@ QJsonObject cachedBlockNames(const QString &assetsRoot, const QString &assetInde
 }
 
 QString assetIndexIdOf(const QJsonObject &version) {
-    return version.value(QStringLiteral("assetIndex")).toObject()
-        .value(QStringLiteral("id")).toString(version.value(QStringLiteral("assets")).toString());
+    const auto index = version.value(QStringLiteral("assetIndex")).toObject();
+    return AssetNames::localIndexId(AppPaths::assetsDir(),
+        index.value(QStringLiteral("id")).toString(version.value(QStringLiteral("assets")).toString()),
+        index.value(QStringLiteral("sha1")).toString(), index.value(QStringLiteral("size")).toVariant().toLongLong());
 }
 
 void showSchematicDetails(OverlayHost *overlay, QWidget *parent, const QString &path,

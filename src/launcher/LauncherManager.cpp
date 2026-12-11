@@ -7,6 +7,7 @@
  */
 
 #include "LauncherManager.hpp"
+#include "download/AssetNames.hpp"
 #include "launcher/RunningProcesses.hpp"
 
 #include <QCoreApplication>
@@ -517,6 +518,11 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     const auto assetsDir = [&]() {
         return roots != nullptr ? roots->assetsDir : AppPaths::assetsDir();
     };
+    const auto index = versionJson.value(QStringLiteral("assetIndex")).toObject();
+    const auto indexSha1 = index.value(QStringLiteral("id")).toString() == assetIndexId
+        ? index.value(QStringLiteral("sha1")).toString() : QString();
+    const auto resolvedIndexId = AssetNames::localIndexId(assetsDir(), assetIndexId, indexSha1,
+        index.value(QStringLiteral("size")).toVariant().toLongLong());
     const auto librariesDirFor = [&]() {
         return roots != nullptr ? roots->librariesDir : AppPaths::libraryDir();
     };
@@ -993,7 +999,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         args << QStringLiteral("--username") << username << QStringLiteral("--version")
              << versionId << QStringLiteral("--gameDir") << gameDirForJava
              << QStringLiteral("--assetsDir") << assetsDir()
-             << QStringLiteral("--assetIndex") << assetIndexId << QStringLiteral("--uuid")
+             << QStringLiteral("--assetIndex") << resolvedIndexId << QStringLiteral("--uuid")
              << fakeUuid << QStringLiteral("--accessToken")
              << QStringLiteral("0")  // 离线模式使用的虚假令牌
              << QStringLiteral("--userType") << QStringLiteral("legacy");
@@ -1015,7 +1021,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         args << QStringLiteral("--username") << username << QStringLiteral("--version")
              << versionId << QStringLiteral("--gameDir") << gameDirForJava
              << QStringLiteral("--assetsDir") << assetsDir()
-             << QStringLiteral("--assetIndex") << assetIndexId
+             << QStringLiteral("--assetIndex") << resolvedIndexId
              << QStringLiteral("--uuid") << uuid << QStringLiteral("--accessToken") << token
              << QStringLiteral("--userType") << QStringLiteral("msa");
     }
@@ -1062,7 +1068,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         QDir::toNativeSeparators(versionDir());
     gamePlaceholders[QStringLiteral("assets_root")] =
         QDir::toNativeSeparators(assetsDir());
-    gamePlaceholders[QStringLiteral("assets_index_name")] = assetIndexId;
+    gamePlaceholders[QStringLiteral("assets_index_name")] = resolvedIndexId;
     gamePlaceholders[QStringLiteral("auth_uuid")] = argUuid;
     gamePlaceholders[QStringLiteral("auth_access_token")] = argToken;
     gamePlaceholders[QStringLiteral("auth_session")] = argToken;
