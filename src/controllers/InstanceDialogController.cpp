@@ -18,6 +18,7 @@
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
 #include "Popups.hpp"
+#include "PresetOptionCatalog.hpp"
 #include "WorldSettingsPage.hpp"
 #include "VersionIcons.hpp"
 #include "Theme.hpp"
@@ -42,6 +43,7 @@
 #include <QClipboard>
 #include <QCursor>
 #include <QSet>
+#include <QSaveFile>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -62,12 +64,17 @@
 #include "download/VersionCategory.hpp"
 #include "manage/VersionDisplay.hpp"
 #include "manage/VersionManager.hpp"
+#include "presets/VanillaOptions.hpp"
+#include "presets/PresetModInstaller.hpp"
+#include "download/DownloadCheckpoint.hpp"
 #include "settings/EffectiveJavaSettings.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/GameWindowSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "schematic/SchematicInfo.hpp"
 #include "util/ZipUtil.hpp"
+#include "util/SettingsSyncRetry.hpp"
+#include "util/WriteDirectoryGuard.hpp"
 #include "UiLanguage.hpp"
 
 #include <QLocale>
@@ -373,7 +380,6 @@ struct InstanceSettingsSession : QObject {
     QString targetId;
     std::function<void(const QString &)> refreshInstanceDirs;
     ServerListController *serverEdits = nullptr;
-    bool exportPreset = false;
     ~InstanceSettingsSession() override { delete serverEdits; }
 };
 
@@ -433,6 +439,308 @@ void showLogFileInfo(InstanceSettingsDialog &dialog, const QString &key, const Q
 }
 
 }  // namespace
+
+namespace {
+std::optional<QByteArray> readGameOptions(const QString &path) {
+    constexpr qint64 limit = 1024 * 1024;
+    QFile file(path);
+    if (!file.exists()) return QByteArray{};
+    if (!file.open(QIODevice::ReadOnly) || file.size() > limit) return std::nullopt;
+    const auto bytes = file.read(limit + 1);
+    if (file.error() != QFileDevice::NoError || bytes.size() > limit) return std::nullopt;
+    return bytes;
+}
+}  // namespace
+
+QVariantMap InstanceDialogController::gameDefaults(bool keys) {
+    const auto stored = QSettings().value(keys ? QStringLiteral("GameDefaults/Keys")
+                                               : QStringLiteral("GameDefaults/Options")).toMap();
+    QVariantMap values;
+    for (auto it = stored.cbegin(); it != stored.cend(); ++it) {
+        const auto value = it.value().toString();
+        const auto *option = PresetOptionCatalog::find(it.key());
+        if (option && (option->kind == PresetOptionCatalog::Kind::Key) == keys &&
+            !value.contains(QLatin1Char('\n')) && !value.contains(QLatin1Char('\r')))
+            values.insert(it.key(), value);
+    }
+    return values;
+}
+
+QString InstanceDialogController::applyGameDefaults(const QString &instanceId, const QVariantMap &values) {
+    const QString gameRoot = AppPaths::minecraftDir();
+    const QString instance = AppPaths::versionDir(instanceId);
+    const QString path = QDir(instance).filePath(QStringLiteral("options.txt"));
+    if (!InstanceFiles::validatePathSegment(instanceId).isEmpty() || !QFileInfo(instance).isDir() ||
+        InstanceFiles::pathHasLinkComponent(gameRoot, QStringLiteral("versions/%1/options.txt").arg(instanceId)) ||
+        (QFileInfo::exists(path) && !QFileInfo(path).isFile()))
+        return tr("找不到可用的实例设置文件。");
+    QString problem;
+    if (!WriteDirectoryGuard::acquire(instance, &problem)) {
+        return problem;
+    }
+    const auto original = readGameOptions(path);
+    if (!original) {
+        return tr("无法读取实例的游戏选项文件。");
+    }
+    auto options = Presets::parseOptions(*original);
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        const QString value = it.value().toString();
+        if (!PresetOptionCatalog::find(it.key()) || !it.value().isValid() ||
+            value.contains(QLatin1Char('\n')) || value.contains(QLatin1Char('\r'))) continue;
+        if (!options.contains(it.key()) || options.value(it.key()) != value)
+            options.setValue(it.key(), value);
+    }
+    const auto bytes = options.toBytes();
+    if (bytes != *original) {
+        QSaveFile file(path);
+        file.setDirectWriteFallback(false);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+            return tr("无法保存实例的游戏选项文件。");
+        }
+    }
+    return {};
+}
+
+void InstanceDialogController::installCompatibleMods(
+    QObject *operation, const QString &sourceId, const QString &sourceDir, const QString &destination,
+    const QStringList &paths, const QString &game, const QString &loader, bool move,
+    const std::function<bool()> &cancelled, const std::function<void(const QString &)> &progress,
+    const std::function<void(const TransferApply::ModTransferResult &)> &done) {
+    using TransferApply::ModTransferResult;
+    struct Source {
+        QString path;
+        QString sha1;
+        qint64 size;
+    };
+    struct Selection {
+        QList<Presets::ModReference> references;
+        QHash<QString, QList<Source>> sources;
+        ModTransferResult result;
+    };
+    InstanceIconLookup::Options options;
+    options.cacheDir = AppPaths::instanceIconCacheDir();
+    options.cacheKey = sourceId;
+    options.curseForgeApiKey = m_owner->m_settings->curseForgeApiKey();
+    QSettings settings;
+    options.modrinthApiBaseOverride = settings.value(QStringLiteral("Launcher/ModrinthApiBase")).toString();
+    options.curseForgeApiBaseOverride = settings.value(QStringLiteral("Launcher/CurseForgeApiBase")).toString();
+    const QDir sourceMods(QDir(sourceDir).filePath(QStringLiteral("mods")));
+    const QDir targetMods(QDir(destination).filePath(QStringLiteral("mods")));
+    if (!DownloadCheckpoint::safePath(sourceMods.absolutePath()) ||
+        !DownloadCheckpoint::safePath(targetMods.absolutePath()) ||
+        InstanceFiles::pathIsSameOrInside(sourceDir, destination) ||
+        InstanceFiles::pathIsSameOrInside(destination, sourceDir)) {
+        ModTransferResult result;
+        result.failed = paths.size();
+        result.problems.append(tr("源或目标目录不可用。"));
+        done(result);
+        return;
+    }
+
+    auto *identify = new QFutureWatcher<Selection>(operation);
+    connect(identify, &QFutureWatcher<Selection>::finished, operation,
+        [this, identify, operation, sourceDir, destination, targetMods, game, loader, options,
+         move, cancelled, progress, done] {
+            const auto selection = identify->result();
+            identify->deleteLater();
+            if (cancelled() || selection.references.isEmpty()) {
+                auto result = selection.result;
+                result.cancelled = cancelled();
+                done(result);
+                return;
+            }
+            progress(tr("正在查找并下载兼容版本…"));
+            auto *installer = new Presets::PresetModInstaller(operation, m_owner->m_resourceStore);
+            installer->setInstanceIdentityKey(QFileInfo(destination).fileName());
+            auto *cancelTimer = new QTimer(installer);
+            connect(cancelTimer, &QTimer::timeout, installer, [installer, cancelled] {
+                if (cancelled()) installer->cancel();
+            });
+            cancelTimer->start(100);
+            installer->start(selection.references, destination, game, loader, options.curseForgeApiKey, {},
+                [installer, cancelTimer, operation, selection, sourceDir, targetMods, move, cancelled, progress, done]
+                (Presets::PresetModInstaller::Result install) {
+                    cancelTimer->stop();
+                    installer->deleteLater();
+                    progress(tr("正在校验目标模组…"));
+                    auto *verify = new QFutureWatcher<ModTransferResult>(operation);
+                    QObject::connect(verify, &QFutureWatcher<ModTransferResult>::finished, operation, [verify, done] {
+                        const auto result = verify->result();
+                        verify->deleteLater();
+                        done(result);
+                    });
+                    verify->setFuture(QtConcurrent::run([selection, install, sourceDir, targetMods, move, cancelled] {
+                        auto result = selection.result;
+                        result.problems.append(install.lines);
+                        result.cancelled = install.cancelled || cancelled();
+                        if (result.cancelled) return result;
+                        QString problem;
+                        const bool canRemove = move && install.ok && WriteDirectoryGuard::acquire(sourceDir, &problem);
+                        if (!problem.isEmpty()) result.problems.append(problem);
+                        // 只按本次部署校验过的项目和文件删源文件。
+                        for (auto it = selection.sources.cbegin(); it != selection.sources.cend(); ++it) {
+                            if (cancelled()) { result.cancelled = true; break; }
+                            const auto file = install.verifiedFiles.value(it.key());
+                            if (file.filename.isEmpty()) {
+                                if (install.ok) result.skipped += it.value().size();
+                                else result.failed += it.value().size();
+                                continue;
+                            }
+                            const auto target = targetMods.filePath(file.filename);
+                            const auto targetStamp = FileHash::stampOf(target);
+                            const auto verified = DownloadCheckpoint::safePath(target)
+                                ? Presets::verifyDownloadedFile(target, file.size, file.sha1)
+                                : Presets::DownloadVerification{};
+                            if (!verified.ok || verified.unverified ||
+                                !FileHash::sameStamp(targetStamp, FileHash::stampOf(target))) {
+                                result.failed += it.value().size();
+                                result.problems.append(tr("未能校验目标模组：%1").arg(file.filename));
+                                continue;
+                            }
+                            ++result.copied;
+                            if (!move) continue;
+                            for (const auto &source : it.value()) {
+                                if (cancelled()) { result.cancelled = true; break; }
+                                const auto stamp = FileHash::stampOf(source.path);
+                                const auto original = canRemove && DownloadCheckpoint::safePath(source.path)
+                                    ? Presets::verifyDownloadedFile(source.path, source.size, source.sha1)
+                                    : Presets::DownloadVerification{};
+                                if (original.ok && !original.unverified && !cancelled() &&
+                                    FileHash::sameStamp(stamp, FileHash::stampOf(source.path)) &&
+                                    FileHash::sameStamp(targetStamp, FileHash::stampOf(target)) &&
+                                    DownloadCheckpoint::safePath(target) && DownloadCheckpoint::safePath(source.path) &&
+                                    QFile::remove(source.path)) {
+                                    ++result.moved;
+                                } else {
+                                    ++result.failed;
+                                    result.problems.append(tr("已保留源文件：%1").arg(QFileInfo(source.path).fileName()));
+                                }
+                            }
+                        }
+                        return result;
+                    }));
+                });
+        });
+    identify->setFuture(QtConcurrent::run([paths, options, sourceMods, cancelled] {
+        Selection selection;
+        QStringList candidates;
+        for (const auto &path : paths) {
+            const QFileInfo file(path);
+            if (file.absolutePath() == sourceMods.absolutePath() && file.isFile() &&
+                file.suffix().compare(QLatin1String("jar"), Qt::CaseInsensitive) == 0 &&
+                DownloadCheckpoint::safePath(path)) {
+                if (!candidates.contains(path)) candidates.append(path);
+            } else {
+                ++selection.result.skipped;
+                selection.result.problems.append(tr("已跳过停用或不可用的模组：%1").arg(file.fileName()));
+            }
+        }
+        if (cancelled() || candidates.isEmpty()) return selection;
+        const auto found = InstanceIconLookup::lookup(candidates, options);
+        if (!found.problem.isEmpty()) selection.result.problems.append(found.problem);
+        QHash<QString, InstanceIconLookup::Found> identities;
+        for (const auto &item : found.found) identities.insert(item.path, item);
+        for (const auto &path : candidates) {
+            if (cancelled()) break;
+            const auto item = identities.value(path);
+            const qint64 size = QFileInfo(path).size();
+            if (!item.hit.projectId.isEmpty() && item.sha1.size() == 40 &&
+                DownloadCheckpoint::safePath(path) &&
+                Presets::verifyDownloadedFile(path, size, item.sha1).ok) {
+                Presets::ModReference ref;
+                ref.platform = item.hit.source == ResourceCatalog::Source::CurseForge
+                    ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
+                ref.projectId = item.hit.projectId;
+                ref.name = item.hit.title;
+                if (!selection.sources.contains(ref.key())) selection.references.append(ref);
+                selection.sources[ref.key()].append({path, item.sha1, size});
+            } else {
+                ++selection.result.failed;
+                selection.result.problems.append(tr("无法确认模组来源：%1").arg(QFileInfo(path).fileName()));
+            }
+        }
+        return selection;
+    }));
+}
+
+void InstanceDialogController::changeGameDefaults(InstanceSettingsDialog &dialog, const QString &targetId,
+                                                  bool keys, bool save) {
+    const QPointer<InstanceSettingsDialog> liveDialog(&dialog);
+    const QString instanceId = targetId;
+    const QString gameRoot = AppPaths::minecraftDir();
+    const QString instance = AppPaths::versionDir(instanceId);
+    const QString relative = QStringLiteral("versions/%1/options.txt").arg(instanceId);
+    const QString path = QDir(instance).filePath(QStringLiteral("options.txt"));
+    const QString storageKey = keys ? QStringLiteral("GameDefaults/Keys") : QStringLiteral("GameDefaults/Options");
+    auto *overlay = m_owner->m_ui->overlay();
+    const QString title = save
+        ? (keys ? QCoreApplication::translate("InstanceSettingsDialog", "存为默认键位")
+                : QCoreApplication::translate("InstanceSettingsDialog", "存为默认选项"))
+        : (keys ? QCoreApplication::translate("InstanceSettingsDialog", "使用默认键位")
+                : QCoreApplication::translate("InstanceSettingsDialog", "使用默认选项"));
+    const auto warn = [&](const QString &text) { InlineMessage::warning(overlay, title, text); };
+    const auto ready = [&] {
+        if (!liveDialog || targetId != instanceId || AppPaths::minecraftDir() != gameRoot) return false;
+        if (m_owner->m_launcherManager->isVersionRunning(instanceId) ||
+            m_owner->m_launchController->isStarting() || m_owner->installingVersionIds().contains(instanceId)) {
+            warn(tr("请关闭游戏，并等待当前操作完成后再试。"));
+            return false;
+        }
+        if (!InstanceFiles::validatePathSegment(instanceId).isEmpty() || !QFileInfo(instance).isDir() ||
+            InstanceFiles::pathHasLinkComponent(gameRoot, relative) ||
+            (QFileInfo::exists(path) && !QFileInfo(path).isFile())) {
+            warn(tr("找不到可用的实例设置文件。"));
+            return false;
+        }
+        return true;
+    };
+    if (!ready()) return;
+    const auto stored = QSettings().value(storageKey).toMap();
+    if (save) {
+        const auto source = readGameOptions(path);
+        if (!source) {
+            warn(tr("无法读取实例的游戏选项文件。"));
+            return;
+        }
+        QVariantMap values;
+        for (const auto &line : Presets::parseOptions(*source).lines)
+            if (const auto *option = PresetOptionCatalog::find(line.key);
+                option && (option->kind == PresetOptionCatalog::Kind::Key) == keys) values.insert(line.key, line.value);
+        if (values.isEmpty()) {
+            warn(keys ? tr("这个实例还没有可保存的原版键位。请进入游戏保存一次设置。")
+                      : tr("这个实例还没有可保存的原版选项。请进入游戏保存一次设置。"));
+            return;
+        }
+        if (!stored.isEmpty() && stored != values &&
+            InlineMessage::ask(overlay, MessageKind::Question, title,
+                               keys ? tr("用这个实例的键位替换已保存的默认键位？")
+                                    : tr("用这个实例的游戏选项替换已保存的默认选项？"),
+                               {tr("替换"), tr("取消")}, 1) != 0) return;
+        if (!liveDialog) return;
+        if (!SettingsSyncRetry::write([&](QSettings &settings) { settings.setValue(storageKey, values); })) {
+            warn(tr("默认值保存失败，请重试。"));
+            return;
+        }
+        InlineMessage::information(overlay, title, keys ? tr("已存为默认键位。") : tr("已存为默认选项。"));
+        return;
+    }
+    const auto values = gameDefaults(keys);
+    if (values.isEmpty()) {
+        warn(keys ? tr("还没有默认键位。请先在一个实例里存为默认键位。")
+                  : tr("还没有默认选项。请先在一个实例里存为默认选项。"));
+        return;
+    }
+    if (InlineMessage::ask(overlay, MessageKind::Question, title,
+                           keys ? tr("用默认键位覆盖此实例中对应的原版键位？")
+                                : tr("用默认选项覆盖此实例中对应的原版游戏选项？"),
+                           {tr("使用默认值"), tr("取消")}, 1) != 0 || !ready()) return;
+    const auto problem = applyGameDefaults(instanceId, values);
+    if (!problem.isEmpty()) {
+        warn(problem);
+        return;
+    }
+    InlineMessage::information(overlay, title, keys ? tr("已使用默认键位。") : tr("已使用默认选项。"));
+}
 
 void InstanceDialogController::applyWorldBatch(InstanceSettingsDialog &dialog, QString instanceId,
                                                const QStringList &paths, bool remove) {
@@ -1818,6 +2126,13 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             [this, &targetId, &dialog]() {
                 m_owner->restoreInstanceSnapshot(targetId, &dialog);
             });
+    connect(&dialog, &InstanceSettingsDialog::gameDefaultsRequested, &dialog,
+            [this, &dialog, &targetId](InstanceSettingsDialog::GameDefaultsAction action) {
+                using Action = InstanceSettingsDialog::GameDefaultsAction;
+                changeGameDefaults(dialog, targetId,
+                                   action == Action::SaveKeys || action == Action::UseKeys,
+                                   action == Action::SaveKeys || action == Action::SaveOptions);
+            });
 
     // 「文件管理」那三发：开文件夹 / 启用·禁用一条 / 删一条。
     //
@@ -2017,35 +2332,54 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             });
 
     connect(&dialog, &InstanceSettingsDialog::modTransferRequested, &dialog,
-            [this, &dialog, &targetId, transferTargetsFor, buildTransferPlan]
+            [this, &dialog, &targetId]
             (const QStringList &paths, bool move) {
         if (paths.isEmpty()) return;
         const QString sourceId = targetId;
+        const QString gameRoot = AppPaths::minecraftDir();
         const QString title = move ? tr("移动模组") : tr("复制模组");
-        const auto targets = transferTargetsFor();
-        QStringList labels;
-        for (const auto &entry : targets) labels.append(entry.first);
-        if (labels.isEmpty()) {
+        auto targets = m_owner->currentFolderInstancePickerRows({});
+        targets.removeIf([&](const MainWindowUI::HomePickerInstance &row) { return row.id == sourceId; });
+        if (targets.isEmpty()) {
             InlineMessage::warning(m_owner->m_ui->overlay(), title, tr("暂无其他已安装的实例。"));
             return;
         }
-        int row = -1;
-        if (!InlineMessage::pickFromList(m_owner->m_ui->overlay(), title,
-                tr("选择目标实例（不覆盖同名文件）"), labels, 0, &row)) return;
-        if (row < 0 || row >= targets.size() || targetId != sourceId) return;
-        const QString destId = targets.at(row).second;
-        const auto plan = buildTransferPlan(QStringLiteral("migration"), destId);
-        if (!plan.ok) {
-            InlineMessage::warning(m_owner->m_ui->overlay(), title, plan.problem); return;
-        }
-        if (!InlineMessage::question(m_owner->m_ui->overlay(), title,
-                tr("%1\n\n将%2 %3 个模组到「%4」。\n不会自动适配版本，不覆盖现有文件，不迁移配置。%5")
-                    .arg(plan.compatibilitySentence, move ? tr("移动") : tr("复制"))
-                    .arg(paths.size()).arg(targets.at(row).first)
-                    .arg(move ? tr("\n仅在目标校验成功后删除对应的源文件。") : QString()),
-                tr("继续"), tr("取消"), false, true)) return;
+        const auto destId = m_owner->m_ui->chooseResourceDownloadInstance(targets, nullptr, false, title);
+        if (destId.isEmpty() || targetId != sourceId) return;
+        auto *versions = m_owner->m_versionManager;
+        const auto sourceGame = versions->instanceDisplayGameVersion(sourceId);
+        const auto game = versions->instanceDisplayGameVersion(destId);
+        const auto sourceLoader = InstancePagesController::loaderName(versions->displayParts(sourceId), versions);
+        const auto targetLoader = InstancePagesController::loaderName(versions->displayParts(destId), versions);
+        const auto loader = targetLoader.toLower();
+        const auto compatibility = TransferPlanner::compatibility(sourceGame, sourceLoader, game, targetLoader);
+        const bool differs = compatibility != TransferPlanner::Compatibility::Same;
+        const bool canDownload = differs && !game.isEmpty() &&
+            (loader == QStringLiteral("fabric") || loader == QStringLiteral("quilt") ||
+             loader == QStringLiteral("forge") || loader == QStringLiteral("neoforge"));
+        QStringList choices;
+        if (canDownload) choices.append(tr("下载兼容版本"));
+        choices.append(move ? tr("移动原文件") : tr("复制原文件"));
+        choices.append(tr("取消"));
+        const auto environment = [](const QString &version, const QString &loaderName) {
+            return QStringLiteral("%1 / %2").arg(version.isEmpty() ? tr("未知版本") : version,
+                                                  loaderName.isEmpty() ? tr("原版") : loaderName);
+        };
+        QString description = tr("%1\n源实例：%2\n目标实例：%3（%4）\n\n所选模组：%5 项。")
+            .arg(TransferPlanner::compatibilityName(compatibility), environment(sourceGame, sourceLoader),
+                 m_owner->instanceDisplayName(destId), environment(game, targetLoader))
+            .arg(paths.size());
+        if (differs) description += tr("\n直接使用原文件可能导致游戏无法启动。");
+        if (canDownload) description += tr("\n下载会按目标实例的版本和加载器选择发行版，并检查必要前置。");
+        if (move) description += tr("\n目标文件通过校验后才删除对应的源文件。");
+        const int selected = InlineMessage::ask(m_owner->m_ui->overlay(),
+            differs ? MessageKind::Warning : MessageKind::Question, title, description, choices,
+            choices.size() - 1, -1);
+        if (selected < 0 || selected == choices.size() - 1) return;
+        const bool compatible = canDownload && selected == 0;
         // Confirmations run nested event loops; check context and busy state again.
-        if (targetId != sourceId || m_owner->installingVersionIds().contains(sourceId) ||
+        if (targetId != sourceId || AppPaths::minecraftDir() != gameRoot ||
+            m_owner->installingVersionIds().contains(sourceId) ||
             m_owner->installingVersionIds().contains(destId) ||
             (m_owner->m_launcherManager &&
              (m_owner->m_launcherManager->isVersionRunning(sourceId) ||
@@ -2059,16 +2393,17 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         auto *layout = qobject_cast<QVBoxLayout *>(content->layout());
         if (!layout) layout = new QVBoxLayout(content);
         auto *heading = new QLabel(title, content);
-        auto *detail = new QLabel(tr("准备复制与校验…"), content);
+        auto *detail = new QLabel(compatible ? tr("正在识别模组来源…") : tr("准备复制与校验…"), content);
         detail->setWordWrap(true);
         auto *bar = new QProgressBar(content);
-        bar->setRange(0, paths.size());
+        bar->setRange(0, compatible ? 0 : paths.size());
         auto *cancel = new QPushButton(tr("取消"), content);
         Theme::markButton(cancel, Theme::ButtonKind::Neutral);
         layout->addWidget(heading); layout->addWidget(detail);
         layout->addWidget(bar); layout->addWidget(cancel);
         struct Progress { std::atomic_bool cancel{false}; QMutex mutex; int done = 0; QString detail; };
         const auto state = std::make_shared<Progress>();
+        state->detail = detail->text();
         auto *watcher = new QFutureWatcher<TransferApply::ModTransferResult>(m_owner);
         auto *timer = new QTimer(watcher);
         const QPointer<QLabel> safeDetail(detail);
@@ -2077,7 +2412,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         const QPointer<InstanceSettingsDialog> safeDialog(&dialog);
         dialog.setEnabled(false);
         const auto task = m_owner->m_activityCenter->begin(Tasks::TaskKind::Other,
-            title, sourceId, {Tasks::TaskStep{tr("复制并校验模组文件"), Tasks::TaskStepState::Running, {}}});
+            title, sourceId, {Tasks::TaskStep{compatible ? tr("下载兼容版本") : tr("复制并校验模组文件"),
+                                              Tasks::TaskStepState::Running, {}}});
         m_owner->m_modTransferCancels.insert(task, [state] { state->cancel = true; });
         auto capabilities = m_owner->m_activityCenter->tasks()->snapshot(task).capabilities;
         capabilities.canCancel = true;
@@ -2098,11 +2434,10 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             m_owner->m_activityCenter->tasks()->setDetail(task, state->detail);
             m_owner->m_activityCenter->tasks()->setProgress(task, state->done, paths.size());
         });
-        connect(watcher, &QFutureWatcher<TransferApply::ModTransferResult>::finished, m_owner,
-            [this, watcher, timer, sourceId, destId, safeDialog, prompt, overlay, title, task,
-             dismissConnection, quitConnection] {
+        const auto settled = [this, watcher, timer, sourceId, destId, safeDialog, prompt, overlay, title, task,
+                              compatible, dismissConnection, quitConnection](const TransferApply::ModTransferResult &result) {
                 timer->stop(); disconnect(dismissConnection); disconnect(quitConnection);
-                const auto result = watcher->result(); watcher->deleteLater();
+                watcher->deleteLater();
                 m_owner->releaseFileOperationBusy(sourceId);
                 m_owner->releaseFileOperationBusy(destId);
                 m_owner->m_modTransferCancels.remove(task);
@@ -2111,7 +2446,9 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 m_owner->refreshInstalledVersions();
                 if (safeDialog) { safeDialog->setEnabled(true); safeDialog->refreshFilePages(); }
                 if (prompt && prompt->isVisibleTo(overlay) && overlay->promptOpen()) overlay->closeOverlay();
-                const QString summary = tr("已验证复制 %1 项，其中移动 %2 项；跳过 %3 项，失败 %4 项。%5\n%6")
+                const QString summary = (compatible
+                    ? tr("目标已校验 %1 个模组，已移除 %2 个源文件；跳过 %3 项，失败 %4 项。%5\n%6")
+                    : tr("已验证复制 %1 项，其中移动 %2 项；跳过 %3 项，失败 %4 项。%5\n%6"))
                     .arg(result.copied).arg(result.moved).arg(result.skipped).arg(result.failed)
                     .arg(result.cancelled ? tr("\n已取消，未完成项的来源保留。") : QString())
                     .arg(result.problems.join(QLatin1Char('\n')));
@@ -2125,10 +2462,20 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 else m_owner->m_activityCenter->finish(task, result.failed == 0, summary, false);
                 m_owner->appendLog(summary);
                 InlineMessage::information(overlay, title, summary);
-            });
+        };
+        connect(watcher, &QFutureWatcher<TransferApply::ModTransferResult>::finished, m_owner,
+                [watcher, settled] { settled(watcher->result()); });
         timer->start(100);
         const QString sourceDir = AppPaths::versionDir(sourceId);
         const QString destDir = AppPaths::versionDir(destId);
+        if (compatible) {
+            installCompatibleMods(watcher, sourceId, sourceDir, destDir, paths, game, loader, move,
+                [state] { return state->cancel.load(); }, [state](const QString &text) {
+                    QMutexLocker guard(&state->mutex);
+                    state->detail = text;
+                }, settled);
+            return;
+        }
         watcher->setFuture(QtConcurrent::run([sourceDir, destDir, paths, move, state] {
             return TransferApply::transferMods(sourceDir, destDir, paths, move,
                 [state](int done, int, const QString &detail) {
@@ -2932,8 +3279,6 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 不等于放弃（该写的早就在上面那些 lambda 里写完了），"关掉"就是"关掉"。
     // 「导出为整合包…」那颗按钮是唯一的例外：它把自己 `reject()` 掉，收页之后由下面
     // 那条钩子接过去开预设编辑器（这一位放在会话里，钩子读得到）。
-    bool &exportPreset = session->exportPreset;
-    connect(&dialog, &InstanceSettingsDialog::exportPresetRequested, &dialog, [&dialog, &exportPreset] { exportPreset = true; dialog.reject(); });
 
     // 摆上去就返回（不再是 `execPage()` 那个嵌套事件循环）。收页之后的两件事都接在
     // `pageClosed(QWidget *)` 上 —— 所有收页路（返回箭头 / Esc / 页上自己的操作 /
@@ -2941,21 +3286,9 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 上下文对象用 `dialog`：这一页收掉之后它 `deleteLater()`，连接跟着一起没。
     OverlayHost *overlay = m_owner->m_ui->overlay();
     connect(overlay, &OverlayHost::pageClosed, &dialog,
-            [this, &dialog, session](QWidget *closed) {
+            [&dialog](QWidget *closed) {
                 if (closed != &dialog) {
                     return;
-                }
-                // 「导出为整合包…」：收页那一发是这条钩子自己排的，当场再去开预设编辑器
-                // 等于在收尾途中又进一层 —— 排到下一轮（和 `openFileResourcePage` 那条
-                // 回调同一个手法）。
-                if (session->exportPreset) {
-                    const QString id = session->targetId;
-                    QTimer::singleShot(0, m_owner, [this, id] {
-                        m_owner->m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::instancesTabIndex());
-                        m_owner->m_ui->setInstanceMode(MainWindowUI::InstanceMode::Preset);
-                        m_owner->m_presetController->open();
-                        m_owner->m_presetController->captureForEditor(id);
-                    });
                 }
                 // 这一页每次开都是新的一份；收掉之后就还回去（会话和它那几个局部量挂在
                 // 它身上，一起走）。

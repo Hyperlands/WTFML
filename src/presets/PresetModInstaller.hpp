@@ -26,6 +26,7 @@ public:
         int installed = 0;
         int optionalFailures = 0;
         QStringList lines;
+        QHash<QString, ResourceCatalog::FileEntry> verifiedFiles;
     };
     explicit PresetModInstaller(QObject *parent = nullptr, ResourceStore *store = nullptr);
     ~PresetModInstaller() override;

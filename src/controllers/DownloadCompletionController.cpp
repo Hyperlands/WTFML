@@ -22,6 +22,7 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
+#include "controllers/InstanceDialogController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/PlayAfterInstall.hpp"
 #include "manage/VersionManager.hpp"
@@ -37,16 +38,19 @@ DownloadCompletionController::DownloadCompletionController(MainWindow *owner)
 
 void DownloadCompletionController::begin(const QString &instanceId,
                                          const QList<QPair<QString, bool>> &presets,
-                                         const QMap<QString, QString> &fingerprints) {
+                                         const QMap<QString, QString> &fingerprints,
+                                         const QVariantMap &gameDefaults) {
     m_pendingInstance = instanceId;
     m_pendingPresets = presets;
     m_fingerprints = fingerprints;
+    m_gameDefaults = gameDefaults;
     m_modsReady = false;
     m_modsOk = true;
     m_modsReport.clear();
 }
 
 void DownloadCompletionController::clear() {
+    m_gameDefaults.clear();
     m_pendingPresets.clear();
     m_pendingInstance.clear();
     m_fingerprints.clear();
@@ -130,6 +134,15 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
     // 应用失败**不把安装任务改判成失败**：游戏和加载器都装好了，能玩；预设没落上是
     // 另一句话。所以 `success` 原样传下去，预设那一句并进结果文本里（见下面那一段）。
     QString resultMessage = errorMessage;
+    QString defaultsProblem;
+    if (wasInstallingInstance && success && m_pendingInstance == versionId && !m_gameDefaults.isEmpty()) {
+        defaultsProblem = InstanceDialogController::applyGameDefaults(versionId, m_gameDefaults);
+        if (!resultMessage.isEmpty()) resultMessage += QLatin1Char('\n');
+        resultMessage += defaultsProblem.isEmpty()
+            ? MainWindow::tr("已应用所选的游戏默认值。")
+            : MainWindow::tr("无法应用游戏默认值：%1").arg(defaultsProblem);
+    }
+    m_gameDefaults.clear();
     QString presetApplyProblem;
     if (!m_modsOk) presetApplyProblem = m_modsReport;
     if (wasInstallingInstance && success && !m_pendingPresets.isEmpty() &&
@@ -380,7 +393,10 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             m_owner.updateStartButtonText();
             // 预设没落上：安装本身成了，所以**不改标题**（「安装失败」是假话），
             // 但那一句必须是 warning 的颜色 —— 用户这会儿最该看见的正是它。
-            if (!presetApplyProblem.isEmpty()) {
+            if (!defaultsProblem.isEmpty()) {
+                InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但默认值应用失败"),
+                                       resultMessage);
+            } else if (!presetApplyProblem.isEmpty()) {
                 InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但预设应用失败"),
                                        resultMessage);
             } else {

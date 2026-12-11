@@ -2,7 +2,6 @@
 #include "ListRowDelegate.hpp"
 #include "VersionIcons.hpp"
 #include "ServerSettingsPage.hpp"
-#include "PresetManagePage.hpp"
 int MwServerCreationChecks(const QDir &root) {
     // 判据层（洗名字 / 认档 / 读写 meta）在 verify 的 ZW / ZX 段；这一节只验"这一按接出去
     // 是什么效果"。服务端根目录按用户的答复落在 `<数据目录>/Servers`（一个自己的文件夹，
@@ -90,13 +89,6 @@ int MwServerCreationChecks(const QDir &root) {
                       "top new instance opens the game version list from a previous download category and form");
                 tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
             }
-            auto *presetChip = byObjectName<QPushButton>(
-                &w, MainWindowUI::instanceModeButtonName(MainWindowUI::InstanceMode::Preset));
-            if (presetChip) presetChip->click();
-            auto *newPresetBtn = byObjectName<QPushButton>(&w, PresetManagePage::newButtonName());
-            check(newPresetBtn && modeRow && modeRow->isAncestorOf(newPresetBtn) &&
-                      !newPresetBtn->isHidden() && newClientBtn && newClientBtn->isHidden() && newServerBtn->isHidden(),
-                  "preset mode places its creation action in the same top row");
             clientChip->click();
             // ---------- ① 起手：一个服务端都没有 ----------
             // 这里读的是 `isHidden()` 而**不是** `isVisible()`：起手界面停在客户端那一页，

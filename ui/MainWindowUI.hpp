@@ -154,7 +154,6 @@ class ThemeAdvancedEditor;
 class AgentPage;
 class MainWindowUI {
 public:
-    std::function<bool()> navigationGuard;
     explicit MainWindowUI(QMainWindow *parent);
 
     // ---------- 控件的 objectName ----------
@@ -602,6 +601,8 @@ public:
     /// 与整条行中心重合（缺口上下各半分）⇒ 画出来的字形和命中格不会错开。
     static int instanceTreeRowGap() { return 6; }
     /// 安装页那一整页（名称框、四个加载器、安装按钮都在它里面）。
+    static QString installDefaultKeysName() { return QStringLiteral("installDefaultKeys"); }
+    static QString installDefaultOptionsName() { return QStringLiteral("installDefaultOptions"); }
     static QString installPageName() { return QStringLiteral("versionInstallPage"); }
     /// 安装页顶上那句"要装的是基于哪个原版的什么"（点的是哪个版本，到这里必须还看得见）。
     static QString installTargetLabelName() { return QStringLiteral("installTargetLabel"); }
@@ -612,16 +613,8 @@ public:
     /// 返回值，界面这边不抄一份规则）。名字能用的时候它是空的、也藏起来 —— 于是名字框、
     /// 加载器树、安装按钮在正常情况下一个像素都不动。
     static QString installNameErrorName() { return QStringLiteral("installNameError"); }
-    /// 安装页那棵树里「预设」那一行（就在 OptiFine 下面、
-    /// 「不安装（纯原版）」上面）。
-    ///
-    /// 它**不是加载器**：`Qt::UserRole` 是下面那个哨兵值，不是 `modLoaderOptionNames()`
-    /// 的下标。点它 = 开那张四类的紧凑弹窗（`PresetInstallPicker`），不是选加载器。
-    /// 行号不写死：摆的时候插在 `modLoaderNoneIndex()` 那一条**前面**，加载器那五条的
-    /// UserRole 一个都不动（身份认的是 UserRole，不是行号）。
-    static int installPresetRowRole() { return -1; }
     /// 「Fabric API」那一行（#167）：选中 Fabric 之后紧贴 Fabric 行下方出现，未选 Fabric 时藏起来。
-    /// 和「预设」那一行一样**不是加载器**，`Qt::UserRole` 是这个哨兵（`loaderItem()` 对负数回空）。
+    /// 这一行不是加载器，`Qt::UserRole` 是这个哨兵（`loaderItem()` 对负数回空）。
     static int installFabricApiRowRole() { return -2; }
     /// 用户点了那一行的 × 之后第二行小字。
     static QString fabricApiDeclinedText() {
@@ -640,28 +633,6 @@ public:
     }
     static QString fabricApiPendingSkipText() {
         return QCoreApplication::translate("MainWindowUI", "不安装并继续");
-    }
-    /// 那一行左边那两个字（树里没有 objectName，认这一行就靠 UserRole + 这句话）。
-    static QString installPresetRowText() {
-        return QCoreApplication::translate("MainWindowUI", "预设");
-    }
-    /// 那一行第二行小字（摘要）：一类都没选 = 「未选择」，选了就说几类。
-    /// **唯一出处** —— MainWindow::updateInstallPresetSummary() 和验证工程都读它。
-    static QString installPresetSummaryText(int selectedCategories) {
-        return selectedCategories <= 0
-                   ? QCoreApplication::translate("MainWindowUI", "未选择")
-                   : QCoreApplication::translate("MainWindowUI", "已选择 %1 类")
-                         .arg(selectedCategories);
-    }
-    /// 那张弹窗的标题、底上两颗按钮的字。
-    static QString installPresetPickerTitle() {
-        return QCoreApplication::translate("MainWindowUI", "实例预设");
-    }
-    static QString installPresetConfirmText() {
-        return QCoreApplication::translate("MainWindowUI", "确定选择");
-    }
-    static QString installPresetCancelText() {
-        return QCoreApplication::translate("MainWindowUI", "取消");
     }
     /// 那行红字的红。色值放在这儿当唯一出处（验证工程量像素时要认的就是它）。
     ///
@@ -1203,7 +1174,6 @@ public:
     enum class InstanceMode {
         Client,  ///< 客户端实例
         Server,  ///< 服务端
-        Preset,  ///< 实例预设（管理页里的一档，不是覆盖页）
     };
     static QString instanceModeRowName() { return QStringLiteral("instanceModeRow"); }
     /// 某一颗模式按钮的 objectName。**按这一档点名找**（不解析文字）。
@@ -1213,8 +1183,6 @@ public:
             return QStringLiteral("instanceModeClient");
         case InstanceMode::Server:
             return QStringLiteral("instanceModeServer");
-        case InstanceMode::Preset:
-            return QStringLiteral("instanceModePreset");
         }
         return QString();
     }
@@ -1225,8 +1193,6 @@ public:
             return QCoreApplication::translate("MainWindowUI", "客户端");
         case InstanceMode::Server:
             return QCoreApplication::translate("MainWindowUI", "服务端");
-        case InstanceMode::Preset:
-            return QCoreApplication::translate("MainWindowUI", "预设");
         }
         return QString();
     }
@@ -1236,15 +1202,11 @@ public:
             return QCoreApplication::translate("MainWindowUI", "管理客户端实例。");
         case InstanceMode::Server:
             return QCoreApplication::translate("MainWindowUI", "管理装在数据目录 Servers/ 下的服务端。");
-        case InstanceMode::Preset:
-            return QCoreApplication::translate("MainWindowUI", "将当前实例的按键、选项与服务器配置打包为预设，供其他实例复用。");
         }
         return QString();
     }
-    /// 正文那一层 `QStackedWidget`（第 0 页 = 客户端，第 1 页 = 服务端，第 2 页 = 预设）。
+    /// 正文那一层 `QStackedWidget`（第 0 页 = 客户端，第 1 页 = 服务端）。
     static QString instanceModeStackName() { return QStringLiteral("instanceModeStack"); }
-    /// 「预设」那一页的宿主（内容由 `PresetController` 塞进来）。
-    static QString instancePresetPageName() { return QStringLiteral("instancePresetPage"); }
 
     // ---------- 服务端那一页 ----------
     enum class ServerFilterButton { Vanilla, Plugins, Mods, Running };
@@ -1774,7 +1736,8 @@ public:
         return QStringLiteral("resourceDownloadInstancePicker");
     }
     QString chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
-                                           bool *otherFolder, bool importing = false);
+                                           bool *otherFolder, bool importing = false,
+                                           const QString &confirmText = {});
     /// 保留的运行态通知入口：当前实例已在跑时主按钮仍保持「启动游戏」（用于多开），停止统一走底栏运行面板。
     void setHomeLaunchRunning(bool running);
     /// 主页启动卡片（issue #65）：点「启动游戏」后，启动区那一行原地换成「手写 W + 步骤 / 进度 + 取消」，
@@ -2912,12 +2875,12 @@ public:
     // （settingsTabs + settingsCategoryStack），下标和 settingsCategoryKeys() 一一对应。
     // / 分页的键。**顺序就是界面上从左到右的顺序**，也是堆叠页的下标顺序。
     static QStringList settingsCategoryKeys() {
-        return {QStringLiteral("launch"), QStringLiteral("warn"), QStringLiteral("look"),
+        return {QStringLiteral("launch"), QStringLiteral("gameSettings"), QStringLiteral("look"),
                 QStringLiteral("download"), QStringLiteral("about")};
     }
     /// 同上的显示文字（页签上看到的）。**和键一条一条对齐**（两边条数一样是条不变量）。
     static QStringList settingsCategoryTexts() {
-        return {QCoreApplication::translate("MainWindowUI", "启动"), QCoreApplication::translate("MainWindowUI", "提示"), QCoreApplication::translate("MainWindowUI", "个性化"),
+        return {QCoreApplication::translate("MainWindowUI", "启动"), QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "个性化"),
                 QCoreApplication::translate("MainWindowUI", "下载"), QCoreApplication::translate("MainWindowUI", "关于")};
     }
     /// 页头里那一排分段页签（SettingsParts::SlidingTabs），第 N 个页签 = 堆叠页第 N 页。
@@ -2974,10 +2937,7 @@ public:
     /// 这一行是"现在是什么"（「自动：上次用的是 …」/「手动指定：…」）。
     static QString javaPathLabelName() { return QStringLiteral("javaPathLabel"); }
     static QString javaWarnMismatchCheckName() { return QStringLiteral("javaWarnMismatchCheck"); }
-    /// 这一行的行标题（左列那一格）。★ 不能叫「版本提醒」—— 说不清是提醒
-    /// 什么，而这一行说的是"实例指定的 Java 对不上"。它和「重复启动」
-    /// 「进度提醒」并排（都在「提示」栏里），用同一族的说法（说的是"什么时候
-    /// 会被问一句"）。**勾选框上那句话一个字都不能动**。
+    /// 「启动 → 启动前」里提醒实例指定的 Java 与游戏版本不匹配的开关。
     static QString javaWarnMismatchRowText() { return QCoreApplication::translate("MainWindowUI", "Java 版本不符时提醒"); }
     static QString memoryHintName() { return QStringLiteral("memoryHint"); }
     /// 「最大内存」那一行下面那句说明。文字随系统内存变（可用内存不是一个定值），
@@ -3543,8 +3503,6 @@ public:
     }
     /// 正文那一层 `QStackedWidget`（0 = 客户端实例，1 = 服务端，2 = 预设）。
     QStackedWidget *getInstanceModeStack() const { return instanceModeStack; }
-    /// 「预设」那一页的宿主（内容由 `PresetController` 塞进来）。
-    QWidget *getInstancePresetPage() const { return instancePresetPage; }
     /// 服务端那一页的列表（一行一个服务端）。
     QTreeWidget *getServerList() const { return serverList; }
     QLineEdit *getServerSearchEdit() const { return serverSearchEdit; }
@@ -3556,7 +3514,6 @@ public:
     /// 当前模式的创建入口由控制器接线。
     QPushButton *getNewClientButton() const { return newClientButton; }
     QPushButton *getNewServerButton() const { return newServerButton; }
-    QPushButton *getNewPresetButton() const { return newPresetButton; }
     // 实例页右栏那三个按钮，作用于「实例列表」里当前选中的那一个实例。
     // / 「分组设置…」那一颗 —— 傍晚起它在「实例列表」那个框**外面**的右上角
     // / （这一页右栏那一排三颗只剩它一颗，见上面那段 NOTE）。
@@ -3637,8 +3594,6 @@ public:
     /// 按 `instanceMode` 挑那一份底稿写进路径行（文字与提示同源）。
     void showInstanceFolderText();
     /// 预设那一档的副标题（「N 份预设」）。只在预设模式写进页头；其余时候先记着。
-    void setPresetSubtitle(const QString &text);
-    void setPresetDetailVisible(bool visible);
 
     /// 让它露面/收起来。**收起时连位置都不占**（`setVisible(false)`，不是 `setEnabled`）。
     void setDownloadBackVisible(bool visible) {
@@ -3928,7 +3883,7 @@ private:
     void setupDownloadResourcePages();
     /// 设置页的外壳（页头页签 + 堆叠页），内容仍归 `setupSettingsPage()`。
     QWidget *setupSettingsTab();
-    /// 搭设置页：页头一排页签（启动/提示/个性化/下载/关于）、下面一份堆叠页，两边下标
+    /// 搭设置页：页头一排页签（启动/游戏/个性化/下载/关于）、下面一份堆叠页，两边下标
     /// 一一对应（见头文件上面「设置页：页头那一排分段页签」那段）。每一页里才是那张 grid，
     /// 行是上下结构，见 addSettingsPanel()。
     void setupSettingsPage(QWidget *page);
@@ -3937,7 +3892,7 @@ private:
     /// 一个函数一个页面，这件事就不言自明。
     /// 每一页都是"自己的滚动区 + 自己的表格"，页面从 addSettingsPanel() 拿。
     void setupSettingsLaunchPanel(QStackedWidget *stack);
-    void setupSettingsWarnPanel(QStackedWidget *stack);
+    void setupSettingsGamePanel(QStackedWidget *stack);
     void setupSettingsLookPanel(QStackedWidget *stack);
     void setupSettingsDownloadPanel(QStackedWidget *stack);
     void setupSettingsAboutPanel(QStackedWidget *stack);
@@ -4030,8 +3985,6 @@ private:
     /// 两份都留着，换档只是换着写，切换回来不用等外面重灌一遍。
     QString instanceFolderText;
     QString serverFolderText;
-    QString presetSubtitleText;
-    bool presetDetailVisible = false;
     /// 现在停在哪一档（`setInstanceMode()` 写；上面那两份底稿按它挑一份写进页头）。
     InstanceMode instanceMode = InstanceMode::Client;
     /// 实例页那一行搜索与筛选：一个搜索框 + 四颗 chip，摆进正文面里
@@ -4044,11 +3997,9 @@ private:
     /// "没有符合筛选条件的实例"那一行（默认收着）。
     QLabel *instanceNoMatchLabel = nullptr;
     QLabel *instanceEmptyLabel = nullptr;
-    /// 实例页正文那一层（第 0 页 = 客户端实例，第 1 页 = 服务端，第 2 页 = 预设）。
+    /// 实例页正文那一层（第 0 页 = 客户端实例，第 1 页 = 服务端）。
     QStackedWidget *instanceModeStack = nullptr;
-    /// 「预设」那一页的宿主（`PresetController` 把管理页塞进这一格）。
-    QWidget *instancePresetPage = nullptr;
-    /// 顶上那三颗模式按钮，下标 = `InstanceMode` 的序号（见 `getInstanceModeButton()`）。
+    /// 顶部模式按钮，下标 = `InstanceMode` 的序号（见 `getInstanceModeButton()`）。
     QList<QPushButton *> instanceModeButtons;
     /// 服务端那一页：列表 + 空态那句 + 「新建服务端…」那颗。
     QTreeWidget *serverList = nullptr;
@@ -4057,7 +4008,6 @@ private:
     QLabel *serverEmptyLabel = nullptr;
     QPushButton *newClientButton = nullptr;
     QPushButton *newServerButton = nullptr;
-    QPushButton *newPresetButton = nullptr;
     QComboBox *installedVersionCombo = nullptr;
     /// 下载页左栏那份「下载分类」（见头文件上面那段）与右栏那份 QStackedWidget。
     /// 五页**全是真**的：第 0 页「游戏」是版本树 + 安装页，其余四页

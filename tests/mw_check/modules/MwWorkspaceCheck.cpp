@@ -285,6 +285,58 @@ int MwWorkspaceCheck(QApplication &app) {
             }
         }
         {
+            const QString sourcePath = AppPaths::versionDir(version) + QStringLiteral("/options.txt");
+            const QString targetId = QStringLiteral("workspace-defaults-target");
+            const QString targetPath = AppPaths::versionDir(targetId) + QStringLiteral("/options.txt");
+            const QByteArray source = "fov:0.25\nkey_key.jump:key.keyboard.p\nkey_mod.menu:key.keyboard.q\ncustom:source\n";
+            const QByteArray target = "fov:0.5\nkey_key.jump:key.keyboard.space\nkey_mod.menu:key.keyboard.z\ncustom:target\n";
+            const auto readOptions = [](const QString &path) {
+                QFile file(path);
+                return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+            };
+            const auto press = [host](const QString &name, const QList<int> &answers) {
+                auto *page = host->pageContainer()->findChild<InstanceSettingsDialog *>();
+                auto *button = page ? page->findChild<QPushButton *>(name) : nullptr;
+                if (!button || !button->isVisibleTo(page)) return 0;
+                PromptAnswerer answerer(answers);
+                answerer.start();
+                button->click();
+                return int(answerer.answered.size());
+            };
+            const auto openActions = [&](const QString &id) {
+                QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
+                                          Q_ARG(QString, id), Q_ARG(QString, QStringLiteral("operationsmenu")));
+                app.processEvents();
+            };
+            writeFileAt(sourcePath, source);
+            openActions(version);
+            const int keysSaved = press(QStringLiteral("instanceSaveDefaultKeys"), {0});
+            const int optionsSaved = press(QStringLiteral("instanceSaveDefaultOptions"), {0});
+            check(keysSaved == 1 && optionsSaved == 1 && readOptions(sourcePath) == source &&
+                      QSettings().value(QStringLiteral("GameDefaults/Keys")).toMap().size() == 1 &&
+                      QSettings().value(QStringLiteral("GameDefaults/Options")).toMap().size() == 1,
+                  "存为默认分别记录两组原版项目，来源文件原样保留");
+
+            host->dismiss();
+            app.processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            makeInstalledVersion(QDir(AppPaths::versionsDir()), targetId);
+            writeFileAt(targetPath, target);
+            openActions(targetId);
+            check(press(QStringLiteral("instanceUseDefaultKeys"), {1}) == 1 && readOptions(targetPath) == target,
+                  "取消使用默认键位时保留实例文件");
+            check(press(QStringLiteral("instanceUseDefaultKeys"), {0, 0}) == 2 &&
+                      readOptions(targetPath) == QByteArray(target).replace("key.keyboard.space", "key.keyboard.p"),
+                  "使用默认键位只替换原版键位，保留模组键位和选项");
+            check(press(QStringLiteral("instanceUseDefaultOptions"), {0, 0}) == 2 &&
+                      readOptions(targetPath) == QByteArray(target).replace("key.keyboard.space", "key.keyboard.p")
+                                                                   .replace("fov:0.5", "fov:0.25") &&
+                      readOptions(sourcePath) == source,
+                  "使用默认选项保留键位和未知字段");
+            host->dismiss();
+            app.processEvents();
+        }
+        {
             auto *activity = window.findChild<ActivityCenterController *>();
             auto *details = window.findChild<TaskDetailController *>();
             const QString repairId = QStringLiteral("repair-report-probe");

@@ -43,6 +43,7 @@ void PresetModInstaller::deployOne(int index) {
         if (!verifyDownloadedFile(target, row.file.size, row.file.sha1).ok) {
             finish(tr("同名模组已存在且内容不同，未覆盖：%1").arg(row.file.filename)); return;
         }
+        m_result.verifiedFiles.insert(row.key, row.file);
         m_fileStates[row.key] = QStringLiteral("enabled"); next(); return;
     }
     QFile input(path); QTemporaryFile output(QDir(mods).filePath(QStringLiteral(".wtfml-preset-XXXXXX")));
@@ -72,6 +73,7 @@ void PresetModInstaller::deployOne(int index) {
         finish(tr("发布模组失败或目标已被其他程序创建，未覆盖：%1").arg(row.file.filename)); return;
     }
     output.setAutoRemove(false);
+    m_result.verifiedFiles.insert(row.key, row.file);
     m_fileStates[row.key] = QStringLiteral("enabled"); ++m_result.installed;
     if (!saveExecutionRecord()) { finish(tr("文件已写入，但报告更新失败，已停止后续部署。")); return; }
     // Yield only between complete atomic files, with no input/output handle alive

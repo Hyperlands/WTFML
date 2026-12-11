@@ -49,16 +49,16 @@ int UiInstallFormLayoutChecks(MainWindowUI &ui, QLineEdit * &installNameEdit, QL
               "那棵树自己不画边框（四周已经是那张卡片，再套一圈就是框套框）",
               loaderTree != nullptr ? QString::number(int(loaderTree->frameShape()))
                                     : QStringLiteral("<null>"));
-        // 树的高度是**按现在展开了几条**算出来的（收着的时候 = 五条加载器 + 预设行，
-        // 共六行；「不装（纯原版）」只留内部状态、不画成重复选项）。
+        // 树的高度是**按现在展开了几条**算出来的（收着的时候是五条加载器，
+        // 「不装（纯原版）」只留内部状态、不画成重复选项）。
         // 写死成"铺满整页"的话，收着的时候底下空一大片、安装按钮还被顶到窗口最底下。
-        const int expectedRows = 6;  // 刚搭好时六行全收着（见上面那节）
+        const int expectedRows = MainWindowUI::modLoaderNoneIndex();
         check(!rTree.isNull() &&
                   rTree.height() >= expectedRows * MainWindowUI::versionTreeRowHeight() &&
                   rTree.height() <= expectedRows * MainWindowUI::versionTreeRowHeight() +
                                          2 * loaderTree->frameWidth() + 2,
-              "收着的时候那棵树正好六条那么高（不多不少，底下不留一大片空白）",
-              QString("tree.h=%1 6行+边框=%2")
+              "收着的时候那棵树正好五条那么高（不多不少，底下不留一大片空白）",
+              QString("tree.h=%1 五行+边框=%2")
                   .arg(rTree.height())
                   .arg(expectedRows * MainWindowUI::versionTreeRowHeight() +
                        2 * loaderTree->frameWidth()));

@@ -79,7 +79,39 @@ int UiInstallLayoutCheck(QApplication &app) {
             if (row->data(0, Qt::UserRole).toInt() == MainWindowUI::modLoaderNoneIndex())
                 expect(row->isHidden(), "vanilla sentinel is not a duplicate visible option");
         }
-        expect(visibleRows == 6, "five loaders and one preset entry are visible");
+        expect(visibleRows == 5, "five loader choices are visible");
+        window.resize(1150, 720);
+        window.show();
+        app.processEvents();
+        const auto *keys = window.findChild<QCheckBox *>(MainWindowUI::installDefaultKeysName());
+        const auto *options = window.findChild<QCheckBox *>(MainWindowUI::installDefaultOptionsName());
+        expect(keys && options && keys->isVisible() && options->isVisible() &&
+                   !keys->isChecked() && !options->isChecked() && keys->y() == options->y() &&
+                   keys->geometry().right() < options->geometry().left(),
+               "install defaults are unchecked and side by side");
+        using PickerRow = MainWindowUI::HomePickerInstance;
+        const QList<PickerRow> targets = {
+            {.id = QStringLiteral("unplayed"), .title = QStringLiteral("Unplayed")},
+            {.id = QStringLiteral("recent"), .title = QStringLiteral("Recent"), .recent = true, .recentRank = 0},
+            {.id = QStringLiteral("favorite"), .title = QStringLiteral("Favorite"), .favorite = true}
+        };
+        bool sorted = false;
+        bool filtered = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto *prompt = window.findChild<InlineMessageBox *>(MainWindowUI::resourceDownloadInstancePickerName());
+            auto *list = prompt ? prompt->findChild<QListWidget *>(QStringLiteral("homePickerInstanceList")) : nullptr;
+            auto *search = prompt ? prompt->findChild<QLineEdit *>(QStringLiteral("homePickerSearch")) : nullptr;
+            sorted = list && list->count() == 3 && list->item(0)->text() == QStringLiteral("Favorite") &&
+                     list->item(1)->text() == QStringLiteral("Recent");
+            if (search) search->setText(QStringLiteral("recent"));
+            filtered = list && list->count() == 1 && list->item(0)->text() == QStringLiteral("Recent");
+            if (filtered) list->setCurrentRow(0);
+            if (prompt && filtered) prompt->buttonAt(0)->click();
+            else ui.overlay()->dismiss();
+        });
+        const QString chosen = ui.chooseResourceDownloadInstance(targets, nullptr, false, QStringLiteral("Copy"));
+        expect(sorted && filtered && chosen == QStringLiteral("recent"),
+               "mod transfer picker ranks favorites and recent instances, supports search, and selects the filtered row");
         const QIcon themedGear = VersionIcons::actionIcon(VersionIcons::Action::Settings);
         const QIcon themedDetails = VersionIcons::actionIcon(VersionIcons::Action::Details);
         const QIcon themedDelete = VersionIcons::actionIcon(VersionIcons::Action::Delete);
@@ -229,149 +261,8 @@ int UiInstallLayoutCheck(QApplication &app) {
                 ui.getServerEmptyLabel()->hide();
                 expect(window.grab().save("build/install-previews/server-filters.png"), "server filter preview saved");
             }
-
-            ui.setInstanceMode(MainWindowUI::InstanceMode::Preset);
-            auto *host = ui.getInstancePresetPage();
-            PresetManagePage details(host);
-            details.setWindowFlags(Qt::Widget);
-            host->layout()->addWidget(&details);
-            QObject::connect(&details, &PresetManagePage::detailVisibilityChanged, &details,
-                             [&ui](bool visible) { ui.setPresetDetailVisible(visible); });
-            details.enableEditorTabs();
-            PresetManagePage::PresetItem preset;
-            preset.id = QStringLiteral("layout-test");
-            preset.name = QStringLiteral("生存画面设置");
-            preset.categoryKey = QStringLiteral("game");
-            preset.categoryText = QStringLiteral("游戏设置");
-            details.setPresets({preset}, {}, preset.id);
-            details.showPreset(preset.id, preset.name, {}, QStringLiteral("Game settings"), {});
-            details.setCategories({{"game", "游戏设置"}, {"mods", "模组"}, {"resources", "资源包"},
-                                   {"data", "数据包"}, {"shaders", "光影包"}, {"legacy", "旧版", true},
-                                   {"composite", "综合预设", true}, {"draft", "草稿", true}});
-            details.show();
-            app.processEvents();
-            auto *presets = details.findChild<QTreeWidget *>(PresetManagePage::presetListName());
-            const auto *presetRow = presets ? presets->currentItem() : nullptr;
-            const QIcon expectedCover(VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(preset.id), 48));
-            expect(presetRow && presetRow->parent() &&
-                       presetRow->data(0, ListRowDelegate::CoverRole).value<QIcon>().pixmap(48).toImage() ==
-                           expectedCover.pixmap(48).toImage() &&
-                       presetRow->data(0, ListRowDelegate::MetaRole).toString() == preset.categoryText &&
-                       presets->visualItemRect(presetRow).height() == ListRowDelegate::rowHeight() &&
-                       presets->visualItemRect(presetRow).left() == presets->visualItemRect(presetRow->parent()).left(),
-                   "preset rows use the instance cover, category column and aligned compact list geometry");
-            auto *presetFilterRow = details.findChild<QWidget *>("presetFilterRow");
-            auto *presetSearch = details.findChild<QLineEdit *>("presetSearchEdit");
-            auto *firstChip = details.findChild<QPushButton *>(PresetManagePage::categoryChipName(QString()));
-            auto *lastChip = details.findChild<QPushButton *>(PresetManagePage::categoryChipName("draft"));
-            expect(presetFilterRow && presetSearch && firstChip && lastChip &&
-                       firstChip->mapTo(presetFilterRow, QPoint()).y() == presetSearch->y() &&
-                       lastChip->mapTo(presetFilterRow, QPoint()).y() == presetSearch->y() &&
-                       presetSearch->geometry().right() == presetFilterRow->rect().right() - Theme::scrollBarGutterInset(),
-                   "preset categories and search fit on one aligned row at a regular width");
-            if (preview) {
-                expect(window.grab().save("build/install-previews/preset-filters.png"), "preset filter preview saved");
-            }
-            window.resize(900, 590);
-            app.processEvents();
-            if (presetFilterRow && presetSearch && firstChip && lastChip) {
-                const QPoint first = firstChip->mapTo(presetFilterRow, QPoint());
-                const QPoint last = lastChip->mapTo(presetFilterRow, QPoint());
-                auto *scroll = presetFilterRow->findChild<QScrollArea *>();
-                expect(last.y() == first.y() && scroll != nullptr &&
-                           scroll->horizontalScrollBar()->maximum() > 0,
-                       "preset categories stay on one row with horizontal scrolling at minimum width");
-            }
-            window.resize(1150, 720);
-            auto *instancePage = ui.getTabWidget()->widget(MainWindowUI::instancesTabIndex());
-            auto *catalogHeader = instancePage->findChild<QWidget *>(MainWindowUI::pageHeaderName(QStringLiteral("instance")));
-            auto *catalogModes = instancePage->findChild<QWidget *>(MainWindowUI::instanceModeRowName());
-            presets->itemClicked(presets->currentItem(), 0);
-            details.show();
-            app.processEvents();
-            auto *nav = details.findChild<QTreeWidget *>("presetDetailNav");
-            auto *header = details.findChild<QWidget *>("presetDetailHeader");
-            auto *action = details.findChild<QPushButton *>(PresetManagePage::applyButtonName());
-            auto *applyTarget = details.findChild<QComboBox *>(PresetManagePage::applyInstanceComboName());
-            auto *title = details.findChild<QLabel *>("presetDetailTitle");
-            expect(catalogHeader && catalogHeader->isHidden() && catalogModes && catalogModes->isHidden(),
-                   "preset details replace the catalog heading and mode switches");
-            expect(header && action && applyTarget && action->parentWidget() == applyTarget->parentWidget() && title && title->text() == preset.name &&
-                       nav && nav->width() == InstanceSettingsDialog::fittedNavigationTreeWidth(nav),
-                   "preset details show the preset identity and place Apply beside its target selector");
-            auto *status = details.findChild<QLabel *>(PresetManagePage::statusLabelName());
-            details.showError(QStringLiteral("The preset folder is not writable."));
-            expect(status && !status->isHidden() && status->styleSheet().contains(QStringLiteral("font-weight: 600")),
-                   "preset errors receive an emphasized status");
-            details.showStatus({});
-            expect(status && status->isHidden() && status->styleSheet().isEmpty(),
-                   "clearing preset status resets the error emphasis");
-            auto *overviewTab = nav ? nav->topLevelItem(0) : nullptr;
-            auto *gameGroup = nav ? nav->topLevelItem(1) : nullptr;
-            auto *resourceGroup = nav ? nav->topLevelItem(2) : nullptr;
-            auto *transferGroup = nav ? nav->topLevelItem(3) : nullptr;
-            expect(nav && nav->topLevelItemCount() == 4 && overviewTab && overviewTab->text(0) == "概览" &&
-                       overviewTab->childCount() == 0 &&
-                       gameGroup && gameGroup->text(0) == "游戏设置" && gameGroup->childCount() == 2 &&
-                       resourceGroup && resourceGroup->text(0) == "内容管理" && resourceGroup->childCount() == 3 &&
-                       transferGroup && transferGroup->text(0) == "实例操作" && transferGroup->childCount() == 2,
-                   "preset navigation merges overview and preset settings, then keeps game, content and instance groups");
-            if (nav && gameGroup) {
-                const auto groupClick = [&] {
-                    const QPoint pos = nav->visualItemRect(gameGroup).center();
-                    const QPoint global = nav->viewport()->mapToGlobal(pos);
-                    QMouseEvent press(QEvent::MouseButtonPress, pos, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-                    QMouseEvent release(QEvent::MouseButtonRelease, pos, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-                    QApplication::sendEvent(nav->viewport(), &press);
-                    QApplication::sendEvent(nav->viewport(), &release);
-                };
-                groupClick();
-                expect(!gameGroup->isExpanded() && nav->currentItem() == nav->topLevelItem(0),
-                       "clicking a preset heading collapses its group without changing pages");
-                groupClick();
-                expect(gameGroup->isExpanded(), "clicking a collapsed preset heading expands it again");
-            }
-            if (preview) {
-                QDir().mkpath("build/install-previews");
-                expect(window.grab().save("build/install-previews/preset-detail-overview.png"),
-                       "preset detail overview preview saved");
-            }
-            QObject::connect(&details, &PresetManagePage::editSectionRequested, &details,
-                             [&details, &preset](const QString &id, int section) {
-                auto *editor = new PresetEditorPage({{"id", id}, {"name", preset.name}}, &details,
-                                                    PresetEditorPage::Presentation::Embedded);
-                editor->selectSection(section);
-                details.embedEditor(editor);
-            });
-            if (preview && nav && gameGroup) {
-                nav->setCurrentItem(gameGroup->child(0));
-                app.processEvents();
-                expect(window.grab().save("build/install-previews/preset-detail-editor.png"),
-                       "embedded preset editor preview saved");
-                details.removeEmbeddedEditor();
-            }
-            details.findChild<QPushButton *>("presetBackButton")->click();
-            expect(catalogHeader && !catalogHeader->isHidden() && catalogModes && !catalogModes->isHidden(),
-                   "returning from preset details restores the complete catalog heading");
         }
         {
-            ui.setInstanceMode(MainWindowUI::InstanceMode::Preset);
-            auto *instancePage=ui.getTabWidget()->widget(MainWindowUI::instancesTabIndex());
-            // 管理页按设计稿没有左栏了（02ba270）：游戏文件夹是标题右边那颗胶囊，预设也属于当前文件夹，所以每一档都在。
-            auto *folderPill=instancePage->findChild<QPushButton *>(MainWindowUI::instanceFolderPillName());
-            expect(folderPill&&!folderPill->isHidden(),"preset mode keeps the game folder pill, same as instances");
-            ui.navigationGuard=[] { return false; };
-            // 点模式钮换页由 MainWindow 接（ConnectionsController → setInstanceMode）；这里只有界面层，照它接上。
-            if (auto *client=ui.getInstanceModeButton(MainWindowUI::InstanceMode::Client)) {
-                const auto wire=QObject::connect(client,&QPushButton::clicked,[&ui]{ui.setInstanceMode(MainWindowUI::InstanceMode::Client);});
-                client->click();
-                QObject::disconnect(wire);
-            }
-            expect(ui.getInstanceModeStack()->currentIndex()==static_cast<int>(MainWindowUI::InstanceMode::Preset) && ui.getInstanceModeButton(MainWindowUI::InstanceMode::Preset)->isChecked()
-                   && !ui.getInstanceModeButton(MainWindowUI::InstanceMode::Client)->isChecked(),"cancelled preset departure keeps the active mode indicator");
-            ui.navigationGuard={};
-            ui.setInstanceMode(MainWindowUI::InstanceMode::Client);
-            expect(folderPill&&!folderPill->isHidden(),"returning to client instances keeps the game folder pill");
             PresetEditorPage editor(QJsonObject{{"id","editor-test"},{"name","Original"}});
             if(app.arguments().contains(QStringLiteral("--install-layout-preview"))){
                 editor.resize(980,640);editor.show();app.processEvents();QDir().mkpath("build/install-previews");editor.grab().save("build/install-previews/preset-editor.png");

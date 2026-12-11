@@ -30,7 +30,6 @@
 #include "MainWindowUI.hpp"
 #include "NewServerPage.hpp"
 #include "OverlayHost.hpp"
-#include "PresetInstallPicker.hpp"
 #include "Theme.hpp"
 #include "TitleBar.hpp"
 #include "ToolboxPage.hpp"
@@ -720,43 +719,6 @@ private:
                 }
             }});
         }
-        // 预设弹框：`openPresetPicker()` 在 128 之后只发后台快照请求，数据回来才摆框
-        // （`execPrompt` 在那条回调里阻塞）。所以这一发不能再用"动作里阻塞多久"当首帧：
-        // 记点击 → `PresetInstallPicker` 真上屏的那一段（`extra`），弹出来就自己按取消，
-        // 免得覆盖层留着把后头的账号弹框挡掉（那一步会一直等不到）。
-        {
-            Step step;
-            step.name = QStringLiteral("install:preset-picker");
-            step.action = [this] {
-                m_promptShownMs = -1.0;
-                m_promptClock.start();
-                // 步骤 136 起弹框一点就出，`execPrompt` 就阻塞在这一下里：只能在它的嵌套循环里
-                // 看弹框上屏、再自己按取消（等动作返回再看就互相等住，整趟跑到超时）。
-                auto *poll = new QTimer(this);
-                poll->setInterval(1);
-                connect(poll, &QTimer::timeout, this, [this, poll] {
-                    auto *picker = m_window.findChild<PresetInstallPicker *>();
-                    const bool shown = picker != nullptr && picker->isVisible();
-                    if (!shown && m_promptClock.elapsed() < 5000) return;
-                    if (shown) m_promptShownMs = milliseconds(m_promptClock);
-                    poll->stop();
-                    poll->deleteLater();
-                    if (m_window.ui()->overlay() != nullptr) m_window.ui()->overlay()->dismiss();
-                });
-                poll->start();
-                if (InstallPageController *controller = installPage()) {
-                    controller->openPresetPicker();
-                }
-            };
-            step.ready = [this] { return m_promptShownMs >= 0.0; };
-            step.timeoutMs = 5000;
-            step.waitingText = [] {
-                return QStringLiteral("安装页「预设」：后台读完预设快照才摆弹框");
-            };
-            step.extra = [this] { return m_promptShownMs; };
-            m_steps.push_back(std::move(step));
-        }
-
         // ---------- 账号与皮肤（皮肤 / 披风） ----------
         addWait(QStringLiteral("account:open"), [this] {
             QMetaObject::invokeMethod(&m_window, "onAccountSkinButtonClicked", Qt::DirectConnection);
@@ -1317,9 +1279,6 @@ private:
     QPointer<InstanceSettingsDialog> m_instanceDialog;
     QPointer<AccountSkinDialog> m_accountDialog;
     QPointer<NewServerPage> m_serverPage;
-    QPointer<PresetInstallPicker> m_presetPicker;
-    QElapsedTimer m_promptClock;
-    double m_promptShownMs = -1.0;
     std::unique_ptr<QTemporaryDir> m_storeDir;
     qsizetype m_storeRows = 0;
     bool m_storeFailed = false;

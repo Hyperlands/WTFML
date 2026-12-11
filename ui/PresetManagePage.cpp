@@ -710,17 +710,14 @@ void PresetManagePage::enableEditorTabs() {
         overview->setData(0, kEditorSectionRole, 0);
         overview->setData(0, kDetailPageRole, QVariant());
     }
-    auto *game = detailNavItem(tr("游戏设置"), true);
     auto *resources = detailNavItem(tr("内容管理"), true);
-    game->setFlags(Qt::ItemIsEnabled);
     resources->setFlags(Qt::ItemIsEnabled);
-    m_detailNav->insertTopLevelItems(1, {game, resources});
+    m_detailNav->insertTopLevelItem(1, resources);
     for (int section = 1; section < titles.size(); ++section) {
         auto *item = detailNavItem(titles.at(section));
         item->setData(0, kEditorSectionRole, section);
-        (section < 3 ? game : resources)->addChild(item);
+        resources->addChild(item);
     }
-    game->setExpanded(true);
     resources->setExpanded(true);
     m_detailNav->setFixedWidth(InstanceSettingsDialog::fittedNavigationTreeWidth(m_detailNav));
     refreshActions();
@@ -893,14 +890,6 @@ QWidget *PresetManagePage::buildPresetContentSection(QWidget *parent) {
     card->addWidget(editMods, 0, Qt::AlignLeft);
     connect(editMods, &QPushButton::clicked, this, [this] {
         if (!currentPresetId().isEmpty()) emit editModsRequested(currentPresetId());
-    });
-    auto *editOptions = new QPushButton(tr("编辑游戏设置与按键"), section);
-    editOptions->setObjectName(QStringLiteral("presetEditOptionsButton"));
-    Theme::markButton(editOptions, Theme::ButtonKind::Neutral);
-    editOptions->setVisible(false);
-    card->addWidget(editOptions, 0, Qt::AlignLeft);
-    connect(editOptions, &QPushButton::clicked, this, [this] {
-        if (!currentPresetId().isEmpty()) emit editOptionsRequested(currentPresetId());
     });
     return section;
 }
@@ -1790,8 +1779,7 @@ void PresetManagePage::showPresetLoading(const QString &id) {
     m_presetMeta->clear();  // 读取中只看正中那一个加载态，这行不再重复一遍
     LoadingState::begin(m_sectionList, tr("正在读取预设…"));
     clearPlan();
-    for (const auto &name : {QStringLiteral("presetEditModsButton"), QStringLiteral("presetEditOptionsButton")})
-        if (auto *button = findChild<QPushButton *>(name)) button->hide();
+    if (auto *button = findChild<QPushButton *>(QStringLiteral("presetEditModsButton"))) button->hide();
     refreshActions();
 }
 
@@ -1843,8 +1831,7 @@ void PresetManagePage::refreshActions() {
     const bool valid = selectionValid();
     const bool editable = valid && !m_busy && m_detailsAvailable;
     const bool draft = currentPresetId().startsWith(QStringLiteral("draft:"));
-    for (const auto &name : {QStringLiteral("presetEditModsButton"), QStringLiteral("presetEditOptionsButton")})
-        if (auto *button = findChild<QPushButton *>(name)) button->setEnabled(editable);
+    if (auto *button = findChild<QPushButton *>(QStringLiteral("presetEditModsButton"))) button->setEnabled(editable);
 
     if (m_newButton) m_newButton->setEnabled(!m_busy);
     m_duplicateButton->setEnabled(editable && !draft);

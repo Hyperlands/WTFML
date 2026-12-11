@@ -231,8 +231,15 @@ public:
 class InstancePickerList final : public QWidget {
 public:
     InstancePickerList(const QList<MainWindowUI::HomePickerInstance> &instances, QWidget *parent,
-                       bool confirmSelection = false)
-        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection) {
+                       bool confirmSelection = false, bool groupRecent = true)
+        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection), m_groupRecent(groupRecent) {
+        if (!m_groupRecent) {
+            std::stable_sort(m_instances.begin(), m_instances.end(), [](const auto &a, const auto &b) {
+                if (a.favorite != b.favorite) return a.favorite;
+                if (a.recent != b.recent) return a.recent;
+                return a.recent && a.recentRank < b.recentRank;
+            });
+        }
         auto *box = new QVBoxLayout(this);
         box->setContentsMargins(0, 0, 0, 0);
         box->setSpacing(4);
@@ -361,6 +368,7 @@ private:
 
     QList<MainWindowUI::HomePickerInstance> m_instances;
     bool m_confirmSelection;
+    const bool m_groupRecent;
     QString m_selectedId;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
@@ -462,10 +470,10 @@ void InstancePickerList::rebuild() {
         m_list->clear();
         const QStringList terms =
             m_search->text().trimmed().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-        if (!terms.isEmpty()) {
-            // 搜的时候只列结果（不分段）。
+        if (!terms.isEmpty() || !m_groupRecent) {
+            // 搜索结果和迁移目标只列一次，保持原有排序。
             for (const auto &instance : m_instances)
-                if (matches(instance, terms)) addRow(instance);
+                if (terms.isEmpty() || matches(instance, terms)) addRow(instance);
         } else {
             QList<MainWindowUI::HomePickerInstance> recent;
             for (const auto &instance : m_instances)
@@ -662,17 +670,20 @@ T *openPopover(QWidget *anchor, const QString &name) {
 }  // namespace
 
 QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
-                                                      bool *otherFolder, bool importing) {
-    const QString title = importing ? QCoreApplication::translate("MainWindowUI", "选择目标实例")
+                                                      bool *otherFolder, bool importing, const QString &confirmText) {
+    const QString title = (importing || !otherFolder) ? QCoreApplication::translate("MainWindowUI", "选择目标实例")
                                     : QCoreApplication::translate("MainWindowUI", "目标实例");
-    const QString action = importing ? QCoreApplication::translate("MainWindowUI", "安装")
-                                     : QCoreApplication::translate("MainWindowUI", "下载");
+    const QString action = !confirmText.isEmpty() ? confirmText
+        : importing ? QCoreApplication::translate("MainWindowUI", "安装")
+                    : QCoreApplication::translate("MainWindowUI", "下载");
+    QStringList buttons{action};
+    if (otherFolder) buttons.append(QCoreApplication::translate("MainWindowUI", "其他文件夹…"));
+    buttons.append(QCoreApplication::translate("MainWindowUI", "取消"));
     InlineMessageBox box(MessageKind::Question, title,
-                         QCoreApplication::translate("MainWindowUI", "请选择目标实例或其他文件夹。"),
-                         {action, QCoreApplication::translate("MainWindowUI", "其他文件夹…"),
-                          QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
+                         otherFolder ? QCoreApplication::translate("MainWindowUI", "请选择目标实例或其他文件夹。") : QString(),
+                         buttons, -1, -1);
     box.setObjectName(resourceDownloadInstancePickerName());
-    auto *content = new InstancePickerList(instances, &box, true);
+    auto *content = new InstancePickerList(instances, &box, true, otherFolder != nullptr);
     content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
     box.setContent(content);
     auto *download = box.buttonAt(0);
@@ -682,7 +693,7 @@ QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInsta
     content->onSelectionChanged();
     content->onActivate = [download](const QString &, const QString &) { download->click(); };
     overlay()->execPrompt(&box);
-    *otherFolder = box.clickedIndex() == 1;
+    if (otherFolder) *otherFolder = box.clickedIndex() == 1;
     return box.clickedIndex() == 0 ? content->selectedId() : QString();
 }
 

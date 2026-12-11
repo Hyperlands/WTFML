@@ -342,7 +342,6 @@ private:
     void pushInstances();
     void captureForEditor(const QString &instanceId, PresetEditorPage *creationEditor,
                           Presets::CaptureSelection selection, bool captureMods);
-    void loadEditorOptionLabels(PresetEditorPage *editor, const QString &instanceId);
     void pushPresetToPage(const QString &id);
     void updatePageBusy();
     void invalidatePreview();
@@ -377,7 +376,7 @@ private:
     static QString modeText(Presets::ApplyMode mode);
 
     VersionManager *m_versions = nullptr;
-    /// 页面落进的那个宿主要器（实例页第三页，`getInstancePresetPage()`）。
+    /// 可选的预设工作区宿主。
     QPointer<QWidget> m_hostPage;
     Host m_host;
     QPointer<PresetManagePage> m_page;

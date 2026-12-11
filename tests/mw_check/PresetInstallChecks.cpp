@@ -1052,7 +1052,7 @@ int runPresetInstallChecks() {
                     catalog->itemClicked(rows.first(), 0);
                 }
                 auto *nav = manage->findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
-                auto *transfer = nav ? nav->topLevelItem(3) : nullptr;
+                auto *transfer = nav ? nav->topLevelItem(2) : nullptr;
                 auto *update = manage->findChild<QPushButton *>(PresetManagePage::captureButtonName());
                 auto *source = manage->findChild<QComboBox *>(PresetManagePage::captureInstanceComboName());
                 check(transfer && update && source && pump([&] {
@@ -1114,7 +1114,7 @@ int runPresetInstallChecks() {
                           "update replaces the selected section in the editor and published component without a new draft");
                     check(!packPath.isEmpty() && packaged.open(QIODevice::ReadOnly) && packaged.readAll() == "fixture",
                           "current-preset capture publishes a directory data pack in its component");
-                    auto *content = nav->topLevelItem(2);
+                    auto *content = nav->topLevelItem(1);
                     nav->setCurrentItem(content->child(1));
                     auto *packTable = manage->findChild<QTableWidget *>(QStringLiteral("presetEditorFiles_resourcePacks"));
                     check(packTable && packTable->rowCount() == 1 && pump([&] {
@@ -1260,12 +1260,12 @@ int runPresetInstallChecks() {
                 check(capture->isVisible() && capture->isEnabled() && choice.vanillaOptions && !choice.vanillaKeys &&
                           !choice.servers && !choice.mods && !choice.dataPacks,
                       "sidebar shows the shared extraction options");
-                const auto before = static_cast<PresetEditorPage *>(shown.data())->document(false);
+                const auto before = static_cast<PresetEditorPage *>(shown.data())->document();
                 const auto *blocked = shown->findChild<QLabel *>(QStringLiteral("presetEditorProblem"));
                 sourceRunning = true;
                 capture->click();
                 check(blocked && blocked->text().contains(QStringLiteral("请先停止实例")) &&
-                          static_cast<PresetEditorPage *>(shown.data())->document(false) == before,
+                          static_cast<PresetEditorPage *>(shown.data())->document() == before,
                       "extracting from a running instance preserves the open preset");
                 sourceRunning = false;
                 capture->click();
@@ -1356,7 +1356,7 @@ int runPresetInstallChecks() {
                                   : QList<QTreeWidgetItem *>();
         if (!matches.isEmpty()) list->itemClicked(matches.first(), 0);
         const int before = presetProjectRequests;
-        controller.openEditor(manifest.id, false, 3);
+        controller.openEditor(manifest.id, false, PresetEditorPage::Mods);
         auto *table = host.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
         check(table && table->item(0, 2)->text() == QStringLiteral("正在读取名称…"),
               "uncached platform titles show a loading label before the request completes");
@@ -1454,7 +1454,7 @@ int runPresetInstallChecks() {
         check(pageWidget != nullptr, "picker fixture is hosted in the preset editor");
         if (pageWidget) {
             auto *editorPage = static_cast<PresetEditorPage *>(pageWidget);
-            editorPage->selectSection(5);
+            editorPage->selectSection(PresetEditorPage::DataPacks);
             const auto *sections = editorPage->findChild<QStackedWidget *>(QStringLiteral("presetEditorSections"));
             auto *packPage = sections ? sections->currentWidget() : nullptr;
             QPushButton *addPack = nullptr;
@@ -1479,7 +1479,7 @@ int runPresetInstallChecks() {
         failPresetProjects = true;
         check(controller.leaveEditor() && pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
               "retrieving project titles leaves the preset editor clean");
-        controller.openEditor(manifest.id, false, 3);
+        controller.openEditor(manifest.id, false, PresetEditorPage::Mods);
         table = host.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
         check(table && table->item(0, 2)->text() == QStringLiteral("Sodium") &&
                   table->item(1, 2)->text() == QStringLiteral("AppleSkin") &&
@@ -1905,20 +1905,32 @@ int runPresetInstallChecks() {
               "legacy presets without game data keep the empty group unchecked but usable");
         const auto disabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
         check(disabled.ok && disabled.manifest.sections.isEmpty() &&
-                  !disabled.manifest.editorState.value("sections").toArray().isEmpty(),
-              "an empty group is excluded from application and retains its editable values");
+                  disabled.manifest.editorState.value("sections").toArray().isEmpty(),
+              "an empty group has no implicit game settings after moving the controls");
         if (enableGame) enableGame->setChecked(true);
-        const auto enabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
+        check(fresh.document().value("sections").toArray().isEmpty(),
+              "enabling an empty group does not inject vanilla defaults");
+        auto captured = fresh.document();
+        const QJsonArray sections{
+            QJsonObject{{"id", "vanillaOptions"}, {"kind", "vanillaOptions"}, {"mode", "merge"},
+                        {"items", QJsonArray{QJsonObject{{"key", "fov"}, {"value", "0.25"}},
+                                             QJsonObject{{"key", "renderDistance"}, {"value", "15"}}}}},
+            QJsonObject{{"id", "vanillaKeys"}, {"kind", "vanillaKeys"}, {"mode", "merge"},
+                        {"items", QJsonArray{QJsonObject{{"key", "key_key.jump"}, {"value", "key.keyboard.p"}}}}},
+        };
+        captured["sections"] = sections;
+        PresetEditorPage capturedEditor(captured);
+        const auto enabled = Presets::saveEditorDocument(presetRoot, capturedEditor.document(), false);
         auto withGameSettings = enabled.manifest;
         withGameSettings.modReferences.clear();
         const auto overwritten = Presets::applyPresetToInstance(presetRoot, withGameSettings, apply);
         const bool reopened = config.open(QIODevice::ReadOnly);
         const auto after = config.readAll(); config.close();
-        check(enableGame && enabled.ok && overwritten.ok && reopened && after.contains("fov:0.0") &&
-                  after.contains("renderDistance:12") && after.contains("key_key.jump:key.keyboard.space") &&
-                  after.contains("sprintWindow:7") && after.contains("key_key.friends:key.keyboard.o") &&
+        check(capturedEditor.document().value("sections").toArray() == sections &&
+                  enabled.ok && overwritten.ok && reopened && after.contains("fov:0.25") &&
+                  after.contains("renderDistance:15") && after.contains("key_key.jump:key.keyboard.p") &&
                   after.contains("unknownPreserved:yes"),
-              "enabling the group overwrites settings and key bindings even when their controls were untouched");
+              "preserved game settings and key bindings still apply from existing presets");
         check(Presets::optionsConflicts(Presets::parseOptions(after), {},
                                       Presets::defaultSelection(Presets::parseOptions(after))).isEmpty(),
               "original shared or unassigned bindings are not reported as conflicts");

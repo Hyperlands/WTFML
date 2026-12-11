@@ -37,6 +37,8 @@ QJsonObject MainWindow::snapshotDownloadContinuation() const {
     // 整文件算 SHA-256，而这里是"按下安装、第一份文件开始下"的那一刻，同步跑在界面
     // 线程上。改由 `DownloadBatchController` 拿到意图之后在后台算完补进恢复记录
     // （代价量在 `tests/core_modules/PresetSnapshotScaleTests.cpp`）。
+    if (!m_downloadCompletion->gameDefaults().isEmpty())
+        intent.insert("gameDefaults", QJsonObject::fromVariantMap(m_downloadCompletion->gameDefaults()));
     return intent;
 }
 
@@ -103,7 +105,8 @@ bool MainWindow::continueDownloadInstallation(Tasks::TaskId id, const QJsonObjec
     QMap<QString, QString> fingerprints;
     const auto storedFingerprints = intent.value("presetFingerprints").toObject();
     for (auto it = storedFingerprints.begin(); it != storedFingerprints.end(); ++it) fingerprints.insert(it.key(), it.value().toString());
-    m_downloadCompletion->begin(kind == "repair" ? QString() : instance, presets, fingerprints);
+    m_downloadCompletion->begin(kind == "repair" ? QString() : instance, presets, fingerprints,
+        kind == "repair" ? QVariantMap() : intent.value("gameDefaults").toObject().toVariantMap());
     m_downloadTaskLedger->adopt(id);
     if (kind == "repair") m_installOccupancy.setBatch(InstallOccupancy::Batch::Repair, instance);
     else m_installOccupancy.setBatch(InstallOccupancy::Batch::Install, instance);

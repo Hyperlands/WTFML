@@ -719,8 +719,8 @@ int shootR151(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sh
 
     // 预设弹窗：照 InstallPageController 那样开（提问底色 + 800 宽正文），左边是改前（不换图标）。
     for (const bool puzzle : {false, true}) {
-        InlineMessageBox box(MessageKind::Question, MainWindowUI::installPresetPickerTitle(), QString(),
-                             {MainWindowUI::installPresetConfirmText(), MainWindowUI::installPresetCancelText()}, 0, -1,
+        InlineMessageBox box(MessageKind::Question, QStringLiteral("实例预设"), QString(),
+                             {QStringLiteral("确定选择"), QStringLiteral("取消")}, 0, -1,
                              &window);
         auto *picker = new PresetInstallPicker;
         picker->setContext(QStringLiteral("1.21.4"), QStringLiteral("Fabric"));
@@ -1371,47 +1371,6 @@ int shootLoading(QApplication &app, QMainWindow &window, MainWindowUI &ui, const
         saveShot(app, window, options.out, QStringLiteral("after-loader-%1").arg(tag), &saved);
     }
 
-    // ---- 实例页「预设」那一档：点进一份，「预设内容」那一格在读 ----
-    // 照产品的嵌法（PresetController::buildPage）：塞进 getInstancePresetPage() 那个宿主。
-    if (QWidget *host = ui.getInstancePresetPage(); host != nullptr && host->layout() != nullptr) {
-        ui.getTabWidget()->setCurrentIndex(MainWindowUI::instancesTabIndex());
-        ui.setInstanceMode(MainWindowUI::InstanceMode::Preset);
-        auto *page = new PresetManagePage(host);
-        page->setWindowFlags(Qt::Widget);
-        page->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        host->layout()->addWidget(page);
-        page->setCategories({{QString(), QStringLiteral("全部"), true},
-                             {QStringLiteral("settings"), QStringLiteral("游戏设置"), false},
-                             {QStringLiteral("mods"), QStringLiteral("模组"), false}});
-        QList<PresetManagePage::PresetItem> presets;
-        for (const auto &[id, name, category] :
-             {std::tuple{QStringLiteral("p1"), QStringLiteral("生存常用"), QStringLiteral("settings")},
-              std::tuple{QStringLiteral("p2"), QStringLiteral("光影与性能"), QStringLiteral("mods")},
-              std::tuple{QStringLiteral("p3"), QStringLiteral("建筑按键"), QStringLiteral("settings")}}) {
-            PresetManagePage::PresetItem item;
-            item.id = id;
-            item.name = name;
-            item.categoryKey = category;
-            item.categoryText = category == QStringLiteral("mods") ? QStringLiteral("模组") : QStringLiteral("游戏设置");
-            item.sectionCount = 2;
-            presets.append(item);
-        }
-        page->setPresets(presets, {}, QStringLiteral("p2"));
-        page->show();
-        // 点中那一份 = 进细节那一层（产品里那条 itemClicked 连接）。
-        if (auto *list = page->findChild<QTreeWidget *>(PresetManagePage::presetListName());
-            list != nullptr && list->currentItem() != nullptr)
-            emit list->itemClicked(list->currentItem(), 0);
-        app.processEvents();
-        page->showPresetLoading(QStringLiteral("p2"));
-        settle(Anim::loadingDelayMs() + Anim::appearMs() + 120);
-        toPhase();
-        saveShot(app, window, options.out, QStringLiteral("after-preset-%1").arg(tag), &saved);
-        page->showPresetReadError(QStringLiteral("preset.json 不是合法的 JSON"));
-        settle(Anim::overlayMs() + 120);
-        saveShot(app, window, options.out, QStringLiteral("after-preset-error-%1").arg(tag), &saved);
-        delete page;
-    }
     Anim::setEnabled(false);
     std::printf("\nLoading shots: %d saved -> %s\n", saved, qPrintable(options.out));
     return saved > 0 ? 0 : 1;
@@ -1690,7 +1649,7 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     }
     saveShot(app, window, options.out, QStringLiteral("download-mod"), &saved);
 
-    // ---- 设置：启动 / 提示 / 个性化（顶、背景图）/ 下载 / 关于 ----
+    // ---- 设置：启动 / 游戏 / 个性化（顶、背景图）/ 下载 / 关于 ----
     ui.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
     fillSettingsSamples(ui);
     const QStringList settingsKeys = MainWindowUI::settingsCategoryKeys();
@@ -1704,7 +1663,7 @@ int runExtended(QApplication &app, const ShotOptions &options) {
         saveShot(app, window, options.out, name, &saved);
     };
     shotSettings(settingsKeys.indexOf(QStringLiteral("launch")), QStringLiteral("settings-launch"));
-    shotSettings(settingsKeys.indexOf(QStringLiteral("warn")), QStringLiteral("settings-warn"));
+    shotSettings(settingsKeys.indexOf(QStringLiteral("gameSettings")), QStringLiteral("settings-game"));
     const int lookIndex = settingsKeys.indexOf(QStringLiteral("look"));
     shotSettings(lookIndex, QStringLiteral("settings-look-top"));
     if (QScrollArea *scroll = settingsScroll(lookIndex)) {
@@ -2152,16 +2111,14 @@ int runPopups(QApplication &app, const ShotOptions &options) {
     ui.setFolderRows({{QStringLiteral("D:/Games/.minecraft"), QStringLiteral("官方启动器"), QStringLiteral("D:/Games/.minecraft"), false, true},
                       {QStringLiteral("E:/MC/modpacks"), QStringLiteral("整合包"), QStringLiteral("E:/MC/modpacks"), false, false}});
     pump();
-    // 三个标签各一张：路径行写法统一，「导入整合包…」只在预设标签收起（issue #18）。
+    // 客户端和服务端模式各取一张。
     {
         const QString base = QStringLiteral("D:\\Games\\Minecraft\\Instances\\Season Five Survival Server Network\\.minecraft");
         ui.setInstanceFolderText(QStringLiteral("%1（12 个实例）").arg(base));
         ui.setServerFolderText(QStringLiteral("%1\\Servers（2 个服务端）").arg(base));
-        ui.setPresetSubtitle(QStringLiteral("%1\\wtfml-presets（5 份预设）").arg(base));
         const std::pair<MainWindowUI::InstanceMode, const char *> tabs[] = {
             {MainWindowUI::InstanceMode::Client, "instance-tab-client"},
-            {MainWindowUI::InstanceMode::Server, "instance-tab-server"},
-            {MainWindowUI::InstanceMode::Preset, "instance-tab-preset"}};
+            {MainWindowUI::InstanceMode::Server, "instance-tab-server"}};
         for (const auto &[mode, name] : tabs) {
             ui.setInstanceMode(mode);
             saveShot(app, window, options.out, QString::fromLatin1(name), &saved);

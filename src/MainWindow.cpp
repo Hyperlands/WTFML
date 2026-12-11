@@ -484,7 +484,7 @@ MainWindow::MainWindow(QWidget *parent)
                 applyInstalledVersions(installed, warnings, /*background=*/true);
             });
     m_presetController = new PresetController(
-        m_versionManager, m_ui->getInstancePresetPage(),
+        m_versionManager, nullptr,
         PresetController::Host{
             [this](const QString &id) { return instanceDisplayName(id); },
             [this](const QString &id) { return m_launcherManager->isVersionRunning(id); },
@@ -516,50 +516,7 @@ MainWindow::MainWindow(QWidget *parent)
             // 收尾之后重灌实例清单：这一趟期间别的刷新（下载收尾、改设置）会把这一份
             // 按 `installingVersionIds()` 滤掉，不重刷它就一直不在列表里。
             [this]() { refreshInstalledVersions(); },
-            // 预设编辑器那一页铺在内容区上（和实例设置同一条路，见 OverlayHost::showPage：
-            // 摆上去就返回，收页之后才叫 onClosed）。
-            // 归属传 -1 = 现在这一颗选项卡：这一页只从实例页「预设」那一档开得出来。
-            [this](QDialog *dialog, const QString &title, int ownerTab,
-                   std::function<void(int)> onClosed) {
-                OverlayHost *overlay = m_ui->overlay();
-                if (!overlay->showPage(dialog, title, ownerTab)) {  // surface-registry-ignore: 转发口，页面在各调用方的入口登记
-                    return false;
-                }
-                // 收页结果接在 `pageClosed()` 上：确定 / 取消 / 返回箭头 / Esc /
-                // 被别的页顶掉 —— 全汇到那一处；结果从对话框自己那份 `result()` 读
-                // （确定 = Accepted，和原来 `execPage()` 的返回值同一套）。
-                //
-                // NOTE: 接在 `dialog` 上（不是 `this` 上）当上下文：这一页收掉之后
-                // 对话框就 `deleteLater()` 了，连接跟着一起没；接在 this 上的话，每开
-                // 一次就多留一条永远匹配不上的连接。
-                connect(
-                    overlay, &OverlayHost::pageClosed, dialog,
-                    [dialog, onClosed](QWidget *page) {
-                        if (page == dialog && onClosed) {
-                            onClosed(dialog->result());
-                        }
-                    },
-                    Qt::SingleShotConnection);
-                return true;
-            },
-            // 页头那句「N 份预设」：和「当前文件夹：…（N 个实例）」是页头同一格，
-            // 换档时由 MainWindowUI 自己换着写（见 setInstanceMode）。
-            [this](const QString &text) { m_ui->setPresetSubtitle(text); },
-            [this](bool visible) { m_ui->setPresetDetailVisible(visible); },
-            [this] {
-                QHash<QString, QPair<bool, int>> priorities;
-                for (const auto &row : currentFolderInstancePickerRows({}))
-                    priorities.insert(row.id, qMakePair(row.favorite, row.recentRank));
-                return priorities;
-            },
-            m_ui->getNewPresetButton()},
-        this);
-    m_presetController->setEditorPrompt([this](const QString &title, const QString &text,
-                                                const QStringList &buttons, int destructiveIndex) {
-        return InlineMessage::ask(m_ui->overlay(), MessageKind::Question, title, text, buttons,
-                                  buttons.size() - 1, destructiveIndex);
-    });
-    m_ui->navigationGuard = [this] { return !m_presetController || m_presetController->leaveEditor(); };
+        }, this);
     // 模组兼容检查里 CurseForge 那一侧要用同一个 key（设置里填过才算可用）。
     m_presetController->setCurseForgeApiKey(m_settings->curseForgeApiKey());
     m_launcherPreferences = new LauncherPreferencesController(
@@ -1617,16 +1574,6 @@ void MainWindow::rememberProjectTitles(const QList<ResourceCatalog::Hit> &hits,
 void MainWindow::onInstallNameEdited() {
     m_installPage->noteNameEdited();
 }
-
-// ---------------------------------------------------------------------------
-// 安装页：实例预设
-// ---------------------------------------------------------------------------
-
-void MainWindow::openInstallPresetPicker() {
-    // 薄壳：「预设」那一行的选择、弹窗、摘要都在 `InstallPageController`（见那边）。
-    m_installPage->openPresetPicker();
-}
-
 
 // ---------- 「设置」选项卡那一片接线 ----------
 // `applySettingsToUi()` 与各颗 `on…Changed()` 在 `src/MainWindowSettings.cpp`（同一个类，另一个翻译单元）。
