@@ -1300,6 +1300,15 @@ bool AuthManager::loginAuthlib(const QString &serverInput, const QString &userna
                                        : RefreshFailureKind::Other;
         return fail(error);
     }
+    // 界面确认过的那一台就是密码要去的那一台。登录前重新解析是为了再过一遍元数据门槛，
+    // 可它照样会跟着 `X-Authlib-Injector-API-Location` 跳 —— 跳走的话密码会去到用户没
+    // 确认过的地址，那一步确认就白摆了。跳了就停，不发密码。
+    const QString confirmed = AuthlibClient::normalizeApiRoot(serverInput, nullptr);
+    if (confirmed.isEmpty() || server.apiRoot != QUrl(confirmed)) {
+        m_lastRefreshFailureKind = RefreshFailureKind::Other;
+        return fail(tr("认证服务器在确认之后又跳到了别的地址（%1），已停止登录。")
+                        .arg(server.apiRoot.toString()));
+    }
 
     AuthlibSession session;
     if (!AuthlibClient::login(m_networkManager, server, username, password, &session, &error,

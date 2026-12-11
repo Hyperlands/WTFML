@@ -168,7 +168,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 ## 8. 第三方认证登录（Yggdrasil / authlib-injector）
 
 - 只接受 HTTPS 的 API 根。地址缺协议按 `https://` 补，拒绝 userinfo、query、fragment，不降级到 HTTP。
-- 服务器发现按 `X-Authlib-Injector-API-Location` 逐跳跟，最多 3 跳，每跳重新校验。最终 API 根与用户填写的不一致时，先在登录表单里摆出最终地址，用户再点一次「确认登录」才把密码发出去。
+- 服务器发现按 `X-Authlib-Injector-API-Location` 逐跳跟，最多 3 跳，每跳重新校验。最终 API 根与用户填写的不一致时，先在登录表单里摆出最终地址，用户再点一次「确认登录」才把密码发出去。登录前会再解析一遍（为了重过元数据门槛），那一遍再跳到别的地址就停手，不发密码。
 - 元数据必须有 PEM 签名公钥，并且必须声明 `feature.enable_mojang_anti_features: true`。没有这个声明的服务器本程序不登录、不启动：authlib-injector 在服务器没声明它时会在本地代答 Minecraft 的多人游戏 / Realms 权限并关掉 Mojang 服务器黑名单，本程序不替 Mojang 回答这些问题。每次启动都要重新校验一遍这个门槛，不缓存登录那一刻的结论。
 - 密码只存在于登录表单和那一发 `/authserver/authenticate` 请求里，不落盘、不写日志、不进智能体上下文；表单收起时随控件一起释放。
 - 盘上只存 `access_token` / `client_token` / 角色 UUID 与名字 / `api_root` / `server_name`，和微软凭据一样过 DPAPI。活动槽里 `kind: authlib` 是它和微软账号的分界。
