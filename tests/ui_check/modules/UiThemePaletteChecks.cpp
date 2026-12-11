@@ -820,7 +820,7 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             // **内容**那一格 —— 这一套样式（6px 内边距 + 1px 边）配 `min-height: 32px`
             // 整颗量出来是 **46**（探针实测）。所以样式表里写的是
             // `actionHeight()` 减掉那一圈，而这一条盯的是最后那个数。
-            // 三条一起量：普通 32 / 主动作 36 / **图标按钮按自己那一档**（写死 22 的那颗
+            // 三条一起量：普通 34 / 主动作 36 / **图标按钮按自己那一档**（写死 22 的那颗
             // 在 `min-height: 18px` 下会量成 32 —— `setFixedSize()` 拦不住 QSS 的
             // `min-height`，只有 `markIconButton()` 那一句能把它按回去）。
             {
@@ -1845,6 +1845,48 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   QStringLiteral("边在第 %1 行到第 %2 行（%3 高，`sizeHint()` 说 %4）")
                       .arg(borderTop).arg(borderBottom).arg(borderBottom - borderTop + 1)
                       .arg(comboHeight));
+
+            // 普通按钮看得见的底和输入框一样高：并排摆进一行（竖直居中），抓图量两者底色的首末行，
+            // 上下边都得齐平。外高不同（36 / 34）是因为输入框 3px 透明边、按钮 1px，圆角底沿边框中线画。
+            {
+                QWidget fillHost;
+                auto *fillRow = new QHBoxLayout(&fillHost);
+                fillRow->setContentsMargins(0, 0, 0, 0);
+                auto *fillEdit = new QLineEdit(&fillHost);
+                fillEdit->setFocusPolicy(Qt::NoFocus);
+                fillEdit->setFixedWidth(120);
+                auto *fillButton = new QPushButton(&fillHost);  // 不写字：量的那一列不许落到字上
+                Theme::markButton(fillButton, Theme::ButtonKind::Neutral);
+                fillButton->setFocusPolicy(Qt::NoFocus);
+                fillButton->setFixedWidth(120);
+                fillRow->addWidget(fillEdit);
+                fillRow->addWidget(fillButton);
+                fillHost.show();
+                QApplication::processEvents();
+                const QColor under(0xff, 0x00, 0xff);
+                const auto fillSpan = [&under](QWidget *w) {
+                    const QImage shot = captureWidgetOn(w, under);
+                    int top = -1;
+                    int bottom = -1;
+                    for (int y = 0; y < shot.height(); ++y) {
+                        if (colorDistance(QColor(shot.pixel(shot.width() / 2, y)), under) > 8) {
+                            if (top < 0) top = w->y() + y;
+                            bottom = w->y() + y;
+                        }
+                    }
+                    return QPair<int, int>(top, bottom);
+                };
+                const auto editSpan = fillSpan(fillEdit);
+                const auto buttonSpan = fillSpan(fillButton);
+                check(fillEdit->height() == Theme::inputHeight() && fillButton->height() == Theme::actionHeight() &&
+                          editSpan.first >= 0 && editSpan == buttonSpan &&
+                          // 首末两行各是半格抗锯齿：底从 y+0.5 铺到 y+0.5+inputFillHeight
+                          editSpan.second - editSpan.first == Theme::inputFillHeight(),
+                      "★★ 普通按钮看得见的底 == 输入框看得见的底（并排一行，上下边齐平）",
+                      QStringLiteral("输入框外高 %1、底 %2–%3 行 / 按钮外高 %4、底 %5–%6 行")
+                          .arg(fillEdit->height()).arg(editSpan.first).arg(editSpan.second)
+                          .arg(fillButton->height()).arg(buttonSpan.first).arg(buttonSpan.second));
+            }
 
             // 右边那一格**没有箭头**：整块可点，8 号反馈之后不再画任何指示记号。
             // 判据：右侧 18px 宽的一条里，除了 `Base` 底什么都不许有（字在左边，够不到这里）。

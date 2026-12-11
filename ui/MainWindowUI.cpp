@@ -1748,9 +1748,10 @@ QWidget *MainWindowUI::setupInstancePage() {
         folderPill->setIcon(QIcon(VersionIcons::line(QStringLiteral("folder"), 16, t.secondary)));
         folderPill->setStyleSheet(QStringLiteral(
             "QPushButton { background: %2; color: %1; border: 1px solid transparent; border-radius: 10px;"
-            " padding: 0 12px 0 10px; min-height: 34px; max-height: 34px; text-align: left; font-weight: 600; }"
+            " padding: 0 12px 0 10px; min-height: %4px; max-height: %4px; text-align: left; font-weight: 600; }"
             "QPushButton:hover { background: %3; }")
-            .arg(t.text.name(QColor::HexArgb), t.subtle.name(QColor::HexArgb), t.fillSoftHover.name(QColor::HexArgb)));
+            .arg(t.text.name(QColor::HexArgb), t.subtle.name(QColor::HexArgb), t.fillSoftHover.name(QColor::HexArgb))
+            .arg(Theme::actionHeight() - 2));  // min-height 量内容盒：扣上下 1px 边，外高和普通按钮一样
     };
     paintPill();
     Theme::follow(folderPill, paintPill);
