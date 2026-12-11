@@ -402,44 +402,6 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             check(list->selectedItems().isEmpty() && bar != nullptr && !bar->isVisible(),
                   "★★ U10Q 点「取消」清空选择 ⇒ 那条操作条跟着收回去");
 
-            // ---- ⑥b #363：页内按钮拿到焦点不许变成对话框的默认按钮 ----
-            //
-            // `QPushButton` 在 `QDialog` 里默认 `autoDefault = true`：一聚焦就成了这个
-            // 对话框的默认按钮，样式表那条 `QPushButton:default:enabled` 给它换一层底。
-            // 用户看到的是：点完「打开文件夹」再把资源管理器关掉、点完「更多」里的一项、
-            // 点完「全选」「反选」，那颗按钮**一直亮着**，得点别处才恢复常态。
-            //
-            // 这里按真焦点走：给每一颗补一发 MouseFocusReason 的 FocusIn，再问 isDefault()。
-            // 修法是 InstanceFilesPageInternals::markPageAction() —— 这几颗都是页内动作，
-            // 不是对话框的确认键。
-            {
-                const QList<QPushButton *> pageActions = {
-                    mods->downloadButton(), mods->openFolderButton(),
-                    mods->findChild<QPushButton *>(QStringLiteral("modHeaderMore")),
-                    buttonOf(InstanceFilesPage::SelectionAction::SelectAll),
-                    buttonOf(InstanceFilesPage::SelectionAction::InvertAll)};
-                bool present = true;
-                QStringList defaulted;
-                for (QPushButton *button : pageActions) {
-                    if (button == nullptr) {
-                        present = false;
-                        continue;
-                    }
-                    QFocusEvent focusIn(QEvent::FocusIn, Qt::MouseFocusReason);
-                    QApplication::sendEvent(button, &focusIn);
-                    if (button->isDefault()) {
-                        defaulted.append(button->text());
-                    }
-                    QFocusEvent focusOut(QEvent::FocusOut, Qt::MouseFocusReason);
-                    QApplication::sendEvent(button, &focusOut);
-                }
-                check(present, "U10Q 前提：#363 那几颗页内按钮都建出来了");
-                check(defaulted.isEmpty(),
-                      "★★ #363 页内按钮拿到焦点**不会变成对话框的默认按钮**"
-                      "（打开文件夹 / 更多 / 全选 / 反选点完不再一直亮着）",
-                      defaulted.join(QStringLiteral(" | ")));
-            }
-
             // ---- ⑦ 行尾那颗「详情」：认得出资源的那一条亮着，认不出的那一条灰着 ----
             //
             // 要求：「把点击条目进入对应详情页的功能变成一个详情按钮，

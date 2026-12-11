@@ -320,6 +320,42 @@ int UiLifecycleCheck(QApplication &app) {
             packReturn->click();
             expect(packMode->isVisibleTo(&dialog), "resource pack file toolbar returns after changing mode");
         }
+        // #363：模组页的页内按钮拿到焦点不许变成对话框的默认按钮。
+        //
+        // `QPushButton` 在 `QDialog` 里默认 `autoDefault = true`：一聚焦就成了这个对话框的
+        // 默认按钮，样式表那条 `QPushButton:default:enabled` 给它换一层底。用户看到的是
+        // 点完「打开文件夹」再把资源管理器关掉、点完「更多」里的一项、点完「全选」「反选」
+        // 之后那颗按钮一直亮着，得点别处才恢复常态。修法是
+        // InstanceFilesPageInternals::markPageAction()。
+        dialog.showPage(QStringLiteral("mod"));
+        if (auto *mods = dialog.filesPage(QStringLiteral("mod"))) {
+            auto *headerMore = mods->findChild<QPushButton *>(QStringLiteral("modHeaderMore"));
+            const QList<QPushButton *> pageActions = {
+                mods->downloadButton(), mods->openFolderButton(), headerMore,
+                mods->selectionButtonAt(
+                    static_cast<int>(InstanceFilesPage::SelectionAction::SelectAll)),
+                mods->selectionButtonAt(
+                    static_cast<int>(InstanceFilesPage::SelectionAction::InvertAll))};
+            bool present = true;
+            QStringList defaulted;
+            for (QPushButton *button : pageActions) {
+                if (button == nullptr) {
+                    present = false;
+                    continue;
+                }
+                QFocusEvent focusIn(QEvent::FocusIn, Qt::MouseFocusReason);
+                QApplication::sendEvent(button, &focusIn);
+                if (button->isDefault()) defaulted.append(button->text());
+                QFocusEvent focusOut(QEvent::FocusOut, Qt::MouseFocusReason);
+                QApplication::sendEvent(button, &focusOut);
+            }
+            expect(present, "#363 mod page keeps its download, folder, more, select-all and invert actions");
+            expect(defaulted.isEmpty(),
+                   "#363 page actions do not become the dialog default button and stay lit after a click");
+            if (!defaulted.isEmpty()) printf("defaulted page actions: %s\n", qPrintable(defaulted.join(QStringLiteral(" | "))));
+        } else {
+            expect(false, "#363 mod page is available for the default-button regression");
+        }
         dialog.showPage(QStringLiteral("server"));
         auto *serverColumns = dialog.findChild<QTreeWidget *>(Dlg::serverTreeName());
         expect(serverColumns && serverColumns->columnWidth(1) == 240 && serverColumns->columnWidth(2) == 144,
