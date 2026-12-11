@@ -971,7 +971,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
         header.title = QStringLiteral("Sodium");
         header.description = QStringLiteral("现代渲染优化模组，显著提升帧率。");
         header.metaLine = QStringLiteral("Fabric / 下载 2.31 亿次 / 更新于 5 天前 / Modrinth");
-        header.openLabel = QStringLiteral("转到 Modrinth");
+        header.openLabel = QStringLiteral("Modrinth");
         header.openUrl = QStringLiteral("https://modrinth.com/mod/sodium");
         header.nameToCopy = QStringLiteral("Sodium");
         page.setHeader(header);
