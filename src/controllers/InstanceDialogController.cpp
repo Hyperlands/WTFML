@@ -1,4 +1,5 @@
 #include "controllers/PresetController.hpp"
+#include "presets/PresetModInstaller.hpp"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include "InstanceDialogController.hpp"
@@ -58,6 +59,7 @@
 #include "launcher/LauncherManager.hpp"
 #include "manage/FolderManager.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/InstanceFilter.hpp"
 #include "manage/InstanceGroupStore.hpp"
 #include "download/VersionCategory.hpp"
 #include "manage/VersionDisplay.hpp"
@@ -541,6 +543,307 @@ void InstanceDialogController::applyWorldBatch(InstanceSettingsDialog &dialog, Q
         InlineMessage::warning(overlay, title, summary + QStringLiteral("\n\n") + outcome.problem);
 }
 
+void InstanceDialogController::startModAutoDownload(const QString &sourceId,
+                                                     const QString &destId,
+                                                     const QString &destLabel,
+                                                     const QStringList &paths, bool move,
+                                                     InstanceSettingsDialog *dialog) {
+    if (paths.isEmpty() || sourceId.isEmpty() || destId.isEmpty()) return;
+    OverlayHost *overlay = m_owner->m_ui->overlay();
+    const QString title = move ? tr("移动模组") : tr("复制模组");
+    // 这一趟会读源、写目标；两边的运行 / 安装 / 其它文件操作都先挡掉。
+    if (m_owner->installingVersionIds().contains(sourceId) ||
+        m_owner->installingVersionIds().contains(destId) ||
+        m_owner->m_fileOperationOccupancy.contains(sourceId) ||
+        m_owner->m_fileOperationOccupancy.contains(destId) ||
+        (m_owner->m_launcherManager &&
+         (m_owner->m_launcherManager->isVersionRunning(sourceId) ||
+          m_owner->m_launcherManager->isVersionRunning(destId)))) {
+        InlineMessage::warning(overlay, title,
+                              tr("实例正在运行、安装或处理其它文件，请稍后重试。"));
+        return;
+    }
+    const VersionDisplayParts destParts = m_owner->m_versionManager->displayParts(destId);
+    const QString destGame = destParts.realVersion.isEmpty() ? destParts.id : destParts.realVersion;
+    const QString destLoader =
+        InstancePagesController::loaderName(destParts, m_owner->m_versionManager);
+    if (destGame.trimmed().isEmpty()) {
+        InlineMessage::ask(overlay, MessageKind::Information, title,
+                           tr("无法识别目标实例的游戏版本，不能自动下载匹配版本。"),
+                           {tr("确认")}, 0);
+        return;
+    }
+    if (destLoader.trimmed().isEmpty()) {
+        // 原版实例没有加载器，模组平台的版本列表筛不出东西；说清为什么不做，不假装失败。
+        InlineMessage::ask(overlay, MessageKind::Information, title,
+                           tr("目标实例没有模组加载器，无法自动下载匹配版本。"), {tr("确认")}, 0);
+        return;
+    }
+
+    const QString sourceRoot = AppPaths::versionDir(sourceId);
+    const QString destRoot = AppPaths::versionDir(destId);
+    const QString sourceMods = QDir(sourceRoot).filePath(QStringLiteral("mods"));
+    const QDir modsDir(sourceMods);
+    QStringList selectedPaths;
+    QHash<QString, FileHash::Stamp> stampByPath;
+    QStringList skippedPaths;
+    for (const QString &path : paths) {
+        const QFileInfo info(path);
+        if (!info.isFile() || info.isSymLink() || info.isJunction() ||
+            info.absolutePath() != modsDir.absolutePath()) {
+            skippedPaths.append(info.fileName());
+            continue;
+        }
+        selectedPaths.append(path);
+        stampByPath.insert(path, FileHash::stampOf(path));
+    }
+    if (selectedPaths.isEmpty()) {
+        InlineMessage::ask(overlay, MessageKind::Information, title,
+                           tr("选中的文件已不在来源实例的 mods 目录中。"), {tr("确认")}, 0);
+        return;
+    }
+
+    QWidget *content = overlay->openPrompt(false);
+    if (content == nullptr) return;
+    auto *layout = qobject_cast<QVBoxLayout *>(content->layout());
+    if (layout == nullptr) layout = new QVBoxLayout(content);
+    auto *heading = new QLabel(title, content);
+    auto *detail = new QLabel(tr("正在识别选中的模组…"), content);
+    detail->setWordWrap(true);
+    const QPointer<QLabel> detailLabel(detail);
+    auto *bar = new QProgressBar(content);
+    bar->setRange(0, 0);  // 安装器没有分项进度，用忙指示；取消按钮仍然是真的取消。
+    const QPointer<QProgressBar> progressBar(bar);
+    auto *cancel = new QPushButton(tr("取消"), content);
+    Theme::markButton(cancel, Theme::ButtonKind::Neutral);
+    layout->addWidget(heading);
+    layout->addWidget(detail);
+    layout->addWidget(bar);
+    layout->addWidget(cancel);
+
+    const QPointer<InstanceSettingsDialog> liveDialog(dialog);
+    const QPointer<QWidget> prompt(content);
+    struct AutoDownloadState {
+        std::atomic_bool cancelled{false};
+        std::atomic_bool finished{false};
+        QPointer<Presets::PresetModInstaller> installer;
+    };
+    const auto state = std::make_shared<AutoDownloadState>();
+    if (liveDialog) liveDialog->setEnabled(false);
+    m_owner->markFileOperationBusy(sourceId);
+    m_owner->markFileOperationBusy(destId);
+
+    const auto finishUi = [this, sourceId, destId, liveDialog, prompt, overlay, state] {
+        state->finished = true;
+        m_owner->releaseFileOperationBusy(sourceId);
+        m_owner->releaseFileOperationBusy(destId);
+        if (liveDialog) {
+            liveDialog->setEnabled(true);
+            liveDialog->refreshFilePages();
+        }
+        m_owner->refreshInstalledVersions();
+        if (prompt && prompt->isVisibleTo(overlay) && overlay->promptOpen()) overlay->closeOverlay();
+    };
+    const auto cancelFlow = [state, cancel] {
+        if (state->finished) return;
+        state->cancelled = true;
+        cancel->setEnabled(false);
+        cancel->setText(tr("正在取消…"));
+        if (state->installer) state->installer->cancel();
+    };
+    connect(cancel, &QPushButton::clicked, m_owner, cancelFlow);
+    // 连接挂在取消按钮上：提示卡一收，按钮跟着销毁，这条连接也就断了 —— 不会在下一块
+    // 提示关闭时去碰一个已经析构的按钮。
+    connect(overlay, &OverlayHost::promptDismissed, cancel, [state, cancel] {
+        if (state->finished) return;
+        state->cancelled = true;
+        cancel->setEnabled(false);
+        if (state->installer) state->installer->cancel();
+    });
+    connect(qApp, &QCoreApplication::aboutToQuit, m_owner, [state] {
+        if (state->finished) return;
+        state->cancelled = true;
+        if (state->installer) state->installer->cancel();
+    });
+
+    InstanceIconLookup::Options options;
+    options.curseForgeApiKey = m_owner->m_settings->curseForgeApiKey();
+    options.modrinthApiBaseOverride = m_owner->m_settings->modrinthApiBaseOverride();
+    options.curseForgeApiBaseOverride = m_owner->m_settings->curseForgeApiBaseOverride();
+    options.cacheDir = AppPaths::instanceIconCacheDir();
+    options.cacheKey = sourceId;
+    auto *watcher = new QFutureWatcher<InstanceIconLookup::Result>(m_owner);
+    connect(watcher, &QFutureWatcher<InstanceIconLookup::Result>::finished, m_owner,
+        [this, watcher, state, liveDialog, overlay, title, sourceId, destId, destLabel,
+         destGame, destLoader, destRoot, sourceMods, selectedPaths, stampByPath, skippedPaths,
+         finishUi, detailLabel, progressBar, move] {
+            const InstanceIconLookup::Result lookup = watcher->result();
+            watcher->deleteLater();
+            if (state->finished) return;
+            if (state->cancelled) {
+                finishUi();
+                InlineMessage::information(overlay, title, tr("已取消自动下载。"));
+                return;
+            }
+            if (!lookup.problem.isEmpty()) {
+                m_owner->appendLog(tr("自动下载匹配版本时身份反查未完整完成：%1")
+                                       .arg(lookup.problem));
+            }
+            const QSet<QString> selected(selectedPaths.cbegin(), selectedPaths.cend());
+            QSet<QString> identifiedPaths;
+            QHash<QString, QStringList> sourcePathsByKey;
+            QList<Presets::ModReference> references;
+            QSet<QString> seenKeys;
+            // 同一个文件两家都认出来时只留平台优先级最高的那一条；同一个项目被选中两次
+            // （比如启用和禁用两份）只发一条引用，但两条来源路径都要记住。
+            for (const InstanceIconLookup::Found &found :
+                 InstanceIconLookup::dedupeByPriority(lookup.found)) {
+                if (!selected.contains(found.path) || found.hit.projectId.isEmpty()) continue;
+                identifiedPaths.insert(found.path);
+                const QString key = ResourceCatalog::sourceKey(found.hit.source) + QLatin1Char(':') +
+                                    found.hit.projectId;
+                sourcePathsByKey[key].append(found.path);
+                if (seenKeys.contains(key)) continue;
+                seenKeys.insert(key);
+                Presets::ModReference reference;
+                reference.platform = ResourceCatalog::sourceKey(found.hit.source);
+                reference.projectId = found.hit.projectId;
+                reference.name = found.hit.title;
+                // 选中的每一条都是"能下就下、下不到就报出来"，不让一条缺失拖垮其它条。
+                reference.required = false;
+                references.append(reference);
+            }
+            QStringList unidentified;
+            for (const QString &path : selectedPaths) {
+                if (!identifiedPaths.contains(path)) unidentified.append(QFileInfo(path).fileName());
+            }
+            unidentified += skippedPaths;
+            if (references.isEmpty()) {
+                finishUi();
+                QStringList lines{tr("未能识别以下模组所属的平台项目：")};
+                lines += unidentified;
+                InlineMessage::ask(overlay, MessageKind::Information, title,
+                                   lines.join(QLatin1Char('\n')), {tr("确认")}, 0);
+                return;
+            }
+            if (detailLabel) detailLabel->setText(tr("正在下载匹配版本…"));
+            if (progressBar) progressBar->setVisible(true);
+            auto *installer = new Presets::PresetModInstaller(m_owner);
+            auto *store = new ResourceStore(installer);
+            store->setCurseForgeApiKey(m_owner->m_settings->curseForgeApiKey());
+            store->setCurseForgeApiBaseOverride(m_owner->m_settings->curseForgeApiBaseOverride());
+            store->setModrinthApiBaseOverride(m_owner->m_settings->modrinthApiBaseOverride());
+            state->installer = installer;
+            installer->start(
+                references, destRoot, destGame, destLoader,
+                m_owner->m_settings->curseForgeApiKey(),
+                [this, sourceId, destId, state] {
+                    if (state->cancelled.load()) return true;
+                    return m_owner->installingVersionIds().contains(sourceId) ||
+                           m_owner->installingVersionIds().contains(destId) ||
+                           (m_owner->m_launcherManager &&
+                            (m_owner->m_launcherManager->isVersionRunning(sourceId) ||
+                             m_owner->m_launcherManager->isVersionRunning(destId)));
+                },
+                [this, liveDialog, overlay, title, destLabel, move, sourceMods,
+                 sourcePathsByKey, stampByPath, unidentified, state, finishUi]
+                (Presets::PresetModInstaller::Result result) {
+                    state->installer = nullptr;
+                    if (state->finished) return;
+                    if (result.cancelled) {
+                        finishUi();
+                        InlineMessage::ask(overlay, MessageKind::Information, title,
+                                           tr("已取消自动下载，来源文件未删除。"), {tr("确认")}, 0);
+                        return;
+                    }
+                    QStringList failed;
+                    for (const QString &path : unidentified) {
+                        failed.append(tr("%1：无法识别所属的平台项目").arg(path));
+                    }
+                    // `result.ok == false` 才说明这一趟真有失败（缺版本 / 冲突 / 报告写不进去）。
+                    // 成功时 `lines` 里也有一句「安装 N 项」的汇总，不能当成失败清单。
+                    if (!result.ok) {
+                        for (const QString &line : result.lines) {
+                            if (!line.trimmed().isEmpty()) failed.append(line);
+                        }
+                    } else if (!result.lines.isEmpty()) {
+                        m_owner->appendLog(result.lines.join(QLatin1Char('\n')));
+                    }
+                    if (result.installed == 0 && result.alreadyInstalledKeys.isEmpty() &&
+                        failed.isEmpty()) {
+                        failed.append(tr("没有找到支持目标游戏版本及加载器的版本。"));
+                    }
+
+                    QStringList removed;
+                    QStringList notRemoved;
+                    if (move) {
+                        // 只删**真正已经落进目标 mods/** 的那几条，而且删之前重新核对来源
+                        // 还是原来那个文件（同一套"来源变了就不动"的规矩，见 TransferApply）。
+                        const QDir sourceModsDir(sourceMods);
+                        for (auto it = result.installedFiles.cbegin();
+                             it != result.installedFiles.cend(); ++it) {
+                            for (const QString &path : sourcePathsByKey.value(it.key())) {
+                                const QFileInfo info(path);
+                                if (!info.isFile() || info.isSymLink() || info.isJunction() ||
+                                    info.absolutePath() != sourceModsDir.absolutePath() ||
+                                    !FileHash::sameStamp(stampByPath.value(path),
+                                                         FileHash::stampOf(path))) {
+                                    notRemoved.append(info.fileName());
+                                    continue;
+                                }
+                                if (QFile::remove(path)) removed.append(info.fileName());
+                                else notRemoved.append(info.fileName());
+                            }
+                        }
+                    }
+
+                    QString summary;
+                    if (result.installed > 0) {
+                        summary = tr("已下载 %1 个匹配版本到「%2」。")
+                                      .arg(result.installed).arg(destLabel);
+                    }
+                    if (!result.alreadyInstalledKeys.isEmpty()) {
+                        if (!summary.isEmpty()) summary += QLatin1Char('\n');
+                        summary += tr("目标实例中已有 %1 个项目，未重复下载。")
+                                       .arg(result.alreadyInstalledKeys.size());
+                        if (move) {
+                            summary += QLatin1Char('\n') +
+                                       tr("目标已有的项目保留来源文件。");
+                        }
+                    }
+                    if (move && !removed.isEmpty()) {
+                        if (!summary.isEmpty()) summary += QLatin1Char('\n');
+                        summary += tr("已从来源删除 %1 个原模组。").arg(removed.size());
+                    }
+                    if (!notRemoved.isEmpty()) {
+                        if (!summary.isEmpty()) summary += QLatin1Char('\n');
+                        summary += tr("以下来源文件未删除（来源已变化或无法删除）：\n%1")
+                                       .arg(notRemoved.join(QLatin1Char('\n')));
+                    }
+                    finishUi();
+                    const bool needsConfirm = !failed.isEmpty() || !notRemoved.isEmpty() ||
+                                              (result.installed == 0 &&
+                                               result.alreadyInstalledKeys.isEmpty());
+                    if (needsConfirm) {
+                        QString body = summary;
+                        if (!failed.isEmpty()) {
+                            if (!body.isEmpty()) body += QStringLiteral("\n\n");
+                            body += tr("以下模组未找到匹配版本或未下载：\n%1")
+                                        .arg(failed.join(QLatin1Char('\n')));
+                        }
+                        if (body.isEmpty()) body = title;
+                        InlineMessage::ask(overlay, MessageKind::Information, title, body,
+                                           {tr("确认")}, 0);
+                    } else {
+                        InlineMessage::information(overlay, title, summary);
+                    }
+                });
+        });
+    watcher->setFuture(QtConcurrent::run([selectedPaths, options] {
+        return InstanceIconLookup::lookup(selectedPaths, options);
+    }));
+}
+
 InstanceDialogController::InstanceDialogController(MainWindow *owner)
     : QObject(owner), m_owner(owner) {}
 
@@ -1007,7 +1310,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // `libraries` 里）在那儿是空的 —— 于是目标下拉框少一段「 / Fabric」、计划把这趟迁移
     // 当成「原版 ↔ 原版」评估、目标列表每一条都写「原版」（见 InstanceUpgradeController 里
     // 同一套写法）。
-    const auto transferTargetsFor = [this, &targetId]() {
+    const auto transferTargetsFor = [this, &targetId](QHash<QString, QStringList> *searchTexts) {
         QList<QPair<QString, QString>> targets;
         for (const QString &id : m_owner->m_versionManager->installedVersions()) {
             if (id == targetId) continue;
@@ -1015,11 +1318,21 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             const QString gameVersion = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
             QString label = m_owner->instanceDisplayName(id);
             if (label.isEmpty()) label = id;
+            QString loaderVersion;
             const QString loaderName =
-                InstancePagesController::loaderName(parts, m_owner->m_versionManager);
+                InstancePagesController::loaderName(parts, m_owner->m_versionManager,
+                                                    &loaderVersion);
             label = loaderName.isEmpty() ? tr("%1（%2）").arg(label, gameVersion)
                                          : tr("%1（%2 / %3）").arg(label, gameVersion, loaderName);
             targets.append(qMakePair(label, id));
+            if (searchTexts != nullptr) {
+                // 和实例页 / 主页实例选择器同一套材料（显示名、目录名、游戏版本、加载器），
+                // 再补上这个选择框里显示的那一行（它带上了「（版本 / 加载器）」）。
+                QStringList texts = InstanceFilter::textsFor(
+                    parts, loaderName, loaderVersion, gameVersion);
+                if (!texts.contains(label)) texts.prepend(label);
+                searchTexts->insert(id, texts);
+            }
         }
         return targets;
     };
@@ -1065,7 +1378,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     const auto refreshTransferPage = [this, &dialog, transferTargetsFor, buildTransferPlan,
                                       pushTransferPlan](const QString &key) {
         if (key == QStringLiteral("upgrade") && dialog.property("modernUpgradeFlow").toBool()) return;
-        auto targets = transferTargetsFor();
+        auto targets = transferTargetsFor(nullptr);
         if (key == QStringLiteral("upgrade")) {
             QSet<QString> prepared;
             for (auto &entry : targets) {
@@ -2025,28 +2338,53 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         if (paths.isEmpty()) return;
         const QString sourceId = targetId;
         const QString title = move ? tr("移动模组") : tr("复制模组");
-        const auto targets = transferTargetsFor();
+        QHash<QString, QStringList> targetSearchTexts;
+        const auto targets = transferTargetsFor(&targetSearchTexts);
         QStringList labels;
-        for (const auto &entry : targets) labels.append(entry.first);
+        QList<QStringList> searchTexts;
+        for (const auto &entry : targets) {
+            labels.append(entry.first);
+            searchTexts.append(targetSearchTexts.value(entry.second));
+        }
         if (labels.isEmpty()) {
             InlineMessage::warning(m_owner->m_ui->overlay(), title, tr("暂无其他已安装的实例。"));
             return;
         }
         int row = -1;
         if (!InlineMessage::pickFromList(m_owner->m_ui->overlay(), title,
-                tr("选择目标实例（不覆盖同名文件）"), labels, 0, &row)) return;
+                tr("选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）"), labels,
+                searchTexts, 0, &row)) return;
         if (row < 0 || row >= targets.size() || targetId != sourceId) return;
         const QString destId = targets.at(row).second;
         const auto plan = buildTransferPlan(QStringLiteral("migration"), destId);
         if (!plan.ok) {
             InlineMessage::warning(m_owner->m_ui->overlay(), title, plan.problem); return;
         }
-        if (!InlineMessage::question(m_owner->m_ui->overlay(), title,
+        // 目标与源的游戏版本 / 加载器明确不同时才多出「自动下载同模组匹配的版本」这一档；
+        // 认不出来（Unknown）不冒充"跨版本"，照旧走原来那句确认。
+        const bool crosses = plan.compatibility == TransferPlanner::Compatibility::GameVersionDiffers ||
+                             plan.compatibility == TransferPlanner::Compatibility::LoaderDiffers ||
+                             plan.compatibility == TransferPlanner::Compatibility::BothDiffer;
+        if (crosses) {
+            const int choice = InlineMessage::ask(
+                m_owner->m_ui->overlay(), MessageKind::Warning, title,
+                tr("您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗")
+                    .arg(move ? tr("移动") : tr("复制")),
+                {tr("确定"), tr("取消"), tr("自动下载同模组匹配的版本")}, 0);
+            if (choice < 0 || choice == 1) return;
+            if (choice == 2) {
+                if (targetId != sourceId) return;
+                startModAutoDownload(sourceId, destId, targets.at(row).first, paths, move, &dialog);
+                return;
+            }
+        } else if (!InlineMessage::question(m_owner->m_ui->overlay(), title,
                 tr("%1\n\n将%2 %3 个模组到「%4」。\n不会自动适配版本，不覆盖现有文件，不迁移配置。%5")
                     .arg(plan.compatibilitySentence, move ? tr("移动") : tr("复制"))
                     .arg(paths.size()).arg(targets.at(row).first)
                     .arg(move ? tr("\n仅在目标校验成功后删除对应的源文件。") : QString()),
-                tr("继续"), tr("取消"), false, true)) return;
+                tr("继续"), tr("取消"), false, true)) {
+            return;
+        }
         // Confirmations run nested event loops; check context and busy state again.
         if (targetId != sourceId || m_owner->installingVersionIds().contains(sourceId) ||
             m_owner->installingVersionIds().contains(destId) ||

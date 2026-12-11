@@ -475,6 +475,47 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
                       listBox.findChildren<QListWidget *>(InlineMessageBox::listName()).size()));
             check(listBox.listRow() == 2, "第二次也把预选摆上了", QString::number(listBox.listRow()));
 
+            // ---------- 带搜索的列表：过滤只改可见性，回报的仍是原表行号 ----------
+            {
+                InlineMessageBox searchBox(
+                    MessageKind::Question, QStringLiteral("选择目标实例"),
+                    QStringLiteral("请选择目标实例。"),
+                    QStringList{QStringLiteral("确定"), QStringLiteral("取消")}, 0, -1);
+                const QStringList rows{QStringLiteral("Sodium（1.21.1 / Fabric）"),
+                                       QStringLiteral("Iris（1.20.1 / Forge）"),
+                                       QStringLiteral("Lithium（1.21.1 / Fabric）")};
+                const QList<QStringList> searchFields{
+                    {QStringLiteral("Sodium"), QStringLiteral("1.21.1"), QStringLiteral("Fabric")},
+                    {QStringLiteral("Iris"), QStringLiteral("1.20.1"), QStringLiteral("Forge")},
+                    {QStringLiteral("Lithium"), QStringLiteral("1.21.1"), QStringLiteral("Fabric")}};
+                QListWidget *searchList = searchBox.setList(rows, 0, searchFields);
+                check(searchBox.listSearchEdit() != nullptr &&
+                          searchBox.listSearchEdit()->objectName() == InlineMessageBox::listSearchName() &&
+                          searchList != nullptr,
+                      "带 searchTexts 的 setList() 多出一行按 objectName 找得到的搜索框");
+                searchBox.listSearchEdit()->setText(QStringLiteral("forge"));
+                QApplication::processEvents();
+                check(searchList->item(0)->isHidden() && !searchList->item(1)->isHidden() &&
+                          searchList->item(2)->isHidden() && searchBox.listRow() == 1,
+                      "搜索按每一个实例自己那几段字过滤，选中跟到唯一命中的那一行");
+                searchBox.listSearchEdit()->setText(QStringLiteral("1.21.1"));
+                QApplication::processEvents();
+                check(!searchList->item(0)->isHidden() && searchList->item(1)->isHidden() &&
+                          !searchList->item(2)->isHidden() && searchBox.listRow() == 0,
+                      "搜索命中多行时选中回到第一行，回报原表行号 0");
+                searchBox.listSearchEdit()->setText(QStringLiteral("zzz"));
+                QApplication::processEvents();
+                check(searchList->item(0)->isHidden() && searchList->item(1)->isHidden() &&
+                          searchList->item(2)->isHidden() && searchBox.listRow() == -1,
+                      "一条都不命中时清掉选中（不替用户挑第一行）");
+                InlineMessageBox plainBox(MessageKind::Question, QStringLiteral("x"),
+                                          QStringLiteral("y"),
+                                          QStringList{QStringLiteral("确定")}, 0, -1);
+                plainBox.setList(rows, 0);
+                check(plainBox.listSearchEdit() == nullptr,
+                      "不带 searchTexts 的旧调用点不会平白多出一行搜索框");
+            }
+
             // 摆上去量：宽度**照旧是那个唯一出处**。
             overlay->openPrompt(false)->layout()->addWidget(&listBox);
             for (int i = 0; i < 3; ++i) {
@@ -609,6 +650,37 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
                       noneRow == -1,
                   "★ 点了「确定」但一行都没选中 ⇒ false（不替用户挑第 0 行）",
                   QString::number(noneRow));
+
+            // ⑥ 带搜索那一档：在嵌套循环里打一个词，再点「确定」——回报的必须是**原表**
+            // 那一行，不是过滤后可见列表里的第 0 行。
+            QTimer::singleShot(0, overlay, [overlay] {
+                InlineMessageBox *box = nullptr;
+                for (InlineMessageBox *candidate : overlay->findChildren<InlineMessageBox *>()) {
+                    if (candidate->isVisible() && candidate->listSearchEdit() != nullptr) {
+                        box = candidate;
+                        break;
+                    }
+                }
+                if (box == nullptr) return;
+                box->listSearchEdit()->setText(QStringLiteral("beta"));
+                QApplication::processEvents();
+                if (auto *button =
+                        box->findChild<QPushButton *>(InlineMessageBox::buttonName(0))) {
+                    button->click();
+                }
+            });
+            int searchedRow = -1;
+            const QList<QStringList> targetSearch{
+                {QStringLiteral("第一个"), QStringLiteral("alpha")},
+                {QStringLiteral("第二个"), QStringLiteral("beta")},
+                {QStringLiteral("第三个"), QStringLiteral("gamma")}};
+            const bool searchedOk = InlineMessage::pickFromList(
+                overlay, QStringLiteral("选择目标实例"),
+                QStringLiteral("可搜索实例名、版本号或加载器。"), targets, targetSearch, 0,
+                &searchedRow);
+            check(searchedOk && searchedRow == 1,
+                  "带搜索的 pickFromList 过滤后回报原始行号（第 2 行，不是可见的第 1 行）",
+                  QStringLiteral("ok=%1 row=%2").arg(searchedOk).arg(searchedRow));
         }
 
         // ---------- 提示压在页面上面（两层） ----------
