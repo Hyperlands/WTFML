@@ -323,6 +323,54 @@ int runModActionPanelChecks() {
           "short window keeps the action row and only the list scrolls");
     if (!preview.isEmpty()) page.grab().save(preview + QStringLiteral("/mods-short.png"));
     page.resize(560, 640); QApplication::processEvents();
+    // 「已选 N 项」按最大位数预留宽度：选中 1 个和 12 个只差一位数字，按钮带不带字
+    // 不该跟着变（判定只看页宽）。二分出「刚够带字」的最小页宽，再在同一个宽度上把
+    // 选中数从 1 加到 12 —— 修之前 12 会多顶出一位数字，六颗按钮当场收成图标。
+    {
+        QTemporaryDir countDir;
+        if (!countDir.isValid()) return 2;
+        for (int i = 0; i < 12; ++i) {
+            QFile file(countDir.filePath(QStringLiteral("count-%1.jar").arg(i, 2, 10, QLatin1Char('0'))));
+            if (!file.open(QIODevice::WriteOnly) || file.write("fixture") < 0) return 1;
+        }
+        InstanceFilesPage counted;
+        counted.setBatchMode(true);
+        counted.setCanToggle(true);
+        counted.setCanDelete(true);
+        counted.setActionPanelEnabled(true);
+        counted.setMode(InstanceFilesPage::Mode::FilesOnly);
+        counted.resize(900, 640);
+        counted.show();
+        counted.setDirectory(countDir.path());
+        counted.refresh();
+        QApplication::processEvents();
+        auto *countedList = counted.findChild<QListWidget *>();
+        auto *countedEnable = counted.findChild<QPushButton *>(
+            InstanceFilesPage::selectionButtonName(InstanceFilesPage::SelectionAction::Enable));
+        auto *countedAll = counted.findChild<QPushButton *>(
+            InstanceFilesPage::selectionButtonName(InstanceFilesPage::SelectionAction::SelectAll));
+        if (countedList == nullptr || countedEnable == nullptr || countedAll == nullptr) return 2;
+        const auto labelsShown = [&countedEnable] {
+            QApplication::processEvents();
+            return !countedEnable->text().isEmpty();
+        };
+        countedList->item(0)->setSelected(true);
+        int lo = 240;
+        int hi = 1400;
+        while (lo < hi) {
+            const int mid = lo + (hi - lo) / 2;
+            counted.resize(mid, 640);
+            QApplication::processEvents();
+            if (labelsShown()) hi = mid; else lo = mid + 1;
+        }
+        counted.resize(lo, 640);
+        QApplication::processEvents();
+        const bool oneShown = labelsShown();
+        countedAll->click();
+        const bool twelveShown = labelsShown();
+        check(oneShown && twelveShown && countedList->selectedItems().size() == 12,
+              "selection count does not fold batch labels: 1 and 12 keep text at the label threshold");
+    }
     QFile::remove(renamed);
     page.refresh(); QApplication::processEvents();
     check(list->selectedItems().size() == 1 && !panel->isHidden(), "partial removal retains remaining selection");
