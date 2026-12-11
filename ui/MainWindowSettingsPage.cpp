@@ -663,19 +663,19 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
         widgets.state = new ElidedLabel(form);
         widgets.state->setText(themeImageNoneText());
         widgets.state->setObjectName(themeImageStateName(key));
-        widgets.state->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        // 状态那一句和两颗按钮一起站到行的右边：长度封顶，长文件名在这一格里省略号收尾，
+        // 全文在悬停提示里（`ThemeSettingsController::refreshImages()` 灌的那一条）。
+        widgets.state->setMaximumWidth(themeImageStateWidth());
         auto *imageBox = new QWidget(form);
-        auto *imageLayout = new QVBoxLayout(imageBox);
+        auto *imageLayout = new QHBoxLayout(imageBox);
         imageLayout->setContentsMargins(0, 0, 0, 0);
-        imageLayout->setSpacing(6);
-        auto *buttons = hbox(imageBox, {widgets.choose, widgets.clear}, themeImageRowSpacing());
-        static_cast<QHBoxLayout *>(buttons->layout())->addStretch(1);
-        imageLayout->addWidget(buttons);
-        imageLayout->addWidget(widgets.state);
-        widgets.state->setParent(imageBox);
+        imageLayout->setSpacing(themeImageRowSpacing());
+        imageLayout->addWidget(widgets.state, 0, Qt::AlignVCenter);
+        imageLayout->addWidget(widgets.choose, 0, Qt::AlignVCenter);
+        imageLayout->addWidget(widgets.clear, 0, Qt::AlignVCenter);
         // 「图片」这一行不给 ⓘ（UI 问题 #21）：原来那颗 i 的悬停内容是「哪几页铺这张图」，
         // 删掉之后那一句也不再传进来（`scope` 参数随之取消）。
-        addRow(group, QCoreApplication::translate("MainWindowSettingsPage", "图片"), imageBox, Placement::Wide,
+        addRow(group, QCoreApplication::translate("MainWindowSettingsPage", "图片"), imageBox, Placement::Natural,
                QCoreApplication::translate("MainWindowSettingsPage", "会复制到启动器数据目录。"));
 
         widgets.fit = new QComboBox(form);

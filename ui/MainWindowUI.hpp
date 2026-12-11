@@ -3216,6 +3216,9 @@ public:
     static int themeImageOpacityWidth() { return 150; }
     /// 滑块右边那个百分数占多宽（三位的「100%」量出来的），免得拖着拖着整行跟着抖。
     static int themeImagePercentWidth() { return 44; }
+    /// 状态那一句（「当前图片：<文件名>」）最多占多宽。再长就省略号收尾、全文进悬停提示；
+    /// 不封顶的话，一个长文件名就能把左边的「图片」和那句说明挤没。
+    static int themeImageStateWidth() { return 240; }
     /// 一行里两颗控件之间那点缝。和 `kWindowSizeRowSpacing` 是一回事：一句标签和它管着的
     /// 那颗控件要挨近些，两组之间才分得开。
     static int themeImageRowSpacing() { return 8; }
