@@ -1291,7 +1291,8 @@ MainWindow::MainWindow(QWidget *parent)
                 }
                 QList<MainWindowUI::PanelRow> rows =
                     recentAccountPanelRows(saved, kAccountPanelLimit, faces);
-                // 末尾两行菜单项（设计稿 .acpop .mi）：一个账号都没有时只摆「登录」。
+                // 末尾的菜单项（设计稿 .acpop .mi）：一个账号都没有时只摆「登录」。
+                // 「添加账号」不在这里摆 —— 它和「管理账号与皮肤」进的是同一页，只留后者。
                 const QColor ink = QApplication::palette().color(QPalette::PlaceholderText);
                 const auto menuRow = [&ink](const QString &key, const QString &title, const QString &icon) {
                     MainWindowUI::PanelRow row;
@@ -1304,7 +1305,6 @@ MainWindow::MainWindow(QWidget *parent)
                 if (saved.isEmpty()) {
                     rows.append(menuRow(kAccountPanelLoginKey, tr("登录"), QString()));
                 } else {
-                    rows.append(menuRow(kAccountPanelAddKey, MainWindowUI::accountAddText(), QStringLiteral("plus")));
                     rows.append(menuRow(kAccountPanelManageKey, MainWindowUI::accountSkinButtonText(),
                                         QStringLiteral("user")));
                     // 登出只有这一个入口（「管理账号与皮肤」里只有删除）：有当前身份时才摆。

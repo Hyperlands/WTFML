@@ -22066,10 +22066,6 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Manage accounts and skins</translation>
         </message>
         <message>
-            <source>添加账号</source>
-            <translation>Add account</translation>
-        </message>
-        <message>
             <source>退出登录</source>
             <translation>Sign out</translation>
         </message>

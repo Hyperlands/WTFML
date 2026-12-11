@@ -1685,8 +1685,6 @@ public:
     /// 进「账号与皮肤」那一页的说法（账号弹层末行、设置页那颗按钮共用）。和其它文案一样
     /// 做成静态访问器 —— 验证工程引它，产品里改一个字就不用两边各写一遍字面量。
     static QString accountSkinButtonText() { return QCoreApplication::translate("MainWindowUI", "管理账号与皮肤"); }
-    /// 账号弹层里「添加账号」那一行。
-    static QString accountAddText() { return QCoreApplication::translate("MainWindowUI", "添加账号"); }
     static QString accountLogoutText() { return QCoreApplication::translate("MainWindowUI", "退出登录"); }
 
     static QString homeFavoriteCountSpinName() { return QStringLiteral("homeFavoriteCountSpin"); }
@@ -1937,7 +1935,7 @@ public:
         bool placeholder = false;
         /// 账号弹层：这一行是当前账号（行尾打勾）。
         bool checked = false;
-        /// 账号弹层：整行就是一颗按钮（「添加账号」「管理账号与皮肤」「登录」），点了按动作 0 回报。
+        /// 账号弹层：整行就是一颗按钮（「管理账号与皮肤」「登录」），点了按动作 0 回报。
         bool menuItem = false;
         std::function<QString()> liveSubtitle;
     };

@@ -306,8 +306,8 @@ void MainWindow::onBottomBarPanelAction(bool account, const QString &key, int ac
         if (action != kAccountPanelUseAction) {
             return;  // 右面板那一行只有一颗按钮；别的编号是接线错了，什么都不做
         }
-        // 「添加账号」「登录」「管理账号与皮肤」都进账号与外观那一页（登录 / 添加离线账号都在那儿）。
-        if (key == kAccountPanelManageKey || key == kAccountPanelAddKey || key == kAccountPanelLoginKey) {
+        // 「登录」「管理账号与皮肤」都进账号与外观那一页（登录 / 添加离线账号都在那儿）。
+        if (key == kAccountPanelManageKey || key == kAccountPanelLoginKey) {
             onAccountSkinButtonClicked();
             return;
         }

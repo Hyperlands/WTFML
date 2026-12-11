@@ -1132,14 +1132,13 @@ void runBottomBarPanelTests() {
                   "AH7 三行 = 按 saved_at 倒序的**最后三个**（Bob 最新，然后是 Carol、Alex）",
                   QStringLiteral("[%1] [%2] [%3]")
                       .arg(rowTitle(panel, 0), rowTitle(panel, 1), rowTitle(panel, 2)));
-            check(rowTitle(panel, 3) == MainWindowUI::accountAddText() &&
-                      rowTitle(panel, 4) == MainWindowUI::accountSkinButtonText() &&
-                      rowTitle(panel, 5) == MainWindowUI::accountLogoutText() &&
-                      accountRow(panel, 6) == nullptr,
-                  "AH7 三个最近账号之后是菜单区「添加账号」「管理账号与皮肤」「退出登录」"
-                  "（Alice 和 Steve 不在最近账号列表里）",
-                  QStringLiteral("[%1] [%2] [%3]")
-                      .arg(rowTitle(panel, 3), rowTitle(panel, 4), rowTitle(panel, 5)));
+            check(rowTitle(panel, 3) == MainWindowUI::accountSkinButtonText() &&
+                      rowTitle(panel, 4) == MainWindowUI::accountLogoutText() &&
+                      accountRow(panel, 5) == nullptr,
+                  "AH7 三个最近账号之后是菜单区「管理账号与皮肤」「退出登录」"
+                  "（不再有「添加账号」；Alice 和 Steve 不在最近账号列表里）",
+                  QStringLiteral("[%1] [%2]")
+                      .arg(rowTitle(panel, 3), rowTitle(panel, 4)));
             check(rowSubtitle(panel, 0) == MainWindowUI::bottomBarPanelOnlineAccountText() &&
                       rowSubtitle(panel, 1) == MainWindowUI::bottomBarPanelOnlineAccountText() &&
                       rowSubtitle(panel, 2) == MainWindowUI::bottomBarPanelOfflineAccountText(),

@@ -21461,10 +21461,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>添加账号</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>退出登录</source>
             <translation type="unfinished"></translation>
         </message>
