@@ -93,6 +93,20 @@ int main(int argc, char *argv[]) {
     }
 
     if (argc >= 2 && std::strcmp(argv[1], "session-holder") == 0) {
+        if (argc >= 3 && std::strcmp(argv[2], "live-log") == 0) {
+            for (int attempt = 0; attempt < 3000; ++attempt) {
+                if (QFileInfo::exists(QStringLiteral("wtfml-live-log-continue"))) {
+                    std::fputs("game stdout after launcher closes\n", stdout);
+                    std::fputs("game stderr after launcher closes\n", stderr);
+                    std::fflush(stdout);
+                    std::fflush(stderr);
+                    Sleep(30 * 1000);
+                    return 0;
+                }
+                Sleep(10);
+            }
+            return 2;
+        }
         Sleep(4 * 60 * 1000);
         return 0;
     }
@@ -327,6 +341,16 @@ int main(int argc, char *argv[]) {
         return live;
     }
 
+    if (app.arguments().contains(QStringLiteral("shutdown-check"))) {
+        FakeNetwork network;
+        if (!network.start()) {
+            check(false, "关窗测试的本地模拟服务器已启动");
+            return 2;
+        }
+        installFakeNetworkSettings(network);
+        runShutdownTests();
+        return g_fail == 0 ? 0 : 1;
+    }
     if (app.arguments().contains(QStringLiteral("update-center-check"))) { runUpdateCenterActionTests(); return g_fail == 0 ? 0 : 1; }
     if (app.arguments().contains(QStringLiteral("instance-start-actions-check"))) {
         runInstanceStartActionsTests();

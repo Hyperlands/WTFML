@@ -45,14 +45,15 @@
 #include "launcher/LauncherManager.hpp"
 
 #include <QCloseEvent>
+#include <QSystemTrayIcon>
 
 MainWindow::~MainWindow() {
     m_launchHistory->finishAllPlayTimes();
+    if (m_gameSessionController->isKeepingLiveLogs())
+        m_launcherManager->detachRunningGame();
     if (m_agentController) m_agentController->shutdown();
     if (m_downloadBatches) m_downloadBatches->shutdown();
-    // 日志窗**没有父窗口**（理由见 GameSessionController::ensureGameLogWindow() 那段），
-    // 所以 Qt 不会顺手把它们带走 —— 这里自己收，否则关掉启动器之后屏幕上会留着几扇无主的
-    // 日志窗。那一份表连同收法都在那一位控制器里（它建的那些窗，它自己收）。
+    // 日志窗没有父窗口。等事件循环退出后，在这里收掉仍由控制器跟踪的窗口。
     m_gameSessionController->closeAllGameLogWindows();
     // 体检那一趟可能还在跑（几千次 stat，慢盘上要好几秒）。**先把收手旗子举起来再等它**
     // —— worker 每比几条看一眼那面旗，看到就退（见 submitIntegrityCheck 里那段）。
@@ -114,6 +115,10 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
+    if (m_closeFog == WindowMotion::CloseFog::Running && !qGuiApp->isSavingSession()) {
+        event->ignore();
+        return;
+    }
     // 窗口大小先落盘（节流那一发可能还没到点）；关窗被取消也无妨，值本来就该是这个。
     if (m_windowSizeSaveTimer != nullptr) m_windowSizeSaveTimer->stop();
     m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this));
@@ -299,14 +304,19 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
     }
 
-    if (!games.isEmpty()) {
-        // 顺序要紧：**先**把进程交出去（脱离所有权 + 断信号），再让窗口关掉 —— 关窗口之后
-        // 紧接着就是析构链，交出去那一步必须在那之前做完（见 LauncherManager::detachRunningGame）。
+    // 确认期间游戏可能已经退出，按此刻仍在运行的会话决定是否保留日志窗口。
+    if (!m_launcherManager->runningGames().isEmpty() &&
+        (qGuiApp->isSavingSession() || !m_gameSessionController->keepLiveLogsOnClose())) {
         m_launchHistory->finishAllPlayTimes();
         m_launcherManager->detachRunningGame();
         appendLog(tr("已关闭启动器，游戏继续运行。"));
     }
     if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
+    if (m_gameSessionController->isKeepingLiveLogs()) {
+        m_expandedForPrompt = false;
+        if (m_tray != nullptr) m_tray->hide();
+        if (m_versionManager->isModpackImporting()) m_versionManager->cancelActiveDownload();
+    }
     if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
     QMainWindow::closeEvent(event);
 }

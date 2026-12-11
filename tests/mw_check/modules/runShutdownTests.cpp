@@ -1,10 +1,12 @@
 #include "Support.hpp"
+#include "GameLogWindow.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/DownloadFilterController.hpp"
+#include "controllers/GameSessionController.hpp"
 #include "controllers/ResourcePageController.hpp"
 void runShutdownTests() {
     const QString originalDir = AppPaths::minecraftDir();
-    QTemporaryDir root;
+    QTemporaryDir root(QCoreApplication::applicationDirPath() + QStringLiteral("/tmp-WTFML-shutdown-XXXXXX"));
     check(root.isValid(), "T43.0 前提：拿得到一个临时的数据根目录");
     if (!root.isValid()) {
         return;
@@ -130,6 +132,48 @@ void runShutdownTests() {
           "继续跑」就是这一条）",
           QStringLiteral("PID %1").arg(holderPid));
     killProcess(holderPid);
+
+    // 先关主窗口，再让游戏输出，验证收到的是关闭之后的新日志。
+    qint64 liveLogPid = 0;
+    {
+        MainWindow window;
+        window.show();
+        QApplication::processEvents();
+        auto *manager = window.findChild<LauncherManager *>();
+        auto *sessions = window.findChild<GameSessionController *>();
+        check(manager && sessions, "T43.2b 前提：主窗口接入了启动与日志控制器");
+        if (manager && sessions) {
+            EffectiveJavaSettings holderSettings;
+            holderSettings.javaPath = QCoreApplication::applicationFilePath();
+            const int session = manager->startGame(
+                {QStringLiteral("session-holder"), QStringLiteral("live-log")},
+                holderSettings, idV, QStringLiteral("1.20.1"));
+            pumpUntil([&] { return manager->session(session).processId > 0; }, 5000);
+            liveLogPid = manager->session(session).processId;
+            sessions->openGameLogForSession(session);
+            QPointer<GameLogWindow> log = sessions->gameLogWindow(session);
+            check(log && log->isVisible(), "T43.2b 前提：游戏的实时日志已经打开");
+
+            answerNextPrompt(0);
+            window.close();
+            QApplication::processEvents();
+            check(!window.isVisible() && log && log->isVisible() &&
+                      log->testAttribute(Qt::WA_QuitOnClose) &&
+                      manager->session(session).processId == liveLogPid && liveLogPid > 0,
+                  "T43.2b 关闭主窗口时保留游戏会话和独立日志窗口");
+
+            writeFileAt(AppPaths::versionDir(idV) + QStringLiteral("/wtfml-live-log-continue"), "go");
+            check(pumpUntil([&] {
+                      return log && log->allLogText().contains(QStringLiteral("game stdout after launcher closes")) &&
+                             log->allLogText().contains(QStringLiteral("game stderr after launcher closes"));
+                  }, 5000),
+                  "T43.2b 主窗口关闭后，同一日志窗口收到游戏的新 stdout 和 stderr");
+            if (log) log->close();
+        }
+    }
+    check(liveLogPid > 0 && processAlive(liveLogPid),
+          "T43.2b 关闭最后的日志窗口并退出启动器后，游戏仍在运行");
+    killProcess(liveLogPid);
 
     // ---------- ③④ 拆窗口那一刻后台还有活：反查那一趟 / 还在飞的下载 ----------
     //

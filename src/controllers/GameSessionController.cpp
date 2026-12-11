@@ -107,6 +107,18 @@ void GameSessionController::beginSession(int sessionId, const QString &displayNa
     }
 }
 
+bool GameSessionController::keepLiveLogsOnClose() {
+    for (const auto &game : m_launcherManager->runningGames()) {
+        if (auto *window = m_gameLogWindows.value(game.sessionId); window && window->isVisible()) {
+            // 保留 Qt 事件循环来读取游戏进程的输出，最后一扇日志关闭时再退出。
+            window->setAttribute(Qt::WA_QuitOnClose);
+            m_keepLiveLogs = true;
+        }
+    }
+    if (m_keepLiveLogs) m_hiddenForGame = false;
+    return m_keepLiveLogs;
+}
+
 void GameSessionController::closeAllGameLogWindows() {
     // NOTE: 先把表清空再逐个 delete。窗的 finished 处理函数会来动这张表
     // （m_gameLogWindows.remove），一边删一边被删的容器是未定义行为。
@@ -353,6 +365,7 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     if (window != nullptr) {
         return window;
     }
+    if (m_keepLiveLogs) return nullptr;
     // 用户关掉过这一份的窗就不再**自动**开（见 m_gameLogDismissedSessions 的说明）。
     // 用户自己点名要的那一发例外，而且顺手把那一笔记号撤了。
     if (m_gameLogDismissedSessions.contains(sessionId)) {

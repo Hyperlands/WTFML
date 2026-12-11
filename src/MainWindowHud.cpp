@@ -17,7 +17,7 @@
  *
  * HUD 是无父窗口的 `Qt::Tool`（不占任务栏按钮），Qt 不把它算进「最后一个窗口关了就退出」。
  * HUD Alt+F4、托盘「退出」都走主窗口的 `closeEvent`（游戏在跑、正在安装那些确认都在那里），
- * 放行了就自己 `quit()`：主窗口这时可能是藏着的，靠不上 Qt 自己那条路。
+ * 主窗口可能已经藏着，放行后需显式退出。还在显示实时日志时，由日志窗口决定退出时机。
  */
 
 #include "MainWindow.hpp"
@@ -31,6 +31,7 @@
 #include "auth/AuthManager.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/GameSessionController.hpp"
 #include "controllers/HudInstanceOrder.hpp"
 #include "controllers/PlayAfterInstall.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -329,7 +330,7 @@ void MainWindow::onAccountReady() {
 void MainWindow::quitFromSurface() {
     const auto attempt = [this] {
         if (close()) {
-            QCoreApplication::quit();
+            if (!m_gameSessionController->isKeepingLiveLogs()) QCoreApplication::quit();
             return;
         }
         // 没关成、也没有提示把完整界面摆出来：别让两种界面都不见。
