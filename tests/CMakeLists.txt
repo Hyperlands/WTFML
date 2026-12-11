@@ -98,6 +98,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/auth/AccountStore.hpp
     ${REPO_ROOT}/src/auth/AuthManager.cpp
     ${REPO_ROOT}/src/auth/AuthManager.hpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.cpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.hpp
     ${REPO_ROOT}/src/auth/SkinApi.cpp
     ${REPO_ROOT}/src/auth/SkinApi.hpp
     ${REPO_ROOT}/src/auth/TokenStore.cpp

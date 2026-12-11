@@ -8,6 +8,7 @@
 #include "presets/PresetCatalog.hpp"
 #include "presets/PresetManifestLoader.hpp"
 #include "presets/PresetPreviewLoader.hpp"
+#include "presets/PresetWorkspace.hpp"
 #include "util/AppPaths.hpp"
 #include <QApplication>
 #include <QComboBox>
@@ -312,15 +313,14 @@ int runPresetPreviewChecks() {
             auto *detailPages = embeddedManager->findChild<QStackedWidget *>("presetDetailPages");
             auto *headerAction = embeddedManager->findChild<QPushButton *>(PresetManagePage::saveDetailsButtonName());
             auto *settings = tabs ? tabs->topLevelItem(0) : nullptr;
-            auto *game = tabs ? tabs->topLevelItem(1) : nullptr;
-            auto *resources = tabs ? tabs->topLevelItem(2) : nullptr;
-            auto *transfer = tabs ? tabs->topLevelItem(3) : nullptr;
-            const bool grouped = tabs && tabs->topLevelItemCount() == 4 && settings && game && game->childCount() == 2 &&
+            auto *resources = tabs ? tabs->topLevelItem(1) : nullptr;
+            auto *transfer = tabs ? tabs->topLevelItem(2) : nullptr;
+            const bool grouped = tabs && tabs->topLevelItemCount() == 3 && settings &&
                 resources && resources->childCount() == 3 && transfer && transfer->childCount() == 2;
             check(grouped && headerAction && headerAction->isHidden(),
                   "existing preset opens with editor tabs in its detail sidebar and no editor button");
             if (grouped && detailPages) {
-                auto *keys = game->child(1);
+                auto *mods = resources->child(0);
                 auto *extract = transfer->child(0);
                 tabs->setCurrentItem(settings);
                 auto *inlineEditor = visibleEditor();
@@ -328,28 +328,28 @@ int runPresetPreviewChecks() {
                 auto *inlineName = inlineEditor ? inlineEditor->findChild<QLineEdit *>("presetEditorName") : nullptr;
                 check(inlineName && sections && sections->currentIndex() == 0,
                       "Preset Settings opens the name, icon and enabled parts page");
-                tabs->setCurrentItem(game->child(0));
+                tabs->setCurrentItem(resources->child(1));
                 check(inlineEditor && sections && detailPages->currentWidget() == inlineEditor &&
-                          !inlineEditor->isWindow() && sections->currentIndex() == 1 &&
+                          !inlineEditor->isWindow() && sections->currentIndex() == PresetEditorPage::ResourcePacks &&
                           !inlineEditor->findChild<QListWidget *>("presetEditorNavigation"),
-                      "Game Options tab shows its editor on the right without a second sidebar or window");
+                      "Resource Packs tab shows its editor on the right without a second sidebar or window");
                 QApplication::processEvents();
-                auto *optionTable = sections ? sections->currentWidget()->findChild<QTableWidget *>() : nullptr;
-                const int tableRight = optionTable
-                    ? optionTable->mapTo(detailPages, QPoint(optionTable->width(), 0)).x() : -1;
-                check(optionTable && optionTable->isVisible() && tableRight == detailPages->width(),
+                auto *packTable = sections ? sections->currentWidget()->findChild<QTableWidget *>() : nullptr;
+                const int tableRight = packTable
+                    ? packTable->mapTo(detailPages, QPoint(packTable->width(), 0)).x() : -1;
+                check(packTable && packTable->isVisible() && tableRight == detailPages->width(),
                       qPrintable(QStringLiteral("inline editor table reaches the page edge so its scrollbar shares the common column [table=%1, page=%2]")
                           .arg(tableRight).arg(detailPages->width())));
-                tabs->setCurrentItem(keys);
-                check(sections && sections->currentIndex() == 2 && visibleEditor() == inlineEditor,
-                      "Keys tab reuses the same editor document");
+                tabs->setCurrentItem(mods);
+                check(sections && sections->currentIndex() == PresetEditorPage::Mods && visibleEditor() == inlineEditor,
+                      "Mods tab reuses the same editor document");
                 // 第一次进入分节时编辑器才会补建后面的页，概览里的名称框会换新；
                 // 重新取一次，别拿已经析构的旧指针写字。
                 inlineName = inlineEditor ? inlineEditor->findChild<QLineEdit *>("presetEditorName") : nullptr;
                 if (inlineName) inlineName->setText("Unsaved inline change");
                 choice = 3;
                 tabs->setCurrentItem(extract);
-                check(inlineEditor && tabs->currentItem() == keys && visibleEditor() == inlineEditor && inlineEditor->isDirty(),
+                check(inlineEditor && tabs->currentItem() == mods && visibleEditor() == inlineEditor && inlineEditor->isDirty(),
                       "cancelling departure restores the editor tab and keeps the unsaved document");
                 choice = 2;
                 tabs->setCurrentItem(extract);
@@ -364,9 +364,11 @@ int runPresetPreviewChecks() {
         auto second=first;second.id=Presets::newPresetId();second.mode=Presets::ApplyMode::Replace;
         legacy.sections={first,second};check(Presets::saveManifest(PresetController::presetsRoot(),legacy),"repeated-section editor fixture is saved");
         editorController.openEditor(legacy.id);
-        auto *status=embeddedManager?embeddedManager->findChild<QLabel *>(PresetManagePage::statusLabelName()):nullptr;
-        if(status&&!status->text().contains(QString::fromUtf8("多段")))std::printf("Legacy editor status: %s\n",status->text().toUtf8().constData());
-        check(status&&status->text().contains(QString::fromUtf8("多段")),"legacy repeated sections are refused rather than silently changing overwrite order");
+        auto *legacyEditor = visibleEditor();
+        const auto legacyDocument = legacyEditor ? legacyEditor->document() : QJsonObject{};
+        check(legacyEditor && legacyDocument.value("sections") == Presets::editorDocument(legacy).value("sections"),
+              "legacy game options retain separate sections and overwrite order");
+        editorController.leaveEditor();
         qApp->setProperty("wtfml.testDefaultMinecraftDir",previousDefault);
     }
     return failures;

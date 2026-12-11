@@ -4,7 +4,6 @@
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
 #include "PresetModEditor.hpp"
-#include "PresetOptionsEditor.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 #include "VersionTreeDelegate.hpp"
@@ -132,8 +131,6 @@ void alignEmbeddedPage(QWidget *page) {
 QStringList PresetEditorPage::sectionTitles() {
     return {
         QCoreApplication::translate("PresetEditorPage", "概览"),
-        QCoreApplication::translate("PresetEditorPage", "游戏选项"),
-        QCoreApplication::translate("PresetEditorPage", "按键绑定"),
         QCoreApplication::translate("PresetEditorPage", "模组"),
         QCoreApplication::translate("PresetEditorPage", "资源包"),
         QCoreApplication::translate("PresetEditorPage", "数据包"),
@@ -219,7 +216,7 @@ PresetEditorPage::PresetEditorPage(const QJsonObject &document, QWidget *parent,
         setDocument(state);
     });
     setDocument(document);
-    m_original = this->document(false);
+    m_original = this->document();
 }
 void PresetEditorPage::reject() {
     if (backRequested)
@@ -231,7 +228,7 @@ void PresetEditorPage::selectSection(int section) {
     if (m_lazySections && !m_fullBuilt && section > 0) {
         // 先收下概览里已经改过的名称 / 图标 / 勾选，再用它重建后面的分节；
         // 直接拿旧的 m_base 重建会把用户刚选的图标和名称丢掉。
-        m_base = document(false);
+        m_base = document();
         m_lazySections = false;
         m_fullBuilt = true;
         rebuildPages(m_base);
@@ -267,7 +264,7 @@ void PresetEditorPage::setOverviewExtra(QWidget *widget) {
     }
     m_overviewExtra = widget;
     if (m_overviewExtra != nullptr) m_overviewExtra->hide();
-    setDocument(document(false));
+    setDocument(document());
 }
 
 void PresetEditorPage::releaseOverviewExtra() {
@@ -277,12 +274,6 @@ void PresetEditorPage::releaseOverviewExtra() {
 void PresetEditorPage::setPackIconProvider(std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> provider) {
     m_packIconProvider = std::move(provider);
     for (auto *table : std::as_const(m_packs)) requestPackIcons(table);
-}
-
-void PresetEditorPage::setOptionLabels(const QHash<QString, QString> &labels) {
-    m_optionLabels = labels;
-    if (m_options) m_options->setOptionLabels(labels);
-    if (m_keys) m_keys->setOptionLabels(labels);
 }
 
 void PresetEditorPage::requestPackIcons(QTableWidget *table) {
@@ -323,13 +314,13 @@ void PresetEditorPage::removeCapturePage() {
 
 void PresetEditorPage::setInstalledModProvider(PresetModEditor::InstalledProvider provider) {
     m_installedModProvider = std::move(provider);
-    if (m_mods != nullptr) setDocument(document(false));
+    if (m_mods != nullptr) setDocument(document());
 }
 
 void PresetEditorPage::setModIconProvider(
     std::function<QString(const PresetModEditor::Entry &)> provider) {
     m_modIconProvider = std::move(provider);
-    if (m_mods != nullptr) setDocument(document(false));
+    if (m_mods != nullptr) setDocument(document());
 }
 
 void PresetEditorPage::setModProjectLookup(std::function<void(PresetModEditor *)> connectLookup) {
@@ -353,8 +344,6 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         delete m_pages->widget(0);
     m_enabled.clear();
     m_packs.clear();
-    m_options = nullptr;
-    m_keys = nullptr;
     m_mods = nullptr;
     m_base = state;
     auto *overview = new QWidget(m_pages);
@@ -463,29 +452,9 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     if (m_lazySections && !m_fullBuilt) {
         // 概览之外先放空占位页；用户点进哪一节时再一次性建完整编辑器。
         // 页数必须和完整版一致，否则 setCurrentIndex(section) 会落到空栈。
-        for (int i = 1; i < 7; ++i) m_pages->addWidget(new QWidget(m_pages));
+        for (int i = Mods; i <= ShaderPacks; ++i) m_pages->addWidget(new QWidget(m_pages));
         return;
     }
-    QList<PresetOptionsEditor::Entry> options, keys;
-    for (const auto &value : sections) {
-        auto section = value.toObject();
-        const auto kind = section.value("kind").toString();
-        if (kind != "vanillaOptions" && kind != "vanillaKeys")
-            continue;
-        for (const auto &value : section.value("items").toArray()) {
-            auto item = value.toObject();
-            (kind == "vanillaKeys" ? keys : options)
-                .append({item.value("key").toString(), item.value("value").toString()});
-        }
-    }
-    m_options = new PresetOptionsEditor(options, m_pages, PresetOptionsEditor::Mode::Options);
-    embed(m_options);
-    m_pages->addWidget(m_options);
-    m_keys = new PresetOptionsEditor(keys, m_pages, PresetOptionsEditor::Mode::Keys);
-    embed(m_keys);
-    m_pages->addWidget(m_keys);
-    m_options->setOptionLabels(m_optionLabels);
-    m_keys->setOptionLabels(m_optionLabels);
     QList<PresetModEditor::Entry> refs;
     for (const auto &v : state.value("modReferences").toArray()) {
         auto r = v.toObject();
@@ -605,7 +574,7 @@ void PresetEditorPage::addPack(const QString &part) {
     }
     requestPackIcons(table);
 }
-QJsonObject PresetEditorPage::document(bool includeUntouchedDefaults) const {
+QJsonObject PresetEditorPage::document() const {
     auto state = m_base;
     state["name"] = m_name->text().trimmed();
     state["icon"] = m_icon->text();
@@ -616,45 +585,13 @@ QJsonObject PresetEditorPage::document(bool includeUntouchedDefaults) const {
     // 懒构建时后面的分节编辑器还没建；它们的内容保持 m_base 里原样，不能被当成空。
     if (m_lazySections && !m_fullBuilt) return state;
     QJsonArray sections;
-    // Preserve supported server-list sections and unsupported legacy content without silently
-    // applying it.
+    // 游戏选项、按键和服务器列表等已有内容随原段保存。
     for (const auto &v : m_base.value("sections").toArray()) {
-        auto s = v.toObject();
-        const auto kind = s.value("kind").toString();
-        if (kind != "vanillaOptions" && kind != "vanillaKeys" && partFor(s) != "resourcePacks" &&
-            partFor(s) != "dataPacks" && partFor(s) != "shaderPacks")
+        const auto s = v.toObject();
+        const auto part = partFor(s);
+        if (part != "resourcePacks" && part != "dataPacks" && part != "shaderPacks")
             sections.append(s);
     }
-    auto options = [&](PresetOptionsEditor *editor, const QString &kind) {
-        QJsonObject section{{"id", kind}, {"kind", kind}, {"mode", "merge"}};
-        QHash<QString, QJsonObject> originals;
-        bool found = false;
-        for (const auto &v : m_base.value("sections").toArray()) {
-            const auto original = v.toObject();
-            if (original.value("kind").toString() != kind)
-                continue;
-            if (!found) {
-                section = original;
-                found = true;
-            }
-            for (const auto &item : original.value("items").toArray())
-                originals[item.toObject().value("key").toString()] = item.toObject();
-        }
-        QJsonArray items;
-        for (const auto &e : editor->entries(includeUntouchedDefaults &&
-                                              m_base.value("includeGameSettingDefaults").toBool(true))) {
-            auto item = originals.value(e.key);
-            item["key"] = e.key;
-            item["value"] = e.value;
-            items.append(item);
-        }
-        if (!items.isEmpty()) {
-            section["items"] = items;
-            sections.append(section);
-        }
-    };
-    options(m_options, "vanillaOptions");
-    options(m_keys, "vanillaKeys");
     for (const auto &part : QStringList{"resourcePacks", "dataPacks", "shaderPacks"}) {
         QMap<QString, QJsonArray> groups;
         auto *table = m_packs[part];
@@ -698,10 +635,10 @@ QJsonObject PresetEditorPage::document(bool includeUntouchedDefaults) const {
     state["modReferences"] = refs;
     return state;
 }
-bool PresetEditorPage::isDirty() const { return document(false) != m_original; }
+bool PresetEditorPage::isDirty() const { return document() != m_original; }
 void PresetEditorPage::markSaved(const QJsonObject &document) {
     setDocument(document);
-    m_original = this->document(false);
+    m_original = this->document();
 }
 void PresetEditorPage::showProblem(const QString &text) {
     m_problem->setStyleSheet({});

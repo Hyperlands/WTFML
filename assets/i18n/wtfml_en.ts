@@ -12256,6 +12256,82 @@ Instance folder: %1</translation>
     <context>
         <name>InstanceDialogController</name>
         <message>
+            <source>请关闭游戏，并等待当前操作完成后再试。</source>
+            <translation>Close the game and wait for the current operation to finish, then try again.</translation>
+        </message>
+        <message>
+            <source>找不到可用的实例设置文件。</source>
+            <translation>The instance settings file is unavailable.</translation>
+        </message>
+        <message>
+            <source>无法读取实例的游戏选项文件。</source>
+            <translation>Could not read the instance’s game options.</translation>
+        </message>
+        <message>
+            <source>这个实例还没有可保存的原版键位。请进入游戏保存一次设置。</source>
+            <translation>This instance has no vanilla keys to save yet. Open the game and save its settings first.</translation>
+        </message>
+        <message>
+            <source>这个实例还没有可保存的原版选项。请进入游戏保存一次设置。</source>
+            <translation>This instance has no vanilla options to save yet. Open the game and save its settings first.</translation>
+        </message>
+        <message>
+            <source>用这个实例的键位替换已保存的默认键位？</source>
+            <translation>Replace your saved default keys with this instance’s keys?</translation>
+        </message>
+        <message>
+            <source>用这个实例的游戏选项替换已保存的默认选项？</source>
+            <translation>Replace your saved default options with this instance’s game options?</translation>
+        </message>
+        <message>
+            <source>替换</source>
+            <translation>Replace</translation>
+        </message>
+        <message>
+            <source>默认值保存失败，请重试。</source>
+            <translation>Could not save the defaults. Try again.</translation>
+        </message>
+        <message>
+            <source>已存为默认键位。</source>
+            <translation>Saved as default keys.</translation>
+        </message>
+        <message>
+            <source>已存为默认选项。</source>
+            <translation>Saved as default options.</translation>
+        </message>
+        <message>
+            <source>还没有默认键位。请先在一个实例里存为默认键位。</source>
+            <translation>Save default keys from an instance first.</translation>
+        </message>
+        <message>
+            <source>还没有默认选项。请先在一个实例里存为默认选项。</source>
+            <translation>Save default options from an instance first.</translation>
+        </message>
+        <message>
+            <source>用默认键位覆盖此实例中对应的原版键位？</source>
+            <translation>Replace this instance’s matching vanilla keys with your defaults?</translation>
+        </message>
+        <message>
+            <source>用默认选项覆盖此实例中对应的原版游戏选项？</source>
+            <translation>Replace this instance’s matching vanilla game options with your defaults?</translation>
+        </message>
+        <message>
+            <source>使用默认值</source>
+            <translation>Use defaults</translation>
+        </message>
+        <message>
+            <source>无法保存实例的游戏选项文件。</source>
+            <translation>Could not save the instance’s game options.</translation>
+        </message>
+        <message>
+            <source>已使用默认键位。</source>
+            <translation>Applied default keys.</translation>
+        </message>
+        <message>
+            <source>已使用默认选项。</source>
+            <translation>Applied default options.</translation>
+        </message>
+        <message>
             <source>原版</source>
             <translation>Vanilla</translation>
         </message>
@@ -14921,6 +14997,26 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Backup and restore</translation>
         </message>
         <message>
+            <source>默认键位与选项</source>
+            <translation>Default keys and options</translation>
+        </message>
+        <message>
+            <source>存为默认键位</source>
+            <translation>Save default keys</translation>
+        </message>
+        <message>
+            <source>使用默认键位</source>
+            <translation>Use default keys</translation>
+        </message>
+        <message>
+            <source>存为默认选项</source>
+            <translation>Save default options</translation>
+        </message>
+        <message>
+            <source>使用默认选项</source>
+            <translation>Use default options</translation>
+        </message>
+        <message>
             <source>复制与导出</source>
             <translation>Copy and export</translation>
         </message>
@@ -16762,8 +16858,8 @@ Select a working java.exe from a Java installation's bin folder.</translation>
             <translation>Launch anyway</translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 提示 →「重复启动时确认」）。</source>
-            <translation>Turn this off in Settings → Warnings → Confirm rapid relaunch.</translation>
+            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。</source>
+            <translation>Turn this off in Settings → Launch → Before launch → Confirm rapid relaunch.</translation>
         </message>
         <message>
             <source>进入单人世界可能会丢失进度</source>
@@ -16778,8 +16874,8 @@ Select a working java.exe from a Java installation's bin folder.</translation>
 Opening the same world simultaneously will let later saves overwrite earlier changes and may corrupt the world save.</translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 提示 →「同一实例已运行时提醒」）。</source>
-            <translation>Turn this off in Settings → Warnings → Warn if already running.</translation>
+            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「同一实例已运行时提醒」）。</source>
+            <translation>Turn this off in Settings → Launch → Before launch → Warn if already running.</translation>
         </message>
         <message>
             <source>启动已取消：启动器正在关闭。</source>
@@ -20718,6 +20814,22 @@ You can undo the last update in "Update center".</translation>
             <source>文件下载失败。</source>
             <translation>File download failed.</translation>
         </message>
+        <message>
+            <source>请先在实例的维护页保存默认值。</source>
+            <translation>Save defaults from an instance maintenance page first.</translation>
+        </message>
+        <message>
+            <source>已应用所选的游戏默认值。</source>
+            <translation>Applied the selected game defaults.</translation>
+        </message>
+        <message>
+            <source>无法应用游戏默认值：%1</source>
+            <translation>Could not apply game defaults: %1</translation>
+        </message>
+        <message>
+            <source>安装完成，但默认值应用失败</source>
+            <translation>Installation complete, game defaults could not be applied</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -20740,6 +20852,14 @@ You can undo the last update in "Update center".</translation>
     </context>
     <context>
         <name>MainWindowSettingsPage</name>
+        <message>
+            <source>游戏选项</source>
+            <translation>Game options</translation>
+        </message>
+        <message>
+            <source>按键绑定</source>
+            <translation>Key binds</translation>
+        </message>
         <message>
             <source>启动器数据</source>
             <translation>Launcher data</translation>
@@ -22484,10 +22604,6 @@ You can still remove online players with "Kick…"; output appears in the consol
             <translation>Restores files modified in the last update (newly added files are deleted).</translation>
         </message>
         <message>
-            <source>提示</source>
-            <translation>Warnings</translation>
-        </message>
-        <message>
             <source>个性化</source>
             <translation>Personalization</translation>
         </message>
@@ -22682,6 +22798,14 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>%1 个版本</source>
             <translation>Versions: %1</translation>
+        </message>
+        <message>
+            <source>使用默认键位</source>
+            <translation>Use default key bindings</translation>
+        </message>
+        <message>
+            <source>使用默认选项</source>
+            <translation>Use default game options</translation>
         </message>
     </context>
     <context>
@@ -23303,8 +23427,8 @@ Download them together?</translation>
 Installed dependencies in this instance haven't been checked. Download them together?</translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 提示 →「检查前置模组」）。</source>
-            <translation>Turn this off in Settings → Warnings → Check dependencies.</translation>
+            <source>可以在设置中关闭此提示（设置 → 下载 → 下载时 →「检查前置模组」）。</source>
+            <translation>Turn this off in Settings → Download → On download → Check dependencies.</translation>
         </message>
         <message>
             <source>以下前置无法一并下载：
@@ -25481,14 +25605,6 @@ Not captured: %1</translation>
             <translation>Overview</translation>
         </message>
         <message>
-            <source>游戏选项</source>
-            <translation>Game options</translation>
-        </message>
-        <message>
-            <source>按键绑定</source>
-            <translation>Key binds</translation>
-        </message>
-        <message>
             <source>模组</source>
             <translation>Mods</translation>
         </message>
@@ -25819,10 +25935,6 @@ Not captured: %1</translation>
         <message>
             <source>编辑模组清单</source>
             <translation>Edit mod list</translation>
-        </message>
-        <message>
-            <source>编辑游戏设置与按键</source>
-            <translation>Edit game settings and key binds</translation>
         </message>
         <message>
             <source>从实例提取</source>
@@ -27511,8 +27623,8 @@ Not captured: %1</translation>
             <translation>Invalid preset entry format.</translation>
         </message>
         <message>
-            <source>设置键不能为空或重复；按键请放在按键页，数值中不能含换行。</source>
-            <translation>Setting keys can't be empty or duplicate; put key binds in the Key binds section, and values can't contain line breaks.</translation>
+            <source>预设包含格式不正确或重复的游戏选项或按键。</source>
+            <translation>The preset contains invalid or duplicate game options or key bindings.</translation>
         </message>
         <message>
             <source>请选择模组来源并填写唯一的项目 ID。</source>

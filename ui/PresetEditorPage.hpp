@@ -13,7 +13,6 @@ class QStackedWidget;
 class QCheckBox;
 class QLabel;
 class QTableWidget;
-class PresetOptionsEditor;
 class PresetModEditor;
 
 // One in-memory document; no sub-page writes to disk.
@@ -23,6 +22,7 @@ class PresetModEditor;
 class PresetEditorPage final : public QDialog {
   public:
     enum class Presentation { FullPage, Embedded };
+    enum Section { Overview, Mods, ResourcePacks, DataPacks, ShaderPacks };
     explicit PresetEditorPage(const QJsonObject &document, QWidget *parent = nullptr,
                               Presentation presentation = Presentation::FullPage,
                               bool lazySections = false);
@@ -30,7 +30,7 @@ class PresetEditorPage final : public QDialog {
     void selectSection(int section);
     /// 返回箭头 / Esc：由控制器统一检查未保存的修改。
     void reject() override;
-    QJsonObject document(bool includeUntouchedDefaults = true) const;
+    QJsonObject document() const;
     void setDocument(const QJsonObject &document);
     bool isDirty() const;
     void markSaved(const QJsonObject &document);
@@ -57,7 +57,6 @@ class PresetEditorPage final : public QDialog {
     void setPackPickerProvider(
         std::function<QList<PresetInstancePicker::Item>(const QString &part)> provider);
     void setPackIconProvider(std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> provider);
-    void setOptionLabels(const QHash<QString, QString> &labels);
     std::function<void(bool)> saveRequested;
     std::function<bool(const QString &)> confirmReset;
     std::function<void()> backRequested;
@@ -79,12 +78,9 @@ class PresetEditorPage final : public QDialog {
     std::function<void(PresetModEditor *)> m_connectModProjectLookup;
     std::function<QList<PresetInstancePicker::Item>(const QString &)> m_packPickerProvider;
     std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> m_packIconProvider;
-    QHash<QString, QString> m_optionLabels;
     QListWidget *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
     QLabel *m_problem = nullptr;
-    PresetOptionsEditor *m_options = nullptr;
-    PresetOptionsEditor *m_keys = nullptr;
     PresetModEditor *m_mods = nullptr;
     QHash<QString, QCheckBox *> m_enabled;
     QHash<QString, QTableWidget *> m_packs;

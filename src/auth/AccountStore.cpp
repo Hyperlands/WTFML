@@ -6,6 +6,7 @@
 #include "AccountStore.hpp"
 #include <QCoreApplication>
 
+#include "AuthlibClient.hpp"
 #include "TokenStore.hpp"
 #include "util/SettingsSyncRetry.hpp"
 
@@ -188,6 +189,11 @@ QList<SavedAccount> AccountStore::accounts() {
         account.name = item.value(QLatin1String(kNameField)).toString();
         account.savedAt = item.value(QLatin1String(kSavedAtField)).toString();
         account.offline = item.value(QLatin1String(kOfflineField)).toBool();
+        const QJsonObject payload = item.value(QLatin1String(kMinecraftField)).toObject();
+        account.authlib = !account.offline && AuthlibClient::isAuthlibPayload(payload);
+        if (account.authlib) {
+            account.serverName = payload.value(QStringLiteral("server_name")).toString();
+        }
         account.needsRelogin = !account.offline && item.value(QLatin1String(kNeedsReloginField)).toBool();
         account.isCurrent = !current.isEmpty() && account.uuid == current;
         result.append(account);
@@ -220,6 +226,11 @@ bool AccountStore::find(const QString &uuid, SavedAccount *out) {
             out->name = item.value(QLatin1String(kNameField)).toString();
             out->savedAt = item.value(QLatin1String(kSavedAtField)).toString();
             out->offline = item.value(QLatin1String(kOfflineField)).toBool();
+            const QJsonObject payload = item.value(QLatin1String(kMinecraftField)).toObject();
+            out->authlib = !out->offline && AuthlibClient::isAuthlibPayload(payload);
+            out->serverName = out->authlib
+                                  ? payload.value(QStringLiteral("server_name")).toString()
+                                  : QString();
             out->needsRelogin = !out->offline && item.value(QLatin1String(kNeedsReloginField)).toBool();
             out->isCurrent = !current.isEmpty() && uuid == current;
         }
@@ -304,7 +315,10 @@ bool AccountStore::captureActive(QString *errorOut) {
         return false;
     }
     const QJsonObject microsoft = TokenStore::readJson(TokenStore::microsoftKey());
-    if (microsoft.value(QStringLiteral("refresh_token")).toString().isEmpty()) {
+    // 第三方认证账号没有微软那一半：它的「下次还能不能换出令牌」靠的是 `client_token`
+    // 和那台认证服务器，所以这里不要求 refresh_token，也不往列表里存那一份空的。
+    const bool authlib = AuthlibClient::isAuthlibPayload(minecraft);
+    if (!authlib && microsoft.value(QStringLiteral("refresh_token")).toString().isEmpty()) {
         // 微软那份才是"下次还能不能换出新令牌"的关键。只有一半的账号收进列表，将来切过去
         // 必然换不出令牌 —— 不如当场不收，让调用方看见这句。
         if (errorOut != nullptr) {
@@ -320,7 +334,9 @@ bool AccountStore::captureActive(QString *errorOut) {
     entry.insert(QLatin1String(kUuidField), uuid);
     entry.insert(QLatin1String(kNameField), name);
     entry.insert(QLatin1String(kSavedAtField), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    entry.insert(QLatin1String(kMicrosoftField), microsoft);
+    if (!authlib) {
+        entry.insert(QLatin1String(kMicrosoftField), microsoft);
+    }
     entry.insert(QLatin1String(kMinecraftField), minecraft);
 
     // 已有同一个人就**就地更新**（换新令牌、改名字都算同一个人），否则追加到末尾。
@@ -390,11 +406,46 @@ bool AccountStore::activate(const QString &uuid, QString *errorOut) {
 
     const QJsonObject microsoft = entry.value(QLatin1String(kMicrosoftField)).toObject();
     const QJsonObject minecraft = entry.value(QLatin1String(kMinecraftField)).toObject();
-    if (microsoft.isEmpty() || minecraft.isEmpty()) {
+    // 第三方认证账号列表里只有 Minecraft 那半边（它没有微软那一半，见 captureActive()）。
+    const bool authlib = AuthlibClient::isAuthlibPayload(minecraft);
+    if (minecraft.isEmpty() || (!authlib && microsoft.isEmpty())) {
         if (errorOut != nullptr) {
             *errorOut = QCoreApplication::translate("AccountStore", "此账号的登录凭据不完整，请重新登录。");
         }
         return false;
+    }
+
+    // 第三方账号：只用 Minecraft 那半边。微软那一格**清掉** —— 上一个账号的 refresh_token
+    // 留在盘上就是"换了人又没换到底"（和 makeOfflineCurrent() 一个道理）。清不掉就中止，
+    // 不写出"新启动令牌 + 旧刷新令牌"那种只能启动一次的错配。
+    if (authlib) {
+        // 换人之前先把当前那份收进列表（和 makeOfflineCurrent() 同一句理由）：活动槽里那份
+        // refresh_token 可能比列表里那份新，清掉就再也找不回来了。
+        QString captureError;
+        if (activeCredentialWouldBeLost() && !captureActive(&captureError)) {
+            if (errorOut != nullptr) {
+                *errorOut = QCoreApplication::translate("AccountStore", "无法保存当前账号（%1），已取消切换。\n\n当前账号的登录凭据已保留。")
+                                .arg(captureError);
+            }
+            return false;
+        }
+        QString clearError;
+        if (!TokenStore::clear(TokenStore::microsoftKey(), &clearError)) {
+            if (errorOut != nullptr) {
+                *errorOut = QCoreApplication::translate("AccountStore", "无法清除上一个账号的登录信息（%1），已取消切换。")
+                                .arg(clearError);
+            }
+            return false;
+        }
+        if (!TokenStore::writeJson(TokenStore::minecraftKey(), minecraft, errorOut)) {
+            return false;
+        }
+        QString fileName;
+        if (!SettingsSyncRetry::write([&](QSettings &s) { s.setValue(TokenStore::currentUuidKey(), uuid); },
+                                      &fileName)) {
+            qWarning() << QCoreApplication::translate("AccountStore", "保存当前账号设置失败：") << fileName;
+        }
+        return true;
     }
 
     // 顺序要紧：**先**写微软那份（刷新令牌的来路），再写 Minecraft 那份。反过来的话，
@@ -579,4 +630,72 @@ bool AccountStore::addOffline(const QString &name, QString *errorOut) {
 
 bool AccountStore::isOffline(const QString &uuid) {
     return entryFor(uuid).value(QLatin1String(kOfflineField)).toBool();
+}
+
+// ============================ 第三方认证账号 ============================
+//
+// 一条第三方账号 = 列表里的一项 + 活动槽里那份 payload（`kind` = authlib）。
+// 它没有微软那一半：换令牌用的是 payload 里的 `client_token` 和 `api_root`，
+// 调的是那台认证服务器（见 AuthlibClient）。
+
+bool AccountStore::isAuthlib(const QString &uuid) {
+    const QJsonObject entry = entryFor(uuid);
+    if (entry.value(QLatin1String(kOfflineField)).toBool()) {
+        return false;
+    }
+    return AuthlibClient::isAuthlibPayload(entry.value(QLatin1String(kMinecraftField)).toObject());
+}
+
+bool AccountStore::addAuthlib(const QJsonObject &payload, QString *errorOut) {
+    if (!AuthlibClient::isAuthlibPayload(payload)) {
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("AccountStore", "这不是一份第三方认证凭据。");
+        }
+        return false;
+    }
+    const QString uuid = payload.value(QLatin1String(kUuidField)).toString();
+    if (uuid.isEmpty()) {
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("AccountStore", "第三方认证凭据缺少角色 UUID。");
+        }
+        return false;
+    }
+
+    // 动手之前留一份原来的活动槽：下面任何一步失败都要退回去，不能留下"活动槽里有凭据、
+    // 列表里没有这一项"的半截状态。
+    const QByteArray previousMinecraft = TokenStore::rawValue(TokenStore::minecraftKey());
+    const auto restore = [&previousMinecraft] {
+        QString ignored;
+        TokenStore::writeRaw(TokenStore::minecraftKey(), previousMinecraft, &ignored);
+    };
+
+    // 换人之前先把当前那份收进列表（同 activate()：活动槽里那份可能比列表里那份新）。
+    QString captureError;
+    if (activeCredentialWouldBeLost() && !AccountStore::captureActive(&captureError)) {
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("AccountStore", "无法保存当前账号（%1），已取消添加。\n\n当前账号的登录凭据已保留。")
+                            .arg(captureError);
+        }
+        return false;
+    }
+    // 微软那一格先清：第三方账号没有那一半，留着上一个账号的 refresh_token 就是
+    // "换了人又没换到底"（见 activate() 同一句）。
+    QString clearError;
+    if (!TokenStore::clear(TokenStore::microsoftKey(), &clearError)) {
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("AccountStore", "无法清除上一个账号的登录信息（%1），已取消添加。")
+                            .arg(clearError);
+        }
+        return false;
+    }
+    if (!TokenStore::writeJson(TokenStore::minecraftKey(), payload, errorOut)) {
+        restore();
+        return false;
+    }
+    // captureActive() 负责"收进列表 + 记下当前是谁"，第三方账号那条分支不要求微软凭据。
+    if (!captureActive(errorOut)) {
+        restore();
+        return false;
+    }
+    return true;
 }

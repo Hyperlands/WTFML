@@ -446,17 +446,8 @@ void MainWindowUI::setupDownloadGamePage() {
     installNameError->setVisible(false);
     installBodyLayout->addWidget(nameBox);
 
-    // ---- 实例预设（**不是一张独立的卡片**）----
-    //
-    // 形状是加载器列表里的**一行**（就放在 OptiFine 下面），点开是一张紧凑
-    // 弹窗 —— 四类各挑一份、看一眼它要动什么，**不跳页**。不用「实例预设」卡片
-    // （下拉框 + 查看内容 + 安装完成后应用）的原因：
-    // · 一份下拉框只能装一份预设，而产品要的是四类各选一份；
-    // · 「查看内容」和「安装完成后应用」两件本来就能并进那张弹窗（选择 + 计划）。
-    // 那一行本身在下面「顶层五条」之后插（见 `installPresetRowRole()`）。
-
     // 加载器：**一棵树**，和上一页的版本树同一个模式（要求见头文件里那段）：
-    // 界面上是四条加载器（+ 一条预设行）；「不安装（纯原版）」只留内部那条（默认值、
+    // 界面上是五条加载器；「不安装（纯原版）」只留内部那条（默认值、
     // 取消加载器后的落点），不摆成一个重复选项 —— 点一条展开它底下的版本号，
     // 点一个版本号就收起来、把选中的版本号写在那一行的第二行小字上。
     //
@@ -545,26 +536,6 @@ void MainWindowUI::setupDownloadGamePage() {
             // NOTE: 这一条**不是凑数**：它是"回到装纯原版"那条路，初始选中的就是它。
         }
     }
-    // 「预设」那一行（在 OptiFine 下面）—— **不是加载器**，是一条开弹窗的行。
-    // UserRole 是哨兵（`installPresetRowRole()`）：`loaderItem()` 按加载器下标找条目，
-    // 看见这个值就不能把它当成第几条加载器；点它开的是那张四类弹窗。
-    // 插在「不安装（纯原版）」**前面**（`modLoaderNoneIndex()` 那个位置）：加载器那五条
-    // 的 UserRole 一个都不动 —— 界面上多一行，数据层的身份不受影响。
-    {
-        auto *presetItem = new QTreeWidgetItem();
-        presetItem->setData(loaderTreeKeyColumn(), Qt::UserRole, installPresetRowRole());
-        presetItem->setText(loaderTreeKeyColumn(), installPresetRowText());
-        // 拼图：和文件页那边"这一份是资源"同一个意思（见 VersionIcons::puzzleMark 那段）。
-        presetItem->setIcon(
-            loaderTreeKeyColumn(),
-            QIcon(VersionIcons::puzzleMark(
-                versionTreeIconSize(),
-                QApplication::palette().color(QPalette::WindowText))));
-        // 第二行小字是摘要（「未选择」/「已选择 N 类」），由 MainWindow 按用户的选择刷。
-        presetItem->setData(loaderTreeKeyColumn(), rowSubTextRole(),
-                            installPresetSummaryText(0));
-        loaderTree->insertTopLevelItem(modLoaderNoneIndex(), presetItem);
-    }
     // 「Fabric API」那一行（#167）：紧贴 Fabric 行下方，图标就是 Fabric 那个织纹。
     // 建出来先藏着 —— 显隐、第二行小字、行尾 × 全由 InstallPageController::updateLoaderRows() 定。
     {
@@ -618,6 +589,17 @@ void MainWindowUI::setupDownloadGamePage() {
     // 版本号）一件都不在这里做 —— 那是 InstallPageController::updateLoaderRows() 的活，
     // 它按"选中了哪个加载器"一处重算。这里只把五条搭出来。
     fitLoaderTreeHeight();
+
+    auto *defaults = new QHBoxLayout;
+    auto *keys = new QCheckBox(QCoreApplication::translate("MainWindowUI", "使用默认键位"), installBody);
+    keys->setObjectName(installDefaultKeysName());
+    auto *options = new QCheckBox(QCoreApplication::translate("MainWindowUI", "使用默认选项"), installBody);
+    options->setObjectName(installDefaultOptionsName());
+    defaults->addWidget(keys);
+    defaults->addWidget(options);
+    defaults->addStretch(1);
+    installBodyLayout->addLayout(defaults);
+
     // 中间那层滚动区收尾：名称框和卡片都铺完了，内容容器交给它；
     // 底下那条 stretch 让内容**上对齐**（内容装不满时不会在滚动区里竖直居中）。
     installBodyLayout->addStretch(1);

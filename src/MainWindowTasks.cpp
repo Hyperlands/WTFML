@@ -22,6 +22,7 @@
  */
 
 #include "MainWindow.hpp"
+#include "auth/AuthManager.hpp"
 #include "controllers/InstallPageController.hpp"
 
 #include "..\ui\InlineMessage.hpp"
@@ -239,12 +240,13 @@ void MainWindow::onTaskDetailAction(const QString &key, TaskDetailPage::Action a
     m_taskDetail->action(key, action);
 }
 
-MainWindowUI::LaunchCard MainWindow::launchCardFor(const Tasks::TaskSnapshot &task, bool offline) {
+MainWindowUI::LaunchCard MainWindow::launchCardFor(const Tasks::TaskSnapshot &task, bool offline,
+                                                    bool thirdParty) {
     using Phase = MainWindowUI::LaunchCard::Phase;
     MainWindowUI::LaunchCard card;
     card.taskId = task.id;
     card.instanceKey = task.targetId;
-    card.login = offline ? tr("离线登录") : tr("微软账号登录");
+    card.login = thirdParty ? tr("第三方认证") : (offline ? tr("离线登录") : tr("微软账号登录"));
     // 步骤见 LaunchController：校验登录状态 / 检查启动文件 / 准备 Java 运行环境 / 等待游戏启动 / 完成。
     int step = 0;
     while (step < task.steps.size() && task.steps.at(step).state == Tasks::TaskStepState::Done) ++step;
@@ -290,7 +292,9 @@ void MainWindow::syncLaunchCard(Tasks::TaskId id) {
         if (!Tasks::isActiveState(task.state)) return;
         m_launchCardTask = id;
     }
-    m_ui->setLaunchCard(launchCardFor(task, offlineIdentity()));
+    // 第三种身份：第三方认证账号既不是离线、也不是微软，卡片上那句要跟着说清楚。
+    m_ui->setLaunchCard(launchCardFor(task, offlineIdentity(),
+                                      m_authManager->accountKind() == AuthManager::AccountKind::Authlib));
 }
 
 bool MainWindow::cancelLaunch(const Tasks::TaskSnapshot &task) {

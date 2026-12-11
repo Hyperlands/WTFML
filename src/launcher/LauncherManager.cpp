@@ -504,7 +504,8 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
                                                   const GameWindowSettings &window,
                                                   const ScreenWorkArea &screen,
                                                   const QuickPlay::Target &quickPlay,
-                                                  const LaunchRoots *roots) const {
+                                                  const LaunchRoots *roots,
+                                                  const QStringList &agentJvmArgs) const {
     if (!offlineMode) SecretRedactor::remember(token);
 
     // 普通启动（roots == nullptr）逐字节沿用 AppPaths 的当前数据根；测试启动把
@@ -562,6 +563,13 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     if (!versionJvmArgs.isEmpty()) {
         qDebug() << "Per-version JVM args:" << versionJvmArgs;
         args << versionJvmArgs;
+    }
+
+    // 只属于这一趟的 JVM 参数（第三方认证的 `-javaagent:`）。放在所有 -D 参数边上就行：
+    // Java Agent 必须在主类之前启动，而主类是下面才追加的。
+    if (!agentJvmArgs.isEmpty()) {
+        qDebug() << "Per-launch JVM args:" << agentJvmArgs;
+        args << agentJvmArgs;
     }
 
     args << QStringLiteral("-Dlog4j2.formatMsgNoLookups=true");

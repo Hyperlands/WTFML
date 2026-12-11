@@ -90,6 +90,7 @@ class InstanceSettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
+    enum class GameDefaultsAction { SaveKeys, UseKeys, SaveOptions, UseOptions };
     ResourcePackPage *resourcePackPage() const {
         const_cast<InstanceSettingsDialog *>(this)->ensureFilePage(QStringLiteral("resourcepack"));
         return m_resourcePackPage;
@@ -1693,7 +1694,6 @@ signals:
      * @param path 用户挑的完整路径（带 `.mrpack` 或 `.zip`）。
      */
     void exportModpackRequested(const QString &path);
-    void exportPresetRequested();
 
     /**
      * @brief 检查模组更新：用户切进「模组」页时自动触发。
@@ -1778,6 +1778,7 @@ signals:
      */
     void restoreSnapshotRequested();
     void inspectRecoveryRequested();
+    void gameDefaultsRequested(GameDefaultsAction action);
 
     /**
      * @brief 用户在一个文件夹上按了「打开」（快捷方式那九颗按钮，或者某一页的「打开文件夹」）。

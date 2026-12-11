@@ -59,7 +59,7 @@ Presets::ManifestSnapshot fakeManifest(const QString &, const QString &id) {
 } // namespace
 
 /**
- * 预设编辑器来回走：概览 ⇄ 模组 / 游戏选项，以及「← 返回」（#332）。
+ * 预设编辑器来回走：概览 ⇄ 模组 / 资源包，以及「← 返回」（#332）。
  *
  * 【这一节量什么】
  *
@@ -201,10 +201,10 @@ int runPresetNavigationChecks() {
     }
     note(editor->isDirty(), "PN1 改了名字 ⇒ 编辑器是脏的");
 
-    QTreeWidgetItem *gameOptions = nav->topLevelItem(1) ? nav->topLevelItem(1)->child(0) : nullptr;
-    note(gameOptions != nullptr, "PN1 左栏有「游戏选项」那一行");
+    QTreeWidgetItem *modSection = nav->topLevelItem(1) ? nav->topLevelItem(1)->child(0) : nullptr;
+    note(modSection != nullptr, "PN1 左栏有「模组」那一行");
 
-    QTreeWidgetItem *applyPage = nav->topLevelItem(3) ? nav->topLevelItem(3)->child(1) : nullptr;
+    QTreeWidgetItem *applyPage = nav->topLevelItem(2) ? nav->topLevelItem(2)->child(1) : nullptr;
     note(applyPage != nullptr, "PN1 左栏有「应用到实例」那一行");
     if (applyPage == nullptr) {
         qApp->setProperty("wtfml.testDefaultMinecraftDir", previousDefault);
@@ -272,7 +272,7 @@ int runPresetNavigationChecks() {
     // ---------- PN2b 编辑器里点左栏某个**节**：只换页，不问、不丢改动 ----------
     //
     // 左栏那几行分两类，语义不一样（`currentItemChanged` 里那两支）：
-    // - 带 `kEditorSectionRole` 的（游戏选项 / 按键 / 资源包…）= **编辑器内部换页**，
+    // - 带 `kEditorSectionRole` 的（模组 / 资源包…）= **编辑器内部换页**，
     //   编辑器还在，所以不该问"要不要保存"、更不该把改动丢掉；
     // - 带 `kDetailPageRole` 的（从实例提取 / 应用到实例）= **离开编辑器**，那两条走
     //   PN2 / PN3 已经量过的离开检查。
@@ -280,7 +280,7 @@ int runPresetNavigationChecks() {
     // 用户报的"在模组页点一下卡死或闪退"落在这一条上：换页要走
     // `PresetEditorPage::selectSection()` → 懒建时 `rebuildPages()`（整页拆了重建，
     // 外面挂进来的「预设内容」要原样还回去）。
-    if (gameOptions != nullptr) {
+    if (modSection != nullptr) {
         if (auto *overview = nav->topLevelItem(0)) {
             const QSignalBlocker blocker(nav);
             nav->setCurrentItem(overview);
@@ -296,7 +296,7 @@ int runPresetNavigationChecks() {
             prompts = 0;
             QElapsedTimer clock;
             clock.start();
-            clickNavigation(nav, gameOptions);
+            clickNavigation(nav, modSection);
             QApplication::processEvents();
             auto *sections = again->findChild<QStackedWidget *>(QStringLiteral("presetEditorSections"));
             note(prompts == 0,
@@ -304,8 +304,8 @@ int runPresetNavigationChecks() {
                  QStringLiteral("prompts=%1").arg(prompts));
             note(editorOpen() && again->isDirty(),
                  "PN2b 换页之后编辑器还在、改动还在");
-            note(sections != nullptr && sections->currentIndex() == 1,
-                 "PN2b 右栏翻到了「游戏选项」那一页",
+            note(sections != nullptr && sections->currentIndex() == PresetEditorPage::Mods,
+                 "PN2b 右栏翻到了「模组」那一页",
                  sections ? QString::number(sections->currentIndex()) : QStringLiteral("<没有页栈>"));
             note(clock.elapsed() < 4000, "PN2b 换页没有卡住（4 秒以内返回）",
                  QStringLiteral("%1 ms").arg(clock.elapsed()));

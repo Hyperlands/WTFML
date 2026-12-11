@@ -40,7 +40,7 @@
 #include <QMouseEvent>
 
 namespace {
-bool prepareClientInstall(MainWindow &window, const QString &root, const QString &presetId) {
+bool prepareClientInstall(MainWindow &window, const QString &root) {
     window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::downloadTabIndex());
     if (!QMetaObject::invokeMethod(&window, "openInstallPage", Qt::DirectConnection, Q_ARG(QString, QString("1.20.1")))) return false;
     auto *tree = window.ui()->getLoaderTree();
@@ -57,29 +57,11 @@ bool prepareClientInstall(MainWindow &window, const QString &root, const QString
     }
     if (!pinned || !QMetaObject::invokeMethod(tree, "itemClicked", Qt::DirectConnection, Q_ARG(QTreeWidgetItem *, pinned), Q_ARG(int, 0))) return false;
     window.ui()->getInstallNameEdit()->setText("ClientRecovery");
-    bool selected = false;
     QTimer promptGuard; promptGuard.setSingleShot(true);
     QObject::connect(&promptGuard, &QTimer::timeout, &window, [&] { window.ui()->overlay()->dismiss(); });
-    promptGuard.start(10000);
-    QTimer::singleShot(100, &window, [&] {
-        for (auto *picker : window.findChildren<PresetInstallPicker *>()) {
-            auto *list = picker->findChild<QListWidget *>(PresetInstallPicker::listName(0));
-            if (!list) continue;
-            int index = -1;
-            for (int n = 0; n < list->count(); ++n) if (list->item(n)->data(Qt::UserRole).toString() == presetId) { index = n; break; }
-            if (index < 0) continue;
-            list->setCurrentRow(index); selected = picker->selectedCount() == 1;
-            if (auto *box = qobject_cast<InlineMessageBox *>(picker->parentWidget())) {
-                if (auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0))) button->click();
-            } else for (auto *box : window.findChildren<InlineMessageBox *>())
-                if (auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0))) button->click();
-        }
-    });
-    QTreeWidgetItem *presetRow = nullptr;
-    for (int i = 0; i < tree->topLevelItemCount(); ++i)
-        if (tree->topLevelItem(i)->data(0, Qt::UserRole).toInt() == MainWindowUI::installPresetRowRole()) presetRow = tree->topLevelItem(i);
-    if (!presetRow || !QMetaObject::invokeMethod(tree, "itemClicked", Qt::DirectConnection, Q_ARG(QTreeWidgetItem *, presetRow), Q_ARG(int, 0))) return false;
-    promptGuard.stop(); if (!selected) return false;
+    auto *useOptions = window.findChild<QCheckBox *>(MainWindowUI::installDefaultOptionsName());
+    if (!useOptions || !useOptions->isEnabled()) return false;
+    useOptions->setChecked(true);
     window.grab().save(root + "/client-install-selection.png");
     QTimer confirmation;
     QObject::connect(&confirmation, &QTimer::timeout, &window, [&] {
@@ -91,7 +73,7 @@ bool prepareClientInstall(MainWindow &window, const QString &root, const QString
             }
         }
         for (auto *button : window.findChildren<QPushButton *>())
-            if (button->isVisible() && (button->text() == QStringLiteral("安装并应用") || button->text() == QStringLiteral("校验并补全"))) { button->click(); return; }
+            if (button->isVisible() && (button->text() == QStringLiteral("校验并补全"))) { button->click(); return; }
     }); confirmation.start(50); promptGuard.start(10000);
     auto *install = window.ui()->getInstallButton();
     const bool enabled = install && install->isEnabled();
@@ -114,24 +96,15 @@ QJsonObject serverWizardInstall(const QString &root, bool checkpoint, bool clien
     QSettings isolated(resolved, QSettings::IniFormat);
     isolated.setValue("Launcher/Folders", QStringList{root + "/game"});
     isolated.setValue("Launcher/CurrentFolder", root + "/game"); isolated.sync();
-    if (client) { isolated.setValue("Java/Path", java); isolated.sync(); }
+    if (client) {
+        isolated.setValue("Java/Path", java);
+        if (!resumeOnly) isolated.setValue("GameDefaults/Options", QVariantMap{{"fov", QStringLiteral("0.5")}});
+        isolated.sync();
+    }
     if (isolated.status() != QSettings::NoError) return {{"ok", false}, {"problem", "isolated settings write failed"}};
     QDir().mkpath(root + "/game");
     qApp->setProperty("wtfml.testDefaultMinecraftDir", root + "/game");
     AppPaths::setMinecraftDir(root + "/game");
-    QString presetId;
-    if (client && !resumeOnly) {
-        Presets::PresetManifest preset; preset.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        preset.name = "Recovery FOV"; preset.category = Presets::PresetCategory::GameSettings;
-        Presets::PresetSection options; options.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        options.kind = Presets::SectionKind::VanillaOptions;
-        options.items = QJsonArray{QJsonObject{{"key", "fov"}, {"value", "0.5"}}};
-        preset.sections.append(options);
-        Presets::PresetIndex index; index.order = {preset.id};
-        if (!Presets::saveManifest(PresetController::presetsRoot(), preset) || !Presets::saveIndex(PresetController::presetsRoot(), index))
-            return {{"ok", false}, {"problem", "isolated preset could not be saved"}};
-        presetId = preset.id;
-    }
     auto owner = std::make_unique<MainWindow>();
     auto &window = *owner; window.resize(1100, 760); window.show();
     int previousIntents = 0;
@@ -156,7 +129,7 @@ QJsonObject serverWizardInstall(const QString &root, bool checkpoint, bool clien
         for (auto *overlay : window.findChildren<OverlayHost *>()) overlay->evict();
     }); pageDeadline.start(15000);
     if (resumeOnly) { accepted = true; screenshot = true; }
-    else if (client) { accepted = prepareClientInstall(window, root, presetId); screenshot = accepted; }
+    else if (client) { accepted = prepareClientInstall(window, root); screenshot = accepted; }
     else create->click();
     pageDeadline.stop();
     QEventLoop loop; QTimer poll, deadline;
@@ -246,14 +219,14 @@ QJsonObject serverWizardInstall(const QString &root, bool checkpoint, bool clien
         timer.restart();
         while (!Tasks::isTerminalState(restored->tasks()->snapshot(taskId).state) && timer.elapsed() < (client ? 480000 : 30000))
             QApplication::processEvents(QEventLoop::AllEvents, 20);
-        bool presetApplied = !client;
+        bool defaultsApplied = !client;
         if (client) {
             QFile options(AppPaths::versionDir("ClientRecovery") + "/options.txt");
-            presetApplied = options.open(QIODevice::ReadOnly) && options.readAll().contains("fov:0.5");
+            defaultsApplied = options.open(QIODevice::ReadOnly) && options.readAll().contains("fov:0.5");
         }
         auto *versions = reopened.findChild<VersionManager *>();
         const bool listed = !client || (versions && versions->installedVersions().contains("ClientRecovery"));
-        installed = restored->tasks()->snapshot(taskId).state == Tasks::TaskState::Succeeded && presetApplied && listed &&
+        installed = restored->tasks()->snapshot(taskId).state == Tasks::TaskState::Succeeded && defaultsApplied && listed &&
             (client ? QFileInfo::exists(AppPaths::versionJsonPath("ClientRecovery")) : ServerRegistry::describe("Acceptance").installed);
         int intents = 0;
         for (const auto &task : restored->tasks()->all()) if (task.targetId == (client ? "ClientRecovery" : "Acceptance") && task.kind == Tasks::TaskKind::Install) ++intents;
@@ -262,11 +235,11 @@ QJsonObject serverWizardInstall(const QString &root, bool checkpoint, bool clien
         return {{"ok", accepted && paused && (ready || alreadyReady) && explicitContinue && installed && oneIntent && pauseShot && readyShot && finalShot},
             {"paused", paused}, {"filesReadyWaited", ready || alreadyReady}, {"explicitContinue", explicitContinue}, {"installed", installed},
             {"singleIntent", oneIntent}, {"screenshots", pauseShot && readyShot && finalShot},
-            {"presetApplied", presetApplied},
+            {"defaultsApplied", defaultsApplied},
             {"listed", listed},
             {"resumedExistingProcessReceipt", resumeOnly},
             {"task", QString::number(taskId)}, {"settingsFile", resolved},
-            {"scope", client ? "Actual MainWindow Forge 47.2.0/1.20.1 + FOV preset, public download, pause, reopen, files-only restore, explicit installer continuation; no game launch"
+            {"scope", client ? "Actual MainWindow Forge 47.2.0/1.20.1 + FOV default, public download, pause, reopen, files-only restore, explicit installer continuation; no game launch"
                 : "Actual MainWindow server wizard, public download, pause, destroy/reopen window, files-only restore, explicit installation; no server launch"}};
     }
     window.hide();

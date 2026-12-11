@@ -11958,6 +11958,82 @@ Minecraft：%2%3
     <context>
         <name>InstanceDialogController</name>
         <message>
+            <source>请关闭游戏，并等待当前操作完成后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>找不到可用的实例设置文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取实例的游戏选项文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个实例还没有可保存的原版键位。请进入游戏保存一次设置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个实例还没有可保存的原版选项。请进入游戏保存一次设置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>用这个实例的键位替换已保存的默认键位？</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>用这个实例的游戏选项替换已保存的默认选项？</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>替换</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>默认值保存失败，请重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已存为默认键位。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已存为默认选项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>还没有默认键位。请先在一个实例里存为默认键位。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>还没有默认选项。请先在一个实例里存为默认选项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>用默认键位覆盖此实例中对应的原版键位？</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>用默认选项覆盖此实例中对应的原版游戏选项？</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用默认值</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存实例的游戏选项文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已使用默认键位。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已使用默认选项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>原版</source>
             <translation type="unfinished"></translation>
         </message>
@@ -14505,6 +14581,26 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>默认键位与选项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存为默认键位</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用默认键位</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存为默认选项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用默认选项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>复制与导出</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16307,7 +16403,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 提示 →「重复启动时确认」）。</source>
+            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「重复启动时确认」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16321,7 +16417,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 提示 →「同一实例已运行时提醒」）。</source>
+            <source>可以在设置中关闭此提示（设置 → 启动 → 启动前 →「同一实例已运行时提醒」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20116,6 +20212,22 @@ Minecraft %2 / %3 %4</source>
             <source>文件下载失败。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>请先在实例的维护页保存默认值。</source>
+            <translation>请先在实例的维护页保存默认值。</translation>
+        </message>
+        <message>
+            <source>已应用所选的游戏默认值。</source>
+            <translation>已应用所选的游戏默认值。</translation>
+        </message>
+        <message>
+            <source>无法应用游戏默认值：%1</source>
+            <translation>无法应用游戏默认值：%1</translation>
+        </message>
+        <message>
+            <source>安装完成，但默认值应用失败</source>
+            <translation>安装完成，但默认值应用失败</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -20138,6 +20250,14 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>MainWindowSettingsPage</name>
+        <message>
+            <source>游戏选项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>按键绑定</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>启动器数据</source>
             <translation type="unfinished"></translation>
@@ -21876,10 +21996,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>提示</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>个性化</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22074,6 +22190,14 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source>%1 个版本</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用默认键位</source>
+            <translation>使用默认键位</translation>
+        </message>
+        <message>
+            <source>使用默认选项</source>
+            <translation>使用默认选项</translation>
         </message>
     </context>
     <context>
@@ -22682,7 +22806,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可以在设置中关闭此提示（设置 → 提示 →「检查前置模组」）。</source>
+            <source>可以在设置中关闭此提示（设置 → 下载 → 下载时 →「检查前置模组」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24835,14 +24959,6 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>游戏选项</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>按键绑定</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>模组</source>
             <translation type="unfinished"></translation>
         </message>
@@ -25172,10 +25288,6 @@ SHA-256：%2
         </message>
         <message>
             <source>编辑模组清单</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>编辑游戏设置与按键</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -26864,7 +26976,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>设置键不能为空或重复；按键请放在按键页，数值中不能含换行。</source>
+            <source>预设包含格式不正确或重复的游戏选项或按键。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -1,4 +1,4 @@
-// 设置页：顶部 5 个分段页签（启动 / 提示 / 个性化 / 下载 / 关于）+ 单栏表单（最宽 720，居中）。
+// 设置页：顶部 5 个分段页签（启动 / 游戏 / 个性化 / 下载 / 关于）+ 单栏表单（最宽 720，居中）。
 // 每个分组 = 小标题 + 一层极淡分组底（方案 B）；行 = 左标签右 220px 控件列，内容宽 < 600 时上下叠放；
 // 输入失焦或回车即存，右上淡出「已保存」；少用项收进每页底部「高级」展开行。
 // 部件在 SettingsPageParts.*；这里只摆控件。
@@ -12,6 +12,7 @@
 #include "ElidedLabel.hpp"
 #include "Glass.hpp"
 #include "MemorySlider.hpp"
+#include "PresetOptionsEditor.hpp"
 #include "SettingsPageParts.hpp"
 #include "Theme.hpp"
 #include "ThemeAdvancedEditor.hpp"
@@ -226,7 +227,7 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     pageLayout->addWidget(settingsCategoryStack, 1);
     // 加页顺序 = settingsCategoryKeys() 的顺序 = 页签顺序（ui_check 逐页核）。
     setupSettingsLaunchPanel(settingsCategoryStack);
-    setupSettingsWarnPanel(settingsCategoryStack);
+    setupSettingsGamePanel(settingsCategoryStack);
     setupSettingsLookPanel(settingsCategoryStack);
     setupSettingsDownloadPanel(settingsCategoryStack);
     setupSettingsAboutPanel(settingsCategoryStack);
@@ -326,7 +327,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     javaPathLabel->setToolTip(QCoreApplication::translate("MainWindowSettingsPage", "点击打开 Java 管理"));
     javaPathLabel->installEventFilter(new LabelClickToButton(javaPathLabel, javaManageButton));
     // 全局这一层挑中的 Java 对不上时直接报错，不替用户换也不问；实例层单独钉的 Java 对不上时会弹框问
-    // 要不要改用匹配的（开关在「提示」页）。
+    // 要不要改用匹配的（开关在「启动前」分组）。
     addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Java 版本"), javaPathLabel, Placement::Wide, QString(),
            QCoreApplication::translate("MainWindowSettingsPage", "自动选择符合游戏版本要求的 Java；可在实例设置中单独指定。"));
 
@@ -445,6 +446,21 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     addRow(runGroup, QCoreApplication::translate("MainWindowSettingsPage", "进程优先级"), processPriorityCombo, Placement::Column,
            QCoreApplication::translate("MainWindowSettingsPage", "提高进程优先级可能影响其他程序。"));
 
+    // ---------- 启动前 ----------
+    SettingsGroup *beforeLaunch = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动前"));
+    javaWarnMismatchCheck = new QCheckBox(javaWarnMismatchRowText(), form);
+    javaWarnMismatchCheck->setObjectName(javaWarnMismatchCheckName());
+    addSwitch(beforeLaunch, javaWarnMismatchCheck, javaWarnMismatchRowText(),
+              QCoreApplication::translate("MainWindowSettingsPage", "停用提醒后，Java 与游戏版本不兼容时仍可能启动失败。"));
+    warnDuplicateLaunchCheck = new QCheckBox(warnDuplicateLaunchCheckText(), form);
+    warnDuplicateLaunchCheck->setObjectName(warnDuplicateLaunchCheckName());
+    addSwitch(beforeLaunch, warnDuplicateLaunchCheck, warnDuplicateLaunchRowText(),
+              QCoreApplication::translate("MainWindowSettingsPage", "10 秒内再次启动同一实例时询问。"));
+    warnWorldLossCheck = new QCheckBox(warnWorldLossCheckText(), form);
+    warnWorldLossCheck->setObjectName(warnWorldLossCheckName());
+    addSwitch(beforeLaunch, warnWorldLossCheck, warnWorldLossRowText(),
+              QCoreApplication::translate("MainWindowSettingsPage", "同时运行可能损坏存档。"));
+
     // ---------- 高级：JVM 参数 ----------
     auto *advanced = new ExpandSection(QCoreApplication::translate("MainWindowSettingsPage", "高级"), form);
     advanced->setObjectName(QStringLiteral("settingsAdvanced-launch"));
@@ -493,29 +509,21 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     panel.layout->addStretch(1);
 }
 
-void MainWindowUI::setupSettingsWarnPanel(QStackedWidget *stack) {
-    const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("warn"));
-    QWidget *form = panel.form;
-
-    // 前三条都挡在「点启动之后、游戏起来之前」：挡的是同一份存档被两个进程同时打开，事后无法补救，
-    // 所以默认都开。勾选状态由 MainWindow 从盘上灌。
-    SettingsGroup *launch = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动前"));
-    javaWarnMismatchCheck = new QCheckBox(javaWarnMismatchRowText(), form);
-    javaWarnMismatchCheck->setObjectName(javaWarnMismatchCheckName());
-    addSwitch(launch, javaWarnMismatchCheck, javaWarnMismatchRowText(), QCoreApplication::translate("MainWindowSettingsPage", "停用提醒后，Java 与游戏版本不兼容时仍可能启动失败。"));
-    warnDuplicateLaunchCheck = new QCheckBox(warnDuplicateLaunchCheckText(), form);
-    warnDuplicateLaunchCheck->setObjectName(warnDuplicateLaunchCheckName());
-    addSwitch(launch, warnDuplicateLaunchCheck, warnDuplicateLaunchRowText(),
-              QCoreApplication::translate("MainWindowSettingsPage", "10 秒内再次启动同一实例时询问。"));
-    warnWorldLossCheck = new QCheckBox(warnWorldLossCheckText(), form);
-    warnWorldLossCheck->setObjectName(warnWorldLossCheckName());
-    addSwitch(launch, warnWorldLossCheck, warnWorldLossRowText(), QCoreApplication::translate("MainWindowSettingsPage", "同时运行可能损坏存档。"));
-
-    SettingsGroup *download = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "下载时"));
-    warnMissingDependenciesCheck = new QCheckBox(warnMissingDependenciesCheckText(), form);
-    warnMissingDependenciesCheck->setObjectName(warnMissingDependenciesCheckName());
-    addSwitch(download, warnMissingDependenciesCheck, warnMissingDependenciesRowText(),
-              QCoreApplication::translate("MainWindowSettingsPage", "关闭依赖检查后，安装的模组可能因缺少依赖而无法运行。"));
+void MainWindowUI::setupSettingsGamePanel(QStackedWidget *stack) {
+    const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("gameSettings"));
+    auto *bindings = new ExpandSection(QCoreApplication::translate("MainWindowSettingsPage", "按键绑定"), panel.form);
+    bindings->setObjectName(QStringLiteral("gameSettingsBindings"));
+    panel.layout->addWidget(bindings);
+    auto *options = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "游戏选项"));
+    options->setObjectName(QStringLiteral("gameSettingsOptions"));
+    auto *rows = options->rowsHost();
+    QObject::connect(stack, &QStackedWidget::currentChanged, rows, [stack, scroll = panel.scroll, bindings, rows] {
+        if (stack->currentWidget() != scroll || rows->layout()->count() != 0) return;
+        using Mode = PresetOptionsEditor::Mode;
+        constexpr auto inlineVanilla = PresetOptionsEditor::Presentation::InlineVanilla;
+        bindings->bodyLayout()->addWidget(new PresetOptionsEditor({}, bindings->body(), Mode::Keys, inlineVanilla));
+        rows->layout()->addWidget(new PresetOptionsEditor({}, rows, Mode::Options, inlineVanilla));
+    });
     panel.layout->addStretch(1);
 }
 
@@ -899,6 +907,12 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     downloadAutoIntoInstanceCheck->setObjectName(downloadAutoIntoInstanceCheckName());
     addSwitch(files, downloadAutoIntoInstanceCheck, downloadAutoIntoInstanceRowText(),
               QCoreApplication::translate("MainWindowSettingsPage", "下载或拖入资源时选择目标实例；关闭后改用系统文件夹选择。"));
+
+    SettingsGroup *onDownload = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "下载时"));
+    warnMissingDependenciesCheck = new QCheckBox(warnMissingDependenciesCheckText(), form);
+    warnMissingDependenciesCheck->setObjectName(warnMissingDependenciesCheckName());
+    addSwitch(onDownload, warnMissingDependenciesCheck, warnMissingDependenciesRowText(),
+              QCoreApplication::translate("MainWindowSettingsPage", "关闭依赖检查后，安装的模组可能因缺少依赖而无法运行。"));
     panel.layout->addStretch(1);
 }
 

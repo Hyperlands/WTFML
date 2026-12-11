@@ -985,7 +985,6 @@ bool MainWindowUI::isHomeTabCurrent() const {
 /// 切选项卡的公共那一段：顶上导航和导航轨底部的「工具箱」都走它（唯一出处）。
 /// 返回 -1 = 被导航守卫拦下；0 = 已翻页；1 = 点的就是当前这一颗（已收覆盖层）。
 int MainWindowUI::applyTabRequest(int index) {
-    if (navigationGuard && !navigationGuard()) return -1;
     const int sourceIndex = tabWidget->currentIndex();
     const bool reselected = index == sourceIndex;
     // 点上方那四大钮时要**收起任务中心**，不能卡在别的页上没反应。
@@ -2045,8 +2044,7 @@ QWidget *MainWindowUI::setupInstancePage() {
             auto *modeLayout = new QHBoxLayout(modeRow);
             modeLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
             modeLayout->setSpacing(kFilterRowSpacing);
-            for (int i = 0; i < 3; ++i) {
-                const auto mode = static_cast<InstanceMode>(i);
+            for (const auto mode : {InstanceMode::Client, InstanceMode::Server}) {
                 auto *button = new QPushButton(instanceModeText(mode), modeRow);
                 button->setObjectName(instanceModeButtonName(mode));
                 button->setCheckable(true);
@@ -2056,7 +2054,7 @@ QWidget *MainWindowUI::setupInstancePage() {
                 // 那一套，和这一页别处的手感不一致（见 InstanceFilterButton 那段）。
                 instanceModeButtons.append(button);
             }
-            // 设计稿分段控件（客户端实例 / 服务端 / 预设）：一个容器包三段。
+            // 设计稿分段控件（客户端实例 / 服务端）。
             auto *segment = new QWidget(modeRow);
             auto *segmentLayout = new QHBoxLayout(segment);
             segmentLayout->setContentsMargins(3, 3, 3, 3);
@@ -2069,12 +2067,10 @@ QWidget *MainWindowUI::setupInstancePage() {
             newClientButton->setObjectName(newClientButtonName());
             newServerButton = new QPushButton(newServerText(), modeRow);
             newServerButton->setObjectName(newServerButtonName());
-            newPresetButton = new QPushButton(modeRow);
             Theme::markButton(newClientButton, Theme::ButtonKind::Accent);
             Theme::markButton(newServerButton, Theme::ButtonKind::Accent);
             modeLayout->addWidget(newClientButton);
             modeLayout->addWidget(newServerButton);
-            modeLayout->addWidget(newPresetButton);
             instance.right.layout->addWidget(modeRow);
         }
         // 焦点链：左栏底下那两颗按钮 → 这一排模式 → 搜索框。
@@ -2164,17 +2160,6 @@ QWidget *MainWindowUI::setupInstancePage() {
 
         instanceModeStack->addWidget(serverPage);  // 第 1 页 = 服务端
 
-        // ---- 第 2 页：预设----
-        //
-        // 只是一个**宿主**：整页的内容（列表 / 提取 / 计划）由 `PresetController` 建好塞进来。
-        // 这一层不 include 预设那一层，也不该知道它长什么样。
-        instancePresetPage = new QWidget(instanceModeStack);
-        instancePresetPage->setObjectName(instancePresetPageName());
-        auto *presetHostLayout = new QVBoxLayout(instancePresetPage);
-        presetHostLayout->setContentsMargins(0, 0, 0, 0);
-        presetHostLayout->setSpacing(0);
-        instanceModeStack->addWidget(instancePresetPage);  // 第 2 页 = 预设
-
         instance.right.layout->addWidget(instanceModeStack, 1);
         // 起手停在第 0 页（客户端实例）—— 顺带把那两颗按钮的勾摆正（`setInstanceMode()`
         // 是"停在哪一页 + 谁勾着"的唯一出处）。
@@ -2203,9 +2188,7 @@ QWidget *MainWindowUI::setupInstancePage() {
 
 void MainWindowUI::showInstanceFolderText() {
     if (instanceFolderLabel == nullptr) return;
-    const QString &text = instanceMode == InstanceMode::Preset   ? presetSubtitleText
-                          : instanceMode == InstanceMode::Server ? serverFolderText
-                                                                 : instanceFolderText;
+    const auto &text = instanceMode == InstanceMode::Server ? serverFolderText : instanceFolderText;
     instanceFolderLabel->setText(text);
     instanceFolderLabel->setToolTip(text);  // 路径被省略时，提示里是全文
 }
@@ -2222,32 +2205,6 @@ void MainWindowUI::setServerFolderText(const QString &text) {
     showInstanceFolderText();
 }
 
-void MainWindowUI::setPresetSubtitle(const QString &text) {
-    presetSubtitleText = text;
-    showInstanceFolderText();
-}
-
-void MainWindowUI::setPresetDetailVisible(bool visible) {
-    presetDetailVisible = visible;
-    if (!instanceModeStack) return;
-    auto *page = tabWidget->widget(instancesTabIndex());
-    if (!page) return;
-    const bool detail = instanceMode == InstanceMode::Preset && visible;
-    if (auto *header = page->findChild<QWidget *>(pageHeaderName(QStringLiteral("instance"))))
-        header->setVisible(!detail);
-    if (auto *modes = page->findChild<QWidget *>(instanceModeRowName()))
-        modes->setVisible(!detail);
-
-    // 只收放上边距，左右仍是整页那一档。
-    auto *workspace = instanceModeStack->parentWidget()->layout();
-    QMargins margins = workspace->contentsMargins();
-    margins.setTop(detail ? 0 : kSurfacePadding);
-    workspace->setContentsMargins(margins);
-    margins = page->layout()->contentsMargins();
-    margins.setTop(detail ? 0 : kPageMargin);
-    page->layout()->setContentsMargins(margins);
-}
-
 void MainWindowUI::setServerFormIntro(const QString &text) {
     if (serverFormIntroLabel != nullptr) {
         serverFormIntroLabel->setText(text);
@@ -2255,33 +2212,16 @@ void MainWindowUI::setServerFormIntro(const QString &text) {
 }
 
 void MainWindowUI::setInstanceMode(InstanceMode mode) {
-    if (navigationGuard && !navigationGuard()) {
-        const int current = instanceModeStack ? instanceModeStack->currentIndex() : 0;
-        for (int i=0;i<instanceModeButtons.size();++i)
-            if (instanceModeButtons[i]) instanceModeButtons[i]->setChecked(i==current);
-        return;
-    }
     const int index = static_cast<int>(mode);
     if (instanceModeStack == nullptr || index < 0 || index >= instanceModeStack->count()) {
         return;  // 界面没搭出来 / 越界：什么都不改（见头文件那段）
     }
-    // 三颗按钮的勾和停着的那一页**一起**改（这是这个函数存在的全部意义）。
+    // 两颗按钮的勾和停着的那一页**一起**改（这是这个函数存在的全部意义）。
     instanceModeStack->setCurrentIndex(index);
-    // Presets live in the selected game folder too (they serve that folder's instances),
-    // so the game folder pill stays visible in every mode.
-    if (auto *page = tabWidget->widget(instancesTabIndex())) {
-        if (auto *title = page->findChild<QLabel *>(pageTitleName(QStringLiteral("instance"))))
-            title->setText(mode==InstanceMode::Preset ? QCoreApplication::translate("MainWindowUI", "预设") : QCoreApplication::translate("MainWindowUI", "实例"));
-    }
-    if (groupInstanceButton) groupInstanceButton->setVisible(mode != InstanceMode::Preset);
-    // 导入整合包只在客户端 / 服务端标签露面，预设标签收起。
-    if (importModpackButton) importModpackButton->setVisible(mode != InstanceMode::Preset);
     newClientButton->setVisible(mode == InstanceMode::Client);
     newServerButton->setVisible(mode == InstanceMode::Server);
-    newPresetButton->setVisible(mode == InstanceMode::Preset);
     instanceMode = mode;
-    setPresetDetailVisible(presetDetailVisible);
-    // 页头路径行三个标签都有：换档只是换一份底稿。
+    // 页头显示当前模式的路径。
     showInstanceFolderText();
     for (int i = 0; i < instanceModeButtons.size(); ++i) {
         if (instanceModeButtons.at(i) != nullptr) {

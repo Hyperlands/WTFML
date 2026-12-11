@@ -755,7 +755,7 @@ void watchSaved(QWidget *root, const std::function<void()> &ping) {
     for (auto *combo : root->findChildren<QComboBox *>())
         QObject::connect(combo, &QComboBox::activated, combo, [ping](int) { ping(); });
     for (auto *button : root->findChildren<QAbstractButton *>())
-        if (button->isCheckable())
+        if (button->isCheckable() && !button->property("wtfmlFoldRow").toBool())
             QObject::connect(button, &QAbstractButton::clicked, button, [ping](bool) { ping(); });
     for (auto *slider : root->findChildren<QSlider *>()) {
         QObject::connect(slider, &QSlider::sliderReleased, slider, [ping] { ping(); });

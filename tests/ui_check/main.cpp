@@ -307,12 +307,12 @@ int main(int argc, char *argv[]) {
         // "Forge 那条上画着 NeoForge 的狐狸"，图标这东西没人会去逐条核对，只能靠这条钉住。
         const int iconSize = MainWindowUI::versionTreeIconSize();
         bool iconsWired = loaderTree != nullptr &&
-                          loaderTree->topLevelItemCount() == 8;
+                          loaderTree->topLevelItemCount() == MainWindowUI::modLoaderOptionTexts().size() + 1;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             QTreeWidgetItem *row = loaderTree->topLevelItem(i);
             const int id = row->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt();
             if (id < 0 || id == MainWindowUI::modLoaderNoneIndex()) {
-                continue;  // 「预设」「Fabric API」和「不装」各自有自己的图（分开验）
+                continue;  // 「Fabric API」和「不装」各自有自己的图（分开验）
             }
             const QIcon icon = row->icon(MainWindowUI::loaderTreeKeyColumn());
             iconsWired = iconsWired && !icon.isNull() &&
@@ -322,8 +322,8 @@ int main(int argc, char *argv[]) {
         check(iconsWired, "五条加载器上各是自己那个加载器的标志（图标和下标一一对应，没串行）",
               QStringLiteral("size=%1").arg(iconSize));
         const QIcon noneIcon =
-            loaderTree != nullptr && loaderTree->topLevelItemCount() == 8
-                ? loaderTree->topLevelItem(MainWindowUI::modLoaderNoneIndex() + 2)
+            loaderTree != nullptr && loaderTree->topLevelItemCount() == MainWindowUI::modLoaderOptionTexts().size() + 1
+                ? loaderTree->topLevelItem(MainWindowUI::modLoaderNoneIndex() + 1)
                       ->icon(MainWindowUI::loaderTreeKeyColumn())
                 : QIcon();
         check(!noneIcon.isNull() &&
@@ -1190,12 +1190,12 @@ int main(int argc, char *argv[]) {
     // 那棵树刚搭好时**一个子条目都没有**：版本列表要点开某一条加载器才去拉
     // （拉的过程和结果都由 MainWindow 灌，见 mw_check 那几节）。
     {
-        bool noChildren = loaderTree != nullptr && loaderTree->topLevelItemCount() == 8;
+        bool noChildren = loaderTree != nullptr && loaderTree->topLevelItemCount() == MainWindowUI::modLoaderOptionTexts().size() + 1;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             noChildren = noChildren && loaderTree->topLevelItem(i)->childCount() == 0;
         }
-        check(noChildren, "开局八条（五条加载器 + 隐藏的 Fabric API 行 + 预设行 + 隐藏的不装行）"
-                          "底下都是空的（版本列表要点开那条才去拉）");
+        check(noChildren, "开局七条（五条加载器、Fabric API 和纯原版）"
+                          "底下都是空的，由控制器填入");
     }
     // 两个占位串必须**都非空**：空串会让 QComboBox 在往空模型里插第一批数据时
     // 静默选中第 0 项（qcombobox.cpp:1753-1759）。界面初始值用"一个都没装"那一个。
@@ -1227,12 +1227,12 @@ int main(int argc, char *argv[]) {
                                     : QStringLiteral("<null>"));
         // 六条都点得动：这一组里没有"灰着不让人点"的条目 —— 用户点到哪条
         // 就是改用哪条（本启动器一次只装一个加载器，"不兼容"说的是不能同时装，
-        // 不是这一条点不得）。「预设」那一行点它开的是弹窗（P1），一样要可点。
-        bool allEnabled = loaderTree != nullptr && loaderTree->topLevelItemCount() == 8;
+        // 不是这一条点不得）。
+        bool allEnabled = loaderTree != nullptr && loaderTree->topLevelItemCount() == MainWindowUI::modLoaderOptionTexts().size() + 1;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             allEnabled = allEnabled && loaderTree->topLevelItem(i)->flags().testFlag(Qt::ItemIsEnabled);
         }
-        check(allEnabled, "八条顶层条目一律可点（没有灰着的那一条）");
+        check(allEnabled, "顶层条目初始化时可用");
     }
 
     std::printf("===== E2. 滚轮防护（行为验证） =====\n");

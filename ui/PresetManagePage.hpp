@@ -274,7 +274,6 @@ public:
 signals:
     void detailVisibilityChanged(bool visible);
     void editModsRequested(const QString &id);
-    void editOptionsRequested(const QString &id);
     void editSectionRequested(const QString &id, int section);
     /// 用户在左栏选了一份。
     void presetSelected(const QString &id);

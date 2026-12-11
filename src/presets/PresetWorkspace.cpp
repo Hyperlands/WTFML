@@ -191,7 +191,7 @@ EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &inpu
                     key.contains('\r') || val.contains('\n') || val.contains('\r') ||
                     keys.contains(key) || !object.value("value").isString() ||
                     ((section.kind == SectionKind::VanillaKeys) != key.startsWith("key_"))) {
-                    result.problem = QCoreApplication::translate("PresetWorkspace", "设置键不能为空或重复；按键请放在按键页，数值中不能含换行。");
+                    result.problem = QCoreApplication::translate("PresetWorkspace", "预设包含格式不正确或重复的游戏选项或按键。");
                     return result;
                 }
                 keys.insert(key);

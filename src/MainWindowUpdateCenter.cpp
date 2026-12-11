@@ -121,19 +121,13 @@ bool MainWindow::saveUpdatePolicy() {
 void MainWindow::setInstanceMode(MainWindowUI::InstanceMode mode) {
     if (m_ui != nullptr) {
         m_ui->setInstanceMode(mode);  // 停在哪一页 + 谁勾着（唯一出处）
-        // 预设编辑器里取消离开时界面留在原页：这边也不换档，免得记下的模式和看到的那页对不上。
-        if (QStackedWidget *stack = m_ui->getInstanceModeStack();
-            stack != nullptr && stack->currentIndex() != static_cast<int>(mode))
-            return;
     }
     m_instanceMode = mode;
     if (mode == MainWindowUI::InstanceMode::Server) {
         // 切到服务端那一页时顺手重扫一遍：盘上那个 servers/ 可能刚被别的东西动过
         // （用户在资源管理器里删了一个、或者拖进来一个装好的）。
         refreshServerList();
-    } else if (mode == MainWindowUI::InstanceMode::Preset && m_presetController != nullptr) {
-        // 预设那一页是常驻的，切过来时刷新一遍（列表 / 实例下拉框都可能刚变过）。
-        m_presetController->open();
+
     }
 }
 

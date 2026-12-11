@@ -192,6 +192,7 @@ set(HEADER_FILES
     src/launcher/VersionInheritance.hpp
     src/auth/AuthManager.hpp
     src/auth/AccountStore.hpp
+    src/auth/AuthlibClient.hpp
     src/auth/SkinApi.hpp
     src/auth/TokenStore.hpp
     src/util/SecretProtector.hpp
@@ -589,6 +590,7 @@ set(SOURCE_FILES
     src/launcher/VersionInheritance.cpp
     src/auth/AuthManager.cpp
     src/auth/AccountStore.cpp
+    src/auth/AuthlibClient.cpp
     src/auth/SkinApi.cpp
     src/auth/TokenStore.cpp
     src/util/SecretProtector.cpp
@@ -848,6 +850,7 @@ set(SOURCE_FILES
     src/tools/ArmorTrim.cpp
     src/controllers/ArmorTrimPreviewController.cpp
     ui/AccountSkinDialog.cpp
+    ui/AuthlibLoginPrompt.cpp
     ui/GameLogWindow.cpp
     # 运行输出共用模型：上面那一窗和 ServerConsolePage 都直接用它。
     ui/RuntimeOutputModel.cpp

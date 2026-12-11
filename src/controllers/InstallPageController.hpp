@@ -20,10 +20,6 @@
  * * 名字合不合法、盘上有没有重名，判据在 `InstanceFiles::validateDirName()` 与
  *   `AppPaths::versionDir()`（这一层只用结论）。
  *
- * 「实例预设」那一行也在这一层：四类里各选了哪一份（`m_presetChoices`）、点它开的那张
- * 弹窗、以及那一行第二行小字的摘要。下载收尾那一头（"这一次安装已经排上的预设"，
- * 跟着下载走）不在这里 —— 它在 `DownloadCompletionController`：那是另一件事，写它的是
- * 三处（安装按钮 / 断点续装 / 升级那一趟），读它的是收尾那一发。
  */
 
 #pragma once
@@ -33,7 +29,7 @@
 #include "manage/VersionManager.hpp"
 #include "tasks/TaskId.hpp"
 #include "MainWindowUI.hpp"
-#include "PresetController.hpp"
+#include <QVariant>
 
 #include <QHash>
 #include <QList>
@@ -82,6 +78,7 @@ public:
         /// 这一趟排上的预设（id + 装完要不要再问一次覆盖）与各自的指纹。
         QList<QPair<QString, bool>> pendingPresets;
         QMap<QString, QString> presetFingerprints;
+        QVariantMap gameDefaults;
         /// 跑加载器安装器的 Java；空 = 由 `enqueueInstall()` 自己静默选（`resolveInstallerJava()`）。
         QString installerJava;
     };
@@ -142,7 +139,7 @@ public:
     /// 排到这一趟安装时执行（参数在点击时已定死）。
     void startInstall(Tasks::TaskId task, const QString &name, const QString &gameVersion, int loaderIndex,
                       const QString &pinned, const QString &installerJava,
-                      const QList<QPair<QString, bool>> &pending, const QMap<QString, QString> &fingerprints,
+                      const QList<QPair<QString, bool>> &pending, const QMap<QString, QString> &fingerprints, const QVariantMap &defaults,
                       const QString &gameRoot, bool existedAtClick,
                       const QList<VersionManager::ResourceFile> &instanceFiles = {});
     /// 上面那一挑的**不弹窗**版本：同上，但失败时只写日志 + 把原因写进 @p problem。
@@ -203,21 +200,6 @@ public:
     void setPinnedLoaderVersion(int loaderIndex, const QString &version) {
         m_chosenVersion.insert(loaderIndex, version);
     }
-    /// 点「预设」那一行：开那张紧凑弹窗（**不跳页**）。
-    ///
-    /// 弹窗里改的只落在本地草稿上：取消 / 「前往预设管理」都不写 `m_presetChoices`
-    /// （取消不丢安装配置）。只有点「确定选择」才整张表按弹窗里那几项重建。
-    void openPresetPicker();
-    /// 把「预设」那一行第二行小字刷成当前的摘要（「未选择」/「已选择 N 类」）。
-    /// **唯一出处** —— 进安装页、弹窗点确定、装完一单之后都走它。
-    void updatePresetSummary();
-    /// 现在四类里选中了哪几份（只含非空 id，按四类的次序）。
-    ///
-    /// **含各类的默认项**：用户没在弹窗里表过态的那一类，用 `PresetController::
-    /// categoryDefaultsInEffect()` 给的默认；表过态（哪怕选的是"不使用预设"）就听用户的。
-    /// 摘要那句话和点「安装」时摊开的那份计划都读这一份 —— 两处必须是同一份答案。
-    QList<QPair<QString, QString>> currentPresetSelections() const;
-
     /// 这份要装的实例默认叫什么（目录名的形状 `1.18.2-Forge_40.3.12`）。
     /// Fabric API 选哪一版**不进**默认名。
     QString defaultInstanceName() const;
@@ -244,8 +226,6 @@ public:
 private:
     /// 那棵树里某一条加载器的条目；找不到回 nullptr。
     QTreeWidgetItem *loaderItem(int loaderIndex) const;
-    /// 那棵树里「预设」那一行（`UserRole == installPresetRowRole()`）；找不到回 nullptr。
-    QTreeWidgetItem *presetRowItem() const;
     /// 那棵树里「Fabric API」那一行；找不到回 nullptr。
     QTreeWidgetItem *fabricApiRowItem() const;
     /// 进安装页时问 Fabric API 的版本列表（游戏版本没定就不问）。
@@ -268,15 +248,6 @@ private:
     QHash<int, QString> m_chosenVersion;
     /// 用户**自己改过**名称框没有。改过之后默认名就不再跟着加载器变。
     bool m_nameTouched = false;
-    /// 「预设」那一行：四类**各一格**（key = `Presets::presetCategoryKey()` 的串，
-    /// value = 预设 id）。
-    ///
-    /// ★ **键在 = 用户在弹窗里表过态**：值是空串 = 他明确说"这一类不要"；
-    /// 键不在 = 没表过态 ⇒ 这一类跟着它的**默认项**走（`categoryDefaultsInEffect()`）。
-    /// 只有点「确定选择」时才整张表重建 —— 取消、点「前往预设管理」都不动它。
-    /// **不跟着翻页重置**：换一个版本再看一眼，不该让他已经挑好的那几类悄悄没了。
-    QMap<QString, QString> m_presetChoices;
-
     FabricApiState m_fabricApiState = FabricApiState::Fetching;
     /// 这一页那份 Fabric API 列表（新的在前）。
     QList<ResourceCatalog::VersionEntry> m_fabricApiVersions;

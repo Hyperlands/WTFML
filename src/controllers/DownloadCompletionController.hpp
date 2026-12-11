@@ -35,6 +35,7 @@
 #include <QPair>
 #include <QList>
 #include <QString>
+#include <QVariant>
 
 class MainWindow;
 
@@ -48,7 +49,7 @@ public:
 
     /// 这一趟安装排上了什么（点「安装」/ 断点续装 / 升级那一趟各写一次）。
     void begin(const QString &instanceId, const QList<QPair<QString, bool>> &presets,
-               const QMap<QString, QString> &fingerprints);
+               const QMap<QString, QString> &fingerprints, const QVariantMap &gameDefaults = {});
     /// 什么都没排上（下一次安装不该继承这一次的）。
     void clear();
 
@@ -56,7 +57,10 @@ public:
     const QList<QPair<QString, bool>> &presets() const { return m_pendingPresets; }
     const QMap<QString, QString> &fingerprints() const { return m_fingerprints; }
 
+    const QVariantMap &gameDefaults() const { return m_gameDefaults; }
+
 private:
+    QVariantMap m_gameDefaults;
     MainWindow &m_owner;
     QList<QPair<QString, bool>> m_pendingPresets;
     QString m_pendingInstance;

@@ -443,7 +443,10 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
         const auto buttonRow = [page, addStaticWidget, commandWidth](const QList<QPushButton *> &buttons) {
             auto *rowHost = new QWidget(page);
             rowHost->setObjectName(QStringLiteral("instanceMaintenanceActionRow"));
-            // 每颗都是 commandWidth，排不下就折行（缩窄会裁掉英文长标签）。
+            int rowWidth = commandWidth;
+            for (auto *button : buttons)
+                if (button) rowWidth = qMax(rowWidth, button->fontMetrics().horizontalAdvance(button->text()) + 32);
+            // 同排按钮等宽，排不下就折行。
             auto *row = new FlowLayout(8, 8);
             rowHost->setLayout(row);
             addStaticWidget(rowHost);
@@ -459,7 +462,7 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                 if (button->property("wtfmlButtonKind").toString().isEmpty())
                     Theme::markButton(button, Theme::ButtonKind::Neutral);
                 button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-                button->setFixedSize(commandWidth, actionButtonHeight());
+                button->setFixedSize(rowWidth, actionButtonHeight());
                 row->addWidget(button);
                 button->show();
             }
@@ -474,11 +477,19 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             buttonRow({findChild<QPushButton *>(createSnapshotButtonName()),
                        findChild<QPushButton *>(restoreSnapshotButtonName()),
                        findChild<QPushButton *>(QStringLiteral("inspectRecoveryButton"))});
+            section(tr("默认键位与选项"));
+            const auto defaultButton = [this, page](const QString &text, const QString &name, GameDefaultsAction operation) {
+                auto *button = new QPushButton(text, page);
+                button->setObjectName(name);
+                connect(button, &QPushButton::clicked, this, [this, operation] { emit gameDefaultsRequested(operation); });
+                return button;
+            };
+            buttonRow({defaultButton(tr("存为默认键位"), QStringLiteral("instanceSaveDefaultKeys"), GameDefaultsAction::SaveKeys),
+                       defaultButton(tr("使用默认键位"), QStringLiteral("instanceUseDefaultKeys"), GameDefaultsAction::UseKeys)});
+            buttonRow({defaultButton(tr("存为默认选项"), QStringLiteral("instanceSaveDefaultOptions"), GameDefaultsAction::SaveOptions),
+                       defaultButton(tr("使用默认选项"), QStringLiteral("instanceUseDefaultOptions"), GameDefaultsAction::UseOptions)});
             section(tr("复制与导出"));
-            auto *preset = new QPushButton(tr("另存为预设"), page);
-            preset->setObjectName("instanceExportPresetButton");
-            connect(preset, &QPushButton::clicked, this, &InstanceSettingsDialog::exportPresetRequested);
-            buttonRow({findChild<QPushButton *>(copyButtonName()), findChild<QPushButton *>(exportButtonName()), preset});
+            buttonRow({findChild<QPushButton *>(copyButtonName()), findChild<QPushButton *>(exportButtonName())});
             section(tr("删除实例"));
             buttonRow({findChild<QPushButton *>(deleteButtonName())});
             layout->addStretch(1);

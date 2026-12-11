@@ -306,9 +306,6 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
     // 建过之后按 id 保留当前选择）。**不能只在切到「预设」那一档时灌**：用户切到别的
     // 顶栏页之后后台装好了一份实例，再切回来时模式行还停在「预设」上，`open()` 不会被
     // 叫到 —— 下拉框里就少那一份，用户以为没装上。
-    if (m_presetController != nullptr) {
-        m_presetController->refreshInstances();
-    }
     updateHomeRecent();
 }
 
