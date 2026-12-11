@@ -528,12 +528,29 @@ QString AuthlibClient::ensureAgentJar(QNetworkAccessManager *manager, QString *e
         }
     }
 
-    const QUrl url(QStringLiteral("https://github.com/yushijinhun/authlib-injector/releases/download/v%1/"
-                                  "authlib-injector-%1.jar")
-                       .arg(agentVersion()));
+    // 下载地址是 GitHub 的 release 资源，会 302 到 objects.githubusercontent.com。
+    // QNetworkAccessManager 一般会自己跟，但「跟不跟」取决于它的重定向策略，而这条路的
+    // 失败样式（一句 HTTP 302）对用户毫无信息量 —— 这里自己跟，最多 3 跳，只收 https。
+    QUrl url(QStringLiteral("https://github.com/yushijinhun/authlib-injector/releases/download/v%1/"
+                            "authlib-injector-%1.jar")
+                 .arg(agentVersion()));
     // 350 KB 的文件：15 秒的默认超时对国内网络偏紧，这里放到 60 秒。
-    const HttpClient::Reply reply =
-        HttpClient::send(manager, url, HttpClient::Verb::Get, {}, {}, {}, 60 * 1000);
+    HttpClient::Reply reply;
+    for (int hop = 0; hop < 4; ++hop) {
+        reply = HttpClient::send(manager, url, HttpClient::Verb::Get, {}, {}, {}, 60 * 1000);
+        if (reply.networkError.isEmpty() && reply.status >= 300 && reply.status < 400) {
+            const QByteArray location = headerValue(reply, QByteArrayLiteral("Location"));
+            if (!location.isEmpty()) {
+                const QUrl next = url.resolved(QUrl(QString::fromUtf8(location)));
+                if (next.scheme() != QLatin1String("https")) {
+                    return fail(tr("下载 authlib-injector 失败：跳转到了非 HTTPS 地址。"));
+                }
+                url = next;
+                continue;
+            }
+        }
+        break;
+    }
     if (!reply.networkError.isEmpty()) {
         return fail(tr("下载 authlib-injector 失败：%1").arg(reply.networkError));
     }
