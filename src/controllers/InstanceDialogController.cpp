@@ -1,5 +1,6 @@
 #include "controllers/PresetController.hpp"
 #include "presets/PresetModInstaller.hpp"
+#include <algorithm>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include "InstanceDialogController.hpp"
@@ -1338,6 +1339,26 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 searchTexts->insert(id, texts);
             }
         }
+        // 目标实例和实例页 / 主页选择器同一套权重：收藏优先，其次最近启动，
+        // 同组内最近启动越新越靠前。`currentFolderInstancePickerRows()` 已经是
+        // 「实例页那几行」的唯一出处，这里只借它算名次，不另写一套收藏 / 历史判断。
+        QList<MainWindowUI::HomePickerInstance> ordered =
+            m_owner->currentFolderInstancePickerRows(QString());
+        std::stable_sort(ordered.begin(), ordered.end(),
+                         [](const auto &a, const auto &b) {
+                             if (a.favorite != b.favorite) return a.favorite;
+                             if (a.recent != b.recent) return a.recent;
+                             return a.recent && a.recentRank < b.recentRank;
+                         });
+        QHash<QString, int> rank;
+        for (int i = 0; i < ordered.size(); ++i) rank.insert(ordered.at(i).id, i);
+        const int fallback = int(rank.size());
+        std::stable_sort(targets.begin(), targets.end(),
+                         [&rank, fallback](const auto &a, const auto &b) {
+                             const int left = rank.value(a.second, fallback);
+                             const int right = rank.value(b.second, fallback);
+                             return left < right;
+                         });
         return targets;
     };
     const auto buildTransferPlan = [this, &targetId](const QString &key, const QString &otherId) {
