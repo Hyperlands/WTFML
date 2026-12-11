@@ -1434,7 +1434,8 @@ bool AuthManager::resolveAuthlibServer(const QString &serverInput, AuthlibServer
     return AuthlibClient::resolveServer(m_networkManager, serverInput, out, errorMessage, failure);
 }
 
-bool AuthManager::prepareAuthlibAgent(const AuthlibServer &server, QString *errorMessage) {    const QString jar = AuthlibClient::ensureAgentJar(m_networkManager, errorMessage);
+bool AuthManager::prepareAuthlibAgent(const AuthlibServer &server, QString *errorMessage) {
+    const QString jar = AuthlibClient::ensureAgentJar(m_networkManager, errorMessage);
     if (jar.isEmpty()) {
         m_authlibAgentArgs.clear();
         return false;

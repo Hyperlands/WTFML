@@ -107,7 +107,7 @@ public:
                          const AuthlibSession &session, bool *valid,
                          QString *error = nullptr, Failure *failure = nullptr);
 
-    /// POST `/authserver/invalidate`：尽力而为（删除账号 / 重新登录时调），失败只记日志。
+    /// POST `/authserver/invalidate`：尽力而为（登录成功但凭据没能落盘时调），失败只记日志。
     static void invalidate(QNetworkAccessManager *manager, const AuthlibServer &server,
                            const AuthlibSession &session);
 
