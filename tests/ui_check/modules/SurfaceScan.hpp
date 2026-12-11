@@ -14,8 +14,12 @@
 #pragma once
 
 #include "Animations.hpp"
+#include "Theme.hpp"
 
 #include <QAbstractButton>
+#include <QAbstractSpinBox>
+#include <QPushButton>
+#include <QToolButton>
 #include <QAbstractItemModel>
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
@@ -434,4 +438,122 @@ inline QString findingSummary(const QList<SurfaceFinding> &findings) {
     return parts.join(QLatin1Char(' '));
 }
 
+// ---------------------------------------------------------------------------
+// 控件高度：全应用只有 Theme 给的那几档，页面不写高度数字。
+//   · 输入框 / 下拉框 / 数字框 = `Theme::inputHeight()`；
+//   · 分段条容器（`Theme::markSegmented()`）= `Theme::inputHeight()`，和输入框齐平；段本身归容器管；
+//   · 筛选片（`Theme::markChipShape()`，属性 wtfmlChip）= `Theme::actionHeight()`；
+//   · 图标档按钮（`Theme::markIconButton()`）= `Theme::iconButtonSide()`；
+//   · 其余按钮 ∈ { actionHeight(), primaryActionHeight() }。
+// 不在这几档里的，只能在 heightException() 登记，每条一句理由。
+// ---------------------------------------------------------------------------
+
+/// 高度例外的唯一登记处。键是 objectName、`前缀*`（objectName 以它开头），或 `prop:<动态属性名>`
+/// （这一类控件都挂着这个属性、值为真或非空）。值是理由，空 = 没登记。只许人看过再加。
+inline QString heightException(QWidget *widget) {
+    static const QList<QPair<QString, QString>> reasons = {
+        // ---- 不是动作按钮那一档的按钮类（按属性认一整类）
+        {QStringLiteral("prop:wtfmlCrumb"), QStringLiteral("面包屑返回钮，跟 30 高的面包屑行走")},
+        {QStringLiteral("prop:wtfmlComboTrigger"),
+         QStringLiteral("下载页页头的下拉触发胶囊与刷新圆钮，和页头标题同排，收小一档")},
+        {QStringLiteral("prop:wtfmlFoldRow"), QStringLiteral("折叠行：整行可点的分组标题，不是按钮")},
+        {QStringLiteral("prop:wtfmlQuickCardSize"), QStringLiteral("主页快速启动卡片，卡片高度见 kHomeTileHeight")},
+        {QStringLiteral("prop:wtfmlHeroStart"), QStringLiteral("主页启动区压在风景上的主操作，用户认可过的外形")},
+        {QStringLiteral("prop:wtfmlHeroSquare"), QStringLiteral("主页启动区旁的方钮，和启动主操作同高")},
+        {QStringLiteral("prop:wtfmlAccountHeader"), QStringLiteral("主页右上账号胶囊，带头像")},
+        {QStringLiteral("prop:wtfmlSwatchColor"), QStringLiteral("色块：尺寸跟所在色板走，不是按钮")},
+        {QStringLiteral("toolboxCell_*"), QStringLiteral("工具箱目录卡片：图标 + 名称两行")},
+        {QStringLiteral("groupMenuAction*"),
+         QStringLiteral("浮层菜单行：上下左右内边距都是 6（用户要的），高度随字")},
+        {QStringLiteral("addFolderButton"), QStringLiteral("文件夹浮层底部那一行动作，长相跟菜单行走")},
+        // ---- 自有外形、用户认可过的界面
+        {QStringLiteral("hudInput"), QStringLiteral("HUD 输入条：胶囊自有外形，不套输入框盒模型")},
+        {QStringLiteral("agentApiKeyRevealButton"), QStringLiteral("密钥框右端的显示 / 隐藏钮，贴着输入框")},
+        {QStringLiteral("agentSessionsButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
+        {QStringLiteral("agentNewSessionButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
+        {QStringLiteral("agentMoreButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
+        {QStringLiteral("agentApiSettingsButton"), QStringLiteral("智能体顶行图标钮，和顶行 36 高的胶囊同高")},
+        {QStringLiteral("agentPermissionButton"), QStringLiteral("智能体输入岛上的权限档胶囊，自有外形")},
+        {QStringLiteral("agentInstanceLockChip"), QStringLiteral("智能体输入岛上的实例胶囊，自有外形")},
+        {QStringLiteral("agentApiWarnChip"), QStringLiteral("智能体顶行的未配置提示胶囊，自有外形")},
+    };
+    const QString name = widget->objectName();
+    for (const auto &[key, reason] : reasons) {
+        if (key.startsWith(QLatin1String("prop:"))) {
+            const QVariant v = widget->property(key.mid(5).toLatin1().constData());
+            if (v.isValid() && (v.typeId() == QMetaType::Bool ? v.toBool() : !v.toString().isEmpty())) return reason;
+        } else if (key.endsWith(QLatin1Char('*')) ? name.startsWith(key.chopped(1)) : name == key) {
+            return reason;
+        }
+    }
+    return QString();
+}
+
+
+/// 扫 @p root 下看得见的输入框 / 下拉框 / 数字框 / 按钮的外高。不合档的记 `control-height`，
+/// 登记过的记 `exempt`（不计数）。设 WTFML_HEIGHT_DUMP=1 时把每一件都打出来。
+inline QList<SurfaceFinding> scanControlHeights(QWidget *root, const QString &surface = QString()) {
+    QList<SurfaceFinding> out;
+    if (root == nullptr) return out;
+    const bool dump = qEnvironmentVariableIsSet("WTFML_HEIGHT_DUMP");
+    for (QWidget *w : root->findChildren<QWidget *>()) {
+        if (!w->isVisible() || w->width() <= 0) continue;
+        // 下拉框 / 数字框里那个编辑框、输入框里的放大镜与清除钮、列表与表格单元格里的编辑器和
+        // 行内按钮：高度归宿主管。
+        bool hosted = false;
+        for (QWidget *p = w->parentWidget(); p != nullptr && p != root->parentWidget(); p = p->parentWidget()) {
+            if (qobject_cast<QComboBox *>(p) || qobject_cast<QAbstractSpinBox *>(p) || qobject_cast<QLineEdit *>(p) ||
+                qobject_cast<QAbstractItemView *>(p) || p->property("wtfmlSegmented").toBool()) {
+                hosted = true;
+                break;
+            }
+        }
+        if (hosted) continue;
+        QString what;
+        QList<int> allowed;
+        if (qobject_cast<QLineEdit *>(w) || qobject_cast<QComboBox *>(w) || qobject_cast<QAbstractSpinBox *>(w)) {
+            what = QStringLiteral("input");
+            allowed = {Theme::inputHeight()};
+        } else if (w->property("wtfmlSegmented").toBool()) {
+            what = QStringLiteral("segmented");
+            allowed = {Theme::inputHeight()};
+        } else if (w->property("wtfmlChip").toBool()) {
+            what = QStringLiteral("chip");
+            allowed = {Theme::actionHeight()};
+        } else if ((qobject_cast<QPushButton *>(w) || qobject_cast<QToolButton *>(w)) &&
+                   w->property("wtfmlButtonSize").toString() == Theme::iconButtonSizeValue()) {
+            what = QStringLiteral("icon");
+            allowed = {Theme::iconButtonSide()};
+        } else if (qobject_cast<QPushButton *>(w) || qobject_cast<QToolButton *>(w)) {
+            what = QStringLiteral("button");
+            allowed = {Theme::actionHeight(), Theme::primaryActionHeight()};
+        } else {
+            continue;
+        }
+        const int h = w->height();
+        const bool ok = allowed.contains(h);
+        const QString reason = ok ? QString() : heightException(w);
+        if (dump) {
+            auto *button = qobject_cast<QAbstractButton *>(w);
+            std::printf("     HEIGHT %-9s %3d %-4s %-22s %-34s %s  %s\n", qPrintable(what), h,
+                        ok ? "ok" : (reason.isEmpty() ? "BAD" : "exc"), qPrintable(classNameOf(w)),
+                        qPrintable(labelOf(w)), qPrintable(surface), button ? qPrintable(button->text()) : "");
+        }
+        if (ok) continue;
+        SurfaceFinding finding;
+        finding.kind = reason.isEmpty() ? QStringLiteral("control-height") : QStringLiteral("exempt");
+        finding.cls = classNameOf(w);
+        finding.name = labelOf(w);
+        QStringList want;
+        for (int a : allowed) want << QString::number(a);
+        finding.detail = reason.isEmpty()
+                             ? QStringLiteral("%1 高 %2，应为 %3（页面别写高度；真要不同在 heightException() 登记）")
+                                   .arg(what).arg(h).arg(want.join(QLatin1Char('/')))
+                             : QStringLiteral("%1 高 %2：%3").arg(what).arg(h).arg(reason);
+        out.append(finding);
+    }
+    return out;
+}
+
 }  // namespace SurfaceScan
+

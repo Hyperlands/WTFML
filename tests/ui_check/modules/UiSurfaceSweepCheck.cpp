@@ -6,7 +6,10 @@
 // 再弹出来的提示卡、对话框、向导步骤、浮层大多不在清单里。
 //
 // 本模块是守卫：扫出「计入的残留」就判失败（退出码 1），并在输出里点名表面、控件、类别。
-// 例外只有 `SurfaceScan.hpp` 的 `checkBoxException()` 一处，每条带一句理由。
+// 例外只在 `SurfaceScan.hpp` 登记：复选框走 `checkBoxException()`，控件高度走 `heightException()`，
+// 每条带一句理由。
+//   · 控件高度：输入框 / 筛选片 / 分段条 / 按钮只认 Theme 那几档（`scanControlHeights()`）；
+//     设 WTFML_HEIGHT_DUMP=1 把每个表面上每一件的高度打出来。
 //   · 每个表面拍一张 900×620、出厂默认主题（暮色雪山 dark）的样张；
 //   · 扫出「还长着 Qt 默认样子」的控件，按类别计数；
 //   · 设 WTFML_SURFACE_SHOTS=<目录> 时写样张与 surfaces.tsv / findings.tsv。
@@ -24,6 +27,7 @@
 #include "AccountSkinDialog.hpp"
 #include "ActivityPopover.hpp"
 #include "AgentMcpPage.hpp"
+#include "AgentPage.hpp"
 #include "AgentSettingsPage.hpp"
 #include "ChromeDialog.hpp"
 #include "ConfigFileEditorPage.hpp"
@@ -69,6 +73,8 @@
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
@@ -87,6 +93,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <tuple>
 
 namespace {
 
@@ -149,6 +156,7 @@ public:
         }
         rec.findings = SurfaceScan::scanWidgets(root);
         rec.findings += SurfaceScan::probePageTransitions(root, m_app);
+        rec.findings += SurfaceScan::scanControlHeights(root, key);
         // 只报告：设了样张目录才量，量完单独写一张表，不进 rec.findings。
         if (!m_shotDir.isEmpty()) rec.textFits = SurfaceScan::scanTextFit(root, m_english);
         pump();
@@ -355,6 +363,14 @@ int UiSurfaceSweepCheck(QApplication &app) {
                  QStringLiteral("主窗口 → 左侧导航「实例管理」"), QStringLiteral("ui/MainWindowUI.cpp"),
                  QStringLiteral("ui-review-shots"), ui.getTabWidget()->widget(MainWindowUI::instancesTabIndex()),
                  &window);
+    // 同一页切到「服务端」：筛选片 + 搜索框那一排（空列表）。
+    ui.setInstanceMode(MainWindowUI::InstanceMode::Server);
+    pump();
+    sweep.record(QStringLiteral("instances-servers"), QStringLiteral("实例管理·服务端"),
+                 QStringLiteral("主窗口 → 实例管理 → 顶上「服务端」"), QStringLiteral("ui/MainWindowUI.cpp"), QString(),
+                 ui.getTabWidget()->widget(MainWindowUI::instancesTabIndex()), &window);
+    ui.setInstanceMode(MainWindowUI::InstanceMode::Client);
+    pump();
 
     ui.getTabWidget()->setCurrentIndex(MainWindowUI::downloadTabIndex());
     for (int row : {MainWindowUI::downloadCategoryGameIndex(), MainWindowUI::downloadCategoryModIndex(),
@@ -404,6 +420,37 @@ int UiSurfaceSweepCheck(QApplication &app) {
     sweep.record(QStringLiteral("agent"), QStringLiteral("智能体"), QStringLiteral("主窗口 → 左侧导航「智能体」"),
                  QStringLiteral("ui/AgentPage.cpp"), QStringLiteral("ui-review-shots"),
                  ui.getTabWidget()->widget(MainWindowUI::agentTabIndex()), &window);
+    // 会话抽屉（左栏搜索框）+ 顶行标题就地改名：输入框高度也归 inputHeight() 管。
+    QWidget *agentTab = ui.getTabWidget()->widget(MainWindowUI::agentTabIndex());
+    auto *agentPage = qobject_cast<AgentPage *>(agentTab);
+    if (agentPage == nullptr) agentPage = agentTab->findChild<AgentPage *>();
+    if (agentPage != nullptr) {
+        AgentView::SessionMeta meta;
+        meta.id = QStringLiteral("s0");
+        meta.title = QStringLiteral("显卡驱动排查");
+        meta.updatedAt = QDateTime::currentDateTimeUtc();
+        agentPage->setSessions({meta});
+        agentPage->setCurrentSession(meta.id);
+        agentPage->openSessionDrawer();
+        pump();
+        if (auto *title = agentPage->findChild<QLabel *>(QStringLiteral("agentSessionTitle"))) {
+            const QPointF at(4, title->height() / 2.0);
+            QMouseEvent release(QEvent::MouseButtonRelease, at, title->mapToGlobal(at), Qt::LeftButton, Qt::NoButton,
+                                Qt::NoModifier);
+            QApplication::sendEvent(title, &release);
+        }
+        pump();
+        sweep.record(QStringLiteral("agent-sessions"), QStringLiteral("智能体·会话抽屉与标题改名"),
+                     QStringLiteral("主窗口 → 智能体 → 会话按钮 / 点顶行会话标题"),
+                     QStringLiteral("ui/AgentPageSessions.cpp"), QString(),
+                     ui.getTabWidget()->widget(MainWindowUI::agentTabIndex()), &window);
+        if (auto *edit = agentPage->findChild<QLineEdit *>(QStringLiteral("agentTitleRenameEdit"))) {
+            QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(edit, &esc);
+        }
+        agentPage->closeSessionDrawer(false);
+        pump();
+    }
 
     ui.openToolboxTab();
     if (QWidget *host = ui.toolboxTab(); host != nullptr && host->layout() != nullptr) {
@@ -812,11 +859,25 @@ int UiSurfaceSweepCheck(QApplication &app) {
         one.sectionCount = 3;
         one.isDefault = true;
         presets.append(one);
+        // 再摆两类，列表上方的分类筛选片才不止一颗。
+        for (const auto &[id, name, key, text] :
+             {std::tuple{"p-keys", "常用按键", "keybinds", "按键绑定"}, std::tuple{"p-shader", "光影套装", "shaders", "光影包"}}) {
+            PresetManagePage::PresetItem item;
+            item.id = QString::fromLatin1(id);
+            item.name = QString::fromUtf8(name);
+            item.categoryKey = QString::fromLatin1(key);
+            item.categoryText = QString::fromUtf8(text);
+            presets.append(item);
+        }
         page.setPresets(presets, {}, one.id);
         overlayDialog(QStringLiteral("preset-manage"), QStringLiteral("预设管理"),
                       QStringLiteral("主窗口 → 实例管理 → 「预设管理」"),
                       QStringLiteral("ui/PresetManagePage.cpp"), QString(), &page, QStringLiteral("预设管理"),
                       [&] {
+                          // 列表那一页（分类筛选片 + 搜索框），再点进详情。
+                          sweep.record(QStringLiteral("preset-manage-list"), QStringLiteral("预设管理·列表"),
+                                       QStringLiteral("主窗口 → 实例管理 → 「预设」"),
+                                       QStringLiteral("ui/PresetManagePage.cpp"), QString(), &page, &window);
                           page.enableEditorTabs();
                           if (auto *catalog = page.findChild<QTreeWidget *>(PresetManagePage::presetListName());
                               catalog && catalog->currentItem()) {
@@ -913,9 +974,12 @@ int UiSurfaceSweepCheck(QApplication &app) {
         header.openUrl = QStringLiteral("https://modrinth.com/mod/sodium");
         header.nameToCopy = QStringLiteral("Sodium");
         page.setHeader(header);
-        page.setChips({{QString(), QStringLiteral("全部")}, {QStringLiteral("1.21.4"), QStringLiteral("1.21.4")},
-                       {QStringLiteral("1.20.1"), QStringLiteral("1.20.1")}},
-                      QString());
+        // 版本片按真实热门模组的量摆（十几颗、要折行），看一整片筛选片的分量。
+        QList<ResourceDetail::Chip> chips{{QString(), QStringLiteral("全部")}};
+        for (const char *version : {"1.21.4", "1.21.3", "1.21.1", "1.21", "1.20.6", "1.20.4", "1.20.2", "1.20.1",
+                                    "1.19.4", "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.12.2"})
+            chips.append({QString::fromLatin1(version), QString::fromLatin1(version)});
+        page.setChips(chips, QString());
         ResourceDetail::Group group;
         group.title = QStringLiteral("Fabric 1.21.4");
         ResourceDetail::Row row;
@@ -1442,7 +1506,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
 
     sweep.writeReports();
 
-    // 守卫：计入的残留必须是 0。例外只认 SurfaceScan.hpp 的 checkBoxException()，
+    // 守卫：计入的残留必须是 0。例外只认 SurfaceScan.hpp 的 checkBoxException() / heightException()，
     // 那里每条都带一句理由；kind = exempt 的条目不计数。
     QMap<QString, int> kindCounts;
     QList<SurfaceRecord> withFindings;
@@ -1483,9 +1547,9 @@ int UiSurfaceSweepCheck(QApplication &app) {
     }
     if (!shotDir.isEmpty()) std::printf("样张与清单：%s\n", qPrintable(shotDir));
 
-    // 有新残留就红。例外不能在这里长：只认 SurfaceScan::checkBoxException()，每条带理由。
+    // 有新残留就红。例外不能在这里长：只认 SurfaceScan 的 checkBoxException() / heightException()，每条带理由。
     if (!residue.isEmpty()) {
-        std::printf("\nFAIL 计入的残留 %d 处（修掉，或在 SurfaceScan::checkBoxException() 里登记例外并写理由）：\n",
+        std::printf("\nFAIL 计入的残留 %d 处（修掉，或在 SurfaceScan 的 checkBoxException() / heightException() 里登记例外并写理由）：\n",
                     int(residue.size()));
         for (const auto &[surface, finding] : residue)
             std::printf("  %-30s %-20s %-22s %-28s %s\n", qPrintable(surface), qPrintable(finding.kind),

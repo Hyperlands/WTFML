@@ -244,6 +244,8 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 例外不另开白名单文件，只写在 `SurfaceScan.hpp` 的 `checkBoxException()`：键是控件 objectName，值是一句理由，扫到记 `exempt`、不计数。加例外等于承认这里就要原生样子，人看过再写。
 
+同一趟还量控件高度（`SurfaceScan::scanControlHeights()`）：输入框、下拉框、数字框和分段条容器等于 `Theme::inputHeight()`，筛选片（`Theme::markChipShape()`）等于 `Theme::actionHeight()`，图标档按钮等于 `Theme::iconButtonSide()`，其余按钮是 `actionHeight()` 或 `primaryActionHeight()`。页面里不写高度数字；真要不同的，在 `heightException()` 登记（键是 objectName、`前缀*` 或 `prop:属性名`），每条一句理由。`WTFML_HEIGHT_DUMP=1` 打印每个表面上每一件的类别、高度和判定。
+
 单跑实测 8–21 秒（验证构建、offscreen，多趟），CTest 超时 180 秒。出样张用 `WTFML_SURFACE_SHOTS=<目录>`；`WTFML_SURFACE_THEME=emerald|ocean` 换主题（判据不随主题变，`WTFML_SURFACE_DEBUG_VIEWS=1` 打印每个视图挂的代理）。
 
 ### 夹具与探针技巧
