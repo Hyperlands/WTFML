@@ -230,6 +230,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/launcher/LauncherManager.cpp
     ${REPO_ROOT}/src/auth/AuthManager.cpp
     ${REPO_ROOT}/src/auth/AccountStore.cpp
+    ${REPO_ROOT}/src/auth/AuthlibClient.cpp
     ${REPO_ROOT}/src/auth/SkinApi.cpp
     ${REPO_ROOT}/src/auth/TokenStore.cpp
     ${REPO_ROOT}/src/net/HttpClient.cpp
@@ -450,6 +451,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/InstanceGroupDelegate.cpp
     ${REPO_ROOT}/ui/OverlayHost.cpp
     ${REPO_ROOT}/ui/InlineMessage.cpp
+    ${REPO_ROOT}/ui/AuthlibLoginPrompt.cpp
     ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
     ${REPO_ROOT}/ui/SkinViewer.cpp
     # 顶上那条自己画的标题栏 + 外框挂件：

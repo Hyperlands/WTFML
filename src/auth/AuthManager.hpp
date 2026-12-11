@@ -11,7 +11,10 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
+
+#include "AuthlibClient.hpp"
 
 class QTimer;
 class QNetworkAccessManager;
@@ -80,6 +83,46 @@ public:
 
     /// 空串表示已配置；只检查构建配置，不连接网络、不打开浏览器。
     static QString loginConfigurationError();
+
+    /// 当前账号是哪一种。
+    ///
+    /// NOTE: 判据只有一个 —— 盘上那份 Minecraft 凭据里有没有 `kind: authlib`，以及是不是
+    /// 离线账号（离线那份本来就没有凭据）。界面拿它分流：披风 / 皮肤那些只属于微软的接口、
+    /// 以及启动时要追加的 `-javaagent:`，都按它分。
+    enum class AccountKind {
+        None,       ///< 没登录
+        Microsoft,  ///< 微软正版账号
+        Offline,    ///< 离线账号（只有名字）
+        Authlib,    ///< 第三方认证账号（Yggdrasil / authlib-injector）
+    };
+    AccountKind accountKind() const { return m_accountKind; }
+
+    /// 第三方账号的认证服务器显示名 / API 根。不是第三方账号时为空。
+    QString authlibServerName() const { return m_authlibServerName; }
+    QString authlibServerUrl() const { return m_authlibServerUrl; }
+
+    ///
+    /// 启动游戏要追加的 JVM 参数（第三方账号那一条 `-javaagent:`）。
+    ///
+    /// NOTE: 由 loadSavedToken() / refreshAuthlibSession() 在拿令牌那一步准备好（那时候已经
+    /// 有一发同步请求了，顺拿 agent 不多一次等待）；不是第三方账号时为空。
+    QStringList authlibAgentArguments() const { return m_authlibAgentArgs; }
+
+    /**
+     * @brief 第三方认证登录（同步）。
+     * @param serverInput 用户填的地址（`littleskin.cn` 这种也收，见 AuthlibClient）。
+     * @param username 用户名或邮箱。@param password 密码（只活在这次请求的内存里）。
+     * @param errorMessage 失败时的原因（已经是可以直接给用户看的中文）。
+     * @return 登录、落盘、收进列表都成功才返回 true（当前账号切到它）。
+     */
+    bool loginAuthlib(const QString &serverInput, const QString &username,
+                      const QString &password, QString *errorMessage);
+
+    /// 把用户填的地址解析成一台通过校验的认证服务器（不登录、不存任何东西）。
+    /// 界面拿它做"最终地址确认"那一步；错误文案和 loginAuthlib() 那份逐字一致。
+    bool resolveAuthlibServer(const QString &serverInput, AuthlibServer *out,
+                              QString *errorMessage,
+                              AuthlibClient::Failure *failure = nullptr);
 
     /**
      * @brief 登录流程是不是正在走（点了按钮、用户代码还没换成令牌）。
@@ -322,6 +365,13 @@ private:
                             QString *errorMessage, RefreshFailureKind *failureKind = nullptr);
 
     bool storeMicrosoftTokenData(const QJsonObject &tokenData);
+
+    /// 第三方账号的启动前检查：重验服务器（含 anti-features 门槛）→ validate → 必要时
+    /// refresh → 准备 agent。
+    bool refreshAuthlibSession(QString *errorMessage);
+
+    /// 下载（或者按哈希复用）authlib-injector，并把 `-javaagent:` 那一发参数准备好。
+    bool prepareAuthlibAgent(const AuthlibServer &server, QString *errorMessage);
     bool storeMinecraftTokenData(const QString &mcToken, int expiresIn, const QString &name,
                                  const QString &uuid);
     QJsonObject loadMicrosoftTokenData() const;
@@ -333,6 +383,11 @@ private:
     QString m_playerName;   // 登录过是真名，没登录是 "Player"，见 playerName()
     QString m_uuid;         // 档案里的账户 UUID（不带横线）；空 = 没登录。见 loggedIn()
     QString m_accessToken;  // 最近一次拿到/应用到成员上的 **Minecraft** access_token
+    /// 当前账号的种类，以及第三方账号那两格。见 accountKind() / authlibAgentArguments()。
+    AccountKind m_accountKind = AccountKind::None;
+    QString m_authlibServerName;
+    QString m_authlibServerUrl;
+    QStringList m_authlibAgentArgs;
     // NOTE: refresh_token **不在这里存一份** —— 刷新时直接用 loadMicrosoftTokenData() 从盘上
     // 读（见 refreshMinecraftToken()），多一个成员就是多一份会和盘上失配的副本。
     QDateTime m_tokenExpiry;  // 比 expires_in 提前 30 秒到期，见 applyMinecraftTokenData()

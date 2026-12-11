@@ -53,6 +53,7 @@
   "DefaultSkinTests.cpp": "accounts",
   "AccountSkinTests.cpp": "accounts",
   "MicrosoftLoginTests.cpp": "accounts",
+  "AuthlibTests.cpp": "accounts",
   "SettingsSyncRetryTests.cpp": "accounts",
   "ModpackImportTests.cpp": "resources",
   "MultiMCPatchImportTests.cpp": "resources",

@@ -109,6 +109,7 @@ add_library(core_cases_accounts OBJECT
  core_modules/DefaultSkinTests.cpp
  core_modules/AccountSkinTests.cpp
  core_modules/MicrosoftLoginTests.cpp
+ core_modules/AuthlibTests.cpp
  core_modules/SettingsSyncRetryTests.cpp
 )
 wtfml_core_compile(core_cases_accounts)

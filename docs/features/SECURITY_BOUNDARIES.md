@@ -164,3 +164,14 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 - 轮询按服务端给的节奏走：`slow_down` 时按 RFC 8628 加 5 秒；`expires_in` 到点、`expired_token`、`bad_verification_code` 一律停手。取消之后一个请求都不再发，也不再发结果信号。
 - 整条链的失败话术在 `AuthManager` 里：拒绝授权、代码过期、账号安全拦截、账号被封、连不上服务各一句。打开验证页失败按「无法打开默认浏览器」处理。
 
+
+## 8. 第三方认证登录（Yggdrasil / authlib-injector）
+
+- 只接受 HTTPS 的 API 根。地址缺协议按 `https://` 补，拒绝 userinfo、query、fragment，不降级到 HTTP。
+- 服务器发现按 `X-Authlib-Injector-API-Location` 逐跳跟，最多 3 跳，每跳重新校验。最终 API 根与用户填写的不一致时，先在登录表单里摆出最终地址，用户再点一次「确认登录」才把密码发出去。登录前会再解析一遍（为了重过元数据门槛），那一遍再跳到别的地址就停手，不发密码。
+- 元数据必须有 PEM 签名公钥，并且必须声明 `feature.enable_mojang_anti_features: true`。没有这个声明的服务器本程序不登录、不启动：authlib-injector 在服务器没声明它时会在本地代答 Minecraft 的多人游戏 / Realms 权限并关掉 Mojang 服务器黑名单，本程序不替 Mojang 回答这些问题。每次启动都要重新校验一遍这个门槛，不缓存登录那一刻的结论。
+- 密码只存在于登录表单和那一发 `/authserver/authenticate` 请求里，不落盘、不写日志、不进智能体上下文；表单收起时随控件一起释放。
+- 盘上只存 `access_token` / `client_token` / 角色 UUID 与名字 / `api_root` / `server_name`，和微软凭据一样过 DPAPI。活动槽里 `kind: authlib` 是它和微软账号的分界。
+- 令牌只对该认证服务器有效：披风、皮肤上传、换披风这几条官方接口按账号类型分流，第三方账号不向 `api.minecraftservices.com` 发送任何请求。
+- 启动时追加 `-javaagent:<jar>=<apiRoot>`。JAR 按固定版本从上游下载，SHA-256 不符不落盘；已存在且哈希正确就直接复用。不随安装包分发该 JAR。
+- 边界：第三方认证只证明该认证服务器上的角色身份，不作为游戏购买凭证，也不用于 Realms 或要求正版验证的服务器。界面文案不暗示 Mojang / Microsoft 认可。
