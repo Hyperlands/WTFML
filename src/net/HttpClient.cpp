@@ -88,6 +88,9 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
     }
 
     result.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    // 原始响应头。第三方认证（`X-Authlib-Injector-API-Location`）要按头做发现，
+    // 而这里原本只有状态码和正文 —— 加这一行比在别处再写一套 GET 省一份超时与预算的重复。
+    result.headers = reply->rawHeaderPairs();
     result.raw = reply->readAll();
     result.json = QJsonDocument::fromJson(result.raw).object();
     // 拿到 HTTP 响应（哪怕 4xx/5xx）就不算网络错误，只看有没有状态码

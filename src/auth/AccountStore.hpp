@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include <QJsonObject>
+
 #include <QList>
 #include <QString>
 
@@ -49,6 +51,11 @@ struct SavedAccount {
     /// 身份的来源不一样：同一个名字在哪台机器上推出来都是同一个 uuid，重装启动器、
     /// 换台电脑，切过去还是同一个人。
     bool offline = false;
+    /// 这是一条**第三方认证账号**（Yggdrasil / authlib-injector）：凭据属于那台认证服务器，
+    /// 不是微软的。行里来源写服务器名，不写「微软账号」。
+    bool authlib = false;
+    /// 第三方认证服务器的显示名（serverName）。微软 / 离线账号为空。
+    QString serverName;
     /// 刷新令牌是否已失效、必须重新登录（如微软返回 invalid_grant）。离线账号恒为 false。
     bool needsRelogin = false;
 };
@@ -171,4 +178,19 @@ public:
 
     /// 这一项是不是离线账号。不在列表里也返回 false。
     static bool isOffline(const QString &uuid);
+
+    /// 这一项是不是第三方认证账号。不在列表里也返回 false。
+    static bool isAuthlib(const QString &uuid);
+
+    /**
+     * @brief 把一份第三方认证凭据写进活动槽，并收进列表（登录成功之后调）。
+     * @param payload 见 AuthlibClient::payload()：`kind` = authlib，带 api_root / server_name。
+     * @param errorOut 可选。写盘失败的原因。
+     * @return 活动槽和列表都写成功才返回 true。
+     *
+     * NOTE: 活动槽的**微软键会被清掉** —— 第三方账号没有那一半，留着上一个账号的
+     * refresh_token 就是"换了人又没换到底"（和 activate() 切到第三方账号同一句理由）。
+     * 清不掉或收不进列表时，活动槽恢复成调用前那份，不留在"登录了但列表里没有"的状态。
+     */
+    static bool addAuthlib(const QJsonObject &payload, QString *errorOut = nullptr);
 };

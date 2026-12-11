@@ -49,6 +49,7 @@ PlayerSkinController::HintFacts PlayerSkinController::hintFacts() const {
     HintFacts facts;
     facts.offline = offlineIdentity();
     facts.loggedIn = m_auth != nullptr && m_auth->loggedIn();
+    facts.thirdParty = m_auth != nullptr && m_auth->accountKind() == AuthManager::AccountKind::Authlib;
     facts.hasSkin = !m_skinPath.isEmpty();
     facts.hasCape = !m_capePath.isEmpty();
     facts.fetching = m_skinFetchInFlight;
@@ -180,7 +181,12 @@ void PlayerSkinController::reload(const QString &versionId) {
 
     // 2) 后台刷一次档案：用户在游戏里换了皮肤，重开启动器就能看到。回来那份和手上
     // 这份一样时 onProfileReady() 什么都不做。
-    if (!offline) {
+    //
+    // NOTE: 第三方认证账号不走这一发：它的档案在用户的认证服务器上，不在
+    // api.minecraftservices.com；拿它的 uuid 去问官方接口只会得到 404，每次开窗白跑一趟
+    // （这枚令牌也压根不该发给微软）。那一档显示内置默认皮肤。
+    if (!offline && m_auth != nullptr &&
+        m_auth->accountKind() == AuthManager::AccountKind::Microsoft) {
         m_store->refreshForUuid(uuid);
     }
     emit hintChanged();

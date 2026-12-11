@@ -1682,6 +1682,8 @@ public:
     static QString homeAccountSignInText() { return QCoreApplication::translate("MainWindowUI", "登录"); }
     /// 账号头像悬停提示里的账号类型：微软正版账号 / 离线账号。
     static QString homeAccountMicrosoftText() { return QCoreApplication::translate("MainWindowUI", "微软账号"); }
+    /// 第三方认证账号（Yggdrasil / authlib-injector）：不能写成「微软账号」。
+    static QString homeAccountAuthlibText() { return QCoreApplication::translate("MainWindowUI", "第三方认证"); }
     /// 进「账号与皮肤」那一页的说法（账号弹层末行、设置页那颗按钮共用）。和其它文案一样
     /// 做成静态访问器 —— 验证工程引它，产品里改一个字就不用两边各写一遍字面量。
     static QString accountSkinButtonText() { return QCoreApplication::translate("MainWindowUI", "管理账号与皮肤"); }
@@ -3442,6 +3444,11 @@ public:
     }
     /// 要不到。**不弹窗**（这是可选的外观功能，见 MainWindow.cpp 里的说明），
     /// 但也不能一声不吭 —— 用户会觉得是画错了。
+    /// 第三方认证账号：皮肤由认证服务器管，这里显示内置默认外观。
+    static QString skinHintThirdPartyText(const QString &name) {
+        return QCoreApplication::translate("MainWindowUI", "「%1」是第三方认证账号，皮肤由认证服务器管理，这里显示默认外观。")
+            .arg(name);
+    }
     static QString skinHintFailedText(const QString &name) {
         return QCoreApplication::translate("MainWindowUI", "获取皮肤失败，已显示默认外观（%1）。").arg(name);
     }

@@ -23,6 +23,7 @@
 
 #include "manage/PlayerSkinStore.hpp"
 #include "auth/AccountStore.hpp"
+#include "auth/AuthlibClient.hpp"
 #include "download/LoaderMeta.hpp"
 #include "download/ModDependencies.hpp"
 #include "download/ResourceCatalog.hpp"
@@ -134,6 +135,7 @@ class InstanceSettingsDialog;
 // 「账号与皮肤」那个对话框（多账号 + 换皮肤披风）。这里**只按指针**持有它，所以
 // 前置声明就够 —— 它在 MainWindow 的构造函数之后才懒建（第一次点那个入口才建）。
 class AccountSkinDialog;
+class AuthlibLoginPrompt;
 class MicrosoftLoginPrompt;
 // 「资源详情」那一整页（下载页点一个模组进去看的那一页）。同上：只按指针持有，
 // 懒建（第一次点开才建）。
@@ -424,6 +426,9 @@ private slots:
     // 用户在这个窗里选了「添加账号」→「微软账号」。走的是和设置页那个登录按钮**同一条路**
     // （AuthManager::loginMicrosoft()），只是入口在另一个窗上。
     void onAccountLoginRequested();
+    // 用户在那个窗里选了「添加账号」→「第三方认证」：弹一张表单收服务器 / 用户名 / 密码，
+    // 先解析并确认服务器，再调 AuthManager::loginAuthlib()。密码不落盘，见那一段。
+    void onAccountAuthlibLoginRequested();
     // 用户在那个窗里填了个离线名字。合法性（空 / 有空白 / 太长）由
     // AccountStore::addOffline() 判（唯一出处），失败按产品约定弹窗。
     void onOfflineAccountRequested(const QString &name);
@@ -1285,7 +1290,8 @@ public:
     void handleWindowDrop(const QStringList &paths);
     /// 主页启动卡片（#65）的数据：把任务中心里那一项启动任务翻成卡片那几样（阶段名、件数、
     /// 失败原因）。阶段名照 card-spec §3 的定稿字；失败但没有原因的（用户自己取消）回 Idle。
-    static MainWindowUI::LaunchCard launchCardFor(const Tasks::TaskSnapshot &task, bool offline);
+    static MainWindowUI::LaunchCard launchCardFor(const Tasks::TaskSnapshot &task, bool offline,
+                                                  bool thirdParty = false);
     /// 关联/命令行带进来的文件：原理图类打开摘要，其余按拖入处理。
     void openExternalFile(const QString &path);
 private slots:
@@ -3080,6 +3086,12 @@ private:
     // setupAccountSkinDialog()）。它是 this 的子对象、也没开 WA_DeleteOnClose，所以关掉
     // 之后指针照样有效 —— 再点一次是把它 show 回来，不是重建。
     AccountSkinDialog *m_accountSkinDialog = nullptr;
+    /// 第三方认证登录那张表单（第一次点「第三方认证」时建）。
+    AuthlibLoginPrompt *m_authlibPrompt = nullptr;
+    /// 已经解析并确认过的那台认证服务器，以及它是从哪一串地址解出来的：
+    /// 用户改了地址就得重新解一次（中间隔着确认那一步，不能拿旧结论去收密码）。
+    AuthlibServer m_authlibResolved;
+    QString m_authlibResolvedInput;
     /// 微软登录那张卡片（#184），第一次收到设备代码时建。
     MicrosoftLoginPrompt *m_loginPrompt = nullptr;
     /// 换披风是一秒内连点就重复发请求的重灾区：短时间只放一次。
