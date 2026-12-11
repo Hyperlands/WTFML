@@ -100,10 +100,11 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                 const QColor want = custom.isValid() ? custom : Theme::tokens(preset).danger;
                 const QColor got = Theme::dangerColor(pal);
                 check(sameColor(got, want) && sameColor(Theme::tokens().danger, want) &&
-                          sameColor(Theme::tokens().dangerInk, custom.isValid() ? custom : Theme::tokens(preset).dangerInk) &&
+                          sameColor(Theme::tokens().dangerInk, want) &&
+                          sameColor(Theme::tokens(preset).dangerInk, Theme::tokens(preset).danger) &&
                           sameColor(pal.color(QPalette::BrightText), want) &&
                           sameColor(Theme::errorTextColor(pal), want),
-                      QStringLiteral("★★ W2 %1%2：dangerColor() / 令牌 danger / BrightText / 报错色是同一个红")
+                      QStringLiteral("★★ W2 %1%2：dangerColor() / 令牌 danger / dangerInk / BrightText / 报错色是同一个红")
                           .arg(preset, custom.isValid() ? QStringLiteral("（自定义危险色）") : QString()),
                       QStringLiteral("dangerColor %1 / 令牌 %2 / BrightText %3 / 报错 %4（要 %5）")
                           .arg(got.name(), Theme::tokens().danger.name(), pal.color(QPalette::BrightText).name(),

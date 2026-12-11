@@ -93,6 +93,8 @@ Tokens tokens(const QString &id) {
     const auto rgba = [](int r, int g, int b, qreal a) { QColor c(r, g, b); c.setAlphaF(a); return c; };
     if (id == QLatin1String("dark")) {
         // 暮紫：浅薰衣草主按钮配深字（8.6:1），强调字同色。
+        // 危险红每个主题只有一个：danger 与 dangerInk（小字 / 图标）取同一个值。
+        const QColor danger("#F09393");
         static const Tokens dark = {
             .primary = QColor("#B7B3EE"), .deep = QColor("#B7B3EE"), .primaryHover = QColor("#C6C3F4"),
             .primaryPressed = QColor("#A5A1E2"),
@@ -106,18 +108,19 @@ Tokens tokens(const QString &id) {
             .logHint = QColor("#99A9B3"), .logBorder = QColor("#4C6573"), .logDivider = QColor("#34434B"),
             .onPrimary = QColor("#1C1B30"), .accentSoft2 = rgba(183, 179, 238, .09), .fillPress = rgba(255, 255, 255, .09),
             .fillSoftHover = rgba(255, 255, 255, .11),
-            .ok = QColor("#86CFA6"), .warn = QColor("#E6BE73"), .danger = QColor("#F09393"),
+            .ok = QColor("#86CFA6"), .warn = QColor("#E6BE73"), .danger = danger,
             .okSoft = rgba(134, 207, 166, .14), .warnSoft = rgba(230, 190, 115, .14), .dangerSoft = rgba(240, 147, 147, .14),
             .dangerSolid = QColor("#A8585E"), .dangerSolidHover = QColor("#B4646A"), .dangerSolidPressed = QColor("#984F55"),
             .onDanger = QColor("#FFF4F4"),
             .glass = rgba(36, 38, 54, .74), .glassEdge = rgba(255, 255, 255, .10), .scrim = rgba(8, 9, 14, .55),
             .heroInk = QColor("#F4F3FA"), .heroInk2 = rgba(236, 235, 248, .78), .heroVeil = QColor(10, 11, 18),
             .heroScrim = .30, .heroTop = .42, .railFog = 0.0, .groundShade = QColor(6, 6, 14), .groundGlint = .10,
-            .accentInk = QColor("#D4D1F8"), .okInk = QColor("#86CFA6"), .warnInk = QColor("#E6BE73"), .dangerInk = QColor("#F09393")};
+            .accentInk = QColor("#D4D1F8"), .okInk = QColor("#86CFA6"), .warnInk = QColor("#E6BE73"), .dangerInk = danger};
         return dark;
     }
     if (id == QLatin1String("ocean")) {
         // 雾蓝。
+        const QColor danger("#BC5246");  // danger 与 dangerInk 同一个值（每个主题只留一种红）
         static const Tokens ocean = {
             .primary = QColor("#4A7396"), .deep = QColor("#436C8F"), .primaryHover = QColor("#43698A"),
             .primaryPressed = QColor("#395A77"),
@@ -131,17 +134,18 @@ Tokens tokens(const QString &id) {
             .logHint = QColor("#6B7B8B"), .logBorder = QColor("#91B8E0"), .logDivider = QColor("#BCD2EC"),
             .onPrimary = QColor("#FFFFFF"), .accentSoft2 = rgba(74, 115, 150, .08), .fillPress = rgba(26, 52, 80, .09),
             .fillSoftHover = rgba(255, 255, 255, .80),
-            .ok = QColor("#2E875A"), .warn = QColor("#A16D1A"), .danger = QColor("#BC5246"),
+            .ok = QColor("#2E875A"), .warn = QColor("#A16D1A"), .danger = danger,
             .okSoft = rgba(46, 135, 90, .12), .warnSoft = rgba(161, 109, 26, .12), .dangerSoft = rgba(188, 82, 70, .12),
             .dangerSolid = QColor("#A4524A"), .dangerSolidHover = QColor("#964A43"), .dangerSolidPressed = QColor("#86413B"),
             .onDanger = QColor("#FFFFFF"),
             .glass = rgba(249, 251, 253, .80), .glassEdge = rgba(255, 255, 255, .75), .scrim = rgba(30, 44, 60, .22),
             .heroInk = QColor("#172433"), .heroInk2 = rgba(23, 36, 51, .82), .heroVeil = QColor(240, 245, 250),
             .heroScrim = .78, .heroTop = .80, .railFog = .45, .groundShade = QColor(20, 40, 34), .groundGlint = .35,
-            .accentInk = QColor("#2D4961"), .okInk = QColor("#1B4F34"), .warnInk = QColor("#5E3F0E"), .dangerInk = QColor("#74312A")};
+            .accentInk = QColor("#2D4961"), .okInk = QColor("#1B4F34"), .warnInk = QColor("#5E3F0E"), .dangerInk = danger};
         return ocean;
     }
     // 青瓷。
+    const QColor danger("#BC5246");  // danger 与 dangerInk 同一个值（每个主题只留一种红）
     static const Tokens emerald = {
         .primary = QColor("#457F70"), .deep = QColor("#3D7A69"), .primaryHover = QColor("#3E7466"),
         .primaryPressed = QColor("#34625A"),
@@ -155,14 +159,14 @@ Tokens tokens(const QString &id) {
         .logHint = QColor("#64776D"), .logBorder = QColor("#9CCDBB"), .logDivider = QColor("#B2D6C5"),
         .onPrimary = QColor("#FFFFFF"), .accentSoft2 = rgba(69, 127, 112, .08), .fillPress = rgba(24, 60, 48, .09),
         .fillSoftHover = rgba(255, 255, 255, .80),
-        .ok = QColor("#2E875A"), .warn = QColor("#A16D1A"), .danger = QColor("#BC5246"),
+        .ok = QColor("#2E875A"), .warn = QColor("#A16D1A"), .danger = danger,
         .okSoft = rgba(46, 135, 90, .12), .warnSoft = rgba(161, 109, 26, .12), .dangerSoft = rgba(188, 82, 70, .12),
         .dangerSolid = QColor("#A4524A"), .dangerSolidHover = QColor("#964A43"), .dangerSolidPressed = QColor("#86413B"),
         .onDanger = QColor("#FFFFFF"),
         .glass = rgba(250, 252, 251, .80), .glassEdge = rgba(255, 255, 255, .75), .scrim = rgba(30, 50, 44, .22),
         .heroInk = QColor("#16241F"), .heroInk2 = rgba(22, 36, 31, .82), .heroVeil = QColor(240, 246, 243),
         .heroScrim = .78, .heroTop = .80, .railFog = .45, .groundShade = QColor(20, 40, 34), .groundGlint = .35,
-        .accentInk = QColor("#234A3F"), .okInk = QColor("#1B4F34"), .warnInk = QColor("#5E3F0E"), .dangerInk = QColor("#74312A")};
+        .accentInk = QColor("#234A3F"), .okInk = QColor("#1B4F34"), .warnInk = QColor("#5E3F0E"), .dangerInk = danger};
     return emerald;
 }
 

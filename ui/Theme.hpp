@@ -155,6 +155,7 @@ struct Tokens {
     qreal groundGlint;                                      // 落地影下沿反光（白）浓度
     // 当小字用的强调 / 语义色（tokens-extra §21）：浅色主题是加深版；深色预设把强调字提亮一档
     // （选中 chip / 分段 / 徽章 ≥ 4.5:1）；没设的预设用 textTone() 回落到填充色。调色板 `Link` 取 accentInk。
+    // 例外：dangerInk 各主题都等于 danger（每个主题只留一种危险红）。
     QColor accentInk, okInk, warnInk, dangerInk;
 };
 /// 小字该用的语义色：有加深版用加深版，没有（深色主题）用填充色本身。
