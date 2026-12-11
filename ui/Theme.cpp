@@ -2640,9 +2640,10 @@ QString widgetStyleSheet() {
     // 2*(6+1) = 14，和样式自己算的**一模一样**。差一点点的话界面上是看不出来，但一堆
     // "这一行放得下几颗按钮"的断言会整片地漂。
     // 圆角走 `buttonRadius()`、**高度走 `actionHeight()`**。
-    // `min-height` 钉成 32：否则一颗按钮多高全看系统字号 + `padding: 6px` 算出来多少
-    // （字号一换就在 30~33 之间飘，"一行里两颗一样高"是碰巧的）。钉成 32 之后它是个
+    // `min-height` 钉死：否则一颗按钮多高全看系统字号 + `padding: 6px` 算出来多少
+    // （字号一换就上下飘，"一行里两颗一样高"是碰巧的）。钉死之后它是个
     // **确定的数**，`Theme::actionHeight()` 那个常量也就是从这儿生效的。
+    // 外高 34 而不是输入框的 36：两者看得见的底一样高（见 `actionHeight()` 那条）。
     constexpr int kButtonChrome = 2 * 6 + 2 * 1;
     QString qss = QStringLiteral(
                       "QPushButton {"
@@ -2665,7 +2666,7 @@ QString widgetStyleSheet() {
     const auto primaryBlock = [](const QString &key, const QString &fill,
                                  const QString &hoverFill, const QString &pressedFill) {
         // 主动作单独高一档（36）。它是页面上唯一一颗实心
-        // 按钮，"这一页最重要的那一下"值得多 4px；其余那颗留在 32 上，一页里两档就够。
+        // 按钮，"这一页最重要的那一下"值得多 2px；其余那颗留在 actionHeight()（34）上，一页里两档就够。
         return QStringLiteral("QPushButton[%1=\"%2\"], QPushButton[%1=\"%2\"]:default:enabled { background-color: %3; color: #ffffff;"
                               " border-color: %3; border-radius: %6px; min-height: %7px;"
                               " padding-left: %8px; padding-right: %8px; min-width: %9px; }"
@@ -3087,7 +3088,8 @@ QString widgetStyleSheet() {
     //
     // ★ 四边**常驻 3px 透明边**：环出现时只换 `border-color`，盒子不长大、字不挪一格。
     // 内容盒 = inputHeight − 上下 3px 边 − 上下 1px padding，默认仍是 36；三种控件同一个盒模型，
-    // 所以并排摆着一样高（那是 W13 的钉子）。
+    // 所以并排摆着一样高（那是 W13 的钉子）。圆角底沿边框中线画，看得见的底是外高 − 3
+    // （`inputFillHeight()`），普通按钮的外高按它定。
     qss += QStringLiteral(
         "QLineEdit, QComboBox, QAbstractSpinBox { background-color: palette(base);"
         " color: palette(text);"
@@ -3136,10 +3138,11 @@ QString widgetStyleSheet() {
         " { background-color: transparent; border: none; padding: 0px; }"
         // 下拉不再有「文字 + ∨」那颗箭头：整块可点（点框内任何位置都会弹），那一格宽度归零。
         "QComboBox::drop-down { width: 0px; border: none; }"
-        // ★ 数字框的内容盒再低 3px：`QStyleSheetStyle` 给 `CT_SpinBox` 算尺寸时会在
-        // 我们这套盒模型之外**再加一圈基样式的框**（实测 36 → 39）。减掉这 3px 才是
-        // 「三样一样高 36」，W13 那条钉子量的是摆进布局之后的 `height()`。
-        "QAbstractSpinBox { min-height: %4px; }"
+        // ★ 数字框上下限一起钉：`QStyleSheetStyle` 给 `CT_SpinBox` 算 sizeHint 时会在
+        // 我们这套盒模型之外**再加一圈基样式的框**（实测 36 → 39），只写 min-height 的话
+        // 它的外高由同一行别的控件定（和 34 高的按钮同排就被压成 34）。min = max 才是恒定 36，
+        // W13 那条钉子量的是摆进布局之后的 `height()`。
+        "QAbstractSpinBox { min-height: %4px; max-height: %4px; }"
         // 上下箭头不画，但滚轮 / ↑↓ / PgUp / PgDn 照旧 —— 那是 QAbstractSpinBox 自己的键盘处理。
         "QAbstractSpinBox::up-button, QAbstractSpinBox::down-button"
         " { width: 0px; height: 0px; border: none; background: transparent; }"
@@ -3213,7 +3216,7 @@ QString widgetStyleSheet() {
         .arg(controlRadius())
         .arg(chipHeight() - 8)    // 内容盒 = chipHeight − 上下 3px 边 − 上下 1px padding
         .arg(inputHeight() - 8)   // 同上，默认 36
-        .arg(inputHeight() - 11)  // 数字框：再让 3px 给基样式多算的那一圈框
+        .arg(inputHeight() - 8)   // 数字框：同一个内容盒，上下限一起钉（见那条规则）
         .arg(inputHeight() + 4);  // 实例搜索框的布局高度下限
     // 分段（设计稿 .seg）：容器 fill-hover；段 ink-2，悬停 fill-hover + ink，按下 fill-press，勾上 accent-soft + accent
     // （勾上的底由 SegmentSlider 垫在按钮下面画，所以这里透明）。

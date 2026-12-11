@@ -580,17 +580,22 @@ QString secondaryTextRoleValue();
 // **样式表自己也要用**的数（动作高度两档 + 圆角），不然同一个数会在 QSS 字符串里再写
 // 一遍（写了就会漂，而漂了只在屏幕上差几像素，谁都看不出来）。
 //
-// 动作高度这一档只管 `QPushButton`。输入框 / 下拉框 / 数字框**仍然是 24**（那是
-// 另一条线，见 `widgetStyleSheet()` 里那段）—— 动作按钮
-// 32、输入控件 24，这是两件事。
+// 动作高度这一档只管 `QPushButton`。输入框 / 下拉框 / 数字框走 `inputHeight()`；
+// 两者的外高不同，**看得见的那块底一样高**（见 `actionHeight()` 那条）。
 //
 // 两处**故意不跟令牌**的（写在这儿免得以后被"顺手统一"掉）：
 // * 主页那颗「启动游戏」是 76（`kStartButtonMinHeight`）—— 它是这一页唯一的主角；
 // * 下载页的「安装」是 40（`MainWindowUI::installButtonMinHeight()`）—— 它是浮在内容区
 // 底部的主操作，字号和别处按钮一样是正文 14。
 
-/// 普通动作按钮（确定 / 取消 / 应用 / 全部那些）的最小高度。
-constexpr int actionHeight() { return 36; }
+/// 输入框 / 下拉框的默认外高（设计稿令牌「控件高 常规」36）。下拉箭头那格跟着整高走。
+constexpr int inputHeight() { return 36; }
+/// 输入框看得见的那块底有多高：四边常驻 3px 透明边，QSS 画圆角底时沿边框中线走
+/// （Qt `QRenderRule::borderClip()` 四边各收进半个边宽），所以是外高减 3。
+constexpr int inputFillHeight() { return inputHeight() - 3; }
+/// 普通动作按钮（确定 / 取消 / 应用 / 全部那些）的外高。按钮只有 1px 透明边、底收进半格，
+/// 外高 = 输入框可见底 + 1：并排摆着（竖直居中）时按钮和输入框的底上下边齐平。
+constexpr int actionHeight() { return inputFillHeight() + 1; }
 /// "页面上唯一最重要的动作"那一档（`ButtonKind::Primary`），比普通动作略高一档。
 constexpr int primaryActionHeight() { return 36; }
 /// 主按钮（`ButtonKind::Primary`，强调色实心）左右内边距与最小总宽。**唯一出处**：
@@ -627,9 +632,6 @@ void markIconButton(QWidget *button);
  * NOTE: 它同时是**资源详情页那排游戏版本 chip** 的高度，两处必须是同一个数。
  */
 constexpr int chipHeight() { return 30; }
-
-/// 输入框 / 下拉框的默认外高（设计稿令牌「控件高 常规」36）。下拉箭头那格跟着整高走。
-constexpr int inputHeight() { return 36; }
 
 /**
  * @brief chip 那颗按钮长什么样（QSS 字符串）。
