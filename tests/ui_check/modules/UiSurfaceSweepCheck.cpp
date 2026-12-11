@@ -826,7 +826,8 @@ int UiSurfaceSweepCheck(QApplication &app) {
                           page.setInstances({{QStringLiteral("main"), QStringLiteral("生存世界")},
                                              {QStringLiteral("test"), QStringLiteral("测试世界")}}, QStringLiteral("main"));
                           auto *nav = page.findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
-                          auto *transfer = nav ? nav->topLevelItem(3) : nullptr;
+                          auto *transfer = nav ? nav->findItems(QCoreApplication::translate("PresetManagePage", "实例操作"),
+                                                 Qt::MatchExactly, 0).value(0) : nullptr;
                           if (transfer) nav->setCurrentItem(transfer->child(1));
                           auto *combo = page.findChild<QComboBox *>(PresetManagePage::applyInstanceComboName());
                           pump();

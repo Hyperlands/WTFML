@@ -1627,7 +1627,8 @@ int UiPopupCheck(QApplication &app) {
         expect(overlay.showPage(&presets, QStringLiteral("预设管理")), "Preset management opens in the production overlay");
         app.processEvents();
         auto *nav = presets.findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
-        auto *transfer = nav ? nav->topLevelItem(3) : nullptr;
+        auto *transfer = nav ? nav->findItems(QCoreApplication::translate("PresetManagePage", "实例操作"),
+                               Qt::MatchExactly, 0).value(0) : nullptr;
         expect(transfer && transfer->childCount() == 2, "Preset transfer pages exist for the IME checks");
         if (transfer && transfer->childCount() == 2) {
             const QStringList combos{PresetManagePage::captureInstanceComboName(), PresetManagePage::applyInstanceComboName()};

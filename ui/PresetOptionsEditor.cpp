@@ -1,6 +1,7 @@
 #include "PresetOptionsEditor.hpp"
 #include <QCoreApplication>
 #include "DesignDefaults.hpp"
+#include "InputSizing.hpp"
 #include "Theme.hpp"
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -538,6 +539,7 @@ PresetOptionsEditor::PresetOptionsEditor(QList<Entry> entries, QWidget *parent, 
         ? QCoreApplication::translate("PresetOptionsEditor", "搜索操作或按键")
         : QCoreApplication::translate("PresetOptionsEditor", "搜索设置"));
     search->setClearButtonEnabled(true);
+    InputSizing::longValue(search, "Searches option names and key bindings");
     layout->addWidget(search);
     const bool paired = mode == Mode::Options;
     auto *pairedTable = paired ? new PairedOptionsTable(this) : nullptr;
