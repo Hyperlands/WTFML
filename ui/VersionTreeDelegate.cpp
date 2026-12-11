@@ -274,11 +274,11 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         mark = qvariant_cast<QPixmap>(decoration).scaled(iconSize, iconSize, Qt::KeepAspectRatio,
                                                          Qt::SmoothTransformation);
     }
-    // 加载器末行「显示全部 / 收起」：图标那一格画展开 / 收起箭头，文字用强调色。
+    // 加载器末行「显示全部 / 收起」：图标那一格画展开 / 收起箭头，文字用强调色；切态走共用旋转器平滑转。
     const QVariant more = index.data(MainWindowUI::rowMoreRole());
     if (more.isValid()) {
         const QColor ink = Theme::tokens().primary;
-        mark = more.toBool() ? VersionIcons::chevronUp(iconSize, ink) : VersionIcons::chevron(true, iconSize, ink);
+        mark = VersionIcons::chevronRotated(moreChevronAngle(index, more.toBool(), view), iconSize, ink);
     }
     if (mark.isNull() && !isChannel && !m_resourceRows) {
         mark = VersionIcons::grassBlock(iconSize);
@@ -614,4 +614,36 @@ QSize VersionTreeDelegate::sizeHint(const QStyleOptionViewItem &option,
         width += MainWindowUI::versionTreeIconSize() + 6 + 6;
     }
     return QSize(width, height);
+}
+
+qreal VersionTreeDelegate::moreChevronAngle(const QModelIndex &index, bool expanded, const QTreeView *view) const {
+    for (auto it = m_moreChevrons.begin(); it != m_moreChevrons.end();) {
+        if (!it.key().isValid()) {
+            delete it.value();
+            it = m_moreChevrons.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    const QPersistentModelIndex key(index);
+    auto it = m_moreChevrons.find(key);
+    if (it == m_moreChevrons.end()) {
+        QPointer<QTreeView> safeView = const_cast<QTreeView *>(view);
+        auto *self = const_cast<VersionTreeDelegate *>(this);
+        auto *rotator = new Popups::ChevronRotator(
+            self,
+            [safeView, key](qreal) {
+                if (!safeView.isNull() && safeView->viewport() != nullptr && key.isValid()) {
+                    safeView->viewport()->update(safeView->visualRect(key));
+                }
+            });
+        rotator->setOpen(expanded, false);
+        m_moreChevrons.insert(key, rotator);
+        return rotator->angle();
+    }
+    Popups::ChevronRotator *rotator = it.value();
+    if (rotator->isOpen() != expanded) {
+        rotator->setOpen(expanded, true);
+    }
+    return rotator->angle();
 }

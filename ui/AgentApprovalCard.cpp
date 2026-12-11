@@ -6,6 +6,7 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentPanelPaint.hpp"
 #include "AutoHeight.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 
@@ -165,10 +166,20 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     Theme::markIconButton(m_previewToggle);
     m_previewToggle->installEventFilter(this);
     m_previewToggle->hide();
+    m_previewChevron = new Popups::ChevronRotator(
+        m_previewToggle,
+        [this](qreal angle) {
+            if (m_previewToggle == nullptr) return;
+            const Theme::Tokens t = Theme::tokens();
+            const QColor ink = Theme::textTone(t.accentInk, t.deep);
+            m_previewToggle->setIcon(QIcon(VersionIcons::chevronRotated(angle, 16, ink)));
+        },
+        m_previewToggle);
     updatePreviewToggleStyle();
     Theme::follow(m_previewToggle, [this] { updatePreviewToggleStyle(); });
     connect(m_previewToggle, &QPushButton::clicked, this, [this] {
         m_previewExpanded = !m_previewExpanded;
+        if (m_previewChevron != nullptr) m_previewChevron->setOpen(m_previewExpanded, true);
         updatePreviewToggleStyle();
         updatePreviewHeight();
         if (!m_previewExpanded) {
@@ -277,6 +288,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     setRows(request.value(QStringLiteral("rows")).toArray(), QStringLiteral("agentApprovalRow_%1"));
     m_playRows->setVisible(m_playForm->rowCount() > 0);
     m_previewExpanded = false;
+    if (m_previewChevron != nullptr) m_previewChevron->setOpen(false, false);
     restyle();
     updatePreviewToggleStyle();
     updatePreviewHeight();
@@ -431,8 +443,8 @@ void AgentApprovalCard::updatePreviewToggleStyle() {
     const Theme::Tokens t = Theme::tokens();
     const QColor ink = Theme::textTone(t.accentInk, t.deep);
     m_previewToggle->setText(m_previewExpanded ? tr("收起") : tr("展开全文"));
-    m_previewToggle->setIcon(m_previewExpanded ? VersionIcons::chevronUp(16, ink)
-                                               : VersionIcons::chevron(true, 16, ink));
+    const qreal angle = m_previewChevron != nullptr ? m_previewChevron->angle() : (m_previewExpanded ? 180.0 : 0.0);
+    m_previewToggle->setIcon(QIcon(VersionIcons::chevronRotated(angle, 16, ink)));
     m_previewToggle->setIconSize(QSize(16, 16));
     m_previewToggle->setStyleSheet(QStringLiteral(
         "QPushButton { border: none; border-radius: 6px; padding: 3px 6px; background: transparent;"

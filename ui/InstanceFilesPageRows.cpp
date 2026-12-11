@@ -326,8 +326,20 @@ public:
                    glyphSide);
         if (!updateMark.isNull()) {
             if (hoveredAction(RowAction::Update) || pressed(RowAction::Update)) {
-                // 悬停 / 按下：底就是点击区域，和行尾按钮同一套样式，箭头居中。
-                drawButton(updateMark, RowAction::Update, QIcon(), 0);
+                // 悬停 / 按下：底就是点击区域，箭头居中。
+                // 不能直接借用 QToolButton 样式画底：.QToolButton[autoRaise="true"] 写死 border-radius: 10px，
+                // 而更新箭头格只有字高大小（约 16–18px < 2×10px），QSS 半径超半边长会退化成直角方底。
+                // 这里直接按行尾按钮同一圆角比例（10/27 ≈ 0.37，上限 buttonRadius）自绘抗锯齿圆角底，
+                // 色值仍沿用 QToolButton 的 Light（悬停）/ Midlight（按下），既保圆角又不撑大点击格、不压字。
+                const bool isPressed = pressed(RowAction::Update) && hoveredAction(RowAction::Update);
+                const qreal radius = qMin<qreal>(Theme::buttonRadius(),
+                                                 qMin(updateMark.width(), updateMark.height()) * 0.36);
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing, true);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(palette.color(isPressed ? QPalette::Midlight : QPalette::Light));
+                painter->drawRoundedRect(QRectF(updateMark), radius, radius);
+                painter->restore();
             }
             UpdateGlyph::paint(painter, InstanceFilesPage::updateGlyphRect(updateMark), nameInk);
         }

@@ -40,6 +40,7 @@ class AgentAutoExecutedCard;
 class AgentComposer;
 class AgentMessageView;
 class AgentToolCard;
+namespace Popups { class ChevronRotator; }
 
 class AgentPage : public ThemeBackground {
     Q_OBJECT
@@ -234,6 +235,7 @@ private:
     QWidget *m_composerRow = nullptr;
     QPushButton *m_permissionButton = nullptr;
     QLabel *m_permissionValue = nullptr;
+    Popups::ChevronRotator *m_permissionChevron = nullptr;
     QPushButton *m_strictChip = nullptr;
     bool m_strictEgress = false;
     QString m_permissionMode = QStringLiteral("auto");

@@ -26,6 +26,7 @@
 #pragma once
 
 #include <QColor>
+#include <QObject>
 #include <QPoint>
 #include <QPointer>
 #include <QRect>
@@ -37,8 +38,8 @@
 class QAction;
 class QApplication;
 class QComboBox;
-class QObject;
 class QPainter;
+class QVariantAnimation;
 class QWidget;
 
 namespace Popups {
@@ -100,6 +101,39 @@ void suppressAnchorReplay(QWidget *popup, const QRect &anchorGlobal, QWidget *re
 void suppressOutsideReplay(QWidget *popup);
 /// 通用入口：自定义外部按下命中判据与关后回调（如底栏多面板切换）。
 void installOutsidePressPolicy(QWidget *popup, OutsidePressPolicy policy);
+
+/// 共用开合箭头旋转控制器：展开用 `openDurationMs()`（150ms）转到展开角，收起用 `closeDurationMs()`
+/// （120ms）转回初始角，统一 OutCubic 缓动，关闭动效时立刻到位；若给了宿主控件，当前角度实时写入其
+/// `wtfmlChevronAngle` 动态属性。可编辑下拉框、智能体权限档胶囊、审批卡展开钮、主页页签与加载器展开行共用。
+class ChevronRotator final : public QObject {
+public:
+    explicit ChevronRotator(QObject *parent, std::function<void(qreal)> onAngle,
+                            QWidget *host = nullptr,
+                            qreal restAngle = 0.0, qreal openAngle = 180.0);
+    ~ChevronRotator() override = default;
+
+    qreal angle() const { return m_angle; }
+    bool isOpen() const { return m_open; }
+    /// 切换开合态；@p animate 为假或 `Anim::enabled()` 关闭时直接到位。
+    void setOpen(bool open, bool animate = true);
+    /// 监听弹层的 Show / Hide / destroyed，自动驱动开合旋转（各种收起方式都能转回初始角）。
+    void watchPopup(QWidget *popup);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    void applyAngle(qreal degrees);
+
+    QPointer<QWidget> m_host;
+    QPointer<QWidget> m_watchedPopup;
+    std::function<void(qreal)> m_onAngle;
+    QPointer<QVariantAnimation> m_anim;
+    qreal m_restAngle = 0.0;
+    qreal m_openAngle = 180.0;
+    qreal m_angle = 0.0;
+    bool m_open = false;
+};
 
 /// 给可编辑下拉框的内嵌输入框行尾挂一颗随弹层开合平滑旋转（0° 朝下 ↔ 180° 朝上）的箭头动作。
 /// 旋转时长对齐 `openDurationMs()` / `closeDurationMs()`，弹层展开时再点箭头只收起不重开，颜色随主题更新。

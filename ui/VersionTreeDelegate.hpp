@@ -17,9 +17,13 @@
 
 #pragma once
 
+#include <QHash>
+#include <QPersistentModelIndex>
 #include <QStyledItemDelegate>
 
 class QPainter;
+class QTreeView;
+namespace Popups { class ChevronRotator; }
 
 /// 版本树那棵树上挂的代理。
 class VersionTreeDelegate : public QStyledItemDelegate {
@@ -134,9 +138,12 @@ public:
                    const QModelIndex &index) override;
 
 private:
+    qreal moreChevronAngle(const QModelIndex &index, bool expanded, const QTreeView *view) const;
+
     bool m_leafArrow = true;
     int m_iconSize = 0;
     bool m_navRow = false;
     bool m_resourceRows = false;
     QString m_leafVerb;
+    mutable QHash<QPersistentModelIndex, Popups::ChevronRotator *> m_moreChevrons;
 };

@@ -33,6 +33,7 @@
 class QFormLayout;
 class QJsonArray;
 class QLabel;
+namespace Popups { class ChevronRotator; }
 class QPlainTextEdit;
 class QPushButton;
 
@@ -75,6 +76,7 @@ private:
     QLabel *m_summary = nullptr;
     QPlainTextEdit *m_preview = nullptr;
     QPushButton *m_previewToggle = nullptr;
+    Popups::ChevronRotator *m_previewChevron = nullptr;
     QLabel *m_backup = nullptr;
     QLabel *m_egress = nullptr;
     QLabel *m_reason = nullptr;

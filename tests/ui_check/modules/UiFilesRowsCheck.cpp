@@ -413,6 +413,70 @@ int UiFilesRowsCheck(QApplication &app) {
         sendMouse(QEvent::MouseMove, bothCenter, Qt::NoButton, Qt::NoButton);
         expect(arrowViewport->cursor().shape() == Qt::ArrowCursor,
                "hovering the arrow keeps the arrow cursor (#324: no hand cursor)");
+
+        // 回归：更新箭头悬停底必须是圆角（四个顶角像素保持行底色/透明），不是 QToolButton 半径溢出退化成的方底。
+        {
+            const Theme::Spec prevTheme = Theme::current();
+            Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+            Theme::apply(app);
+            app.processEvents();
+            const QRect rowRect = arrowList->visualItemRect(arrowList->item(bothRow));
+            const QRect markRect = arrowPage->rowActionRect(bothRow, Action::Update);
+            const auto renderArrowRow = [&](qreal dpr) {
+                QImage img(QSize(qRound(rowRect.width() * dpr), qRound(rowRect.height() * dpr)),
+                           QImage::Format_ARGB32_Premultiplied);
+                img.setDevicePixelRatio(dpr);
+                img.fill(Theme::tokens().page);
+                QPainter p(&img);
+                p.translate(-rowRect.topLeft());
+                QStyleOptionViewItem opt;
+                opt.initFrom(arrowList);
+                opt.rect = rowRect;
+                opt.font = arrowList->font();
+                opt.palette = arrowList->palette();
+                arrowList->itemDelegate()->paint(&p, opt, arrowList->indexFromItem(arrowList->item(bothRow)));
+                return img.convertToFormat(QImage::Format_ARGB32);
+            };
+            const auto maxRgbDiff = [](QRgb a, QRgb b) {
+                return qMax(qAbs(qRed(a) - qRed(b)), qMax(qAbs(qGreen(a) - qGreen(b)), qAbs(qBlue(a) - qBlue(b))));
+            };
+            for (const qreal dpr : {1.0, 1.25}) {
+                // 先悬停在同一行名字上（行有悬停底、箭头无悬停底），再悬停在箭头上。
+                sendMouse(QEvent::MouseMove, arrowPage->rowGeometry(bothRow).name.topLeft() + QPoint(2, 2),
+                          Qt::NoButton, Qt::NoButton);
+                const QImage restImg = renderArrowRow(dpr);
+                sendMouse(QEvent::MouseMove, markRect.center(), Qt::NoButton, Qt::NoButton);
+                const QImage hovImg = renderArrowRow(dpr);
+
+                const QRect rel = markRect.translated(-rowRect.topLeft());
+                const int x0 = qBound(0, qRound(rel.left() * dpr), restImg.width() - 1);
+                const int y0 = qBound(0, qRound(rel.top() * dpr), restImg.height() - 1);
+                const int x1 = qBound(0, qRound((rel.right() + 1) * dpr) - 1, restImg.width() - 1);
+                const int y1 = qBound(0, qRound((rel.bottom() + 1) * dpr) - 1, restImg.height() - 1);
+                const int xm = (x0 + x1) / 2;
+                const int ym = (y0 + y1) / 2;
+
+                // 四条直边中点处有悬停底色差，四个极端角像素必须保持与行底一致（无方角填色）。
+                const int edgeDiff = qMax(
+                    qMax(maxRgbDiff(restImg.pixel(xm, y0 + 1), hovImg.pixel(xm, y0 + 1)),
+                         maxRgbDiff(restImg.pixel(xm, y1 - 1), hovImg.pixel(xm, y1 - 1))),
+                    qMax(maxRgbDiff(restImg.pixel(x0 + 1, ym), hovImg.pixel(x0 + 1, ym)),
+                         maxRgbDiff(restImg.pixel(x1 - 1, ym), hovImg.pixel(x1 - 1, ym))));
+                const int cornerDiff = qMax(
+                    qMax(maxRgbDiff(restImg.pixel(x0, y0), hovImg.pixel(x0, y0)),
+                         maxRgbDiff(restImg.pixel(x1, y0), hovImg.pixel(x1, y0))),
+                    qMax(maxRgbDiff(restImg.pixel(x0, y1), hovImg.pixel(x0, y1)),
+                         maxRgbDiff(restImg.pixel(x1, y1), hovImg.pixel(x1, y1))));
+                expect(edgeDiff >= 6 && cornerDiff <= 2,
+                       "update arrow hover background has rounded corners (corners stay at row background)",
+                       QStringLiteral("dpr=%1 box=%2x%3 edgeDiff=%4 cornerDiff=%5")
+                           .arg(dpr).arg(markRect.width()).arg(markRect.height()).arg(edgeDiff).arg(cornerDiff));
+            }
+            Theme::setSpec(prevTheme);
+            Theme::apply(app);
+            app.processEvents();
+            sendMouse(QEvent::MouseMove, bothCenter, Qt::NoButton, Qt::NoButton);
+        }
         expect(arrowList->item(bothRow)->toolTip().isEmpty(),
                "row items carry no ToolTipRole, so the global tooltip driver cannot shadow cell tips");
         expect(arrowPage->rowActionToolTip(bothRow, Action::Update) ==

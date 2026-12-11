@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 
 #include "AgentComposer.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 
 #include <QApplication>
@@ -250,6 +251,7 @@ void AgentPage::openPermissionMenu() {
     auto *menu = new PopMenu(this, QStringLiteral("agentPermissionMenu"), menuWidth);
     m_permissionMenu = menu;
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    if (m_permissionChevron != nullptr) m_permissionChevron->watchPopup(menu);
     connect(menu, &QObject::destroyed, this, [this, menu] {
         if (m_permissionMenu == menu) m_permissionMenu = nullptr;
         markOpen(m_permissionButton, false);

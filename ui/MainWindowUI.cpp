@@ -698,24 +698,13 @@ class HomeStripTab final : public QPushButton {
 public:
     explicit HomeStripTab(const QString &text, QWidget *parent) : QPushButton(text, parent) {
         setAttribute(Qt::WA_Hover, true);
-        m_turn = new QVariantAnimation(this);
-        m_turn->setDuration(200);
-        m_turn->setEasingCurve(QEasingCurve::OutCubic);
-        QObject::connect(m_turn, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
-            m_angle = v.toReal();
-            update();
-        });
+        // 与全仓共用旋转器一致（展开 150ms、收起 120ms、OutCubic）：展开时朝上（0°），收起时朝下（180°）。
+        m_chevron = new Popups::ChevronRotator(this, [this](qreal) { update(); }, this, 180.0, 0.0);
+        m_chevron->setOpen(true, false);
     }
     void setCollapsed(bool collapsed, bool animate) {
-        const qreal target = collapsed ? 180.0 : 0.0;
-        m_turn->stop();
-        if (animate && Anim::enabled() && isVisible() && isChecked()) {
-            m_turn->setStartValue(m_angle);
-            m_turn->setEndValue(target);
-            m_turn->start();
-        } else {
-            m_angle = target;
-            update();
+        if (m_chevron != nullptr) {
+            m_chevron->setOpen(!collapsed, animate && isVisible() && isChecked());
         }
     }
     QSize sizeHint() const override {
@@ -740,7 +729,7 @@ protected:
             p.setPen(pen);
             p.save();
             p.translate(kPad + QFontMetrics(f).horizontalAdvance(text()) + kGap + kChevron / 2.0, height() / 2.0);
-            p.rotate(m_angle);
+            p.rotate(m_chevron != nullptr ? m_chevron->angle() : 0.0);
             const QPointF chevron[] = {{-5.0, 2.5}, {0.0, -2.5}, {5.0, 2.5}};
             p.drawPolyline(chevron, 3);
             p.restore();
@@ -766,8 +755,7 @@ private:
     static constexpr int kPad = 6;      ///< 左右各让一点，键盘焦点框不压字
     static constexpr int kGap = 5;      ///< 字和箭头之间
     static constexpr int kChevron = 10; ///< 箭头宽
-    QVariantAnimation *m_turn = nullptr;
-    qreal m_angle = 0.0;
+    Popups::ChevronRotator *m_chevron = nullptr;
 };
 
 /// 实例带从左缘排列等宽卡片，单卡达到上限后剩余空间留在右侧。

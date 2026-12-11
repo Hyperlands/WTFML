@@ -2,6 +2,7 @@
 // 页面对照截图（--page-shots）：设置、活动中心、任务详情三态、账号与外观、游戏日志、对话框。
 // 和 DesktopDesignShots 一样只截图：任务是写进活动中心的夹具，日志是灌进窗口的假文本，不启动游戏。
 #include "ActivityPopover.hpp"
+#include "AgentPage.hpp"
 #include "DesktopDesignShots.hpp"
 #include "AccountSkinDialog.hpp"
 #include "AgentSettingsPage.hpp"
@@ -315,9 +316,9 @@ inline void openModsPage(MainWindow &w) {
                               Q_ARG(QString, QStringLiteral("mod")));
 }
 
-inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
+inline QWidget *updateArrow(MainWindow &w, bool rightClick, bool hoverArrow = true, bool showTip = true) {
     openModsPage(w);
-    QTimer::singleShot(500, &w, [&w, rightClick] {
+    QTimer::singleShot(500, &w, [&w, rightClick, hoverArrow, showTip] {
         InstanceSettingsDialog *dialog = nullptr;
         for (auto *one : w.findChildren<InstanceSettingsDialog *>())
             if (one->isVisible()) dialog = one;
@@ -336,8 +337,9 @@ inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
         files->setUpdateResult({pathAt(0), pathAt(1)}, true, info);
         QWidget *viewport = files->list()->viewport();
         const QPoint center = files->rowActionRect(0, InstanceFilesPage::RowAction::Update).center();
-        QCursor::setPos(viewport->mapToGlobal(center));  // 提示驱动按真光标位置判断要不要藏
-        QMouseEvent move(QEvent::MouseMove, QPointF(center), QPointF(viewport->mapToGlobal(center)),
+        const QPoint at = hoverArrow ? center : files->rowGeometry(0).name.topLeft() + QPoint(4, 4);
+        QCursor::setPos(viewport->mapToGlobal(at));  // 提示驱动按真光标位置判断要不要藏
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(viewport->mapToGlobal(at)),
                          Qt::NoButton, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(viewport, &move);
         if (rightClick) {
@@ -346,11 +348,36 @@ inline QWidget *updateArrow(MainWindow &w, bool rightClick) {
                                   Qt::RightButton, Qt::RightButton, Qt::NoModifier);
                 QApplication::sendEvent(viewport, &press);  // 问话框是嵌套事件循环，截图的定时器在里面照常跑
             });
-        } else {
+        } else if (hoverArrow && showTip) {
             QHelpEvent help(QEvent::ToolTip, center, viewport->mapToGlobal(center));
             QApplication::sendEvent(viewport, &help);
         }
     });
+    return &w;
+}
+
+/// 智能体权限档胶囊箭头旋转样张：phase 0 = 展开中（~45ms，旋转中途），1 = 已展开（180°），2 = 收起后（0°）。
+inline QWidget *agentPermChevron(MainWindow &w, int phase) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    w.ui()->overlay()->evict();
+    auto *page = w.findChild<AgentPage *>();
+    if (page == nullptr) return &w;
+    auto *permBtn = page->findChild<QPushButton *>(QStringLiteral("agentPermissionButton"));
+    if (permBtn == nullptr) return &w;
+    if (phase == 0) {
+        // --page-shots 默认关动效；拍旋转中途那一帧时临时开动效，905ms 点开，1000ms 截图时正好落在旋转中段。
+        const bool wasAnim = Anim::enabled();
+        QTimer::singleShot(905, &w, [permBtn] {
+            Anim::setEnabled(true);
+            permBtn->click();
+        });
+        QTimer::singleShot(1100, &w, [wasAnim] { Anim::setEnabled(wasAnim); });
+    } else if (phase == 1) {
+        QTimer::singleShot(550, &w, [permBtn] { permBtn->click(); });
+    } else {
+        QTimer::singleShot(450, &w, [permBtn] { permBtn->click(); });
+        QTimer::singleShot(720, &w, [permBtn] { permBtn->click(); });
+    }
     return &w;
 }
 
@@ -518,6 +545,11 @@ inline QList<Shot> shots() {
     list.append({"update-arrow-hover.png", "emerald", [](MainWindow &w, const Fixture &) { return updateArrow(w, false); },
                  true});
     list.append({"update-arrow-choose-site.png", "emerald", [](MainWindow &w, const Fixture &) { return updateArrow(w, true); }});
+    list.append({"update-arrow-dark-none.png", "dark", [](MainWindow &w, const Fixture &) { return updateArrow(w, false, false, false); }});
+    list.append({"update-arrow-dark-hover.png", "dark", [](MainWindow &w, const Fixture &) { return updateArrow(w, false, true, false); }});
+    list.append({"agent-perm-dark-mid.png", "dark", [](MainWindow &w, const Fixture &) { return agentPermChevron(w, 0); }, true});
+    list.append({"agent-perm-dark-open.png", "dark", [](MainWindow &w, const Fixture &) { return agentPermChevron(w, 1); }, true});
+    list.append({"agent-perm-dark-closed.png", "dark", [](MainWindow &w, const Fixture &) { return agentPermChevron(w, 2); }, true});
     for (const auto &[name, which] : {std::pair{"row-hover-none", 0}, std::pair{"row-hover-toggle", 1},
                                       std::pair{"row-hover-delete", 2}}) {
         list.append({QString::fromLatin1(name) + ".png", "emerald",
@@ -564,9 +596,12 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             QImage image = target ? target->grab().toImage() : QImage();
             if (shot.popups && !image.isNull()) {
                 QPainter painter(&image);
-                for (QWidget *top : QApplication::topLevelWidgets())
-                    if (auto *menu = qobject_cast<QMenu *>(top); menu && menu->isVisible())
-                        painter.drawPixmap(target->mapFromGlobal(menu->pos()), menu->grab());
+                for (QWidget *top : QApplication::topLevelWidgets()) {
+                    if (top == nullptr || !top->isVisible()) continue;
+                    const bool isMenu = qobject_cast<QMenu *>(top) != nullptr ||
+                                        top->objectName() == QLatin1String("agentPermissionMenu");
+                    if (isMenu) painter.drawPixmap(target->mapFromGlobal(top->pos()), top->grab());
+                }
                 // 悬停提示也是独立的顶层窗口：按它的几何找出来合成进图。
                 if (Popups::tooltipVisible())
                     for (QWidget *top : QApplication::topLevelWidgets())
