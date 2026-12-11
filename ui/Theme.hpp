@@ -904,7 +904,7 @@ QStyle *createStyle();
  * @brief 界面的样子。
  *
  * 语义色（危险 / 警告 / 正常 / 报错）**默认是空的** —— 空的意思不是"没有颜色"，而是
- * "按当前这一档深浅现推"（见 `dangerColor()`），于是深色主题下那处红自动变成浅红。
+ * "用当前主题的出厂值"（危险 = 令牌 danger，见 `dangerColor()`）。
  * 只有用户在预设之外点名要一个色时才写进来。
  */
 struct Spec {
@@ -1037,13 +1037,14 @@ QImage cachedImage(const QString &path);
 /// `OverlayHost::scrimColor()` 用这个名字。
 QColor scrimColor();
 
-/// 语义色。**参数的调色板决定没覆盖时是哪一档**（深底上用亮的、浅底上用深的），
-/// 覆盖过就一律用覆盖的那一个（覆盖优先）。
+/// 语义色。覆盖过就一律用覆盖的那一个（覆盖优先）。
+/// 危险色没覆盖时 = 当前主题的令牌 `tokens().danger`（覆盖过时令牌也已换成覆盖色，两者恒等）；
+/// 参数的调色板只在窗口底被改成和预设相反深浅时起作用（取那一档预设的令牌）。
 QColor dangerColor(const QPalette &palette);
 QColor warningColor(const QPalette &palette);
 QColor okColor(const QPalette &palette);
-/// 表单报错那处红（`installNameErrorColor()`）。和 `dangerColor()` **不是同一个色**：
-/// 浅底那一档 #c0392b 和 #c02828 差一点点，各有各的对比度来历，别顺手合并。
+/// 表单报错那处红（`installNameErrorColor()`）。单独设过「报错」色时用它，否则就是
+/// `dangerColor()`：每个主题全应用只留一个危险红。
 QColor errorTextColor(const QPalette &palette);
 
 // ---------------------------------------------------------------------------

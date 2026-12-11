@@ -37,10 +37,11 @@ constexpr int kApplyThrottleMs = 60;
 QColor semanticColor(const Theme::Spec &spec, int index) {
     const QPalette palette = QApplication::palette();
     switch (index) {
-    case 0: return spec.danger.isValid() ? spec.danger : Theme::dangerColor(palette);
+    // 危险 / 报错的出厂显示值 = 这一份主题预设的令牌 danger（报错没单独设时跟危险色走）。
+    case 0: return spec.danger.isValid() ? spec.danger : Theme::tokens(spec.presetId).danger;
     case 1: return spec.warning.isValid() ? spec.warning : Theme::warningColor(palette);
     case 2: return spec.ok.isValid() ? spec.ok : Theme::okColor(palette);
-    case 3: return spec.errorText.isValid() ? spec.errorText : Theme::errorTextColor(palette);
+    case 3: return spec.errorText.isValid() ? spec.errorText : semanticColor(spec, 0);
     default: return {};
     }
 }

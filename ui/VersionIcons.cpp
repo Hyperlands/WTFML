@@ -29,13 +29,12 @@ public:
     QIconEngine *clone() const override { return new ActionIconEngine(m_action); }
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State) override {
         const auto tokens = Theme::tokens();
-        // QuietDelete 悬停改用主题令牌的 danger（深色 #F09393 与次要墨 #A9ADBF 等亮度，避免纯红 #FF6B6B 在深底上
-        // 亮度骤降和 RGB 子像素重心左偏造成的视觉跳动）；用户显式覆写过 danger 语义色时仍尊重覆写。
-        const QColor quietDanger = Theme::current().danger.isValid() ? Theme::current().danger : tokens.danger;
+        // QuietDelete 悬停用令牌 danger（深色 #F09393 与次要墨 #A9ADBF 等亮度，悬停不显得跳）；
+        // 自定义危险色已叠在 tokens() 上，和 dangerColor() 同一个色。
         const QColor ink = mode == QIcon::Disabled ? tokens.disabled
             : m_action == VersionIcons::Action::Delete ? Theme::dangerColor(QApplication::palette())
             : m_action == VersionIcons::Action::QuietDelete
-                ? (mode == QIcon::Active ? quietDanger : tokens.secondary)
+                ? (mode == QIcon::Active ? tokens.danger : tokens.secondary)
             : (Theme::isDark() ? Theme::accentShade(Theme::AccentShade::Pure) : tokens.primary);
         const int side = qMin(size.width(), size.height());
         switch (m_action) {

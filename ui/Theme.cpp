@@ -70,6 +70,20 @@ static void initTitleFontResources() { Q_INIT_RESOURCE(icons); }
 namespace Theme {
 bool platformColorSchemeDark();
 
+namespace {
+/// 危险红只有一个来源：令牌 danger。用户在「语义色」里自定义了危险色时，把它叠到令牌上
+/// （danger / dangerInk 换成它，dangerSoft 保留原透明度换色），于是走令牌的、走
+/// `dangerColor()` 的、走调色板 `BrightText` 的三条路同时换。
+void applyDangerOverride(Tokens &t, const QColor &danger) {
+    if (!danger.isValid()) return;
+    QColor soft = danger;
+    soft.setAlphaF(t.dangerSoft.alphaF());
+    t.danger = danger;
+    t.dangerInk = danger;
+    t.dangerSoft = soft;
+}
+}  // namespace
+
 Tokens tokens(const QString &id) {
     if (id == QLatin1String("system")) {
         return tokens(platformColorSchemeDark() ? QStringLiteral("dark")
@@ -253,6 +267,7 @@ Tokens tokens() {    const QString preset = current().presetId;
     overrideRole(Role::Button, t.subtle);
     overrideRole(Role::Highlight, t.selected);
     overrideRole(Role::Mid, t.divider);
+    applyDangerOverride(t, current().danger);
     return t;
 }
 
@@ -2621,10 +2636,8 @@ QString widgetStyleSheet() {
     const QString accentInk = paletteRef("link");
     const QString hover = paletteRef("light");
     const QString pressed = paletteRef("highlight");
-    // 次要 / 危险那两档的色。红**故意不取 `dangerColor()`**：那一支是"按深浅现推"的；
-    // 而按钮使用很浅的固定底色，深色预设给出的浅红在这里对比度不够。所以这一档直接钉死
-    // 那个对浅底仍有 4.8:1 的深红，它和 `errorTextColor()` 浅底那一档是同一个。
-    // 红色那一档由 `buildPalette()` 按当前深浅写进 `BrightText`；浅红底在控件级样式里。
+    // 危险那一档的红取调色板 `BrightText`：`buildPalette()` 写进去的是令牌 danger（叠过
+    // 自定义危险色），和 `dangerColor()` 同一个色。样式表里只能念调色板角色，所以走这一格。
     const QString red = paletteRef("bright-text");
     const QString black = paletteRef("text");
     const QString disabledInk = paletteRef("link-visited");
@@ -3384,7 +3397,8 @@ bool isDark() {
 
 QPalette buildPalette(const Spec &spec, const QPalette &base) {
     QPalette palette = base;
-    const Tokens t = tokens(spec.presetId);
+    Tokens t = tokens(spec.presetId);
+    applyDangerOverride(t, spec.danger);  // BrightText（危险档按钮字、报错边）跟着自定义危险色
     palette.setColor(QPalette::Window, t.page);
     palette.setColor(QPalette::Base, t.input);
     palette.setColor(QPalette::AlternateBase, t.main);
@@ -3749,22 +3763,18 @@ QColor scrimColor() {
     return partBackground(Part::Scrim);
 }
 
-namespace {
-
-/// 语义色的出厂值：一深一浅两档。**参数是"算不算深色"**，不是调色板 —— 三个语义色
-/// 都只用得到这一位。
-QColor dangerFor(bool dark) {
-    return dark ? QColor(0xff, 0x6b, 0x6b) : QColor(0xc0, 0x28, 0x28);
-}
-
-}  // namespace
-
 QColor dangerColor(const QPalette &palette) {
-    const QColor override = current().danger;
-    if (override.isValid()) {
-        return override;
+    const Tokens t = tokens();  // 已叠上自定义危险色
+    if (current().danger.isValid()) {
+        return t.danger;
     }
-    return dangerFor(isDarkPalette(palette));
+    // 出厂 = 当前主题的令牌 danger。用户把窗口底改成和预设相反的深浅时，取那一档预设的令牌
+    // （深底上的深红、浅底上的浅红都读不清）。
+    const bool dark = isDarkPalette(palette);
+    if ((tokens(current().presetId).page.lightness() < 128) == dark) {
+        return t.danger;
+    }
+    return tokens(dark ? QStringLiteral("dark") : QStringLiteral("emerald")).danger;
 }
 
 QColor warningColor(const QPalette &palette) {
@@ -3788,13 +3798,8 @@ QColor errorTextColor(const QPalette &palette) {
     if (override.isValid()) {
         return override;
     }
-    // 浅底那一档是写死的 #c0392b（对浅色主题的窗口底色 #f0f0f0
-    // 对比度 4.77:1，够 WCAG 正文那条 4.5:1）。深底那一档没法照搬：同一个 #c0392b 落到
-    // 深色主题的底上只有 2.26:1 —— 名字写错了却看不出底下那行写了什么，等于没有。
-    // 所以借用同一个界面里已经调好的那个浅红（`dangerColor()`）。
-    // NOTE: 两处红**故意**不合并成一个语义色：浅底那一档 #c0392b 和 #c02828 各有各的
-    // 对比度来历（见 `MainWindowUI::installNameErrorColor()` 那段注释）。
-    return isDarkPalette(palette) ? dangerFor(true) : QColor(0xc0, 0x39, 0x2b);
+    // 没单独设报错色时就是危险红：每个主题全应用只留一个红（令牌 danger 或自定义危险色）。
+    return dangerColor(palette);
 }
 
 // ---------------------------------------------------------------------------

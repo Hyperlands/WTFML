@@ -89,6 +89,28 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
               "★ W2 单独指定过一个语义色之后，深浅两档用的都是**他指定的那个**",
               Theme::dangerColor(artificialLight).name());
 
+        // 危险红只有一个来源：每个内置主题下 dangerColor() == 令牌 danger == 调色板 BrightText
+        // （危险档按钮字），报错色没单独设时也是它；自定义危险色后几处一起换成自定义值。
+        for (const QString &preset : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")}) {
+            for (const QColor &custom : {QColor(), QColor(0x00, 0x88, 0xff)}) {
+                Theme::Spec spec = Theme::presetSpec(preset);
+                spec.danger = custom;
+                Theme::setSpec(spec);
+                const QPalette pal = Theme::buildPalette(spec, QPalette());
+                const QColor want = custom.isValid() ? custom : Theme::tokens(preset).danger;
+                const QColor got = Theme::dangerColor(pal);
+                check(sameColor(got, want) && sameColor(Theme::tokens().danger, want) &&
+                          sameColor(Theme::tokens().dangerInk, custom.isValid() ? custom : Theme::tokens(preset).dangerInk) &&
+                          sameColor(pal.color(QPalette::BrightText), want) &&
+                          sameColor(Theme::errorTextColor(pal), want),
+                      QStringLiteral("★★ W2 %1%2：dangerColor() / 令牌 danger / BrightText / 报错色是同一个红")
+                          .arg(preset, custom.isValid() ? QStringLiteral("（自定义危险色）") : QString()),
+                      QStringLiteral("dangerColor %1 / 令牌 %2 / BrightText %3 / 报错 %4（要 %5）")
+                          .arg(got.name(), Theme::tokens().danger.name(), pal.color(QPalette::BrightText).name(),
+                               Theme::errorTextColor(pal).name(), want.name()));
+            }
+        }
+
         // ---------- W3 角色覆盖落到应用调色板上 ----------
         // 这一拨是"调色板里本来就有位置"的那些，所以判据就是"应用调色板上那个角色变了没有"
         // —— 界面里所有读 `palette()` 的地方自动跟着走，不用挨个去改。
@@ -1367,12 +1389,13 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   QStringLiteral("%1 对页面底 %2 是 %3:1")
                       .arg(neutralInk.name(), Theme::tokens().page.name())
                       .arg(contrast(neutralInk, Theme::tokens().page), 0, 'f', 2));
+            const QColor dangerRed = Theme::tokens().danger;
             check(colorDistance(accentPure2, neutralInk) > 60 &&
-                      colorDistance(accentPure2, QColor(0xc0, 0x28, 0x28)) > 60 &&
-                      colorDistance(neutralInk, QColor(0xc0, 0x28, 0x28)) > 60,
+                      colorDistance(accentPure2, dangerRed) > 60 &&
+                      colorDistance(neutralInk, dangerRed) > 60,
                   "★★ W13 三档真的看得出不一样（主题色 / 一般性那一档黑 / 不可撤销那一档红）",
-                  QStringLiteral("主题色 %1 / 黑 %2 / 红 #c02828")
-                      .arg(accentPure2.name(), neutralInk.name()));
+                  QStringLiteral("主题色 %1 / 黑 %2 / 红 %3")
+                      .arg(accentPure2.name(), neutralInk.name(), dangerRed.name()));
 
             // 输入框 / 勾选框 / 下拉框都长在一层白底上，量的是"这一块里某个色出现了多少像素"。
             QWidget formHost;
