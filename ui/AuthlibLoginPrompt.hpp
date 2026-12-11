@@ -59,7 +59,7 @@ public:
     static QString titleText() { return tr("第三方认证登录"); }
     static QString descriptionText() {
         return tr("在这台协议为 Yggdrasil 的认证服务器上登录。密码只用于这一次请求，不会保存在本机，"
-                  "也不会发给任何人。");
+                  "只会发给这台认证服务器。");
     }
     static QString serverPlaceholderText() { return tr("认证服务器地址，例如 https://littleskin.cn"); }
     static QString userPlaceholderText() { return tr("用户名或邮箱"); }
