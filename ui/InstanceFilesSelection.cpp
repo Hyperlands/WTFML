@@ -35,7 +35,7 @@ constexpr int kSelectionBarMargin = 12;
 /// 「已选 N 项」按这个数预留宽度（批量操作条判定带字 / 图标时用）。
 ///
 /// 这句话跟着选中数变长，而它就在那条宽度里 —— 按当前文字算的话，选中第 10 个时多出来
-/// 的一位数字会突然把六颗按钮的文字收掉（#368）。四位是按模组目录的量级取的；真选到
+/// 的一位数字会突然把六颗按钮的文字收掉（#363）。四位是按模组目录的量级取的；真选到
 /// 一万条以上时这句话自己会长，判定跟着它走。
 constexpr int kSelectionCountReserve = 9999;
 
@@ -200,7 +200,7 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     bar->setContentsMargins(0, 0, 0, 0);
     bar->setSpacing(8);
     bar->addWidget(m_selectionCount);
-    // 「已选 N 项」按最大位数预留宽度：判据只看页宽，不跟着选中数变（#368）。
+    // 「已选 N 项」按最大位数预留宽度：判据只看页宽，不跟着选中数变（#363）。
     {
         const QString text = m_selectionCount->text();
         m_selectionCount->setText(selectionCountText(kSelectionCountReserve));
