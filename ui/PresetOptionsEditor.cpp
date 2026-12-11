@@ -1,6 +1,7 @@
 #include "PresetOptionsEditor.hpp"
 #include <QCoreApplication>
 #include "DesignDefaults.hpp"
+#include "InputSizing.hpp"
 #include "Theme.hpp"
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -426,10 +427,17 @@ private:
 };
 // 从默认行代理派生：格里的字和表头从同一条竖线起，悬停 / 选中也是那块内缩圆角底。
 class OptionValueDelegate : public DesignDefaults::RowDelegate {
+    const bool m_showHover;
+
 public:
-    using DesignDefaults::RowDelegate::RowDelegate;
+    OptionValueDelegate(QWidget *parent, bool showHover)
+        : DesignDefaults::RowDelegate(parent), m_showHover(showHover) {}
+
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-        if (!index.data(kFiltered).toBool()) DesignDefaults::RowDelegate::paint(painter, option, index);
+        if (index.data(kFiltered).toBool()) return;
+        auto row = option;
+        if (!m_showHover) row.state &= ~QStyle::State_MouseOver;
+        DesignDefaults::RowDelegate::paint(painter, row, index);
     }
     bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
                      const QModelIndex &index) override {
@@ -510,16 +518,28 @@ protected:
 };
 }
 
-PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *parent, Mode mode)
-    : QDialog(parent), m_mode(mode) {
-    setWindowTitle(QCoreApplication::translate("PresetOptionsEditor", "编辑游戏设置预设")); resize(600, 440);
+PresetOptionsEditor::PresetOptionsEditor(QList<Entry> entries, QWidget *parent, Mode mode, Presentation presentation)
+    : QDialog(parent), m_mode(mode), m_presentation(presentation) {
+    const bool inlineVanilla = presentation == Presentation::InlineVanilla;
+    if (inlineVanilla) {
+        setWindowFlags(Qt::Widget);
+        entries.removeIf([mode](const Entry &entry) {
+            const auto *spec = PresetOptionCatalog::find(entry.key);
+            return !spec || (mode != Mode::All && (spec->kind == Kind::Key) != (mode == Mode::Keys));
+        });
+    } else {
+        setWindowTitle(QCoreApplication::translate("PresetOptionsEditor", "编辑游戏设置预设"));
+        resize(600, 440);
+    }
     auto *layout = new QVBoxLayout(this);
+    if (inlineVanilla) layout->setContentsMargins(0, 0, 0, 0);
     auto *search = new QLineEdit(this);
     search->setObjectName("presetOptionsSearch");
     search->setPlaceholderText(mode == Mode::Keys
         ? QCoreApplication::translate("PresetOptionsEditor", "搜索操作或按键")
         : QCoreApplication::translate("PresetOptionsEditor", "搜索设置"));
     search->setClearButtonEnabled(true);
+    InputSizing::longValue(search, "Searches option names and key bindings");
     layout->addWidget(search);
     const bool paired = mode == Mode::Options;
     auto *pairedTable = paired ? new PairedOptionsTable(this) : nullptr;
@@ -543,7 +563,7 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
     m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setItemDelegate(new OptionValueDelegate(m_table));
+    m_table->setItemDelegate(new OptionValueDelegate(m_table, !inlineVanilla));
     layout->addWidget(m_table, 1);
     QHash<QString, int> remaining;
     for (int index = 0; index < entries.size(); ++index) {
@@ -639,7 +659,13 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
     }
     m_options = existing + m_options;
     if (pairedTable) pairedTable->fitLabels(pairedTable->viewport()->width());
-    connect(search, &QLineEdit::textChanged, this, [this, groupedEnd](const QString &text) {
+    const auto fitInlineTable = [this, inlineVanilla] {
+        if (inlineVanilla)
+            m_table->setFixedHeight(m_table->verticalHeader()->length() + 2 * m_table->frameWidth());
+    };
+    if (inlineVanilla) m_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    fitInlineTable();
+    connect(search, &QLineEdit::textChanged, this, [this, groupedEnd, fitInlineTable](const QString &text) {
         const QString query = text.trimmed();
         QSet<int> matches;
         for (auto *item : std::as_const(m_options)) {
@@ -663,12 +689,14 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
         for (int row = 0; row < m_table->rowCount(); ++row) {
             m_table->setRowHidden(row, !matches.contains(row));
         }
+        fitInlineTable();
     });
     connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
         if (!item->flags().testFlag(Qt::ItemIsUserCheckable)) return;
         if (auto *editor = m_table->cellWidget(item->row(), item->column() + 1))
             editor->setEnabled(item->checkState() == Qt::Checked);
     });
+    if (inlineVanilla) return;
     auto *problem = new QLabel(this); problem->setWordWrap(true); layout->addWidget(problem);
     // 不用标准钮（QDialogButtonBox::Save/Cancel/…）：它的字在 LanguageChange 时会被 Qt 刷回自带的英文，
     // 装没装 Qt 中文翻译都一样不稳。自己 addButton(字, 角色)，accepted/rejected 照常发。
@@ -696,6 +724,11 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
         accept();
     });
 }
+
+void PresetOptionsEditor::reject() {
+    if (m_presentation == Presentation::Dialog) QDialog::reject();
+}
+
 QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int column, bool included) {
     using namespace PresetOptionCatalog;
     auto *key = new QTableWidgetItem(entry.key);

@@ -23,13 +23,13 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
               "没有左侧索引栏，也没有二级目录");
         const QStringList categoryKeys = MainWindowUI::settingsCategoryKeys();
         const QStringList categoryTexts = MainWindowUI::settingsCategoryTexts();
-        check(categoryKeys == QStringList({QStringLiteral("launch"), QStringLiteral("warn"),
+        check(categoryKeys == QStringList({QStringLiteral("launch"), QStringLiteral("gameSettings"),
                                            QStringLiteral("look"), QStringLiteral("download"),
                                            QStringLiteral("about")}) &&
-                  categoryTexts == QStringList({QStringLiteral("启动"), QStringLiteral("提示"),
+                  categoryTexts == QStringList({QStringLiteral("启动"), QStringLiteral("游戏"),
                                                 QStringLiteral("个性化"), QStringLiteral("下载"),
                                                 QStringLiteral("关于")}),
-              "一级分类是 启动 / 提示 / 个性化 / 下载 / 关于（游戏并入启动，账户撤出）");
+              "一级分类是 启动 / 游戏 / 个性化 / 下载 / 关于");
         if (settingsTabs != nullptr && categoryStack != nullptr) {
             check(settingsTabs->count() == categoryKeys.size() &&
                       categoryStack->count() == categoryKeys.size(),
@@ -39,7 +39,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                       .arg(categoryStack->count())
                       .arg(categoryKeys.size()));
             int pagesOk = 0;
-            int emptyPages = 0;
+            QStringList emptyPages;
             int formWidthOk = 0;
             for (int i = 0; i < categoryStack->count() && i < categoryKeys.size(); ++i) {
                 const QString key = categoryKeys.at(i);
@@ -52,7 +52,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                             pageScroll->widgetResizable() && pageForm != nullptr)
                                ? 1
                                : 0;
-                emptyPages += (pageForm != nullptr && !pageForm->findChildren<QLabel *>().isEmpty()) ? 0 : 1;
+                if (pageForm && pageForm->findChildren<QWidget *>().isEmpty()) emptyPages << key;
                 formWidthOk += (pageForm != nullptr &&
                                 pageForm->maximumWidth() == MainWindowUI::settingsFormMaxWidth())
                                    ? 1
@@ -60,7 +60,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
             }
             check(pagesOk == categoryKeys.size(), "每一页都是「一层滚动区 + 一块表单」，objectName 按键拼出来",
                   QStringLiteral("%1/%2").arg(pagesOk).arg(categoryKeys.size()));
-            check(emptyPages == 0, "没有空页", QStringLiteral("空的 %1 页").arg(emptyPages));
+            check(emptyPages.isEmpty(), "每个设置页签都有内容", emptyPages.join(u','));
             check(formWidthOk == categoryKeys.size() && MainWindowUI::settingsFormMaxWidth() == 720,
                   "★ 每页表单限宽 720（窗口再宽也不跟着长，居中摆）");
 
@@ -204,7 +204,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
             MainWindowUI::gameWindowWidthSpinName(),   MainWindowUI::gameWindowHeightSpinName(),
             // 「窗口模式」那一格：和上面那两格是一组。
             MainWindowUI::gameWindowModeComboName(),
-            // 「启动提醒」那一组：启动前那两条确认各配一个开关。
+            // 「启动前」分组里的两个确认开关。
             MainWindowUI::warnDuplicateLaunchCheckName(), MainWindowUI::warnWorldLossCheckName(),
             // 「下载的文件」那一组：从实例设置里点「下载新模组」时要不要问存哪儿。
             MainWindowUI::downloadAutoIntoInstanceCheckName()};
@@ -288,23 +288,19 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                   settingsPage->findChild<QLineEdit *>(QStringLiteral("titleTextEdit")) == nullptr,
               "★ 设置页里没有「主页标题」那一格（条上那行字固定是商标）");
 
-        // 「提示」栏里那两条启动前的确认（分栏时并到一栏）。
-        // 这里钉的是**这一组特有的东西** —— 两句文案各自只此一处、行标题是用户点名的
-        // 那两个词（「重复启动」/「进度提醒」，提示框上那句小字就是照着它们指路的，
-        // 所以这两个词一改，小字就指错地方了）。控件本身能不能找回来在上面那条
-        // 上面那份控件清单里；勾选状态由 MainWindow 从盘上灌，界面层不自己猜。
+        // 启动前的确认各占一行，勾选状态由 MainWindow 从盘上灌。
         {
             auto *duplicate = settingsPage->findChild<QCheckBox *>(
                 MainWindowUI::warnDuplicateLaunchCheckName());
             auto *worldLoss = settingsPage->findChild<QCheckBox *>(
                 MainWindowUI::warnWorldLossCheckName());
             check(duplicate != nullptr && worldLoss != nullptr,
-                  "找得到「提示」栏里那两个勾选框");
+                  "找得到启动前的两个确认开关");
             if (duplicate != nullptr && worldLoss != nullptr) {
                 check(duplicate->text() == MainWindowUI::warnDuplicateLaunchCheckText(),
                       "「重复启动」那一格的字就是那唯一一处", duplicate->text());
                 check(worldLoss->text() == MainWindowUI::warnWorldLossCheckText(),
-                      "「进度提醒」那一格的字就是那唯一一处", worldLoss->text());
+                      "「同一实例已运行时提醒」的文字", worldLoss->text());
                 check(!duplicate->isChecked() && !worldLoss->isChecked(),
                       "刚搭好时两个都没勾（值是 MainWindow 从盘上灌的，界面不自己猜）");
                 // 两个勾选框都在右边那一列、各占自己那一行 —— 这一组的形状和「启动选项」
@@ -313,33 +309,42 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                       "两条各占一行（不是挤在同一格里）");
             }
         }
-        // 那三个词得真在表单上画着：行标题由 `addSettingRow()` 落成一个 QLabel，
-        // 这里按文字去找 —— 改行标题的人会当场看到这条红。
-        //
-        // NOTE: 分栏之后这三条并进「提示」栏，组标题也随之改名 —— 三条管的是同一件事
-        // （"启动那一下要不要再问一句"）。
-        auto *warnForm = settingsPage->findChild<QWidget *>(
-            MainWindowUI::settingsFormName(QStringLiteral("warn")));
-        check(warnForm != nullptr, "「提示」栏那张表单找得到",
-              MainWindowUI::settingsFormName(QStringLiteral("warn")));
-        if (warnForm != nullptr) {
-            const QList<QLabel *> labelsInForm = warnForm->findChildren<QLabel *>();
-            const auto hasLabelText = [&labelsInForm](const QString &text) {
-                for (const QLabel *label : labelsInForm) {
-                    if (label->text() == text) {
-                        return true;
-                    }
-                }
-                return false;
-            };
-            check(warnForm->findChild<QCheckBox *>(MainWindowUI::javaWarnMismatchCheckName()) &&
-                      warnForm->findChild<QCheckBox *>(MainWindowUI::warnDuplicateLaunchCheckName()) &&
-                      warnForm->findChild<QCheckBox *>(MainWindowUI::warnWorldLossCheckName()),
-                  "安全提醒的三个开关直接显示，不重复添加行标题");
-            check(hasLabelText(QStringLiteral("启动前")) && hasLabelText(QStringLiteral("下载时")),
-                  "这一页的分组标题「启动前」「下载时」画出来了");
-            check(!hasLabelText(QStringLiteral("启动提醒")) && !hasLabelText(QStringLiteral("安全提醒")),
-                  "老分组名不再画");
+        const auto formFor = [settingsPage](const QString &key) {
+            return settingsPage->findChild<QWidget *>(MainWindowUI::settingsFormName(key));
+        };
+        auto *launchForm = formFor(QStringLiteral("launch"));
+        check(launchForm && launchForm->findChild<QCheckBox *>(MainWindowUI::javaWarnMismatchCheckName()) &&
+                  launchForm->findChild<QCheckBox *>(MainWindowUI::warnDuplicateLaunchCheckName()) &&
+                  launchForm->findChild<QCheckBox *>(MainWindowUI::warnWorldLossCheckName()),
+              "三个启动前提醒都在「启动」页");
+        auto *downloadForm = formFor(QStringLiteral("download"));
+        check(downloadForm && downloadForm->findChild<QCheckBox *>(MainWindowUI::warnMissingDependenciesCheckName()),
+              "前置模组检查在「下载」页");
+        if (auto *game = formFor(QStringLiteral("gameSettings"))) {
+            ui.showSettingsCategory(QStringLiteral("gameSettings"));
+            QApplication::processEvents();
+            auto *bindings = game->findChild<SettingsParts::ExpandSection *>(QStringLiteral("gameSettingsBindings"));
+            auto *options = game->findChild<SettingsParts::SettingsGroup *>(QStringLiteral("gameSettingsOptions"));
+            auto *optionsEditor = options ? options->findChild<QTableWidget *>() : nullptr;
+            check(bindings && options && game->layout()->indexOf(bindings) == 0 &&
+                      game->layout()->indexOf(options) == 1 && !bindings->expanded() &&
+                      !bindings->body()->isVisibleTo(game) && optionsEditor && optionsEditor->isVisibleTo(game),
+                  "游戏设置页上方按键默认折叠，下方原版游戏选项常显");
+            if (bindings) {
+                auto *header = bindings->findChild<QPushButton *>();
+                auto *toast = settingsPage->findChild<QWidget *>(QStringLiteral("settingsSavedToast"));
+                if (header) header->click();
+                QApplication::processEvents();
+                check(header && bindings->expanded() && toast && !toast->isVisible(),
+                      "展开键位不显示已保存提示");
+                auto *keysEditor = bindings->findChild<QTableWidget *>();
+                check(keysEditor && keysEditor->isVisibleTo(game) &&
+                          keysEditor->findChild<QWidget *>(QStringLiteral("presetValue_key_key.jump")) &&
+                          optionsEditor && optionsEditor->findChild<QWidget *>(QStringLiteral("presetValue_fov")),
+                      "展开按键后，两组原版控件可同时编辑");
+                bindings->setExpanded(false, false);
+            }
+            ui.showSettingsCategory(QStringLiteral("launch"));
         }
 
         {

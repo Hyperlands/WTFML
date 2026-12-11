@@ -119,7 +119,6 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     m_settings->setMainWindowSize(MainWindowUI::rememberedWindowSize(this));
     // 合雾播完回来的这一趟：前面的确认、交出进程都已经做过，直接关。
     if (m_closeFog == WindowMotion::CloseFog::Done) { QMainWindow::closeEvent(event); return; }
-    if (m_presetController && !m_presetController->leaveEditor()) { event->ignore(); return; }
     const QList<LauncherManager::GameSession> games = m_launcherManager->runningGames();
     // 还在跑的那些服务端（键 = serverId，**按名字排序** —— 提示里报出来的名字每次都得是
     // 同一个顺序，不然同一件事两句话看着像两件事）。

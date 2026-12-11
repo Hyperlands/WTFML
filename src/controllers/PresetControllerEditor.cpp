@@ -34,8 +34,6 @@
 #include <QPromise>
 #include <QJsonArray>
 #include <QLayout>
-#include <QLocale>
-#include "UiLanguage.hpp"
 #include <QMutex>
 #include <QSaveFile>
 #include <QSet>
@@ -70,46 +68,6 @@ QHash<QString, QImage> packIcons(const QStringList &paths) {
     for (auto it = metadata.cbegin(); it != metadata.cend(); ++it)
         storeIcon(it.key(), it.value().entries.value(QStringLiteral("pack.png")));
     return icons;
-}
-
-QHash<QString, QString> modOptionLabels(const QString &root, bool chinese) {
-    QStringList archives;
-    const QDir mods(QDir(root).filePath(QStringLiteral("mods")));
-    for (const auto &file : mods.entryInfoList({QStringLiteral("*.jar")}, QDir::Files | QDir::NoSymLinks)) {
-        if (DownloadCheckpoint::safePath(file.absoluteFilePath())) archives.append(file.absoluteFilePath());
-    }
-    QHash<QString, QString> english, localized;
-    const auto append = [](QHash<QString, QString> &labels, const QString &key, const QString &value) {
-        if ((key.startsWith("key.") || key.startsWith("options.") || key.contains('.')) &&
-            !value.trimmed().isEmpty() && value.size() <= 256 && key.size() <= 256 && labels.size() < 20000)
-            labels.insert(key, value.simplified());
-    };
-    for (int offset = 0; offset < qMin(archives.size(), qsizetype(1024)); offset += 32) {
-        const auto batch = archives.mid(offset, 32);
-        const auto metadata = ZipUtil::readMetadataBatch(batch, {QStringLiteral("@wtfml-lang")});
-        for (const auto &archive : batch) {
-            const auto files = QJsonDocument::fromJson(metadata.value(archive).entries.value(QStringLiteral("@wtfml-lang"))).object();
-            for (auto file = files.constBegin(); file != files.constEnd(); ++file) {
-                const bool isChinese = file.key().contains(QStringLiteral("/zh_cn."), Qt::CaseInsensitive);
-                if (isChinese && !chinese) continue;
-                auto &labels = isChinese ? localized : english;
-                const QString data = file.value().toString();
-                if (file.key().endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
-                    const auto entries = QJsonDocument::fromJson(data.toUtf8()).object();
-                    for (auto entry = entries.constBegin(); entry != entries.constEnd(); ++entry)
-                        append(labels, entry.key(), entry.value().toString());
-                } else {
-                    for (const auto &line : data.split(QLatin1Char('\n'))) {
-                        const auto equals = line.indexOf(QLatin1Char('='));
-                        if (equals > 0 && !line.startsWith('#'))
-                            append(labels, line.left(equals).trimmed(), line.mid(equals + 1));
-                    }
-                }
-            }
-        }
-    }
-    english.insert(localized);
-    return english;
 }
 
 bool chooseFromInstance(PresetInstancePicker &picker, QWidget *owner) {
@@ -440,7 +398,6 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         return;
     buildPage();
     QJsonObject state;
-    QString captureSource;
     if (!id.isEmpty()) {
         const bool isDraft = draft || id.startsWith("draft:");
         const auto key = id.startsWith("draft:") ? id.mid(6) : id;
@@ -453,7 +410,6 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         }
         state = Presets::editorDocument(manifest);
         state["_filesRoot"] = Presets::filesDir(root, key);
-        captureSource = manifest.sourceInstanceId;
     } else {
         state["id"] = Presets::newPresetId();
         state["name"] = QString();
@@ -463,8 +419,7 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         const auto section = v.toObject();
         const auto kind = section.value("kind").toString();
         QString key;
-        if (kind=="vanillaOptions" || kind=="vanillaKeys") key=kind;
-        else if (kind=="genericFiles" && !section.value("items").toArray().isEmpty()) key=kind+"/"+section.value("items").toArray().first().toObject().value("path").toString().section('/',0,0);
+        if (kind=="genericFiles" && !section.value("items").toArray().isEmpty()) key=kind+"/"+section.value("items").toArray().first().toObject().value("path").toString().section('/',0,0);
         if (key.isEmpty()) continue;
         if (editableSections.contains(key)) {
             m_page->showStatus(tr("此旧预设含多段同类内容，暂不能在统一编辑器中合并编辑。原内容保留，可从实例重新提取草稿。"));
@@ -481,7 +436,6 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         embedded ? PresetEditorPage::Presentation::Embedded : PresetEditorPage::Presentation::FullPage,
         embedded && section == 0);
     editor->setPackIconProvider([](const QStringList &paths) { return QtConcurrent::run(packIcons, paths); });
-    loadEditorOptionLabels(editor, captureSource);
     if (m_page) {
         editor->setInstalledModProvider([this, editor](QList<PresetModEditor::Entry> &out) {
             const QString modrinthBase = m_versions ? m_versions->modrinthApiRoot() : QString();
@@ -711,7 +665,7 @@ void PresetController::captureForEditor(const QString &instanceId, PresetEditorP
     }
     if (!creationEditor && !leaveEditor()) return;
     const QPointer<PresetEditorPage> editor(creationEditor);
-    const auto previous = editor ? editor->document(false) : QJsonObject{};
+    const auto previous = editor ? editor->document() : QJsonObject{};
     const auto id = editor ? previous.value("id").toString() : Presets::newPresetId();
     const auto root = presetsRoot();
     Presets::CaptureRequest request;
@@ -738,7 +692,7 @@ void PresetController::captureForEditor(const QString &instanceId, PresetEditorP
     }
     connect(
         watcher, &QFutureWatcher<EditorCapture>::finished, this,
-        [this, watcher, editor, inCreation = creationEditor != nullptr, id, root, instanceId] {
+        [this, watcher, editor, inCreation = creationEditor != nullptr, id, root] {
             auto capture = watcher->result();
             watcher->deleteLater();
             m_captureRunning = false;
@@ -753,7 +707,6 @@ void PresetController::captureForEditor(const QString &instanceId, PresetEditorP
             if (m_page) m_page->showStatus({});
             if (editor) {
                 editor->markSaved(capture.saved.document);
-                loadEditorOptionLabels(editor, instanceId);
                 m_currentId = QStringLiteral("draft:") + id;
             } else {
                 openEditor(id, true);
@@ -804,8 +757,6 @@ void PresetController::captureForEditor(const QString &instanceId, PresetEditorP
 
         auto document = previous;
         document["id"] = id;
-        // 提取的草稿以勾选内容为准，编辑器显示的默认值仍可手动修改。
-        document["includeGameSettingDefaults"] = false;
         if (Presets::cleanDisplayName(document.value("name").toString()).isEmpty())
             document["name"] = instanceName;
         if (document.value("_filesRoot").toString().isEmpty())
@@ -865,20 +816,4 @@ void PresetController::captureForEditor(const QString &instanceId, PresetEditorP
         result.saved = Presets::saveEditorDocument(root, document, true, request.instanceId);
         return result;
     }));
-}
-
-void PresetController::loadEditorOptionLabels(PresetEditorPage *editor, const QString &instanceId) {
-    if (instanceId.isEmpty() || instanceId == "." || instanceId == ".." ||
-        instanceId.contains('/') || instanceId.contains('\\') || instanceId.contains(':')) return;
-    auto *watcher = new QFutureWatcher<QHash<QString, QString>>(editor);
-    const int generation = editor->property("optionLabelsGeneration").toInt() + 1;
-    editor->setProperty("optionLabelsGeneration", generation);
-    connect(watcher, &QFutureWatcherBase::finished, editor, [watcher, editor, generation] {
-        const auto labels = watcher->result();
-        watcher->deleteLater();
-        if (editor->property("optionLabelsGeneration").toInt() == generation)
-            editor->setOptionLabels(labels);
-    });
-    const auto uiLanguage = UiLanguage::resolve(UiLanguage::readSetting(), QLocale::system().uiLanguages());
-    watcher->setFuture(QtConcurrent::run(modOptionLabels, instanceRoot(instanceId), uiLanguage.startsWith("zh")));
 }

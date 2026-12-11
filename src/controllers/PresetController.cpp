@@ -290,7 +290,6 @@ void PresetController::buildPage() {
                 saveDetails(id, name, description);
             });
     connect(m_page, &PresetManagePage::deleteRequested, this, &PresetController::removePreset);
-    connect(m_page, &PresetManagePage::editOptionsRequested, this, [this](const QString &id) { openEditor(id); });
     connect(m_page, &PresetManagePage::editModsRequested, this, [this](const QString &id) { openEditor(id); });
     connect(m_page, &PresetManagePage::defaultRequested, this,
             &PresetController::setDefaultPreset);
@@ -644,8 +643,6 @@ void PresetController::pushPresetToPage(const QString &id) {
         page->showPreset(snapshot.id, manifest.name, manifest.description, categoryText(manifest.category, composite),
                        sectionItems(manifest));
         if (auto *edit = page->findChild<QPushButton *>(QStringLiteral("presetEditModsButton")))
-            edit->hide();
-        if (auto *edit = page->findChild<QPushButton *>(QStringLiteral("presetEditOptionsButton")))
             edit->hide();
         page->setCaptureAvailability(captureMaskFor(manifest.category) & kSupportedEditorCapture);
     });

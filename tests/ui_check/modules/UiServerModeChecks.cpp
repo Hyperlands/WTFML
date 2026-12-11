@@ -25,77 +25,34 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
             ui.getInstanceModeButton(MainWindowUI::InstanceMode::Client);
         QPushButton *serverChip =
             ui.getInstanceModeButton(MainWindowUI::InstanceMode::Server);
-        QPushButton *presetChip =
-            ui.getInstanceModeButton(MainWindowUI::InstanceMode::Preset);
         QStackedWidget *modeStack = ui.getInstanceModeStack();
         QTreeWidget *serverTree = ui.getServerList();
         QLabel *serverEmpty = ui.getServerEmptyLabel();
         QPushButton *newServer = ui.getNewServerButton();
-        QWidget *presetHost = ui.getInstancePresetPage();
-        const bool modeThere = clientChip != nullptr && serverChip != nullptr &&
-                               presetChip != nullptr && modeStack != nullptr &&
-                               serverTree != nullptr && serverEmpty != nullptr &&
-                               newServer != nullptr && presetHost != nullptr;
-        check(modeThere,
-              "U34.0 前提：模式行那三颗 chip / 换页容器 / 服务端那棵树 / 空状态那句 / "
-              "「新建服务端…」/ 预设那一页的宿主都按 objectName 找得到");
+        const bool modeThere = clientChip && serverChip && modeStack && serverTree && serverEmpty && newServer;
+        check(modeThere, "客户端与服务端模式均具备所需控件");
         if (modeThere) {
-            // ---------- ① 三颗 chip：文字、能亮/能灭、初始停在「客户端」 ----------
+            check(modeStack->count() == 2 && modeStack->currentIndex() == 0 &&
+                      clientChip->isChecked() && !serverChip->isChecked(),
+                  "管理页有两种模式，默认停在客户端");
             check(clientChip->isCheckable() && serverChip->isCheckable() &&
-                      presetChip->isCheckable() &&
-                      clientChip->text() == MainWindowUI::instanceModeText(
-                                                MainWindowUI::InstanceMode::Client) &&
-                      serverChip->text() == MainWindowUI::instanceModeText(
-                                                MainWindowUI::InstanceMode::Server) &&
-                      presetChip->text() == MainWindowUI::instanceModeText(
-                                                MainWindowUI::InstanceMode::Preset),
-                  "★ U34.1 三颗模式 chip 的文字逐字是约定的「客户端 / 服务端 / 预设」，"
-                  "而且都是「能亮/能灭」的那一档（它们要的是「正停在哪一边」这个状态）",
-                  QStringLiteral("%1 / %2 / %3")
-                      .arg(clientChip->text(), serverChip->text(), presetChip->text()));
-            check(!clientChip->toolTip().isEmpty() && !serverChip->toolTip().isEmpty() &&
-                      !presetChip->toolTip().isEmpty(),
-                  "★ U34.1 三颗各自挂着一句说明（悬停能看出这半页各自管什么）");
-            check(modeStack->count() == 3 && modeStack->currentIndex() == 0 &&
-                      clientChip->isChecked() && !serverChip->isChecked() &&
-                      !presetChip->isChecked(),
-                  "★★ U34.2 起手停在「客户端」：换页容器的第 0 页 + 左边那颗勾着、"
-                  "另外两颗没勾",
-                  QStringLiteral("页数=%1 停在第%2页").arg(modeStack->count())
-                      .arg(modeStack->currentIndex()));
-
-            // ---------- ② 换页：setInstanceMode 是「停在哪一页 + 谁勾着」的唯一出处 ----------
+                      clientChip->text() == MainWindowUI::instanceModeText(MainWindowUI::InstanceMode::Client) &&
+                      serverChip->text() == MainWindowUI::instanceModeText(MainWindowUI::InstanceMode::Server) &&
+                      !clientChip->toolTip().isEmpty() && !serverChip->toolTip().isEmpty(),
+                  "两种模式的文字、提示和选中状态可用");
             ui.setInstanceMode(MainWindowUI::InstanceMode::Server);
-            QApplication::processEvents();
-            check(modeStack->currentIndex() == 1 && serverChip->isChecked() &&
-                      !clientChip->isChecked() && !presetChip->isChecked(),
-                  "★★ U34.2 切到服务端：换页容器停到第 1 页，而且**勾跟着换**（三颗是一组"
-                  "互斥的 chip，不是各自能按的按钮）",
-                  QStringLiteral("停在第%1页 服务端勾=%2 客户端勾=%3 预设勾=%4")
-                      .arg(modeStack->currentIndex())
-                      .arg(serverChip->isChecked() ? 1 : 0)
-                      .arg(clientChip->isChecked() ? 1 : 0)
-                      .arg(presetChip->isChecked() ? 1 : 0));
-            ui.setInstanceMode(MainWindowUI::InstanceMode::Preset);
-            QApplication::processEvents();
-            check(modeStack->currentIndex() == 2 && presetChip->isChecked() &&
-                      !clientChip->isChecked() && !serverChip->isChecked() &&
-                      modeStack->widget(2) == presetHost,
-                  "★★ U34.2 切到预设：停在第 2 页（那一页正是 `instancePresetPage` 宿主），"
-                  "勾也换过去");
+            check(modeStack->currentIndex() == 1 && serverChip->isChecked() && !clientChip->isChecked(),
+                  "切到服务端会同步更新选中状态");
             ui.setInstanceMode(MainWindowUI::InstanceMode::Client);
-            QApplication::processEvents();
-            check(modeStack->currentIndex() == 0 && clientChip->isChecked() &&
-                      !serverChip->isChecked() && !presetChip->isChecked(),
-                  "★ U34.2 切回客户端：又回到第 0 页、勾也换回来");
+            check(modeStack->currentIndex() == 0 && clientChip->isChecked() && !serverChip->isChecked(),
+                  "返回客户端会同步更新选中状态");
 
-            // ---------- ②b 路径行与「导入整合包…」按三个标签显隐（issue #18）----------
+            // ---------- ②b 路径行与「导入整合包…」按模式切换（issue #18）----------
             {
                 QLabel *pathLine = ui.getInstanceFolderLabel();
                 QPushButton *importButton = ui.getImportModpackButton();
                 ui.setInstanceFolderText(QStringLiteral("C:\\MC（2 个实例）"));
                 ui.setServerFolderText(QStringLiteral("C:\\MC\\Servers（1 个服务端）"));
-                ui.setPresetSubtitle(QStringLiteral("C:\\Presets（3 份预设）"));
                 struct Expect {
                     MainWindowUI::InstanceMode mode;
                     const char *text;
@@ -103,7 +60,6 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                 } const expects[] = {
                     {MainWindowUI::InstanceMode::Client, "C:\\MC（2 个实例）", true},
                     {MainWindowUI::InstanceMode::Server, "C:\\MC\\Servers（1 个服务端）", true},
-                    {MainWindowUI::InstanceMode::Preset, "C:\\Presets（3 份预设）", false},
                     {MainWindowUI::InstanceMode::Client, "C:\\MC（2 个实例）", true},
                 };
                 for (const Expect &e : expects) {
@@ -114,8 +70,8 @@ int UiServerModeChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                               !pathLine->isHidden() && pathLine->text() == want &&
                               pathLine->toolTip() == want &&
                               !importButton->isHidden() == e.importVisible,
-                          "★★ U34.2b 三个标签下路径行都在、写法统一（无「当前文件夹：」前缀），"
-                          "「导入整合包…」只在预设标签收起",
+                          "★★ U34.2b 两种模式的路径行都在、写法统一（无「当前文件夹：」前缀），"
+                          "「导入整合包…」保持可用",
                           QStringLiteral("模式=%1 路径行=%2 导入按钮显示=%3")
                               .arg(static_cast<int>(e.mode))
                               .arg(pathLine != nullptr ? pathLine->text() : QStringLiteral("<无>"))

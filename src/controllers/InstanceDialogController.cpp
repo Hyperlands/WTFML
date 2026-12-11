@@ -20,6 +20,7 @@
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
 #include "Popups.hpp"
+#include "PresetOptionCatalog.hpp"
 #include "WorldSettingsPage.hpp"
 #include "VersionIcons.hpp"
 #include "Theme.hpp"
@@ -44,6 +45,7 @@
 #include <QClipboard>
 #include <QCursor>
 #include <QSet>
+#include <QSaveFile>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -65,12 +67,15 @@
 #include "download/VersionCategory.hpp"
 #include "manage/VersionDisplay.hpp"
 #include "manage/VersionManager.hpp"
+#include "presets/VanillaOptions.hpp"
 #include "settings/EffectiveJavaSettings.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/GameWindowSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "schematic/SchematicInfo.hpp"
 #include "util/ZipUtil.hpp"
+#include "util/SettingsSyncRetry.hpp"
+#include "util/WriteDirectoryGuard.hpp"
 #include "UiLanguage.hpp"
 
 #include <QLocale>
@@ -376,7 +381,6 @@ struct InstanceSettingsSession : QObject {
     QString targetId;
     std::function<void(const QString &)> refreshInstanceDirs;
     ServerListController *serverEdits = nullptr;
-    bool exportPreset = false;
     ~InstanceSettingsSession() override { delete serverEdits; }
 };
 
@@ -436,6 +440,146 @@ void showLogFileInfo(InstanceSettingsDialog &dialog, const QString &key, const Q
 }
 
 }  // namespace
+
+namespace {
+std::optional<QByteArray> readGameOptions(const QString &path) {
+    constexpr qint64 limit = 1024 * 1024;
+    QFile file(path);
+    if (!file.exists()) return QByteArray{};
+    if (!file.open(QIODevice::ReadOnly) || file.size() > limit) return std::nullopt;
+    const auto bytes = file.read(limit + 1);
+    if (file.error() != QFileDevice::NoError || bytes.size() > limit) return std::nullopt;
+    return bytes;
+}
+}  // namespace
+
+QVariantMap InstanceDialogController::gameDefaults(bool keys) {
+    const auto stored = QSettings().value(keys ? QStringLiteral("GameDefaults/Keys")
+                                               : QStringLiteral("GameDefaults/Options")).toMap();
+    QVariantMap values;
+    for (auto it = stored.cbegin(); it != stored.cend(); ++it) {
+        const auto value = it.value().toString();
+        const auto *option = PresetOptionCatalog::find(it.key());
+        if (option && (option->kind == PresetOptionCatalog::Kind::Key) == keys &&
+            !value.contains(QLatin1Char('\n')) && !value.contains(QLatin1Char('\r')))
+            values.insert(it.key(), value);
+    }
+    return values;
+}
+
+QString InstanceDialogController::applyGameDefaults(const QString &instanceId, const QVariantMap &values) {
+    const QString gameRoot = AppPaths::minecraftDir();
+    const QString instance = AppPaths::versionDir(instanceId);
+    const QString path = QDir(instance).filePath(QStringLiteral("options.txt"));
+    if (!InstanceFiles::validatePathSegment(instanceId).isEmpty() || !QFileInfo(instance).isDir() ||
+        InstanceFiles::pathHasLinkComponent(gameRoot, QStringLiteral("versions/%1/options.txt").arg(instanceId)) ||
+        (QFileInfo::exists(path) && !QFileInfo(path).isFile()))
+        return tr("找不到可用的实例设置文件。");
+    QString problem;
+    if (!WriteDirectoryGuard::acquire(instance, &problem)) {
+        return problem;
+    }
+    const auto original = readGameOptions(path);
+    if (!original) {
+        return tr("无法读取实例的游戏选项文件。");
+    }
+    auto options = Presets::parseOptions(*original);
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        const QString value = it.value().toString();
+        if (!PresetOptionCatalog::find(it.key()) || !it.value().isValid() ||
+            value.contains(QLatin1Char('\n')) || value.contains(QLatin1Char('\r'))) continue;
+        if (!options.contains(it.key()) || options.value(it.key()) != value)
+            options.setValue(it.key(), value);
+    }
+    const auto bytes = options.toBytes();
+    if (bytes != *original) {
+        QSaveFile file(path);
+        file.setDirectWriteFallback(false);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+            return tr("无法保存实例的游戏选项文件。");
+        }
+    }
+    return {};
+}
+
+void InstanceDialogController::changeGameDefaults(InstanceSettingsDialog &dialog, const QString &targetId,
+                                                  bool keys, bool save) {
+    const QPointer<InstanceSettingsDialog> liveDialog(&dialog);
+    const QString instanceId = targetId;
+    const QString gameRoot = AppPaths::minecraftDir();
+    const QString instance = AppPaths::versionDir(instanceId);
+    const QString relative = QStringLiteral("versions/%1/options.txt").arg(instanceId);
+    const QString path = QDir(instance).filePath(QStringLiteral("options.txt"));
+    const QString storageKey = keys ? QStringLiteral("GameDefaults/Keys") : QStringLiteral("GameDefaults/Options");
+    auto *overlay = m_owner->m_ui->overlay();
+    const QString title = save
+        ? (keys ? QCoreApplication::translate("InstanceSettingsDialog", "存为默认键位")
+                : QCoreApplication::translate("InstanceSettingsDialog", "存为默认选项"))
+        : (keys ? QCoreApplication::translate("InstanceSettingsDialog", "使用默认键位")
+                : QCoreApplication::translate("InstanceSettingsDialog", "使用默认选项"));
+    const auto warn = [&](const QString &text) { InlineMessage::warning(overlay, title, text); };
+    const auto ready = [&] {
+        if (!liveDialog || targetId != instanceId || AppPaths::minecraftDir() != gameRoot) return false;
+        if (m_owner->m_launcherManager->isVersionRunning(instanceId) ||
+            m_owner->m_launchController->isStarting() || m_owner->installingVersionIds().contains(instanceId)) {
+            warn(tr("请关闭游戏，并等待当前操作完成后再试。"));
+            return false;
+        }
+        if (!InstanceFiles::validatePathSegment(instanceId).isEmpty() || !QFileInfo(instance).isDir() ||
+            InstanceFiles::pathHasLinkComponent(gameRoot, relative) ||
+            (QFileInfo::exists(path) && !QFileInfo(path).isFile())) {
+            warn(tr("找不到可用的实例设置文件。"));
+            return false;
+        }
+        return true;
+    };
+    if (!ready()) return;
+    const auto stored = QSettings().value(storageKey).toMap();
+    if (save) {
+        const auto source = readGameOptions(path);
+        if (!source) {
+            warn(tr("无法读取实例的游戏选项文件。"));
+            return;
+        }
+        QVariantMap values;
+        for (const auto &line : Presets::parseOptions(*source).lines)
+            if (const auto *option = PresetOptionCatalog::find(line.key);
+                option && (option->kind == PresetOptionCatalog::Kind::Key) == keys) values.insert(line.key, line.value);
+        if (values.isEmpty()) {
+            warn(keys ? tr("这个实例还没有可保存的原版键位。请进入游戏保存一次设置。")
+                      : tr("这个实例还没有可保存的原版选项。请进入游戏保存一次设置。"));
+            return;
+        }
+        if (!stored.isEmpty() && stored != values &&
+            InlineMessage::ask(overlay, MessageKind::Question, title,
+                               keys ? tr("用这个实例的键位替换已保存的默认键位？")
+                                    : tr("用这个实例的游戏选项替换已保存的默认选项？"),
+                               {tr("替换"), tr("取消")}, 1) != 0) return;
+        if (!liveDialog) return;
+        if (!SettingsSyncRetry::write([&](QSettings &settings) { settings.setValue(storageKey, values); })) {
+            warn(tr("默认值保存失败，请重试。"));
+            return;
+        }
+        InlineMessage::information(overlay, title, keys ? tr("已存为默认键位。") : tr("已存为默认选项。"));
+        return;
+    }
+    const auto values = gameDefaults(keys);
+    if (values.isEmpty()) {
+        warn(keys ? tr("还没有默认键位。请先在一个实例里存为默认键位。")
+                  : tr("还没有默认选项。请先在一个实例里存为默认选项。"));
+        return;
+    }
+    if (InlineMessage::ask(overlay, MessageKind::Question, title,
+                           keys ? tr("用默认键位覆盖此实例中对应的原版键位？")
+                                : tr("用默认选项覆盖此实例中对应的原版游戏选项？"),
+                           {tr("使用默认值"), tr("取消")}, 1) != 0 || !ready()) return;
+    const auto problem = applyGameDefaults(instanceId, values);
+    if (!problem.isEmpty()) {
+        warn(problem);
+        return;
+    }
+    InlineMessage::information(overlay, title, keys ? tr("已使用默认键位。") : tr("已使用默认选项。"));
+}
 
 void InstanceDialogController::applyWorldBatch(InstanceSettingsDialog &dialog, QString instanceId,
                                                const QStringList &paths, bool remove) {
@@ -2159,6 +2303,13 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             [this, &targetId, &dialog]() {
                 m_owner->restoreInstanceSnapshot(targetId, &dialog);
             });
+    connect(&dialog, &InstanceSettingsDialog::gameDefaultsRequested, &dialog,
+            [this, &dialog, &targetId](InstanceSettingsDialog::GameDefaultsAction action) {
+                using Action = InstanceSettingsDialog::GameDefaultsAction;
+                changeGameDefaults(dialog, targetId,
+                                   action == Action::SaveKeys || action == Action::UseKeys,
+                                   action == Action::SaveKeys || action == Action::SaveOptions);
+            });
 
     // 「文件管理」那三发：开文件夹 / 启用·禁用一条 / 删一条。
     //
@@ -3298,8 +3449,6 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 不等于放弃（该写的早就在上面那些 lambda 里写完了），"关掉"就是"关掉"。
     // 「导出为整合包…」那颗按钮是唯一的例外：它把自己 `reject()` 掉，收页之后由下面
     // 那条钩子接过去开预设编辑器（这一位放在会话里，钩子读得到）。
-    bool &exportPreset = session->exportPreset;
-    connect(&dialog, &InstanceSettingsDialog::exportPresetRequested, &dialog, [&dialog, &exportPreset] { exportPreset = true; dialog.reject(); });
 
     // 摆上去就返回（不再是 `execPage()` 那个嵌套事件循环）。收页之后的两件事都接在
     // `pageClosed(QWidget *)` 上 —— 所有收页路（返回箭头 / Esc / 页上自己的操作 /
@@ -3307,21 +3456,9 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 上下文对象用 `dialog`：这一页收掉之后它 `deleteLater()`，连接跟着一起没。
     OverlayHost *overlay = m_owner->m_ui->overlay();
     connect(overlay, &OverlayHost::pageClosed, &dialog,
-            [this, &dialog, session](QWidget *closed) {
+            [&dialog](QWidget *closed) {
                 if (closed != &dialog) {
                     return;
-                }
-                // 「导出为整合包…」：收页那一发是这条钩子自己排的，当场再去开预设编辑器
-                // 等于在收尾途中又进一层 —— 排到下一轮（和 `openFileResourcePage` 那条
-                // 回调同一个手法）。
-                if (session->exportPreset) {
-                    const QString id = session->targetId;
-                    QTimer::singleShot(0, m_owner, [this, id] {
-                        m_owner->m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::instancesTabIndex());
-                        m_owner->m_ui->setInstanceMode(MainWindowUI::InstanceMode::Preset);
-                        m_owner->m_presetController->open();
-                        m_owner->m_presetController->captureForEditor(id);
-                    });
                 }
                 // 这一页每次开都是新的一份；收掉之后就还回去（会话和它那几个局部量挂在
                 // 它身上，一起走）。

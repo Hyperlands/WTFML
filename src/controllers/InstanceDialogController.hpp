@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QVariant>
 
 class InstanceSettingsDialog;
 class MainWindow;
@@ -14,7 +15,12 @@ public:
     explicit InstanceDialogController(MainWindow *owner);
     void open(const QString &versionId, const QString &pageKey);
 
+    static QVariantMap gameDefaults(bool keys);
+    static QString applyGameDefaults(const QString &instanceId, const QVariantMap &values);
+
 private:
+    void changeGameDefaults(InstanceSettingsDialog &dialog, const QString &targetId, bool keys, bool save);
+
     /// 存档页的批量复制 / 删除（世界是文件夹，不走文件批量那一套）。
     void applyWorldBatch(InstanceSettingsDialog &dialog, QString instanceId, const QStringList &paths,
                          bool remove);
