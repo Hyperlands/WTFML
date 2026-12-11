@@ -667,6 +667,8 @@ TaskCenterPanel::TaskCenterPanel(QWidget *anchor, const TaskCenter::ItemProvider
     toolbar->setContentsMargins(0, 0, 0, 0);
     toolbar->setSpacing(8);
     m_filter = new QComboBox(m_toolbar);
+    // 页头面包屑行会把控件压矮，这三件要钉住各自那一档。
+    m_filter->setFixedHeight(Theme::inputHeight());
     m_filter->setObjectName(QStringLiteral("taskCenterFilter"));
     m_filter->addItems({QCoreApplication::translate("TaskCenterPanel", "全部任务"),
                         QCoreApplication::translate("TaskCenterPanel", "正在进行"),
@@ -678,11 +680,13 @@ TaskCenterPanel::TaskCenterPanel(QWidget *anchor, const TaskCenter::ItemProvider
                                                     QCoreApplication::translate("TaskCenterPanel", "搜索任务"));
     m_search->setMinimumWidth(0);
     m_search->setMaximumWidth(240);
+    m_search->setFixedHeight(Theme::inputHeight());
     toolbar->addWidget(m_search, 1);
     m_clearFinished = new QPushButton(MainWindowUI::taskCenterPanelClearText(), m_toolbar);
     m_clearFinished->setObjectName(MainWindowUI::taskCenterPanelClearButtonName());
     m_clearFinished->setToolTip(QCoreApplication::translate("TaskCenterPanel", "清除全部已结束记录，不影响进行中的任务与下载文件。"));
     m_clearFinished->setVisible(bool(m_onClear));
+    m_clearFinished->setFixedHeight(Theme::actionHeight());
     Theme::markButton(m_clearFinished, Theme::ButtonKind::Neutral);
     toolbar->addWidget(m_clearFinished);
     outer->addWidget(m_toolbar);
