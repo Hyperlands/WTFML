@@ -431,8 +431,8 @@ inline QList<Shot> shots() {
         list.append({"task-crash-" + theme + ".png", theme, [](MainWindow &w, const Fixture &f) { return task(w, f.crash); }});
         list.append({"agent-api-local-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 0); }});
         list.append({"agent-api-cloud-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 1); }});
+        list.append({"agent-api-error-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 2); }});
         if (dark) {
-            list.append({"agent-api-error-dark.png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 2); }});
             list.append({"settings-launch-dark.png", theme, [](MainWindow &w, const Fixture &) { return settings(w, 0); }});
             list.append({"task-running-dark.png", theme, [](MainWindow &w, const Fixture &f) { return task(w, f.running); }});
             list.append({"task-failed-dark.png", theme, [](MainWindow &w, const Fixture &f) { return task(w, f.failed); }});
