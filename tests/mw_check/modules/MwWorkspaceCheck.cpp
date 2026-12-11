@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "HomeQuickLimit.hpp"
 #include "ListRowDelegate.hpp"
 #include "controllers/HomeQuickController.hpp"
 #include "controllers/MainWindowViewData.hpp"
@@ -133,6 +134,10 @@ int MwWorkspaceCheck(QApplication &app) {
             QSettings settings;
             settings.setValue(QStringLiteral("Launcher/Folders"), QStringList{gameRoot});
             settings.setValue(QStringLiteral("Launcher/CurrentFolder"), gameRoot);
+            // 主页实例带的两项数量出厂默认是 0（隐藏），这一节要测「收藏马上出现在主页」，
+            // 所以显式放开到上限，不靠出厂默认值。
+            settings.setValue(QStringLiteral("Home/FavoriteCount"), kHomeQuickMaxCount);
+            settings.setValue(QStringLiteral("Home/RecentCount"), kHomeQuickMaxCount);
         }
         AppPaths::setMinecraftDir(gameRoot);
         QString accountError;

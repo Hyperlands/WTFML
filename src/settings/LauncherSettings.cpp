@@ -526,8 +526,11 @@ void LauncherSettings::load() {
     QSettings settings;
     m_lastLaunchedVersion = settings.value(kLastLaunched, m_lastLaunchedVersion).toString();
     m_lastSelectedVersion = settings.value(kLastSelected, m_lastSelectedVersion).toString();
-    m_homeFavoriteCount = qBound(0, settings.value(kHomeFavoriteCount, 3).toInt(), kHomeQuickMaxCount);
-    m_homeRecentCount = qBound(0, settings.value(kHomeRecentCount, 3).toInt(), kHomeQuickMaxCount);
+    // 默认值取当前成员（构造时 = 出厂那一档 0 = 隐藏）：load() 被调第二次而盘上是空的时值留着。
+    m_homeFavoriteCount =
+        qBound(0, settings.value(kHomeFavoriteCount, m_homeFavoriteCount).toInt(), kHomeQuickMaxCount);
+    m_homeRecentCount =
+        qBound(0, settings.value(kHomeRecentCount, m_homeRecentCount).toInt(), kHomeQuickMaxCount);
     m_homeQuickCollapsed = settings.value(kHomeQuickCollapsed, false).toBool();
     // 默认值同样取当前成员：load() 被调第二次而盘上是空的时，值应该留着而不是被抹掉。
     m_folders = settings.value(kFolders, m_folders).toStringList();
