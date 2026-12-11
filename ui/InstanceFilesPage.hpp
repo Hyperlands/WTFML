@@ -1363,6 +1363,9 @@ private:
     QStackedWidget *m_actionStack = nullptr;
     /// 批量操作排不下文字时收成图标（悬停提示和读屏名仍是原字）。
     bool m_actionCompact = false;
+    /// 「已选 N 项」按最大位数预留出来的宽度（见 .cpp 里 setActionPanelEnabled 那段）。
+    /// 判定「带字还是图标」用它，不跟着当前选中数变 —— 多选一个不该把按钮的文字收掉。
+    int m_selectionCountWidth = 0;
     QWidget *m_contentHost = nullptr;
     QLabel *m_selectionSummary = nullptr;
     QLabel *m_selectionCount = nullptr;
