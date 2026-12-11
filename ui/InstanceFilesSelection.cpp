@@ -32,6 +32,12 @@
 
 namespace {
 constexpr int kSelectionBarMargin = 12;
+/// 「已选 N 项」按这个数预留宽度（批量操作条判定带字 / 图标时用）。
+///
+/// 这句话跟着选中数变长，而它就在那条宽度里 —— 按当前文字算的话，选中第 10 个时多出来
+/// 的一位数字会突然把六颗按钮的文字收掉（#363）。四位是按模组目录的量级取的；真选到
+/// 一万条以上时这句话自己会长，判定跟着它走。
+constexpr int kSelectionCountReserve = 9999;
 
 QIcon panelActionIcon(int action, const QColor &color) {
     if (action == 2) return UpdateGlyph::icon(color);
@@ -194,6 +200,14 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     bar->setContentsMargins(0, 0, 0, 0);
     bar->setSpacing(8);
     bar->addWidget(m_selectionCount);
+    // 「已选 N 项」按最大位数预留宽度：判据只看页宽，不跟着选中数变（#363）。
+    {
+        const QString text = m_selectionCount->text();
+        m_selectionCount->setText(selectionCountText(kSelectionCountReserve));
+        m_selectionCountWidth = m_selectionCount->sizeHint().width();
+        m_selectionCount->setText(text);
+        m_selectionCount->setMinimumWidth(m_selectionCountWidth);
+    }
     const auto markAction = [](QPushButton *button, int icon) {
         button->setProperty("actionLabel", button->text());
         button->setIcon(QIcon(new PanelActionIconEngine(icon)));
@@ -419,7 +433,10 @@ void InstanceFilesPage::repositionSelectionBar() {
         for (auto action : {SelectionAction::SelectAll, SelectionAction::InvertAll})
             trailing += m_selectionTools->layout()->spacing() + selectionButtonAt(static_cast<int>(action))->sizeHint().width();
         const auto buttons = m_selectionBar->findChildren<QPushButton *>();
+        if (m_selectionBar->layout() != nullptr) m_selectionBar->layout()->activate();
         int labeled = m_selectionBar->sizeHint().width();
+        // 计数那句按预留宽度算：`sizeHint()` 只按此刻的文字量，选中数一变它就窄了。
+        labeled += qMax(0, m_selectionCountWidth - m_selectionCount->sizeHint().width());
         for (auto *button : buttons) {
             const QVariant label = button->property("actionLabel");
             if (label.isValid()) labeled += labeledButtonWidth(button, label.toString()) - button->sizeHint().width();

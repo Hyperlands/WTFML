@@ -1685,8 +1685,6 @@ public:
     /// 进「账号与皮肤」那一页的说法（账号弹层末行、设置页那颗按钮共用）。和其它文案一样
     /// 做成静态访问器 —— 验证工程引它，产品里改一个字就不用两边各写一遍字面量。
     static QString accountSkinButtonText() { return QCoreApplication::translate("MainWindowUI", "管理账号与皮肤"); }
-    /// 账号弹层里「添加账号」那一行。
-    static QString accountAddText() { return QCoreApplication::translate("MainWindowUI", "添加账号"); }
     static QString accountLogoutText() { return QCoreApplication::translate("MainWindowUI", "退出登录"); }
 
     static QString homeFavoriteCountSpinName() { return QStringLiteral("homeFavoriteCountSpin"); }
@@ -1937,7 +1935,7 @@ public:
         bool placeholder = false;
         /// 账号弹层：这一行是当前账号（行尾打勾）。
         bool checked = false;
-        /// 账号弹层：整行就是一颗按钮（「添加账号」「管理账号与皮肤」「登录」），点了按动作 0 回报。
+        /// 账号弹层：整行就是一颗按钮（「管理账号与皮肤」「登录」），点了按动作 0 回报。
         bool menuItem = false;
         std::function<QString()> liveSubtitle;
     };
@@ -3216,6 +3214,9 @@ public:
     static int themeImageOpacityWidth() { return 150; }
     /// 滑块右边那个百分数占多宽（三位的「100%」量出来的），免得拖着拖着整行跟着抖。
     static int themeImagePercentWidth() { return 44; }
+    /// 状态那一句（「当前图片：<文件名>」）最多占多宽。再长就省略号收尾、全文进悬停提示；
+    /// 不封顶的话，一个长文件名就能把左边的「图片」和那句说明挤没。
+    static int themeImageStateWidth() { return 240; }
     /// 一行里两颗控件之间那点缝。和 `kWindowSizeRowSpacing` 是一回事：一句标签和它管着的
     /// 那颗控件要挨近些，两组之间才分得开。
     static int themeImageRowSpacing() { return 8; }

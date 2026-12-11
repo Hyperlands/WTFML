@@ -11844,6 +11844,10 @@ Minecraft：%2%3
             <source>关闭</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>搜索</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InstallPageController</name>
@@ -12375,6 +12379,100 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>复制</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确定</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自动下载同模组匹配的版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例正在运行、安装或处理其它文件，请稍后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法识别目标实例的游戏版本，不能自动下载匹配版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例没有模组加载器，无法自动下载匹配版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选中的文件已不在来源实例的 mods 目录中。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在识别选中的模组…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消自动下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自动下载匹配版本时身份反查未完整完成：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未能识别以下模组所属的平台项目：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在下载匹配版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消自动下载，来源文件未删除。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1：无法识别所属的平台项目</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有找到支持目标游戏版本及加载器的版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已下载 %1 个匹配版本到「%2」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例中已有 %1 个项目，未重复下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标已有的项目保留来源文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已从来源删除 %1 个原模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>以下来源文件未删除（来源已变化或无法删除）：
+%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>以下模组未找到匹配版本或未下载：
+%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21458,10 +21556,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>管理账号与皮肤</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>添加账号</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -32444,7 +32538,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已连接，但服务器无响应（等待超时）</source>
+            <source>无法连接，服务器未响应（等待超时）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

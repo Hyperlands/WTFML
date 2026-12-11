@@ -59,7 +59,7 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                 [](bool account) -> QList<MainWindowUI::PanelRow> {
                     if (account) {
                         // 账号弹层：当前账号那一行打勾（checked），另一个账号整行可点；
-                        // 末尾两行菜单项（menuItem）。
+                        // 末尾一行菜单项（menuItem）。
                         QList<MainWindowUI::PanelRow> accounts;
                         MainWindowUI::PanelRow mine;
                         mine.key = QStringLiteral("uuid-mine");
@@ -74,11 +74,6 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                         other.subtitle = MainWindowUI::bottomBarPanelOfflineAccountText();
                         accounts << other;
 
-                        MainWindowUI::PanelRow add;
-                        add.key = QStringLiteral("menu-add");
-                        add.title = MainWindowUI::accountAddText();
-                        add.menuItem = true;
-                        accounts << add;
                         MainWindowUI::PanelRow manage;
                         manage.key = QStringLiteral("menu-manage");
                         manage.title = MainWindowUI::accountSkinButtonText();
@@ -464,8 +459,8 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                 auto *row1 = pop->findChild<QAbstractButton *>(QStringLiteral("accountPopoverRow1"));
                 auto *row2 = pop->findChild<QAbstractButton *>(QStringLiteral("accountPopoverRow2"));
                 auto *row3 = pop->findChild<QAbstractButton *>(QStringLiteral("accountPopoverRow3"));
-                check(row0 != nullptr && row1 != nullptr && row2 != nullptr && row3 != nullptr,
-                      "I4 喂进去四行（两个账号 + 两行菜单项），弹层里就四行");
+                check(row0 != nullptr && row1 != nullptr && row2 != nullptr && row3 == nullptr,
+                      "I4 喂进去三行（两个账号 + 一行菜单项），弹层里就三行");
                 QWidget *tick = pop->findChild<QWidget *>(QStringLiteral("accountPopoverCheck"));
                 check(tick != nullptr && row0 != nullptr && tick->parentWidget() == row0,
                       "I4 当前账号那一行打勾（只有那一行）");
@@ -477,7 +472,7 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
                                        }),
                       "I4 弹层里没有「登出」（登出在「管理账号与皮肤」里）");
                 check(row2 != nullptr && row0 != nullptr && row2->height() < row0->height(),
-                      "I4 菜单项那两行比账号行矮（36 vs 52）",
+                      "I4 菜单项那一行比账号行矮（36 vs 52）",
                       row2 != nullptr && row0 != nullptr
                           ? QStringLiteral("%1 / %2").arg(row2->height()).arg(row0->height())
                           : QString());
@@ -504,7 +499,7 @@ int UiBottomBarPopoversChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget 
             settle();
             pop = accountPopover();
             if (auto *manageRow = pop != nullptr
-                                      ? pop->findChild<QAbstractButton *>(QStringLiteral("accountPopoverRow3"))
+                                      ? pop->findChild<QAbstractButton *>(QStringLiteral("accountPopoverRow2"))
                                       : nullptr) {
                 manageRow->click();
                 settle();
