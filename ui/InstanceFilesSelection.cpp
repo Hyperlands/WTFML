@@ -4,6 +4,7 @@
  * Scan results and row construction remain in InstanceFilesPage.cpp.
  */
 #include "InstanceFilesPage.hpp"
+#include "InstanceFilesPageInternals.hpp"
 #include "Animations.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
@@ -171,6 +172,7 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     m_openFolder->show();
     auto *headerMore = new QPushButton(tr("更多"), idle);
     headerMore->setObjectName(QStringLiteral("modHeaderMore"));
+    InstanceFilesPageInternals::markPageAction(headerMore);
     Theme::markButton(headerMore, Theme::ButtonKind::Neutral);
     idleRow->addWidget(headerMore);
     connect(headerMore, &QPushButton::clicked, this, [this, headerMore] {
@@ -214,6 +216,7 @@ void InstanceFilesPage::setActionPanelEnabled(bool enabled) {
     }
     auto *more = new QPushButton(tr("更多"), m_selectionBar);
     more->setObjectName(QStringLiteral("modMoreActions"));
+    InstanceFilesPageInternals::markPageAction(more);
     more->setToolTip(more->text());
     markAction(more, 6);
     bar->addWidget(more);

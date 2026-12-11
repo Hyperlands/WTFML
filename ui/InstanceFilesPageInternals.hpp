@@ -26,6 +26,7 @@
 
 #include <QLabel>
 #include <QPalette>
+#include <QPushButton>
 
 namespace InstanceFilesPageInternals {
 
@@ -39,6 +40,18 @@ inline void makeSecondary(QLabel *label) {
     QPalette palette = label->palette();
     palette.setColor(QPalette::WindowText, palette.color(QPalette::PlaceholderText));
     label->setPalette(palette);
+}
+
+/// 这一页上的按钮**都是页内动作**，不是对话框的确认键：建的时候一律关掉 `autoDefault`。
+///
+/// `QPushButton` 在 `QDialog` 里默认 `autoDefault = true` —— 一拿到焦点就成了这个对话框的
+/// 默认按钮，样式表那条 `QPushButton:default:enabled` 给它换一层底。用户看到的是
+/// 「打开文件夹」「更多」「全选」「反选」点完一直亮着，点别的地方才恢复常态（issue #363）。
+/// 焦点照旧走 Tab，只是不再变成默认按钮。
+inline void markPageAction(QPushButton *button) {
+    if (button != nullptr) {
+        button->setAutoDefault(false);
+    }
 }
 
 }  // namespace InstanceFilesPageInternals
