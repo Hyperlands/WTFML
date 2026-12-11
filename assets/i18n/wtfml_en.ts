@@ -33165,8 +33165,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Couldn't send request; the connection closed immediately.</translation>
         </message>
         <message>
-            <source>已连接，但服务器无响应（等待超时）</source>
-            <translation>Connected, but the server timed out waiting to respond.</translation>
+            <source>无法连接，服务器未响应（等待超时）</source>
+            <translation>Can't connect: the server didn't respond within the timeout.</translation>
         </message>
         <message>
             <source>服务器未返回状态包</source>

@@ -808,10 +808,13 @@ Status ping(const QString &address) {
             // 已经建起来了（上面 waitForConnected 过了）—— 该说的是"它没答话"。所以这里按
             // **走到哪一步了**分：连接这一段的错误（对面把连接断了之类）照表翻，剩下的一律
             // 是"连上了、但它一个字都没回"。
+            //
+            // 给用户的那句结论写「无法连接」（#368）：这一趟没问出结果。代码这一档仍是上面
+            // 说的"连上了、没答话"。
             if (socket.error() == QAbstractSocket::SocketTimeoutError ||
                 socket.error() == QAbstractSocket::UnknownSocketError) {
                 status.kind = Kind::NoAnswer;
-                status.error = QCoreApplication::translate("ServerPing", "已连接，但服务器无响应（等待超时）");
+                status.error = QCoreApplication::translate("ServerPing", "无法连接，服务器未响应（等待超时）");
                 status.timedOut = true;
             } else {
                 status.kind = kindForSocketError(socket.error());

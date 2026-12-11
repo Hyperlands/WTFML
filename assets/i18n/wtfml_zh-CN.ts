@@ -32444,7 +32444,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已连接，但服务器无响应（等待超时）</source>
+            <source>无法连接，服务器未响应（等待超时）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
