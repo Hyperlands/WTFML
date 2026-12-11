@@ -702,6 +702,11 @@ bool PresetModInstaller::saveExecutionRecord() {
 void PresetModInstaller::finish(const QString &problem) {
     if (m_done) return;
     m_done = true;
+    for (const ModInstallRow &row : m_plan.rows) {
+        if (row.status == ModInstallStatus::AlreadyInstalled) {
+            m_result.alreadyInstalledKeys.insert(row.key);
+        }
+    }
     if (m_deadline) m_deadline->stop();
     m_scanCancel->store(true, std::memory_order_relaxed);
     if (!problem.isEmpty()) { m_result.ok = false; m_result.lines.prepend(problem); }
