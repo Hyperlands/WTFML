@@ -41,7 +41,7 @@ using namespace InstanceFilesPageInternals;
 
 namespace {
 
-/// 那条操作条四周的留白、以及它里面控件之间的间距（px）。
+/// 批量行（m_selectionBar）四周的留白、以及它里面控件之间的间距（px）。
 constexpr int kSelectionBarPadding = 8;
 constexpr int kSelectionBarSpacing = 8;
 
@@ -277,8 +277,8 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     // 那一条讲的是批量管理那一套（只在那四页上谈得上），这一条在存档那一页上。
     connect(m_list, &QListWidget::itemSelectionChanged, this,
             [this] { updateJoinEnabled(); });
-    // 那条悬浮操作条的父控件是 `m_list` ⇒ 它（或者它的 viewport）变大小了得自己重算位置
-    // （见 eventFilter）。
+    // 行上的鼠标（悬停 / 点格子 / 右键）全在列表视口上；视口变大小时批量行也重判一次
+    // 带字还是只留图标（见 eventFilter）。
     if (m_list->viewport() != nullptr) {
         m_list->viewport()->installEventFilter(this);
 
@@ -339,8 +339,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
         m_selectionCount = new QLabel(m_selectionBar);
         m_selectionCount->setObjectName(selectionCountName());
         m_selectionCount->setText(selectionCountText(0));
-        // 这一格**要多少给多少**：这一条**不进布局、宽度是
-        // repositionSelectionBar() 现算的**，窗口窄的时候得压得住 —— 而承接压缩的该是
+        // 这一格**要多少给多少**：窗口窄的时候批量行得压得住 —— 而承接压缩的该是
         // 那七颗按钮（它们少几个像素也就是边距窄一点），不是这句「已选 N 项」
         // （它被压了就是少一个字，屏幕上是「已选 2 」，而且 Qt **不给 QLabel
         // 省略号**，看着像写错了）。`Fixed` 就是"按 sizeHint 给，不多也不少"。
@@ -356,7 +355,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
             markPageAction(button);
             // 「窄窗口下这一条怎么让位」：给每一颗一个**按自己那两个字的
             // 宽度算出来的下限**（`QPushButton::minimumSizeHint()` 默认把 `padding: 6px`
-            // 那 12 + 边框 2 也算进去，比这个还大 —— 七颗一加起来就顶得这一条比视口还宽，
+            // 那 12 + 边框 2 也算进去，比这个还大 —— 七颗一加起来就顶得这一行比列表区还宽，
             // 于是布局开始按比例压，**被压掉的是最左边那句「已选 N 项」**，屏幕上
             // 看着像"字写错了"）。压到"刚好放得下这两个字"为止就有了下限，再窄也不会
             // 把字截掉，而多出来的那点宽度按 Qt 的规矩平分给七颗。
@@ -607,7 +606,7 @@ void InstanceFilesPage::setSourceFilter(int source) {
 // 在 `ui/InstanceFilesPageState.cpp`（同一个类，另一个翻译单元）。
 
 
-// ---------- 底下那条悬浮操作条----------
+// ---------- 按路径取条目 / 当前选中的那一条 / 状态胶囊 ----------
 
 const InstanceFilesPage::Entry *InstanceFilesPage::entryForPath(const QString &path) const {
     if (path.isEmpty()) {
@@ -647,7 +646,7 @@ QPushButton *InstanceFilesPage::stateButtonAt(StateFilter filter) const {
 // 在 `ui/InstanceFilesPageDirectoryStats.cpp`（同一个类，另一个翻译单元）。
 
 
-// ---------- 行控件上的事件路由（浮条重定位 / 悬停露详情 / 右键进详情页）----------
+// ---------- 行控件上的事件路由（批量行重排 / 悬停露详情 / 右键进详情页）----------
 // 在 `ui/InstanceFilesPageEventFilter.cpp`（同一个类，另一个翻译单元）。
 
 

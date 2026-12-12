@@ -18,7 +18,7 @@
  * 一颗藏着的 `QToolButton`（`m_buttonProbe`，样式表照样作用在它身上），开关是
  * `ToggleSwitch::switchWidth/Height()`。
  *
- * 不在这儿：扫目录（`refresh()`）、筛选、统计、选择与批量操作、悬浮操作条、事件过滤。
+ * 不在这儿：扫目录（`refresh()`）、筛选、统计、选择与批量操作、批量行、事件过滤。
  */
 
 #include "InstanceFilesPage.hpp"
@@ -787,7 +787,7 @@ void InstanceFilesPage::rebuildRows() {
     // 这一段（clear + 逐条加条目）**把信号挡着** —— 见 .hpp 里 m_selectedPaths 那段：
     // `clear()` 会发一次 itemSelectionChanged，按路径还的选择也会发。不挡的话那一发会拿
     // "还没排完的列表"去重算 m_selectedPaths，等于**把用户的选择在自己重列的过程中抹掉**。
-    // ⚠ 挡住之后，重列末尾必须**自己**把账和那条操作条摆对（下面那两句）。
+    // ⚠ 挡住之后，重列末尾必须**自己**把账和批量行摆对（下面那两句）。
     //
     // 身份**只在"那一条刚刚改过名"时才拿来还选择**。身份是把 `.disabled` 抹掉算的（见
     // `identityPath`），于是 `X.jar` 和 `X.jar.disabled` **同时在场**时两行同身份 —— 重列不能
@@ -870,7 +870,7 @@ void InstanceFilesPage::rebuildRows() {
     m_filteredEmpty = !m_empty && m_list->count() == 0;
 
     fillStateButtons();
-    // 可见性 + 底下那条悬浮操作条的显隐/灰化（applyState 末尾会喊 updateSelectionBar）。
+    // 可见性 + 常用行 / 批量行的切换与灰化（applyState 末尾会喊 updateSelectionBar）。
     applyState();
 
     // **滚回原来那个位置**、按光标重认悬停那一行，都排到下一趟事件循环：滚动条能滚多远、
@@ -970,8 +970,8 @@ bool InstanceFilesPage::setResourceForPath(const QString &path, const QString &t
 
 void InstanceFilesPage::syncRowHover() {
     // 重列 / 滚动之后鼠标**可能没动过**，没有 MouseMove 可等：当场问一句光标底下是谁。
-    // 只在光标真压在这一页的视口上时才重认（`widgetAt` 走真正的命中测试，光标在那条悬浮
-    // 操作条上、在另一扇窗上都会被排除）；不在的话保持原样 —— 离开视口时 Leave 已经清过了。
+    // 只在光标真压在这一页的视口上时才重认（`widgetAt` 走真正的命中测试，光标在列表外的
+    // 控件上、在另一扇窗上都会被排除）；不在的话保持原样 —— 离开视口时 Leave 已经清过了。
     if (m_list == nullptr) {
         return;
     }

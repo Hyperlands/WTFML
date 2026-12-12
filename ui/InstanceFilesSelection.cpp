@@ -36,7 +36,7 @@
 #include <cmath>
 
 namespace {
-/// 「已选 N 项」按这个数预留宽度（批量操作条判定带字 / 图标时用）。
+/// 「已选 N 项」按这个数预留宽度（批量行判定带字 / 图标时用）。
 ///
 /// 这句话跟着选中数变长，而它就在那条宽度里 —— 按当前文字算的话，选中第 10 个时多出来
 /// 的一位数字会突然把六颗按钮的文字收掉（#363）。四位是按模组目录的量级取的；真选到
@@ -416,7 +416,7 @@ void InstanceFilesPage::updateSelectionBar() {
     if (m_selectionBar == nullptr) {
         return;
     }
-    // 露出来的条件**三条一起**：开了批量、选中了至少一条、列表正露着。
+    // 批量行换上来的条件**三条一起**：开了批量、选中了至少一条、列表正露着。
     // 最后那一条不是多余的：目录空 / 这一页用不上时列表整块收起来了，而"选中"这件事
     // 还压在 m_selectedPaths 上（我**不清它** —— 用户切一眼目录再切回来，选择该还在）。
     const bool show = !m_selectedPaths.isEmpty() && m_list->isVisibleTo(this);
@@ -456,12 +456,12 @@ void InstanceFilesPage::updateSelectionBar() {
     // （见 .hpp 里 SelectionAction 那段的 NOTE）。所以这里先按"这一页有没有开关"决定摆不摆，
     // 再决定灰不灰。
     //
-    // 这里的规矩和这一条上其余每一颗**逐字同一条**：摆着，不适用就灰着。
+    // 这里的规矩和批量行上其余每一颗**逐字同一条**：摆着，不适用就灰着。
     // 选中的里面一条禁用着的都没有时，「启用」也仍然摆着（只是灰着）—— 整颗不见会让
     // 用户以为这一页根本没有启用这个功能。
     //
     // NOTE: 判据取的是选中且确实需要改变状态的文件，而不是整页的条数
-    // （`stateFilterCount`，那是顶上那四颗筛选按钮的口径）—— 这条操作条办的一直是
+    // （`stateFilterCount`，那是顶上那四颗筛选按钮的口径）—— 批量行办的一直是
     // "选中的这些"，它上面每一颗的灰化也是同一个口径。
     if (QPushButton *button = buttonFor(SelectionAction::Disable)) {
         const int affected = disableCount;
@@ -479,7 +479,7 @@ void InstanceFilesPage::updateSelectionBar() {
     }
     // 全选 / 反选 / 取消 / 删除四颗恒可用（它们要么只动"选中的集合"，要么在按下去之后
     // 还会问一句 —— 灰着反而让用户以为删不了）。
-    // NOTE: 「删除」也**选中了才在**（它在这条上，而这条只在有选中时露出来）。
+    // NOTE: 「删除」也**选中了才在**（它在批量行上，而批量行只在有选中时换上来）。
 
     if (QPushButton *remove = buttonFor(SelectionAction::Delete)) {
         remove->setVisible(m_canDelete || m_batchDelete);

@@ -27,7 +27,7 @@
  * 四件事，全由 `setBatchMode(true)` 这一只开关说了算：
  * - 行尾**详情按钮在开关前面**（见下面【行尾三格的次序】①）；
  * - **多选**（`MultiSelection`，照 PCL：单击切换这一条、点别的追加，不用修饰键，没有 Shift 选段；
- *   空格切换当前行、Ctrl+A 全选）+ 列表下缘**悬浮**一条操作条（不是表尾那一行）；
+ *   空格切换当前行、Ctrl+A 全选）+ 选中后列表上方的常用行原地换成批量行（见 m_actionStack）；
  *
  * 开关的判据不在这儿：哪几页该开这套东西由 `InstanceSettingsDialog` 说
  * （`filesNameOpensResource(key)`），这一层不自己猜"哪几页算模组页"。那四页之外
@@ -42,7 +42,7 @@
  * MouseMove / Leave 记，见 m_hoverPath；**占位留着**，所以名字一列不会跟着伸缩）；
  * ③ **右键点一行 = 开这一条的详情页**（`eventFilter` 里 `MouseButtonPress` 那一支），
  * 而且那一发**被吃掉** ⇒ 视图连选中态都不会动（于是保留上一页的选择）；
- * ④ 底下那条操作条上「启用」「禁用」两颗**对称**：摆着、不适用就灰着，
+ * ④ 批量行上「启用」「禁用」两颗**对称**：摆着、不适用就灰着，
  * 见 SelectionAction 那一段的 NOTE。
  *
  * 另外一条是选中账：`m_selectedPaths` 按 `identityPath()` 对（见 m_selectedPaths
@@ -165,7 +165,7 @@ public:
     /// 数出来没有任何意义，还不如那个破折号。
     void setCanEdit(bool canEdit);
 
-    /// 这套「批量管理」（详情按钮 + 多选 + 悬浮操作条 + 四颗横向筛选按钮）开不开。
+    /// 这套「批量管理」（详情按钮 + 多选 + 批量行 + 四颗横向筛选按钮）开不开。
     /// **默认关**；只有「模组 / 资源包 / 数据包 / 光影」那四页开
     /// （判据在 `InstanceSettingsDialog`，见文件头【批量管理】那段）。
     ///
@@ -298,16 +298,15 @@ public:
         Update,    ///< 可更新（这一趟更新检测查出来有新版本的那些）
     };
 
-    /// 悬浮操作条上那七颗按钮，**顺序就是它们在条上的顺序**。前三颗是"对选中的这些
-    /// 下手"，后四颗是"改选中的集合"。
+    /// 批量那一套的七颗按钮（「全选 / 反选」摆在常用行右边，「取消」是批量行最右的 ✕）。
+    /// 前三颗是"对选中的这些下手"，后四颗是"改选中的集合"。
     ///
     /// NOTE: 「全选 / 反选 / 取消」只作用于**当前筛出来的那些行** —— 屏幕上看得见的那几条
     /// 才能被选中（见 .cpp 里 rebuildRows 那段把选择收窄到显示集的那一句）。
     /// NOTE: 数据包那一页没有开关（`InstanceSettingsDialog::fileKeyCanToggle` 对它给 false）
-    /// ⇒ 那一页的「禁用 / 启用」两颗**藏着**（不建/不摆会让那一条的宽度跟着变，
-    /// 而这一条是居中的，变宽度就是整条跳一下）。
+    /// ⇒ 那一页的「禁用 / 启用」两颗**藏着**。
     /// 「禁用 / 启用」这两颗**对称**：
-    /// **摆着，不适用就灰着**，和这条上其余每一颗逐字同一条规矩。整颗不见会让用户
+    /// **摆着，不适用就灰着**，和批量行上其余每一颗逐字同一条规矩。整颗不见会让用户
     /// 以为这一页根本没有启用这个功能。
     /// 灰化的判据取的是**选中集**（`anyEnabled` / `anyDisabled`，和这两颗的灰化同一个
     /// 口径），不是整页的条数（`stateFilterCount()` 是顶上那四颗筛选按钮的口径）。
@@ -628,7 +627,7 @@ public:
         }
         return QStringLiteral("instanceFilesStateButtonAll");
     }
-    /// 底下那条悬浮操作条 + 它上面那几颗（一页各一颗 ⇒ 名字各不相同、可以整页 findChild）。
+    /// 批量行 + 它上面那几颗（一页各一颗 ⇒ 名字各不相同、可以整页 findChild）。
     static QString selectionBarName() { return QStringLiteral("instanceFilesSelectionBar"); }
     static QString selectionCountName() { return QStringLiteral("instanceFilesSelectionCount"); }
     static QString selectionButtonName(SelectionAction action) {
@@ -734,7 +733,7 @@ public:
     static QString stateFilterButtonText(StateFilter filter, int count) {
         return QStringLiteral("%1(%2)").arg(stateFilterText(filter)).arg(count);
     }
-    /// 那条悬浮操作条最左边那句（操作面板与旧式悬浮条共用这一处）。
+    /// 批量行最左边那句。
     static QString selectionCountText(int count) {
         return QCoreApplication::translate("InstanceFilesPage", "已选 %1 项").arg(count);
     }
@@ -853,7 +852,7 @@ signals:
     /// 本来就该是纯粹的筛子 —— 点一下筛条件就走网络是两件事挤在一颗按钮上。
     /// 哪一条有新版本由**那一行自己的 ↑**说（见 makeItem 里那个箭头）。
 
-    /// 用户点了悬浮操作条上的**「更新」**：把选中的这些升到最新版。
+    /// 用户点了批量行上的**「更新」**：把选中的这些升到最新版。
     /// @param paths 选中的那些条目的**绝对路径**（现在盘上那个名字）。
     ///
     /// NOTE: 这一层**不知道"最新版"是哪一版** —— 那是 MainWindow 手里那张"这一条对应哪个
@@ -868,7 +867,7 @@ signals:
     /// （开浏览器是接的人的事）。两边都有来源时已经问过「要在哪个网站上查看更新日志？」。
     void updateChangelogRequested(const QString &url);
 
-    /// 用户点了悬浮操作条上的**「禁用」/「启用」**：把选中的这些整体改成那个状态。
+    /// 用户点了批量行上的**「禁用」/「启用」**：把选中的这些整体改成那个状态。
     /// @param paths 选中且需要改变状态的文件绝对路径（禁用着的那些带 `.disabled`）；不含目录。
     /// @param disable true = 禁用（挂后缀），false = 启用（去后缀）。
     ///
@@ -876,7 +875,7 @@ signals:
     /// 已处于目标状态的条目保持不变，数量在按钮提示中说明；无适用文件时灰化。
     void batchToggleRequested(const QStringList &paths, bool disable);
 
-    /// 用户点了悬浮操作条上的**「删除」**。**这一层不问那句"真的要删吗"**，接的人问
+    /// 用户点了批量行上的**「删除」**。**这一层不问那句"真的要删吗"**，接的人问
     /// —— 而且对**整批**只问一次（见 MainWindow 里那一处）。
     void batchDeleteRequested(const QStringList &paths);
 
@@ -923,12 +922,8 @@ signals:
     void activateRequested(const QString &path, bool isDir);
 
 protected:
-    /// **列表的 viewport 被 resize 了** ⇒ 重算那条悬浮操作条的位置（见 repositionSelectionBar）。
-    ///
-    /// 为什么非要一个事件过滤器：那条操作条的父控件是 `m_list`，而它**不能进布局** ——
-    /// 进了布局就是"列表下面另起一行"，而不是"浮在列表下缘"。位置只能
-    /// 自己算，而"该重算"的时刻正是**viewport 变大小**这一发（父控件是 `m_list` 不等于
-    /// 该盯 `m_list` 的 resize：贴的是**viewport** 的下缘，算的也全是 viewport 的宽高）。
+    /// **本页 / 列表区 / 列表视口变大小** ⇒ 状态胶囊排挪位置、批量行重判带字还是只留图标
+    /// （见 placeCompactStateRow、repositionSelectionBar）。
     ///
     /// NOTE: 行是代理画的，**行上的鼠标全在 `m_list->viewport()` 这一处**：
     /// · `MouseMove` / `Leave` ⇒ 记下光标压着哪一行、哪一格（悬停底、「详情」露不露、
@@ -1064,7 +1059,7 @@ private:
     /// `m_outdatedPaths ∩ m_entries`（和 `entryMatchesFilter()` 同一个口径）。
     ///
     /// 读它的就两处：按钮上的文字、以及 `stateFilterVisible()` —— 别的地方再算一遍就是
-    /// 第二份真相（底下那条操作条上那几颗的灰化数的是**选中的那几条**，另一件事）。
+    /// 第二份真相（批量行上那几颗的灰化数的是**选中的那几条**，另一件事）。
     int stateFilterCount(StateFilter filter) const;
 
     /// 这一档现在**摆不摆得出来**。判据三条，每一条都只有一个出处：
@@ -1084,8 +1079,8 @@ private:
     /// 屏幕上剩的和亮着的那一颗就对不上，而没有别的东西会自己纠正它。
     void ensureStateFilterVisible();
 
-    /// 按 `m_selectedPaths` 把状态栏 + 那条操作条重摆一遍：条上那句「已选 N 项」、
-    /// 七颗按钮各自灰不灰、以及那条**露不露**（没选中任何一条就收起来）。
+    /// 按 `m_selectedPaths` 把批量行重摆一遍：那句「已选 N 项」、各颗按钮灰不灰，
+    /// 以及常用行 / 批量行换哪一行（没选中任何一条就换回常用行）。
     ///
     /// NOTE: 灰化规则：
     /// - 更新：选中的里面**至少一条**在 `m_outdatedPaths` 里；
@@ -1098,8 +1093,8 @@ private:
 
     /// 顶上那颗「加入选中的世界」的**灰/亮**照"现在选没选中一条"重算一次。
     ///
-    /// 和 `m_selectionBar` 那一套**不是一回事**：那条只在批量那四页上活着（这一颗只在
-    /// 存档那一页上活着），而两条的灰化口径也不同（那条看的是"选中的那些里有没有
+    /// 和 `m_selectionBar` 那一套**不是一回事**：批量行只在批量那四页上有（这一颗只在
+    /// 存档那一页上活着），而两边的灰化口径也不同（批量行看的是"选中的那些里有没有
     /// 可更新的"，这一颗看的是"有没有选中一条"）。
     ///
     /// NOTE: 三个地方要喊它 —— `setJoinText()`（接文字的时候顺手定一次初值）、
@@ -1108,8 +1103,8 @@ private:
     /// `itemSelectionChanged`（见 .cpp 里那段 NOTE）。
     void updateJoinEnabled();
 
-    /// 把那条操作条摆到"viewport 下缘、横向居中"那一格。**由 viewport 的 Resize 事件和
-    /// 每一次显隐驱动**（见 eventFilter）。
+    /// 按列表区宽度定批量行带字还是只留图标、常用行右边的计数露不露。**由列表区 / 视口的
+    /// Resize 和每一次换行驱动**（见 eventFilter、updateSelectionBar）。
     void repositionSelectionBar();
     /// 这一页可能露出的全部状态胶囊（不按此刻露着的几颗）加间距的总宽：排法按它定，
     /// 胶囊冒出来 / 收起来时才不换行。
@@ -1310,7 +1305,7 @@ private:
     /// 禁用 / 启用只是把 `X.jar`
     /// 改成 `X.jar.disabled`，盘上还是同一个文件、用户手里选的就是"这一条"，所以重列出来
     /// 的那一行还得是选着的。而**账上记的仍是盘上真那个名字**（`selectedPathList()` 报出去、
-    /// 底下那条操作条拿去办事的，一律是它）。
+    /// 批量行拿去办事的，一律是它）。
     /// ⚠ `X.jar` 与 `X.jar.disabled` 同时在场时身份撞上 —— 那种情况**一条都不替用户
     /// 选**（见 `m_pendingIdentityMigration` 和 `rebuildRows()` 里那两份准账）。
     /// 重列之后**只认屏幕上真摆出来的那些行**（`syncSelectedPaths()` 一句从列表里现问
@@ -1351,10 +1346,8 @@ private:
     /// 量行尾按钮大小、交给样式画按钮用的那一颗（藏着，一页一颗，不是一行一颗）。
     QToolButton *m_buttonProbe = nullptr;
 
-    /// 底下那条**悬浮操作条**。★ 父控件是 **`m_list`**（为什么不能用 viewport 见
-    /// setBatchMode 上面那一段 —— viewport 的孩子会被滚轮一起搬走），
-    /// **不进任何布局**（进了布局就变成"列表下面另起一行"，不是浮在列表上）—— 位置由
-    /// repositionSelectionBar() 算（算出来的是 viewport 坐标系，摆的时候加 viewport->pos()）。
+    /// 批量行：选中一项起在 `m_actionStack` 里原地换掉常用行（见 buildActionPanel）；
+    /// 带字还是只留图标由 repositionSelectionBar() 按列表区宽度判。
     QWidget *m_selectionBar = nullptr;
     bool m_actionPanelEnabled = false;
     /// 模组页列表上方那一行（`setActionPanelEnabled`）：常用操作 / 批量操作两页原地切换，
