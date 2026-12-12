@@ -971,10 +971,10 @@ void InstanceSettingsDialog::requestLifecycleThumb(const QString &path) {
                         QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
     // 图标位是 57×32（16:9），按两倍像素解，高分屏上不糊。
     constexpr qreal kThumbDpr = 2.0;
+    // 空图 = 读不出来：照样回一声，那一行从占位块退回文件图标。
     const auto apply = [this, path](const QImage &image) {
-        if (image.isNull()) return;
         QPixmap pixmap = QPixmap::fromImage(image);
-        pixmap.setDevicePixelRatio(kThumbDpr);
+        if (!pixmap.isNull()) pixmap.setDevicePixelRatio(kThumbDpr);
         if (auto *files = m_filesPages.value(QStringLiteral("screenshots"))) files->setIconForPath(path, pixmap);
     };
     if (const auto hit = m_lifecycleThumbCache.constFind(key); hit != m_lifecycleThumbCache.constEnd()) {
@@ -988,10 +988,11 @@ void InstanceSettingsDialog::requestLifecycleThumb(const QString &path) {
             [this, watcher, key, apply = std::move(apply), generation] {
         const QImage image = watcher->result();
         watcher->deleteLater();
-        if (image.isNull()) return;
-        // 缓存按张数封顶：一页几十张缩略图很小，但换实例换文件夹会一直攒。
-        if (m_lifecycleThumbCache.size() >= 512) m_lifecycleThumbCache.clear();
-        m_lifecycleThumbCache.insert(key, image);
+        if (!image.isNull()) {
+            // 缓存按张数封顶：一页几十张缩略图很小，但换实例换文件夹会一直攒。
+            if (m_lifecycleThumbCache.size() >= 512) m_lifecycleThumbCache.clear();
+            m_lifecycleThumbCache.insert(key, image);
+        }
         // 这一页已经重列过 / 换过页：图照样进缓存，只是不再往现在这份列表里塞。
         if (generation != m_lifecycleThumbGeneration) return;
         apply(image);

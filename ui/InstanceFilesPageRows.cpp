@@ -73,6 +73,21 @@ QPixmap placeholderIcon(bool isDir, bool resource, const QColor &color) {
     return resource ? VersionIcons::puzzleMark(size, color) : VersionIcons::documentMark(size, color);
 }
 
+/// 缩略图还没到时那一格：同尺寸的淡色圆角块（和网上图标没到时的 iconPlaceholder 同一个意思），
+/// 缩略图到了原位换上，不先闪一下文件图标。
+QPixmap thumbnailPlaceholder(const QSize &slot) {
+    constexpr qreal kDpr = 2.0;
+    QPixmap pixmap(slot * kDpr);
+    pixmap.setDevicePixelRatio(kDpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Theme::tokens().subtle);
+    painter.drawRoundedRect(QRectF(QPointF(0, 0), QSizeF(slot)), 4, 4);
+    return pixmap;
+}
+
 /// 把**接口给的那张真图**缩到这一格的大小。
 ///
 /// `QLabel::setPixmap()` **不缩放**：它按 pixmap 本来的大小画，超出控件的那一块被裁掉。
@@ -878,6 +893,10 @@ QPixmap InstanceFilesPage::iconForPath(const QString &path, bool isDir,
     // `contains` 而不是"取出来看不看是空"：**空 pixmap 也是一条回答**（"这一条问过了、
     // 没有"），它和"还没问"在屏幕上都是占位图，但只有前者不该再问一次（见 m_icons 那段）。
     const QString key = identityPath(path);
+    // 缩略图那一页（截图）：还没回话的先摆占位块；回了空图（读不出来的坏图）才退回文件图标。
+    if (m_iconSlot.isValid() && !isDir && !m_icons.contains(key)) {
+        return thumbnailPlaceholder(m_iconSlot);
+    }
     if (m_icons.contains(key)) {
         const QPixmap icon = m_icons.value(key);
         if (!icon.isNull()) {

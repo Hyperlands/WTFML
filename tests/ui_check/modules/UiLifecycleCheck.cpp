@@ -643,6 +643,25 @@ int UiLifecycleCheck(QApplication &app) {
             }
         }
         {
+            // 截图缩略图位：缩略图回来之前是 16:9 的占位块（不先画文件图标），回了空图（坏图）才退回文件图标。
+            QTemporaryDir thumbs;
+            QFile file(thumbs.filePath(QStringLiteral("shot.png")));
+            expect(file.open(QIODevice::WriteOnly) && file.write("not a png") == 9, "write thumbnail fixture");
+            file.close();
+            InstanceFilesPage page;
+            page.setIconSlot(QSize(57, 32));
+            page.setDirectory(thumbs.path());
+            QListWidget *list = page.list();
+            const auto shownIcon = [list] {
+                return list->count() == 1 ? list->item(0)->data(Qt::DecorationRole).value<QPixmap>().deviceIndependentSize().toSize()
+                                          : QSize();
+            };
+            expect(shownIcon() == QSize(57, 32), "a screenshot row shows the 16:9 placeholder until its thumbnail arrives");
+            page.setIconForPath(file.fileName(), QPixmap());
+            expect(shownIcon().isValid() && shownIcon() != QSize(57, 32),
+                   "an unreadable screenshot falls back to the generic file icon");
+        }
+        {
             // 服务器列表：「全部 / 收藏」筛选片，常用行 ↔ 批量行；加入、编辑只在恰好选中一台时可用。
             dialog.setServerList({qMakePair(QStringLiteral("甲"), QStringLiteral("a.example.com")),
                                   qMakePair(QStringLiteral("乙"), QStringLiteral("b.example.com")),
