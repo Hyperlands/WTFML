@@ -450,3 +450,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-11｜实例维护增加默认键位与选项的保存和使用入口，设置页签缩短为「游戏」｜启动器构建、workspace 跨实例保存与应用、lifecycle、ui-language 和文档及翻译检查通过｜完整 ui 套件的中文页签断言通过，仍有两条已知的焦点环断言失败。
 2026-12-11｜审核 PR #376 并与 dev 对齐｜MinGW 动态版、静态单文件均可构建，install-layout、lifecycle、workspace、mod-action-panel、preset-install 5/5 通过，仓库布局、文档链接、翻译、界面登记及模块检查通过｜模组复制移动沿用 dev 的 #364 实现，PR 保留游戏默认值与预设主入口下线。
 2026-12-11｜复核 PR #376 的四项界面 CI 失败｜input-widths、surface-sweep、popups、popups-scale 本地复跑 4/4 通过｜搜索框登记为长输入；旧预设测试按「实例操作」定位页面，保留输入法和弹层断言。
+2026-12-12｜下载页改用自定义键位与选项文案，折叠低频设置，拖入单世界 ZIP 可按版本选择实例｜install-layout、fold-motion、core-instances、主窗口拖入专项、翻译、仓库布局及文档链接通过｜有匹配时预选匹配实例；无匹配时提示，较旧目标可取消；实测导入后源 ZIP 字节不变。

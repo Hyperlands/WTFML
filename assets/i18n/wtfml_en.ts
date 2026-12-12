@@ -12131,6 +12131,74 @@ Instance folder: %1</translation>
             <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
             <translation>Click "Complete installation" to verify again. If it still fails, import the original modpack again with the same instance name, "%1". Files already downloaded and verified aren't downloaded again.</translation>
         </message>
+        <message>
+            <source>导入世界</source>
+            <translation>Import world</translation>
+        </message>
+        <message>
+            <source>存档格式 %1</source>
+            <translation>World data version %1</translation>
+        </message>
+        <message>
+            <source>未知</source>
+            <translation>Unknown</translation>
+        </message>
+        <message>
+            <source>版本匹配</source>
+            <translation>Matching version</translation>
+        </message>
+        <message>
+            <source>打开时将升级副本</source>
+            <translation>Upgrades the copy when opened</translation>
+        </message>
+        <message>
+            <source>较旧版本，可能损坏存档</source>
+            <translation>Older version may damage the world</translation>
+        </message>
+        <message>
+            <source>兼容性未知</source>
+            <translation>Compatibility unknown</translation>
+        </message>
+        <message>
+            <source>当前游戏目录没有可导入的实例。</source>
+            <translation>There are no instances in this game directory to import into.</translation>
+        </message>
+        <message>
+            <source>存档版本：%1</source>
+            <translation>World version: %1</translation>
+        </message>
+        <message>
+            <source>未能识别 Minecraft 版本，请核对目标实例的兼容性。</source>
+            <translation>The Minecraft version could not be identified. Check the target instance for compatibility.</translation>
+        </message>
+        <message>
+            <source>当前游戏目录没有版本匹配的实例。</source>
+            <translation>No instance in this game directory matches the world version.</translation>
+        </message>
+        <message>
+            <source>目标实例已移除，请重新选择。</source>
+            <translation>The target instance was removed. Choose another one.</translation>
+        </message>
+        <message>
+            <source>较旧版本可能丢失区块、实体或物品，甚至损坏存档副本。</source>
+            <translation>Opening the copy in an older version may delete chunks, entities, or items, and can damage the world.</translation>
+        </message>
+        <message>
+            <source>新版游戏首次打开时会升级副本，升级后可能无法用旧版打开。</source>
+            <translation>The newer game version upgrades the copy when you first open it. Older versions may no longer be able to open it.</translation>
+        </message>
+        <message>
+            <source>无法确认兼容性。若目标版本较低，打开时可能损坏存档副本。</source>
+            <translation>Compatibility is unknown. Opening the copy in an older version can damage the world.</translation>
+        </message>
+        <message>
+            <source>存档版本：%1。目标实例版本：%2。</source>
+            <translation>World version: %1. Target instance version: %2.</translation>
+        </message>
+        <message>
+            <source>存档名称</source>
+            <translation>World name</translation>
+        </message>
     </context>
     <context>
         <name>InlineMessageBox</name>
@@ -22806,6 +22874,18 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>使用默认选项</source>
             <translation>Use default game options</translation>
+        </message>
+        <message>
+            <source>使用自定义键位</source>
+            <translation>Use custom key bindings</translation>
+        </message>
+        <message>
+            <source>使用自定义选项</source>
+            <translation>Use custom game options</translation>
+        </message>
+        <message>
+            <source>选择导入实例</source>
+            <translation>Choose an instance for this world</translation>
         </message>
     </context>
     <context>
@@ -38505,6 +38585,26 @@ Install incomplete; check folder permissions and retry.</translation>
         <message>
             <source>level.dat 已被其它程序修改或无法读取，未覆盖；请重新打开世界设置。</source>
             <translation>level.dat was modified externally or couldn't be read; not overwritten. Reopen world settings.</translation>
+        </message>
+        <message>
+            <source>存档压缩包需要重新确认。</source>
+            <translation>Confirm the world archive again before importing.</translation>
+        </message>
+        <message>
+            <source>level.dat 超过读取上限。</source>
+            <translation>level.dat exceeds the size limit.</translation>
+        </message>
+        <message>
+            <source>读取存档版本</source>
+            <translation>Reading world version</translation>
+        </message>
+        <message>
+            <source>无法读取压缩包中的 level.dat。</source>
+            <translation>Could not read level.dat from the archive.</translation>
+        </message>
+        <message>
+            <source>无法创建存档版本预览。</source>
+            <translation>Could not prepare the world version preview.</translation>
         </message>
     </context>
     <context>

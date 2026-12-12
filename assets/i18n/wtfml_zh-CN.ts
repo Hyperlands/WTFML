@@ -11833,6 +11833,74 @@ Minecraft：%2%3
             <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>导入世界</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档格式 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未知</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本匹配</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>打开时将升级副本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>较旧版本，可能损坏存档</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>兼容性未知</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前游戏目录没有可导入的实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档版本：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未能识别 Minecraft 版本，请核对目标实例的兼容性。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前游戏目录没有版本匹配的实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例已移除，请重新选择。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>较旧版本可能丢失区块、实体或物品，甚至损坏存档副本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新版游戏首次打开时会升级副本，升级后可能无法用旧版打开。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确认兼容性。若目标版本较低，打开时可能损坏存档副本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档版本：%1。目标实例版本：%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档名称</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InlineMessageBox</name>
@@ -22198,6 +22266,18 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source>使用默认选项</source>
             <translation>使用默认选项</translation>
+        </message>
+        <message>
+            <source>使用自定义键位</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用自定义选项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择导入实例</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -37661,6 +37741,26 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>level.dat 已被其它程序修改或无法读取，未覆盖；请重新打开世界设置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档压缩包需要重新确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>level.dat 超过读取上限。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取存档版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取压缩包中的 level.dat。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建存档版本预览。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
