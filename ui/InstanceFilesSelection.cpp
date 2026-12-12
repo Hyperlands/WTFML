@@ -33,6 +33,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 /// 「已选 N 项」按这个数预留宽度（批量操作条判定带字 / 图标时用）。
@@ -99,6 +100,23 @@ QIcon panelActionIcon(int action, const QColor &color) {
         path.moveTo(4, 4); path.lineTo(14, 14);
         path.moveTo(14, 4); path.lineTo(4, 14);
         break;
+    case 13:  // 加入（服务器）：播放三角
+        path.moveTo(5, 3); path.lineTo(15, 9); path.lineTo(5, 15); path.closeSubpath();
+        break;
+    case 14:  // 编辑：斜笔
+        path.moveTo(3, 15); path.lineTo(4, 11); path.lineTo(12, 3); path.lineTo(15, 6);
+        path.lineTo(7, 14); path.closeSubpath();
+        path.moveTo(10, 5); path.lineTo(13, 8);
+        break;
+    case 15:  // 收藏：五角星
+        for (int i = 0; i < 10; ++i) {
+            const qreal r = i % 2 == 0 ? 7.5 : 3.2;
+            const qreal a = (-0.5 + i / 5.0) * 3.14159265358979;
+            const QPointF at(9 + r * std::cos(a), 9.5 + r * std::sin(a));
+            if (i == 0) path.moveTo(at); else path.lineTo(at);
+        }
+        path.closeSubpath();
+        break;
     case 11:
         path.moveTo(3, 5); path.lineTo(15, 5);
         path.moveTo(12, 2); path.lineTo(15, 5); path.lineTo(12, 8);
@@ -121,7 +139,7 @@ public:
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override {
         const auto colors = Theme::tokens();
         QColor ink = m_action == 5 ? Theme::textTone(colors.dangerInk, colors.danger)
-            : m_action == 2 ? Theme::textTone(colors.accentInk, colors.primary) : colors.text;
+            : m_action == 2 || m_action == 13 ? Theme::textTone(colors.accentInk, colors.primary) : colors.text;
         if (mode == QIcon::Disabled) {
             ink = colors.text;
             ink.setAlphaF(0.38);
@@ -151,6 +169,44 @@ int labeledButtonWidth(const QPushButton *button, const QString &text) {
     return button->style()->sizeFromContents(QStyle::CT_PushButton, &option, content, button).width();
 }
 
+}
+
+void InstanceFilesPage::markSelectionAction(QPushButton *button, SelectionIcon icon) {
+    const int index = static_cast<int>(icon);
+    button->setProperty("actionLabel", button->text());
+    button->setIcon(QIcon(new PanelActionIconEngine(index)));
+    button->setProperty("wtfmlModAction", true);
+    Theme::markButton(button, icon == SelectionIcon::Delete ? Theme::ButtonKind::Danger
+                              : icon == SelectionIcon::Update || icon == SelectionIcon::Join ? Theme::ButtonKind::Accent
+                                                                                             : Theme::ButtonKind::Neutral);
+    button->setAccessibleName(button->text());
+    button->setIconSize(QSize(18, 18));
+    button->setMinimumWidth(0);
+}
+
+void InstanceFilesPage::setSelectionActionLabel(QPushButton *button, const QString &label) {
+    button->setProperty("actionLabel", label);
+    button->setAccessibleName(label);
+    if (!button->text().isEmpty()) button->setText(label);
+}
+
+bool InstanceFilesPage::fitSelectionLabels(QWidget *bar, int available, int reserve) {
+    // 按「带字时」的宽度判，和此刻是哪一档无关：改字之后再排一轮也得出同一个结论，不会来回翻。
+    const auto buttons = bar->findChildren<QPushButton *>();
+    if (bar->layout() != nullptr) bar->layout()->activate();
+    int labeled = bar->sizeHint().width() + reserve;
+    for (auto *button : buttons) {
+        const QVariant label = button->property("actionLabel");
+        if (label.isValid()) labeled += labeledButtonWidth(button, label.toString()) - button->sizeHint().width();
+    }
+    const bool compact = labeled > available;
+    for (auto *button : buttons) {
+        const QVariant label = button->property("actionLabel");
+        if (!label.isValid()) continue;
+        const QString text = compact ? QString() : label.toString();
+        if (button->text() != text) button->setText(text);
+    }
+    return compact;
 }
 
 void InstanceFilesPage::setActionPanelEnabled(bool enabled, const QList<QPushButton *> &leadingActions) {
@@ -221,14 +277,7 @@ void InstanceFilesPage::buildActionPanel() {
         m_selectionCount->setMinimumWidth(m_selectionCountWidth);
     }
     const auto markAction = [](QPushButton *button, int icon) {
-        button->setProperty("actionLabel", button->text());
-        button->setIcon(QIcon(new PanelActionIconEngine(icon)));
-        button->setProperty("wtfmlModAction", true);
-        Theme::markButton(button, icon == 5 ? Theme::ButtonKind::Danger
-                                  : icon == 2 ? Theme::ButtonKind::Accent : Theme::ButtonKind::Neutral);
-        button->setAccessibleName(button->text());
-        button->setIconSize(QSize(18, 18));
-        button->setMinimumWidth(0);
+        markSelectionAction(button, static_cast<SelectionIcon>(icon));
     };
     for (const auto &[action, icon] : {std::pair{SelectionAction::Enable, 0}, std::pair{SelectionAction::Disable, 1},
                                        std::pair{SelectionAction::Update, 2}}) {
@@ -473,24 +522,9 @@ void InstanceFilesPage::repositionSelectionBar() {
         int trailing = 0;
         for (auto action : {SelectionAction::SelectAll, SelectionAction::InvertAll})
             trailing += m_selectionTools->layout()->spacing() + selectionButtonAt(static_cast<int>(action))->sizeHint().width();
-        const auto buttons = m_selectionBar->findChildren<QPushButton *>();
-        if (m_selectionBar->layout() != nullptr) m_selectionBar->layout()->activate();
-        int labeled = m_selectionBar->sizeHint().width();
         // 计数那句按预留宽度算：`sizeHint()` 只按此刻的文字量，选中数一变它就窄了。
-        labeled += qMax(0, m_selectionCountWidth - m_selectionCount->sizeHint().width());
-        for (auto *button : buttons) {
-            const QVariant label = button->property("actionLabel");
-            if (label.isValid()) labeled += labeledButtonWidth(button, label.toString()) - button->sizeHint().width();
-        }
-        const bool compact = labeled + trailing > available;
-        if (compact != m_actionCompact) {
-            m_actionCompact = compact;
-            for (auto *button : buttons) {
-                const QVariant label = button->property("actionLabel");
-                if (!label.isValid()) continue;
-                button->setText(compact ? QString() : label.toString());
-            }
-        }
+        fitSelectionLabels(m_selectionBar, available - trailing,
+                           qMax(0, m_selectionCountWidth - m_selectionCount->sizeHint().width()));
         // 常用操作那一页窄了先收起「共 N 个模组」（筛选胶囊上已有同一个数）。
         QWidget *idle = m_actionStack->widget(0);
         int idleNeed = idle->sizeHint().width();

@@ -943,6 +943,7 @@ bool InstanceSettingsDialog::eventFilter(QObject *watched, QEvent *event) {
          (watched == m_navigationTree && autoPickPending(m_navigationTree)))) {
         return true;
     }
+    if (watched == m_serverActionStack && event->type() == QEvent::Resize) fitServerSelectionActions();
     return QDialog::eventFilter(watched, event);
 }
 

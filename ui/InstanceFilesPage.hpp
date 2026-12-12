@@ -206,6 +206,18 @@ public:
     void setSourceFilters(const QStringList &labels, const QStringList &emptyTexts);
     void setSourceFilter(int source);
     int sourceFilter() const { return m_sourceFilter; }
+
+    /// 批量行按钮的图标（文件页和服务器列表的批量行共用同一套线稿与按钮档位）。
+    enum class SelectionIcon { Enable = 0, Disable = 1, Update = 2, CopyTo = 3, MoveTo = 4, Delete = 5, More = 6,
+                               Join = 13, Edit = 14, Favorite = 15, ClearSelection = 12 };
+    /// 把一颗按钮摆成批量行的样子：图标 + 字（字记在 `actionLabel` 上，排不下时只留图标），
+    /// 删除是危险档、更新与加入是主题色档、其余一般档。
+    static void markSelectionAction(QPushButton *button, SelectionIcon icon);
+    /// 改一颗批量行按钮的字（只留图标时也记下，排得下时显示的就是它）。
+    static void setSelectionActionLabel(QPushButton *button, const QString &label);
+    /// 这一条批量行按带字时的宽度（另加 @p reserve）排得进 @p available 就带字，排不下全收成图标。
+    /// 返回是否收成了图标。
+    static bool fitSelectionLabels(QWidget *bar, int available, int reserve = 0);
     QPushButton *sourceButtonAt(int source) const { return m_sourceButtons.value(source); }
     static QString sourceButtonName(int source) { return QStringLiteral("instanceFilesSourceButton%1").arg(source); }
 
@@ -1346,8 +1358,6 @@ private:
     /// 右边常驻「全选 / 反选」。
     QWidget *m_selectionTools = nullptr;
     QStackedWidget *m_actionStack = nullptr;
-    /// 批量操作排不下文字时收成图标（悬停提示和读屏名仍是原字）。
-    bool m_actionCompact = false;
     /// 「已选 N 项」按最大位数预留出来的宽度（见 .cpp 里 setActionPanelEnabled 那段）。
     /// 判定「带字还是图标」用它，不跟着当前选中数变 —— 多选一个不该把按钮的文字收掉。
     int m_selectionCountWidth = 0;

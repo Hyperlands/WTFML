@@ -547,8 +547,6 @@ void InstanceSettingsDialog::buildServerPage() {
                 batchRow->addWidget(m_serverSelectionCount);
                 m_serverFavorite = new QPushButton(tr("收藏"), batch);
                 m_serverFavorite->setObjectName(QStringLiteral("serverFavorite"));
-                Theme::markButton(m_serverFavorite, Theme::ButtonKind::Neutral);
-                m_serverFavorite->setToolTip(tr("收藏保存在启动器中，不修改游戏的服务器列表。"));
                 connect(m_serverFavorite, &QPushButton::clicked, this, [this] {
                     // 选中的都收藏了 ⇒ 这一下是取消；否则把没收藏的补上。
                     const auto items = selectedServerItems();
@@ -562,21 +560,46 @@ void InstanceSettingsDialog::buildServerPage() {
                     // The host acknowledges persistence through setServerFavorites.
                     updateServerSelectionActions();
                 });
-                for (auto *button : {m_serverJoin, m_serverEdit, m_serverFavorite, m_serverDelete}) {
+                // 和文件页批量行同一套按钮（InstanceFilesPage::markSelectionAction）：图标 + 字，
+                // 排不下时只留图标（见 fitServerSelectionActions）。
+                using Icon = InstanceFilesPage::SelectionIcon;
+                for (const auto &[button, icon] : {std::pair{m_serverJoin, Icon::Join}, std::pair{m_serverEdit, Icon::Edit},
+                                                   std::pair{m_serverFavorite, Icon::Favorite},
+                                                   std::pair{m_serverDelete, Icon::Delete}}) {
                     const bool visible = button != m_serverJoin || !button->isHidden();
                     button->setParent(batch);
+                    InstanceFilesPage::markSelectionAction(button, icon);
                     batchRow->addWidget(button);
                     button->setVisible(visible);
                 }
+                auto *batchMore = new QPushButton(tr("更多"), batch);
+                batchMore->setObjectName(QStringLiteral("serverBatchMore"));
+                batchMore->setToolTip(batchMore->text());
+                InstanceFilesPage::markSelectionAction(batchMore, Icon::More);
+                connect(batchMore, &QPushButton::clicked, this, [this, batchMore] {
+                    const auto items = selectedServerItems();
+                    QMenu menu(this);
+                    Popups::suppressAnchorReplay(&menu, batchMore);
+                    auto *copy = menu.addAction(serverMenuCopyText());
+                    copy->setObjectName(QStringLiteral("serverBatchCopyAddress"));
+                    copy->setEnabled(items.size() == 1);
+                    connect(copy, &QAction::triggered, this, [this, items] {
+                        emit copyServerAddressRequested(items.first()->data(1, MainWindowUI::serverAddressRole()).toString());
+                    });
+                    menu.exec(batchMore->mapToGlobal(QPoint(0, batchMore->height())));
+                });
+                batchRow->addWidget(batchMore);
                 batchRow->addStretch(1);
                 auto *clear = new QPushButton(tr("清除选择"), batch);
                 clear->setObjectName(QStringLiteral("serverClearSelection"));
-                Theme::markButton(clear, Theme::ButtonKind::Neutral);
+                clear->setToolTip(clear->text());
+                InstanceFilesPage::markSelectionAction(clear, Icon::ClearSelection);
                 connect(clear, &QPushButton::clicked, this, [this] { m_serverTree->clearSelection(); });
                 batchRow->addWidget(clear);
                 m_serverActionStack->addWidget(idle);
                 m_serverActionStack->addWidget(batch);
                 m_serverActionStack->setFixedHeight(actionButtonHeight());
+                m_serverActionStack->installEventFilter(this);  // 宽度一变重排批量行（fitServerSelectionActions）
                 Theme::addScrollGutterAligned(layout, m_serverActionStack);
 
                 m_serverNotice = new QLabel(page);

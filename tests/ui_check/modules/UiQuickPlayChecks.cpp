@@ -58,19 +58,19 @@ int UiQuickPlayChecks(InstanceSettingsDialog &dialog, const QString &instanceDis
               "★ U10S 服务器那一页上「编辑」和「加入服务器」两颗都建出来了");
         if (tree != nullptr && edit != nullptr && joinServer != nullptr) {
             check(edit->objectName() == Dlg::serverEditButtonName() &&
-                      edit->text() == Dlg::serverEditText(),
+                      edit->property("actionLabel").toString() == Dlg::serverEditText(),
                   "★ U10S 「编辑」挂的是唯一出处那个 objectName 和那几个字",
-                  QStringLiteral("%1「%2」").arg(edit->objectName(), edit->text()));
+                  QStringLiteral("%1「%2」").arg(edit->objectName(), edit->property("actionLabel").toString()));
             check(joinServer->objectName() == Dlg::serverJoinButtonName(),
                   "★ U10S 「加入服务器」也挂上了唯一出处那个 objectName",
                   joinServer->objectName());
             // 初值：`setServerJoinText()` 还没被喊过 ⇒ 藏着，而且**身上一个字都没有**
             // （那几个字和它一起递进来 —— 一颗"有字但发不出去"的按钮比它不在更坏；
             // 不支持的版本上 MainWindow 递进来的就是空串）。
-            check(joinServer->isHidden() && joinServer->text().isEmpty(),
+            check(joinServer->isHidden() && joinServer->property("actionLabel").toString().isEmpty(),
                   "★ U10S 没接过那句话的时候「加入服务器」藏着、身上也没字",
                   QStringLiteral("hidden=%1「%2」")
-                      .arg(joinServer->isHidden() ? 1 : 0).arg(joinServer->text()));
+                      .arg(joinServer->isHidden() ? 1 : 0).arg(joinServer->property("actionLabel").toString()));
 
             // 自己摆一份确定的表：一条有名字、一条名字是**空串**（屏幕上写成「（无名）」）。
             // 「隐藏服务器地址」打开：屏幕上是遮过的，才分得出"发出去的是完整地址"。
@@ -121,10 +121,10 @@ int UiQuickPlayChecks(InstanceSettingsDialog &dialog, const QString &instanceDis
             // （第 1 栏里写的是遮过的 `o-.e-.c-`，发出去的那一串不许是它）。
             dialog.setServerJoinText(Dlg::serverJoinText(), Dlg::serverJoinTip());
             check(!joinServer->isHidden() &&
-                      joinServer->text() == Dlg::serverJoinText(),
+                      joinServer->property("actionLabel").toString() == Dlg::serverJoinText(),
                   "★ U10S 接过那句话之后「加入服务器」露出来了、字也挂上了",
                   QStringLiteral("hidden=%1「%2」")
-                      .arg(joinServer->isHidden() ? 1 : 0).arg(joinServer->text()));
+                      .arg(joinServer->isHidden() ? 1 : 0).arg(joinServer->property("actionLabel").toString()));
             check(tree->topLevelItem(0)->text(1) == QStringLiteral("o-.e-.c-"),
                   "U10S 前提：开关打开时，地址那一栏在屏幕上是**遮过**的",
                   tree->topLevelItem(0)->text(1));

@@ -1,5 +1,6 @@
 // Server favorites, selection actions, MOTD and status rendering.
 #include "InstanceSettingsDialog.hpp"
+#include "InstanceFilesPage.hpp"
 #include "ResourcePackPage.hpp"
 #include "WheelSafeComboBox.hpp"
 
@@ -95,7 +96,7 @@ void InstanceSettingsDialog::updateServerSelectionActions() {
         for (const auto *item : selected)
             allFavorite = allFavorite && m_serverFavorites.contains(item->data(1, MainWindowUI::serverAddressRole()).toString());
         m_serverFavorite->setEnabled(!selected.isEmpty());
-        m_serverFavorite->setText(allFavorite ? tr("取消收藏") : tr("收藏"));
+        InstanceFilesPage::setSelectionActionLabel(m_serverFavorite, allFavorite ? tr("取消收藏") : tr("收藏"));
     }
     // 「添加」**不在这儿** —— 它不依赖选中行（要加的那一台还没出现在表里），常亮。
     m_serverEdit->setEnabled(single);
@@ -107,6 +108,16 @@ void InstanceSettingsDialog::updateServerSelectionActions() {
     if (!m_serverJoinTip.isEmpty()) {
         m_serverJoin->setToolTip(single ? m_serverJoinTip : serverSelectFirstHint());
     }
+    // 只留图标时靠悬停提示认这一颗：先写此刻是「收藏」还是「取消收藏」。
+    if (m_serverFavorite != nullptr)
+        m_serverFavorite->setToolTip(m_serverFavorite->property("actionLabel").toString() + QLatin1Char('\n')
+                                     + tr("收藏保存在启动器中，不修改游戏的服务器列表。"));
+    fitServerSelectionActions();
+}
+
+void InstanceSettingsDialog::fitServerSelectionActions() {
+    if (m_serverActionStack == nullptr || m_serverActionStack->count() < 2) return;
+    InstanceFilesPage::fitSelectionLabels(m_serverActionStack->widget(1), m_serverActionStack->width());
 }
 
 void InstanceSettingsDialog::setServerJoinText(const QString &text, const QString &tip) {
@@ -119,7 +130,7 @@ void InstanceSettingsDialog::setServerJoinText(const QString &text, const QStrin
     }
     // 空文字 = 收起来（见 .hpp 那条 NOTE）：这一个版本没有 `--quickPlayMultiplayer`，
     // 露着它等于给用户摆一个"按下去游戏立刻报错退出"的键。
-    m_serverJoin->setText(text);
+    InstanceFilesPage::setSelectionActionLabel(m_serverJoin, text);
     m_serverJoin->setVisible(!text.isEmpty());
     m_serverJoinTip = text.isEmpty() ? QString() : tip;
     // 提示和灰/亮都跟着"有没有选中"走 —— 复用它，别在这儿再写一遍那套判断。

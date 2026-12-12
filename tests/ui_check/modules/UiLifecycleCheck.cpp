@@ -668,12 +668,35 @@ int UiLifecycleCheck(QApplication &app) {
                 expect(stack->currentIndex() == 1 && !dialog.serverEditButton()->isEnabled()
                            && !dialog.serverJoinButton()->isEnabled() && dialog.serverDeleteButton()->isEnabled(),
                        "two selected servers swap in the batch row; join and edit wait for a single server");
+                expect(!dialog.serverJoinButton()->isHidden() && !dialog.serverEditButton()->isHidden(),
+                       "join and edit stay in the batch row (greyed) while several servers are selected");
+                // 批量行和文件页批量行同一套：图标按钮 + 「更多」，右边 ✕ 清除选择；删除是危险档。
+                bool iconButtons = true;
+                for (const char *name : {"serverFavorite", "serverBatchMore", "serverClearSelection"}) {
+                    auto *button = dialog.findChild<QPushButton *>(QString::fromLatin1(name));
+                    iconButtons = iconButtons && button && !button->icon().isNull() && button->property("wtfmlModAction").toBool();
+                }
+                for (QPushButton *button : {dialog.serverJoinButton(), dialog.serverEditButton(), dialog.serverDeleteButton()})
+                    iconButtons = iconButtons && !button->icon().isNull() && button->property("wtfmlModAction").toBool();
+                expect(iconButtons && dialog.serverDeleteButton()->property("wtfmlButtonKind").toString()
+                                          == Theme::buttonKindKey(Theme::ButtonKind::Danger),
+                       "the server batch row uses the file page batch buttons (icon, label, danger delete)");
+                // 选中行：整行一块圆角底，名称列和地址 / 状态列是同一块（不在列与列之间断开）。
+                const auto block = [tree](int column) {
+                    return DesignDefaults::selectionBlock(tree, tree->model()->index(0, column)).rect;
+                };
+                expect(block(0) == block(1) && block(1) == block(2) && block(0).left() == 0 && block(0).width() > 0,
+                       "a selected server row is one rounded block across all columns");
+                // 图标位一直留着：没有 favicon 的服务器也摆默认图标，名字从同一条竖线起。
+                bool icons = true;
+                for (int row = 0; row < tree->topLevelItemCount(); ++row) icons = icons && !tree->topLevelItem(row)->icon(0).isNull();
+                expect(icons, "every server row keeps an icon (default icon without a favicon)");
                 tree->clearSelection();
                 tree->topLevelItem(1)->setSelected(true);
                 app.processEvents();
                 auto *favorite = dialog.findChild<QPushButton *>(QStringLiteral("serverFavorite"));
                 expect(dialog.serverEditButton()->isEnabled() && dialog.serverJoinButton()->isEnabled()
-                           && favorite && favorite->text() == QStringLiteral("取消收藏"),
+                           && favorite && favorite->property("actionLabel").toString() == QStringLiteral("取消收藏"),
                        "one selected server enables join and edit; a favorited one offers unfavorite");
                 favorites->click();
                 app.processEvents();

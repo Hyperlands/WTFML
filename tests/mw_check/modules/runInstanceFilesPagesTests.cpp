@@ -1023,7 +1023,7 @@ void runInstanceFilesPagesTests() {
             check(dialog3.serverEditButton() != nullptr &&
                       dialog3.serverEditButton()->objectName() ==
                           InstanceSettingsDialog::serverEditButtonName() &&
-                      dialog3.serverEditButton()->text() ==
+                      dialog3.serverEditButton()->property("actionLabel").toString() ==
                           InstanceSettingsDialog::serverEditText(),
                   "T20.8 「编辑」那颗在，而且认得出它（按 objectName，不认文字）");
             check(dialog3.serverJoinButton() != nullptr &&
@@ -1154,7 +1154,7 @@ void runInstanceFilesPagesTests() {
                 check(dialog3.serverDeleteButton() != nullptr &&
                           dialog3.serverDeleteButton()->objectName() ==
                               InstanceSettingsDialog::serverDeleteButtonName() &&
-                          dialog3.serverDeleteButton()->text() ==
+                          dialog3.serverDeleteButton()->property("actionLabel").toString() ==
                               InstanceSettingsDialog::serverDeleteText(),
                       "T20.8 「删除」那颗也在");
 
@@ -3061,7 +3061,7 @@ void runInstanceFilesPagesTests() {
                         auto *favorite = page->findChild<QPushButton *>(QStringLiteral("serverFavorite"));
                         auto *onlyFavorites = page->findChild<QPushButton *>(QStringLiteral("serverFilterFavorites"));
                         auto *allServers = page->findChild<QPushButton *>(QStringLiteral("serverFilterAll"));
-                        const auto favorited = [favorite] { return favorite->text() == QStringLiteral("取消收藏"); };
+                        const auto favorited = [favorite] { return favorite->property("actionLabel").toString() == QStringLiteral("取消收藏"); };
                         auto *first = tree->topLevelItem(0);
                         auto *second = tree->topLevelItem(1);
                         tree->setCurrentItem(first, 0, QItemSelectionModel::ClearAndSelect);
@@ -3077,7 +3077,7 @@ void runInstanceFilesPagesTests() {
                             // 机器同时有别的长任务的情况下失败过一次，单跑整套 `wtfml.main-window`
                             // 又全绿 —— 说明是"排队多久"的问题，不是"写没写"的问题。等 5 秒
                             // 不会把真失败变成通过（真失败永远等不到），只会让重负载下不抖。
-                            check(favorited(), "★ T20 favorite button flips after click", favorite->text());
+                            check(favorited(), "★ T20 favorite button flips after click", favorite->property("actionLabel").toString());
                             check(first->text(0).startsWith(QStringLiteral("★ ")),
                                   "★ T20 favorite row shows the star", first->text(0));
                             const bool persisted = pumpUntil(
