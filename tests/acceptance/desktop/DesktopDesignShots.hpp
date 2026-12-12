@@ -879,9 +879,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 for (const QSize &size : {QSize(960, 620), QSize(1280, 800)})
                     list.append({QStringLiteral("i58-%1-%2x%3.png").arg(page).arg(size.width()).arg(size.height()),
                                  QStringLiteral("dark"), size, false, manage, QStringLiteral("i58:%1:full").arg(page)});
-            for (const QString &page : listPages)
+            for (const QString &page : listPages + QStringList{QStringLiteral("server")})
                 list.append({QStringLiteral("i58-%1-sel-960x620.png").arg(page), QStringLiteral("dark"), {960, 620}, false, manage,
                              QStringLiteral("i58:%1:sel").arg(page)});
+            list.append({QStringLiteral("i58-server-empty-960x620.png"), QStringLiteral("dark"), {960, 620}, false, manage,
+                         QStringLiteral("i58:server:empty")});
         }
         // #136 批 4（FILTER=i136-agent-）：智能体页抽屉关 / 抽屉开 / 长审批卡收起 / 长审批卡展开 × 浅深 × 960×620 与 1280×800。
         for (const QSize &size : {QSize(960, 620), QSize(1280, 800)})
@@ -1397,6 +1399,18 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                         for (const QString name : {QStringLiteral("house"), QStringLiteral("farm-tower"), QStringLiteral("village-hall"), QStringLiteral("bridge")})
                             touch(root + QStringLiteral("/generated/minecraft/structures/") + name + QStringLiteral(".nbt"));
                 }
+                {
+                    // 服务器列表：四台（空列表那一档不写）。
+                    const QString dat = ServerListFile::pathFor(QStringLiteral("create"));
+                    QFile::remove(dat);
+                    if (!(empty && key == QStringLiteral("server")))
+                        for (const QPair<QString, QString> &server : {
+                                 qMakePair(QStringLiteral("长地址服务器"), QStringLiteral("survival.very-long-community-network.example.com:25566")),
+                                 qMakePair(QStringLiteral("朋友的服"), QStringLiteral("123.45.67.89")),
+                                 qMakePair(QStringLiteral("IPv6 服务器"), QStringLiteral("[2001:db8::1]:25566")),
+                                 qMakePair(QStringLiteral("Hypixel"), QStringLiteral("mc.hypixel.net"))})
+                            ServerListFile::addEntry(dat, server.first, server.second, nullptr);
+                }
                 if (empty) {
                     if (key == QStringLiteral("structure")) {
                         for (const QFileInfo &world : QDir(roots.value(QStringLiteral("save"))).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
@@ -1841,8 +1855,8 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             }
             if (shot.page.startsWith(QStringLiteral("multi:"))) {
                 // 点「全选」。
-                const QString key = shot.page.section(QLatin1Char(':'), 1);
-                if (auto *all = window.findChild<QPushButton *>(QStringLiteral("instanceLifecycleBatchAll_%1").arg(key))) all->click();
+                for (auto *all : window.findChildren<QPushButton *>(QStringLiteral("instanceFilesSelectionSelectAll")))
+                    if (all->isVisible()) all->click();
                 for (int i = 0; i < 5; ++i) QApplication::processEvents();
             }
             if (shot.page.startsWith(QStringLiteral("i58:")) && shot.page.endsWith(QStringLiteral(":sel"))) {
@@ -1850,6 +1864,12 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 QListWidget *target = nullptr;
                 for (auto *dialog : window.findChildren<InstanceSettingsDialog *>()) {
                     if (!dialog->isVisible()) continue;
+                    if (shot.page == QStringLiteral("i58:server:sel") && dialog->serverTree() != nullptr) {
+                        QTreeWidget *tree = dialog->serverTree();
+                        for (int row : {0, 2})
+                            if (auto *item = tree->topLevelItem(row)) item->setSelected(true);
+                        continue;
+                    }
                     for (auto *list : dialog->findChildren<QListWidget *>())
                         if (list->isVisible() && list->selectionMode() != QAbstractItemView::NoSelection
                             && (target == nullptr || list->count() > target->count()))
