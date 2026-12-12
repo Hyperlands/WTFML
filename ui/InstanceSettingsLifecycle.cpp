@@ -241,7 +241,7 @@ void InstanceSettingsDialog::setupLifecycleFiles(const QString &key, InstanceFil
                                                  lifecycleBatchSuffixes(QStringLiteral("screenshots")))) {
                 const QSize pixels = QImageReader(info.absoluteFilePath()).size();
                 listed.append({info, pixels.isValid() ? QStringLiteral("%1×%2").arg(pixels.width()).arg(pixels.height())
-                                                      : QString()});
+                                                      : QString(), 0});
                 requestLifecycleThumb(info.absoluteFilePath());
             }
             byTime(listed);
@@ -252,7 +252,7 @@ void InstanceSettingsDialog::setupLifecycleFiles(const QString &key, InstanceFil
             QList<InstanceFilesPage::ListedFile> listed;
             for (const QFileInfo &info : filesIn(m_fileDirs.value(QStringLiteral("replay")),
                                                  lifecycleBatchSuffixes(QStringLiteral("replay"))))
-                listed.append({info});
+                listed.append({info, QString(), 0});
             byTime(listed);
             return listed;
         });
@@ -268,7 +268,7 @@ void InstanceSettingsDialog::setupLifecycleFiles(const QString &key, InstanceFil
                 while (it.hasNext()) {
                     it.next();
                     if (QDir(generated).relativeFilePath(it.filePath()).contains(QStringLiteral("/structures/")))
-                        listed.append({it.fileInfo(), world.fileName()});
+                        listed.append({it.fileInfo(), world.fileName(), 0});
                 }
             }
             byTime(listed);
