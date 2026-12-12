@@ -324,6 +324,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->addWidget(m_list);
     m_contentHost->installEventFilter(this);
+    installEventFilter(this);  // 本页 Resize：见 eventFilter 里状态胶囊排那段
     outer->addWidget(m_contentHost, 1);
 
     // ---------- 批量行（选中一项起原地换掉常用行，见 buildActionPanel）----------

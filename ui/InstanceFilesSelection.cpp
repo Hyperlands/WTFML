@@ -512,7 +512,8 @@ bool InstanceFilesPage::placeCompactStateRow() {
     auto *outer = qobject_cast<QVBoxLayout *>(layout());
     // 搜索框留出它自己 sizeHint 那么宽，剩下的装得下全部胶囊才同排（和模组页计数排同一判据）。
     const int needed = m_search->sizeHint().width() + search->spacing() + possibleStatePillsWidth() + 24;
-    const bool inlineRow = m_contentHost->width() - Theme::scrollBarGutterInset() >= needed;
+    // 按本页宽度判（列表区和本页同宽）：在本页 Resize 里调时列表区还是旧宽度。
+    const bool inlineRow = width() - Theme::scrollBarGutterInset() >= needed;
     if (inlineRow == (m_stateRow->parentWidget() == m_searchRow)) return false;
     if (inlineRow) {
         outer->removeWidget(m_stateRow);

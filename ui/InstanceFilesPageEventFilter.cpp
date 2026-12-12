@@ -29,6 +29,7 @@
 #include <QEvent>
 #include <QListWidget>
 #include <QKeyEvent>
+#include <QLayout>
 #include <QMouseEvent>
 #include <QApplication>
 #include <QDrag>
@@ -50,9 +51,17 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
     }
+    // 状态胶囊排摆在搜索行里还是另起一行，要在**本页**的 Resize 里定，挪完当场重排：挪动会让
+    // 外层布局失效（QLayout::update 把它标成未生效、投递 LayoutRequest），紧接着的这一发 Resize
+    // 它就不排了，要等下一轮事件循环 —— 页刚露面那一刻常用行下面还留着那一排的空位（下跳一截）。
+    if (watched == this && event->type() == QEvent::Resize) {
+        if (placeCompactStateRow()) {
+            applyState();
+            if (layout() != nullptr) layout()->activate();
+        }
+    }
     if (watched == m_contentHost && event->type() == QEvent::Resize) {
         repositionSelectionBar();
-        if (placeCompactStateRow()) applyState();
     }
     // 列表的 viewport 变大小了 ⇒ 底下那条悬浮操作条要重算位置（见 .hpp 里那段）。
     //
