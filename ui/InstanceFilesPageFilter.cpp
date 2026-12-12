@@ -27,6 +27,7 @@
 #include "Animations.hpp"
 
 #include <QComboBox>
+#include <algorithm>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSet>
@@ -174,6 +175,16 @@ void InstanceFilesPage::ensureStateFilterVisible() {
 }
 
 void InstanceFilesPage::fillStateButtons() {
+    for (int i = 0; i < m_sourceButtons.size(); ++i) {
+        QPushButton *button = m_sourceButtons.at(i);
+        const auto count = std::count_if(m_entries.cbegin(), m_entries.cend(),
+                                         [i](const Entry &entry) { return entry.source == i; });
+        button->setText(QStringLiteral("%1(%2)").arg(button->property("sourceLabel").toString()).arg(count));
+        if (button->isChecked() != (i == m_sourceFilter)) {
+            const QSignalBlocker blocker(button);
+            button->setChecked(i == m_sourceFilter);
+        }
+    }
     if (m_stateButtons.isEmpty()) {
         return;
     }
@@ -286,6 +297,9 @@ void InstanceFilesPage::setUpdateResult(const QStringList &outdatedPaths, bool c
 }
 
 bool InstanceFilesPage::entryMatchesFilter(const Entry &entry) const {
+    if (!m_sourceButtons.isEmpty() && entry.source != m_sourceFilter) {
+        return false;
+    }
     // ---------- 状态那一栏 ----------
     switch (m_stateFilter) {
     case StateFilter::Enabled:
@@ -317,7 +331,11 @@ bool InstanceFilesPage::entryMatchesFilter(const Entry &entry) const {
     }
     // 比**两样**：界面上那一格写的（可能挂着「（已禁用）」那四个字 —— 用户看着它找），
     // 以及盘上那个文件名（禁用着的那条带着 `.disabled`，用户手里那个文件就是这么叫的）。
-    // 子串、不分大小写：`sodium.jar` 敲 `SOD`、`odium`、`.JAR` 都该中。
-    return entry.displayName.contains(needle, Qt::CaseInsensitive) ||
-           entry.raw.contains(needle, Qt::CaseInsensitive);
+    // 子串、不分大小写：`sodium.jar` 敲 `SOD`、`odium`、`.JAR` 都该中。空格分开的几个词
+    // 要**都**中（截图、日志那几页原来就这么搜：`alpha 2026`）。
+    const QStringList terms = needle.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    return std::all_of(terms.cbegin(), terms.cend(), [&entry](const QString &term) {
+        return entry.displayName.contains(term, Qt::CaseInsensitive) ||
+               entry.raw.contains(term, Qt::CaseInsensitive);
+    });
 }

@@ -902,7 +902,6 @@ set(SOURCE_FILES
     ui/InstanceFilesSelection.cpp
     ui/InstanceFilesPageFilter.cpp
     ui/InstanceFilesPageScroll.cpp
-    ui/InstanceFilesPageInfoPanel.cpp
     ui/InstanceFilesPageStructures.cpp
     ui/InstanceFilesPageCapabilities.cpp
     ui/InstanceFilesPageDirectoryStats.cpp

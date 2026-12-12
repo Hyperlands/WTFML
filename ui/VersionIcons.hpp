@@ -246,6 +246,10 @@ QPixmap infoMark(int size, const QColor &color);
 /// @param color 拼图的颜色（用次要那一档：这一列是配角，别和名字抢眼睛）。
 QPixmap puzzleMark(int size, const QColor &color);
 
+/// 一张**纸**（右上角折起一角）：实例设置里非资源那几页（截图、回放、结构、日志、原理图、
+/// 配置文件）的文件没有专属图标时的占位，和拼图同一档实心与留边。
+QPixmap documentMark(int size, const QColor &color);
+
 /// 网上的图标**还没到**时那一格的中性占位（#188）：同尺寸的圆角浅色块，颜色由调用方给
 /// （用主题的次要面色 `Theme::tokens().subtle`，不另造颜色）。图标位因此一直留着，图到了原位换上，文字不动。
 QPixmap iconPlaceholder(int size, const QColor &fill);

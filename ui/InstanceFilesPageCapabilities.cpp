@@ -65,7 +65,7 @@ void InstanceFilesPage::setBatchMode(bool batchMode) {
     // Ctrl+A 全选。行身的鼠标点击由 `InstanceFilesPageEventFilter.cpp` 自己切换（视图不经手）；
     // 那里还管拖动：项上直接拖动 = 拖出文件，Ctrl+拖动 = 框选扫过即取反。
     m_list->setSelectionMode(batchMode ? QAbstractItemView::MultiSelection
-                                       : QAbstractItemView::SingleSelection);
+                                       : QAbstractItemView::ExtendedSelection);
     if (!batchMode) {
         // 关掉的时候把选择清干净：不清的话 `m_selectedPaths` 里压着一份"用户根本看不见的
         // 选中"（那一列按钮也全没了），哪一天再开回来会突然冒出来几条亮着的行。
@@ -109,7 +109,8 @@ void InstanceFilesPage::updateJoinEnabled() {
     //
     // NOTE: 这一页上它只在**存档**那一页露着（见 setJoinText()），而别的几页上它也照旧跟
     // 着选中状态走 —— 藏着的按钮 enabled 是什么都不影响屏幕上任何东西。
-    const bool hasWorld = !currentPath().isEmpty();
+    // 只对单选有意义：选了两个以上世界时灰着。
+    const bool hasWorld = selectedPathList().size() == 1;
     m_join->setEnabled(hasWorld);
     if (!m_joinTip.isEmpty()) {
         m_join->setToolTip(hasWorld ? m_joinTip : joinSelectFirstHint());

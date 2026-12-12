@@ -110,7 +110,7 @@ int runModActionPanelChecks() {
     }
     InstanceFilesPage page;
     page.setBatchMode(true); page.setCanToggle(true); page.setCanDelete(true);
-    page.setActionPanelEnabled(true); page.setMode(InstanceFilesPage::Mode::FilesOnly);
+    page.setActionPanelEnabled(true); page.setModMenu(true); page.setMode(InstanceFilesPage::Mode::FilesOnly);
     page.setDownloadText(QStringLiteral("下载新模组"), QStringLiteral("安装更多模组"));
     page.resize(1000, 640); page.show(); page.setDirectory(dir.path()); page.refresh();
     QApplication::processEvents();
@@ -435,7 +435,7 @@ int runModActionPanelChecks() {
         }
         for (int width = 240; width <= 1120; width += 40) {
             InstanceFilesPage pack;
-            pack.setCompactHeader(new QPushButton(QStringLiteral("启用与顺序"), &pack));
+            pack.setActionPanelEnabled(true, {new QPushButton(QStringLiteral("启用与顺序"), &pack)});
             pack.setMode(InstanceFilesPage::Mode::FilesAndDirs);
             pack.setCanDelete(true); pack.setCanFilterUpdates(true);
             pack.setDownloadText(QStringLiteral("下载新资源包"), QStringLiteral("安装更多资源包"));

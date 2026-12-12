@@ -50,22 +50,23 @@ void InstanceFilesPage::applyState() {
         const bool reserved = m_batchMode && (m_canToggle || m_canFilterUpdates);
         placeCompactStateRow();
         alignFixedRows();
-        m_stateRow->setVisible(filtersUseful && !m_worldLayout && (!m_compactHeader || choice || reserved));
+        // 状态胶囊只在批量页摆（非批量页下拉框也收了）：别让一排空控件白占一道行距。
+        m_stateRow->setVisible(filtersUseful && !m_worldLayout && m_batchMode && (choice || reserved));
     }
     // 那一排里**下拉框和四颗按钮互相显隐**（见 .hpp 里 m_stateRow 那段）：
     // 开了批量的页摆那四颗（连「显示」那个标签一起收掉 —— 那四颗自己就写着「全部(352)」），
     // 没开的页一丝不变。
+    // 非批量页没有启用状态可筛（能开关的只有模组和光影，都是批量页）：下拉框不露。
     if (m_stateLabel != nullptr) {
-        m_stateLabel->setVisible(!m_batchMode);
+        m_stateLabel->setVisible(false);
     }
     if (m_stateCombo != nullptr) {
-        m_stateCombo->setVisible(!m_batchMode);
+        m_stateCombo->setVisible(false);
     }
     if (m_stateButtonsRow != nullptr) {
         m_stateButtonsRow->setVisible(m_batchMode);
     }
 
-    m_pathRow->setVisible(!unavailable && !m_actionPanelEnabled);
     // 模组页的常用操作（下载、打开文件夹）在目录还空着时也要能用。
     if (m_actionPanelEnabled) m_selectionTools->setVisible(!unavailable);
     if (m_structureRows != nullptr) {
@@ -73,15 +74,6 @@ void InstanceFilesPage::applyState() {
     }
     m_list->setVisible(!unavailable && !empty && !filtered);
     m_notice->setVisible(unavailable || empty || filtered);
-    if (m_info != nullptr && (unavailable || empty || filtered)) {
-        if (m_infoTimer != nullptr) {
-            m_infoTimer->stop();
-        }
-        m_infoPath.clear();
-        m_info->clear();
-        m_info->setToolTip(QString());
-        m_info->setVisible(false);
-    }
     // 底下那条悬浮操作条跟着这一页的可见性走（它压在列表上，"列表都收起来了还浮着
     // 一条操作条"是最难解释的一种画面）。判据要的是**上面这一句刚摆好的** m_list 的
     // 可见性 ⇒ 必须排在这一句之后。
@@ -106,6 +98,11 @@ void InstanceFilesPage::applyState() {
         // NOTE: 查完之后走不到这儿 —— 「可更新(N)」在 N == 0 时**整颗收着**，而且它一旦
         // 收起来，选中的条件会被 ensureStateFilterVisible() 退回到「全部」。
         m_notice->setText(m_updateChecked ? updateNoneText() : updateNotCheckedText());
+        return;
+    }
+    // 来源筛选片选中的那一类一条都没有（不是搜索筛没的）：说那一类的空状态。
+    if (!m_sourceButtons.isEmpty() && m_searchText.trimmed().isEmpty()) {
+        m_notice->setText(m_sourceEmptyTexts.value(m_sourceFilter, noMatchText()));
         return;
     }
     m_notice->setText(noMatchText());

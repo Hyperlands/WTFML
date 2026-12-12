@@ -878,6 +878,44 @@ QPixmap VersionIcons::puzzleMark(int size, const QColor &color) {
     });
 }
 
+QPixmap VersionIcons::documentMark(int size, const QColor &color) {
+    if (size <= 0) {
+        return QPixmap();
+    }
+    return cached(QStringLiteral("document/%1/%2").arg(size).arg(color.name()), [size, color]() {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        // 一张纸：右上角折起一角，身上挖两道横线（和拼图同一档实心、同一档留边）。
+        const qreal left = size * 0.22;
+        const qreal right = size * 0.78;
+        const qreal top = size * 0.14;
+        const qreal bottom = size * 0.86;
+        const qreal fold = size * 0.18;
+        QPainterPath page;
+        page.moveTo(left, top);
+        page.lineTo(right - fold, top);
+        page.lineTo(right, top + fold);
+        page.lineTo(right, bottom);
+        page.lineTo(left, bottom);
+        page.closeSubpath();
+        QPainterPath cuts;
+        const qreal line = qMax<qreal>(1.0, size * 0.06);
+        for (const qreal y : {0.50, 0.66})
+            cuts.addRect(QRectF(left + size * 0.10, size * y, right - left - size * 0.20, line));
+        QPainterPath corner;
+        corner.moveTo(right - fold, top);
+        corner.lineTo(right - fold, top + fold);
+        corner.lineTo(right, top + fold);
+        corner.closeSubpath();
+        p.drawPath(page.subtracted(cuts).subtracted(corner));
+        return pixmap;
+    });
+}
+
 QPixmap VersionIcons::runStateMark(int size, const QColor &color) {
     if (size <= 0) {
         return QPixmap();

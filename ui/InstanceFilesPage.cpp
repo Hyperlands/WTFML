@@ -10,7 +10,6 @@
 #include <QMenu>
 #include <QProcess>
 
-#include "ElidedLabel.hpp"
 #include "InstanceFilesPageInternals.hpp"
 #include "MainWindowUI.hpp"  // WheelGuard：状态下拉框不许被滚轮改
 #include "Theme.hpp"         // 上面那两颗一般性的按钮（黑字黑边）
@@ -75,100 +74,62 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
         connect(m_search, &QLineEdit::textChanged, this,
                 [this](const QString &text) { setSearchText(text); });
         row->addWidget(m_search, 1);
+        // 来源筛选片（见 setSourceFilters）固定跟在搜索框后面，没有来源的页这一格是空的。
+        auto *sources = new QWidget(m_searchRow);
+        sources->setObjectName(QStringLiteral("instanceFilesSourceRow"));
+        auto *sourceRow = new QHBoxLayout(sources);
+        sourceRow->setContentsMargins(0, 0, 0, 0);
+        sourceRow->setSpacing(8);
+        row->addWidget(sources);
+        sources->hide();  // 空着也会在搜索框后面多占一道间距
     }
     outer->addWidget(m_searchRow);
 
-    // ---------- 上面那一排：路径 + 刷新 + 打开文件夹 ----------
-    m_pathRow = new QWidget(this);
-    auto *pathRow = new QHBoxLayout(m_pathRow);
-    pathRow->setContentsMargins(0, 0, 0, 0);
-    pathRow->setSpacing(8);
-    // 这一格写这一页在看哪个目录：文字由 refresh() 灌（目录从 setDirectory() 来，
-    // 只有那一处知道）。没有它，上面那一排就是「…… [刷新] [打开文件夹]」，用户
-    // 不知道这一页在看哪个目录，而这一页叫「文件管理」。
-    // 用 ElidedLabel 而不是普通 QLabel：路径一定比这一格长（实例名本身能到 64 个字），
-    // 普通 QLabel 装不下是**硬裁**（最后一级目录名被切掉一半），而这一段文字两头都有用
-    // （盘符那头说明是哪个游戏目录，尾巴那头是 mods / saves 哪一页）⇒ 从**中间**省略。
-    m_pathLabel = new ElidedLabel(m_pathRow);
-    m_pathLabel->setObjectName(pathLabelName());
-    m_pathLabel->setElideMode(Qt::ElideMiddle);
-    makeSecondary(m_pathLabel);
-    // 路径可能很长（实例名本身就能到 64 个字），而它这一格**不许**把整页顶宽：
-    // 横向按 Ignored 算 = 布局完全不管它要多大，只给它剩下来的地方，多出来的字被裁掉。
-    // （和实例页左栏那条折行 QLabel 顶大整窗 sizeHint 是同一个坑的另一面 —— 那边是
-    // 不能让它要宽度，这边是不能让它给宽度。）
-    m_pathLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_pathLabel->setMinimumWidth(0);
-    // NOTE: 这里不挂 `setTextInteractionFlags(Qt::TextSelectableByMouse)`：ElidedLabel
-    // 的文字是 paintEvent 自己画的，选中高亮画不出来 —— 用户拖一遍什么反应都没有，
-    // 比不提供还费解。整条完整路径由**悬停提示**给（见 refresh() 里 setToolTip 那句），
-    // 那是这一格唯一"看得全"的路。
-    pathRow->addWidget(m_pathLabel, 1);
-
-    // 顶上那颗「下载新 X」。摆在**路径右边、刷新左边**：它是这一页上
-    // 「往里加东西」的那一颗，比刷新/打开文件夹更靠前；而路径仍旧贴着最左边 —— 那一格带
-    // 的是"这一页在看哪儿"的身份，把它挪开，这一排就没有主语了。
-    //
-    // NOTE: 构造时是藏着的（没有文字 = 没有这一颗，见 setDownloadText()）。**每一页都建**
-    // 它（这几页是同一段循环搭出来的，只多一个 if 反而要多一处"哪几页有"的知识）。
-    m_download = new QPushButton(m_pathRow);
+    // ---------- 常用行 / 批量行里的那几颗 ----------
+    // 先建出来，位置由 buildActionPanel() 摆：常用行是「本页动作 → 导入 / 下载 → 打开文件夹
+    // → 更多」，「加入世界」在批量行（只对单选有意义）。没接文字的那几颗藏着。
+    m_download = new QPushButton(this);
     m_download->setObjectName(downloadButtonName());
     markPageAction(m_download);
     m_download->setVisible(false);
     connect(m_download, &QPushButton::clicked, this, &InstanceFilesPage::downloadRequested);
-    pathRow->addWidget(m_download);
 
-    // 顶上那两颗（只有存档那一页露着，见 setImportText / setBatchText）。
-    // 摆在**路径右边、下载/刷新左边**：和「下载新 X」同一档 —— 它们也是"这一页上的
-    // 动作"，够不着这一页在看哪个目录那件事。
-    m_batch = new QPushButton(m_pathRow);
+    m_batch = new QPushButton(this);
     m_batch->setObjectName(batchButtonName());
     markPageAction(m_batch);
-    // 「批量编辑」= 打开另一层（一般性）；旁边那两颗「下载新 X」「导入世界」是确认性。
     Theme::markButton(m_batch, Theme::ButtonKind::Neutral);
     m_batch->setVisible(false);
     connect(m_batch, &QPushButton::clicked, this, &InstanceFilesPage::batchEditRequested);
-    pathRow->addWidget(m_batch);
 
-    m_import = new QPushButton(m_pathRow);
+    m_import = new QPushButton(this);
     m_import->setObjectName(importButtonName());
     markPageAction(m_import);
+    Theme::markButton(m_import, Theme::ButtonKind::Neutral);
     m_import->setVisible(false);
     connect(m_import, &QPushButton::clicked, this, &InstanceFilesPage::importRequested);
-    pathRow->addWidget(m_import);
 
-    // 顶上那颗「加入选中的世界」（只有存档那一页露着，见 setJoinText）。
-    // 摆在「导入世界」右边、刷新左边 —— 和它左边那几颗同一档（"这一页上的动作"）。
-    // **不带对象名去查状态**：它发的是"哪一条路径"（见 .hpp 里 joinRequested 那段），
-    // 这一层不掺和"那个版本认不认这个参数"。
-    m_join = new QPushButton(m_pathRow);
+    m_join = new QPushButton(this);
     m_join->setObjectName(joinButtonName());
     markPageAction(m_join);
     m_join->setVisible(false);
     connect(m_join, &QPushButton::clicked, this,
             [this] { emit joinRequested(currentPath()); });
-    pathRow->addWidget(m_join);
 
-    m_refresh = new QPushButton(refreshText(), m_pathRow);
+    // 刷新只在「更多」里（菜单项点的就是这一颗）；它本身不露，F5 仍认它。
+    m_refresh = new QPushButton(refreshText(), this);
     m_refresh->setObjectName(refreshButtonName());
-    markPageAction(m_refresh);
     Theme::markRefreshButton(m_refresh);  // F5 认它
-    Theme::markButton(m_refresh, Theme::ButtonKind::Ghost);
-    // 刷新是**这一页自己的事**（重新列一遍目录，只有读），不用绕到 MainWindow 去。
+    m_refresh->hide();
     connect(m_refresh, &QPushButton::clicked, this, &InstanceFilesPage::refresh);
-    pathRow->addWidget(m_refresh);
 
-    m_openFolder = new QPushButton(openFolderText(), m_pathRow);
+    m_openFolder = new QPushButton(openFolderText(), this);
     m_openFolder->setObjectName(openFolderButtonName());
     markPageAction(m_openFolder);
-    Theme::markButton(m_openFolder, Theme::ButtonKind::Ghost);
+    Theme::markButton(m_openFolder, Theme::ButtonKind::Neutral);
     connect(m_openFolder, &QPushButton::clicked, this, [this] {
         const QStringList dirs = scanDirectories();
         emit openFolderRequested(dirs.isEmpty() ? m_directory : dirs.first());
     });
-    pathRow->addWidget(m_openFolder);
-
-    outer->addWidget(m_pathRow);
 
     // ---------- 路径那一排的下面：「结构/原理图」那一页那几排「来源」----------
     //
@@ -267,7 +228,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     // ---------- 列表 ----------
     m_list = new QListWidget(this);
     m_list->setObjectName(listName());
-    m_list->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_list->setUniformItemSizes(true);
     // 不画外框、不铺底（底色规则见 Theme 样式表里 #instanceFilesList 那条），行底由代理画成圆角淡底。
@@ -310,7 +271,6 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     connect(m_list, &QListWidget::itemSelectionChanged, this, [this] {
         syncSelectedPaths();
         updateSelectionBar();
-        updateInfoPanel();
     });
     // 同一发信号再挂一条 —— 「加入选中的世界」那颗的灰/亮只跟"有没有选中
     // 一条"走（见 updateJoinEnabled()）。**单独一条连接**而不是塞进上面那个 lambda：
@@ -366,79 +326,10 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     m_contentHost->installEventFilter(this);
     outer->addWidget(m_contentHost, 1);
 
-    // ---------- 列表下面那条"这一份是什么"----------
-    //
-    // 原理图 / 结构那一页要给元数据、方块统计和那句版本兼容提示。
-    // **这一层算不出那些**（要读 gzip NBT、要认 Litematica 的位打包，全在 src/ 里；
-    // 这一层不 include src/）—— 它只摆一格标签，选中一条文件时发 infoRequested()，
-    // 由接的人算好再 `setInfoText()` 递回来。
-    //
-    // 默认藏着：别的七页一个像素都不变（`setInfoPanelEnabled(true)` 才露）。
-    m_info = new QLabel(this);
-    m_info->setObjectName(infoLabelName());
-    m_info->setWordWrap(true);
-    m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_info->setVisible(false);
-    makeSecondary(m_info);
-    auto *infoRow = new QHBoxLayout;
-    infoRow->addWidget(m_info, 1);
-    m_infoDetails = new QPushButton(tr("方块详情"), this);
-    m_infoDetails->setObjectName(QStringLiteral("instanceSchematicDetails"));
-    markPageAction(m_infoDetails);
-    Theme::markButton(m_infoDetails, Theme::ButtonKind::Neutral);
-    m_infoDetails->hide();
-    infoRow->addWidget(m_infoDetails);
-    outer->addLayout(infoRow);
-    connect(m_infoDetails, &QPushButton::clicked, this, [this] {
-        if (!m_infoPath.isEmpty()) emit infoDetailsRequested(m_infoPath);
-    });
-
-    // 连点合并：在一个文件上停 150 ms 才真去读。读一份大投影要几百毫秒（gzip 还要
-    // 起一次 PowerShell 解压），用户快速翻行时不该每一行都读一遍。
-    m_infoTimer = new QTimer(this);
-    m_infoTimer->setSingleShot(true);
-    m_infoTimer->setInterval(150);
-    connect(m_infoTimer, &QTimer::timeout, this, [this] {
-        if (!m_infoPanelEnabled || m_infoPath.isEmpty()) {
-            return;
-        }
-        emit infoRequested(m_infoPath);
-    });
-
-    // ---------- 底下那条**悬浮**操作条----------
-    //
-    // 父控件是 **`m_list` 本身**、**不进任何布局**：进了布局就变成"列表下面另起一行"，
-    // 而这一条要**悬浮在列表下缘**。位置由 repositionSelectionBar() 算，重算的时机是
-    // viewport 的 Resize（见 eventFilter）。
-    //
-    // 父控件必须是 `m_list`，不能是 `m_list->viewport()`：挂在 viewport 底下的话，
-    // 滚动滚轮时这一条会跟着跑。根子在 Qt 那边：
-    // `QAbstractItemViewPrivate::scrollContentsBy()`（`qabstractitemview_p.h`）滚的是
-    // `viewport->scroll(dx, dy)`，而 **`QWidget::scroll()` 是"连孩子一起挪"的**
-    // （`QWidgetPrivate::scroll_sys()` 第一句就是 `scrollChildren(dx, dy)`，Qt 6 里那句
-    // 注释写着 QTBUG-138381）—— 于是每滚一格，这条浮层就跟着挪一格，滚到头就飘出视口。
-    // 挂在 `m_list` 底下就**从结构上没有这个毛病**：被滚的只有 viewport 那一棵，
-    // 而它是 `m_list` 的**兄弟**，不是它的孩子。
-    // ⚠ 代价是坐标要多加一个 `viewport->pos()`（见 repositionSelectionBar），因为
-    // 现在算出来的还是 viewport 坐标系里的位置。压在上面靠 `raise()`（applyState 里）。
-    //
-    // NOTE: 它**一直建着**（哪怕这一页没开批量）—— 显不显由 updateSelectionBar() 说了算。
-    // 建/不建会让"这一页有没有这一条"变成第二处知识，而且 `setBatchMode(true)` 是
-    // 在构造之后才叫的（`InstanceSettingsDialog` 那一轮 setter），那时候再补建控件
-    // 就得把这一整段搬进一个函数里。
-    m_selectionBar = new QWidget(m_list);
+    // ---------- 批量行（选中一项起原地换掉常用行，见 buildActionPanel）----------
+    m_selectionBar = new QWidget(this);
     m_selectionBar->setObjectName(selectionBarName());
     m_selectionBar->setVisible(false);
-    // 底色：**压在列表上面的一块浮层**，所以走 `Part::Panel`（那一档的出厂色比窗口底色再深
-    // 一档，正是"从底下那堆东西里分出来"）。**不写死颜色** —— 主题一换跟着走。
-    // 为什么不是 `Part::Card`：那一档的出厂色就是 `Base`，而列表的底**也是** `Base` ——
-    // 同色等于这条操作条根本看不出来（只有按钮浮在行上面）。Panel 才是"压上来的一层"。
-    m_selectionBar->setAutoFillBackground(true);
-    m_selectionBar->setPalette([]{ // 现算一份：`QApplication::palette()` 是当前主题那一份
-        QPalette barPalette = QApplication::palette();
-        barPalette.setColor(QPalette::Window, Theme::partBackground(Theme::Part::Panel));
-        return barPalette;
-    }());
     {
         auto *bar = new QHBoxLayout(m_selectionBar);
         bar->setContentsMargins(kSelectionBarPadding, kSelectionBarPadding,
@@ -530,13 +421,6 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
             bar->addWidget(button);
         }
     }
-    // 这一条**常驻**（对话框一开就在那儿）⇒ 主题换了得自己重算底色（`Theme::follow` 那段
-    // NOTE 说得很清楚：现建的那些不用登记，常驻的必须登记）。
-    Theme::follow(m_selectionBar, [this] {
-        QPalette barPalette = QApplication::palette();
-        barPalette.setColor(QPalette::Window, Theme::partBackground(Theme::Part::Panel));
-        m_selectionBar->setPalette(barPalette);
-    });
 
     // ---------- 空 / 用不上时那一段话 ----------
     m_notice = new QLabel(this);
@@ -554,6 +438,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     connect(m_statTimer, &QTimer::timeout, this, &InstanceFilesPage::fillDirectoryStats);
 
     fillStateButtons();
+    buildActionPanel();
 
     // 摆到"目录还没接上"那一档：构造函数里 setDirectory() 还没被叫过，这会儿既没东西可列、
     // 也没得可点，露出一个空框比说一句话更让人以为坏了。
@@ -642,59 +527,77 @@ QString InstanceFilesPage::formatSize(qint64 bytes) {
 
 
 
-QLabel *InstanceFilesPage::pathLabel() const {
-    // 只在**这里**把 ElidedLabel 当成 QLabel 交出去（见 .hpp 里那段）：那一格的确是
-    // ElidedLabel，但调用方要的只有 setText / text，不必知道它是怎么画出来的。
-    return m_pathLabel;
-}
-
-// ---------- 列表下面那条"这一份是什么" ----------
-// 在 `ui/InstanceFilesPageInfoPanel.cpp`（同一个类，另一个翻译单元）。
-
-
-void InstanceFilesPage::setWorldLayout(QPushButton *backupButton) {
+void InstanceFilesPage::setWorldLayout() {
     if (m_worldLayout) return;
     m_worldLayout = true;
     setStateFilter(StateFilter::All);
-    setCompactHeader(backupButton);
-    m_search->setPlaceholderText(tr("搜索存档名称"));
     m_join->setText(tr("加入世界"));
     applyState();
 }
 
-void InstanceFilesPage::placeAboveList(QWidget *widget) {
-    auto *outer = qobject_cast<QVBoxLayout *>(layout());
-    if (widget == nullptr || outer == nullptr) return;
-    outer->removeWidget(widget);
-    outer->insertWidget(outer->indexOf(m_contentHost), widget);
+void InstanceFilesPage::setSummaryText(const QString &format) {
+    m_summaryFormat = format;
+    updateSelectionBar();
 }
 
-void InstanceFilesPage::setCompactHeader(QPushButton *leadingAction) {
-    if (m_compactHeader) return;
-    m_compactHeader = true;
-    // 调用方建好后交进来的那颗也是页内动作（资源包那一页的「启用与顺序」/存档的「世界备份」）。
-    markPageAction(leadingAction);
-    // 路径挪去搜索行后这一排只剩按钮：换成可折行的布局，英文放不下时「刷新 / 打开文件夹」折下去。
-    delete m_pathRow->layout();
-    auto *actions = new FlowLayout(8, 8);
-    for (QPushButton *button : {leadingAction, m_download, m_batch, m_import, m_join})
-        if (button) actions->addWidget(button);
-    actions->addStretch();
-    auto *tail = new QWidget(m_pathRow);  // 这两颗成组，一起换行
-    auto *tailRow = new QHBoxLayout(tail);
-    tailRow->setContentsMargins(0, 0, 0, 0);
-    tailRow->setSpacing(8);
-    tailRow->addWidget(m_refresh);
-    tailRow->addWidget(m_openFolder);
-    actions->addWidget(tail);
-    m_pathRow->setLayout(actions);
-    auto *search = qobject_cast<QHBoxLayout *>(m_searchRow->layout());
-    search->setStretchFactor(m_search, 2);
-    search->addWidget(m_pathLabel, 1);
-    auto *outer = qobject_cast<QVBoxLayout *>(layout());
-    outer->removeWidget(m_pathRow);
-    outer->insertWidget(0, m_pathRow);
-    applyState();
+void InstanceFilesPage::setTransferActions(bool copy, bool move) {
+    m_transferCopy = copy;
+    m_transferMove = move;
+    updateSelectionBar();
+}
+
+void InstanceFilesPage::setBatchDelete(bool enabled) {
+    m_batchDelete = enabled;
+    updateSelectionBar();
+}
+
+void InstanceFilesPage::setModMenu(bool enabled) {
+    m_modMenu = enabled;
+    m_selectionBar->setToolTip(enabled ? tr("选择仅针对当前筛选结果。删除模组不清理配置。") : QString());
+}
+
+void InstanceFilesPage::setDetailAction(bool enabled) {
+    m_detailAction = enabled;
+    if (m_list != nullptr) m_list->viewport()->update();
+}
+
+void InstanceFilesPage::setIconSlot(const QSize &slot) {
+    m_iconSlot = slot;
+    refresh();
+}
+
+void InstanceFilesPage::setFileLister(std::function<QList<ListedFile>()> lister) {
+    m_lister = std::move(lister);
+    refresh();
+}
+
+void InstanceFilesPage::setSourceFilters(const QStringList &labels, const QStringList &emptyTexts) {
+    auto *row = m_searchRow->findChild<QWidget *>(QStringLiteral("instanceFilesSourceRow"));
+    qDeleteAll(m_sourceButtons);
+    m_sourceButtons.clear();
+    m_sourceEmptyTexts = emptyTexts;
+    for (int i = 0; i < labels.size(); ++i) {
+        auto *button = new QPushButton(labels.at(i), row);
+        button->setObjectName(sourceButtonName(i));
+        button->setProperty("sourceLabel", labels.at(i));
+        markPageAction(button);
+        button->setCheckable(true);
+        button->setAutoExclusive(true);
+        Theme::markChipButton(button);
+        connect(button, &QPushButton::clicked, this, [this, i] { setSourceFilter(i); });
+        row->layout()->addWidget(button);
+        m_sourceButtons.append(button);
+    }
+    row->setVisible(!labels.isEmpty());
+    m_sourceFilter = 0;
+    rebuildRows();
+}
+
+void InstanceFilesPage::setSourceFilter(int source) {
+    if (source < 0 || source >= qMax(1, m_sourceButtons.size()) || source == m_sourceFilter) return;
+    m_sourceFilter = source;
+    if (m_list != nullptr) m_list->clearSelection();
+    rebuildRows();
 }
 
 // ---------- 这一页摆成哪一档（不可用 / 空 / 筛没了 / 有东西）----------

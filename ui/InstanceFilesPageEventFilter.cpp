@@ -257,7 +257,6 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
                     }
                     syncSelectedPaths();
                     updateSelectionBar();
-                    updateInfoPanel();
                     updateJoinEnabled();
                 }
                 m_dragStarted = false;
@@ -334,7 +333,6 @@ void InstanceFilesPage::beginFileDrag() {
     }
     syncSelectedPaths();
     updateSelectionBar();
-    updateInfoPanel();
     updateJoinEnabled();
     // 原生拖放可能吞掉 release；在这里清理按下状态，避免下一次点击沿用旧选择。
     m_swallowPress = false;
@@ -390,6 +388,5 @@ void InstanceFilesPage::updateToggleBand(const QPoint &viewportPos, bool firstUp
     }
     syncSelectedPaths();
     updateSelectionBar();
-    updateInfoPanel();
     updateJoinEnabled();
 }

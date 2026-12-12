@@ -63,12 +63,13 @@ namespace {
 ///
 /// 文件夹和文件分开：文件夹的形状（folderMark）是它**本来的**长相、不是"没查到"，
 /// 而文件那一片用拼图（见 VersionIcons::puzzleMark 那段为什么是它）。
-QPixmap placeholderIcon(bool isDir, const QColor &color) {
+/// 资源那几页（模组 / 资源包 / 数据包 / 光影）的文件用拼图，别的页用通用的文件字形。
+QPixmap placeholderIcon(bool isDir, bool resource, const QColor &color) {
     const int size = MainWindowUI::instanceFileIconSize();
     if (isDir) {
         return VersionIcons::folderMark(size, color);
     }
-    return VersionIcons::puzzleMark(size, color);
+    return resource ? VersionIcons::puzzleMark(size, color) : VersionIcons::documentMark(size, color);
 }
 
 /// 把**接口给的那张真图**缩到这一格的大小。
@@ -87,12 +88,15 @@ QPixmap placeholderIcon(bool isDir, const QColor &color) {
 /// 缩放走 `SmoothTransformation`：这是给眼睛看的图，不是拿来逐像素比对的。
 /// NOTE: **本来就装得下的图一个像素都不动**：放大只会糊（图标真有 16 px 的），
 /// 而且小图原样交给 QLabel 时它按对齐方式摆在那一格里（见 makeRow 里的 AlignCenter）。
-QPixmap scaleToIconSlot(const QPixmap &icon) {
-    const int slot = MainWindowUI::instanceFileIconSize();
-    if (icon.isNull() || (icon.width() <= slot && icon.height() <= slot)) {
+QPixmap scaleToIconSlot(const QPixmap &icon, const QSize &slot) {
+    const QSize shown = icon.deviceIndependentSize().toSize();
+    if (icon.isNull() || (shown.width() <= slot.width() && shown.height() <= slot.height())) {
         return icon;
     }
-    return icon.scaled(slot, slot, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const qreal dpr = icon.devicePixelRatio();
+    QPixmap scaled = icon.scaled(slot * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(dpr);
+    return scaled;
 }
 
 /// 目录自带的 icon.png；未压缩的资源包、数据包也读取 pack.png。
@@ -373,6 +377,11 @@ QStyledItemDelegate *InstanceFilesPage::createRowDelegate() {
 // 几何与命中
 // ============================================================================
 
+QSize InstanceFilesPage::iconSlot() const {
+    const int side = MainWindowUI::instanceFileIconSize();
+    return m_iconSlot.isValid() ? m_iconSlot : QSize(side, side);
+}
+
 QSize InstanceFilesPage::actionButtonSize() const {
     return m_buttonProbe != nullptr ? m_buttonProbe->sizeHint() : QSize(28, 28);
 }
@@ -392,9 +401,9 @@ InstanceFilesPage::RowGeometry InstanceFilesPage::layoutRow(const QRect &rowRect
     int left = rowRect.x() + kMargin;
     int right = rowRect.x() + rowRect.width() - kMargin;  // 右边界（不含）
     if (m_rowIconsVisible) {
-        const int side = MainWindowUI::instanceFileIconSize();
-        g.icon = centered(left, QSize(side, side));
-        left += side + kSpacing;
+        const QSize slot = iconSlot();
+        g.icon = centered(left, slot);
+        left += slot.width() + kSpacing;
     }
     const QSize button = actionButtonSize();
     const auto takeRight = [&](const QSize &size) {
@@ -406,7 +415,7 @@ InstanceFilesPage::RowGeometry InstanceFilesPage::layoutRow(const QRect &rowRect
     if (m_canDelete) g.remove = takeRight(button);
     if (m_canEdit && isDir) g.edit = takeRight(button);
     if (m_canToggle && !isDir) g.toggle = takeRight(QSize(ToggleSwitch::switchWidth(), ToggleSwitch::switchHeight()));
-    if (m_batchMode) g.detail = takeRight(button);
+    if (m_batchMode || m_detailAction) g.detail = takeRight(button);
 
     // 名字一行、小字一行，两行合成一块竖直居中，行间距 4（原来那一列 QVBoxLayout 的样子）。
     const QFont font = m_list != nullptr ? m_list->font() : QFont();
@@ -424,7 +433,7 @@ bool InstanceFilesPage::rowHasAction(const QListWidgetItem *item, RowAction acti
     if (item == nullptr) return false;
     const bool isDir = item->data(isDirRole()).toBool();
     switch (action) {
-    case RowAction::Detail: return m_batchMode;
+    case RowAction::Detail: return m_batchMode || m_detailAction;
     case RowAction::Toggle: return m_canToggle && !isDir;
     case RowAction::Edit: return m_canEdit && isDir;
     case RowAction::Delete: return m_canDelete;
@@ -438,6 +447,8 @@ bool InstanceFilesPage::actionEnabled(const QListWidgetItem *item, RowAction act
     if (!rowHasAction(item, action)) return false;
     // 「详情」的判据只有一处：`m_resourceTips` 里有这一条 = 认出来了（见 setResourceForPath）。
     // 取的是 `identityPath(path)` 那一格 —— 禁用/启用只改了名字，认出来的还是同一个资源。
+    if (action == RowAction::Detail && m_detailAction)
+        return !item->data(isDirRole()).toBool();
     if (action == RowAction::Detail)
         return m_resourceTips.contains(identityPath(item->data(pathRole()).toString()));
     return true;
@@ -448,6 +459,7 @@ QString InstanceFilesPage::actionToolTip(const QListWidgetItem *item, RowAction 
     const bool isDir = item->data(isDirRole()).toBool();
     switch (action) {
     case RowAction::Detail: {
+        if (m_detailAction) return tr("查看文件信息。");
         const auto tip = m_resourceTips.constFind(identityPath(item->data(pathRole()).toString()));
         return tip != m_resourceTips.constEnd() ? tip.value() : tr("未识别资源，暂无详情。");
     }
@@ -637,7 +649,7 @@ QString InstanceFilesPage::rowActionToolTip(int row, RowAction action) const {
 
 bool InstanceFilesPage::rowDetailShown(int row) const {
     const QListWidgetItem *item = m_list != nullptr ? m_list->item(row) : nullptr;
-    return m_batchMode && item != nullptr && item->data(pathRole()).toString() == m_hoverPath;
+    return (m_batchMode || m_detailAction) && item != nullptr && item->data(pathRole()).toString() == m_hoverPath;
 }
 
 bool InstanceFilesPage::rowNameElided(int row) const {
@@ -730,6 +742,7 @@ QListWidgetItem *InstanceFilesPage::makeItem(const Entry &entry) {
             meta += QStringLiteral(" / ") + entry.modified.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
         }
     }
+    if (!entry.note.isEmpty()) meta = entry.note + QStringLiteral(" / ") + meta;
     item->setData(metaRole(), meta);
     item->setData(Qt::AccessibleDescriptionRole, meta);
 
@@ -848,7 +861,6 @@ void InstanceFilesPage::rebuildRows() {
     fillStateButtons();
     // 可见性 + 底下那条悬浮操作条的显隐/灰化（applyState 末尾会喊 updateSelectionBar）。
     applyState();
-    updateInfoPanel();
 
     // **滚回原来那个位置**、按光标重认悬停那一行，都排到下一趟事件循环：滚动条能滚多远、
     // 条目在哪儿，要等视图那一趟欠着的排版（Qt 自己用 0 毫秒定时器补，登记在我们前面）算完。
@@ -875,7 +887,7 @@ QPixmap InstanceFilesPage::iconForPath(const QString &path, bool isDir,
         if (!icon.isNull()) {
             // 缩到这一格的大小（见 scaleToIconSlot 那段）。`m_icons` 里存的是**原样那张**
             // —— 这一层不篡改别人给的东西，缩放只发生在"往条目上摆"这一步。
-            return scaleToIconSlot(icon);
+            return scaleToIconSlot(icon, iconSlot());
         }
     }
     // 判据是**这个目录里有没有那张图**，不是"这一页是不是存档页"：文件夹自带缩略图这个约定
@@ -883,10 +895,10 @@ QPixmap InstanceFilesPage::iconForPath(const QString &path, bool isDir,
     if (isDir) {
         const QPixmap own = directoryThumbnail(path);
         if (!own.isNull()) {
-            return scaleToIconSlot(own);
+            return scaleToIconSlot(own, iconSlot());
         }
     }
-    return placeholderIcon(isDir, placeholderColor);
+    return placeholderIcon(isDir, m_batchMode, placeholderColor);
 }
 
 bool InstanceFilesPage::setIconForPath(const QString &path, const QPixmap &icon) {

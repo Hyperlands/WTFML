@@ -414,33 +414,6 @@ void pageChecks() {
         page.setPlanLoading(false);
         check(plan != nullptr && LoadingState::overlay(plan) == nullptr, "R126-5 预设应用：取消 / 生成完就撤");
     }
-    // ---- 文件详情那一行：字清掉、行高留住、上面一行加载态；答案到了撤 ----
-    {
-        QTemporaryDir dir;
-        QFile file(dir.filePath(QStringLiteral("a.litematic")));
-        if (file.open(QIODevice::WriteOnly)) {
-            file.write("x");
-            file.close();
-        }
-        InstanceFilesPage page;
-        page.resize(700, 500);
-        page.show();
-        page.setDirectory(dir.path());
-        page.setInfoPanelEnabled(true);
-        QApplication::processEvents();
-        page.list()->setCurrentRow(0);
-        QApplication::processEvents();
-        auto *info = page.findChild<QLabel *>(InstanceFilesPage::infoLabelName());
-        check(info != nullptr && info->isVisible() && info->text().isEmpty() && info->height() > 0 &&
-                  LoadingState::overlay(info) != nullptr,
-              "★ R126-4 文件详情：选中一份文件 ⇒ 那一行挂加载态（字清掉，行高留住）");
-        if (info != nullptr && page.list()->count() > 0) {
-            page.setInfoText(page.list()->item(0)->data(InstanceFilesPage::pathRole()).toString(),
-                             QStringLiteral("原理图"));
-        }
-        check(info != nullptr && info->text() == QStringLiteral("原理图") && LoadingState::overlay(info) == nullptr,
-              "R126-4 文件详情：答案到了撤掉加载态、写上说明");
-    }
     // ---- 下载页「游戏」：刷新状态那一格在筛选条上，矮（画成一行） ----
     {
         QMainWindow window;

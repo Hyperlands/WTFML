@@ -31,9 +31,9 @@ int UiEmptyPageChecks(const QString &instanceDisplayName, const QString &instanc
                   page->noticeLabel()->text() == Dlg::filesEmptyText(QStringLiteral("datapack")),
               "★ U10f 目录是空的（或者压根还没建）时列表收起来、换成一句话",
               page != nullptr ? page->noticeLabel()->text() : QString());
-        check(page != nullptr && page->refreshButton()->isVisibleTo(page) &&
-                  page->openFolderButton()->isVisibleTo(page),
-              "U10f 空目录里那两颗按钮还在（用户就是要在空目录上点「打开文件夹」）");
+        // 「刷新」收进了常用行的「更多」（按钮本身只留给 F5），量「打开文件夹」。
+        check(page != nullptr && page->openFolderButton()->isVisibleTo(page),
+              "U10f 空目录里常用行还在（用户就是要在空目录上点「打开文件夹」）");
         check(page != nullptr && page->searchEdit() != nullptr &&
                   page->stateCombo() != nullptr &&
                   page->stateButtonAt(InstanceFilesPage::StateFilter::All) != nullptr &&
@@ -51,7 +51,6 @@ int UiEmptyPageChecks(const QString &instanceDisplayName, const QString &instanc
               other.currentPageKey());
         InstanceFilesPage *shader = other.filesPage(QStringLiteral("shader"));
         check(shader != nullptr && !shader->list()->isVisibleTo(shader) &&
-                  !shader->refreshButton()->isVisibleTo(shader) &&
                   !shader->openFolderButton()->isVisibleTo(shader) &&
                   shader->searchEdit() != nullptr &&
                   !shader->searchEdit()->isVisibleTo(shader) &&
@@ -85,7 +84,7 @@ int UiEmptyPageChecks(const QString &instanceDisplayName, const QString &instanc
                            : QStringLiteral("<没有>")));
         other.setShaderUsable(true);
         other.showPage(QStringLiteral("shader"));
-        check(shader != nullptr && shader->refreshButton()->isVisibleTo(shader) &&
+        check(shader != nullptr && shader->openFolderButton()->isVisibleTo(shader) &&
                   shader->noticeLabel()->text() != Dlg::shaderUnavailableText() &&
                   leftHasKey(QStringLiteral("shader")) &&
                   other.shownEntryKeys().contains(QStringLiteral("shader")) &&
@@ -102,13 +101,13 @@ int UiEmptyPageChecks(const QString &instanceDisplayName, const QString &instanc
               other.currentPageKey());
         InstanceFilesPage *schematic = other.filesPage(QStringLiteral("schematic"));
         check(schematic != nullptr &&
-                  !schematic->refreshButton()->isVisibleTo(schematic) &&
+                  !schematic->openFolderButton()->isVisibleTo(schematic) &&
                   schematic->noticeLabel()->text() == Dlg::schematicUnavailableText(),
               "★ U10f 没装 litematica 时「原理图」那一页走同一套（整页换解释 + 那排按钮"
               "一起收起来）",
               schematic != nullptr ? schematic->noticeLabel()->text() : QString());
         other.setSchematicUsable(true);
-        check(schematic != nullptr && schematic->refreshButton()->isVisibleTo(schematic) &&
+        check(schematic != nullptr && schematic->openFolderButton()->isVisibleTo(schematic) &&
                   schematic->noticeLabel()->text() != Dlg::schematicUnavailableText() &&
                   leftHasKey(QStringLiteral("schematic")),
               "★ U10f #323 装了之后「结构/原理图」回到左栏导航树与正常页（这一档是可逆的）");

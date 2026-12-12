@@ -408,7 +408,6 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/InstanceFilesSelection.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageFilter.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageScroll.cpp
-    ${REPO_ROOT}/ui/InstanceFilesPageInfoPanel.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageStructures.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageCapabilities.cpp
     ${REPO_ROOT}/ui/InstanceFilesPageDirectoryStats.cpp

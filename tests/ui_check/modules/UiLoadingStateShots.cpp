@@ -150,32 +150,6 @@ int UiLoadingStateShots(QApplication &app) {
         save(&page, QStringLiteral("3-new-server-loading"));
     }
 
-    // ---- 4 文件详情那一行 ----
-    {
-        QTemporaryDir dir;
-        for (const char *name : {"城堡.litematic", "地铁站.schem", "仓库.nbt"}) {
-            QFile file(dir.filePath(QString::fromUtf8(name)));
-            if (file.open(QIODevice::WriteOnly)) file.write("x");
-        }
-        InstanceFilesPage page;
-        page.resize(760, 420);
-        page.show();
-        page.setDirectory(dir.path());
-        page.setInfoPanelEnabled(true);
-        pump(50);
-        page.list()->setCurrentRow(0);
-        auto *info = page.findChild<QLabel *>(InstanceFilesPage::infoLabelName());
-        // 改前：直接写「正在读取…」。
-        LoadingState::finish(info);
-        info->setText(InstanceFilesPage::infoPendingText());
-        pump(30);
-        save(&page, QStringLiteral("4-file-info-before"));
-        info->clear();
-        LoadingState::begin(info, InstanceFilesPage::infoPendingText());
-        shown();
-        save(&page, QStringLiteral("4-file-info-loading"));
-    }
-
     // ---- 5 预设应用：生成计划 ----
     {
         PresetManagePage page;

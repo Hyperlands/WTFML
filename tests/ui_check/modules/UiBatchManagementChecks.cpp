@@ -458,124 +458,53 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
                           !saves->stateButtonAt(InstanceFilesPage::StateFilter::All)
                                ->isVisibleTo(saves),
                       "U10Q 存档页不显示启用/禁用筛选，也不显示资源批量筛选按钮");
-                check(saves->selectionBar() != nullptr &&
-                          !saves->selectionBar()->isVisible(),
-                      "★★ U10Q 没开批量的页上那条操作条**不露**（哪怕把行选上）");
+                // 统一骨架：存档页也是常用行 ↔ 批量行，选中一项起原地换成批量行。
+                if (saves->list()->count() > 0) {
+                    saves->list()->clearSelection();
+                    saves->list()->item(0)->setSelected(true);
+                    QApplication::processEvents();
+                }
+                check(saves->list()->count() == 0 ||
+                          (saves->selectionBar() != nullptr && saves->selectionBar()->isVisible()),
+                      "★★ i58 存档页选中一项：批量行在列表上方露出来（不再是悬浮条）");
+                saves->list()->clearSelection();
             }
         }
 
-        // ---- ⑩ 那条操作条**滚轮搬不动它**（ 用户报的那个）----
-        //
-        // 要求：「选中以后出现下方框，但是滚动滚轮以后框会跟着跑了」。
-        // 根子在 Qt：`QAbstractItemViewPrivate::scrollContentsBy()` 滚的是
-        // `viewport->scroll(dx, dy)`，而 `QWidget::scroll()` 是**连孩子一起挪**的
-        // （`QWidgetPrivate::scroll_sys()` 第一句 `scrollChildren(dx, dy)`）。所以只要
-        // 这条浮层是 **viewport 的孩子**，它就会跟着滚。产品那边的修法是**换爹**：
-        // 挂到 `m_list` 底下（viewport 的**兄弟**），于是被滚的那一棵里没有它。
-        //
-        // 这一节量两件事，**顺序不能反**：
-        // ① 结构：`parentWidget() == list`（**不是 viewport**）—— 这是根因那一句；
-        // ② 行为：滚到底之后 `geometry()` 一个像素都没动 —— 这是用户看见的那一句。
-        // 两条都要，因为①可能被"再加一层中间容器"改对而②仍旧对，反过来②也可能因为
-        // 产品在 scroll 之后顺手 reposition 一次而假绿（那样"滚轮一挪它就跳回原位"
-        // 看不出区别，但下一帧还是会抖）。
+        // ---- ⑩ 批量行在列表上方那一行里（不再浮在列表下缘），滚轮搬不动它 ----
         {
             QTemporaryDir scrollScratch;
             const QString sRoot = scrollScratch.path();
-            const auto mkfileS = [](const QString &path) {
-                QDir().mkpath(QFileInfo(path).absolutePath());
-                QFile file(path);
-                if (file.open(QIODevice::WriteOnly)) {
-                    file.write(QByteArray(64, 'w'));
-                }
-            };
-            // 够多行，才滚得动（每行 46，视口就那么高，给 60 条稳稳溢出）。
-            //
-            // NOTE: 这一节**故意用光影页**，不用模组页。模组页开了「操作面板」那一档
-            // （setActionPanelEnabled(true)，见下面的 U10R 那一批），操作条被换爹到
-            // 列表上方那一行里；而这一节要量的正是**没换爹**的那个形状 ——
-            // 「浮在列表下缘、挂 list 底下、滚轮搬不动」。光影页是同一套批量管理，
-            // 没有面板那一档，正好是这条判据该落的地方。
+            QDir().mkpath(sRoot + QStringLiteral("/shaderpacks"));
             for (int i = 0; i < 60; ++i) {
-                mkfileS(sRoot +
-                        QStringLiteral("/shaderpacks/光影%1.zip").arg(i, 3, 10, QLatin1Char('0')));
+                QFile file(sRoot + QStringLiteral("/shaderpacks/光影%1.zip").arg(i, 3, 10, QLatin1Char('0')));
+                if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'w'));
             }
             QHash<QString, QString> sDirs;
             sDirs.insert(QStringLiteral("shader"), sRoot + QStringLiteral("/shaderpacks"));
-            Dlg sc(instanceDisplayName, instanceDirName, Dlg::Override(), global, QStringList(),
-                   true);
+            Dlg sc(instanceDisplayName, instanceDirName, Dlg::Override(), global, QStringList(), true);
             sc.setInstanceDir(sRoot);
             sc.setFileDirs(sDirs);
             sc.resize(900, 620);
             sc.showPage(QStringLiteral("shader"));
             sc.show();
             InstanceFilesPage *sp = sc.filesPage(QStringLiteral("shader"));
-            check(sp != nullptr && sp->list() != nullptr && sp->selectionBar() != nullptr,
-                  "U10Q 前提：滚轮那一节的页 / 列表 / 那条操作条都在");
-            if (sp != nullptr && sp->list() != nullptr && sp->selectionBar() != nullptr) {
-                QListWidget *slist = sp->list();
-                QWidget *sbar = sp->selectionBar();
-                check(slist->count() == 60 && slist->verticalScrollBar() != nullptr &&
-                          slist->verticalScrollBar()->maximum() > 0,
-                      "U10Q 前提：这一页有 60 条、而且**真的滚得动**"
-                      "（滚不动的话下面那两条是空转的）",
-                      QStringLiteral("count=%1 max=%2")
-                          .arg(slist->count())
-                          .arg(slist->verticalScrollBar() != nullptr
-                                   ? slist->verticalScrollBar()->maximum()
-                                   : -1));
-                // ① 结构那一句：**爹是视图本身，不是 viewport**。
-                check(sbar->parentWidget() == slist &&
-                          sbar->parentWidget() != slist->viewport(),
-                      "★★ U10Q 那条操作条挂在 **`list` 底下**（不是 viewport）—— "
-                      "这就是「滚轮搬不动它」的根因那一句（viewport 的孩子会被 "
-                      "`viewport->scroll()` 连人一起挪，见 qwidget.cpp 的 scroll_sys）",
-                      sbar->parentWidget() != nullptr
-                          ? sbar->parentWidget()->objectName()
-                          : QStringLiteral("<null>"));
-                // 选一条 ⇒ 它露出来、位置算好。
+            QListWidget *slist = sp != nullptr ? sp->list() : nullptr;
+            QWidget *sbar = sp != nullptr ? sp->selectionBar() : nullptr;
+            check(slist != nullptr && sbar != nullptr && slist->count() == 60
+                      && slist->verticalScrollBar()->maximum() > 0,
+                  "i58 前提：光影页 60 条、滚得动");
+            if (slist != nullptr && sbar != nullptr && slist->count() == 60) {
                 slist->item(0)->setSelected(true);
-                check(sbar->isVisible(),
-                      "U10Q 前提：选中一条之后那条操作条露出来了");
-                const QRect before = sp->selectionBarGeometry();
-                check(before.isValid() && before.height() > 0,
-                      "U10Q 前提：那条操作条这会儿有真的大小（0×0 的话下面量不出动静）",
-                      QStringLiteral("%1,%2 %3×%4")
-                          .arg(before.x())
-                          .arg(before.y())
-                          .arg(before.width())
-                          .arg(before.height()));
-                // ② 滚到底。
+                QApplication::processEvents();
+                const auto *stack = sp->findChild<QWidget *>(QStringLiteral("modActionStack"));
+                check(sbar->isVisible() && stack != nullptr && stack->isAncestorOf(sbar)
+                          && !slist->isAncestorOf(sbar),
+                      "★★ i58 批量行在列表上方的操作行里（常用行原地换），不挂在列表上");
+                const QPoint before = sbar->mapTo(sp, QPoint());
                 slist->verticalScrollBar()->setValue(slist->verticalScrollBar()->maximum());
-                const QRect after = sp->selectionBarGeometry();
-                check(after == before,
-                      "★★ U10Q 滚轮滚到底：那条操作条的 `geometry()` **一个像素都没动**"
-                      "（用户报的「滚动滚轮以后框会跟着跑了」）",
-                      QStringLiteral("%1,%2 → %3,%4")
-                          .arg(before.x())
-                          .arg(before.y())
-                          .arg(after.x())
-                          .arg(after.y()));
-                // 而且它仍旧贴着**视口**下缘居中（换爹之后坐标要多加 viewport->pos()，
-                // 加错的话它整条会歪到视图左上角去）。
-                QWidget *sviewport = slist->viewport();
-                const int expectedLeft =
-                    sviewport != nullptr ? sviewport->pos().x() +
-                                               (sviewport->width() - after.width()) / 2
-                                         : after.x();
-                const int expectedTop = sviewport != nullptr
-                                            ? sviewport->pos().y() + sviewport->height() -
-                                                  after.height() - 12  // kSelectionBarMargin
-                                            : after.y();
-                check(sviewport != nullptr && after.x() == expectedLeft &&
-                          after.y() == expectedTop,
-                      "★★ U10Q 而且它**仍旧贴着视口下缘、横向居中**（换爹之后那笔"
-                      "`viewport->pos()` 加错了就会整条歪到左上角）",
-                      QStringLiteral("x=%1(期望%2) y=%3(期望%4)")
-                          .arg(after.x())
-                          .arg(expectedLeft)
-                          .arg(after.y())
-                          .arg(expectedTop));
+                QApplication::processEvents();
+                check(sbar->mapTo(sp, QPoint()) == before, "★★ i58 滚到底：批量行一个像素都没动");
             }
         }
     }
