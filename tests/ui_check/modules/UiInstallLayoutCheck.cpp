@@ -89,6 +89,9 @@ int UiInstallLayoutCheck(QApplication &app) {
                    !keys->isChecked() && !options->isChecked() && keys->y() == options->y() &&
                    keys->geometry().right() < options->geometry().left(),
                "install defaults are unchecked and side by side");
+        expect(keys && options && keys->text() == QStringLiteral("使用自定义键位") &&
+                   options->text() == QStringLiteral("使用自定义选项"),
+               "install checkboxes distinguish saved custom choices from vanilla defaults");
         const QIcon themedGear = VersionIcons::actionIcon(VersionIcons::Action::Settings);
         const QIcon themedDetails = VersionIcons::actionIcon(VersionIcons::Action::Details);
         const QIcon themedDelete = VersionIcons::actionIcon(VersionIcons::Action::Delete);

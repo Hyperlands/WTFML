@@ -283,6 +283,12 @@ int UiFoldMotionChecks(QApplication &app) {
         QWidget *page = ui.getTabWidget()->widget(MainWindowUI::settingsTabIndex());
         auto *tabs = ui.getSettingsTabs();
         const QStringList keys = MainWindowUI::settingsCategoryKeys();
+        auto *logs = page->findChild<SettingsParts::ExpandSection *>(QStringLiteral("settingsGroup-runtime-log"));
+        check(logs && logs->body()->isHidden(), QStringLiteral("运行与日志默认折叠"));
+        check(ui.showSettingsCategory(QStringLiteral("launch"), MainWindowUI::showGameLogRowText()) &&
+                  logs && !logs->body()->isHidden(),
+              QStringLiteral("定位到显示游戏日志时自动展开分组"));
+        if (logs) logs->setExpanded(false, false);
         for (const QSize size : {QSize(1280, 800), QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)}) {
             window.resize(size);
             for (const QString &key : {QStringLiteral("launch"), QStringLiteral("look")}) {

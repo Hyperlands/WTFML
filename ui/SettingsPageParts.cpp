@@ -288,7 +288,7 @@ void SettingsRow::paintEvent(QPaintEvent *) {
 // SettingsGroup
 // ---------------------------------------------------------------------------
 
-SettingsGroup::SettingsGroup(const QString &title, QWidget *parent) : QWidget(parent), m_title(title) {
+SettingsGroup::SettingsGroup(const QString &title, QWidget *parent, bool showTitle) : QWidget(parent), m_title(title) {
     setProperty("settingsSectionTitle", title);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -296,6 +296,7 @@ SettingsGroup::SettingsGroup(const QString &title, QWidget *parent) : QWidget(pa
     m_header = new QHBoxLayout;
     m_header->setContentsMargins(0, 0, 0, 0);
     auto *titleLabel = new QLabel(title, this);
+    titleLabel->setVisible(showTitle);
     markTextRole(titleLabel, Theme::sectionTitleTextRoleValue());
     titleLabel->setFont(uiFont(16, QFont::DemiBold));
     m_header->addWidget(titleLabel);

@@ -84,7 +84,7 @@ private:
 class SettingsGroup : public QWidget {
     Q_OBJECT
 public:
-    SettingsGroup(const QString &title, QWidget *parent);
+    SettingsGroup(const QString &title, QWidget *parent, bool showTitle = true);
     SettingsRow *addRow(const RowSpec &spec, QWidget *control);
     /// 标题行右侧的文字按钮（「恢复默认」「Java 管理…」）。
     void setHeaderAction(QWidget *action);

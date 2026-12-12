@@ -1,6 +1,6 @@
 // 设置页：顶部 5 个分段页签（启动 / 游戏 / 个性化 / 下载 / 关于）+ 单栏表单（最宽 720，居中）。
 // 每个分组 = 小标题 + 一层极淡分组底（方案 B）；行 = 左标签右 220px 控件列，内容宽 < 600 时上下叠放；
-// 输入失焦或回车即存，右上淡出「已保存」；少用项收进每页底部「高级」展开行。
+// 输入失焦或回车即存，右上淡出「已保存」；低频设置按分组折叠。
 // 部件在 SettingsPageParts.*；这里只摆控件。
 #include "MainWindowUI.hpp"
 #include "HomeQuickLimit.hpp"
@@ -120,6 +120,15 @@ SettingsPanel addSettingsPanel(QStackedWidget *stack, const QString &key) {
 SettingsGroup *addGroup(const SettingsPanel &panel, const QString &title) {
     auto *group = new SettingsGroup(title, panel.form);
     panel.layout->addWidget(group);
+    return group;
+}
+
+SettingsGroup *addFoldedGroup(const SettingsPanel &panel, const QString &title, const QString &key) {
+    auto *section = new ExpandSection(title, panel.form);
+    section->setObjectName(QStringLiteral("settingsGroup-") + key);
+    panel.layout->addWidget(section);
+    auto *group = new SettingsGroup(title, section, false);
+    section->bodyLayout()->addWidget(group);
     return group;
 }
 
@@ -292,7 +301,7 @@ bool MainWindowUI::showSettingsCategory(const QString &key, const QString &rowLa
                           label->property(Theme::textRolePropertyName().toUtf8().constData()).toString() ==
                               Theme::sectionTitleTextRoleValue();
         if (!name || label->text() != rowLabel) continue;
-        // 行在「高级」里：先展开。
+        // 定位到折叠分组内的设置时先打开这一组。
         for (QWidget *w = label->parentWidget(); w != nullptr; w = w->parentWidget()) {
             if (auto *section = qobject_cast<ExpandSection *>(w)) section->setExpanded(true, false);
         }
@@ -431,7 +440,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     }
 
     // ---------- 运行与日志 ----------
-    SettingsGroup *runGroup = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "运行与日志"));
+    SettingsGroup *runGroup = addFoldedGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "运行与日志"),
+                                             QStringLiteral("runtime-log"));
     launcherBehaviourCombo = new QComboBox(form);
     launcherBehaviourCombo->setObjectName(launcherBehaviourComboName());
     WheelGuard::install(launcherBehaviourCombo);
@@ -447,7 +457,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
            QCoreApplication::translate("MainWindowSettingsPage", "提高进程优先级可能影响其他程序。"));
 
     // ---------- 启动前 ----------
-    SettingsGroup *beforeLaunch = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动前"));
+    SettingsGroup *beforeLaunch = addFoldedGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动前"),
+                                                 QStringLiteral("before-launch"));
     javaWarnMismatchCheck = new QCheckBox(javaWarnMismatchRowText(), form);
     javaWarnMismatchCheck->setObjectName(javaWarnMismatchCheckName());
     addSwitch(beforeLaunch, javaWarnMismatchCheck, javaWarnMismatchRowText(),
@@ -497,7 +508,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
            QCoreApplication::translate("MainWindowSettingsPage",
                                        "在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。"));
 
-    SettingsGroup *data = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动器数据"));
+    SettingsGroup *data = addFoldedGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动器数据"),
+                                         QStringLiteral("launcher-data"));
     clearLauncherCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清除缓存…"), form);
     clearLauncherCacheButton->setObjectName(QStringLiteral("clearLauncherCacheButton"));
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "本地缓存"), clearLauncherCacheButton,
@@ -765,7 +777,8 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
     // UI 问题 #14 里撤掉了：显示名固定按出厂那一份拼（见 manage/VersionDisplay.hpp）。
 
     // ---------- 主页快速启动 ----------
-    SettingsGroup *quick = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "主页快速启动"));
+    SettingsGroup *quick = addFoldedGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "主页快速启动"),
+                                          QStringLiteral("home-quick"));
     const auto addCount = [&](const QString &label, const QString &name, QSpinBox **out) {
         auto *spin = new QSpinBox(form);
         spin->setObjectName(name);
@@ -908,7 +921,8 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     addSwitch(files, downloadAutoIntoInstanceCheck, downloadAutoIntoInstanceRowText(),
               QCoreApplication::translate("MainWindowSettingsPage", "下载或拖入资源时选择目标实例；关闭后改用系统文件夹选择。"));
 
-    SettingsGroup *onDownload = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "下载时"));
+    SettingsGroup *onDownload = addFoldedGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "下载时"),
+                                               QStringLiteral("on-download"));
     warnMissingDependenciesCheck = new QCheckBox(warnMissingDependenciesCheckText(), form);
     warnMissingDependenciesCheck->setObjectName(warnMissingDependenciesCheckName());
     addSwitch(onDownload, warnMissingDependenciesCheck, warnMissingDependenciesRowText(),
