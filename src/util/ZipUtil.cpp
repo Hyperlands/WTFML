@@ -1176,7 +1176,8 @@ bool ZipUtil::extractSubtrees(const QStringList &archives, const QString &target
     return true;
 }
 
-bool ZipUtil::gunzipTo(const QString &sourceGz, const QString &targetPath, QString *errorOut) {
+bool ZipUtil::gunzipTo(const QString &sourceGz, const QString &targetPath, QString *errorOut,
+                      qint64 maximumBytes) {
     if (errorOut != nullptr) {
         errorOut->clear();
     }
@@ -1211,7 +1212,17 @@ bool ZipUtil::gunzipTo(const QString &sourceGz, const QString &targetPath, QStri
                        "($in,[System.IO.Compression.CompressionMode]::Decompress)\n"
                        "    try{\n"
                        "      $out=[System.IO.File]::Create($dest)\n"
-                       "      try{ $gz.CopyTo($out) } finally { $out.Dispose() }\n"
+                       "      try{\n"
+                       "        $limit=%3\n"
+                       "        if($limit -le 0){ $gz.CopyTo($out) } else {\n"
+                       "          $buffer=New-Object byte[] 65536; $total=[long]0\n"
+                       "          while(($count=$gz.Read($buffer,0,$buffer.Length)) -gt 0){\n"
+                       "            $total+=$count\n"
+                       "            if($total -gt $limit){throw 'gzip output exceeds the byte limit'}\n"
+                       "            $out.Write($buffer,0,$count)\n"
+                       "          }\n"
+                       "        }\n"
+                       "      } finally { $out.Dispose() }\n"
                        "    } finally { $gz.Dispose() }\n"
                        "  } finally { $in.Dispose() }\n"
                        "} catch {\n"
@@ -1224,7 +1235,7 @@ bool ZipUtil::gunzipTo(const QString &sourceGz, const QString &targetPath, QStri
                        "  [Console]::Error.WriteLine($msg)\n"
                        "  exit 3\n"
                        "}\n")
-            .arg(psFilePath(targetPath), psFilePath(sourceGz));
+            .arg(psFilePath(targetPath), psFilePath(sourceGz), QString::number(maximumBytes));
 
     // 15 秒。这个数不是随便定的：真机上 servers.dat 是几百字节，连起进程算上也就
     // 一秒出头；给它 15 秒是为了"机器正忙"时别误判，同时"没装 PowerShell / 被安全

@@ -12,7 +12,7 @@
  * 下载页那一栏是哪一个 —— 全仓已经各只有一处（`ResourceCatalog::kindLabel()` /
  * `folderForKind()` / `kindKey()`）。再抄一份枚举，就是给"两处说法不一致"开路：
  * 用户会看见"将在此实例中安装 光影包"而目录写进了 `shaderpacks/`。
- * 所以这里直接用 `ResourceCatalog::Kind`，**多出来的那一档只有"认不出来"**。
+ * 在线资源沿用 `ResourceCatalog::Kind`。本地世界用独立的存档条目表示。
  */
 
 #pragma once
@@ -34,6 +34,7 @@ struct Result {
     /// 判据本身（"里面有一份 modrinth.index.json" / "打不开它"），给日志、给说话时的括号。
     /// **它不是给用户看的主句** —— 主句由调用方按 `kindLabel(kind)` 拼。
     QString detail;
+    QString worldLevelEntry;  ///< 非空时交给世界导入流程。
 };
 
 /**

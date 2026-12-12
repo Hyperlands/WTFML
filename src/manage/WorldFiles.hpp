@@ -96,6 +96,8 @@ struct ImportOptions {
     QString stagingDir;
     /// 非空时发布前核对副本的 level.dat，确保它就是确认版本时读过的文件。
     QByteArray expectedLevelSha256;
+    /// 非空时源为 ZIP，只提取这个 level.dat 所在的世界目录。
+    QString archiveLevelEntry;
 };
 
 struct ImportResult {
@@ -314,6 +316,8 @@ struct LevelData {
  * 正是用户要在打开之前看到的那个警告（见 MainWindow 里那一段）。
  */
 bool readLevelData(const QString &worldDir, LevelData *out, QString *problemOut = nullptr);
+bool readArchivedLevelData(const QString &archive, const QString &entry, LevelData *out,
+                           QString *problemOut = nullptr);
 
 /**
  * @brief 把一棵改过的树写回 `<worldDir>/level.dat`。

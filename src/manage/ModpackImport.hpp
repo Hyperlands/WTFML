@@ -180,6 +180,7 @@ struct ArchiveLayout {
     bool serverPack = false;
     /// 世界存档（`level.dat` 就在游戏目录那一层）。
     bool worldSave = false;
+    QString worldLevelEntry;  ///< 世界存档的 level.dat 条目原名。
     /// 有 `.minecraft` 游戏目录的迹象（`mods/` / `config/` / `options.txt` 这些）。
     /// 用于"这份 manifest.json 读不懂、但里面确实是个游戏目录"的退路。
     bool gameFolderMarkers = false;

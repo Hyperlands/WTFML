@@ -208,7 +208,8 @@ bool extractSubtrees(const QStringList &archives, const QString &targetDir,
  * NOTE: 别把它当「通用解压」用 —— 这里**只管 gzip 这一层**：`.tar.gz` 解出来还是
  * 一份 tar，那层 tar 得调用方自己处理；zip 走 extractArchives()。
  */
-bool gunzipTo(const QString &sourceGz, const QString &targetPath, QString *errorOut = nullptr);
+bool gunzipTo(const QString &sourceGz, const QString &targetPath, QString *errorOut = nullptr,
+              qint64 maximumBytes = 0);
 
 /**
  * @brief 把一个普通文件压成 gzip（@p targetGz 会被覆盖写）。成功返回 true。

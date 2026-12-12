@@ -53,6 +53,7 @@
 #include <memory>
 
 #include "controllers/BackupController.hpp"
+#include "controllers/ImportController.hpp"
 #include "controllers/InstanceTransferController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/InstancePagesController.hpp"
@@ -2791,20 +2792,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     if (dir.isEmpty()) {
                         return;  // 用户取消了
                     }
-                    // 预填用户挑的那个目录名：世界叫什么，目录名就是什么（见 WorldFiles.hpp
-                    // 那段"两边都不读 level.dat 里的世界名"）。
-                    bool ok = false;
-                    const QString name = InlineMessage::getText(
-                        m_owner->m_ui->overlay(), tr("导入世界"), tr("存档名称"),
-                        QFileInfo(dir).fileName(), &ok);
-                    if (!ok) {
-                        return;
-                    }
-                    const QPointer<InstanceSettingsDialog> page(&dialog);
-                    m_owner->m_instanceTransferController->importWorldInBackground(
-                        targetId, dir, name, [page](bool success, const QString &) {
-                            if (success && page) page->refreshFilePages();
-                        });
+                    m_owner->m_importController->importWorldSource(dir, {}, targetId, &dialog);
                 });
 
         // 顶上那颗「批量编辑」：**今天是个占位**（要求「这个先做占位」）。

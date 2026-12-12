@@ -357,6 +357,9 @@ int main(int argc, char *argv[]) {
         return g_fail == 0 ? 0 : 1;
     }
     if (app.arguments().contains(QStringLiteral("dropped-file-check"))) {
+        FakeNetwork network;
+        if (!network.start()) return 2;
+        installFakeNetworkSettings(network);
         runDroppedFileTests();
         return g_fail == 0 ? 0 : 1;
     }

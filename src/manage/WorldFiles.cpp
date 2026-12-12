@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 
 #include "FolderManager.hpp"
 #include "InstanceFiles.hpp"
@@ -33,6 +34,7 @@ namespace {
 
 /// 一个世界目录里必须有的那一个文件。游戏靠它认"这是不是一个世界"。
 constexpr char kLevelDatName[] = "level.dat";
+constexpr qint64 kMaxLevelDataBytes = 64 * 1024 * 1024;
 
 /// gzip 的两个魔数字节（`1f 8b`）。盘上那份没有它，就不是 gzip 包的（见下面那段）。
 constexpr quint8 kGzipMagic0 = 0x1F;
@@ -365,7 +367,7 @@ ImportResult importWorld(const QString &worldDir, const QString &savesDir, const
     if (!WriteDirectoryGuard::acquire(savesDir, &result.problem)) {
         return result;
     }
-    const QString source = worldDir.trimmed();
+    QString source = worldDir.trimmed();
     const QString target = savesDir.trimmed();
     if (source.isEmpty()) {
         return fail(QCoreApplication::translate("WorldFiles", "未指定要导入的世界。"));
@@ -378,14 +380,9 @@ ImportResult importWorld(const QString &worldDir, const QString &savesDir, const
         return fail(nameProblemText);
     }
     const QString dirName = name.trimmed();
-    if (!QFileInfo(source).isDir()) {
-        return fail(QCoreApplication::translate("WorldFiles", "「%1」不是一个目录。").arg(source));
-    }
-    if (!looksLikeWorld(source)) {
-        return fail(QCoreApplication::translate("WorldFiles", "「%1」缺少 level.dat，无法识别为世界存档。请选择存档所在目录。")
-                        .arg(QDir(source).dirName()));
-    }
-    if (!QFileInfo(target).isDir()) {
+    const QFileInfo saves(target);
+    if (!saves.isDir() && (options.archiveLevelEntry.isEmpty() ||
+                          !QFileInfo(saves.absolutePath()).isDir() || !QDir().mkdir(target))) {
         return fail(QCoreApplication::translate("WorldFiles", "此实例中无 saves 目录。请先启动一次游戏，"
                                                               "或手动创建该目录。"));
     }
@@ -414,6 +411,33 @@ ImportResult importWorld(const QString &worldDir, const QString &savesDir, const
     if (cancelled && cancelled()) {
         result.cancelled = true;
         return fail(QCoreApplication::translate("WorldFiles", "导入世界已取消或超时。"));
+    }
+
+    std::optional<QTemporaryDir> unpacked;
+    if (!options.archiveLevelEntry.isEmpty()) {
+        QString entry = options.archiveLevelEntry;
+        entry.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        const QString prefix = entry.left(entry.lastIndexOf(QLatin1Char('/')) + 1);
+        if (options.expectedLevelSha256.size() != 32 ||
+            entry.mid(prefix.size()).compare(QLatin1String(kLevelDatName), Qt::CaseInsensitive) != 0) {
+            return fail(QCoreApplication::translate("WorldFiles", "存档压缩包需要重新确认。"));
+        }
+        unpacked.emplace(QDir::temp().filePath(QStringLiteral("wtfml-world-archive-XXXXXX")));
+        if (!unpacked->isValid()) {
+            return fail(QCoreApplication::translate("WorldFiles", "无法创建世界导入暂存目录。"));
+        }
+        if (!ZipUtil::extractSubtrees({source}, unpacked->path(), {prefix}, nullptr, &result.problem, cancelled)) {
+            result.cancelled = cancelled && cancelled();
+            return result;
+        }
+        source = unpacked->path();
+    }
+    if (!QFileInfo(source).isDir()) {
+        return fail(QCoreApplication::translate("WorldFiles", "「%1」不是一个目录。").arg(source));
+    }
+    if (!looksLikeWorld(source)) {
+        return fail(QCoreApplication::translate("WorldFiles", "「%1」缺少 level.dat，无法识别为世界存档。请选择存档所在目录。")
+                        .arg(QDir(source).dirName()));
     }
 
     // 暂存：调用方给了可续目录就复用它（里面已有的文件按内容跳过），否则用系统临时目录。
@@ -882,7 +906,10 @@ bool readLevelData(const QString &worldDir, LevelData *out, QString *problemOut)
     if (!file.open(QIODevice::ReadOnly)) {
         return fail(QCoreApplication::translate("WorldFiles", "无法读取 level.dat：%1").arg(file.errorString()));
     }
-    const QByteArray raw = file.readAll();
+    const QByteArray raw = file.read(kMaxLevelDataBytes + 1);
+    if (raw.size() > kMaxLevelDataBytes) {
+        return fail(QCoreApplication::translate("WorldFiles", "level.dat 超过读取上限。"));
+    }
     if (file.error() != QFileDevice::NoError) {
         return fail(QCoreApplication::translate("WorldFiles", "level.dat 读取不完整：%1").arg(file.errorString()));
     }
@@ -902,7 +929,7 @@ bool readLevelData(const QString &worldDir, LevelData *out, QString *problemOut)
         // 的东西会被游戏扫到。
         const QString temp = tempPathFor(QDir::tempPath(), QStringLiteral("read-level"));
         QString why;
-        if (!ZipUtil::gunzipTo(path, temp, &why)) {
+        if (!ZipUtil::gunzipTo(path, temp, &why, kMaxLevelDataBytes)) {
             QFile::remove(temp);
             return fail(QCoreApplication::translate("WorldFiles", "无法解压 level.dat（可能已损坏）：%1").arg(why));
         }
@@ -931,7 +958,7 @@ bool readLevelData(const QString &worldDir, LevelData *out, QString *problemOut)
     }
 
     QFile current(path);
-    if (!current.open(QIODevice::ReadOnly) || current.readAll() != raw ||
+    if (!current.open(QIODevice::ReadOnly) || current.read(kMaxLevelDataBytes + 1) != raw ||
         current.error() != QFileDevice::NoError) {
         return fail(QCoreApplication::translate("WorldFiles", "读取期间 level.dat 已变化或无法重读，请重新打开世界设置。"));
     }
@@ -939,6 +966,29 @@ bool readLevelData(const QString &worldDir, LevelData *out, QString *problemOut)
     out->document = document;
     readWorldInfo(document, gzipped, &out->info);
     return true;
+}
+
+bool readArchivedLevelData(const QString &archive, const QString &entry, LevelData *out,
+                           QString *problemOut) {
+    const auto fail = [problemOut](const QString &problem) {
+        if (problemOut) *problemOut = problem;
+        return false;
+    };
+    QByteArray bytes;
+    QString problem;
+    if (ZipUtil::readEntry(archive, entry, &bytes, &problem,
+                           QCoreApplication::translate("WorldFiles", "读取存档版本"),
+                           kMaxLevelDataBytes) != ZipUtil::EntryStatus::Ok) {
+        return fail(problem.isEmpty()
+            ? QCoreApplication::translate("WorldFiles", "无法读取压缩包中的 level.dat。") : problem);
+    }
+    QTemporaryDir preview(QDir::temp().filePath(QStringLiteral("wtfml-world-preview-XXXXXX")));
+    QFile file(levelDataPath(preview.path()));
+    if (!preview.isValid() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.flush()) {
+        return fail(QCoreApplication::translate("WorldFiles", "无法创建存档版本预览。"));
+    }
+    file.close();
+    return readLevelData(preview.path(), out, problemOut);
 }
 
 bool writeLevelData(const QString &worldDir, const LevelData &data, QString *problemOut) {

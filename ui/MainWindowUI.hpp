@@ -1737,6 +1737,7 @@ public:
     }
     QString chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
                                            bool *otherFolder, bool importing = false);
+    QString chooseWorldImportInstance(const QList<HomePickerInstance> &instances, const QString &note);
     /// 保留的运行态通知入口：当前实例已在跑时主按钮仍保持「启动游戏」（用于多开），停止统一走底栏运行面板。
     void setHomeLaunchRunning(bool running);
     /// 主页启动卡片（issue #65）：点「启动游戏」后，启动区那一行原地换成「手写 W + 步骤 / 进度 + 取消」，
