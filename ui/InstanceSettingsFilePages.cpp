@@ -583,10 +583,9 @@ void InstanceSettingsDialog::buildServerPage() {
                 m_serverNotice->setObjectName(serverNoticeName());
                 m_serverNotice->setWordWrap(true);
                 m_serverNotice->setAlignment(Qt::AlignCenter);
-                // 空状态居中占满表的位置（表露着时这一格是空的，不占地方）。
-                m_serverNotice->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-                Theme::addScrollGutterAligned(layout, m_serverNotice);
-                layout->setStretch(layout->count() - 1, 1);
+                // 空状态居中占满表的位置。直接进页布局（不套一层对齐行）：藏起来时才不分走伸展空间。
+                m_serverNotice->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
+                layout->addWidget(m_serverNotice, 1);
 
                 m_serverTree = new QTreeWidget(page);
                 m_serverTree->setObjectName(serverTreeName());
