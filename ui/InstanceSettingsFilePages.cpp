@@ -71,6 +71,7 @@
 #include "MainWindowUI.hpp"
 #include "MemorySlider.hpp"
 #include "VersionIcons.hpp"
+#include <QMenu>
 // 第 1 格那个世界设置。头文件那边已经 include 了它（进参是个嵌套类型），
 // 这一句是给"这一份 .cpp 自己用得上它的完整定义"留的。
 #include "WorldSettingsPage.hpp"
@@ -233,17 +234,37 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                                             resourceMode, isConfig, isSave, isResourcePack]() {
             auto *files = new InstanceFilesPage(listHost);
             files->setObjectName(filesPageName(key));
+            const bool lifecycle = isLifecycleFilesKey(key);
+            const bool batch = filesNameOpensResource(key);
+            // 常用行最前那几颗本页专属动作（资源包「启用与顺序」、存档「世界备份」、配置文件「上一级」）。
+            QList<QPushButton *> leading;
             if (resourceMode) {
                 auto *mode = new QPushButton(tr("启用与顺序"), files);
                 mode->setObjectName(QStringLiteral("resourcePackFileMode"));
                 Theme::markButton(mode, Theme::ButtonKind::Neutral);
                 connect(mode, &QPushButton::clicked, resourceMode, [resourceMode] { resourceMode->setChecked(true); });
-                files->setCompactHeader(mode);
-            } else if (key == QStringLiteral("schematic") || key == QStringLiteral("structure")) {
-                files->setCompactHeader();
+                leading.append(mode);
             }
+            if (isSave) {
+                auto *backups = new QPushButton(tr("世界备份"), files);
+                backups->setObjectName(QStringLiteral("instanceSaveBackups"));
+                Theme::markButton(backups, Theme::ButtonKind::Neutral);
+                connect(backups, &QPushButton::clicked, this,
+                        [this]() { showPage(QStringLiteral("worldbackup")); });
+                leading.append(backups);
+            }
+            if (isConfig) {
+                m_configUp = new QPushButton(configUpText(), files);
+                m_configUp->setObjectName(configUpButtonName());
+                Theme::markButton(m_configUp, Theme::ButtonKind::Neutral);
+                connect(m_configUp, &QPushButton::clicked, this,
+                        &InstanceSettingsDialog::leaveConfigDir);
+                leading.append(m_configUp);
+            }
+            files->setActionPanelEnabled(true, leading);
+            files->setSummaryText(filesCountText(key));
             if (key == QStringLiteral("mod")) {
-                files->setActionPanelEnabled(true);
+                files->setModMenu(true);
                 connect(files, &InstanceFilesPage::checkUpdatesRequested,
                         this, &InstanceSettingsDialog::checkUpdatesRequested);
                 connect(files, &InstanceFilesPage::transferSelectionRequested,
@@ -257,63 +278,44 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                 connect(files, &InstanceFilesPage::inspectDependenciesRequested,
                         this, &InstanceSettingsDialog::modInspectDependenciesRequested);
             }
-            // 存档只列文件夹（saves 底下那些 level.dat / session.lock 不是存档）。
-            // 「模组」那一页**只列文件** —— `mods/` 底下那些目录不是模组
-            // （`mcef-libraries`、Sinytra 的 `.connector` 这种是模组自己用的房子），
-            // 而它们在屏幕上占着一行、行尾还挂着开关，点一下是把**整个文件夹**改了名
-            // （真会发生）。另外三页不一样 —— 一个资源包 / 数据包 / 光影包
-            // **本身就可以是一个目录**（游戏认没解压的那种），那是另一回事。
             files->setMode(key == QStringLiteral("save")   ? InstanceFilesPage::Mode::DirsOnly
                            : key == QStringLiteral("mod") ? InstanceFilesPage::Mode::FilesOnly
                                                           : InstanceFilesPage::Mode::FilesAndDirs);
-            // 「原理图」与「配置文件」这两页**没有图**：`.litematic` 不在任何平台的清单里、
-            // 配置文件是纯文本 —— 一整列占位拼图白占宽度。那两页干脆不建那一格
-            // （判据只有这一处：别的几页都有真图标或游戏自己写的缩略图）。
-            files->setRowIconsVisible(key != QStringLiteral("schematic")
-                                      && key != QStringLiteral("config"));
-            // 只有游戏会自己扫的那三个目录给「禁用」；存档**不给删**（理由见
-            // InstanceFilesPage::setCanDelete()）。
-            //
-            // 「配置文件」也不给删：这一页的存在意义就是**改**（点一行开
-            // 编辑器），行尾再挂一颗垃圾桶等于在"只想改一个数"的动线上摆一个删了就没了
-            // 的键 —— 而这一页没有"恢复默认"（模组下次启动会重写一份默认的，但那要等它
-            // 启动，而且不保证每个模组都这么干）。要删，那颗「打开文件夹」就在上面。
             files->setCanToggle(fileKeyCanToggle(key));
-            files->setCanDelete(!isSave && !isConfig && key != QStringLiteral("schematic"));
-            // **只有存档那一页**行尾有那支笔，而且只有那一页的目录行会去
-            // 算真的大小/时间（见 InstanceFilesPage::setCanEdit()——两件事是一套的）。
+            files->setCanDelete(batch);
             files->setCanEdit(isSave);
             files->setEmptyText(filesEmptyText(key));
-            files->setDirectory(m_fileDirs.value(key));
-            // 顶上那颗「下载新 X」：只有下载页里真有对应一栏的那四页有
-            // （见 filesDownloadText()）。按下去**只报一个分类键**，切选项卡、挑那
-            // 一行都在 MainWindow 那一层 —— 这一层够不着选项卡，也不该知道下载页左栏
-            // 有几栏（见 browseDownloadsRequested() 那段）。
             files->setDownloadText(filesDownloadText(key), filesDownloadTip(key));
-            // 状态那一栏里要不要有「可更新」——只有**模组页**有。更新检查只查 `mods/`
-            // （见 `InstanceUpdateCheckController::checkInstanceUpdates()`），资源包、数据包、
-            // 光影包那三页不会有检查结论；摆一格永远筛不出东西的选项只会让用户以为"筛坏了"。
             files->setCanFilterUpdates(key == QStringLiteral("mod"));
-            // **那四页**再开一套「批量管理」（行尾的详情按钮 + 多选 + 底层
-            // 那条悬浮操作条 + 顶上四颗横向筛选按钮）。判据**就是上面那个** ——
-            // `filesNameOpensResource()` 说的正是"这一条认得出是哪个资源"，而详情按钮
-            // 要的恰好是这一件事（见 MainWindow 那边 detailRequested 那一发）。
-            // **不新开一张"哪几页算数"的名单** —— 判据就是上面那个函数。
-            // 同一个判据还决定**"这一页底下那段说明挂不挂"**（见下面建 hint 那一处）：
-            // 这四页（模组 / 资源包 / 数据包 / 光影包，也就是这套批量管理的那四页）底下
-            // 不挂那段叙述，好让上面的框拉到底、把空间用满。其余几页（存档 / 原理图 /
-            // 配置文件 / 服务器列表 / 快捷方式）底下那行小字**挂着** —— 它们讲的是别的
-            // 规矩（比如数据包那句"下了不等于生效、要自己搬进存档"）。
-            const bool batch = filesNameOpensResource(key);
             files->setBatchMode(batch);
             if (isSave) {
                 files->setImportText(importWorldText(), importWorldTip());
-                auto *backups = new QPushButton(tr("世界备份"), listHost);
-                backups->setObjectName(QStringLiteral("instanceSaveBackups"));
-                Theme::markButton(backups, Theme::ButtonKind::Neutral);
-                files->setWorldLayout(backups);
-                connect(backups, &QPushButton::clicked, this,
-                        [this]() { showPage(QStringLiteral("worldbackup")); });
+                files->setWorldLayout();
+            }
+            // 存档、原理图和截图等几页：批量行里「复制到… / 移动到… / 删除」都走同一条
+            // lifecycleBatchRequested（存档没有「移动到…」）。
+            if (lifecycle || isSave || key == QStringLiteral("schematic")) {
+                files->setTransferActions(true, !isSave);
+                files->setBatchDelete(true);
+                connect(files, &InstanceFilesPage::transferSelectionRequested, this,
+                        [this, key](const QStringList &paths, bool move) {
+                            requestLifecycleBatch(key, paths, move ? LifecycleBatchAction::Move
+                                                                   : LifecycleBatchAction::Copy);
+                        });
+                connect(files, &InstanceFilesPage::batchDeleteRequested, this,
+                        [this, key](const QStringList &paths) {
+                            requestLifecycleBatch(key, paths, LifecycleBatchAction::Remove);
+                        });
+            }
+            // 回放、结构、日志和原理图：行尾「详情」打开这一条的信息（原来页底那一格的内容）。
+            if (key == QStringLiteral("replay") || key == QStringLiteral("structure")
+                || key == QStringLiteral("logs") || key == QStringLiteral("schematic")) {
+                files->setDetailAction(true);
+                connect(files, &InstanceFilesPage::detailRequested, this,
+                        [this, key](const QString &path) { emit lifecycleFileInfoRequested(key, path); });
+            }
+            if (lifecycle) {
+                setupLifecycleFiles(key, files);
             }
             connect(files, &InstanceFilesPage::downloadRequested, this, [this, key] {
                 const QString category = filesDownloadCategoryKey(key);
@@ -321,25 +323,9 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                     emit browseDownloadsRequested(category);
                 }
             });
-            // 行尾那颗「详情」按下去：**只有"点得动"的那几页接**。判据就是
-            // filesNameOpensResource() —— 不在表里的那几页既没有那一格按钮，这一条线
-            // 也不接。接线这一层是多余的：真的按下去是 InstanceFilesPage 那边认出路径
-            // 才发的（认不出来的那些那一颗是灰的，按不动）。
-            // **右键点一行**走的也是这一发（**保留上一页的选择**，再进详情页）—— 判据、
-            // 落点、收页那一套全都一样，这一层不必知道用户是按了那颗 ⓘ 还是右键了那一行。
-            if (filesNameOpensResource(key)) {
+            if (batch) {
                 connect(files, &InstanceFilesPage::detailRequested, this,
                         [this, key](const QString &path) { emit fileResourceRequested(key, path); });
-                // 这里**不转** `updateCheckRequested`：那一页顶上「可更新」在没查过的
-                // 时候根本不摆出来（**没检查的时候先隐藏可更新按钮**），而更新检查只在
-                // 进入「模组」页时发、范围固定是 `mods/`（见
-                // `InstanceUpdateCheckController::checkInstanceUpdates()`）。这几页没有
-                // 检查结论，所以状态那一栏里也没有「可更新」那一档。
-
-                // 批量那三发：**判据同上**（这三件事只在那四页上谈得上）。
-                // NOTE: 转发上去的三个动作全**不改盘** —— 问不问那句、怎么落盘、落完要不要
-                // 重列，都是 MainWindow 的事（这一层连 AppPaths 都够不着）。
-                // 「更新」那一发只接模组页：更新检查只查模组，别的页上那颗按钮已经藏起来了。
                 if (key == QStringLiteral("mod")) {
                     connect(files, &InstanceFilesPage::batchUpdateRequested, this,
                             [this, key](const QStringList &paths) {
@@ -355,57 +341,37 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                             emit fileBatchDeleteRequested(key, paths);
                         });
             }
-
-            // 「配置文件」那一页多两样：上面一颗「上级」，以及"双击/回车
-            // 有反应"。别的几页看的是一个平铺的目录，config/ 底下却还有层级
-            // （`config/ftbquests/`、`config/paxi/`…），得能进去也得出得来。
             if (isConfig) {
-                // 一颗也走这一页统一的那一套（三分之一宽、靠左）—— 见 layoutActionCells()
-                // 那段：**少一颗的那一行不摊开**，一颗独苗撑满整幅会让它比别处的按钮大一号。
-                auto *navRow = newActionGrid();
-                m_configUp = new QPushButton(configUpText(), listHost);
-                m_configUp->setObjectName(configUpButtonName());
-                Theme::markButton(m_configUp, Theme::ButtonKind::Neutral);
-                connect(m_configUp, &QPushButton::clicked, this,
-                        &InstanceSettingsDialog::leaveConfigDir);
-                layoutActionButtons(navRow, {m_configUp});
-                Theme::addScrollGutterAligned(target, navRow);
-                // 摆到"还没接过目录"那一档（m_configRoot 要等 setFileDirs 才有）。
                 updateConfigUpButton();
-
                 connect(files, &InstanceFilesPage::activateRequested, this,
                         &InstanceSettingsDialog::onConfigEntryActivated);
             }
-            connect(files, &InstanceFilesPage::openFolderRequested, this,
-                    &InstanceSettingsDialog::openInstanceFolderRequested);
+            if (key == QStringLiteral("logs")) {
+                // 「打开文件夹」跟着筛选片走：看崩溃报告时打开崩溃报告那个目录。
+                connect(files, &InstanceFilesPage::openFolderRequested, this, [this, files](const QString &dir) {
+                    emit openInstanceFolderRequested(files->sourceFilter() == 1
+                                                         ? m_fileDirs.value(QStringLiteral("crash")) : dir);
+                });
+            } else {
+                connect(files, &InstanceFilesPage::openFolderRequested, this,
+                        &InstanceSettingsDialog::openInstanceFolderRequested);
+            }
             connect(files, &InstanceFilesPage::toggleRequested, this,
                     &InstanceSettingsDialog::toggleInstanceFileRequested);
             connect(files, &InstanceFilesPage::deleteRequested, this,
                     &InstanceSettingsDialog::deleteInstanceFileRequested);
-            // 存档那一页那三样（那支笔 / 导入世界 / 批量编辑）**故意不在这儿
-            // 接线**。上面那几发之所以要绕这一层，是因为它们需要翻译（`downloadRequested`
-            // 要把页键翻成下载页的分类键、`toggleRequested` 是整个文件管理共用的）；
-            // 而这三发只属于存档那一页、也不用翻任何东西 —— 由 MainWindow 直接连到
-            // `filesPage("save")` 上（那一页就是它）。多一层纯转发的信号，只是多一份
-            // 要跟着改的声明。
+            // 存档那一页那三样（那支笔 / 导入世界 / 加入世界）**故意不在这儿接线**：
+            // 由 MainWindow 直接连到 `filesPage("save")` 上（那一页就是它）。
             // 页可能是 setPageUsable() 之后才建出来的：把当前的"用不上"状态补上，
             // 否则这一页会显示成普通空目录。
             if (m_pageAvailable.contains(key) && !m_pageAvailable.value(key))
                 files->setUnavailable(pageUnavailableText(key));
             m_filesPages.insert(key, files);
-            if (key == QStringLiteral("schematic") || isSave) {
-                // 工具条属于列表：挂在文件页自己的布局里，再挪到搜索框之下、列表之上
-                // （和截图 / 结构页同一个位置）。
-                addLifecycleBatchActions(key, files->list(), qobject_cast<QVBoxLayout *>(files->layout()));
-                files->placeAboveList(files->findChild<QWidget *>(QStringLiteral("instanceLifecycleBatch_%1").arg(key)));
-            }
             target->addWidget(files, 1);
-            if (!batch && !isSave && key != QStringLiteral("schematic") && key != QStringLiteral("structure")) {
+            // 带真信息的说明退成列表的悬停提示（纯操作提示不写）。
+            if (key == QStringLiteral("structure")) {
                 files->setToolTip(filesHint(key));
             }
-
-            // 第 1 格：编辑器。**建一次留着**（见 .hpp 里 configFilePage() 那两条 NOTE）
-            // —— 每一趟开文件只是往里灌内容（openConfigEditor()），接线只有一次。
             if (isConfig) {
                 m_configEditor = new ConfigFileEditorPage(m_configStack);
                 m_configStack->addWidget(m_configEditor);
@@ -425,7 +391,7 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                 connect(m_resourcePackPage, &ResourcePackPage::refreshRequested,
                         this, &InstanceSettingsDialog::resourcePackPageEntered);
             }
-            if (!m_fileDirs.value(key).isEmpty()) files->setDirectory(m_fileDirs.value(key));
+            if (!m_fileDirs.value(filesDirKey(key)).isEmpty()) files->setDirectory(m_fileDirs.value(filesDirKey(key)));
             for (auto it = m_pendingFileIcons.constBegin(); it != m_pendingFileIcons.constEnd(); ++it)
                 files->setIconForPath(it.key(), it.value());
             for (auto it = m_pendingFileResources.constBegin(); it != m_pendingFileResources.constEnd(); ++it)
@@ -442,7 +408,6 @@ void InstanceSettingsDialog::buildServerPage() {
             QWidget *page = addViewportPage(QStringLiteral("server"));
             auto *layout = qobject_cast<QVBoxLayout *>(page->layout());
             if (layout != nullptr) {
-                auto *top = newActionGrid();
                 m_serverRefresh = new QPushButton(serverRefreshText(), page);
                 m_serverRefresh->setObjectName(serverRefreshButtonName());
                 Theme::markRefreshButton(m_serverRefresh);  // F5 认它
@@ -521,42 +486,107 @@ void InstanceSettingsDialog::buildServerPage() {
                                              item->data(1, MainWindowUI::serverAddressRole())
                                                  .toString());
                 });
-                // 顺序 = 用户给的那一串（刷新 / 编辑 / 添加 / 删除），「加入服务器」压尾。
-                // 每行三颗（`kActionButtonsPerRow`）⇒ 自动折成「刷新 编辑 添加 / 删除 加入」。
-                int actionColumn = 0;
-                for (auto *button : {m_serverRefresh, m_serverEdit, m_serverAdd, m_serverDelete, m_serverJoin})
-                    top->addWidget(button, 0, actionColumn++);
-                top->setColumnStretch(actionColumn, 1);
-                Theme::addScrollGutterAligned(layout, top);
+                // 和文件列表页同一套骨架：筛选片 → 常用行 / 批量行（选中一台起原地换）→ 表。
+                // 「刷新」收进常用行的「更多」（按钮本身留着、不露：F5 认它，测速时的字也在它身上）。
+                m_serverRefresh->hide();
+                auto *filters = new QWidget(page);
+                filters->setObjectName(QStringLiteral("serverFilterRow"));
+                auto *filterRow = new QHBoxLayout(filters);
+                filterRow->setContentsMargins(0, 0, 0, 0);
+                filterRow->setSpacing(8);
+                for (const bool favorites : {false, true}) {
+                    auto *chip = new QPushButton(favorites ? tr("收藏", "server filter chip") : tr("全部"), filters);
+                    chip->setObjectName(favorites ? QStringLiteral("serverFilterFavorites") : QStringLiteral("serverFilterAll"));
+                    chip->setProperty("sourceLabel", chip->text());
+                    chip->setCheckable(true);
+                    chip->setAutoExclusive(true);
+                    chip->setChecked(!favorites);
+                    Theme::markChipButton(chip);
+                    connect(chip, &QPushButton::clicked, this, &InstanceSettingsDialog::refreshServerFavorites);
+                    filterRow->addWidget(chip);
+                    (favorites ? m_serverFilterFavorites : m_serverFilterAll) = chip;
+                }
+                filterRow->addStretch(1);
+                Theme::addScrollGutterAligned(layout, filters);
 
-                m_serverNotice = new QLabel(page);
-                m_serverNotice->setObjectName(serverNoticeName());
-                m_serverNotice->setWordWrap(true);
-                Theme::addScrollGutterAligned(layout, m_serverNotice);
+                m_serverActionStack = new QStackedWidget(page);
+                m_serverActionStack->setObjectName(QStringLiteral("serverActionStack"));
+                m_serverActionStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+                auto *idle = new QWidget(m_serverActionStack);
+                idle->setObjectName(QStringLiteral("serverIdleActions"));
+                auto *idleRow = new QHBoxLayout(idle);
+                idleRow->setContentsMargins(0, 0, 0, 0);
+                idleRow->setSpacing(8);
+                idleRow->addWidget(m_serverAdd);
+                auto *more = new QPushButton(tr("更多"), idle);
+                more->setObjectName(QStringLiteral("serverMore"));
+                Theme::markButton(more, Theme::ButtonKind::Neutral);
+                connect(more, &QPushButton::clicked, this, [this, more] {
+                    QMenu menu(this);
+                    Popups::suppressAnchorReplay(&menu, more);
+                    // 测速中按钮上写着「刷新中…」并按不动：菜单这一项跟着它。
+                    auto *refresh = menu.addAction(VersionIcons::actionIcon(VersionIcons::Action::Refresh),
+                                                   m_serverRefresh->isEnabled() ? tr("刷新状态") : m_serverRefresh->text(),
+                                                   m_serverRefresh, &QPushButton::click);
+                    refresh->setEnabled(m_serverRefresh->isEnabled());
+                    menu.exec(more->mapToGlobal(QPoint(0, more->height())));
+                });
+                idleRow->addWidget(more);
+                idleRow->addStretch(1);
+                m_serverSummary = new QLabel(idle);
+                m_serverSummary->setObjectName(QStringLiteral("serverSummary"));
+                idleRow->addWidget(m_serverSummary);
 
-                auto *favoriteTools = new QHBoxLayout;
-                m_serverFavoritesOnly = new QCheckBox(tr("仅看收藏"), page);
-                m_serverFavoritesOnly->setObjectName(QStringLiteral("serverFavoritesOnly"));
-                favoriteTools->addWidget(m_serverFavoritesOnly);
-                favoriteTools->addStretch();
-                m_serverFavorite = new QPushButton(tr("收藏服务器"), page);
+                auto *batch = new QWidget(m_serverActionStack);
+                batch->setObjectName(QStringLiteral("serverSelectionActions"));
+                auto *batchRow = new QHBoxLayout(batch);
+                batchRow->setContentsMargins(0, 0, 0, 0);
+                batchRow->setSpacing(8);
+                m_serverSelectionCount = new QLabel(batch);
+                m_serverSelectionCount->setObjectName(QStringLiteral("serverSelectionCount"));
+                batchRow->addWidget(m_serverSelectionCount);
+                m_serverFavorite = new QPushButton(tr("收藏"), batch);
                 m_serverFavorite->setObjectName(QStringLiteral("serverFavorite"));
-                m_serverFavorite->setCheckable(true);
                 Theme::markButton(m_serverFavorite, Theme::ButtonKind::Neutral);
                 m_serverFavorite->setToolTip(tr("收藏保存在启动器中，不修改游戏的服务器列表。"));
-                favoriteTools->addWidget(m_serverFavorite);
-                Theme::addScrollGutterAligned(layout, favoriteTools);
-                connect(m_serverFavoritesOnly, &QCheckBox::toggled, this,
-                        &InstanceSettingsDialog::refreshServerFavorites);
                 connect(m_serverFavorite, &QPushButton::clicked, this, [this] {
-                    auto *item = selectedServerItem();
-                    if (item) {
+                    // 选中的都收藏了 ⇒ 这一下是取消；否则把没收藏的补上。
+                    const auto items = selectedServerItems();
+                    bool all = !items.isEmpty();
+                    for (const auto *item : items)
+                        all = all && m_serverFavorites.contains(item->data(1, MainWindowUI::serverAddressRole()).toString());
+                    for (const auto *item : items) {
                         const auto address = item->data(1, MainWindowUI::serverAddressRole()).toString();
-                        emit serverFavoriteRequested(address, !m_serverFavorites.contains(address));
+                        if (m_serverFavorites.contains(address) == all) emit serverFavoriteRequested(address, !all);
                     }
                     // The host acknowledges persistence through setServerFavorites.
                     updateServerSelectionActions();
                 });
+                for (auto *button : {m_serverJoin, m_serverEdit, m_serverFavorite, m_serverDelete}) {
+                    const bool visible = button != m_serverJoin || !button->isHidden();
+                    button->setParent(batch);
+                    batchRow->addWidget(button);
+                    button->setVisible(visible);
+                }
+                batchRow->addStretch(1);
+                auto *clear = new QPushButton(tr("清除选择"), batch);
+                clear->setObjectName(QStringLiteral("serverClearSelection"));
+                Theme::markButton(clear, Theme::ButtonKind::Neutral);
+                connect(clear, &QPushButton::clicked, this, [this] { m_serverTree->clearSelection(); });
+                batchRow->addWidget(clear);
+                m_serverActionStack->addWidget(idle);
+                m_serverActionStack->addWidget(batch);
+                m_serverActionStack->setFixedHeight(actionButtonHeight());
+                Theme::addScrollGutterAligned(layout, m_serverActionStack);
+
+                m_serverNotice = new QLabel(page);
+                m_serverNotice->setObjectName(serverNoticeName());
+                m_serverNotice->setWordWrap(true);
+                m_serverNotice->setAlignment(Qt::AlignCenter);
+                // 空状态居中占满表的位置（表露着时这一格是空的，不占地方）。
+                m_serverNotice->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+                Theme::addScrollGutterAligned(layout, m_serverNotice);
+                layout->setStretch(layout->count() - 1, 1);
 
                 m_serverTree = new QTreeWidget(page);
                 m_serverTree->setObjectName(serverTreeName());

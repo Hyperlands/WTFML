@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QScrollBar>
+#include <QTableWidget>
 #include <QThread>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>  // T20.13：占住一份假截图（允许读写共享、不允许删除共享）
@@ -1562,12 +1563,11 @@ void runInstanceFilesPagesTests() {
                 writeFileAt(schematicPath, NbtTree::serialize(document));
             }
 
-            bool labelFound = false;
-            bool hiddenAtFirst = false;
-            bool pendingSeen = false;
-            bool otherPanelOff = false;
+            bool rowFound = false;
+            bool detailEnabled = false;
+            bool dialogSeen = false;
             QString infoText;
-            QString infoTip;
+            QString blockRows;
             QTimer::singleShot(0, [&] {
                 OverlayHost *host = currentPageOverlay();
                 auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
@@ -1577,47 +1577,39 @@ void runInstanceFilesPagesTests() {
                 page->showPage(QStringLiteral("schematic"));
                 QApplication::processEvents();
                 InstanceFilesPage *files = page->filesPage(QStringLiteral("schematic"));
-                if (files == nullptr) {
-                    return;
-                }
-                QLabel *info = files->findChild<QLabel *>(InstanceFilesPage::infoLabelName());
-                labelFound = info != nullptr;
-                hiddenAtFirst = info != nullptr && info->isHidden();
-                QListWidget *list = files->list();
-                QListWidgetItem *targetItem = nullptr;
-                for (int i = 0; list != nullptr && i < list->count(); ++i) {
-                    QListWidgetItem *item = list->item(i);
-                    if (item != nullptr &&
-                        item->data(InstanceFilesPage::pathRole()).toString() == schematicPath) {
-                        targetItem = item;
-                        break;
+                QListWidget *list = files != nullptr ? files->list() : nullptr;
+                int row = -1;
+                for (int i = 0; list != nullptr && i < list->count(); ++i)
+                    if (list->item(i)->data(InstanceFilesPage::pathRole()).toString() == schematicPath) row = i;
+                rowFound = row >= 0;
+                if (!rowFound) return;
+                detailEnabled = files->rowActionEnabled(row, InstanceFilesPage::RowAction::Detail);
+                // 行尾「详情」开方块统计窗口（顶上是原来页底那一格的元数据句）。窗口在嵌套事件
+                // 循环里开着：排一个探针等它读完、记下字、关掉。
+                auto *probe = new QTimer(qApp);
+                QElapsedTimer waited;
+                waited.start();
+                QObject::connect(probe, &QTimer::timeout, probe, [&, probe, waited] {
+                    QWidget *dialog = nullptr;
+                    for (QWidget *widget : QApplication::allWidgets())
+                        if (widget->objectName() == QStringLiteral("schematicDetailsDialog") && widget->isVisible())
+                            dialog = widget;
+                    auto *table = dialog ? dialog->findChild<QTableWidget *>(QStringLiteral("schematicBlockCounts")) : nullptr;
+                    if (dialog == nullptr || (table && table->rowCount() == 0 && waited.elapsed() < 5000)) {
+                        if (waited.elapsed() > 8000) probe->deleteLater();
+                        return;
                     }
-                }
-                if (targetItem == nullptr || info == nullptr) {
-                    return;
-                }
-                list->setCurrentItem(targetItem);
-                QApplication::processEvents();
-                // 步骤 126：等的时候字清掉、上面挂一行加载态（LoadingState，过 150ms 才露「正在读取…」）。
-                pendingSeen = info->isVisible() && info->text().isEmpty() && LoadingState::overlay(info) != nullptr;
-                // 那一发合并定时器是 150 ms，读盘还要一会儿 —— 最多等 1.5 秒。
-                QElapsedTimer timer;
-                timer.start();
-                while (timer.elapsed() < 1500 && LoadingState::overlay(info) != nullptr) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                    QThread::msleep(5);
-                }
-                infoText = info->text();
-                infoTip = info->toolTip();
-                // 这一条要在**收页之前**量：收掉之后这一页就没了。
-                InstanceFilesPage *modsPage = page->filesPage(QStringLiteral("mod"));
-                otherPanelOff = modsPage != nullptr && !modsPage->infoPanelEnabled();
-                if (modsPage != nullptr) {
-                    if (QLabel *modsLabel =
-                            modsPage->findChild<QLabel *>(InstanceFilesPage::infoLabelName())) {
-                        otherPanelOff = otherPanelOff && modsLabel->isHidden();
-                    }
-                }
+                    dialogSeen = true;
+                    if (auto *summary = dialog->findChild<QLabel *>(QStringLiteral("schematicDetailsSummary")))
+                        infoText = summary->text();
+                    for (int r = 0; table && r < table->rowCount(); ++r)
+                        blockRows += table->item(r, 0)->text() + QLatin1Char('=') + table->item(r, 1)->text() + QLatin1Char(';');
+                    probe->deleteLater();
+                    if (auto *chrome = qobject_cast<QDialog *>(dialog)) chrome->reject();
+                    else dialog->close();
+                });
+                probe->start(25);
+                files->clickRowAction(row, InstanceFilesPage::RowAction::Detail);
                 if (auto *back =
                         host->findChild<QPushButton *>(OverlayHost::overlayBackButtonName())) {
                     back->click();
@@ -1629,27 +1621,21 @@ void runInstanceFilesPagesTests() {
                                       Q_ARG(QString, idV));
             QApplication::processEvents();
 
-            check(labelFound && hiddenAtFirst,
-                  "★ T20.11 原理图那一页有「这一份是什么」那一格，而且**什么都没选的时候藏着**"
-                  "（别的页上它压根不开，一个像素都不变）");
-            check(pendingSeen,
-                  "★ T20.11 选中一份投影 ⇒ 立即挂上加载态、上一份的字清掉");
+            check(rowFound && detailEnabled,
+                  "★ T20.11 原理图那一行有行尾「详情」（页底信息栏收掉了，信息由它打开）");
+            check(dialogSeen, "★ T20.11 按「详情」打开方块统计窗口");
             check(infoText.contains(QStringLiteral("真原理图")) &&
                       infoText.contains(QStringLiteral("3 × 1 × 2")) &&
                       infoText.contains(QStringLiteral("3 个方块")) &&
                       infoText.contains(QStringLiteral("Sponge 原理图")),
-                  "★★ T20.11 过一会儿那一格换成真读出来的元数据与方块统计"
+                  "★★ T20.11 窗口顶上是真读出来的元数据与方块统计"
                   "（名字 / 尺寸 / 方块数 / 格式）",
                   infoText);
-            check(!infoText.isEmpty(),
-                  "★ T20.11 那一格真的被接上了（停在「正在读取…」= 控制器那条连接漏了）");
-            check(infoTip.contains(QStringLiteral("minecraft:stone：2")),
-                  "★ T20.11 悬停提示里是方块排行（最多的那种真数出来了）", infoTip);
-            check(otherPanelOff,
-                  "★★ T20.11 别的页（模组）上那一格是关着的 —— 只有原理图那一页开");
+            check(blockRows.contains(QStringLiteral("minecraft:stone")) && blockRows.contains(QStringLiteral("=2;")),
+                  "★ T20.11 方块清单真数出来了（石头 2 个）", blockRows);
         }
 
-        // ---------- ⑦.7 Replay 那一页底下那条「这一份是什么」----------
+        // ---------- ⑦.7 Replay 那一页行尾「详情」----------
         {
             const QString replayDir = AppPaths::replayRecordingsDir();
             QDir().mkpath(replayDir);
@@ -1675,11 +1661,9 @@ void runInstanceFilesPagesTests() {
                 &replayWhy);
             check(replayBuilt, "★ T20.12 造一份真 `.mcpr`（zip + metaData.json）", replayWhy);
 
-            bool replayLabelFound = false;
-            bool replayPendingSeen = false;
+            bool replayRowFound = false;
+            QString replayInfoTitle;
             QString replayInfoText;
-            QString replayInfoTip;
-            QString replayRowText;
             QTimer::singleShot(0, [&] {
                 OverlayHost *host = currentPageOverlay();
                 auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
@@ -1688,40 +1672,18 @@ void runInstanceFilesPagesTests() {
                 }
                 page->showPage(QStringLiteral("replay"));
                 QApplication::processEvents();
-                auto *list = page->findChild<QListWidget *>(
-                    QStringLiteral("instanceLifecycleFiles_replay"));
-                QLabel *info = page->findChild<QLabel *>(
-                    InstanceSettingsDialog::lifecycleInfoLabelName(QStringLiteral("replay")));
-                replayLabelFound = list != nullptr && info != nullptr;
-                if (list == nullptr || info == nullptr) {
-                    return;
-                }
-                QListWidgetItem *targetItem = nullptr;
-                for (int i = 0; i < list->count(); ++i) {
-                    QListWidgetItem *item = list->item(i);
-                    if (item != nullptr && item->data(Qt::UserRole).toString() == replayPath) {
-                        targetItem = item;
-                        break;
-                    }
-                }
-                if (targetItem == nullptr) {
-                    return;
-                }
-                list->setCurrentItem(targetItem);
-                QApplication::processEvents();
-                // 这一页是普通 QListWidgetItem（没有行控件），第二行就是「时间 / 大小」。
-                replayRowText = targetItem->text().section(QLatin1Char('\n'), 1);
-                replayPendingSeen =
-                    info->isVisible() && info->text() == InstanceSettingsDialog::lifecycleInfoPendingText();
-                QElapsedTimer timer;
-                timer.start();
-                while (timer.elapsed() < 3000
-                       && info->text() == InstanceSettingsDialog::lifecycleInfoPendingText()) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-                    QThread::msleep(5);
-                }
-                replayInfoText = info->text();
-                replayInfoTip = info->toolTip();
+                InstanceFilesPage *files = page->filesPage(QStringLiteral("replay"));
+                QListWidget *list = files != nullptr ? files->list() : nullptr;
+                int row = -1;
+                for (int i = 0; list != nullptr && i < list->count(); ++i)
+                    if (list->item(i)->data(InstanceFilesPage::pathRole()).toString() == replayPath) row = i;
+                replayRowFound = row >= 0 && files->rowActionEnabled(row, InstanceFilesPage::RowAction::Detail);
+                if (row < 0) return;
+                // 行尾「详情」：元数据读完弹一条说明（原来摆在页底那一格里）。
+                dismissNextPrompt();
+                files->clickRowAction(row, InstanceFilesPage::RowAction::Detail);
+                replayInfoTitle = g_modalTitle;
+                replayInfoText = g_modalText;
                 if (auto *back =
                         host->findChild<QPushButton *>(OverlayHost::overlayBackButtonName())) {
                     back->click();
@@ -1733,30 +1695,22 @@ void runInstanceFilesPagesTests() {
                                       Q_ARG(QString, idV));
             QApplication::processEvents();
 
-            check(replayLabelFound,
-                  "★ T20.12 Replay 那一页有「这一份是什么」那一格");
-            check(replayPendingSeen,
-                  "★ T20.12 选中一份录像 ⇒ 立即写「正在读取…」");
+            check(replayRowFound, "★ T20.12 Replay 那一页的录像行有行尾「详情」");
+            check(replayInfoTitle == QStringLiteral("测试录像.mcpr"), "★ T20.12 弹出的说明以文件名为题", replayInfoTitle);
             check(replayInfoText.contains(QStringLiteral("2 分 5 秒"))
                       && replayInfoText.contains(QStringLiteral("1.20.1"))
                       && replayInfoText.contains(QStringLiteral("多人（mc.example.com）"))
                       && replayInfoText.contains(QStringLiteral("2 位玩家"))
                       && replayInfoText.contains(QStringLiteral("ReplayMod v2.6.11")),
-                  "★★ T20.12 过一会儿那一格换成真读出来的元数据"
+                  "★★ T20.12 说明里是真读出来的元数据"
                   "（时长 / 版本 / 多人 + 服务器 / 玩家数 / 录制器）",
                   replayInfoText);
-            check(replayInfoText != InstanceSettingsDialog::lifecycleInfoPendingText()
-                      && !replayInfoText.isEmpty(),
-                  "★ T20.12 那一格真的被接上了（停在「正在读取…」= 控制器那条连接漏了）");
-            check(replayInfoTip.contains(QStringLiteral("录制时间："))
-                      && replayInfoTip.contains(QStringLiteral("文件大小：")),
-                  "★ T20.12 悬停提示里补上了录制时间与文件大小", replayInfoTip);
-            check(replayRowText.contains(QStringLiteral(" / ")),
-                  "★ T20.12 列表行第二行是「时间 / 大小」那一条细节（不只是时间戳）",
-                  replayRowText);
+            check(replayInfoText.contains(QStringLiteral("录制时间："))
+                      && replayInfoText.contains(QStringLiteral("文件大小：")),
+                  "★ T20.12 说明里补上了录制时间与文件大小", replayInfoText);
         }
 
-        // ---------- ⑦.8 日志页：单击出信息（行数在后台数）、双击在内置查看器里打开 ----------
+        // ---------- ⑦.8 日志页：行尾「详情」出信息（行数在后台数）、双击在内置查看器里打开 ----------
         {
             const QString logsDir = InstancePagesController::fileDirs(idV).value(QStringLiteral("logs"));
             QDir().mkpath(logsDir);
@@ -1775,8 +1729,8 @@ void runInstanceFilesPagesTests() {
             const bool gzBuilt = ZipUtil::gzipFrom(oldPlain, gzPath, &gzWhy);
             check(gzBuilt, "★ T20.13b 造一份 .log.gz", gzWhy);
 
-            QString infoText, infoTip;
-            bool pendingSeen = false;
+            QString infoTitle, infoText;
+            bool detailShown = false;
             bool viewerFound = false;
             QString viewerTitle, viewerLast;
             int viewerLines = -1;
@@ -1788,13 +1742,12 @@ void runInstanceFilesPagesTests() {
                 if (page == nullptr) return;
                 page->showPage(QStringLiteral("logs"));
                 QApplication::processEvents();
-                auto *list = page->findChild<QListWidget *>(QStringLiteral("instanceLifecycleFiles_logs"));
-                QLabel *info = page->findChild<QLabel *>(
-                    InstanceSettingsDialog::lifecycleInfoLabelName(QStringLiteral("logs")));
-                if (list == nullptr || info == nullptr) return;
+                InstanceFilesPage *files = page->filesPage(QStringLiteral("logs"));
+                QListWidget *list = files != nullptr ? files->list() : nullptr;
+                if (list == nullptr) return;
                 const auto itemFor = [list](const QString &name) -> QListWidgetItem * {
                     for (int i = 0; i < list->count(); ++i)
-                        if (list->item(i)->data(Qt::UserRole).toString().endsWith(name)) return list->item(i);
+                        if (list->item(i)->data(InstanceFilesPage::pathRole()).toString().endsWith(name)) return list->item(i);
                     return nullptr;
                 };
                 const auto waitUntil = [](const std::function<bool()> &done, int ms) {
@@ -1805,17 +1758,16 @@ void runInstanceFilesPagesTests() {
                         QThread::msleep(5);
                     }
                 };
-                // 单击 gz：先是「正在读取…」，后台解压数完后补成「300 行」
+                // gz 那一行的「详情」：后台解压数完行数才弹（「300 行」）
                 QListWidgetItem *gzItem = itemFor(QStringLiteral("2026-11-18-1.log.gz"));
                 QListWidgetItem *latestItem = itemFor(QStringLiteral("latest.log"));
                 if (gzItem == nullptr || latestItem == nullptr) return;
-                list->setCurrentItem(gzItem);
-                gzItem->setSelected(true);
-                QApplication::processEvents();
-                pendingSeen = info->isVisible() && info->text() == InstanceSettingsDialog::lifecycleInfoPendingText();
-                waitUntil([&] { return info->text().contains(QStringLiteral("300 行")); }, 15000);
-                infoText = info->text();
-                infoTip = info->toolTip();
+                dismissNextPrompt();
+                files->clickRowAction(list->row(gzItem), InstanceFilesPage::RowAction::Detail);
+                waitUntil([&] { return !g_modalText.isEmpty(); }, 15000);
+                detailShown = !g_modalText.isEmpty();
+                infoTitle = g_modalTitle;
+                infoText = g_modalText;
                 // 双击 gz：内置查看器
                 emit list->itemActivated(gzItem);
                 GameLogWindow *viewer = nullptr;
@@ -1860,10 +1812,10 @@ void runInstanceFilesPagesTests() {
             QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, idV));
             QApplication::processEvents();
 
-            check(pendingSeen, "★ T20.13b 单击一份日志 ⇒ 立即写「正在读取…」");
-            check(infoText.contains(QStringLiteral("2026-11-18-1.log.gz")) && infoText.contains(QStringLiteral("300 行")),
-                  "★★ T20.13b 后台解压并数完行数后，信息栏补上文件名与行数", infoText);
-            check(infoTip.contains(QStringLiteral("2026-11-18-1.log.gz")), "★ T20.13b 悬停提示是完整路径", infoTip);
+            check(detailShown, "★ T20.13b 日志行的「详情」弹出说明");
+            check(infoTitle == QStringLiteral("2026-11-18-1.log.gz") && infoText.contains(QStringLiteral("300 行")),
+                  "★★ T20.13b 后台解压并数完行数后弹出：以文件名为题、写着行数", infoTitle + QStringLiteral(" / ") + infoText);
+            check(infoText.contains(QStringLiteral("2026-11-18-1.log.gz")), "★ T20.13b 说明里有完整路径", infoText);
             check(viewerFound && viewerTitle.contains(QStringLiteral("2026-11-18-1.log.gz")),
                   "★★ T20.13b 双击 .log.gz 在内置查看器里打开，标题是文件名", viewerTitle);
             check(viewerLines == 300 && viewerLast == QStringLiteral("[11:00:00] [main/INFO]: 旧日志第 299 行"),
@@ -3099,11 +3051,13 @@ void runInstanceFilesPagesTests() {
                     if (page && page->serverTree() != nullptr &&
                         page->serverTree()->topLevelItemCount() == 2 &&
                         page->findChild<QPushButton *>(QStringLiteral("serverFavorite")) &&
-                        page->findChild<QCheckBox *>(QStringLiteral("serverFavoritesOnly"))) {
+                        page->findChild<QPushButton *>(QStringLiteral("serverFilterFavorites"))) {
                         ++visits;
                         auto *tree = page->serverTree();
                         auto *favorite = page->findChild<QPushButton *>(QStringLiteral("serverFavorite"));
-                        auto *only = page->findChild<QCheckBox *>(QStringLiteral("serverFavoritesOnly"));
+                        auto *onlyFavorites = page->findChild<QPushButton *>(QStringLiteral("serverFilterFavorites"));
+                        auto *allServers = page->findChild<QPushButton *>(QStringLiteral("serverFilterAll"));
+                        const auto favorited = [favorite] { return favorite->text() == QStringLiteral("取消收藏"); };
                         auto *first = tree->topLevelItem(0);
                         auto *second = tree->topLevelItem(1);
                         tree->setCurrentItem(first, 0, QItemSelectionModel::ClearAndSelect);
@@ -3119,7 +3073,7 @@ void runInstanceFilesPagesTests() {
                             // 机器同时有别的长任务的情况下失败过一次，单跑整套 `wtfml.main-window`
                             // 又全绿 —— 说明是"排队多久"的问题，不是"写没写"的问题。等 5 秒
                             // 不会把真失败变成通过（真失败永远等不到），只会让重负载下不抖。
-                            check(favorite->isChecked(), "★ T20 favorite button flips after click");
+                            check(favorited(), "★ T20 favorite button flips after click", favorite->text());
                             check(first->text(0).startsWith(QStringLiteral("★ ")),
                                   "★ T20 favorite row shows the star", first->text(0));
                             const bool persisted = pumpUntil(
@@ -3129,7 +3083,7 @@ void runInstanceFilesPagesTests() {
                                   "server favorite is acknowledged and persisted by real window wiring",
                                   QStringLiteral("等了 5 秒仍是「没收藏」：%1").arg(address));
                             tree->setCurrentItem(second, 0, QItemSelectionModel::ClearAndSelect);
-                            only->setChecked(true);
+                            onlyFavorites->click();
                             check(!first->isHidden() && second->isHidden() && tree->currentItem() == nullptr &&
                                   !page->serverJoinButton()->isEnabled(), "favorite filter clears hidden current selection and disables join");
                             QList<InstanceSettingsDialog::ServerRowStatus> statuses(2);
@@ -3140,13 +3094,13 @@ void runInstanceFilesPagesTests() {
                                   tree->topLevelItem(0) == first && tree->topLevelItem(1) == second,
                                   "favorite filtering preserves ping result indices and row identity");
                         } else {
-                            check(favorite->isChecked(), "reopened instance page restores server favorite");
-                            only->setChecked(true);
+                            check(favorited(), "reopened instance page restores server favorite");
+                            onlyFavorites->click();
                             favorite->click();
-                            check(!favorite->isChecked() && !favorite->isEnabled() && first->isHidden() &&
+                            check(!favorited() && !favorite->isEnabled() && first->isHidden() &&
                                   !page->serverNotice()->isHidden() && !LauncherSettings().isServerFavorite(address),
                                   "unfavorite under active filter clears selection and shows empty-favorites notice");
-                            only->setChecked(false);
+                            allServers->click();
                             check(!first->isHidden() && !second->isHidden(), "clearing favorite filter restores all servers");
                         }
                     }
@@ -3243,9 +3197,12 @@ void runInstanceFilesPagesTests() {
                     fixtureProblem = QStringLiteral("实例设置页没开起来");
                     return;
                 }
-                const auto buttonFor = [page](const QString &name, const QString &key) {
-                    return page->findChild<QPushButton *>(
-                        QStringLiteral("instanceLifecycleBatch%1_%2").arg(name, key));
+                // 批量行上的「删除」（截图 / 回放和模组页同一个 InstanceFilesPage）。
+                const auto removeFor = [page](const QString &key) {
+                    InstanceFilesPage *files = page->filesPage(key);
+                    return files != nullptr ? files->selectionButtonAt(static_cast<int>(
+                                                  InstanceFilesPage::SelectionAction::Delete))
+                                            : nullptr;
                 };
                 // 行号只当"当下这一份列表"的坐标用，按文件名现找：列表按修改时间倒序排，
                 // 重列之后同一份文件的行号就变了，旧行号一律不能用（`item()` 越界是空）。
@@ -3253,7 +3210,7 @@ void runInstanceFilesPagesTests() {
                     for (int row = 0; list != nullptr && row < list->count(); ++row) {
                         auto *item = list->item(row);
                         if (item != nullptr
-                            && QFileInfo(item->data(Qt::UserRole).toString()).fileName() == name)
+                            && QFileInfo(item->data(InstanceFilesPage::pathRole()).toString()).fileName() == name)
                             return row;
                     }
                     return -1;
@@ -3271,9 +3228,9 @@ void runInstanceFilesPagesTests() {
                 // ① 回放页：前面那句「目录共用」照旧，后面写文件名。
                 page->showPage(QStringLiteral("replay"));
                 QApplication::processEvents();
-                auto *replayList = page->findChild<QListWidget *>(
-                    QStringLiteral("instanceLifecycleFiles_replay"));
-                auto *replayRemove = buttonFor(QStringLiteral("Remove"), QStringLiteral("replay"));
+                auto *replayList = page->filesPage(QStringLiteral("replay")) != nullptr
+                    ? page->filesPage(QStringLiteral("replay"))->list() : nullptr;
+                auto *replayRemove = removeFor(QStringLiteral("replay"));
                 if (replayList == nullptr || replayRemove == nullptr
                     || rowOf(replayList, QStringLiteral("replay-test.mcpr")) < 0) {
                     fixtureProblem = QStringLiteral("回放页没列出测试录像");
@@ -3285,15 +3242,15 @@ void runInstanceFilesPagesTests() {
                 // ② 截图页：只选一份。
                 page->showPage(QStringLiteral("screenshots"));
                 QApplication::processEvents();
-                auto *list = page->findChild<QListWidget *>(
-                    QStringLiteral("instanceLifecycleFiles_screenshots"));
+                InstanceFilesPage *shotsPage = page->filesPage(QStringLiteral("screenshots"));
+                auto *list = shotsPage != nullptr ? shotsPage->list() : nullptr;
                 // 这一页刚摆上来，QListView 的延后排版还没轮到：不排这一下，行高和滚动范围
                 // 都还是 0（量"滚动位置"的断言会量到 0 上）。
                 if (list != nullptr) list->doItemsLayout();
                 QApplication::processEvents();
-                auto *remove = buttonFor(QStringLiteral("Remove"), QStringLiteral("screenshots"));
-                auto *search = page->findChild<QLineEdit *>(
-                    QStringLiteral("instanceLifecycleSearch_screenshots"));
+                auto *remove = removeFor(QStringLiteral("screenshots"));
+                auto *search = shotsPage != nullptr
+                    ? shotsPage->findChild<QLineEdit *>(InstanceFilesPage::searchEditName()) : nullptr;
                 if (list == nullptr || remove == nullptr) {
                     fixtureProblem = QStringLiteral("截图页的列表或「删除」不见了");
                     return;
@@ -3333,9 +3290,9 @@ void runInstanceFilesPagesTests() {
                 }
                 scrollKept = scrollable && bar->maximum() >= scrollBefore
                              && bar->value() == scrollBefore;
-                const int hiddenRow = rowOf(list, filteredName);
+                // 筛掉的那一份不在列表里（InstanceFilesPage 只摆筛出来的行）。
                 filterKept = search != nullptr && search->text() == QStringLiteral("shot-")
-                             && hiddenRow >= 0 && list->item(hiddenRow)->isHidden();
+                             && rowOf(list, filteredName) < 0;
 
                 // ⑤ 删不动的那一份：仍然在盘上、而且仍然选着。
                 selectOnly(list, {shotNames.value(2)});  // shot-03

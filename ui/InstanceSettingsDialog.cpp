@@ -90,6 +90,7 @@
 namespace {
 
 QString maintenancePageKey(const QString &key) {
+    if (key == QStringLiteral("crash")) return QStringLiteral("logs");
     if (key == QStringLiteral("integrity") || key == QStringLiteral("repair") ||
         key == QStringLiteral("integritymenu") || key == QStringLiteral("diagnosticsmenu"))
         return QStringLiteral("diagnosis");
@@ -781,7 +782,13 @@ void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
     // 用户手里碰不到这一位：点同一条时 QListWidget 本来就不发信号（见 .hpp 那条 NOTE）。
     const bool alreadyHere = m_stack->currentIndex() == index;
     m_stack->setCurrentIndex(index);
-    refreshLifecycleFiles(key);
+    // 崩溃报告并进了日志页（「游戏日志 / 崩溃报告」两颗筛选片）：从哪个键进来就亮哪颗；
+    // 同一页再摆一次不动用户自己点的那颗。
+    if (key == QStringLiteral("logs") && (requestedKey == QStringLiteral("crash") || !alreadyHere)) {
+        if (InstanceFilesPage *logs = filesPage(key))
+            logs->setSourceFilter(requestedKey == QStringLiteral("crash") ? 1 : 0);
+    }
+    if (key == QStringLiteral("worldbackup")) refreshLifecycleFiles(key);
     if (key == QStringLiteral("diagnosis")) emit diagnosisRequested();
     if (key == QStringLiteral("migration") || key == QStringLiteral("upgrade")) {
         const QString targetId = transferTarget(key);
@@ -1082,8 +1089,7 @@ void InstanceSettingsDialog::relayoutShortcuts() {
 
 QString InstanceSettingsDialog::filesHint(const QString &key) {
     if (key == QStringLiteral("shortcut")) return tr("打开实例目录及相关文件夹。");
-    if (key == QStringLiteral("schematic") || key == QStringLiteral("structure")) return tr("查看投影和结构文件。");
-    if (key == QStringLiteral("config")) return tr("双击文件或按 Enter 编辑，双击文件夹进入。");
+    if (key == QStringLiteral("structure")) return tr("存档 generated 目录中的结构文件。");
     if (key == QStringLiteral("save")) return tr("管理世界、备份和导入存档。");
     if (key == QStringLiteral("server")) return tr("编辑服务器名称和地址；右键地址可复制。");
     return QString();
@@ -1117,7 +1123,23 @@ QString InstanceSettingsDialog::filesEmptyText(const QString &key) {
     if (key == QStringLiteral("server")) {
         return serverEmptyText();
     }
+    if (key == QStringLiteral("screenshots")) return tr("暂无截图");
+    if (key == QStringLiteral("replay")) return tr("暂无回放");
+    if (key == QStringLiteral("structure")) return tr("暂无结构文件");
+    if (key == QStringLiteral("logs")) return tr("暂无游戏日志");
     return QString();
+}
+
+QString InstanceSettingsDialog::filesCountText(const QString &key) {
+    if (key == QStringLiteral("mod")) return tr("共 %1 个模组");
+    if (key == QStringLiteral("resourcepack")) return tr("共 %1 个资源包");
+    if (key == QStringLiteral("datapack")) return tr("共 %1 个数据包");
+    if (key == QStringLiteral("shader")) return tr("共 %1 个光影包");
+    if (key == QStringLiteral("save")) return tr("共 %1 个世界");
+    if (key == QStringLiteral("screenshots")) return tr("共 %1 张截图");
+    if (key == QStringLiteral("replay")) return tr("共 %1 个回放");
+    if (key == QStringLiteral("structure")) return tr("共 %1 个结构");
+    return tr("共 %1 项");
 }
 
 QString InstanceSettingsDialog::shaderUnavailableText() {
@@ -1261,7 +1283,7 @@ void InstanceSettingsDialog::setFileDirs(const QHash<QString, QString> &dirs) {
         if (InstanceFilesPage *page = m_filesPages.value(key)) {
             // setDirectory() 一律回到**根** —— 换了一个实例再回来，不该还停在上一个实例
             // 翻到的那个子目录里（那个路径在新实例上多半根本不存在）。
-            page->setDirectory(m_fileDirs.value(key));
+            page->setDirectory(m_fileDirs.value(filesDirKey(key)));
         }
     }
     updateConfigUpButton();
@@ -1850,7 +1872,8 @@ void InstanceSettingsDialog::showPage(const QString &requestedKey) {
     }
     // 无论上面那一发有没有真的换过去（`setCurrentRow()` 在"本来就亮着这一条"时不发信号），
     // 这里都摆一次。同一页重复摆的那一多半由 alreadyHere 挡掉。
-    applyPageKey(key);
+    // 崩溃报告并进了日志页：把原来的键带过去，好亮「崩溃报告」那颗筛选片。
+    applyPageKey(requestedKey == QStringLiteral("crash") ? requestedKey : key);
 }
 
 QString InstanceSettingsDialog::currentPageKey() const {

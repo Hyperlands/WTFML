@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include <QScrollBar>
 #include <QThread>
+#include <QStackedWidget>
 int UiLifecycleCheck(QApplication &app) {
 
         if (app.arguments().contains(QStringLiteral("--lifecycle-preview"))) {
@@ -391,21 +392,6 @@ int UiLifecycleCheck(QApplication &app) {
             dialog.resize(1100, 650); app.processEvents();
             dialog.grab().save(QStringLiteral("build/upgrade-layout-preview.png"));
         }
-        {
-            InstanceFilesPage details;
-            details.setDirectory(dirs.value(QStringLiteral("logs")));
-            details.setInfoPanelEnabled(true);
-            int requested = 0;
-            QObject::connect(&details, &InstanceFilesPage::infoDetailsRequested, &details,
-                [&](const QString &path) { if (path == details.currentPath()) ++requested; });
-            details.list()->setCurrentRow(0);
-            auto *button = details.findChild<QPushButton *>(QStringLiteral("instanceSchematicDetails"));
-            expect(button && button->isEnabled(), "schematic details is available for a selected file");
-            if (button) button->click();
-            expect(requested == 1, "schematic details request carries the selected file path");
-            details.list()->clearSelection();
-            expect(button && !button->isEnabled(), "schematic details cannot act without a selection");
-        }
         dialog.showPage(QStringLiteral("save"));
         auto *backups = dialog.findChild<QPushButton *>(QStringLiteral("instanceSaveBackups"));
         expect(backups != nullptr, "saves page provides world backup entry");
@@ -415,24 +401,18 @@ int UiLifecycleCheck(QApplication &app) {
             auto *join = saves->findChild<QPushButton *>(InstanceFilesPage::joinButtonName());
             auto *state = saves->findChild<QComboBox *>(InstanceFilesPage::stateComboName());
             auto *batchEdit = saves->findChild<QPushButton *>(InstanceFilesPage::batchButtonName());
-            auto *search = saves->findChild<QLineEdit *>(InstanceFilesPage::searchEditName());
-            auto *path = saves->findChild<QWidget *>(InstanceFilesPage::pathLabelName());
+            auto *idle = saves->findChild<QWidget *>(QStringLiteral("modIdleActions"));
             expect(state && !state->isVisibleTo(&dialog), "worlds never expose enabled/disabled filters");
             saves->setStateFilter(InstanceFilesPage::StateFilter::Disabled);
             expect(saves->stateFilter() == InstanceFilesPage::StateFilter::All,
                    "worlds cannot retain a hidden disabled-state filter");
-            expect(backups && join && backups->parentWidget() == join->parentWidget()
-                   && join->text() == QStringLiteral("加入世界"), "world actions share one compact toolbar");
-            expect(search && path && search->parentWidget() == path->parentWidget(),
-                   "world path shares the search row instead of squeezing toolbar actions");
+            // 统一骨架：「世界备份」在常用行最前，「加入世界」在批量行（只对单选有意义）。
+            expect(backups && idle && idle->isAncestorOf(backups) && join && saves->selectionBar()
+                       && saves->selectionBar()->isAncestorOf(join) && join->text() == QStringLiteral("加入世界"),
+                   "world backup leads the common row and join world sits in the batch row");
             expect(batchEdit && !batchEdit->isVisibleTo(&dialog), "unimplemented batch world edit does not occupy toolbar");
             expect(!dialog.findChild<QLabel *>(Dlg::filesHintName(QStringLiteral("save"))),
                    "obsolete world-management footer no longer reduces list height");
-            if (app.arguments().contains(QStringLiteral("--lifecycle-preview"))) {
-                dialog.resize(1100, 650);
-                app.processEvents();
-                dialog.grab().save(QStringLiteral("build/world-layout-preview.png"));
-            }
         }
         if (backups) backups->click();
         expect(dialog.currentPageKey() == QStringLiteral("worldbackup") && navigation &&
@@ -448,31 +428,52 @@ int UiLifecycleCheck(QApplication &app) {
         dialog.showPage(QStringLiteral("screenshots"));
         expect(navigation && navigation->currentItem() && navigation->currentItem()->parent()->isExpanded(),
                "entering creative page reveals its navigation group");
+        // 截图 / 回放 / 日志 / 结构：和模组页同一个 InstanceFilesPage（搜索行、常用行 / 批量行、56 px 行）。
+        // 崩溃报告并进日志页，showPage("crash") 落在日志页并亮「崩溃报告」那颗筛选片。
+        const auto filesOf = [&dialog](const QString &key) {
+            return dialog.filesPage(key == QStringLiteral("crash") ? QStringLiteral("logs") : key);
+        };
         for (const QString &key : keys) {
             dialog.showPage(key);
-            auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("instanceLifecycleSearch_%1").arg(key));
-            auto *list = dialog.findChild<QListWidget *>(QStringLiteral("instanceLifecycleFiles_%1").arg(key));
-            auto *result = dialog.findChild<QLabel *>(QStringLiteral("instanceLifecycleResult_%1").arg(key));
-            expect(search && list && result, "lifecycle search controls exist");
-            if (!search || !list || !result) continue;
+            app.processEvents();
+            InstanceFilesPage *page = filesOf(key);
+            auto *search = page ? page->findChild<QLineEdit *>(InstanceFilesPage::searchEditName()) : nullptr;
+            QListWidget *list = page ? page->list() : nullptr;
+            expect(page && search && list, "lifecycle page is an InstanceFilesPage with its own search");
+            if (!page || !search || !list) continue;
+            if (key == QStringLiteral("crash") || key == QStringLiteral("logs"))
+                expect(page->sourceFilter() == (key == QStringLiteral("crash") ? 1 : 0)
+                           && dialog.currentPageKey() == QStringLiteral("logs"),
+                       "crash reports open the log page on the crash-report chip");
             expect(list->count() == 2, "lifecycle files loaded");
+            expect(list->count() > 0 && list->item(0)->sizeHint().height() == MainWindowUI::instanceFileRowHeight()
+                       && !page->rowGeometry(0).icon.isNull(),
+                   "lifecycle rows use the 56 px row with the icon slot kept");
             search->setText(QStringLiteral("ALPHA 2026"));
-            const auto visibleCount = [list] {
-                int count = 0;
-                for (int row = 0; row < list->count(); ++row)
-                    if (!list->item(row)->isHidden()) ++count;
-                return count;
-            };
-            expect(visibleCount() == 1, "file search is case insensitive and matches all terms");
+            app.processEvents();
+            expect(list->count() == 1, "file search is case insensitive and matches all terms");
             dialog.showPage(QStringLiteral("overview"));
             dialog.showPage(key);
-            expect(search->text() == QStringLiteral("ALPHA 2026") && visibleCount() == 1,
+            app.processEvents();
+            expect(search->text() == QStringLiteral("ALPHA 2026") && list->count() == 1,
                    "refresh preserves search and reapplies filter");
-            search->setText(QStringLiteral("nonexistent"));
-            expect(visibleCount() == 0 && result->text().contains(QStringLiteral("未找到")),
-                   "no matches has an explicit result message");
             search->clear();
-            expect(visibleCount() == 2, "clearing search restores files");
+            app.processEvents();
+            expect(list->count() == 2, "clearing search restores files");
+        }
+        {
+            dialog.showPage(QStringLiteral("logs"));
+            InstanceFilesPage *logs = filesOf(QStringLiteral("logs"));
+            auto *gameChip = logs ? logs->sourceButtonAt(0) : nullptr;
+            auto *crashChip = logs ? logs->sourceButtonAt(1) : nullptr;
+            expect(gameChip && crashChip && gameChip->text().contains(QStringLiteral("(2)"))
+                       && crashChip->text().contains(QStringLiteral("(2)")) && gameChip->isChecked(),
+                   "log page shows two counted chips: game logs and crash reports");
+            auto *structure = filesOf(QStringLiteral("structure"));
+            expect(structure && structure->list()->count() > 0
+                       && structure->list()->item(0)->data(InstanceFilesPage::pathRole()).toString()
+                              .contains(QStringLiteral("/World/generated/")),
+                   "structure page lists generated structures");
         }
         {
             using Action = Dlg::LifecycleBatchAction;
@@ -483,105 +484,64 @@ int UiLifecycleCheck(QApplication &app) {
             Action requestedAction = Action::Remove;
             int requests = 0;
             qsizetype selectedAtRequest = -1;
-            bool blockedAtRequest = false;
             bool reclickBlocked = false;
-            QListWidget *list = nullptr;
-            // 旧断言钉的是"发请求前先把选择清掉"。那层保护本来是防"提示框的嵌套事件循环里
-            // 再点一次「删除」，同一批发两遍"，代价却是用户点「取消」时选择也一起没了
-            // （issue #26）。现在改成请求在飞时整排工具条灰着，选择留着，所以这一组
-            // 断言量的是：发出去那一刻选择还在、按钮按不动、再点也发不出第二发。
-            const auto buttonFor = [&dialog](const QString &name, const QString &pageKey) {
-                return dialog.findChild<QPushButton *>(
-                    QStringLiteral("instanceLifecycleBatch%1_%2").arg(name, pageKey));
-            };
+            InstanceFilesPage *page = nullptr;
+            // 请求在飞时（确认框的嵌套事件循环里）再点一次「删除」发不出第二发；选择留着
+            // （issue #26：用户在确认框上点「取消」时选择不能跟着没了）。
             const auto connection = QObject::connect(&dialog, &Dlg::lifecycleBatchRequested, &dialog,
                 [&](const QString &key, const QStringList &paths, Action action) {
                     requestedPage = key;
                     requestedPaths = paths;
                     requestedAction = action;
-                    selectedAtRequest = list ? list->selectedItems().size() : -1;
-                    blockedAtRequest = true;
-                    for (const QString &name : {QStringLiteral("All"), QStringLiteral("Invert"),
-                                                QStringLiteral("Clear"), QStringLiteral("Copy"),
-                                                QStringLiteral("Move"), QStringLiteral("Remove")}) {
-                        auto *control = buttonFor(name, key);
-                        blockedAtRequest = blockedAtRequest && control != nullptr && !control->isEnabled();
-                    }
-                    // 在飞的时候再点一次「删除」：灰着，发不出去第二发。
+                    selectedAtRequest = page ? page->list()->selectedItems().size() : -1;
                     const int prior = requests;
-                    if (auto *again = buttonFor(QStringLiteral("Remove"), key)) again->click();
-                    reclickBlocked = requests == prior;
                     ++requests;
+                    if (auto *again = page ? page->selectionButtonAt(static_cast<int>(
+                                                 InstanceFilesPage::SelectionAction::Delete)) : nullptr)
+                        again->click();
+                    reclickBlocked = requests == prior + 1;
                 });
             for (const QString &key : {QStringLiteral("screenshots"), QStringLiteral("schematic"),
                                        QStringLiteral("replay"), QStringLiteral("structure"),
                                        QStringLiteral("logs"), QStringLiteral("crash")}) {
                 dialog.showPage(key);
-                const auto button = [&](const QString &name) { return buttonFor(name, key); };
-                if (key == QStringLiteral("schematic")) {
-                    auto *page = dialog.filesPage(key);
-                    list = page ? page->list() : nullptr;
-                    expect(page && !page->batchMode() && !page->findChild<QWidget *>(QStringLiteral("modActionStack")),
-                           "schematics do not use the mod action row");
-                } else {
-                    list = dialog.findChild<QListWidget *>(QStringLiteral("instanceLifecycleFiles_%1").arg(key));
-                }
-                auto *all = button(QStringLiteral("All"));
-                auto *invert = button(QStringLiteral("Invert"));
-                auto *clear = button(QStringLiteral("Clear"));
-                auto *copy = button(QStringLiteral("Copy"));
-                auto *move = button(QStringLiteral("Move"));
-                auto *remove = button(QStringLiteral("Remove"));
-                expect(list && all && invert && clear && copy && move && remove,
-                       "all batch actions exist on the supported page");
-                if (!list || !all || !invert || !clear || !copy || !move || !remove) continue;
                 app.processEvents();
-                expect(list->selectionMode() == QAbstractItemView::ExtendedSelection && !remove->isEnabled(),
-                       "extended selection starts empty and cannot delete");
+                page = filesOf(key);
+                const QString batchKey = key == QStringLiteral("crash") ? QStringLiteral("logs") : key;
+                QListWidget *list = page ? page->list() : nullptr;
+                auto *all = page ? page->selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::SelectAll)) : nullptr;
+                auto *clear = page ? page->selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::ClearAll)) : nullptr;
+                auto *remove = page ? page->selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::Delete)) : nullptr;
+                auto *copy = page ? page->copyToButton() : nullptr;
+                auto *move = page ? page->moveToButton() : nullptr;
+                expect(list && all && clear && copy && move && remove, "all batch actions exist on the supported page");
+                if (!list || !all || !clear || !copy || !move || !remove) continue;
+                expect(!page->selectionBar()->isVisible(), "batch row is hidden until something is selected");
                 all->click();
-                expect(list->selectedItems().size() == 2, "select all excludes folders and unsupported files");
-                invert->click();
-                expect(list->selectedItems().isEmpty(), "invert from all deselects every file");
-                auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("instanceLifecycleSearch_%1").arg(key));
-                if (search) {
-                    search->setText(QStringLiteral("Alpha"));
-                    app.processEvents();
-                    invert->click();
-                    expect(list->selectedItems().size() == 1 && !list->selectedItems().first()->isHidden(),
-                           "invert and batch actions are scoped to the visible search result");
-                    copy->click();
-                    expect(blockedAtRequest && reclickBlocked && selectedAtRequest == 1
-                               && requestedPage == key && requestedAction == Action::Copy
-                               && requestedPaths.size() == 1 && requestedPaths.first().contains(QStringLiteral("Alpha")),
-                           "copy sends only visible paths and blocks the toolbar while the request is in flight");
-                    expect(list->selectedItems().size() == 1 && copy->isEnabled(),
-                           "a request that never refreshes keeps the selection (the cancel path)");
-                    search->clear();
-                    app.processEvents();
-                }
-                all->click();
-                clear->click();
-                expect(list->selectedItems().isEmpty(), "clear deselects every file");
-                all->click();
+                app.processEvents();
+                expect(page->selectionBar()->isVisible() && copy->isVisible() && move->isVisible() && remove->isVisible(),
+                       "selecting swaps the common row for the batch row with copy, move and delete");
                 const int before = requests;
+                copy->click();
+                // 原理图那一页的文件夹和不认识的后缀不进批量。
+                expect(requests == before + 1 && reclickBlocked && requestedPage == batchKey
+                           && requestedAction == Action::Copy && requestedPaths.size() == 2
+                           && selectedAtRequest == list->count(),
+                       "copy sends only eligible paths and a second click in flight is ignored");
+                expect(list->selectedItems().size() == list->count(),
+                       "a request that never refreshes keeps the selection (the cancel path)");
                 move->click();
-                expect(requests == before + 1 && blockedAtRequest && reclickBlocked
-                           && selectedAtRequest == 2 && requestedPage == key
-                           && requestedAction == Action::Move && requestedPaths.size() == 2,
-                       "move sends the batch and blocks the toolbar while the request is in flight");
-                expect(list->selectedItems().size() == 2,
-                       "move keeps the selection when the refresh never happens");
-                all->click();
+                expect(requests == before + 2 && requestedAction == Action::Move && requestedPaths.size() == 2,
+                       "move sends the batch");
                 remove->click();
-                expect(requests == before + 2 && blockedAtRequest && reclickBlocked
-                           && selectedAtRequest == 2 && requestedAction == Action::Remove
-                           && requestedPaths.size() == 2,
-                       "delete blocks the toolbar and keeps the selection until the request returns");
-                expect(list->selectedItems().size() == 2 && remove->isEnabled(),
-                       "delete leaves the selection alone when nothing was deleted");
-                list->clearSelection();
+                expect(requests == before + 3 && requestedAction == Action::Remove && requestedPaths.size() == 2,
+                       "delete sends the batch");
+                clear->click();
+                app.processEvents();
+                expect(list->selectedItems().isEmpty() && !page->selectionBar()->isVisible(),
+                       "clear selection returns to the common row");
             }
-            // 存档页：批量对象是世界文件夹，只有复制和删除（没有移动）；选择在重列后按路径保持。
+            // 存档页：批量对象是世界文件夹，只有复制和删除（没有移动）。
             {
                 const QString worldsDir = scratch.filePath(QStringLiteral("worlds"));
                 for (const QString &name : {QStringLiteral("WorldA"), QStringLiteral("WorldB")})
@@ -591,202 +551,29 @@ int UiLifecycleCheck(QApplication &app) {
                 dialog.setFileDirs(worldDirs);
                 dialog.showPage(QStringLiteral("save"));
                 app.processEvents();
-                auto *page = dialog.filesPage(QStringLiteral("save"));
-                list = page ? page->list() : nullptr;
-                const auto world = [&](const QString &name) {
-                    return buttonFor(name, QStringLiteral("save"));
-                };
-                auto *worldAll = world(QStringLiteral("All"));
-                auto *worldCopy = world(QStringLiteral("Copy"));
-                auto *worldMove = world(QStringLiteral("Move"));
-                auto *worldRemove = world(QStringLiteral("Remove"));
-                expect(list && worldAll && worldCopy && worldMove && worldRemove
-                           && !worldMove->isVisibleTo(&dialog) && worldCopy->isVisibleTo(&dialog)
-                           && worldRemove->isVisibleTo(&dialog),
-                       "saves page has batch copy and delete but no move");
-                // 没有「移动」时其余按钮自然排布：隐藏项被 FlowLayout 跳过，复制和删除挨着，
-                // 中间不留「移动」那格空位（旧的 3+3 网格靠把删除搬到移动那一列来补）。
-                if (worldCopy && worldRemove && worldCopy->isVisibleTo(&dialog)
-                    && worldRemove->isVisibleTo(&dialog)) {
-                    if (auto *worldBar = dialog.findChild<QWidget *>(
-                            QStringLiteral("instanceLifecycleBatch_save"))) {
-                        const QPoint copyPos = worldCopy->mapTo(worldBar, QPoint());
-                        const QPoint removePos = worldRemove->mapTo(worldBar, QPoint());
-                        const int gap = removePos.x() - (copyPos.x() + worldCopy->width());
-                        expect(copyPos.y() == removePos.y() && gap >= 0 && gap <= 16,
-                               "saves page flows delete right after copy with no move-sized gap");
-                    }
-                }
-                if (list && worldAll && worldCopy && worldRemove) {
-                    expect(list->selectionMode() == QAbstractItemView::ExtendedSelection && !worldRemove->isEnabled(),
-                           "saves page selects several worlds and cannot delete an empty selection");
-                    worldAll->click();
-                    expect(list->selectedItems().size() == 2, "saves page select all picks every world folder");
+                page = dialog.filesPage(QStringLiteral("save"));
+                QListWidget *list = page ? page->list() : nullptr;
+                if (list) {
+                    page->setJoinText(InstanceFilesPage::joinText(), InstanceFilesPage::joinTip());
+                    list->selectAll();
+                    app.processEvents();
+                    auto *join = page->joinButton();
+                    expect(page->copyToButton()->isVisible() && !page->moveToButton()->isVisible()
+                               && join && join->isVisible() && !join->isEnabled(),
+                           "saves page batch row has copy and delete, no move; join is single-only");
                     const int before = requests;
-                    worldCopy->click();
+                    page->copyToButton()->click();
                     expect(requests == before + 1 && requestedPage == QStringLiteral("save")
                                && requestedAction == Action::Copy && requestedPaths.size() == 2
                                && requestedPaths.first().startsWith(worldsDir),
                            "saves page copy sends the selected world folders");
-                    worldRemove->click();
-                    expect(requests == before + 2 && requestedAction == Action::Remove && requestedPaths.size() == 2,
-                           "saves page delete sends the selected world folders");
-                    // 失败后保持选中：重列后按路径把选择还回去，只剩没处理掉的那几个。
-                    dialog.refreshLifecycleBatchFiles(QStringLiteral("save"));
+                    list->clearSelection();
+                    list->item(0)->setSelected(true);
                     app.processEvents();
-                    expect(list->selectedItems().size() == 2, "saves page keeps the selection across a refresh");
-                    expect(QDir(worldsDir + QStringLiteral("/WorldA")).removeRecursively(), "remove one world fixture");
-                    dialog.refreshLifecycleBatchFiles(QStringLiteral("save"));
-                    app.processEvents();
-                    expect(list->count() == 1 && list->selectedItems().size() == 1
-                               && list->selectedItems().first()->data(InstanceFilesPage::pathRole()).toString()
-                                      == worldsDir + QStringLiteral("/WorldB"),
-                           "saves page restores only the worlds that are still on disk");
+                    expect(join && join->isEnabled(), "join world is enabled with exactly one world selected");
+                    list->clearSelection();
                 }
                 dialog.setFileDirs(dirs);
-                dialog.showPage(QStringLiteral("screenshots"));
-                app.processEvents();
-            }
-            // 样张：WTFML_LIFECYCLE_SHOTS=<目录> 时，结构 / 存档 / 服务器列表三页各拍一张选中多项的样子
-            // （最小窗口 900×590 与拉宽 1400 两档）。不设就不拍。
-            if (const QString shotDir = qEnvironmentVariable("WTFML_LIFECYCLE_SHOTS"); !shotDir.isEmpty()) {
-                QDir().mkpath(shotDir);
-                const QString worldsDir = scratch.filePath(QStringLiteral("shot-worlds"));
-                for (const QString &name : {QStringLiteral("生存档"), QStringLiteral("Creative Test"),
-                                            QStringLiteral("红石实验场"), QStringLiteral("Skyblock-2")})
-                    QDir().mkpath(worldsDir + QLatin1Char('/') + name);
-                for (const QString &name : {QStringLiteral("house"), QStringLiteral("farm-tower"),
-                                            QStringLiteral("village-hall"), QStringLiteral("bridge")}) {
-                    const QString folder = worldsDir + QStringLiteral("/生存档/generated/minecraft/structures");
-                    QDir().mkpath(folder);
-                    QFile file(folder + QLatin1Char('/') + name + QStringLiteral(".nbt"));
-                    if (file.open(QIODevice::WriteOnly)) file.write("test");
-                }
-                auto shotDirs = dirs;
-                shotDirs.insert(QStringLiteral("save"), worldsDir);
-                dialog.setFileDirs(shotDirs);
-                dialog.setServerList({qMakePair(QStringLiteral("主服务器"), QStringLiteral("play.example.com")),
-                                      qMakePair(QStringLiteral("朋友的服"), QStringLiteral("1.2.3.4:25566")),
-                                      qMakePair(QStringLiteral("建筑服"), QStringLiteral("build.example.org")),
-                                      qMakePair(QStringLiteral("旧服"), QStringLiteral("old.example.net"))},
-                                     QString());
-                for (const QSize &size : {QSize(900, 590), QSize(1400, 720)}) {
-                    dialog.resize(size);
-                    for (const QString &key : {QStringLiteral("structure"), QStringLiteral("save"),
-                                               QStringLiteral("server")}) {
-                        dialog.showPage(key);
-                        if (key == QStringLiteral("structure")) dialog.refreshLifecycleBatchFiles(key);
-                        app.processEvents();
-                        if (key == QStringLiteral("server")) {
-                            if (auto *tree = dialog.serverTree()) {
-                                tree->clearSelection();
-                                tree->topLevelItem(0)->setSelected(true);
-                                tree->topLevelItem(2)->setSelected(true);
-                            }
-                        } else {
-                            QListWidget *shotList = key == QStringLiteral("save")
-                                ? (dialog.filesPage(key) ? dialog.filesPage(key)->list() : nullptr)
-                                : dialog.findChild<QListWidget *>(QStringLiteral("instanceLifecycleFiles_%1").arg(key));
-                            if (auto *all = buttonFor(QStringLiteral("All"), key)) all->click();
-                            if (shotList && key == QStringLiteral("save") && shotList->count() > 3)
-                                shotList->item(3)->setSelected(false);
-                        }
-                        app.processEvents();
-                        for (int wait = 0; wait < 10; ++wait) {
-                            QThread::msleep(20);
-                            app.processEvents();
-                        }
-                        dialog.grab().save(QStringLiteral("%1/%2-%3.png").arg(shotDir, key).arg(size.width()));
-                    }
-                }
-                dialog.setFileDirs(dirs);
-                dialog.showPage(QStringLiteral("screenshots"));
-                app.processEvents();
-            }
-            // #254：批量工具条换成响应式排法（FlowLayout）后的几何回归。工具条这个容器要
-            // 把 heightForWidth 递给外层（滚动区按折行后的高度量整页高）；宽窗六颗一行、
-            // 窄窗自然折行且每一颗都在工具条宽度以内（不裁、不出横滑条）；已选数钉在右端。
-            // 英文只是字更宽、折得更早，排法同一套，不另起断言。
-            {
-                const auto batchButton = [&dialog](const QString &name, const QString &key) {
-                    return dialog.findChild<QPushButton *>(
-                        QStringLiteral("instanceLifecycleBatch%1_%2").arg(name, key));
-                };
-                for (const QString &key : {QStringLiteral("screenshots"), QStringLiteral("schematic"),
-                                           QStringLiteral("replay"), QStringLiteral("structure"),
-                                           QStringLiteral("logs"), QStringLiteral("crash")}) {
-                    dialog.showPage(key);
-                    app.processEvents();
-                    auto *bar = dialog.findChild<QWidget *>(QStringLiteral("instanceLifecycleBatch_%1").arg(key));
-                    expect(bar && bar->hasHeightForWidth(),
-                           "batch toolbar forwards heightForWidth so the page sizes to the wrapped rows");
-                    if (!bar) continue;
-                    const int wide = bar->heightForWidth(1600);
-                    const int narrow = bar->heightForWidth(200);
-                    expect(wide > 0 && narrow > wide, "batch toolbar wraps to more rows when narrow");
-                }
-                // 宽窗：六颗按钮一行、已选数在右端与按钮不重叠（旧 3+3 网格宽窗也钉成两行）。
-                dialog.resize(1100, 720);
-                dialog.showPage(QStringLiteral("screenshots"));
-                app.processEvents();
-                auto *wideBar = dialog.findChild<QWidget *>(QStringLiteral("instanceLifecycleBatch_screenshots"));
-                if (wideBar) {
-                    bool oneRow = true;
-                    int top = -1;
-                    int lastRight = 0;
-                    for (const QString &name : {QStringLiteral("All"), QStringLiteral("Invert"),
-                                                QStringLiteral("Clear"), QStringLiteral("Copy"),
-                                                QStringLiteral("Move"), QStringLiteral("Remove")}) {
-                        auto *button = batchButton(name, QStringLiteral("screenshots"));
-                        if (!button || !button->isVisibleTo(&dialog)) { oneRow = false; break; }
-                        const QPoint p = button->mapTo(wideBar, QPoint());
-                        if (top < 0) top = p.y();
-                        else if (p.y() != top) oneRow = false;
-                        lastRight = qMax(lastRight, p.x() + button->width());
-                    }
-                    expect(oneRow, "all six batch actions share one row on a wide window");
-                    auto *count = wideBar->findChild<QLabel *>(
-                        QStringLiteral("instanceLifecycleBatchCount_screenshots"));
-                    expect(count && count->isVisibleTo(&dialog)
-                               && count->mapTo(wideBar, QPoint()).x() >= lastRight
-                           && count->mapTo(wideBar, QPoint(count->width(), 0)).x() == wideBar->width(),
-                           "the selected count sits right of every button on a wide window");
-                }
-                dialog.resize(900, 590);
-                for (const QString &key : {QStringLiteral("screenshots"), QStringLiteral("schematic"),
-                                           QStringLiteral("replay"), QStringLiteral("structure"),
-                                           QStringLiteral("logs"), QStringLiteral("crash")}) {
-                    dialog.showPage(key);
-                    app.processEvents();
-                    auto *bar = dialog.findChild<QWidget *>(QStringLiteral("instanceLifecycleBatch_%1").arg(key));
-                    if (!bar) continue;  // 上面的检查已报告工具条缺失
-                    const auto fits = [bar, &dialog](QWidget *widget) {
-                        if (!widget) return false;
-                        const QRect bounds(widget->mapTo(bar, QPoint()), widget->size());
-                        if (widget->isVisibleTo(&dialog) && bar->rect().contains(bounds)) return true;
-                        printf("%s: x=%d y=%d w=%d h=%d visible=%d in %dx%d\n",
-                               qPrintable(widget->objectName()), bounds.x(), bounds.y(),
-                               bounds.width(), bounds.height(), widget->isVisibleTo(&dialog),
-                               bar->width(), bar->height());
-                        return false;
-                    };
-                    bool within = true;
-                    for (const QString &name : {QStringLiteral("All"), QStringLiteral("Invert"),
-                                                QStringLiteral("Clear"), QStringLiteral("Copy"),
-                                                QStringLiteral("Move"), QStringLiteral("Remove")}) {
-                        within = fits(batchButton(name, key)) && within;
-                    }
-                    auto *count = bar->findChild<QLabel *>(QStringLiteral("instanceLifecycleBatchCount_%1").arg(key));
-                    const int countRight = count ? count->mapTo(bar, QPoint(count->width(), 0)).x() : -1;
-                    const int expectedRight = bar->width() - bar->layout()->contentsMargins().right();
-                    const bool layoutFits = within && fits(count) && countRight == expectedRight;
-                    if (!layoutFits) {
-                        printf("%s: count ends at %d of %d\n", qPrintable(key), countRight, bar->width());
-                    }
-                    expect(layoutFits,
-                           "batch toolbar fits every action and keeps the count on the right at minimum width");
-                }
-                dialog.resize(1100, 720);
                 dialog.showPage(QStringLiteral("screenshots"));
                 app.processEvents();
             }
@@ -804,146 +591,128 @@ int UiLifecycleCheck(QApplication &app) {
                        && Dlg::isLifecycleBatchFile(QStringLiteral("screenshots"), QStringLiteral("/x/a.PNG"))
                        && !Dlg::isLifecycleBatchFile(QStringLiteral("replay"), QStringLiteral("/x/a.nbt")),
                    "other pages still judge batch files by suffix");
-            // 日志页：单击（恰好选中一行）要发信息请求；双击走内置查看器信号而不是外部打开。
+            // 行尾「详情」发信息请求（页底信息栏收掉了）；双击日志走内置查看器，别的页交给外部程序。
             {
                 dialog.showPage(QStringLiteral("logs"));
-                auto *logList = dialog.findChild<QListWidget *>(QStringLiteral("instanceLifecycleFiles_logs"));
-                auto *infoLabel = dialog.findChild<QLabel *>(Dlg::lifecycleInfoLabelName(QStringLiteral("logs")));
-                expect(logList && infoLabel && !infoLabel->isVisibleTo(&dialog),
-                       "log page has an info bar that starts hidden");
-                if (logList && infoLabel) {
-                    QString infoKey, infoPath, openedLog, openedExternal;
-                    const auto c1 = QObject::connect(&dialog, &Dlg::lifecycleFileInfoRequested, &dialog,
-                        [&](const QString &key, const QString &path) { infoKey = key; infoPath = path; });
-                    const auto c2 = QObject::connect(&dialog, &Dlg::openLogFileRequested, &dialog,
-                        [&](const QString &path) { openedLog = path; });
-                    const auto c3 = QObject::connect(&dialog, &Dlg::openInstanceFileRequested, &dialog,
-                        [&](const QString &path) { openedExternal = path; });
-                    logList->clearSelection();
-                    logList->item(0)->setSelected(true);
-                    expect(infoLabel->isVisibleTo(&dialog)
-                               && infoLabel->text() == Dlg::lifecycleInfoPendingText(),
-                           "clicking one log shows the pending text at once");
-                    QElapsedTimer waited;
-                    waited.start();
-                    while (infoKey.isEmpty() && waited.elapsed() < 2000) app.processEvents(QEventLoop::AllEvents, 20);
-                    expect(infoKey == QStringLiteral("logs")
-                               && infoPath == logList->item(0)->data(Qt::UserRole).toString(),
-                           "the info request fires after the debounce with the clicked path");
-                    dialog.setLifecycleInfoText(QStringLiteral("logs"), infoPath, QStringLiteral("a.log / 4 B / 1 行"));
-                    expect(infoLabel->text() == QStringLiteral("a.log / 4 B / 1 行"),
-                           "the answer for the current row replaces the pending text");
-                    dialog.setLifecycleInfoText(QStringLiteral("logs"), QStringLiteral("/stale"), QStringLiteral("过期"));
-                    expect(infoLabel->text() != QStringLiteral("过期"), "an answer for another row is dropped");
-                    logList->item(1)->setSelected(true);  // 多选：信息栏收起
-                    expect(!infoLabel->isVisibleTo(&dialog), "selecting several logs hides the info bar");
-                    emit logList->itemActivated(logList->item(0));
-                    expect(openedLog == logList->item(0)->data(Qt::UserRole).toString() && openedExternal.isEmpty(),
+                InstanceFilesPage *logs = filesOf(QStringLiteral("logs"));
+                QString infoKey, infoPath, openedLog, openedExternal;
+                const auto c1 = QObject::connect(&dialog, &Dlg::lifecycleFileInfoRequested, &dialog,
+                    [&](const QString &key, const QString &path) { infoKey = key; infoPath = path; });
+                const auto c2 = QObject::connect(&dialog, &Dlg::openLogFileRequested, &dialog,
+                    [&](const QString &path) { openedLog = path; });
+                const auto c3 = QObject::connect(&dialog, &Dlg::openInstanceFileRequested, &dialog,
+                    [&](const QString &path) { openedExternal = path; });
+                if (logs && logs->list()->count() > 0) {
+                    const QString first = logs->list()->item(0)->data(InstanceFilesPage::pathRole()).toString();
+                    expect(logs->rowActionEnabled(0, InstanceFilesPage::RowAction::Detail),
+                           "each log row has a details action");
+                    logs->clickRowAction(0, InstanceFilesPage::RowAction::Detail);
+                    expect(infoKey == QStringLiteral("logs") && infoPath == first,
+                           "row details request carries the clicked path");
+                    emit logs->list()->itemActivated(logs->list()->item(0));
+                    expect(openedLog == first && openedExternal.isEmpty(),
                            "activating a log opens the built-in viewer, not the external program");
-                    dialog.showPage(QStringLiteral("screenshots"));
-                    auto *shotList = dialog.findChild<QListWidget *>(QStringLiteral("instanceLifecycleFiles_screenshots"));
-                    openedLog.clear();
-                    if (shotList) emit shotList->itemActivated(shotList->item(0));
-                    expect(openedLog.isEmpty() && !openedExternal.isEmpty(),
-                           "other pages still open files with the external program");
-                    QObject::disconnect(c1);
-                    QObject::disconnect(c2);
-                    QObject::disconnect(c3);
-                    logList->clearSelection();
                 }
+                dialog.showPage(QStringLiteral("screenshots"));
+                InstanceFilesPage *shots = filesOf(QStringLiteral("screenshots"));
+                openedLog.clear();
+                if (shots && shots->list()->count() > 0) emit shots->list()->itemActivated(shots->list()->item(0));
+                expect(openedLog.isEmpty() && !openedExternal.isEmpty(),
+                       "other pages still open files with the external program");
+                for (const QString &key : {QStringLiteral("replay"), QStringLiteral("structure"), QStringLiteral("schematic")}) {
+                    InstanceFilesPage *page = filesOf(key);
+                    int fileRow = -1;  // 原理图那一页文件夹排在前面，文件夹没有「详情」
+                    for (int row = 0; page && row < page->list()->count() && fileRow < 0; ++row)
+                        if (!page->list()->item(row)->data(InstanceFilesPage::isDirRole()).toBool()) fileRow = row;
+                    expect(page && fileRow >= 0 && page->rowActionEnabled(fileRow, InstanceFilesPage::RowAction::Detail)
+                               && (fileRow == 0 || !page->rowActionEnabled(0, InstanceFilesPage::RowAction::Detail)),
+                           "replay, structure and schematic file rows open their details from the row");
+                }
+                QObject::disconnect(c1);
+                QObject::disconnect(c2);
+                QObject::disconnect(c3);
             }
         }
         {
-            // 重列之后滚动位置和选择（issue #26）。夹具本来只有两张截图，先补到能滚起来。
+            // 服务器列表：「全部 / 收藏」筛选片，常用行 ↔ 批量行；加入、编辑只在恰好选中一台时可用。
+            dialog.setServerList({qMakePair(QStringLiteral("甲"), QStringLiteral("a.example.com")),
+                                  qMakePair(QStringLiteral("乙"), QStringLiteral("b.example.com")),
+                                  qMakePair(QStringLiteral("丙"), QStringLiteral("c.example.com"))},
+                                 QString());
+            dialog.setServerJoinText(Dlg::serverJoinText(), Dlg::serverJoinTip());
+            dialog.setServerFavorites({QStringLiteral("b.example.com")});
+            dialog.showPage(Dlg::serverPageKey());
+            app.processEvents();
+            QTreeWidget *tree = dialog.serverTree();
+            auto *stack = dialog.findChild<QStackedWidget *>(QStringLiteral("serverActionStack"));
+            auto *all = dialog.findChild<QPushButton *>(QStringLiteral("serverFilterAll"));
+            auto *favorites = dialog.findChild<QPushButton *>(QStringLiteral("serverFilterFavorites"));
+            auto *summary = dialog.findChild<QLabel *>(QStringLiteral("serverSummary"));
+            expect(tree && stack && all && favorites && summary && stack->currentIndex() == 0
+                       && all->text() == QStringLiteral("全部(3)") && favorites->text() == QStringLiteral("收藏(1)")
+                       && summary->text() == QStringLiteral("共 3 个服务器"),
+                   "server page shows counted all/favorites chips and the common row");
+            if (tree && stack && favorites && all) {
+                tree->topLevelItem(0)->setSelected(true);
+                tree->topLevelItem(2)->setSelected(true);
+                app.processEvents();
+                expect(stack->currentIndex() == 1 && !dialog.serverEditButton()->isEnabled()
+                           && !dialog.serverJoinButton()->isEnabled() && dialog.serverDeleteButton()->isEnabled(),
+                       "two selected servers swap in the batch row; join and edit wait for a single server");
+                tree->clearSelection();
+                tree->topLevelItem(1)->setSelected(true);
+                app.processEvents();
+                auto *favorite = dialog.findChild<QPushButton *>(QStringLiteral("serverFavorite"));
+                expect(dialog.serverEditButton()->isEnabled() && dialog.serverJoinButton()->isEnabled()
+                           && favorite && favorite->text() == QStringLiteral("取消收藏"),
+                       "one selected server enables join and edit; a favorited one offers unfavorite");
+                favorites->click();
+                app.processEvents();
+                expect(tree->topLevelItem(0)->isHidden() && !tree->topLevelItem(1)->isHidden(),
+                       "the favorites chip shows only favorited servers");
+                all->click();
+                tree->clearSelection();
+                app.processEvents();
+                expect(stack->currentIndex() == 0, "clearing the selection returns to the common row");
+            }
+        }
+        {
+            // 重列之后选择按路径还回去（issue #26）：删掉的那一份不会"补"成别的行。
             const QString shotDir = dirs.value(QStringLiteral("screenshots"));
             QStringList extras;
-            for (int index = 0; index < 22; ++index) {
-                const QString path =
-                    shotDir + QStringLiteral("/Extra-%1.png").arg(index, 2, 10, QLatin1Char('0'));
+            for (int index = 0; index < 4; ++index) {
+                const QString path = shotDir + QStringLiteral("/Extra-%1.png").arg(index, 2, 10, QLatin1Char('0'));
                 QImage image(16, 16, QImage::Format_RGB32);
                 image.fill(Qt::blue);
                 expect(image.save(path), "write extra screenshot fixture");
                 extras.append(path);
             }
-            // 列表按**修改时间倒序**排（`InstanceSettingsLifecycle.cpp` 里那句 sort）。行号
-            // 因此取决于时间戳：同一份夹具在不同机器上排出来不一样。旧写法把行号算在重列
-            // 之前、重列之后照着用，换个排法就取到别的行、越界直接解引用空指针。这里把
-            // 时间戳钉死成刚才崩掉的那种排法：Alpha 排最后一行，删掉一张之后它已经越界。
-            const auto setModified = [](const QString &path, const QDateTime &stamp) {
-                QFile file(path);
-                if (!file.open(QIODevice::ReadWrite)) return false;
-                const bool ok = file.setFileTime(stamp, QFileDevice::FileModificationTime);
-                file.close();
-                return ok;
-            };
-            const QDateTime now = QDateTime::currentDateTime();
-            for (const QString &path : extras)
-                expect(setModified(path, now.addSecs(-3600)), "age the extra screenshot fixture");
-            expect(setModified(shotDir + QStringLiteral("/Alpha-2026.png"), now.addSecs(-7200)),
-                   "make Alpha the oldest screenshot so it sorts to the last row");
             dialog.showPage(QStringLiteral("screenshots"));
             dialog.refreshLifecycleBatchFiles(QStringLiteral("screenshots"));
             app.processEvents();
-            auto *list = dialog.findChild<QListWidget *>(QStringLiteral("instanceLifecycleFiles_screenshots"));
-            auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("instanceLifecycleSearch_screenshots"));
-            expect(list && search && list->count() == 24, "extra screenshots are listed");
-            if (list && search) {
-                search->setText(QStringLiteral("Extra"));
-                app.processEvents();
+            InstanceFilesPage *page = filesOf(QStringLiteral("screenshots"));
+            QListWidget *list = page ? page->list() : nullptr;
+            expect(list && list->count() == 6, "extra screenshots are listed");
+            if (list) {
                 const auto rowOf = [list](const QString &name) {
-                    for (int row = 0; row < list->count(); ++row) {
-                        auto *item = list->item(row);
-                        if (item != nullptr
-                            && QFileInfo(item->data(Qt::UserRole).toString()).fileName() == name)
+                    for (int row = 0; row < list->count(); ++row)
+                        if (QFileInfo(list->item(row)->data(InstanceFilesPage::pathRole()).toString()).fileName() == name)
                             return row;
-                    }
                     return -1;
                 };
-                expect(rowOf(QStringLiteral("Alpha-2026.png")) == list->count() - 1,
-                       "the fixture puts Alpha on the last row, the order that used to crash");
-                const int keepRow = rowOf(QStringLiteral("Extra-03.png"));
-                const int goneRow = rowOf(QStringLiteral("Extra-04.png"));
                 list->clearSelection();
-                if (auto *item = keepRow >= 0 ? list->item(keepRow) : nullptr) item->setSelected(true);
-                if (auto *item = goneRow >= 0 ? list->item(goneRow) : nullptr) item->setSelected(true);
-                app.processEvents();
-                QScrollBar *bar = list->verticalScrollBar();
-                // 列表逐像素滚（#352），这个数是像素：停在半中间，删掉一行（列表短一行高）
-                // 之后旧位置仍在新范围里，量的是"放回原处"而不是"夹到底"。
-                const bool scrollable = bar != nullptr && bar->maximum() >= 4;
-                expect(scrollable, "the screenshot list is tall enough to scroll");
-                const int before = scrollable ? bar->maximum() / 2 : 0;
-                if (bar) bar->setValue(before);
-                expect(scrollable && before > 0 && bar->value() == before,
-                       "scroll position moved away from the top");
-                // 一份从盘上没了（成功的删除），另一份仍在（移入回收站失败的那一项）。
-                expect(QFile::remove(extras.value(4)), "remove one selected screenshot");
+                for (const QString &name : {QStringLiteral("Extra-01.png"), QStringLiteral("Extra-02.png")})
+                    if (auto *item = list->item(rowOf(name))) item->setSelected(true);
+                expect(QFile::remove(extras.value(2)), "remove one selected screenshot");
                 dialog.refreshLifecycleBatchFiles(QStringLiteral("screenshots"));
                 app.processEvents();
                 const auto selected = list->selectedItems();
                 expect(selected.size() == 1
-                           && QFileInfo(selected.first()->data(Qt::UserRole).toString()).fileName()
-                                  == QStringLiteral("Extra-03.png"),
+                           && QFileInfo(selected.first()->data(InstanceFilesPage::pathRole()).toString()).fileName()
+                                  == QStringLiteral("Extra-01.png"),
                        "refresh keeps the surviving selection and does not pick another row");
-                // 重列把旧 item 全 `clear()` 掉了，旧行号一律作废：按文件名重找 Alpha 那一行，
-                // 找不到就是断言失败，不许拿 `item()` 的空指针去解引用。
-                const int alphaRow = rowOf(QStringLiteral("Alpha-2026.png"));
-                auto *alphaItem = alphaRow >= 0 ? list->item(alphaRow) : nullptr;
-                expect(alphaItem != nullptr && alphaItem->isHidden()
-                           && search->text() == QStringLiteral("Extra"),
-                       "refresh keeps the search filter and the hidden rows");
-                expect(bar != nullptr && bar->maximum() >= before && bar->value() == before,
-                       "refresh restores the vertical scroll position");
-                // 列表缩到一屏装得下：旧的位置夹到新的最大值以内，不停在旧的数上。
-                for (int index = 0; index < extras.size(); ++index)
-                    if (index != 3) QFile::remove(extras.at(index));
-                dialog.refreshLifecycleBatchFiles(QStringLiteral("screenshots"));
-                app.processEvents();
-                expect(bar != nullptr && bar->value() == 0 && bar->maximum() == 0,
-                       "a shorter list clamps the restored scroll position to the new maximum");
-                // 收尾：补出来的那几张删掉、搜索清掉，后面的用例还看得到原来那两张。
-                QFile::remove(extras.value(3));
-                search->clear();
+                for (const QString &path : extras) QFile::remove(path);
+                list->clearSelection();
                 dialog.refreshLifecycleBatchFiles(QStringLiteral("screenshots"));
                 app.processEvents();
                 expect(list->count() == 2, "the screenshot fixture is back to its original two files");

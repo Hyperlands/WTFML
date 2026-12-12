@@ -81,52 +81,11 @@
 // 第 1 格那个世界设置。头文件那边已经 include 了它（进参是个嵌套类型），
 // 这一句是给"这一份 .cpp 自己用得上它的完整定义"留的。
 #include "WorldSettingsPage.hpp"
+#include "InstanceSettingsDialogInternals.hpp"
 #include "VersionTreeDelegate.hpp"
 
 
 namespace {
-/// 「截图 / Replay / 日志 / 崩溃 / 结构」这几页的列表：普通 QListWidget，但要能把条目
-/// 作为**文件**拖出去（Windows 原生 CF_HDROP）。QListWidget 默认给的内部 mime 外部程序不认。
-class LifecycleFileList : public QListWidget {
-public:
-    using QListWidget::QListWidget;
-
-    /// 压低 sizeHint 的高度（QListWidget 默认 192）。页面是带自动换行说明的滚动区，总高度按各控件的
-    /// sizeHint 算而不是最小高度；上面控件多的页（日志）不压低的话，底下的信息栏会被挤出可视区。
-    void setCompactHeight(int height) {
-        m_compactHeight = height;
-        updateGeometry();
-    }
-    QSize sizeHint() const override {
-        QSize size = QListWidget::sizeHint();
-        if (m_compactHeight > 0) size.setHeight(qMin(size.height(), m_compactHeight));
-        return size;
-    }
-
-protected:
-    QMimeData *mimeData(const QList<QListWidgetItem *> &items) const override {
-        auto *data = new QMimeData;
-        QList<QUrl> urls;
-        for (const QListWidgetItem *item : items) {
-            const QString path = item->data(Qt::UserRole).toString();
-            if (!path.isEmpty() && QFileInfo::exists(path)) urls.append(QUrl::fromLocalFile(path));
-        }
-        data->setUrls(urls);
-        return data;
-    }
-
-    void startDrag(Qt::DropActions supportedActions) override {
-        QListWidget::startDrag(supportedActions);
-        // 外部程序收下之后，Qt 有时不重排这一页（行高/图标缓存），表现为列表空白，
-        // 直到点「刷新」才回来。收尾强制重排 + 重绘一次。
-        doItemsLayout();
-        viewport()->update();
-    }
-
-private:
-    int m_compactHeight = 0;
-};
-
 QStringList lifecycleBatchSuffixes(const QString &key) {
     if (key == QStringLiteral("screenshots"))
         return {QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg")};
@@ -141,15 +100,6 @@ QStringList lifecycleBatchSuffixes(const QString &key) {
 /// 日志、崩溃报告不按后缀判断：目录里的任何文件都能批量操作（旧日志的后缀五花八门）。
 bool lifecycleBatchAnyFile(const QString &key) {
     return key == QStringLiteral("logs") || key == QStringLiteral("crash");
-}
-
-/// 存档页的批量对象是世界文件夹，只做复制和删除，不做移动。
-bool lifecycleBatchWorlds(const QString &key) {
-    return key == QStringLiteral("save");
-}
-
-bool lifecycleBatchEnabled(const QString &key) {
-    return lifecycleBatchAnyFile(key) || !lifecycleBatchSuffixes(key).isEmpty();
 }
 
 /// 随文本内容自动撑高、关掉内部竖滑条的只读文本框（实例迁移计划用，避免与外层表单双滑条）。
@@ -244,11 +194,6 @@ protected:
     }
 };
 
-/// 单击后底下那一格要不要摆信息（只在恰好选中一行时）。
-bool lifecycleInfoBySelection(const QString &key) {
-    return key == QStringLiteral("replay") || key == QStringLiteral("structure")
-        || lifecycleBatchAnyFile(key);
-}
 }  // namespace
 
 bool InstanceSettingsDialog::isLifecycleBatchFile(const QString &key, const QString &path) {
@@ -256,135 +201,117 @@ bool InstanceSettingsDialog::isLifecycleBatchFile(const QString &key, const QStr
     return lifecycleBatchSuffixes(key).contains(QFileInfo(path).suffix(), Qt::CaseInsensitive);
 }
 
-void InstanceSettingsDialog::addLifecycleBatchActions(const QString &key, QListWidget *list,
-                                                       QVBoxLayout *layout, QLineEdit *search) {
-    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    auto *toolbar = new QWidget;
-    toolbar->setObjectName(QStringLiteral("instanceLifecycleBatch_%1").arg(key));
-    // 按钮按文字宽度排列。空间不足时换行，由外层布局按 heightForWidth 留出高度。
-    auto *layoutRow = new QHBoxLayout(toolbar);
-    layoutRow->setContentsMargins(0, 0, 0, 0);
-    layoutRow->setSpacing(8);
-    auto *row = new FlowLayout(8, 8);
-    layoutRow->addLayout(row, 1);
-    const auto button = [toolbar, row, &key](const QString &name, const QString &text) {
-        auto *result = new QPushButton(text, toolbar);
-        result->setObjectName(QStringLiteral("instanceLifecycleBatch%1_%2").arg(name, key));
-        result->setAutoDefault(false);
-        Theme::markButton(result, Theme::ButtonKind::Neutral);
-        row->addWidget(result);
-        return result;
-    };
-    auto *all = button(QStringLiteral("All"), tr("全选"));
-    auto *invert = button(QStringLiteral("Invert"), tr("反选"));
-    auto *clear = button(QStringLiteral("Clear"), tr("清除选择"));
-    auto *copy = button(QStringLiteral("Copy"), tr("复制到…"));
-    auto *move = button(QStringLiteral("Move"), tr("移动到…"));
-    auto *remove = button(QStringLiteral("Remove"), tr("删除"));
-    Theme::markButton(remove, Theme::ButtonKind::Danger);
-    auto *count = new QLabel(toolbar);
-    count->setObjectName(QStringLiteral("instanceLifecycleBatchCount_%1").arg(key));
-    count->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    count->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-    layoutRow->addWidget(count);
-    if (qobject_cast<InstanceFilesPage *>(layout->parentWidget()) != nullptr) {
-        layout->addWidget(toolbar);
-    } else {
-        Theme::addScrollGutterAligned(layout, toolbar);
+void InstanceSettingsDialog::requestLifecycleBatch(const QString &key, const QStringList &paths,
+                                                   LifecycleBatchAction action) {
+    // 确认框（`InlineMessage::question`）、落盘和重列全在 `lifecycleBatchRequested` 那一发的
+    // **嵌套事件循环**里：期间再按一次不重发同一批。选择**不在这里清** —— 用户在确认框上点
+    // 「取消」时原来的选择得还在（issue #26）。
+    if (m_lifecycleBatchPending) return;
+    QStringList eligible;
+    for (const QString &path : paths) {
+        const QFileInfo info(path);
+        if (key == QStringLiteral("save") ? info.isDir() : (!info.isDir() && isLifecycleBatchFile(key, path)))
+            eligible.append(path);
     }
+    if (eligible.isEmpty()) return;
+    const QPointer<InstanceSettingsDialog> alive(this);
+    m_lifecycleBatchPending = true;
+    emit lifecycleBatchRequested(key, eligible, action);
+    if (alive) m_lifecycleBatchPending = false;
+}
 
-    if (lifecycleBatchWorlds(key)) {
-        move->hide();  // 存档页没有「移动」：隐藏后 FlowLayout 自动跳过，其余按钮自然排布不留空位
-    }
-    const auto eligible = [key](const QListWidgetItem *item) {
-        if (item->isHidden() || !item->flags().testFlag(Qt::ItemIsSelectable)) return false;
-        const QString path = item->data(InstanceFilesPage::pathRole()).toString();
-        if (lifecycleBatchWorlds(key)) return item->data(InstanceFilesPage::isDirRole()).toBool() && !path.isEmpty();
-        return !item->data(InstanceFilesPage::isDirRole()).toBool() && isLifecycleBatchFile(key, path);
+void InstanceSettingsDialog::setupLifecycleFiles(const QString &key, InstanceFilesPage *files) {
+    const auto byTime = [](QList<InstanceFilesPage::ListedFile> &listed) {
+        std::sort(listed.begin(), listed.end(), [](const auto &a, const auto &b) {
+            return a.info.lastModified() > b.info.lastModified();
+        });
     };
-    const auto selectedPaths = [list, eligible] {
-        QStringList paths;
-        for (const auto *item : list->selectedItems()) {
-            if (eligible(item))
-                paths.append(item->data(InstanceFilesPage::pathRole()).toString());
-        }
-        return paths;
+    const auto filesIn = [](const QString &dir, const QStringList &suffixes) {
+        QStringList filters;
+        for (const QString &suffix : suffixes) filters.append(QStringLiteral("*.") + suffix);
+        return dir.isEmpty() ? QFileInfoList() : QDir(dir).entryInfoList(filters, QDir::Files);
     };
-    // 这一发请求还在跑没跑完。确认框（`InlineMessage::question`）、落盘和重列全在
-    // `lifecycleBatchRequested` 那一发的**嵌套事件循环**里，那期间工具条整排灰着：
-    // 后面再点一次「删除」点不动，同一批不会被发第二遍。旧写法是发请求前先
-    // `list->clearSelection()`，靠"选择没了 ⇒ 这三颗按不动"来防重复提交 —— 代价是用户
-    // 在确认框上点「取消」时，原来的选择也一起没了（issue #26 那条 bug）。
-    auto pending = std::make_shared<bool>(false);
-    const auto update = [list, eligible, selectedPaths, all, invert, clear, copy, move, remove, count,
-                         pending] {
-        if (*pending) return;  // 在飞：按钮的可用性由 request() 说了算，别在这里抢回来
-        bool any = false;
-        for (int row = 0; row < list->count() && !any; ++row) any = eligible(list->item(row));
-        const qsizetype selected = selectedPaths().size();
-        all->setEnabled(any);
-        invert->setEnabled(any);
-        clear->setEnabled(list->selectionModel()->hasSelection());
-        for (auto *action : {copy, move, remove}) action->setEnabled(selected > 0);
-        count->setText(tr("已选 %1 项").arg(selected));
-    };
-    const auto select = [list, eligible](bool reverse) {
-        QItemSelection selection;
-        for (int row = 0; row < list->count(); ++row) {
-            const auto *item = list->item(row);
-            if (eligible(item) && (!reverse || !item->isSelected())) {
-                const auto index = list->model()->index(row, 0);
-                selection.append(QItemSelectionRange(index));
+    if (key == QStringLiteral("screenshots")) {
+        // 截图的图标位按 16:9 放宽（行高不变），缩略图在后台线程解。
+        files->setIconSlot(QSize(57, 32));
+        files->setFileLister([this, filesIn, byTime] {
+            ++m_lifecycleThumbGeneration;
+            QList<InstanceFilesPage::ListedFile> listed;
+            for (const QFileInfo &info : filesIn(m_fileDirs.value(QStringLiteral("screenshots")),
+                                                 lifecycleBatchSuffixes(QStringLiteral("screenshots")))) {
+                const QSize pixels = QImageReader(info.absoluteFilePath()).size();
+                listed.append({info, pixels.isValid() ? QStringLiteral("%1×%2").arg(pixels.width()).arg(pixels.height())
+                                                      : QString()});
+                requestLifecycleThumb(info.absoluteFilePath());
             }
-        }
-        list->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
-    };
-    connect(all, &QPushButton::clicked, toolbar, [select] { select(false); });
-    connect(invert, &QPushButton::clicked, toolbar, [select] { select(true); });
-    connect(clear, &QPushButton::clicked, list, &QListWidget::clearSelection);
-    // NOTE: 选择**不在这里清**。清掉之后用户在确认框上点「取消」，那一批选择就回不来了
-    // （见 issue #26）；要防的是"请求在飞时再点一次"，那件事交给下面这一整排禁用。
-    const auto request = [this, key, toolbar, selectedPaths, pending, all, invert, clear, copy,
-                          move, remove, update](LifecycleBatchAction action) {
-        const QPointer<QWidget> alive(toolbar);
-        if (*pending) return;
-        const auto paths = selectedPaths();
-        if (paths.isEmpty()) return;
-        *pending = true;
-        for (auto *button : {all, invert, clear, copy, move, remove}) button->setEnabled(false);
-        emit lifecycleBatchRequested(key, paths, action);
-        // 这一发可能在嵌套事件循环里把整页收了（用户切实例 / 关窗）：那样工具条已经跟着
-        // 销毁，收尾这两句不能再碰它。
-        if (!alive) return;
-        *pending = false;
-        update();
-    };
-    connect(copy, &QPushButton::clicked, toolbar, [request] { request(LifecycleBatchAction::Copy); });
-    connect(move, &QPushButton::clicked, toolbar, [request] { request(LifecycleBatchAction::Move); });
-    connect(remove, &QPushButton::clicked, toolbar, [request] { request(LifecycleBatchAction::Remove); });
-
-    auto *updateTimer = new QTimer(toolbar);
-    updateTimer->setSingleShot(true);
-    connect(updateTimer, &QTimer::timeout, toolbar, update);
-    const auto scheduleUpdate = [updateTimer] { updateTimer->start(0); };
-    connect(list, &QListWidget::itemSelectionChanged, toolbar, update);
-    connect(list->model(), &QAbstractItemModel::rowsInserted, toolbar, scheduleUpdate);
-    connect(list->model(), &QAbstractItemModel::rowsRemoved, toolbar, scheduleUpdate);
-    connect(list->model(), &QAbstractItemModel::modelReset, toolbar, scheduleUpdate);
-    if (search) connect(search, &QLineEdit::textChanged, toolbar, scheduleUpdate);
-    update();
+            byTime(listed);
+            return listed;
+        });
+    } else if (key == QStringLiteral("replay")) {
+        files->setFileLister([this, filesIn, byTime] {
+            QList<InstanceFilesPage::ListedFile> listed;
+            for (const QFileInfo &info : filesIn(m_fileDirs.value(QStringLiteral("replay")),
+                                                 lifecycleBatchSuffixes(QStringLiteral("replay"))))
+                listed.append({info});
+            byTime(listed);
+            return listed;
+        });
+    } else if (key == QStringLiteral("structure")) {
+        // 各个世界的 generated/**/structures/*.nbt；说明那一位写它属于哪个世界。
+        files->setFileLister([this, byTime] {
+            QList<InstanceFilesPage::ListedFile> listed;
+            const QString root = m_fileDirs.value(QStringLiteral("save"));
+            if (root.isEmpty()) return listed;
+            for (const QFileInfo &world : QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                const QString generated = world.absoluteFilePath() + QStringLiteral("/generated");
+                QDirIterator it(generated, {QStringLiteral("*.nbt")}, QDir::Files, QDirIterator::Subdirectories);
+                while (it.hasNext()) {
+                    it.next();
+                    if (QDir(generated).relativeFilePath(it.filePath()).contains(QStringLiteral("/structures/")))
+                        listed.append({it.fileInfo(), world.fileName()});
+                }
+            }
+            byTime(listed);
+            return listed;
+        });
+    } else if (key == QStringLiteral("logs")) {
+        // 游戏日志和崩溃报告合成一页，两颗带条数的筛选片分开看。
+        files->setSourceFilters({tr("游戏日志"), tr("崩溃报告")}, {tr("暂无游戏日志"), tr("暂无崩溃报告")});
+        files->setFileLister([this, byTime] {
+            QList<InstanceFilesPage::ListedFile> listed;
+            const QStringList dirs{m_fileDirs.value(QStringLiteral("logs")), m_fileDirs.value(QStringLiteral("crash"))};
+            for (int source = 0; source < dirs.size(); ++source) {
+                if (dirs.at(source).isEmpty()) continue;
+                for (const QFileInfo &info : QDir(dirs.at(source)).entryInfoList(QDir::Files))
+                    listed.append({info, QString(), source});
+            }
+            byTime(listed);
+            return listed;
+        });
+    }
+    // 双击 / 回车：日志在启动器内的查看器里开（认 gzip），其余交给系统默认程序。
+    connect(files, &InstanceFilesPage::activateRequested, this, [this, key](const QString &path, bool isDir) {
+        if (isDir || path.isEmpty()) return;
+        if (key == QStringLiteral("logs")) emit openLogFileRequested(path);
+        else emit openInstanceFileRequested(path);
+    });
 }
 
 void InstanceSettingsDialog::refreshLifecycleBatchFiles(const QString &key) {
-    if (key == QStringLiteral("schematic") || key == QStringLiteral("save")) {
-        if (auto *files = m_filesPages.value(key)) files->refresh();
-    } else {
+    if (key == QStringLiteral("worldbackup")) {
         refreshLifecycleFiles(key);
+    } else if (auto *files = m_filesPages.value(key == QStringLiteral("crash") ? QStringLiteral("logs") : key)) {
+        files->refresh();
     }
 }
 
 /// 「创作工具 / 维护」那几页里**的一页**。第一次切过去才跑（见 ensurePage()）。
 void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
+    // 截图 / 回放 / 结构 / 日志的列表和模组页同一套（InstanceFilesPage）。
+    if (isLifecycleFilesKey(key)) {
+        buildFilePage(key);
+        return;
+    }
     // 有两页是**从别的页里搬按钮**过来的（见下面那几处 `buttonRow({findChild…})`）：
     // 那几颗按钮得先在原来那一页里建出来 —— 页是懒建的，没建就是 nullptr，搬过来的是个洞。
     if (key == QStringLiteral("diagnosis")) {
@@ -415,12 +342,6 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             if (scrollFormPage) layout->addWidget(widget, 0, alignment);
             else Theme::addScrollGutterAligned(layout, widget, alignment);
         };
-        auto *title = new QLabel(pageText(key), page);
-        QFont font = title->font();
-        font.setBold(true);
-        font = Theme::textFont(font, Theme::TextRole::Heading);
-        title->setFont(font);
-        addStaticWidget(title);
         const auto hint = [addStaticWidget, page](const QString &text) {
             auto *label = new QLabel(text, page);
             label->setWordWrap(true);
@@ -468,10 +389,10 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             }
         };
         if (key == QStringLiteral("operationsmenu")) {
-            const auto section = [page, layout](const QString &text) {
-                auto *heading = new QLabel(text, page);
-                QFont font = heading->font(); font.setBold(true); heading->setFont(font);
-                layout->addWidget(heading);
+            bool firstSection = true;
+            const auto section = [page, layout, &firstSection](const QString &text) {
+                layout->addWidget(InstanceSettingsDialogInternals::overviewSection(text, page, firstSection));
+                firstSection = false;
             };
             section(tr("备份与恢复"));
             buttonRow({findChild<QPushButton *>(createSnapshotButtonName()),
@@ -493,129 +414,6 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             section(tr("删除实例"));
             buttonRow({findChild<QPushButton *>(deleteButtonName())});
             layout->addStretch(1);
-            return;
-        }
-        const bool browse = key == QStringLiteral("screenshots") || key == QStringLiteral("replay")
-                            || key == QStringLiteral("logs") || key == QStringLiteral("crash")
-                            || key == QStringLiteral("structure");
-        if (browse) {
-            if (key == QStringLiteral("logs") || key == QStringLiteral("crash")) {
-                // 两页之间切换视图 = 分段条（和服务端设置「编辑存档 / 备份」同一个出处），
-                // 容器外高 inputHeight，旁边的「刷新」是普通动作按钮，竖直居中后看得见的底齐平。
-                auto *row = new QWidget(page);
-                row->setObjectName(QStringLiteral("instanceLogViewRow"));
-                auto *rowLayout = new QHBoxLayout(row);
-                rowLayout->setContentsMargins(0, 0, 0, 0);
-                rowLayout->setSpacing(8);
-                auto *segments = new QWidget(row);
-                segments->setObjectName(QStringLiteral("instanceLogViewSegments"));
-                auto *segmentLayout = new QHBoxLayout(segments);
-                segmentLayout->setContentsMargins(3, 3, 3, 3);
-                segmentLayout->setSpacing(2);
-                auto *log = new QPushButton(tr("游戏日志"), segments);
-                auto *crash = new QPushButton(tr("崩溃报告"), segments);
-                segmentLayout->addWidget(log);
-                segmentLayout->addWidget(crash);
-                Theme::markSegmented(segments, {log, crash});
-                log->setChecked(key == QStringLiteral("logs"));
-                crash->setChecked(key == QStringLiteral("crash"));
-                connect(log, &QPushButton::clicked, this, [this] { showPage(QStringLiteral("logs")); });
-                connect(crash, &QPushButton::clicked, this, [this] { showPage(QStringLiteral("crash")); });
-                // 刷新和两档同一行：900×590 下这一页纵向很紧，单独一行会把底下的信息栏挤出可视区。
-                auto *refresh = new QPushButton(tr("刷新"), row);
-                Theme::markRefreshButton(refresh);  // F5 认它
-                Theme::markButton(refresh, Theme::ButtonKind::Neutral);
-                connect(refresh, &QPushButton::clicked, this, [this, key]() { refreshLifecycleFiles(key); });
-                rowLayout->addWidget(segments);
-                rowLayout->addWidget(refresh);
-                rowLayout->addStretch(1);
-                addStaticWidget(row);
-            }
-            hint(key == QStringLiteral("structure")
-                     ? tr("存档 generated 目录中的结构文件。双击打开，右键打开目录。")
-                 : lifecycleBatchAnyFile(key)
-                     ? tr("按修改时间从新到旧。单击查看信息，双击在启动器内打开，右键打开目录。")
-                     : tr("按修改时间从新到旧。双击打开，右键打开目录。"));
-            if (!lifecycleBatchAnyFile(key)) {
-                auto *refresh = action(tr("刷新"), [this, key]() { refreshLifecycleFiles(key); });
-                Theme::markRefreshButton(refresh);  // F5 认它
-            }
-            auto *search = MainWindowPageLayout::makeSearchEdit(page, QStringLiteral("instanceLifecycleSearch_%1").arg(key),
-                                                                tr("搜索文件名或路径（空格分隔多个关键词）"));
-            addStaticWidget(search);
-            auto *result = new QLabel(page);
-            result->setObjectName(QStringLiteral("instanceLifecycleResult_%1").arg(key));
-            addStaticWidget(result);
-            auto *list = new LifecycleFileList(page);
-            // 行高一致（每行都是"文件名 + 换行 + 时间 / 大小"两行字，截图那一页还都带同一尺寸的图标）
-            // ⇒ 让控件别再一行一问样式和字形：设计盘点里「日志」页那 97 ms 的重画全花在
-            // `sizeFromContents` → 字体排版上。行代理照旧（`ui/DesignDefaults` 那一层挂在
-            // 控件上，跟行高怎么算没关系）。
-            list->setUniformItemSizes(true);
-            list->setSelectionMode(QAbstractItemView::ExtendedSelection);
-            list->setDragEnabled(true);
-            list->setDragDropMode(QAbstractItemView::DragOnly);
-            list->setDefaultDropAction(Qt::CopyAction);
-            list->setObjectName(QStringLiteral("instanceLifecycleFiles_%1").arg(key));
-            list->setIconSize(QSize(96, 64));
-            list->setContextMenuPolicy(Qt::CustomContextMenu);
-            ItemViewContextMenu::install(list);  // 菜单键 / Shift+F10：弹在当前行
-            const bool batch = lifecycleBatchEnabled(key);
-            if (batch) addLifecycleBatchActions(key, list, layout, search);
-            // 900×590 下批量工具条可能换行，列表仍需给信息栏留出位置，
-            // 不然点一行后信息栏被推到滚动区下面看不见。
-            if (lifecycleBatchAnyFile(key)) {
-                list->setMinimumHeight(96);
-                list->setCompactHeight(112);
-            }
-            Theme::applyViewportScrollGutter(list);
-            layout->addWidget(list, 1);
-            m_lifecycleLists.insert(key, list);
-            if (key == QStringLiteral("replay") || key == QStringLiteral("structure")
-                || lifecycleBatchAnyFile(key)) {
-                auto *info = new QLabel(page);
-                info->setObjectName(lifecycleInfoLabelName(key));
-                info->setWordWrap(true);
-                info->setTextInteractionFlags(Qt::TextSelectableByMouse);
-                // 比正文浅一档 —— 和 InstanceFilesPage::makeSecondary() 同一个口径
-                // （`QPalette::PlaceholderText` 是全仓唯一那个"次要文字"色）。
-                QPalette infoPalette = info->palette();
-                infoPalette.setColor(QPalette::WindowText,
-                                     infoPalette.color(QPalette::PlaceholderText));
-                info->setPalette(infoPalette);
-                info->setVisible(false);
-                addStaticWidget(info);
-                m_lifecycleInfo.insert(key, info);
-                auto *timer = new QTimer(info);
-                timer->setSingleShot(true);
-                timer->setInterval(150);
-                connect(timer, &QTimer::timeout, this, [this, key] {
-                    const QString path = m_lifecycleInfoPath.value(key);
-                    if (!path.isEmpty()) emit lifecycleFileInfoRequested(key, path);
-                });
-                m_lifecycleInfoTimers.insert(key, timer);
-                connect(list, &QListWidget::currentItemChanged, this,
-                        [this, key] { updateLifecycleInfo(key); });
-                if (batch) connect(list, &QListWidget::itemSelectionChanged, this,
-                                   [this, key] { updateLifecycleInfo(key); });
-            }
-            connect(search, &QLineEdit::textChanged, this,
-                    [this, key, list, batch] {
-                        if (batch) list->clearSelection();
-                        filterLifecycleFiles(key);
-                    });
-            connect(list, &QListWidget::itemActivated, this, [this, key](QListWidgetItem *item) {
-                const QString path = item->data(Qt::UserRole).toString();
-                if (path.isEmpty()) return;
-                if (lifecycleBatchAnyFile(key)) emit openLogFileRequested(path);
-                else emit openInstanceFileRequested(path);
-            });
-            connect(list, &QListWidget::customContextMenuRequested, this, [this, list](const QPoint &point) {
-                if (auto *item = list->itemAt(point)) {
-                    const QString path = item->data(Qt::UserRole).toString();
-                    if (!path.isEmpty()) emit openInstanceFolderRequested(QFileInfo(path).absolutePath());
-                }
-            });
             return;
         }
         if (key == QStringLiteral("worldbackup")) {
@@ -820,193 +618,23 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
 }
 
 void InstanceSettingsDialog::refreshLifecycleFiles(const QString &key) {
-    QElapsedTimer refreshClock;
-    refreshClock.start();
-    // 重列一次 = 新的一代：上一份列表排出去的缩略图回来了也不许往这一份里塞。
-    // 只有截图页在排缩略图，别的页重列不该把截图那几发作废（它们回来照样进缓存）。
-    if (key == QStringLiteral("screenshots")) {
-        ++m_lifecycleThumbGeneration;
-    }
+    // 只剩「世界备份」那张世界列表（其余几页是 InstanceFilesPage，自己列）。
     auto *list = m_lifecycleLists.value(key);
-    if (list == nullptr) return;
-    // 重列整张表会把滚动位置和选择一起抹掉。删掉的那几条本来就不该再出现；**留在盘上的**
-    // （移入回收站失败的那几项、复制 / 移动之后原件还在的那些）按路径选回去，用户眼前
-    // 那份滚动位置也放回来（列表变短就夹到新的最大值以内）。
-    QScrollBar *scroll = list->verticalScrollBar();
-    const int scrollBefore = scroll != nullptr ? scroll->value() : 0;
-    QSet<QString> selectedBefore;
-    for (const auto *item : list->selectedItems())
-        selectedBefore.insert(item->data(Qt::UserRole).toString());
+    if (list == nullptr || key != QStringLiteral("worldbackup")) return;
+    const QString current = list->currentItem() != nullptr ? list->currentItem()->data(Qt::UserRole).toString()
+                                                           : QString();
     list->clear();
-    const QString root = m_fileDirs.value(key == QStringLiteral("structure") || key == QStringLiteral("worldbackup")
-                                             ? QStringLiteral("save") : key);
-    QFileInfoList files;
-    if (!root.isEmpty() && QDir(root).exists()) {
-        if (key == QStringLiteral("worldbackup")) {
-            files = QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time);
-        } else if (key == QStringLiteral("structure")) {
-            for (const QFileInfo &world : QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-                const QString generated = world.absoluteFilePath() + QStringLiteral("/generated");
-                QDirIterator it(generated, {QStringLiteral("*.nbt")}, QDir::Files, QDirIterator::Subdirectories);
-                while (it.hasNext()) {
-                    it.next();
-                    if (QDir(generated).relativeFilePath(it.filePath()).contains(QStringLiteral("/structures/")))
-                        files.append(it.fileInfo());
-                }
-            }
-        } else {
-            QStringList filters;
-            for (const QString &suffix : lifecycleBatchSuffixes(key))
-                filters.append(QStringLiteral("*.") + suffix);
-            files = QDir(root).entryInfoList(filters, QDir::Files, QDir::Time);
-        }
-    }
-    std::sort(files.begin(), files.end(), [](const QFileInfo &a, const QFileInfo &b) {
-        return a.lastModified() > b.lastModified();
-    });
-    for (const QFileInfo &file : files) {
-        QStringList details{file.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"))};
-        if (key == QStringLiteral("screenshots")) {
-            QImageReader reader(file.absoluteFilePath());
-            const QSize pixels = reader.size();
-            // 截图也是**盘上的文件**（实例 / 存档跟着分享走的时候能带进来）：头里写得
-            // 荒唐就不解 —— 8K 截图是 33 MP，这里留到 64 MP。
-            constexpr int kMaxSide = 16384;
-            constexpr qint64 kMaxPixels = 64LL * 1024 * 1024;
-            const bool oversized =
-                pixels.isValid() && pixels.width() > 0 && pixels.height() > 0
-                && (pixels.width() > kMaxSide || pixels.height() > kMaxSide
-                    || qint64(pixels.width()) * pixels.height() > kMaxPixels);
-            if (pixels.isValid()) {
-                details << QStringLiteral("%1×%2").arg(pixels.width()).arg(pixels.height());
-                if (!oversized) {
-                    reader.setScaledSize(pixels.scaled(QSize(96, 64), Qt::KeepAspectRatio));
-                }
-            }
-            // 尺寸读不出来也照样试着解一张缩略图（有些 PNG 的头信息坏了，数据还能读）。
-            // NOTE: 但"头里写得荒唐"的那一份不在此列 —— 那种读一次就是几个 G。
-            // 缩略图**在后台线程解**（`requestLifecycleThumb()`），这一趟只排请求。
-            details << InstanceFilesPage::formatSize(file.size());
-            auto *item = new QListWidgetItem(
-                file.fileName() + QLatin1Char('\n') + details.join(QStringLiteral(" / ")),
-                list);
-            item->setData(Qt::UserRole, file.absoluteFilePath());
-            item->setToolTip(file.absoluteFilePath());
-            // 透明占位图：让这一行的几何**按"有图"算**。图回来只换图标内容，行高不跳。
-            QPixmap placeholder(list->iconSize());
-            placeholder.fill(Qt::transparent);
-            item->setIcon(placeholder);
-            requestLifecycleThumb(file.absoluteFilePath());
-            continue;
-        }
-        details << InstanceFilesPage::formatSize(file.size());
+    const QString root = m_fileDirs.value(QStringLiteral("save"));
+    if (root.isEmpty() || !QDir(root).exists()) return;
+    for (const QFileInfo &world : QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
         auto *item = new QListWidgetItem(
-            file.fileName() + QLatin1Char('\n') + details.join(QStringLiteral(" / ")), list);
-        item->setData(Qt::UserRole, file.absoluteFilePath());
-        item->setToolTip(file.absoluteFilePath());
+            world.fileName() + QLatin1Char('\n') + world.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"))
+                + QStringLiteral(" / ") + InstanceFilesPage::formatSize(world.size()),
+            list);
+        item->setData(Qt::UserRole, world.absoluteFilePath());
+        item->setToolTip(world.absoluteFilePath());
+        if (world.absoluteFilePath() == current) list->setCurrentItem(item);
     }
-    if (files.isEmpty()) {
-        auto *item = new QListWidgetItem(tr("暂无文件"), list);
-        item->setFlags(Qt::NoItemFlags);
-    }
-    filterLifecycleFiles(key);
-    // 按**路径**把选择还回去：只认新表里真有的、而且没被搜索挡住的那些；删掉的不会
-    // 顺带"补"成别的行（不按行号回退）。
-    if (!selectedBefore.isEmpty()) {
-        for (int row = 0; row < list->count(); ++row) {
-            auto *item = list->item(row);
-            if (item->isHidden() || !item->flags().testFlag(Qt::ItemIsSelectable)) continue;
-            if (selectedBefore.contains(item->data(Qt::UserRole).toString())) item->setSelected(true);
-        }
-    }
-    if (scroll != nullptr && scrollBefore > 0) {
-        // 立刻放一次（表短了就先夹住），再在事件循环里放一次：QListView 的滚动范围要等
-        // 它自己排完版才是新那一份（offscreen 下尤其明显）。这句先排一次版，别让下面的
-        // 夹取读到上一份表的旧最大值。停在顶上（0）时没有要还的位置，不排这一趟版。
-        list->doItemsLayout();
-        scroll->setValue(qMin(scrollBefore, scroll->maximum()));
-        QTimer::singleShot(0, list, [scroll, scrollBefore] {
-            scroll->setValue(qMin(scrollBefore, scroll->maximum()));
-        });
-    }
-    // 重列之后选中项可能已经没了（`clear()` 不一定发 currentItemChanged）——
-    // 和 InstanceFilesPage::rebuildRows() 一样，收尾再对一次，别让旧的一句留在底下。
-    updateLifecycleInfo(key);
-    if (refreshClock.elapsed() > 60)
-        qInfo() << "[UI timing] lifecycle page refresh" << key << files.size() << "files,"
-                << refreshClock.elapsed() << "ms";
-}
-
-void InstanceSettingsDialog::filterLifecycleFiles(const QString &key) {
-    auto *list = m_lifecycleLists.value(key);
-    if (list == nullptr) return;
-    auto *search = list->parentWidget()->findChild<QLineEdit *>(
-        QStringLiteral("instanceLifecycleSearch_%1").arg(key));
-    if (search == nullptr) return; // 世界备份列表使用独立交互，不参与文件筛选。
-    const QStringList terms = search->text().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    int total = 0;
-    int matches = 0;
-    for (int row = 0; row < list->count(); ++row) {
-        auto *item = list->item(row);
-        const QString path = item->data(Qt::UserRole).toString();
-        if (path.isEmpty()) continue;
-        ++total;
-        const bool match = std::all_of(terms.cbegin(), terms.cend(), [&path](const QString &term) {
-            return path.contains(term, Qt::CaseInsensitive);
-        });
-        item->setHidden(!match);
-        if (match) ++matches;
-    }
-    if (auto *result = list->parentWidget()->findChild<QLabel *>(
-            QStringLiteral("instanceLifecycleResult_%1").arg(key))) {
-        result->setText(total == 0 ? tr("暂无文件")
-            : matches == 0 ? tr("未找到匹配文件（共 %1 个）").arg(total)
-                           : tr("显示 %1 / %2 个文件").arg(matches).arg(total));
-    }
-}
-
-void InstanceSettingsDialog::updateLifecycleInfo(const QString &key) {
-    auto *label = m_lifecycleInfo.value(key);
-    if (label == nullptr) return;
-    auto *list = m_lifecycleLists.value(key);
-    QString path;
-    if (list != nullptr) {
-        if (lifecycleInfoBySelection(key)) {
-            const auto selected = list->selectedItems();
-            if (selected.size() == 1 && !selected.first()->isHidden())
-                path = selected.first()->data(Qt::UserRole).toString();
-        } else if (list->currentItem() != nullptr) {
-            path = list->currentItem()->data(Qt::UserRole).toString();
-        }
-    }
-    if (path.isEmpty()) {
-        // 没选中 / 只选中了「暂无文件」那一格 ⇒ 那一格整颗收起来，别摆个空行。
-        if (auto *timer = m_lifecycleInfoTimers.value(key)) timer->stop();
-        m_lifecycleInfoPath.remove(key);
-        label->clear();
-        label->setToolTip(QString());
-        label->setVisible(false);
-        return;
-    }
-    if (path == m_lifecycleInfoPath.value(key)) return; // 同一行：正在读 / 已经读好了
-    if (auto *timer = m_lifecycleInfoTimers.value(key)) timer->stop();
-    m_lifecycleInfoPath.insert(key, path);
-    label->setText(lifecycleInfoPendingText());
-    label->setToolTip(QString());
-    label->setVisible(true);
-    if (auto *timer = m_lifecycleInfoTimers.value(key)) timer->start();
-}
-
-void InstanceSettingsDialog::setLifecycleInfoText(const QString &key, const QString &path,
-                                                  const QString &text, const QString &toolTip) {
-    auto *label = m_lifecycleInfo.value(key);
-    if (label == nullptr) return;
-    // 答案自带"讲的是哪一条" —— 用户已经翻到别的行上时，这一发就是过期的（同一口径
-    // 见 InstanceFilesPage::setInfoText()）。
-    if (path != m_lifecycleInfoPath.value(key)) return;
-    label->setText(text);
-    label->setToolTip(toolTip);
-    label->setVisible(!text.isEmpty());
 }
 
 void InstanceSettingsDialog::setDiagnosisText(const QString &text) {
@@ -1322,24 +950,22 @@ void InstanceSettingsDialog::updateTransferApplyState(const QString &key) {
     }
 }
 void InstanceSettingsDialog::requestLifecycleThumb(const QString &path) {
-    QListWidget *list = m_lifecycleLists.value(QStringLiteral("screenshots"));
-    if (list == nullptr || path.isEmpty()) return;
+    if (path.isEmpty()) return;
     const QFileInfo info(path);
     // `路径|大小|修改时间`：同一个路径换了另一张图时后两位会变。
     const QString key = path + QLatin1Char('|') + QString::number(info.size()) +
                         QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
-    const auto apply = [list, path](const QImage &image) {
+    // 图标位是 57×32（16:9），按两倍像素解，高分屏上不糊。
+    constexpr qreal kThumbDpr = 2.0;
+    const auto apply = [this, path](const QImage &image) {
         if (image.isNull()) return;
-        for (int row = 0; row < list->count(); ++row) {
-            QListWidgetItem *item = list->item(row);
-            if (item != nullptr && item->data(Qt::UserRole).toString() == path) {
-                item->setIcon(QPixmap::fromImage(image));
-                return;
-            }
-        }
+        QPixmap pixmap = QPixmap::fromImage(image);
+        pixmap.setDevicePixelRatio(kThumbDpr);
+        if (auto *files = m_filesPages.value(QStringLiteral("screenshots"))) files->setIconForPath(path, pixmap);
     };
     if (const auto hit = m_lifecycleThumbCache.constFind(key); hit != m_lifecycleThumbCache.constEnd()) {
-        apply(*hit);
+        // 列表正在重列（lister 里）：等这一趟摆完再上图。
+        QTimer::singleShot(0, this, [apply, image = *hit] { apply(image); });
         return;
     }
     const quint64 generation = m_lifecycleThumbGeneration;
@@ -1349,7 +975,7 @@ void InstanceSettingsDialog::requestLifecycleThumb(const QString &path) {
         const QImage image = watcher->result();
         watcher->deleteLater();
         if (image.isNull()) return;
-        // 缓存按张数封顶：一页几十张 96×64 的缩略图很小，但换实例换文件夹会一直攒。
+        // 缓存按张数封顶：一页几十张缩略图很小，但换实例换文件夹会一直攒。
         if (m_lifecycleThumbCache.size() >= 512) m_lifecycleThumbCache.clear();
         m_lifecycleThumbCache.insert(key, image);
         // 这一页已经重列过 / 换过页：图照样进缓存，只是不再往现在这份列表里塞。
@@ -1369,9 +995,8 @@ void InstanceSettingsDialog::requestLifecycleThumb(const QString &path) {
                 qint64(pixels.width()) * pixels.height() > kMaxPixels) {
                 return QImage();
             }
-            reader.setScaledSize(pixels.scaled(QSize(96, 64), Qt::KeepAspectRatio));
+            reader.setScaledSize(pixels.scaled(QSize(114, 64), Qt::KeepAspectRatio));
         }
         return reader.read();
     }));
 }
-

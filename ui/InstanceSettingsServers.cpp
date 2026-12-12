@@ -85,24 +85,27 @@ void InstanceSettingsDialog::updateServerSelectionActions() {
     if (m_serverEdit == nullptr || m_serverJoin == nullptr || m_serverDelete == nullptr) {
         return;
     }
-    const bool hasRow = selectedServerItem() != nullptr;
+    const auto selected = selectedServerItems();
+    // 「加入」「编辑」只对一台有意义：多选时灰着。
+    const bool single = selected.size() == 1;
+    if (m_serverActionStack != nullptr) m_serverActionStack->setCurrentIndex(selected.isEmpty() ? 0 : 1);
+    if (m_serverSelectionCount != nullptr) m_serverSelectionCount->setText(tr("已选 %1 项").arg(selected.size()));
     if (m_serverFavorite) {
-        const bool favorite = hasRow && m_serverFavorites.contains(
-            selectedServerItem()->data(1, MainWindowUI::serverAddressRole()).toString());
-        m_serverFavorite->setEnabled(hasRow);
-        m_serverFavorite->setChecked(favorite);
-        m_serverFavorite->setText(favorite ? tr("取消收藏") : tr("收藏服务器"));
+        bool allFavorite = !selected.isEmpty();
+        for (const auto *item : selected)
+            allFavorite = allFavorite && m_serverFavorites.contains(item->data(1, MainWindowUI::serverAddressRole()).toString());
+        m_serverFavorite->setEnabled(!selected.isEmpty());
+        m_serverFavorite->setText(allFavorite ? tr("取消收藏") : tr("收藏"));
     }
     // 「添加」**不在这儿** —— 它不依赖选中行（要加的那一台还没出现在表里），常亮。
-    m_serverEdit->setEnabled(hasRow);
-    m_serverDelete->setEnabled(!selectedServerItems().isEmpty());
-    m_serverJoin->setEnabled(hasRow);
-    // 灰着的时候悬停提示换成"先说清为什么灰"—— 一颗点不动的按钮上写着"改选中的那一台
-    // 的名字和地址"，用户会以为自己点错了地方。
-    m_serverEdit->setToolTip(hasRow ? serverEditTip() : serverSelectFirstHint());
+    m_serverEdit->setEnabled(single);
+    m_serverDelete->setEnabled(!selected.isEmpty());
+    m_serverJoin->setEnabled(single);
+    // 灰着的时候悬停提示换成"先说清为什么灰"。
+    m_serverEdit->setToolTip(single ? serverEditTip() : serverSelectFirstHint());
     m_serverDelete->setToolTip(m_serverDelete->isEnabled() ? serverDeleteTip() : serverSelectFirstHint());
     if (!m_serverJoinTip.isEmpty()) {
-        m_serverJoin->setToolTip(hasRow ? m_serverJoinTip : serverSelectFirstHint());
+        m_serverJoin->setToolTip(single ? m_serverJoinTip : serverSelectFirstHint());
     }
 }
 
@@ -204,22 +207,29 @@ QStringList InstanceSettingsDialog::serverAddresses() const {
 }
 
 void InstanceSettingsDialog::refreshServerFavorites() {
-    if (!m_serverTree || !m_serverFavoritesOnly || !m_serverListReadable) return;
+    if (!m_serverTree || !m_serverFilterFavorites) return;
+    const bool favoritesOnly = m_serverFilterFavorites->isChecked();
     int visible = 0;
+    int favorites = 0;
     for (int i = 0; i < m_serverTree->topLevelItemCount(); ++i) {
         auto *item = m_serverTree->topLevelItem(i);
         const bool favorite = m_serverFavorites.contains(item->data(1, MainWindowUI::serverAddressRole()).toString());
+        if (favorite) ++favorites;
         const auto name = item->data(0, MainWindowUI::serverNameRole()).toString();
         item->setText(0, (favorite ? QStringLiteral("★ ") : QString()) + (name.isEmpty() ? unnamedMark() : name));
-        item->setHidden(m_serverFavoritesOnly->isChecked() && !favorite);
+        item->setHidden(favoritesOnly && !favorite);
         if (!item->isHidden()) ++visible;
-        if (item->isHidden() && item->isSelected()) {
-            m_serverTree->clearSelection();
-            m_serverTree->setCurrentItem(nullptr);
-        }
+        if (item->isHidden() && item->isSelected()) item->setSelected(false);
+        if (item->isHidden() && m_serverTree->currentItem() == item)
+            m_serverTree->selectionModel()->setCurrentIndex(QModelIndex(), QItemSelectionModel::NoUpdate);
     }
+    const int total = m_serverTree->topLevelItemCount();
+    for (auto *chip : {m_serverFilterAll, m_serverFilterFavorites})
+        chip->setText(QStringLiteral("%1(%2)").arg(chip->property("sourceLabel").toString())
+                          .arg(chip == m_serverFilterAll ? total : favorites));
+    if (m_serverSummary != nullptr) m_serverSummary->setText(tr("共 %1 个服务器").arg(total));
     // Never reorder rows: ping results refer to the original servers.dat order.
-    if (m_serverTree->topLevelItemCount() > 0) {
+    if (m_serverListReadable && total > 0) {
         m_serverTree->setVisible(visible > 0);
         m_serverNotice->setVisible(visible == 0);
         if (visible == 0) m_serverNotice->setText(tr("暂无收藏服务器"));

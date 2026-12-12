@@ -89,15 +89,6 @@ using namespace InstanceSettingsDialogInternals;
 
 namespace {
 
-/// 小节标题（基本 / 更新 / 文件与导出）：系统字 16 半粗，上面空一段。
-QLabel *overviewSection(const QString &text, QWidget *parent, bool first = false) {
-    auto *label = new QLabel(text, parent);
-    label->setObjectName(QStringLiteral("instanceOverviewSection"));
-    label->setFont(Theme::textFont(label->font(), Theme::TextRole::Heading));
-    label->setContentsMargins(0, first ? 0 : 18, 0, 4);
-    return label;
-}
-
 /// 八格统一成最宽那一格的宽度（四列等宽）。弹出前再算一次：字号 / 主题换过之后旧下限会偏。
 void equalizeCandidateWidths(const QList<QToolButton *> &buttons) {
     int widest = 0;

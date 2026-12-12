@@ -45,6 +45,15 @@
 
 namespace InstanceSettingsDialogInternals {
 
+/// 小节标题（概览的基本 / 更新 / 文件与导出，备份与操作那几节）：标题字号，上面空一段。
+inline QLabel *overviewSection(const QString &text, QWidget *parent, bool first = false) {
+    auto *label = new QLabel(text, parent);
+    label->setObjectName(QStringLiteral("instanceOverviewSection"));
+    label->setFont(Theme::textFont(label->font(), Theme::TextRole::Heading));
+    label->setContentsMargins(0, first ? 0 : 18, 0, 4);
+    return label;
+}
+
 // ---------------------------------------------------------------------------
 // 图标预览
 // ---------------------------------------------------------------------------

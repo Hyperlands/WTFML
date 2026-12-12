@@ -500,13 +500,12 @@ public:
     /// 图标到达那一刻（`QDateTime::currentMSecsSinceEpoch()`）：代理据此把图在原位从占位块上淡入。
     static int rowIconArrivedRole() { return Qt::UserRole + 31; }
 
-    /// 「服务器列表」那一页的行高：比版本树那个常数**高一档**（多出来的那一档正好是
-    /// 第二行小字的高度）。
+    /// 「服务器列表」那一页的行高：和实例设置里的文件列表行同为 56（名字一行 + MOTD 小字）。
     ///
     /// Why 不是"按内容算"：那一棵树开着 `uniformRowHeights(true)`（所有行一样高才排得稳），
     /// 而 MOTD 有的服务器给两行、有的只给一行 —— 按内容算的话"一行的那些"会被按两行的行高
     /// 裁掉，或者反过来把整张表撑得忽高忽低。所以**统一按两行留**，只给一行的那些下面空一点。
-    static int serverRowHeight() { return versionTreeRowHeight() + 18; }
+    static int serverRowHeight() { return versionTreeRowHeight() + 10; }
 
     // ---------- 文件管理那几页行里的那两件东西----------
 

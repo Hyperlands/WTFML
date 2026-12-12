@@ -128,13 +128,14 @@ QString assetIndexIdOf(const QJsonObject &version) {
 
 void showSchematicDetails(OverlayHost *overlay, QWidget *parent, const QString &path,
                           const QString &assetsRoot, const QString &assetIndexId,
-                          const QString &jarPath) {
+                          const QString &jarPath, const QString &targetVersion) {
     ChromeDialog detail(parent, true);
     detail.setObjectName(QStringLiteral("schematicDetailsDialog"));
-    detail.setWindowTitle(QObject::tr("方块统计"));
+    detail.setWindowTitle(QFileInfo(path).fileName());
     detail.resize(720, 500);
     auto *layout = new QVBoxLayout(detail.body());
     auto *summary = new QLabel(QObject::tr("正在读取原理图方块统计…"), &detail);
+    summary->setObjectName(QStringLiteral("schematicDetailsSummary"));
     summary->setWordWrap(true);
     layout->addWidget(summary);
     auto *search = MainWindowPageLayout::makeSearchEdit(&detail, QString(), QObject::tr("搜索方块名称或 ID，例如石头 / minecraft:stone"));
@@ -169,16 +170,19 @@ void showSchematicDetails(OverlayHost *overlay, QWidget *parent, const QString &
     using Details = std::pair<SchematicInfo::Info, QJsonObject>;
     auto *watcher = new QFutureWatcher<Details>(&detail);
     QObject::connect(watcher, &QFutureWatcher<Details>::finished, &detail,
-        [watcher, summary, table, search, copy] {
+        [watcher, summary, table, search, copy, targetVersion] {
             const auto [info, language] = watcher->result();
             watcher->deleteLater();
+            // 顶上先说这一份是什么（原来页底那一格的那句：元数据 + 和这个实例的版本兼不兼容）。
+            const QString head = info.ok ? SchematicInfo::summaryText(info, targetVersion) + QLatin1Char('\n')
+                                         : QString();
             if (!info.ok || !info.countsComplete) {
-                summary->setText(QObject::tr("无法给出完整方块清单：%1").arg(
+                summary->setText(head + QObject::tr("无法给出完整方块清单：%1").arg(
                     info.problem.isEmpty() ? QObject::tr("方块数据未完整解析，"
                                                          "未知数量不能视为零。") : info.problem));
                 return;
             }
-            summary->setText(QObject::tr("%1 × %2 × %3 / %4 种方块 ID / %5 个非空气方块")
+            summary->setText(head + QObject::tr("%1 × %2 × %3 / %4 种方块 ID / %5 个非空气方块")
                 .arg(info.width).arg(info.height).arg(info.length).arg(info.blocks.size()).arg(info.blockCount));
             table->setRowCount(info.blocks.size());
             for (int row = 0; row < info.blocks.size(); ++row) {
@@ -390,55 +394,42 @@ struct InstanceSettingsSession : QObject {
 
 namespace {
 
-/// 日志页 / 崩溃报告页单击一行：先摆文件名、时间、大小，行数在后台数完再补。
-/// 数行数要读整份文件（`.log.gz` 还要先起 PowerShell 解压），所以只对**当前选中**的那一个做，
-/// 并且排队的任务开跑前先看一眼"我还是不是最新那一发"，不是就直接放弃。
-void showLogFileInfo(InstanceSettingsDialog &dialog, const QString &key, const QString &path) {
-    static std::atomic<int> latest{0};
-    // 数好的行数按「路径 + 修改时间 + 大小」记着：来回点同两个 gz 不必反复解压。只在主线程读写。
-    static QHash<QString, qint64> counted;
+/// 日志页一行的「详情」：文件名、时间、大小、行数。行数要读整份文件（`.log.gz` 还要先
+/// 起 PowerShell 解压），在后台数完再弹；数好的按「路径 + 修改时间 + 大小」记着。
+void showLogFileInfo(OverlayHost *overlay, QObject *owner, const QString &path) {
+    static QHash<QString, qint64> counted;  // 只在主线程读写
     const QFileInfo info(path);
+    const QString title = info.fileName();
     if (!info.isFile()) {
-        dialog.setLifecycleInfoText(key, path, QCoreApplication::translate("InstanceDialogController", "无法读取：未找到此文件。"));
+        InlineMessage::warning(overlay, title, QCoreApplication::translate("InstanceDialogController", "无法读取：未找到此文件。"));
         return;
     }
-    const auto text = [info](qint64 lines) {
-        const QString lineText = lines >= 0 ? QCoreApplication::translate("InstanceDialogController", "%1 行").arg(lines) : QCoreApplication::translate("InstanceDialogController", "行数统计中…");
-        return QStringList{info.fileName(),
-                           info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm")),
-                           FileHash::fileSizeText(info.size()), lineText}
-            .join(QStringLiteral(" / "));
+    const auto show = [overlay, info, title](qint64 lines) {
+        InlineMessage::information(overlay, title, QStringList{
+            info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm")),
+            FileHash::fileSizeText(info.size()),
+            QCoreApplication::translate("InstanceDialogController", "%1 行").arg(lines),
+            QDir::toNativeSeparators(info.absoluteFilePath())}.join(QLatin1Char('\n')));
     };
-    const QString toolTip = QDir::toNativeSeparators(path);
     const QString cacheKey = QStringLiteral("%1|%2|%3").arg(
         path, QString::number(info.lastModified().toMSecsSinceEpoch()), QString::number(info.size()));
-    const auto hit = counted.constFind(cacheKey);
-    if (hit != counted.cend()) {
-        dialog.setLifecycleInfoText(key, path, text(hit.value()), toolTip);
+    if (const auto hit = counted.constFind(cacheKey); hit != counted.cend()) {
+        show(hit.value());
         return;
     }
-    dialog.setLifecycleInfoText(key, path, text(-1), toolTip);
-    const int token = ++latest;
-    auto *watcher = new QFutureWatcher<LogFileReader::Counted>(&dialog);
-    QObject::connect(watcher, &QFutureWatcher<LogFileReader::Counted>::finished, &dialog,
-                     [&dialog, watcher, key, path, cacheKey, text, toolTip] {
+    auto *watcher = new QFutureWatcher<LogFileReader::Counted>(owner);
+    QObject::connect(watcher, &QFutureWatcher<LogFileReader::Counted>::finished, owner,
+                     [watcher, overlay, title, cacheKey, show] {
         const LogFileReader::Counted result = watcher->result();
         watcher->deleteLater();
-        if (result.ok) {
-            counted.insert(cacheKey, result.lines);
-            dialog.setLifecycleInfoText(key, path, text(result.lines), toolTip);
-        } else if (result.lines >= 0) {  // 放弃的那发 lines 记 -1，不报错
-            dialog.setLifecycleInfoText(key, path, QCoreApplication::translate("InstanceDialogController", "无法读取：%1").arg(result.problem));
+        if (!result.ok) {
+            InlineMessage::warning(overlay, title, QCoreApplication::translate("InstanceDialogController", "无法读取：%1").arg(result.problem));
+            return;
         }
+        counted.insert(cacheKey, result.lines);
+        show(result.lines);
     });
-    watcher->setFuture(QtConcurrent::run([path, token] {
-        if (token != latest.load()) {
-            LogFileReader::Counted skipped;
-            skipped.lines = -1;
-            return skipped;
-        }
-        return LogFileReader::countLines(path);
-    }));
+    watcher->setFuture(QtConcurrent::run([path] { return LogFileReader::countLines(path); }));
 }
 
 }  // namespace
@@ -1221,55 +1212,6 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         if (InstanceFilesPage *schematics = dialog.filesPage(QStringLiteral("schematic"))) {
             // 原理图与原版结构已拆为独立页面；原理图只列实例级 schematics 目录。
             schematics->setStructureSources({});
-            // 在列表里选中一份投影 ⇒ 底下那一格给出
-            // 元数据、方块统计和那句版本兼容提示。**算的活全在 `SchematicInfo`**（读
-            // gzip NBT、认 Litematica 的位打包都是 src/ 的事，ui/ 够不着）；这一页只
-            // 负责说"选中的换了"，然后把算好的话摆上去。
-            //
-            // NOTE: 连接只挂一次 —— 这个 lambda 改名时还会再跑一遍，再 connect 一次
-            // 就是同一份盘读两遍（目标版本也会跟着 targetId 换，所以捕获引用）。
-            schematics->setInfoPanelEnabled(true);
-            if (!schematics->property("wtfmlSchematicInfoWired").toBool()) {
-                schematics->setProperty("wtfmlSchematicInfoWired", true);
-                connect(schematics, &InstanceFilesPage::infoDetailsRequested, schematics,
-                    [this, &targetId](const QString &path) {
-                        const QString indexId = assetIndexIdOf(m_owner->m_versionManager->getVersionJson(targetId));
-                        showSchematicDetails(m_owner->m_ui->overlay(), m_owner, path, AppPaths::assetsDir(), indexId,
-                                         InstanceFiles::jarPath(targetId));
-                    });
-                connect(
-                    schematics, &InstanceFilesPage::infoRequested, schematics,
-                    [this, schematics, &targetId](const QString &path) {
-                        // 和这个实例**现在**的真实版本比（改名换 id 之后也跟着走）。
-                        const VersionDisplayParts parts =
-                            m_owner->m_versionManager->displayParts(targetId);
-                        const QString targetVersion =
-                            parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
-                        const QString indexId = assetIndexIdOf(m_owner->m_versionManager->getVersionJson(targetId));
-                        using Read = std::pair<SchematicInfo::Info, QJsonObject>;
-                        auto *reader = new QFutureWatcher<Read>(schematics);
-                        connect(reader, &QFutureWatcher<Read>::finished, schematics,
-                            [reader, schematics, path, targetVersion] {
-                        const auto [info, language] = reader->result();
-                        reader->deleteLater();
-                        if (!info.ok) {
-                            // 读失败也占着这一格（用户刚点的那一行，总得听到一句为什么）。
-                            schematics->setInfoText(
-                                path, tr("读取失败：%1").arg(info.problem));
-                            return;
-                        }
-                        schematics->setInfoText(path,
-                                                SchematicInfo::summaryText(info, targetVersion),
-                                                SchematicInfo::topBlocksText(info, language));
-                            });
-                        reader->setFuture(QtConcurrent::run([path, indexId, targetId] {
-                            const QString language = schematicLanguageCode();
-                            return Read{SchematicInfo::read(path),
-                                        cachedBlockNames(AppPaths::assetsDir(), indexId, language,
-                                                         InstanceFiles::jarPath(targetId))};
-                        }));
-                    });
-            }
         }
         dialog.setDatapackUsable(usable.datapack);
         // 那两颗「加入…」（**临时占位**，见 QuickPlay）。
@@ -1328,6 +1270,18 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                              : key == QStringLiteral("crash") ? AppPaths::crashReportsDir()
                                                               : InstancePagesController::fileDirs(sourceId).value(
                                                                     structure ? QStringLiteral("save") : key);
+        // 日志页把游戏日志和崩溃报告合在一页：按所在目录分成两批（每批只认自己那一个根）。
+        QList<std::pair<QString, QStringList>> batches;
+        if (key == QStringLiteral("logs")) {
+            const QString crashRoot = QDir::cleanPath(AppPaths::crashReportsDir());
+            QStringList logs, crashes;
+            for (const QString &path : paths)
+                (QDir::cleanPath(QFileInfo(path).absolutePath()) == crashRoot ? crashes : logs).append(path);
+            if (!logs.isEmpty()) batches.append({root, logs});
+            if (!crashes.isEmpty()) batches.append({AppPaths::crashReportsDir(), crashes});
+        } else {
+            batches.append({root, paths});
+        }
         const Action action = requested == Request::Copy ? Action::Copy
                             : requested == Request::Move ? Action::Move : Action::Remove;
         const QString title = action == Action::Copy ? tr("复制文件")
@@ -1362,7 +1316,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 }
             } else {
                 locations = tr("将「%1」中的 %2 个所选文件移动到「%3」？\n仅支持同卷移动，不覆盖同名文件。")
-                                .arg(QDir::toNativeSeparators(root)).arg(paths.size())
+                                .arg(QDir::toNativeSeparators(batches.size() == 1 ? batches.first().first : root))
+                                .arg(paths.size())
                                 .arg(QDir::toNativeSeparators(destination));
             }
             const QString question = replay ? tr("回放目录由当前游戏目录内的实例共用。\n\n") + locations : locations;
@@ -1379,7 +1334,16 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             InlineMessage::warning(overlay, title, tr("回放目录由多个实例共用，请退出正在运行的游戏后再操作。"));
             return;
         }
-        const auto result = m_owner->m_instanceFileController->applyLifecycleBatch(action, root, paths, destination, structure);
+        InstanceFileController::LifecycleResult result;
+        for (const auto &[batchRoot, batchPaths] : batches) {
+            const auto one = m_owner->m_instanceFileController->applyLifecycleBatch(action, batchRoot, batchPaths,
+                                                                                    destination, structure);
+            result.done += one.done;
+            if (!one.problem.isEmpty()) {
+                result.problem = one.problem;
+                break;  // 和单批一样：遇到首个失败就停
+            }
+        }
         if (!liveDialog) return;
         liveDialog->refreshLifecycleBatchFiles(key);
         const QString summary = tr("%1：完成 %2 / %3 项。").arg(title).arg(result.done).arg(paths.size());
@@ -1390,50 +1354,39 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             InlineMessage::warning(overlay, title, summary + QStringLiteral("\n\n") + result.problem);
     });
 
-    // 「Replay」和「结构」那两页，选中一行之后底下
-    // 那一格要说这一条是什么（录了多久 / 多大的结构 / 和这个实例的版本兼不兼容）。
-    // 和原理图那一页同一条分层：读盘与统计在 src/（`ReplayInfo` / `SchematicInfo`），
-    // 这一层只把"用户选的是哪一条"和"这个实例是哪个版本"接起来；ui/ 只管摆字。
+    // 回放 / 结构 / 日志 / 原理图那几页行尾的「详情」：读盘与统计在 src/
+    // （`ReplayInfo` / `SchematicInfo` / `LogFileReader`），这一层接上"哪一条"和"这个实例是
+    // 哪个版本"，算好弹出来（原来摆在页底那一格里）。
     //
     // NOTE: `targetId` 按引用捕获（和这个函数里别的 lambda 同一个理由）：改名之后
     // 实例 id 会换一个，结构那一句的兼容性要跟新版本走。
     connect(&dialog, &InstanceSettingsDialog::lifecycleFileInfoRequested, &dialog,
             [this, &dialog, &targetId](const QString &key, const QString &path) {
+                auto *overlay = m_owner->m_ui->overlay();
                 if (key == QStringLiteral("logs") || key == QStringLiteral("crash")) {
-                    showLogFileInfo(dialog, key, path);
+                    showLogFileInfo(overlay, &dialog, path);
                     return;
                 }
                 if (key == QStringLiteral("replay")) {
                     const ReplayInfo::Info info = ReplayInfo::read(path);
                     if (!info.ok) {
-                        dialog.setLifecycleInfoText(
-                            key, path, tr("读取失败：%1").arg(info.problem));
+                        InlineMessage::warning(overlay, QFileInfo(path).fileName(),
+                                               tr("读取失败：%1").arg(info.problem));
                         return;
                     }
-                    dialog.setLifecycleInfoText(key, path, ReplayInfo::summaryText(info),
-                                                ReplayInfo::detailText(info));
+                    InlineMessage::information(overlay, QFileInfo(path).fileName(),
+                                               ReplayInfo::summaryText(info) + QStringLiteral("\n\n")
+                                                   + ReplayInfo::detailText(info));
                     return;
                 }
-                if (key != QStringLiteral("structure")) return;
-                // 结构那一页列的是各存档 `generated/**.nbt` —— 和原理图同一种格式族，
-                // 元数据、方块统计、版本兼容提示都问同一个 `SchematicInfo`。
-                const VersionDisplayParts parts =
-                    m_owner->m_versionManager->displayParts(targetId);
-                const QString targetVersion =
-                    parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
-                const SchematicInfo::Info info = SchematicInfo::read(path);
-                if (!info.ok) {
-                    dialog.setLifecycleInfoText(
-                        key, path, tr("读取失败：%1").arg(info.problem));
-                    return;
-                }
-                dialog.setLifecycleInfoText(
-                    key, path, SchematicInfo::summaryText(info, targetVersion),
-                    SchematicInfo::topBlocksText(
-                        info, cachedBlockNames(
-                                  AppPaths::assetsDir(),
-                                  assetIndexIdOf(m_owner->m_versionManager->getVersionJson(targetId)),
-                                  schematicLanguageCode(), InstanceFiles::jarPath(targetId))));
+                if (key != QStringLiteral("structure") && key != QStringLiteral("schematic")) return;
+                // 结构（各存档 `generated/**.nbt`）和原理图同一种格式族：元数据、方块统计、
+                // 版本兼容提示都问同一个 `SchematicInfo`，开同一个方块统计窗口。
+                const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(targetId);
+                const QString targetVersion = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
+                showSchematicDetails(overlay, m_owner, path, AppPaths::assetsDir(),
+                                     assetIndexIdOf(m_owner->m_versionManager->getVersionJson(targetId)),
+                                     InstanceFiles::jarPath(targetId), targetVersion);
             });
 
     connect(&dialog, &InstanceSettingsDialog::diagnosisRequested, &dialog,

@@ -693,30 +693,24 @@ public:
     /// folderForKind()，整合包那一路也照着它写），ui/ 抄第二份迟早会跟它对不上。
     void setFileDirs(const QHash<QString, QString> &dirs);
 
-    // ---------- 左侧那两类文件的「选中一行说一句」那一格 ----------
+    // ---------- 截图 / 回放 / 结构 / 日志：同一个 InstanceFilesPage ----------
     //
-    // 「Replay」和「结构」两页只把文件列出来；选中一行之后底下那一格要说的是：
-    // 这份录像录了多久、什么版本、多少位玩家；这份结构多大、多少种方块、和这个实例的
-    // 版本兼不兼容。**算的活不在这层**（读 `metaData.json` / gzip NBT 都在 src/），
-    // ui/ 只负责"选中换了" → 发 `lifecycleFileInfoRequested()`，拿到答案再摆上去。
-    //
-    // NOTE: 和 `InstanceFilesPage` 那边同一套口子（`setInfoText(path, …)`）：答案带回
-    // 它是**哪一条**的 —— 用户快速上下翻行时，前一发算得慢、后一发算得快，
-    // 先回来的旧答案不能盖住新的（这里按路径比对，见 .cpp）。
-    static QString lifecycleInfoLabelName(const QString &key) {
-        return QStringLiteral("instanceLifecycleInfo_%1").arg(key);
-    }
-    /// 还没算出来时那一格摆的字（验证工程也拿它当"正在读"的判据）。
-    static QString lifecycleInfoPendingText() { return QCoreApplication::translate("InstanceSettingsDialog", "正在读取…"); }
-
+    // 这几页和模组页同一套骨架（搜索行 → 常用行 / 批量行 → 56 px 的行）。列表由
+    // setupLifecycleFiles() 给的 lister 列（按后缀挑、按时间排、跨目录）；行尾「详情」
+    // 发 `lifecycleFileInfoRequested()`，**算的活不在这层**（读 `metaData.json` /
+    // gzip NBT 都在 src/），接的人算好自己弹出来。
     enum class LifecycleBatchAction { Copy, Move, Remove };
     static bool isLifecycleBatchFile(const QString &key, const QString &path);
+    /// 这几页的列表也是 InstanceFilesPage（键见 lifecyclePageKeys()）。
+    static bool isLifecycleFilesKey(const QString &key) {
+        return key == QStringLiteral("screenshots") || key == QStringLiteral("replay")
+            || key == QStringLiteral("structure") || key == QStringLiteral("logs");
+    }
+    /// @p key 那一页读 `m_fileDirs` 里的哪一条（结构在存档目录底下）。
+    static QString filesDirKey(const QString &key) {
+        return key == QStringLiteral("structure") ? QStringLiteral("save") : key;
+    }
     void refreshLifecycleBatchFiles(const QString &key);
-
-    /// 把 @p key 那一页的信息摆出来。
-    /// @param path 这个答案讲的是**哪一条**（就是 `lifecycleFileInfoRequested()` 递出去的）。
-    void setLifecycleInfoText(const QString &key, const QString &path, const QString &text,
-                              const QString &toolTip = QString());
 
     static QString diagnosisReportName() { return QStringLiteral("instanceDiagnosisReport"); }
     static QString diagnosisRefreshButtonName() { return QStringLiteral("instanceDiagnosisRefresh"); }
@@ -1286,6 +1280,8 @@ public:
     static QString filesHint(const QString &key);
     /// 第 @p key 那一页空着时那句话。
     static QString filesEmptyText(const QString &key);
+    /// 常用行右边那句「共 N 个 X」（%1 是条数）。
+    static QString filesCountText(const QString &key);
 
     /// 第 @p key 那一页顶上那颗「下载新 X」上写的字（**空串 = 这一页没有那颗按钮**）。
     ///
@@ -1380,7 +1376,7 @@ public:
     ///
     /// NOTE: 和「编辑」不同，它**不跟着选中走** —— 要加的那一台还没出现在表里，没有
     /// "先选中"这一步，所以它**常亮**（连一条都没有的时候尤其要能按）。
-    static QString serverAddText() { return QCoreApplication::translate("InstanceSettingsDialog", "添加"); }
+    static QString serverAddText() { return QCoreApplication::translate("InstanceSettingsDialog", "添加服务器"); }
     static QString serverAddTip() {
         return QCoreApplication::translate("InstanceSettingsDialog", "添加服务器；地址必填，名称可选。");
     }
@@ -1794,11 +1790,10 @@ signals:
     void backupSelectedWorldRequested(const QString &path);
     void restoreSelectedWorldRequested(const QString &path);
 
-    /// 「Replay」/「结构」那一页里**选中的那一条换了**。
+    /// 回放 / 结构 / 日志 / 原理图那几页按了某一行行尾的「详情」。
     ///
-    /// 接的人负责把 `metaData.json` / 结构 NBT 读成一句话，再拿
-    /// `setLifecycleInfoText(key, path, …)` 递回来。**这一层不读盘**（它连
-    /// `AppPaths` 都够不着），所以选不中 / 空目录时它一个字都不发。
+    /// 接的人负责把 `metaData.json` / 结构 NBT / 日志行数读出来并弹给用户看。
+    /// **这一层不读盘**（它连 `AppPaths` 都够不着）。
     void lifecycleFileInfoRequested(const QString &key, const QString &path);
     void lifecycleBatchRequested(const QString &key, const QStringList &paths, LifecycleBatchAction action);
 
@@ -2251,12 +2246,10 @@ private:
     /// 构造期把默认页（概览）摆好之前不许自动跑更新检查；之后用户切到「模组」页
     /// 才发。只在构造末尾置真。
     bool m_autoCheckArmed = false;
+    /// 只剩「世界备份」那一张还是普通列表（键 → 控件）。
     QHash<QString, QListWidget *> m_lifecycleLists;
-    /// 「Replay」/「结构」选中一行之后底下那一格（键 → 标签），以及它现在讲的是哪一条。
-    /// @see lifecycleFileInfoLabelName() / setLifecycleInfoText()
-    QHash<QString, QLabel *> m_lifecycleInfo;
-    QHash<QString, QString> m_lifecycleInfoPath;
-    QHash<QString, QTimer *> m_lifecycleInfoTimers;
+    /// 批量那一发还在跑（确认框和落盘都在它的嵌套事件循环里）：再按一次不重发。
+    bool m_lifecycleBatchPending = false;
     QHash<QString, std::function<void()>> m_filePageBuilders;
     /// 页键 → 造这一页的函数（第一次切过去才跑，跑完从表里删掉 —— 见 ensurePage()）。
     QHash<QString, std::function<void()>> m_pageBuilders;
@@ -2312,16 +2305,16 @@ private:
     void buildServerPage();
     /// 造「创作工具 / 维护」那几页里的**一页**（同上）。
     void buildLifecyclePage(const QString &key);
-    void addLifecycleBatchActions(const QString &key, QListWidget *list, QVBoxLayout *layout,
-                                  QLineEdit *search = nullptr);
+    /// 截图 / 回放 / 结构 / 日志那几页的列表来源与双击（见 isLifecycleFilesKey()）。
+    void setupLifecycleFiles(const QString &key, InstanceFilesPage *files);
+    /// 批量行上的「复制到… / 移动到… / 删除」：按页筛一遍能操作的，再发 lifecycleBatchRequested。
+    void requestLifecycleBatch(const QString &key, const QStringList &paths, LifecycleBatchAction action);
     /// 「迁移」/「升级」那两页里，把存着的那一份目标 / 计划 / 范围表摆上去。
     void replayTransferPage(const QString &key);
     /// 服务器列表那一页把存着的那一份摆上去（页可能是先收到列表、后建出来的）。
     void replayServerPage();
     void rebuildNavigationTree();
     void refreshLifecycleFiles(const QString &key);
-    void filterLifecycleFiles(const QString &key);
-    void updateLifecycleInfo(const QString &key);
     /// 右栏那份堆叠页，下标见 pageCount() / filePageFirstIndex()。
     QStackedWidget *m_stack = nullptr;
 
@@ -2421,7 +2414,13 @@ private:
     WorldSettingsPage *m_worldSettings = nullptr;
     QTreeWidget *m_serverTree = nullptr;
     QPushButton *m_serverFavorite = nullptr;
-    QCheckBox *m_serverFavoritesOnly = nullptr;
+    /// 「全部 / 收藏」两颗筛选片（带条数，见 refreshServerFavorites()）。
+    QPushButton *m_serverFilterAll = nullptr;
+    QPushButton *m_serverFilterFavorites = nullptr;
+    /// 常用行 ↔ 批量行（选中一台起原地换，和文件列表页同一套）。
+    QStackedWidget *m_serverActionStack = nullptr;
+    QLabel *m_serverSelectionCount = nullptr;
+    QLabel *m_serverSummary = nullptr;
     QSet<QString> m_serverFavorites;
     bool m_serverListReadable = true;
     QLabel *m_serverNotice = nullptr;
