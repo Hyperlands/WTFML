@@ -34,6 +34,7 @@
 #include <QWizard>
 #include "ConfigFileEditorPage.hpp"
 #include "InstanceFilesPage.hpp"
+#include <QThreadPool>
 #include "ResourcePackPage.hpp"
 #include "ResourceDetailPage.hpp"
 #include "MicrosoftLoginPrompt.hpp"
@@ -872,18 +873,19 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                                         QStringLiteral("structure"), QStringLiteral("logs"), QStringLiteral("crash")};
             const QStringList otherPages{QStringLiteral("server"), QStringLiteral("diagnosis"), QStringLiteral("operationsmenu"),
                                          QStringLiteral("migration"), QStringLiteral("upgrade"), QStringLiteral("worldbackup")};
-            for (const QString &page : listPages)
-                list.append({QStringLiteral("i58-%1-empty-960x620.png").arg(page), QStringLiteral("dark"), {960, 620}, false, manage,
-                             QStringLiteral("i58:%1:empty").arg(page)});
-            for (const QString &page : listPages + otherPages)
-                for (const QSize &size : {QSize(960, 620), QSize(1280, 800)})
-                    list.append({QStringLiteral("i58-%1-%2x%3.png").arg(page).arg(size.width()).arg(size.height()),
-                                 QStringLiteral("dark"), size, false, manage, QStringLiteral("i58:%1:full").arg(page)});
-            for (const QString &page : listPages + QStringList{QStringLiteral("server")})
-                list.append({QStringLiteral("i58-%1-sel-960x620.png").arg(page), QStringLiteral("dark"), {960, 620}, false, manage,
-                             QStringLiteral("i58:%1:sel").arg(page)});
-            list.append({QStringLiteral("i58-server-empty-960x620.png"), QStringLiteral("dark"), {960, 620}, false, manage,
-                         QStringLiteral("i58:server:empty")});
+            const auto add = [&list, &manage](const QString &page, const QString &state, const QSize &size) {
+                const QString suffix = state == QStringLiteral("full") ? QString() : QLatin1Char('-') + state;
+                list.append({QStringLiteral("i58-%1%2-%3x%4.png").arg(page, suffix).arg(size.width()).arg(size.height()),
+                             QStringLiteral("dark"), size, false, manage, QStringLiteral("i58:%1:%2").arg(page, state)});
+            };
+            for (const QSize &size : {QSize(960, 620), QSize(1280, 800)}) {
+                for (const QString &page : listPages + QStringList{QStringLiteral("server")}) add(page, QStringLiteral("empty"), size);
+                for (const QString &page : listPages + otherPages) add(page, QStringLiteral("full"), size);
+                for (const QString &page : listPages + QStringList{QStringLiteral("server")}) add(page, QStringLiteral("sel"), size);
+                // 服务器单选一台（「加入」「编辑」可用）；截图等缩略图全部回来（「full」那张是刚进页的占位块）。
+                add(QStringLiteral("server"), QStringLiteral("one"), size);
+                add(QStringLiteral("screenshots"), QStringLiteral("thumbs"), size);
+            }
         }
         // #136 批 4（FILTER=i136-agent-）：智能体页抽屉关 / 抽屉开 / 长审批卡收起 / 长审批卡展开 × 浅深 × 960×620 与 1280×800。
         for (const QSize &size : {QSize(960, 620), QSize(1280, 800)})
@@ -1392,6 +1394,10 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     }
                 }
                 touch(roots.value(QStringLiteral("logs")) + QStringLiteral("/latest.log"), "[19:30:12] [main/INFO]: Loading\n");
+                // 版本 json 带快速加入参数：服务器页「加入」、存档页「加入世界」照 1.20 的真实情形露出来。
+                touch(dir + QStringLiteral("/create.json"),
+                      R"({"id":"create","arguments":{"game":["--quickPlayMultiplayer","${quickPlayMultiplayer}",)"
+                      R"("--quickPlaySingleplayer","${quickPlaySingleplayer}"]}})");
                 for (const QString world : {QStringLiteral("生存档"), QStringLiteral("Creative Test"), QStringLiteral("红石实验场")}) {
                     const QString root = roots.value(QStringLiteral("save")) + QLatin1Char('/') + world;
                     touch(root + QStringLiteral("/level.dat"));
@@ -1880,6 +1886,19 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                         target->selectionModel()->select(target->model()->index(row, 0), QItemSelectionModel::Select);
                 }
                 for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            }
+            if (shot.page == QStringLiteral("i58:server:one")) {
+                for (auto *dialog : window.findChildren<InstanceSettingsDialog *>())
+                    if (dialog->isVisible() && dialog->serverTree() != nullptr)
+                        if (auto *item = dialog->serverTree()->topLevelItem(1)) item->setSelected(true);
+                for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            }
+            if (shot.page == QStringLiteral("i58:screenshots:thumbs")) {
+                // 缩略图在线程池里解：等它们全回来再拍。
+                for (int i = 0; i < 20; ++i) {
+                    QThreadPool::globalInstance()->waitForDone(100);
+                    QApplication::processEvents();
+                }
             }
             if (shot.page.startsWith(QStringLiteral("i136a:"))) {
                 if (auto *page = window.findChild<AgentPage *>()) {
