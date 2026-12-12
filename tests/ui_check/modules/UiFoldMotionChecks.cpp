@@ -283,12 +283,27 @@ int UiFoldMotionChecks(QApplication &app) {
         QWidget *page = ui.getTabWidget()->widget(MainWindowUI::settingsTabIndex());
         auto *tabs = ui.getSettingsTabs();
         const QStringList keys = MainWindowUI::settingsCategoryKeys();
-        auto *logs = page->findChild<SettingsParts::ExpandSection *>(QStringLiteral("settingsGroup-runtime-log"));
-        check(logs && logs->body()->isHidden(), QStringLiteral("运行与日志默认折叠"));
-        check(ui.showSettingsCategory(QStringLiteral("launch"), MainWindowUI::showGameLogRowText()) &&
-                  logs && !logs->body()->isHidden(),
-              QStringLiteral("定位到显示游戏日志时自动展开分组"));
-        if (logs) logs->setExpanded(false, false);
+        const QList<QPair<QString, QStringList>> alwaysVisible{
+            {QStringLiteral("launch"), {MainWindowUI::showGameLogCheckName(), MainWindowUI::javaWarnMismatchCheckName(),
+                                        QStringLiteral("clearLauncherCacheButton")}},
+            {QStringLiteral("look"), {MainWindowUI::homeFavoriteCountSpinName()}},
+            {QStringLiteral("download"), {MainWindowUI::warnMissingDependenciesCheckName()}},
+        };
+        for (const auto &[key, names] : alwaysVisible) {
+            ui.showSettingsCategory(key);
+            for (const QString &name : names) {
+                auto *control = page->findChild<QWidget *>(name);
+                check(control && control->isVisible(), QStringLiteral("%1 页常规设置 %2 直接显示").arg(key, name));
+            }
+        }
+        check(ui.showSettingsCategory(QStringLiteral("launch"), MainWindowUI::showGameLogRowText()),
+              QStringLiteral("仍可定位到显示游戏日志"));
+
+        for (const QString &name : {QStringLiteral("gameSettingsBindings"), QStringLiteral("settingsGroup-about-runtime"),
+                                    QStringLiteral("settingsGroup-about-people")}) {
+            auto *section = page->findChild<SettingsParts::ExpandSection *>(name);
+            check(section && section->body()->isHidden(), QStringLiteral("%1 默认折叠").arg(name));
+        }
         for (const QSize size : {QSize(1280, 800), QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)}) {
             window.resize(size);
             ui.showSettingsCategory(QStringLiteral("about"));
@@ -345,6 +360,7 @@ int UiFoldMotionChecks(QApplication &app) {
                     check(false, QStringLiteral("%1 页有「高级」折叠").arg(key));
                     continue;
                 }
+                check(section->body()->isHidden(), QStringLiteral("%1 页「高级」默认折叠").arg(key));
                 check(section->header()->property("wtfmlFoldCard").toBool(),
                       QStringLiteral("%1 页「高级」是卡片式折叠行（不再是一条透明正文）").arg(key));
                 checkFoldCardLook(QStringLiteral("%1 页「高级」").arg(key), section->header());

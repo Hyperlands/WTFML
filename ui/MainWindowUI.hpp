@@ -35,6 +35,7 @@
 #include <QStringList>
 #include <QTabWidget>
 #include <QTreeWidget>
+#include <QVariant>
 #include <QVector>
 #include <QWidget>
 
@@ -152,6 +153,7 @@ protected:
 
 class ThemeAdvancedEditor;
 class AgentPage;
+class PresetOptionsEditor;
 class MainWindowUI {
 public:
     explicit MainWindowUI(QMainWindow *parent);
@@ -3624,6 +3626,9 @@ public:
     /// 切到设置页的某个页签（键见 settingsCategoryKeys()），给出行标题时展开所在「高级」并把那一行滚进视野。
     /// @return 找到该行（或只切页签时页签存在）
     bool showSettingsCategory(const QString &key, const QString &rowLabel = QString());
+    void setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                 std::function<bool(bool, const QVariantMap &)> edit);
+    void reloadGameDefaults(bool keys);
     QStackedWidget *getSettingsCategoryStack() const { return settingsCategoryStack; }
     /// 「游戏」那一页里的两层（版本树 / 安装页）。下标见 downloadGameTreeIndex()
     /// 和 downloadGameInstallIndex()。
@@ -3903,6 +3908,7 @@ private:
     /// 每一页都是"自己的滚动区 + 自己的表格"，页面从 addSettingsPanel() 拿。
     void setupSettingsLaunchPanel(QStackedWidget *stack);
     void setupSettingsGamePanel(QStackedWidget *stack);
+    PresetOptionsEditor *createGameDefaultsEditor(QWidget *parent, bool keys);
     void setupSettingsLookPanel(QStackedWidget *stack);
     void setupSettingsDownloadPanel(QStackedWidget *stack);
     void setupSettingsAboutPanel(QStackedWidget *stack);
@@ -4058,6 +4064,10 @@ private:
     SettingsParts::CommitOnFocusOut *launchWrapperCommit = nullptr;
     QLineEdit *launchWrapperEdit = nullptr;
     QStackedWidget *settingsCategoryStack = nullptr;
+    PresetOptionsEditor *m_gameKeysEditor = nullptr;
+    PresetOptionsEditor *m_gameOptionsEditor = nullptr;
+    std::function<QVariantMap(bool)> m_loadGameDefaults;
+    std::function<bool(bool, const QVariantMap &)> m_editGameDefaults;
     QPushButton *m_aboutCheckUpdate = nullptr;
     QPushButton *m_aboutReleaseLink = nullptr;
     QLabel *m_aboutUpdateStatus = nullptr;

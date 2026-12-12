@@ -445,6 +445,24 @@ void showLogFileInfo(InstanceSettingsDialog &dialog, const QString &key, const Q
 }  // namespace
 
 namespace {
+QString gameDefaultsStorageKey(bool keys) {
+    return keys ? QStringLiteral("GameDefaults/Keys") : QStringLiteral("GameDefaults/Options");
+}
+
+bool isGameDefault(bool keys, const QString &key, const QString &value) {
+    const auto *option = PresetOptionCatalog::find(key);
+    return option && (option->kind == PresetOptionCatalog::Kind::Key) == keys &&
+           !value.contains(QLatin1Char('\n')) && !value.contains(QLatin1Char('\r'));
+}
+
+bool saveGameDefaults(bool keys, const QVariantMap &values) {
+    const QString path = gameDefaultsStorageKey(keys);
+    return SettingsSyncRetry::write([&](QSettings &settings) {
+        if (values.isEmpty()) settings.remove(path);
+        else settings.setValue(path, values);
+    });
+}
+
 std::optional<QByteArray> readGameOptions(const QString &path) {
     constexpr qint64 limit = 1024 * 1024;
     QFile file(path);
@@ -457,17 +475,28 @@ std::optional<QByteArray> readGameOptions(const QString &path) {
 }  // namespace
 
 QVariantMap InstanceDialogController::gameDefaults(bool keys) {
-    const auto stored = QSettings().value(keys ? QStringLiteral("GameDefaults/Keys")
-                                               : QStringLiteral("GameDefaults/Options")).toMap();
+    const auto stored = QSettings().value(gameDefaultsStorageKey(keys)).toMap();
     QVariantMap values;
     for (auto it = stored.cbegin(); it != stored.cend(); ++it) {
         const auto value = it.value().toString();
-        const auto *option = PresetOptionCatalog::find(it.key());
-        if (option && (option->kind == PresetOptionCatalog::Kind::Key) == keys &&
-            !value.contains(QLatin1Char('\n')) && !value.contains(QLatin1Char('\r')))
-            values.insert(it.key(), value);
+        if (isGameDefault(keys, it.key(), value)) values.insert(it.key(), value);
     }
     return values;
+}
+
+bool InstanceDialogController::editGameDefaults(bool keys, const QVariantMap &edits) {
+    const auto stored = gameDefaults(keys);
+    auto updated = stored;
+    for (auto it = edits.cbegin(); it != edits.cend(); ++it) {
+        if (!it.value().isValid()) {
+            updated.remove(it.key());
+        } else {
+            const auto value = it.value().toString();
+            if (!isGameDefault(keys, it.key(), value)) return false;
+            updated.insert(it.key(), value);
+        }
+    }
+    return updated == stored || saveGameDefaults(keys, updated);
 }
 
 QString InstanceDialogController::applyGameDefaults(const QString &instanceId, const QVariantMap &values) {
@@ -513,13 +542,12 @@ void InstanceDialogController::changeGameDefaults(InstanceSettingsDialog &dialog
     const QString instance = AppPaths::versionDir(instanceId);
     const QString relative = QStringLiteral("versions/%1/options.txt").arg(instanceId);
     const QString path = QDir(instance).filePath(QStringLiteral("options.txt"));
-    const QString storageKey = keys ? QStringLiteral("GameDefaults/Keys") : QStringLiteral("GameDefaults/Options");
     auto *overlay = m_owner->m_ui->overlay();
     const QString title = save
-        ? (keys ? QCoreApplication::translate("InstanceSettingsDialog", "存为默认键位")
-                : QCoreApplication::translate("InstanceSettingsDialog", "存为默认选项"))
-        : (keys ? QCoreApplication::translate("InstanceSettingsDialog", "使用默认键位")
-                : QCoreApplication::translate("InstanceSettingsDialog", "使用默认选项"));
+        ? (keys ? QCoreApplication::translate("InstanceSettingsDialog", "存为自定义键位")
+                : QCoreApplication::translate("InstanceSettingsDialog", "存为自定义选项"))
+        : (keys ? QCoreApplication::translate("InstanceSettingsDialog", "使用自定义键位")
+                : QCoreApplication::translate("InstanceSettingsDialog", "使用自定义选项"));
     const auto warn = [&](const QString &text) { InlineMessage::warning(overlay, title, text); };
     const auto ready = [&] {
         if (!liveDialog || targetId != instanceId || AppPaths::minecraftDir() != gameRoot) return false;
@@ -537,7 +565,7 @@ void InstanceDialogController::changeGameDefaults(InstanceSettingsDialog &dialog
         return true;
     };
     if (!ready()) return;
-    const auto stored = QSettings().value(storageKey).toMap();
+    const auto stored = gameDefaults(keys);
     if (save) {
         const auto source = readGameOptions(path);
         if (!source) {
@@ -546,8 +574,7 @@ void InstanceDialogController::changeGameDefaults(InstanceSettingsDialog &dialog
         }
         QVariantMap values;
         for (const auto &line : Presets::parseOptions(*source).lines)
-            if (const auto *option = PresetOptionCatalog::find(line.key);
-                option && (option->kind == PresetOptionCatalog::Kind::Key) == keys) values.insert(line.key, line.value);
+            if (isGameDefault(keys, line.key, line.value)) values.insert(line.key, line.value);
         if (values.isEmpty()) {
             warn(keys ? tr("这个实例还没有可保存的原版键位。请进入游戏保存一次设置。")
                       : tr("这个实例还没有可保存的原版选项。请进入游戏保存一次设置。"));
@@ -555,33 +582,33 @@ void InstanceDialogController::changeGameDefaults(InstanceSettingsDialog &dialog
         }
         if (!stored.isEmpty() && stored != values &&
             InlineMessage::ask(overlay, MessageKind::Question, title,
-                               keys ? tr("用这个实例的键位替换已保存的默认键位？")
-                                    : tr("用这个实例的游戏选项替换已保存的默认选项？"),
+                               keys ? tr("用这个实例的键位替换已保存的自定义键位？")
+                                    : tr("用这个实例的游戏选项替换已保存的自定义选项？"),
                                {tr("替换"), tr("取消")}, 1) != 0) return;
         if (!liveDialog) return;
-        if (!SettingsSyncRetry::write([&](QSettings &settings) { settings.setValue(storageKey, values); })) {
-            warn(tr("默认值保存失败，请重试。"));
+        if (!saveGameDefaults(keys, values)) {
+            warn(tr("自定义设置保存失败，请重试。"));
             return;
         }
-        InlineMessage::information(overlay, title, keys ? tr("已存为默认键位。") : tr("已存为默认选项。"));
+        emit gameDefaultsCaptured(keys);
+        InlineMessage::information(overlay, title, keys ? tr("已存为自定义键位。") : tr("已存为自定义选项。"));
         return;
     }
-    const auto values = gameDefaults(keys);
-    if (values.isEmpty()) {
-        warn(keys ? tr("还没有默认键位。请先在一个实例里存为默认键位。")
-                  : tr("还没有默认选项。请先在一个实例里存为默认选项。"));
+    if (stored.isEmpty()) {
+        warn(keys ? tr("还没有自定义键位。请在「设置 → 游戏」编辑，或从实例保存。")
+                  : tr("还没有自定义选项。请在「设置 → 游戏」编辑，或从实例保存。"));
         return;
     }
     if (InlineMessage::ask(overlay, MessageKind::Question, title,
-                           keys ? tr("用默认键位覆盖此实例中对应的原版键位？")
-                                : tr("用默认选项覆盖此实例中对应的原版游戏选项？"),
-                           {tr("使用默认值"), tr("取消")}, 1) != 0 || !ready()) return;
-    const auto problem = applyGameDefaults(instanceId, values);
+                           keys ? tr("用自定义键位覆盖此实例中对应的原版键位？")
+                                : tr("用自定义选项覆盖此实例中对应的原版游戏选项？"),
+                           {tr("使用自定义值"), tr("取消")}, 1) != 0 || !ready()) return;
+    const auto problem = applyGameDefaults(instanceId, stored);
     if (!problem.isEmpty()) {
         warn(problem);
         return;
     }
-    InlineMessage::information(overlay, title, keys ? tr("已使用默认键位。") : tr("已使用默认选项。"));
+    InlineMessage::information(overlay, title, keys ? tr("已使用自定义键位。") : tr("已使用自定义选项。"));
 }
 
 void InstanceDialogController::applyWorldBatch(InstanceSettingsDialog &dialog, QString instanceId,

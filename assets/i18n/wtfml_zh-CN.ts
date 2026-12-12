@@ -12046,11 +12046,11 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>用这个实例的键位替换已保存的默认键位？</source>
+            <source>用这个实例的键位替换已保存的自定义键位？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>用这个实例的游戏选项替换已保存的默认选项？</source>
+            <source>用这个实例的游戏选项替换已保存的自定义选项？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -12058,35 +12058,35 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>默认值保存失败，请重试。</source>
+            <source>自定义设置保存失败，请重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已存为默认键位。</source>
+            <source>已存为自定义键位。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已存为默认选项。</source>
+            <source>已存为自定义选项。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>还没有默认键位。请先在一个实例里存为默认键位。</source>
+            <source>还没有自定义键位。请在「设置 → 游戏」编辑，或从实例保存。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>还没有默认选项。请先在一个实例里存为默认选项。</source>
+            <source>还没有自定义选项。请在「设置 → 游戏」编辑，或从实例保存。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>用默认键位覆盖此实例中对应的原版键位？</source>
+            <source>用自定义键位覆盖此实例中对应的原版键位？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>用默认选项覆盖此实例中对应的原版游戏选项？</source>
+            <source>用自定义选项覆盖此实例中对应的原版游戏选项？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用默认值</source>
+            <source>使用自定义值</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -12094,11 +12094,11 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已使用默认键位。</source>
+            <source>已使用自定义键位。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已使用默认选项。</source>
+            <source>已使用自定义选项。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -14649,23 +14649,23 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>默认键位与选项</source>
+            <source>自定义键位与选项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>存为默认键位</source>
+            <source>存为自定义键位</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用默认键位</source>
+            <source>使用自定义键位</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>存为默认选项</source>
+            <source>存为自定义选项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用默认选项</source>
+            <source>使用自定义选项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20317,20 +20317,20 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请先在实例的维护页保存默认值。</source>
-            <translation>请先在实例的维护页保存默认值。</translation>
+            <source>请在「设置 → 游戏」编辑，或从实例保存自定义值。</source>
+            <translation>请在「设置 → 游戏」编辑，或从实例保存自定义值。</translation>
         </message>
         <message>
-            <source>已应用所选的游戏默认值。</source>
-            <translation>已应用所选的游戏默认值。</translation>
+            <source>已应用所选的自定义设置。</source>
+            <translation>已应用所选的自定义设置。</translation>
         </message>
         <message>
-            <source>无法应用游戏默认值：%1</source>
-            <translation>无法应用游戏默认值：%1</translation>
+            <source>无法应用自定义设置：%1</source>
+            <translation>无法应用自定义设置：%1</translation>
         </message>
         <message>
-            <source>安装完成，但默认值应用失败</source>
-            <translation>安装完成，但默认值应用失败</translation>
+            <source>安装完成，但自定义设置应用失败</source>
+            <translation>安装完成，但自定义设置应用失败</translation>
         </message>
     </context>
     <context>

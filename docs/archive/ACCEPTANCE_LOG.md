@@ -452,4 +452,8 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-11｜复核 PR #376 的四项界面 CI 失败｜input-widths、surface-sweep、popups、popups-scale 本地复跑 4/4 通过｜搜索框登记为长输入；旧预设测试按「实例操作」定位页面，保留输入法和弹层断言。
 2026-12-12｜下载页改用自定义键位与选项文案，折叠低频设置，拖入单世界 ZIP 可按版本选择实例｜install-layout、fold-motion、core-instances、主窗口拖入专项、翻译、仓库布局及文档链接通过｜有匹配时预选匹配实例；无匹配时提示，较旧目标可取消；实测导入后源 ZIP 字节不变。
 2026-12-12｜整理「关于」页并接入 GitHub 正式版检查｜workspace、surface-sweep、翻译、仓库布局和文档链接通过，已查看 900×590 青瓷及 1280×800 深色首屏｜本地发布夹具覆盖新版、最新版、当前较新、非法标签和服务错误，确认重复点击只发一个请求。
+2026-12-12｜恢复启动、个性化和下载的五组常规设置常显，保留原有高级折叠｜fold-motion、surface-sweep、input-widths、theme 4/4 通过，翻译、布局和链接检查通过，Windows 单文件隔离启动成功｜覆盖游戏按键、关于详情默认折叠及新增常显组。
+2026-12-12｜游戏选项和按键绑定可分别恢复原版值，修复内嵌表格的滚轮转发｜install-layout、fold-motion、input-widths 3/3 通过，翻译、仓库布局、文档链接通过，Windows 单文件隔离启动成功｜覆盖搜索时恢复隐藏值、两组互不影响、聚焦滑条调值及未聚焦时页面滚动。
+2026-12-12｜连接游戏设置、实例维护与安装页的自定义键位和选项，更新相关文案｜workspace、install-layout 2/2 通过，翻译、文档链接及仓库布局通过，Windows 单文件隔离启动成功｜覆盖拖动松手保存、安装勾选即时更新、实例存入回显及重置最后一条覆盖。
+2026-12-12｜自定义键位与选项四按钮同排，关于页四位作者同排并内置六张头像｜lifecycle、fold-motion 2/2 通过，翻译、文档链接和仓库布局通过｜查看 900×590 与 1280×800 关于页，static-release 原路径已重新构建，单文件副本隔离启动成功。
 2026-12-12｜关于页鸣谢按 BMCLAPI 与 MCIM 标注 bangbang93 和 z0z0r4 的维护角色｜fold-motion、翻译、文档链接与仓库布局通过，static-release 新版隔离启动成功｜离屏验证账号头像、资料链接和角色文字对应。

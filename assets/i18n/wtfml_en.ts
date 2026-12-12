@@ -12344,60 +12344,60 @@ Instance folder: %1</translation>
             <translation>This instance has no vanilla options to save yet. Open the game and save its settings first.</translation>
         </message>
         <message>
-            <source>用这个实例的键位替换已保存的默认键位？</source>
-            <translation>Replace your saved default keys with this instance’s keys?</translation>
+            <source>用这个实例的键位替换已保存的自定义键位？</source>
+            <translation>Replace your saved custom key bindings with this instance’s bindings?</translation>
         </message>
         <message>
-            <source>用这个实例的游戏选项替换已保存的默认选项？</source>
-            <translation>Replace your saved default options with this instance’s game options?</translation>
+            <source>用这个实例的游戏选项替换已保存的自定义选项？</source>
+            <translation>Replace your saved custom options with this instance’s game options?</translation>
         </message>
         <message>
             <source>替换</source>
             <translation>Replace</translation>
         </message>
         <message>
-            <source>默认值保存失败，请重试。</source>
-            <translation>Could not save the defaults. Try again.</translation>
+            <source>自定义设置保存失败，请重试。</source>
+            <translation>Could not save your custom settings. Try again.</translation>
         </message>
         <message>
-            <source>已存为默认键位。</source>
-            <translation>Saved as default keys.</translation>
+            <source>已存为自定义键位。</source>
+            <translation>Saved as custom key bindings.</translation>
         </message>
         <message>
-            <source>已存为默认选项。</source>
-            <translation>Saved as default options.</translation>
+            <source>已存为自定义选项。</source>
+            <translation>Saved as custom options.</translation>
         </message>
         <message>
-            <source>还没有默认键位。请先在一个实例里存为默认键位。</source>
-            <translation>Save default keys from an instance first.</translation>
+            <source>还没有自定义键位。请在「设置 → 游戏」编辑，或从实例保存。</source>
+            <translation>No custom key bindings saved. Edit them in Settings → Game or save them from an instance.</translation>
         </message>
         <message>
-            <source>还没有默认选项。请先在一个实例里存为默认选项。</source>
-            <translation>Save default options from an instance first.</translation>
+            <source>还没有自定义选项。请在「设置 → 游戏」编辑，或从实例保存。</source>
+            <translation>No custom options saved. Edit them in Settings → Game or save them from an instance.</translation>
         </message>
         <message>
-            <source>用默认键位覆盖此实例中对应的原版键位？</source>
-            <translation>Replace this instance’s matching vanilla keys with your defaults?</translation>
+            <source>用自定义键位覆盖此实例中对应的原版键位？</source>
+            <translation>Replace the matching vanilla key bindings in this instance with your custom bindings?</translation>
         </message>
         <message>
-            <source>用默认选项覆盖此实例中对应的原版游戏选项？</source>
-            <translation>Replace this instance’s matching vanilla game options with your defaults?</translation>
+            <source>用自定义选项覆盖此实例中对应的原版游戏选项？</source>
+            <translation>Replace the matching vanilla game options in this instance with your custom options?</translation>
         </message>
         <message>
-            <source>使用默认值</source>
-            <translation>Use defaults</translation>
+            <source>使用自定义值</source>
+            <translation>Apply custom settings</translation>
         </message>
         <message>
             <source>无法保存实例的游戏选项文件。</source>
             <translation>Could not save the instance’s game options.</translation>
         </message>
         <message>
-            <source>已使用默认键位。</source>
-            <translation>Applied default keys.</translation>
+            <source>已使用自定义键位。</source>
+            <translation>Applied custom key bindings.</translation>
         </message>
         <message>
-            <source>已使用默认选项。</source>
-            <translation>Applied default options.</translation>
+            <source>已使用自定义选项。</source>
+            <translation>Applied custom options.</translation>
         </message>
         <message>
             <source>原版</source>
@@ -15065,24 +15065,24 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Backup and restore</translation>
         </message>
         <message>
-            <source>默认键位与选项</source>
-            <translation>Default keys and options</translation>
+            <source>自定义键位与选项</source>
+            <translation>Custom keys and options</translation>
         </message>
         <message>
-            <source>存为默认键位</source>
-            <translation>Save default keys</translation>
+            <source>存为自定义键位</source>
+            <translation>Save custom keys</translation>
         </message>
         <message>
-            <source>使用默认键位</source>
-            <translation>Use default keys</translation>
+            <source>使用自定义键位</source>
+            <translation>Use custom keys</translation>
         </message>
         <message>
-            <source>存为默认选项</source>
-            <translation>Save default options</translation>
+            <source>存为自定义选项</source>
+            <translation>Save custom options</translation>
         </message>
         <message>
-            <source>使用默认选项</source>
-            <translation>Use default options</translation>
+            <source>使用自定义选项</source>
+            <translation>Use custom options</translation>
         </message>
         <message>
             <source>复制与导出</source>
@@ -20919,20 +20919,20 @@ You can undo the last update in "Update center".</translation>
             <translation>File download failed.</translation>
         </message>
         <message>
-            <source>请先在实例的维护页保存默认值。</source>
-            <translation>Save defaults from an instance maintenance page first.</translation>
+            <source>请在「设置 → 游戏」编辑，或从实例保存自定义值。</source>
+            <translation>Edit custom settings in Settings → Game or save them from an instance.</translation>
         </message>
         <message>
-            <source>已应用所选的游戏默认值。</source>
-            <translation>Applied the selected game defaults.</translation>
+            <source>已应用所选的自定义设置。</source>
+            <translation>Applied the selected custom settings.</translation>
         </message>
         <message>
-            <source>无法应用游戏默认值：%1</source>
-            <translation>Could not apply game defaults: %1</translation>
+            <source>无法应用自定义设置：%1</source>
+            <translation>Could not apply custom settings: %1</translation>
         </message>
         <message>
-            <source>安装完成，但默认值应用失败</source>
-            <translation>Installation complete, game defaults could not be applied</translation>
+            <source>安装完成，但自定义设置应用失败</source>
+            <translation>Installation complete, custom settings could not be applied</translation>
         </message>
     </context>
     <context>

@@ -139,8 +139,8 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
         defaultsProblem = InstanceDialogController::applyGameDefaults(versionId, m_gameDefaults);
         if (!resultMessage.isEmpty()) resultMessage += QLatin1Char('\n');
         resultMessage += defaultsProblem.isEmpty()
-            ? MainWindow::tr("已应用所选的游戏默认值。")
-            : MainWindow::tr("无法应用游戏默认值：%1").arg(defaultsProblem);
+            ? MainWindow::tr("已应用所选的自定义设置。")
+            : MainWindow::tr("无法应用自定义设置：%1").arg(defaultsProblem);
     }
     m_gameDefaults.clear();
     QString presetApplyProblem;
@@ -394,7 +394,7 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             // 预设没落上：安装本身成了，所以**不改标题**（「安装失败」是假话），
             // 但那一句必须是 warning 的颜色 —— 用户这会儿最该看见的正是它。
             if (!defaultsProblem.isEmpty()) {
-                InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但默认值应用失败"),
+                InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但自定义设置应用失败"),
                                        resultMessage);
             } else if (!presetApplyProblem.isEmpty()) {
                 InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但预设应用失败"),

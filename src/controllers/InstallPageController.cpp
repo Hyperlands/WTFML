@@ -92,19 +92,26 @@ void InstallPageController::openPage(const QString &gameVersion) {
     // 名称框里的默认值：勾的是「不安装」时就是原版号本身（那正是"装原版"这条老路）。
     updateInstallName();
 
-    for (const auto &entry : {qMakePair(MainWindowUI::installDefaultKeysName(), true),
-                              qMakePair(MainWindowUI::installDefaultOptionsName(), false)}) {
-        auto *check = m_owner.findChild<QCheckBox *>(entry.first);
-        check->setChecked(false);
-        const bool available = !InstanceDialogController::gameDefaults(entry.second).isEmpty();
-        check->setEnabled(available);
-        check->setToolTip(available ? QString() : MainWindow::tr("请先在实例的维护页保存默认值。"));
-    }
+    m_owner.findChild<QCheckBox *>(MainWindowUI::installDefaultKeysName())->setChecked(false);
+    m_owner.findChild<QCheckBox *>(MainWindowUI::installDefaultOptionsName())->setChecked(false);
+    refreshGameDefaultChoices();
 
     // 树那一层留着不动（用户按返回时回的就是它，连展开状态都还在）。
     m_owner.m_ui->getGameStack()->setCurrentIndex(MainWindowUI::downloadGameInstallIndex());
     m_owner.m_ui->getInstallNameEdit()->setFocus();
     m_owner.appendLog(MainWindow::tr("准备安装，基于原版 %1。").arg(gameVersion));
+}
+
+void InstallPageController::refreshGameDefaultChoices() {
+    for (const auto &[name, keys] : {qMakePair(MainWindowUI::installDefaultKeysName(), true),
+                                     qMakePair(MainWindowUI::installDefaultOptionsName(), false)}) {
+        auto *check = m_owner.findChild<QCheckBox *>(name);
+        const bool available = !InstanceDialogController::gameDefaults(keys).isEmpty();
+        if (!available) check->setChecked(false);
+        check->setEnabled(available);
+        check->setToolTip(available ? QString() :
+            MainWindow::tr("请在「设置 → 游戏」编辑，或从实例保存自定义值。"));
+    }
 }
 
 void InstallPageController::backToVersionTree() {

@@ -10,6 +10,7 @@
 #include "controllers/LauncherPreferencesController.hpp"
 #include "controllers/ResourceInstallController.hpp"
 #include "SettingsPageParts.hpp"
+#include <QKeyEvent>
 #include <QScopeGuard>
 int MwWorkspaceCheck(QApplication &app) {
         // ---------- 主页「最近 / 收藏」两排：只有一个「当前」 ----------
@@ -374,6 +375,38 @@ int MwWorkspaceCheck(QApplication &app) {
                                           Q_ARG(QString, id), Q_ARG(QString, QStringLiteral("operationsmenu")));
                 app.processEvents();
             };
+            QMetaObject::invokeMethod(&window, "openInstallPage", Qt::DirectConnection, Q_ARG(QString, version));
+            auto *installKeys = window.findChild<QCheckBox *>(MainWindowUI::installDefaultKeysName());
+            auto *installOptions = window.findChild<QCheckBox *>(MainWindowUI::installDefaultOptionsName());
+            check(installKeys && installOptions && !installKeys->isEnabled() && !installOptions->isEnabled(),
+                  "installer starts with both custom groups unavailable");
+            const auto openGameSettings = [&] {
+                tabs->setCurrentIndex(MainWindowUI::settingsTabIndex());
+                window.ui()->showSettingsCategory(QStringLiteral("gameSettings"));
+                app.processEvents();
+            };
+            const auto fovSlider = [&]() -> QSlider * {
+                auto *editor = window.findChild<QWidget *>("presetValue_fov");
+                return editor ? editor->findChild<QSlider *>() : nullptr;
+            };
+            openGameSettings();
+            auto *optionGroup = window.findChild<QWidget *>("gameSettingsOptions");
+            if (!installKeys || !installOptions || !optionGroup || !fovSlider()) return 2;
+            auto *slider = fovSlider();
+            slider->setSliderDown(true);
+            slider->setValue(85);
+            slider->setValue(90);
+            check(!installOptions->isEnabled() && !QSettings().contains(QStringLiteral("GameDefaults/Options")),
+                  "dragging previews the option before the slider is released");
+            slider->setSliderDown(false);
+            check(installOptions->isEnabled() && !installKeys->isEnabled() &&
+                      QSettings().value(QStringLiteral("GameDefaults/Options")).toMap() ==
+                          QVariantMap{{QStringLiteral("fov"), QStringLiteral("0.5")}},
+                  "editing settings activates only the matching install checkbox and saves the edited option");
+            optionGroup->findChild<QPushButton *>("presetOptionsResetAll")->click();
+            check(!installOptions->isEnabled() && !QSettings().contains(QStringLiteral("GameDefaults/Options")),
+                  "restoring options clears their saved overrides and disables the install checkbox");
+
             writeFileAt(sourcePath, source);
             openActions(version);
             const int keysSaved = press(QStringLiteral("instanceSaveDefaultKeys"), {0});
@@ -401,6 +434,28 @@ int MwWorkspaceCheck(QApplication &app) {
                   "使用默认选项保留键位和未知字段");
             host->dismiss();
             app.processEvents();
+            openGameSettings();
+            auto *bindingGroup = window.findChild<SettingsParts::ExpandSection *>("gameSettingsBindings");
+            if (!bindingGroup || !fovSlider()) return 2;
+            bindingGroup->setExpanded(true, false);
+            auto *jump = bindingGroup->findChild<QPushButton *>("presetValue_key_key.jump");
+            check(jump && jump->text() == QStringLiteral("P") && fovSlider()->value() == 80,
+                  "settings refresh both groups after capturing values from an instance");
+            if (!jump) return 2;
+            jump->click();
+            QKeyEvent pressKey(QEvent::KeyPress, Qt::Key_R, Qt::NoModifier);
+            QApplication::sendEvent(jump, &pressKey);
+            fovSlider()->setValue(94);
+            check(installKeys->isEnabled() && installOptions->isEnabled() &&
+                      QSettings().value(QStringLiteral("GameDefaults/Keys")).toMap().value("key_key.jump").toString() == "key.keyboard.r" &&
+                      QSettings().value(QStringLiteral("GameDefaults/Options")).toMap().value("fov").toString() == "0.6" &&
+                      readOptions(sourcePath) == source,
+                  "replacing captured values updates the shared groups without touching the source instance");
+            installKeys->setChecked(true);
+            bindingGroup->findChild<QPushButton *>("presetReset_key_key.jump")->click();
+            check(!installKeys->isEnabled() && !installKeys->isChecked() && installOptions->isEnabled() &&
+                      jump->text() == QStringLiteral("空格"),
+                  "resetting the last key override clears the corresponding installer selection");
         }
         {
             auto *activity = window.findChild<ActivityCenterController *>();

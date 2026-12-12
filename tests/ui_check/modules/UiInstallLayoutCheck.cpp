@@ -5,7 +5,9 @@
 #include "PresetOptionsEditor.hpp"
 #include "NewServerPage.hpp"
 #include "ServerSettingsPage.hpp"
+#include "SettingsPageParts.hpp"
 #include "MemorySlider.hpp"
+#include "WheelFocusFilter.hpp"
 #include "WorldSettingsPage.hpp"
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -630,6 +632,83 @@ int UiInstallLayoutCheck(QApplication &app) {
                 app.processEvents();
                 bindings.grab().save(QStringLiteral("build/install-previews/preset-key-bindings.png"));
             }
+        }
+        {
+            WheelFocusFilter::install(app);
+            QMainWindow settingsWindow;
+            MainWindowUI settingsUi(&settingsWindow);
+            settingsWindow.resize(1150, 720);
+            settingsWindow.show();
+            settingsWindow.activateWindow();
+            settingsUi.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+            settingsUi.showSettingsCategory(QStringLiteral("gameSettings"));
+            app.processEvents();
+            auto *scroll = qobject_cast<QScrollArea *>(settingsUi.getSettingsCategoryStack()->currentWidget());
+            auto *bindingSection = scroll->findChild<SettingsParts::ExpandSection *>("gameSettingsBindings");
+            auto *bindings = bindingSection->body();
+            auto *options = scroll->findChild<QWidget *>("gameSettingsOptions");
+            auto *table = options->findChild<QTableWidget *>("presetOptionsEditorTable");
+            auto *fov = table->findChild<QWidget *>("presetValue_fov")->findChild<QSlider *>();
+            auto *graphics = table->findChild<QComboBox *>("presetValue_graphicsMode");
+            auto *search = options->findChild<QLineEdit *>("presetOptionsSearch");
+            auto *resetOptions = options->findChild<QPushButton *>("presetOptionsResetAll");
+            auto *resetKeys = bindings->findChild<QPushButton *>("presetOptionsResetAll");
+            auto *topActions = table->cellWidget(0, 2);
+            expect(resetOptions && topActions && topActions->isAncestorOf(resetOptions),
+                   "inline options place restore defaults beside the field of view");
+            expect(resetKeys && !resetKeys->isVisible(), "key reset stays inside the collapsed binding section");
+
+            const auto wheel = [](QWidget *target) {
+                const QPoint pos = target->rect().center();
+                QWheelEvent event(pos, target->mapToGlobal(pos), {}, QPoint(0, -120),
+                                  Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QApplication::sendEvent(target, &event);
+            };
+            auto *bar = scroll->verticalScrollBar();
+            search->setFocus();
+            app.processEvents();
+            const int defaultFov = fov->value();
+            const int defaultGraphics = graphics->currentIndex();
+            wheel(fov);
+            expect(search->hasFocus() && bar->value() > 0 && fov->value() == defaultFov,
+                   "wheel over an unfocused game slider scrolls the settings page");
+            bar->setValue(0);
+            wheel(graphics);
+            expect(bar->value() > 0 && graphics->currentIndex() == defaultGraphics,
+                   "wheel over an unfocused game menu scrolls the settings page");
+            bar->setValue(0);
+            wheel(table->viewport());
+            expect(bar->value() > 0, "wheel over the options table surface scrolls the settings page");
+            fov->setFocus();
+            app.processEvents();
+            const int before = bar->value();
+            wheel(fov);
+            expect(fov->hasFocus() && fov->value() != defaultFov && bar->value() == before,
+                   "a focused slider still uses the wheel to adjust its value");
+            graphics->setCurrentIndex((defaultGraphics + 1) % graphics->count());
+
+            bindingSection->setExpanded(true, false);
+            app.processEvents();
+            auto *jump = bindings->findChild<QPushButton *>("presetValue_key_key.jump");
+            jump->click();
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_R, Qt::NoModifier);
+            QApplication::sendEvent(jump, &press);
+            expect(jump->text() == QStringLiteral("R"), "inline binding can be changed before a group reset");
+            search->setText(QStringLiteral("no matching option"));
+            app.processEvents();
+            expect(resetOptions && resetOptions->isVisible(), "option reset remains visible under a search");
+            expect(!fov->isVisible(), "search hides the field-of-view slider while leaving the reset row in place");
+            if (resetOptions) resetOptions->click();
+            expect(fov->value() == defaultFov && graphics->currentIndex() == defaultGraphics &&
+                       jump->text() == QStringLiteral("R"),
+                   "restoring game options resets masked values and leaves key bindings intact");
+            graphics->setCurrentIndex((defaultGraphics + 1) % graphics->count());
+            expect(resetKeys && resetKeys->isVisible() &&
+                       resetKeys->mapTo(bindings, QPoint()).y() < jump->mapTo(bindings, QPoint()).y(),
+                   "key reset is above the list inside the expanded section");
+            if (resetKeys) resetKeys->click();
+            expect(jump->text() == QStringLiteral("空格") && graphics->currentIndex() != defaultGraphics,
+                   "restoring bindings resets the displayed key and leaves options intact");
         }
         {
             NewServerPage server;

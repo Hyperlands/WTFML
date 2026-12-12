@@ -297,7 +297,9 @@ int UiLifecycleCheck(QApplication &app) {
                 if (!button || !button->isVisibleTo(&dialog)) return false;
                 if (row && row != button->parentWidget()) return false;
                 row = button->parentWidget();
+                if (!row->rect().contains(button->geometry())) return false;
                 const QRect box(button->mapTo(&dialog, QPoint()), button->size());
+                if (!dialog.rect().contains(box)) return false;
                 if (!previous.isNull() && (box.left() < previous.right() + 8 || box.top() != previous.top())) return false;
                 previous = box;
             }
@@ -308,6 +310,13 @@ int UiLifecycleCheck(QApplication &app) {
                "all three backup commands occupy separate horizontal click targets in one managed row");
         expect(commandsDoNotOverlap({Dlg::copyButtonName(), Dlg::exportButtonName()}),
                "copy and export commands do not overlap after reparenting");
+        const QStringList customCommands{QStringLiteral("instanceSaveDefaultKeys"), QStringLiteral("instanceUseDefaultKeys"),
+                                         QStringLiteral("instanceSaveDefaultOptions"), QStringLiteral("instanceUseDefaultOptions")};
+        expect(commandsDoNotOverlap(customCommands), "all four custom settings commands share one horizontal row");
+        dialog.resize(900, 590);
+        app.processEvents();
+        expect(commandsDoNotOverlap(customCommands), "custom settings commands fit on one row at the minimum window width");
+        dialog.resize(1100, 720);
         dialog.showPage(QStringLiteral("save"));
         dialog.showPage(QStringLiteral("resourcepack"));
         auto *packMode = dialog.findChild<QPushButton *>(QStringLiteral("resourcePackFileMode"));
