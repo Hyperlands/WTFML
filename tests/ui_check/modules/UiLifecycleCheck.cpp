@@ -736,10 +736,23 @@ int UiLifecycleCheck(QApplication &app) {
                 // 一台都没有时「共 0 个服务器」和居中的「暂无服务器」说的是一回事：只留后者。
                 const auto servers = QList<QPair<QString, QString>>{
                     qMakePair(QStringLiteral("甲"), QStringLiteral("a.example.com"))};
+                QWidget *filterRow = dialog.findChild<QWidget *>(QStringLiteral("serverFilterRow"));
                 dialog.setServerList({}, QString());
                 expect(summary->isHidden(), "an empty server list hides the server count");
+                // 筛选片那一排也收起（同文件列表页目录为空），常用行成第一行。
+                expect(filterRow && filterRow->isHidden(), "an empty server list hides the filter chips row");
                 dialog.setServerList(servers, QString());
                 expect(!summary->isHidden(), "the server count comes back once a server is listed");
+                expect(filterRow && !filterRow->isHidden(), "the filter chips come back once a server is listed");
+                // 列表不空、「收藏」里筛完一条不剩：筛选片照旧露着，要靠它切回「全部」。
+                if (favorites && all) {
+                    favorites->click();
+                    app.processEvents();
+                    expect(dialog.serverTree()->topLevelItem(0)->isHidden() && filterRow && !filterRow->isHidden(),
+                           "favorites filtered down to nothing keeps the filter chips");
+                    all->click();
+                    app.processEvents();
+                }
             }
         }
         {

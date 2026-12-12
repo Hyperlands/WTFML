@@ -252,6 +252,9 @@ void InstanceSettingsDialog::refreshServerFavorites() {
         // 一台都没有时「共 0 个」和居中的空状态说的是一回事：只留空状态那一句。
         m_serverSummary->setVisible(total > 0);
     }
+    // 一台都没有时没有可筛的：筛选片那一排收起，常用行成第一行（同文件列表页目录为空）。
+    // 「收藏」里筛完一条不剩时照旧露着，要靠它切回「全部」。
+    m_serverFilterAll->parentWidget()->setVisible(total > 0);
     // Never reorder rows: ping results refer to the original servers.dat order.
     if (m_serverListReadable && total > 0) {
         m_serverTree->setVisible(visible > 0);
