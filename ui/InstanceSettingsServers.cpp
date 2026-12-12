@@ -247,7 +247,11 @@ void InstanceSettingsDialog::refreshServerFavorites() {
     for (auto *chip : {m_serverFilterAll, m_serverFilterFavorites})
         chip->setText(QStringLiteral("%1(%2)").arg(chip->property("sourceLabel").toString())
                           .arg(chip == m_serverFilterAll ? total : favorites));
-    if (m_serverSummary != nullptr) m_serverSummary->setText(tr("共 %1 个服务器").arg(total));
+    if (m_serverSummary != nullptr) {
+        m_serverSummary->setText(tr("共 %1 个服务器").arg(total));
+        // 一台都没有时「共 0 个」和居中的空状态说的是一回事：只留空状态那一句。
+        m_serverSummary->setVisible(total > 0);
+    }
     // Never reorder rows: ping results refer to the original servers.dat order.
     if (m_serverListReadable && total > 0) {
         m_serverTree->setVisible(visible > 0);

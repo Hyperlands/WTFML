@@ -732,6 +732,15 @@ int UiLifecycleCheck(QApplication &app) {
                 app.processEvents();
                 expect(stack->currentIndex() == 0, "clearing the selection returns to the common row");
             }
+            if (summary != nullptr) {
+                // 一台都没有时「共 0 个服务器」和居中的「暂无服务器」说的是一回事：只留后者。
+                const auto servers = QList<QPair<QString, QString>>{
+                    qMakePair(QStringLiteral("甲"), QStringLiteral("a.example.com"))};
+                dialog.setServerList({}, QString());
+                expect(summary->isHidden(), "an empty server list hides the server count");
+                dialog.setServerList(servers, QString());
+                expect(!summary->isHidden(), "the server count comes back once a server is listed");
+            }
         }
         {
             // 重列之后选择按路径还回去（issue #26）：删掉的那一份不会"补"成别的行。
