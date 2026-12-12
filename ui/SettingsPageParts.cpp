@@ -120,6 +120,7 @@ SettingsRow::SettingsRow(const RowSpec &spec, QWidget *control, QWidget *parent)
 
     m_left = new QWidget(this);
     m_left->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    if (spec.label.isEmpty() && spec.help.isEmpty() && spec.tip.isEmpty()) m_left->hide();
     auto *leftLayout = new QVBoxLayout(m_left);
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(2);

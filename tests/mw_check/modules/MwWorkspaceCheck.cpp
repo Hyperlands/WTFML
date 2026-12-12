@@ -7,7 +7,10 @@
 #include "manage/ModpackInstallReport.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "controllers/ImportController.hpp"
+#include "controllers/LauncherPreferencesController.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include "SettingsPageParts.hpp"
+#include <QScopeGuard>
 int MwWorkspaceCheck(QApplication &app) {
         // ---------- 主页「最近 / 收藏」两排：只有一个「当前」 ----------
         //
@@ -82,6 +85,64 @@ int MwWorkspaceCheck(QApplication &app) {
         app.setApplicationName(QStringLiteral("workspace-check"));
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, fixture.path());
+        {
+            FakeIconServer releases;
+            releases.headers = QByteArrayLiteral("Connection: close\r\n");
+            const bool listening = releases.start();
+            check(listening, "关于页更新：本地发布接口可用");
+            if (listening) {
+                const QString previousVersion = app.applicationVersion();
+                const auto restoreVersion = qScopeGuard([&] { app.setApplicationVersion(previousVersion); });
+                app.setApplicationVersion(QStringLiteral("0.6.9"));
+                QMainWindow aboutWindow;
+                MainWindowUI about(&aboutWindow);
+                LauncherPreferencesController controller(
+                    &about, nullptr, nullptr, nullptr, nullptr,
+                    {.releaseApiUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/releases/latest")
+                                               .arg(releases.server.serverPort()))});
+                aboutWindow.show();
+                about.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+                about.showSettingsCategory(QStringLiteral("about"));
+                app.processEvents();
+                const auto *runtime = aboutWindow.findChild<SettingsParts::ExpandSection *>(
+                    QStringLiteral("settingsGroup-about-runtime"));
+                const auto *people = aboutWindow.findChild<SettingsParts::ExpandSection *>(
+                    QStringLiteral("settingsGroup-about-people"));
+                auto *version = aboutWindow.findChild<QLabel *>(MainWindowUI::aboutVersionLabelName());
+                auto *button = about.aboutCheckUpdateButton();
+                auto *status = aboutWindow.findChild<QLabel *>(QStringLiteral("aboutUpdateStatus"));
+                auto *link = aboutWindow.findChild<QPushButton *>(QStringLiteral("aboutReleaseLink"));
+                check(version && version->isVisible() && version->text() == QStringLiteral("0.6.9") &&
+                          button && button->isVisible() && runtime && runtime->body()->isHidden() &&
+                          people && people->body()->isHidden() && releases.requests == 0,
+                      "关于页首屏显示版本和检查入口，详情折叠，打开时不联网");
+                if (button && status && link) {
+                    const QString releaseList = MainWindowUI::aboutSourceUrl() + QStringLiteral("/releases");
+                    const auto checkResponse = [&](const QByteArray &body, int httpStatus,
+                                                   const QString &expected, const QString &target) {
+                        releases.body = body;
+                        releases.status = httpStatus;
+                        const int before = releases.requests;
+                        button->click();
+                        check(!button->isEnabled() && status->text().contains(QStringLiteral("正在检查")),
+                              "检查中显示状态并禁用按钮");
+                        button->click();
+                        const bool finished = pumpUntil([&] { return button->isEnabled(); }, 5000);
+                        check(finished && status->text().contains(expected) && link->toolTip() == target &&
+                                  releases.requests == before + 1,
+                              "检查结果和 GitHub 发布链接正确，连续点击只发一次请求",
+                              status->text());
+                    };
+                    checkResponse(R"({"tag_name":"v0.6.10","html_url":"https://example.invalid/"})", 200,
+                                  QStringLiteral("发现新版本 v0.6.10"), releaseList + QStringLiteral("/tag/v0.6.10"));
+                    checkResponse(R"({"tag_name":"v0.6.9"})", 200, QStringLiteral("已是最新"), releaseList);
+                    checkResponse(R"({"tag_name":"v0.6.8"})", 200, QStringLiteral("高于最新正式版"), releaseList);
+                    checkResponse(R"({"tag_name":"v0.6.10-rc.1","prerelease":true})", 200,
+                                  QStringLiteral("无法识别"), releaseList);
+                    checkResponse(QByteArrayLiteral("{}"), 500, QStringLiteral("请稍后重试"), releaseList);
+                }
+            }
+        }
         {
             QSettings parent(QStringLiteral("WTFML-check"), QStringLiteral("mw-module"));
             parent.setValue(QStringLiteral("Sandbox/ParentSentinel"), QStringLiteral("keep-parent"));

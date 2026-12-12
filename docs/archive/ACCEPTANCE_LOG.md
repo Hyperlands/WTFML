@@ -451,3 +451,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-11｜审核 PR #376 并与 dev 对齐｜MinGW 动态版、静态单文件均可构建，install-layout、lifecycle、workspace、mod-action-panel、preset-install 5/5 通过，仓库布局、文档链接、翻译、界面登记及模块检查通过｜模组复制移动沿用 dev 的 #364 实现，PR 保留游戏默认值与预设主入口下线。
 2026-12-11｜复核 PR #376 的四项界面 CI 失败｜input-widths、surface-sweep、popups、popups-scale 本地复跑 4/4 通过｜搜索框登记为长输入；旧预设测试按「实例操作」定位页面，保留输入法和弹层断言。
 2026-12-12｜下载页改用自定义键位与选项文案，折叠低频设置，拖入单世界 ZIP 可按版本选择实例｜install-layout、fold-motion、core-instances、主窗口拖入专项、翻译、仓库布局及文档链接通过｜有匹配时预选匹配实例；无匹配时提示，较旧目标可取消；实测导入后源 ZIP 字节不变。
+2026-12-12｜整理「关于」页并接入 GitHub 正式版检查｜workspace、surface-sweep、翻译、仓库布局和文档链接通过，已查看 900×590 青瓷及 1280×800 深色首屏｜本地发布夹具覆盖新版、最新版、当前较新、非法标签和服务错误，确认重复点击只发一个请求。
+2026-12-12｜关于页鸣谢按 BMCLAPI 与 MCIM 标注 bangbang93 和 z0z0r4 的维护角色｜fold-motion、翻译、文档链接与仓库布局通过，static-release 新版隔离启动成功｜离屏验证账号头像、资料链接和角色文字对应。

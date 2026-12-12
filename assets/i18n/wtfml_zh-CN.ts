@@ -17105,6 +17105,42 @@ Minecraft %2 / %3 %4</source>
             <source>已保存启动包装器：%1</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>无法识别当前版本。可打开版本记录手动核对。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在检查更新…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查次数达到上限，请稍后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>GitHub 暂无可用的正式版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法从 GitHub 检查更新，请稍后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法识别 GitHub 上的正式版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>发现新版本 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前版本高于最新正式版 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前已是最新正式版。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>ListRowDelegate</name>
@@ -20747,11 +20783,11 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>提供了 MCIM 获取模组信息的帮助</source>
+            <source>MCIM 主要维护者</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>提供 BMCLAPI 镜像源下载帮助</source>
+            <source>BMCLAPI 主要维护者</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20764,6 +20800,42 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本记录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更新状态</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>尚未检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>项目</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>反馈问题</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>运行环境与许可</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>作者与鸣谢</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看新版本</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

@@ -2913,6 +2913,8 @@ public:
     /// 「关于」页显示的版本号。文字取自 `QCoreApplication::applicationVersion()`（唯一出处是
     /// CMakeLists.txt 的 `project(... VERSION ...)`），这里只给控件名。
     static QString aboutVersionLabelName() { return QStringLiteral("aboutVersionLabel"); }
+    QPushButton *aboutCheckUpdateButton() const { return m_aboutCheckUpdate; }
+    void setAboutUpdateState(bool checking, const QString &message, const QString &releaseTag = {});
     static QString aboutLicenseButtonName() { return QStringLiteral("aboutLicenseButton"); }
     static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
     /// 「关于」页的 Qt 版本与 Qt 许可。版本文字只在 `aboutQtVersionText()` 里拼一次，
@@ -4056,6 +4058,9 @@ private:
     SettingsParts::CommitOnFocusOut *launchWrapperCommit = nullptr;
     QLineEdit *launchWrapperEdit = nullptr;
     QStackedWidget *settingsCategoryStack = nullptr;
+    QPushButton *m_aboutCheckUpdate = nullptr;
+    QPushButton *m_aboutReleaseLink = nullptr;
+    QLabel *m_aboutUpdateStatus = nullptr;
     /// 「游戏」那一页里的两层：版本树 / 安装页（见头文件上面那段）。
     QStackedWidget *gameStack = nullptr;
     QTreeWidget *versionTree = nullptr;

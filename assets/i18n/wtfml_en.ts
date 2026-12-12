@@ -17580,6 +17580,42 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <source>已保存启动包装器：%1</source>
             <translation>Launch wrapper saved: %1</translation>
         </message>
+        <message>
+            <source>无法识别当前版本。可打开版本记录手动核对。</source>
+            <translation>Could not identify the installed version. Compare it in the release history.</translation>
+        </message>
+        <message>
+            <source>正在检查更新…</source>
+            <translation>Checking for updates…</translation>
+        </message>
+        <message>
+            <source>检查次数达到上限，请稍后再试。</source>
+            <translation>The update check limit was reached. Try again later.</translation>
+        </message>
+        <message>
+            <source>GitHub 暂无可用的正式版本。</source>
+            <translation>There are no stable releases on GitHub yet.</translation>
+        </message>
+        <message>
+            <source>无法从 GitHub 检查更新，请稍后重试。</source>
+            <translation>Could not check GitHub for updates. Try again later.</translation>
+        </message>
+        <message>
+            <source>无法识别 GitHub 上的正式版本。</source>
+            <translation>Could not identify the stable release on GitHub.</translation>
+        </message>
+        <message>
+            <source>发现新版本 %1。</source>
+            <translation>Version %1 is available.</translation>
+        </message>
+        <message>
+            <source>当前版本高于最新正式版 %1。</source>
+            <translation>This build is newer than the latest stable release, %1.</translation>
+        </message>
+        <message>
+            <source>当前已是最新正式版。</source>
+            <translation>You have the latest stable release.</translation>
+        </message>
     </context>
     <context>
         <name>ListRowDelegate</name>
@@ -21349,12 +21385,12 @@ You can undo the last update in "Update center".</translation>
             <translation>Credits</translation>
         </message>
         <message>
-            <source>提供了 MCIM 获取模组信息的帮助</source>
-            <translation>Provided help with fetching mod info through MCIM.</translation>
+            <source>MCIM 主要维护者</source>
+            <translation>Lead maintainer of MCIM</translation>
         </message>
         <message>
-            <source>提供 BMCLAPI 镜像源下载帮助</source>
-            <translation>Provided help with BMCLAPI mirror downloads.</translation>
+            <source>BMCLAPI 主要维护者</source>
+            <translation>Lead maintainer of BMCLAPI</translation>
         </message>
         <message>
             <source>作者</source>
@@ -21367,6 +21403,42 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。</source>
             <translation>Prepended to the Java command. Quote paths that contain spaces. Leave empty for no wrapper.</translation>
+        </message>
+        <message>
+            <source>检查更新</source>
+            <translation>Check for updates</translation>
+        </message>
+        <message>
+            <source>版本记录</source>
+            <translation>Release history</translation>
+        </message>
+        <message>
+            <source>更新状态</source>
+            <translation>Update status</translation>
+        </message>
+        <message>
+            <source>尚未检查更新。</source>
+            <translation>Updates have not been checked yet.</translation>
+        </message>
+        <message>
+            <source>项目</source>
+            <translation>Project</translation>
+        </message>
+        <message>
+            <source>反馈问题</source>
+            <translation>Report an issue</translation>
+        </message>
+        <message>
+            <source>运行环境与许可</source>
+            <translation>Runtime and licenses</translation>
+        </message>
+        <message>
+            <source>作者与鸣谢</source>
+            <translation>Contributors and acknowledgments</translation>
+        </message>
+        <message>
+            <source>查看新版本</source>
+            <translation>View new release</translation>
         </message>
     </context>
     <context>
