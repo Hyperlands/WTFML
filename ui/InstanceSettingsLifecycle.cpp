@@ -276,7 +276,8 @@ void InstanceSettingsDialog::setupLifecycleFiles(const QString &key, InstanceFil
         });
     } else if (key == QStringLiteral("logs")) {
         // 游戏日志和崩溃报告合成一页，两颗带条数的筛选片分开看。
-        files->setSourceFilters({tr("游戏日志"), tr("崩溃报告")}, {tr("暂无游戏日志"), tr("暂无崩溃报告")});
+        files->setSourceFilters({tr("游戏日志"), tr("崩溃报告")}, {tr("暂无游戏日志"), tr("暂无崩溃报告")},
+                                {tr("共 %1 个日志文件"), tr("共 %1 个崩溃报告")});
         files->setFileLister([this, byTime] {
             QList<InstanceFilesPage::ListedFile> listed;
             const QStringList dirs{m_fileDirs.value(QStringLiteral("logs")), m_fileDirs.value(QStringLiteral("crash"))};

@@ -500,7 +500,9 @@ void InstanceFilesPage::updateSelectionBar() {
         if (QPushButton *button = buttonFor(action)) button->setVisible(hasListedFiles());
     if (m_actionStack == nullptr) return;
     const int count = m_selectedPaths.size();
-    m_selectionSummary->setText((m_summaryFormat.isEmpty() ? tr("共 %1 项") : m_summaryFormat).arg(m_list->count()));
+    // 有来源筛选片的页按选中的那一类写名词（日志页：「共 N 个日志文件」/「共 N 个崩溃报告」）。
+    const QString summary = m_sourceSummaryFormats.value(m_sourceFilter, m_summaryFormat);
+    m_selectionSummary->setText((summary.isEmpty() ? tr("共 %1 项") : summary).arg(m_list->count()));
     setEnabled(SelectionAction::ClearAll, count > 0);
     QWidget *target = show ? m_selectionBar : m_actionStack->widget(0);
     if (m_actionStack->currentWidget() != target) {

@@ -572,11 +572,13 @@ void InstanceFilesPage::setFileLister(std::function<QList<ListedFile>()> lister)
     refresh();
 }
 
-void InstanceFilesPage::setSourceFilters(const QStringList &labels, const QStringList &emptyTexts) {
+void InstanceFilesPage::setSourceFilters(const QStringList &labels, const QStringList &emptyTexts,
+                                         const QStringList &summaryFormats) {
     auto *row = m_searchRow->findChild<QWidget *>(QStringLiteral("instanceFilesSourceRow"));
     qDeleteAll(m_sourceButtons);
     m_sourceButtons.clear();
     m_sourceEmptyTexts = emptyTexts;
+    m_sourceSummaryFormats = summaryFormats;
     for (int i = 0; i < labels.size(); ++i) {
         auto *button = new QPushButton(labels.at(i), row);
         button->setObjectName(sourceButtonName(i));

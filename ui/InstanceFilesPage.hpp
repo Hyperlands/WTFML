@@ -202,8 +202,10 @@ public:
     };
     void setFileLister(std::function<QList<ListedFile>()> lister);
     /// 来源筛选片（日志页的「游戏日志 / 崩溃报告」）：每颗带条数，和搜索框同排。
-    /// @p emptyTexts 和 @p labels 一一对应，选中的那一类一条都没有时居中说这一句。
-    void setSourceFilters(const QStringList &labels, const QStringList &emptyTexts);
+    /// @p emptyTexts 和 @p labels 一一对应，选中的那一类一条都没有时居中说这一句；
+    /// @p summaryFormats 同样一一对应，是常用行右边的计数（含 `%1`），空着就用 setSummaryText 那一句。
+    void setSourceFilters(const QStringList &labels, const QStringList &emptyTexts,
+                          const QStringList &summaryFormats = {});
     void setSourceFilter(int source);
     int sourceFilter() const { return m_sourceFilter; }
 
@@ -1254,6 +1256,7 @@ private:
     QString m_summaryFormat;
     std::function<QList<ListedFile>()> m_lister;
     QStringList m_sourceEmptyTexts;
+    QStringList m_sourceSummaryFormats;
     QList<QPushButton *> m_sourceButtons;
     int m_sourceFilter = 0;
     /// 批量行里的「复制到… / 移动到…」。

@@ -13242,10 +13242,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>导入世界</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>批量编辑</source>
             <translation type="unfinished"></translation>
         </message>
@@ -15416,6 +15412,14 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>暂无崩溃报告</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个日志文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个崩溃报告</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20833,19 +20837,19 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>请在「设置 → 游戏」编辑，或从实例保存自定义值。</source>
-            <translation>请在「设置 → 游戏」编辑，或从实例保存自定义值。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>已应用所选的自定义设置。</source>
-            <translation>已应用所选的自定义设置。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法应用自定义设置：%1</source>
-            <translation>无法应用自定义设置：%1</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>安装完成，但自定义设置应用失败</source>
-            <translation>安装完成，但自定义设置应用失败</translation>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -21238,15 +21242,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>应用</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>版本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>许可</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21266,23 +21262,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>源代码</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>源码与许可原文在 GitHub 上公开。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>运行环境</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>Qt 版本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>界面、网络与并发使用的 Qt 框架。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21470,6 +21450,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>目标实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>继续</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22808,14 +22792,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>暂无可用版本，请刷新重试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>使用默认键位</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>使用默认选项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

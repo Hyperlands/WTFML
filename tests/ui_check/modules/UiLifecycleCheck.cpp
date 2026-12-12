@@ -455,6 +455,12 @@ int UiLifecycleCheck(QApplication &app) {
                            && dialog.currentPageKey() == QStringLiteral("logs"),
                        "crash reports open the log page on the crash-report chip");
             expect(list->count() == 2, "lifecycle files loaded");
+            if (key == QStringLiteral("crash") || key == QStringLiteral("logs")) {
+                auto *summary = page->findChild<QLabel *>(QStringLiteral("instanceFilesSummary"));
+                expect(summary && summary->text() == (key == QStringLiteral("crash") ? QStringLiteral("共 2 个崩溃报告")
+                                                                                    : QStringLiteral("共 2 个日志文件")),
+                       "the log page count names what the chosen chip lists");
+            }
             expect(list->count() > 0 && list->item(0)->sizeHint().height() == MainWindowUI::instanceFileRowHeight()
                        && !page->rowGeometry(0).icon.isNull(),
                    "lifecycle rows use the 56 px row with the icon slot kept");

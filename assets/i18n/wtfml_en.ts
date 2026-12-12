@@ -13451,10 +13451,6 @@ Canceled; sources of unfinished items were kept.</translation>
             <translation>Select world to import</translation>
         </message>
         <message>
-            <source>导入世界</source>
-            <translation>Import world</translation>
-        </message>
-        <message>
             <source>批量编辑</source>
             <translation>Batch edit</translation>
         </message>
@@ -15687,6 +15683,14 @@ In-place upgrade keeps all user files.</translation>
         <message>
             <source>暂无崩溃报告</source>
             <translation>No crash reports</translation>
+        </message>
+        <message>
+            <source>共 %1 个日志文件</source>
+            <translation>Log files: %1</translation>
+        </message>
+        <message>
+            <source>共 %1 个崩溃报告</source>
+            <translation>Crash reports: %1</translation>
         </message>
         <message>
             <source>原地更新将先创建完整快照，确认后开始。</source>
@@ -21691,16 +21695,8 @@ You can undo the last update in "Update center".</translation>
             <translation>Downloaded files</translation>
         </message>
         <message>
-            <source>应用</source>
-            <translation>Application</translation>
-        </message>
-        <message>
             <source>版本</source>
             <translation>Version</translation>
-        </message>
-        <message>
-            <source>许可</source>
-            <translation>License</translation>
         </message>
         <message>
             <source>查看许可证</source>
@@ -21719,24 +21715,8 @@ You can undo the last update in "Update center".</translation>
             <translation>Open repository</translation>
         </message>
         <message>
-            <source>源代码</source>
-            <translation>Source code</translation>
-        </message>
-        <message>
-            <source>源码与许可原文在 GitHub 上公开。</source>
-            <translation>Source code and the license text are available on GitHub.</translation>
-        </message>
-        <message>
-            <source>运行环境</source>
-            <translation>Runtime</translation>
-        </message>
-        <message>
             <source>Qt 版本</source>
             <translation>Qt version</translation>
-        </message>
-        <message>
-            <source>界面、网络与并发使用的 Qt 框架。</source>
-            <translation>The Qt framework behind the interface, networking, and concurrency.</translation>
         </message>
         <message>
             <source>Qt 许可</source>
@@ -21924,6 +21904,10 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>目标实例</source>
             <translation>Target instance</translation>
+        </message>
+        <message>
+            <source>继续</source>
+            <translation>Continue</translation>
         </message>
         <message>
             <source>更多操作。内置条目无法移除或删除。</source>
@@ -23268,14 +23252,6 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>暂无可用版本，请刷新重试。</source>
             <translation>No versions available. Refresh and try again.</translation>
-        </message>
-        <message>
-            <source>使用默认键位</source>
-            <translation>Use default key bindings</translation>
-        </message>
-        <message>
-            <source>使用默认选项</source>
-            <translation>Use default game options</translation>
         </message>
         <message>
             <source>使用自定义键位</source>
