@@ -161,10 +161,17 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, c
     const int scrollGap = opt.widget != nullptr
                               ? opt.widget->property("wtfmlScrollContentGap").toInt()
                               : 0;
-    if (scrollGap > 0 && (roundRight || tile) && opt.rect.width() > scrollGap) {
-        opt.rect.adjust(0, 0, -scrollGap, 0);
+    const auto *view = qobject_cast<const QAbstractItemView *>(opt.widget);
+    if (view != nullptr && view->property(fileRowBlockProperty()).toBool()) {
+        // 整行一块（文件列表行那一块），这一格只画自己那一段。
+        paintFileRowBlock(painter, opt.rect, fileRowBlock(view, opt.rect), selected, hovered, opt.palette);
+        if (scrollGap > 0 && roundRight && opt.rect.width() > scrollGap) opt.rect.adjust(0, 0, -scrollGap, 0);
+    } else {
+        if (scrollGap > 0 && (roundRight || tile) && opt.rect.width() > scrollGap) {
+            opt.rect.adjust(0, 0, -scrollGap, 0);
+        }
+        paintRowBlock(painter, opt.rect, selected, hovered, roundLeft || tile, roundRight || tile);
     }
-    paintRowBlock(painter, opt.rect, selected, hovered, roundLeft || tile, roundRight || tile);
     // 底已经画好了：样式那边只印内容（不铺选中底、不画焦点框），墨按这块底换。
     opt.state &= ~(QStyle::State_Selected | QStyle::State_MouseOver | QStyle::State_HasFocus);
     opt.palette = Theme::selectionPalette(opt.palette, selected);
@@ -213,10 +220,31 @@ SelectionBlock navRowBlock(const QRect &cell) { return {QRectF(cell.adjusted(3, 
 
 SelectionBlock cellBlock(const QRect &cell) { return {QRectF(cell), 0}; }
 
+SelectionBlock fileRowBlock(const QRect &row) { return {QRectF(row).adjusted(0, 1, 0, -1), Theme::controlRadius()}; }
+
+SelectionBlock fileRowBlock(const QAbstractItemView *view, const QRect &cell) {
+    const int gap = view->property("wtfmlScrollContentGap").toInt();
+    return fileRowBlock(QRect(0, cell.top(), view->viewport()->width() - gap, cell.height()));
+}
+
+void paintFileRowBlock(QPainter *painter, const QRect &clip, const SelectionBlock &block, bool selected, bool hovered,
+                       const QPalette &palette) {
+    if (!selected && !hovered) return;
+    painter->save();
+    painter->setClipRect(clip);
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(Qt::NoPen);
+    // 选中色和文件行行尾按钮的底同一个出处（selectionFill）。
+    painter->setBrush(selected ? Theme::selectionFill(Theme::rowBase(palette)) : Theme::tokens().hover);
+    painter->drawRoundedRect(block.rect, block.radius, block.radius);
+    painter->restore();
+}
+
 SelectionBlock selectionBlock(const QAbstractItemView *view, const QModelIndex &index) {
     if (view == nullptr || !index.isValid()) return {};
     const QAbstractItemDelegate *delegate = view->itemDelegateForIndex(index);
     const QRect cell = view->visualRect(index);
+    if (view->property(fileRowBlockProperty()).toBool()) return fileRowBlock(view, cell);
     if (const auto *group = dynamic_cast<const InstanceGroupDelegate *>(delegate)) {
         return group->usesListRow(index) ? listRowBlock(cell) : cellBlock(InstanceGroupDelegate::cardRect(cell));
     }

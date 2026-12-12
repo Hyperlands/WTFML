@@ -122,8 +122,16 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // 侧栏导航的选中底由下面那支自己画成「内缩圆角块」。这里先把 Selected 从交给
     // 平台样式的副本里拿掉，否则 Fusion 会先铺一块顶到四边的灰底，圆角外面会露出
     // 四个灰色直角。普通数据列表仍然保留平台样式负责的那块选中底。
-    if (m_navRow) {
+    // 视图要文件列表行那一块底（服务器列表）：这一格只画整行圆角块里自己那一段，
+    // 平台样式那层选中底和下面那层方的悬停底都不要，否则选中行在列与列之间断成两块。
+    const auto *rowView = qobject_cast<const QAbstractItemView *>(option.widget);
+    const bool fileRowBlock = rowView != nullptr && rowView->property(DesignDefaults::fileRowBlockProperty()).toBool();
+    if (m_navRow || fileRowBlock) {
         opt.state &= ~QStyle::State_Selected;
+    }
+    if (fileRowBlock) {
+        DesignDefaults::paintFileRowBlock(painter, option.rect, DesignDefaults::fileRowBlock(rowView, option.rect), selected,
+                                          hovered && (index.flags() & Qt::ItemIsEnabled) != 0, option.palette);
     }
     // 悬停那一行的加深底色（见上）。
     //
@@ -136,7 +144,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // 不可用的那几行不染（判据和下面 `rowOpacity` 那条逐字一样）：那一档整行淡到 0.5，
     // 再铺一层底色反而像是"点得动"。在这儿**内联**写一遍是因为 `rowEnabled` 要到下面才
     // 算得出来，而这一层必须赶在样式画底色之前。
-    const bool hoverable = hovered && (index.flags() & Qt::ItemIsEnabled) != 0;
+    const bool hoverable = !fileRowBlock && hovered && (index.flags() & Qt::ItemIsEnabled) != 0;
     const auto *treeView = qobject_cast<const QTreeView *>(option.widget);
     if (m_resourceRows && treeView != nullptr && treeView->model() != nullptr) {
         // 展开的那一组（顶层那条 + 它底下露出来的行）铺一块圆角淡底：首行圆上角、末行圆下角。

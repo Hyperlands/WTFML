@@ -29,6 +29,7 @@
 #include "OverlayHost.hpp"
 #include "Popups.hpp"
 #include "MainWindowUI.hpp"
+#include "DesignDefaults.hpp"
 #include "Theme.hpp"
 #include "ToggleSwitch.hpp"
 #include "VersionIcons.hpp"
@@ -191,14 +192,9 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
         const RowGeometry g = m_page->layoutRow(option.rect, isDir);
-        if (selected || hovered) {
-            const Theme::Tokens t = Theme::tokens();
-            painter->setPen(Qt::NoPen);
-            // 选中色和行尾按钮的底同一个出处（selectionFill），否则按钮会在行上留色块。
-            painter->setBrush(selected ? Theme::selectionFill(Theme::rowBase(palette)) : t.hover);
-            painter->drawRoundedRect(QRectF(g.row).adjusted(0, 1, 0, -1), Theme::controlRadius(),
-                                     Theme::controlRadius());
-        }
+        // 选中色和行尾按钮的底同一个出处（selectionFill），否则按钮会在行上留色块。
+        DesignDefaults::paintFileRowBlock(painter, option.rect, DesignDefaults::fileRowBlock(g.row), selected, hovered,
+                                          palette);
 
         // 新冒出来的那几行淡进来（只淡内容，行底照常）。
         const QString identity = identityPath(path);

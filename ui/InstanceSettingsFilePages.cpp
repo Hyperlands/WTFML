@@ -631,6 +631,8 @@ void InstanceSettingsDialog::buildServerPage() {
                 // 图标从表头字那条竖线起（代理自己只让 versionTreeRowPadding()，表头让 cellTextInset()）。
                 m_serverTree->setProperty("wtfmlRowLeftPad",
                     DesignDefaults::cellTextInset() - MainWindowUI::versionTreeRowPadding());
+                // 选中 / 悬停底和文件列表行同一块：整行一块圆角，不按列断开。
+                m_serverTree->setProperty(DesignDefaults::fileRowBlockProperty(), true);
                 // 悬停底色由代理画（`Theme::rowHoverFill()`），但那一位 `State_MouseOver` 是**视图**填的。
                 // 少了这一句，代理里那段一个字都不会生效 —— 不报错、断言也不一定先红，屏幕上就是"悬停没反应"。
                 m_serverTree->setMouseTracking(true);
