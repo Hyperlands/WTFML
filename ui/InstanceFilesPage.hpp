@@ -1105,6 +1105,8 @@ private:
     bool placeCompactStateRow();
     /// 列表之外每一行右边让出滑条那一列（Theme::scrollBarGutterInset），右缘对齐页眉按钮。
     void alignFixedRows();
+    /// 目录里有文件、这一页也用得上（筛完一条不剩也算有）：常用行右边的计数和「全选 / 反选」才露。
+    bool hasListedFiles() const;
 
     /// 按路径取那一份"筛之前"的条目（`m_entries`）。找不到给 nullptr。
     const Entry *entryForPath(const QString &path) const;

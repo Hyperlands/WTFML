@@ -32,6 +32,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace {
 /// 「已选 N 项」按这个数预留宽度（批量操作条判定带字 / 图标时用）。
 ///
@@ -443,6 +445,10 @@ void InstanceFilesPage::updateSelectionBar() {
     if (m_selectionCount != nullptr) {
         m_selectionCount->setText(selectionCountText(m_selectedPaths.size()));
     }
+    // 目录为空（或这一页用不上）时没有可选的：「全选 / 反选」收起（计数见 repositionSelectionBar）。
+    // 筛完一条不剩时照旧露着 —— 目录里有东西，只是这一趟没筛中。
+    for (auto action : {SelectionAction::SelectAll, SelectionAction::InvertAll})
+        if (QPushButton *button = buttonFor(action)) button->setVisible(hasListedFiles());
     if (m_actionStack == nullptr) return;
     const int count = m_selectedPaths.size();
     m_selectionSummary->setText((m_summaryFormat.isEmpty() ? tr("共 %1 项") : m_summaryFormat).arg(m_list->count()));
@@ -490,8 +496,16 @@ void InstanceFilesPage::repositionSelectionBar() {
         int idleNeed = idle->sizeHint().width();
         if (m_selectionSummary->isHidden())
             idleNeed += m_selectionSummary->sizeHint().width() + idle->layout()->spacing();
-        m_selectionSummary->setVisible(idleNeed + trailing <= available);
+        // 目录为空时「共 0 个」和居中的空状态说的是一回事：只留空状态那一句。
+        m_selectionSummary->setVisible(hasListedFiles() && idleNeed + trailing <= available);
         }
+}
+
+bool InstanceFilesPage::hasListedFiles() const {
+    if (!m_unavailable.isEmpty() || m_empty) return false;
+    // 来源筛选片选中的那一类一条都没有（日志页的崩溃报告目录是空的）：和目录为空同一回事。
+    return m_sourceButtons.isEmpty() || std::any_of(m_entries.cbegin(), m_entries.cend(),
+                                                    [this](const Entry &entry) { return entry.source == m_sourceFilter; });
 }
 
 int InstanceFilesPage::possibleStatePillsWidth() const {

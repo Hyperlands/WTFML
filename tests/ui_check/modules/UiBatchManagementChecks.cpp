@@ -760,6 +760,78 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
         }
     }
 
+    // ---- 第 58 步统一骨架：常用行紧贴搜索行（不留状态胶囊排的空位）；空目录不显示计数和全选 / 反选 ----
+    {
+        QTemporaryDir scratch;
+        const QString root = scratch.path();
+        const QStringList keys{QStringLiteral("mod"), QStringLiteral("resourcepack"), QStringLiteral("datapack"),
+                               QStringLiteral("shader")};
+        QHash<QString, QString> dirs;
+        for (const QString &key : keys) {
+            const QString dir = root + QLatin1Char('/') + key;
+            QDir().mkpath(dir);
+            const QString ext = key == QStringLiteral("mod") ? QStringLiteral(".jar") : QStringLiteral(".zip");
+            for (const char *name : {"甲", "乙"}) {
+                QFile file(dir + QLatin1Char('/') + QString::fromUtf8(name) + ext);
+                if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'r'));
+            }
+            dirs.insert(key, dir);
+        }
+        const auto rowGap = [](InstanceFilesPage *page) {
+            auto *search = page->findChild<QLineEdit *>(InstanceFilesPage::searchEditName());
+            auto *tools = page->findChild<QWidget *>(QStringLiteral("modSelectionTools"));
+            if (search == nullptr || tools == nullptr || page->layout() == nullptr) return QStringLiteral("缺控件");
+            const QWidget *searchRow = search->parentWidget();
+            const int expected = searchRow->geometry().bottom() + 1 + page->layout()->spacing();
+            return tools->y() == expected ? QString() : QStringLiteral("常用行顶 %1，应为 %2").arg(tools->y()).arg(expected);
+        };
+        for (const QString &key : keys) {
+            // 照打开实例设置那条路：先定好页、再让对话框露面，露面那一刻就量（不等事件循环）——
+            // 状态胶囊排要是露面之后才挪进搜索行，外层布局会留着那一排的空位，常用行先下跳一截。
+            Dlg dlg(instanceDisplayName, instanceDirName, Dlg::Override(), global, QStringList(), true);
+            dlg.setInstanceDir(root);
+            dlg.setFileDirs(dirs);
+            dlg.showPage(key);
+            dlg.resize(960, 620);
+            dlg.show();
+            InstanceFilesPage *page = dlg.filesPage(key);
+            if (page == nullptr || page->list() == nullptr) {
+                check(false, QStringLiteral("第 58 步前提：「%1」页建出来了").arg(key));
+                continue;
+            }
+            const QString first = rowGap(page);
+            QApplication::processEvents();
+            const QString settled = rowGap(page);
+            check(first.isEmpty() && settled.isEmpty() && page->list()->count() == 2,
+                  QStringLiteral("★ 第 58 步「%1」页没选中时常用行顶 = 搜索行底 + 一道行距（露面那一刻和排定之后都是）").arg(key),
+                  first + QLatin1Char(' ') + settled);
+
+            auto *summary = page->findChild<QLabel *>(QStringLiteral("instanceFilesSummary"));
+            QPushButton *all = page->selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::SelectAll));
+            QPushButton *invert = page->selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::InvertAll));
+            if (summary == nullptr || all == nullptr || invert == nullptr) {
+                check(false, QStringLiteral("第 58 步前提：「%1」页有计数和全选 / 反选").arg(key));
+                continue;
+            }
+            check(summary->isVisibleTo(page) && all->isVisibleTo(page) && invert->isVisibleTo(page),
+                  QStringLiteral("第 58 步「%1」页有文件时常用行右边是计数和全选 / 反选").arg(key));
+            // 筛完一条不剩（目录不空）：计数照旧。
+            auto *search = page->findChild<QLineEdit *>(InstanceFilesPage::searchEditName());
+            search->setText(QStringLiteral("不存在的名字"));
+            QApplication::processEvents();
+            check(page->list()->count() == 0 && summary->isVisibleTo(page) && all->isVisibleTo(page),
+                  QStringLiteral("第 58 步「%1」页筛完一条不剩时计数和全选 / 反选照旧").arg(key));
+            search->clear();
+            // 目录清空：「共 0 个」和全选 / 反选都收起，左边的动作还在。
+            for (const QFileInfo &info : QDir(dirs.value(key)).entryInfoList(QDir::Files)) QFile::remove(info.absoluteFilePath());
+            page->refresh();
+            QApplication::processEvents();
+            check(!summary->isVisibleTo(page) && !all->isVisibleTo(page) && !invert->isVisibleTo(page)
+                      && page->openFolderButton() != nullptr && page->openFolderButton()->isVisibleTo(page),
+                  QStringLiteral("★ 第 58 步「%1」页目录为空时只留左边的动作，不显示「共 0 个」和全选 / 反选").arg(key));
+        }
+    }
+
     return 0;
 }
 
