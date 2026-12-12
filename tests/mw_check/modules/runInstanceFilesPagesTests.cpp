@@ -926,10 +926,14 @@ void runInstanceFilesPagesTests() {
                       !deadItem->text(2).isEmpty(),
                   "★ T20.6 压根没人听的那一台也有话说（不是停留在「还没测」）",
                   deadItem != nullptr ? deadItem->text(2) : QStringLiteral("<没有这一行>"));
+            const auto defaultIcon = [](const QTreeWidgetItem *item) {
+                return item->icon(0).pixmap(16, 16).toImage()
+                       == InstanceSettingsDialog::defaultServerIcon().pixmap(16, 16).toImage();
+            };
             check(quietItem != nullptr && deadItem != nullptr &&
-                      quietItem->icon(0).isNull() && deadItem->icon(0).isNull() &&
+                      defaultIcon(quietItem) && defaultIcon(deadItem) &&
                       quietItem->data(0, MainWindowUI::rowSubTextRole()).toString().isEmpty(),
-                  "★ T20.6 没通的那两台：图标和 MOTD 都是空的（不留别人那一份）");
+                  "★ T20.6 没通的那两台：图标是默认图标、MOTD 是空的（不留别人那一份；图标位照留，名字对齐）");
             check(dialog2.serverRefreshButton() != nullptr &&
                       dialog2.serverRefreshButton()->isEnabled() &&
                       dialog2.serverRefreshButton()->text() ==

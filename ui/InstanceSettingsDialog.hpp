@@ -2060,6 +2060,12 @@ private:
     /// NOTE: 三个地方要喊它 —— 建完那棵树（初值）、`setServerList()`（整张表换掉 ⇒ 选中
     /// 没了）、以及 `itemSelectionChanged`（用户点了一行）。
     void updateServerSelectionActions();
+    /// 服务器批量行按当前宽度带字或只留图标（和文件页批量行同一判据，见 InstanceFilesPage::fitSelectionLabels）。
+    void fitServerSelectionActions();
+public:
+    /// 服务器没有 favicon（还没测到、或服务器没给）时那一格的默认图标。
+    static QIcon defaultServerIcon();
+private:
     /// 右键服务器行：选中 @p item，在 @p globalPos 弹出「加入 / 编辑 / 复制地址」（手搭 Qt::Popup，不用 QMenu::exec()）。
     /// 「加入」「编辑」直接点列表下方那两颗按钮，和它们走同一处理。
     void popUpServerMenu(QTreeWidgetItem *item, const QPoint &globalPos);

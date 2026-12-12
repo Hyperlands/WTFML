@@ -276,8 +276,12 @@ int UiServerPageChecks(InstanceSettingsDialog &dialog) {
                       QColor(0x11, 0x88, 0x44),
               "★ U10L 服务器图标落在 `Qt::DecorationRole` 上、而且还是**那一枚**"
               "（代理就是读这一格画的）");
-        check(deadItem->icon(0).isNull(),
-              "U10L 没通的那一台没有图标（不是留着上一次那一枚）");
+        // 没有 favicon 的那一台摆默认图标（图标位一直留着，名字和 MOTD 从同一条竖线起）。
+        const auto isDefaultIcon = [](const QTreeWidgetItem *item) {
+            return item->icon(0).pixmap(16, 16).toImage() == Dlg::defaultServerIcon().pixmap(16, 16).toImage();
+        };
+        check(isDefaultIcon(deadItem),
+              "U10L 没通的那一台是默认图标（不是留着上一次那一枚）");
         check(liveItem->data(0, MainWindowUI::rowSubTextRole()).toString() == motd,
               "★ U10L MOTD 落在第二行小字那个角色位上（版本树放发布时间的那一格）",
               liveItem->data(0, MainWindowUI::rowSubTextRole()).toString());
@@ -335,7 +339,7 @@ int UiServerPageChecks(InstanceSettingsDialog &dialog) {
                              QString());
         check(tree->topLevelItemCount() == 1 &&
                   tree->topLevelItem(0)->text(2) == Dlg::serverUntestedText() &&
-                  tree->topLevelItem(0)->icon(0).isNull() &&
+                  isDefaultIcon(tree->topLevelItem(0)) &&
                   tree->topLevelItem(0)->data(0, MainWindowUI::rowSubTextRole())
                       .toString()
                       .isEmpty(),

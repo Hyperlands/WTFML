@@ -168,6 +168,9 @@ void InstanceSettingsDialog::setServerList(const QList<QPair<QString, QString>> 
         // NOTE: 这一页开着 uniformRowHeights(true)，所以**每一条都得是同一个高度**
         // （少设一条，那一行就是 46，屏幕上看着像"这一行矮了一截"）。
         item->setSizeHint(0, QSize(0, MainWindowUI::serverRowHeight()));
+        // 图标位一直留着：还没测到 / 服务器没给 favicon 时摆默认图标（同原版服务器列表），
+        // 名字和 MOTD 每一行从同一条竖线起。
+        item->setIcon(0, defaultServerIcon());
     }
     // 「读不动」和「读到了但一条都没有」是**两句不同的话**（和版本树那条"问到了就是
     // 没有" / "列表没取到"同一条规矩）：说成一句的话，用户会照着错的那句去修 ——
@@ -182,6 +185,12 @@ void InstanceSettingsDialog::setServerList(const QList<QPair<QString, QString>> 
     // （第一次灌）clear() 什么都不发。所以在这儿明喊一次。
     updateServerSelectionActions();
     refreshServerFavorites();
+}
+
+QIcon InstanceSettingsDialog::defaultServerIcon() {
+    // 原版没有 favicon 时画一块默认图；这里用启动器自己的石头等距方块（版本封面那一套）。
+    constexpr int kStoneBlock = 6;
+    return QIcon(VersionIcons::isoBlock(kStoneBlock, MainWindowUI::serverIconSize() * 2));
 }
 
 void InstanceSettingsDialog::setServerFavorites(const QStringList &addresses) {
@@ -452,7 +461,7 @@ void InstanceSettingsDialog::setServerStatuses(const QList<ServerRowStatus> &sta
         const ServerRowStatus status = i < statuses.size() ? statuses.at(i) : ServerRowStatus();
         // 图标走 `Qt::DecorationRole`（就是 setIcon 那一格）—— 代理读的正是它；
         // 第二行小字走 rowSubTextRole()（版本树上放的是发布时间，这里放 MOTD）。
-        item->setIcon(0, status.icon);
+        item->setIcon(0, status.icon.isNull() ? defaultServerIcon() : status.icon);
         item->setData(0, MainWindowUI::rowSubTextRole(), status.motd);
         // MOTD 的**原样**（带 `§` 码和换行）走另一个角色：代理按它分色、分两行画
         // （见 VersionTreeDelegate 里 rowMotdRawRole() 那一段）。两个都写 —— 代理那边
