@@ -273,6 +273,8 @@ bool FileOperationRecoveryController::resumeWorldImport(const Job &job, Tasks::T
     WorldFiles::ImportOptions options;
     options.conflictPolicy = report->conflictPolicy;
     options.stagingDir = report->stagingDir;
+    options.archiveLevelEntry = contextString(context, "archiveLevelEntry");
+    options.expectedLevelSha256 = QByteArray::fromHex(contextString(context, "levelSha256").toLatin1());
     if (options.stagingDir.isEmpty()) {
         // 世界导入的暂存放在 saves 里（同卷改名发布）；报告里没记时才用这条兜底。
         options.stagingDir = savesDir + QStringLiteral("/.wtfml-world-staging/") + token;

@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "util/NbtTree.hpp"
 void runDroppedFileTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -55,6 +56,7 @@ void runDroppedFileTests() {
     // `instanceGameVersion()` 只认清单里的 id，不在表里的话下面「装到哪个实例」那一行就
     // 只剩「加载器不符」——「版本不符」那一半当场消失（#340 之后这条红过）。
     writeFileAt(instanceDir + QStringLiteral("/wtfml.meta"), R"({"realVersion":"1.20.1"})");
+    writeFileAt(otherInstanceDir + QStringLiteral("/wtfml.meta"), R"({"realVersion":"1.21.1"})");
 
     // 拖进来的东西：两个模组 + 一个资源包 + 一个认不出来的。
     const QString work = root.path() + QStringLiteral("/drop-src");
@@ -423,6 +425,92 @@ void runDroppedFileTests() {
                   .arg(exists(instanceDir + QStringLiteral("/mods/第四个模组.jar"))));
         check(!g_modalTitle.isEmpty(),
               "T30.12 装完之后还报了信（别让用户对着列表发呆）", g_modalTitle);
+
+        const auto worldZip = [&](const QString &gameVersion) {
+            NbtTree::Node nameTag;
+            nameTag.type = NbtTree::Type::String;
+            nameTag.text = gameVersion;
+            NbtTree::Node version;
+            version.type = NbtTree::Type::Compound;
+            version.fields = {{QStringLiteral("Name"), nameTag}};
+            NbtTree::Node data;
+            data.type = NbtTree::Type::Compound;
+            data.fields = {{QStringLiteral("Version"), version}};
+            NbtTree::Document nbt;
+            nbt.root.type = NbtTree::Type::Compound;
+            nbt.root.fields = {{QStringLiteral("Data"), data}};
+            const QString raw = work + QStringLiteral("/world.nbt");
+            const QString level = work + QStringLiteral("/level.dat");
+            const QString zip = work + QLatin1Char('/') + gameVersion + QStringLiteral(".zip");
+            writeFileAt(raw, NbtTree::serialize(nbt));
+            const bool created = ZipUtil::gzipFrom(raw, level) &&
+                ZipUtil::createZip(zip, {{QStringLiteral("Fixture World/level.dat"), level},
+                                         {QStringLiteral("README.txt"), notRes}});
+            check(created, "T30 世界导入：准备带 gzip 存档的 ZIP");
+            return created ? zip : QString();
+        };
+        if (const QString zip = worldZip(QStringLiteral("1.21.1")); !zip.isEmpty()) {
+            const QString before = DownloadManager::calculateFileSha1(zip);
+            const auto exercise = [&](bool chooseOlder) {
+                QTimer answer;
+                int selected = 0;
+                int warnings = 0;
+                answer.setInterval(10);
+                QObject::connect(&answer, &QTimer::timeout, &w, [&] {
+                    InlineMessageBox *box = currentPrompt();
+                    if (!box) return;
+                    if (box->objectName() == QStringLiteral("worldImportInstancePicker")) {
+                        ++selected;
+                        auto *list = box->findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
+                        check(list && list->count() == 2 && list->currentRow() == 0 &&
+                                  list->item(0)->data(Qt::UserRole).toString() == idOther &&
+                                  list->item(1)->data(Qt::UserRole + 4).toString().contains(QStringLiteral("可能损坏存档")),
+                              "T30 世界导入：匹配实例优先于当前实例，较旧实例标明风险");
+                        if (chooseOlder && list && list->count() == 2) list->setCurrentRow(1);
+                        clickPromptButton(box->buttonAt(0)->isEnabled() ? 0 : 1);
+                    } else if (box->findChild<QLineEdit *>(InlineMessageBox::lineEditName())) {
+                        clickPromptButton(chooseOlder ? 1 : 0);
+                    } else {
+                        recordPrompt(box);
+                        if (g_modalText.contains(QStringLiteral("损坏存档副本"))) ++warnings;
+                        clickPromptButton(box->buttonAt(1) ? 1 : 0);
+                    }
+                });
+                answer.start();
+                dropFilesOn(&w, {zip});
+                answer.stop();
+                check(selected == 1 && warnings == (chooseOlder ? 1 : 0),
+                      "T30 世界导入：只有跨版本实例需要确认，较旧版本可取消");
+            };
+            exercise(true);
+            check(!exists(instanceDir + QStringLiteral("/saves/Fixture World")),
+                  "T30 世界导入：取消后较旧实例未写入");
+            exercise(false);
+            check(pumpUntil([&] {
+                      return exists(otherInstanceDir + QStringLiteral("/saves/Fixture World/level.dat"));
+                  }, 12000) &&
+                      !exists(otherInstanceDir + QStringLiteral("/saves/Fixture World/README.txt")) &&
+                      DownloadManager::calculateFileSha1(zip) == before,
+                  "T30 世界导入：只将存档内容复制到匹配实例，源 ZIP 字节不变");
+        }
+        if (const QString zip = worldZip(QStringLiteral("1.22")); !zip.isEmpty()) {
+            QTimer inspect;
+            bool noMatch = false;
+            inspect.setInterval(10);
+            QObject::connect(&inspect, &QTimer::timeout, &w, [&] {
+                InlineMessageBox *box = currentPrompt();
+                if (!box) return;
+                recordPrompt(box);
+                noMatch = box->objectName() == QStringLiteral("worldImportInstancePicker") &&
+                          g_modalText.contains(QStringLiteral("没有版本匹配的实例")) &&
+                          !box->buttonAt(0)->isEnabled();
+                clickPromptButton(box->buttonAt(1) ? 1 : 0);
+            });
+            inspect.start();
+            dropFilesOn(&w, {zip});
+            inspect.stop();
+            check(noMatch, "T30 世界导入：无匹配版本时提示且不预选实例");
+        }
 
         // ---- (j) 原理图拖进来：打开预览，不问"装到哪个实例" ----
         //

@@ -283,8 +283,73 @@ int UiFoldMotionChecks(QApplication &app) {
         QWidget *page = ui.getTabWidget()->widget(MainWindowUI::settingsTabIndex());
         auto *tabs = ui.getSettingsTabs();
         const QStringList keys = MainWindowUI::settingsCategoryKeys();
+        const QList<QPair<QString, QStringList>> alwaysVisible{
+            {QStringLiteral("launch"), {MainWindowUI::showGameLogCheckName(), MainWindowUI::javaWarnMismatchCheckName(),
+                                        QStringLiteral("clearLauncherCacheButton")}},
+            {QStringLiteral("look"), {MainWindowUI::homeFavoriteCountSpinName()}},
+            {QStringLiteral("download"), {MainWindowUI::warnMissingDependenciesCheckName()}},
+        };
+        for (const auto &[key, names] : alwaysVisible) {
+            ui.showSettingsCategory(key);
+            for (const QString &name : names) {
+                auto *control = page->findChild<QWidget *>(name);
+                check(control && control->isVisible(), QStringLiteral("%1 页常规设置 %2 直接显示").arg(key, name));
+            }
+        }
+        check(ui.showSettingsCategory(QStringLiteral("launch"), MainWindowUI::showGameLogRowText()),
+              QStringLiteral("仍可定位到显示游戏日志"));
+
+        for (const QString &name : {QStringLiteral("gameSettingsBindings"), QStringLiteral("settingsGroup-about-runtime"),
+                                    QStringLiteral("settingsGroup-about-people")}) {
+            auto *section = page->findChild<SettingsParts::ExpandSection *>(name);
+            check(section && section->body()->isHidden(), QStringLiteral("%1 默认折叠").arg(name));
+        }
         for (const QSize size : {QSize(1280, 800), QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)}) {
             window.resize(size);
+            ui.showSettingsCategory(QStringLiteral("about"));
+            auto *credits = page->findChild<SettingsParts::ExpandSection *>(QStringLiteral("settingsGroup-about-people"));
+            auto *authors = page->findChild<QWidget *>(QStringLiteral("aboutAuthorCards"));
+            if (credits && authors) {
+                credits->setExpanded(true, false);
+                wait(60);
+                QRect previous;
+                for (const QString &account : {QStringLiteral("mydosu"), QStringLiteral("0x7fffff"), QStringLiteral("LoserKugua"),
+                                                QStringLiteral("awa108"), QStringLiteral("z0z0r4"), QStringLiteral("bangbang93")}) {
+                    auto *avatar = credits->findChild<QLabel *>(QStringLiteral("aboutAvatar-") + account);
+                    auto *name = credits->findChild<QLabel *>(MainWindowUI::aboutPersonLabelName(account));
+                    check(avatar && avatar->isVisible() && !avatar->pixmap().isNull() &&
+                              !QPixmap(QStringLiteral(":/assets/about/%1.png").arg(account)).isNull() &&
+                              name && name->openExternalLinks() && name->toolTip() == MainWindowUI::aboutPersonUrl(account),
+                          QStringLiteral("%1 有本地头像和 GitHub 链接").arg(account));
+                    if (!avatar || !authors->isAncestorOf(avatar)) continue;
+                    const QRect box(avatar->mapTo(authors, QPoint()), avatar->size());
+                    check(authors->rect().contains(box) &&
+                              (previous.isNull() || (box.top() == previous.top() && box.left() > previous.right())),
+                          QStringLiteral("%1px：作者 %2 与其他作者同排").arg(size.width()).arg(account));
+                    previous = box;
+                }
+                for (const auto &[account, role] : QList<QPair<QString, QString>>{
+                         {QStringLiteral("bangbang93"), QStringLiteral("BMCLAPI 主要维护者")},
+                         {QStringLiteral("z0z0r4"), QStringLiteral("MCIM 主要维护者")}}) {
+                    auto *name = credits->findChild<QLabel *>(MainWindowUI::aboutPersonLabelName(account));
+                    bool found = false;
+                    if (name)
+                        for (auto *label : name->parentWidget()->findChildren<QLabel *>())
+                            found |= label->text() == role;
+                    check(found, QStringLiteral("%1 的鸣谢标注为 %2").arg(account, role));
+                }
+                if (const QString shotDir = qEnvironmentVariable("WTFML_FOLD_SHOTS"); !shotDir.isEmpty()) {
+                    QDir().mkpath(shotDir);
+                    wait(300);  // 设置页切换动画结束后再抓实际展开内容。
+                    if (auto *scroll = qobject_cast<QScrollArea *>(ui.getSettingsCategoryStack()->currentWidget()))
+                        scroll->ensureWidgetVisible(credits, 0, 12);
+                    wait(40);
+                    window.grab().save(QDir(shotDir).filePath(QStringLiteral("about-credits-%1.png").arg(size.width())));
+                }
+                credits->setExpanded(false, false);
+            } else {
+                check(false, QStringLiteral("关于页存在作者与鸣谢和作者行"));
+            }
             for (const QString &key : {QStringLiteral("launch"), QStringLiteral("look")}) {
                 const int index = keys.indexOf(key);
                 tabs->setCurrentIndex(index);
@@ -295,6 +360,7 @@ int UiFoldMotionChecks(QApplication &app) {
                     check(false, QStringLiteral("%1 页有「高级」折叠").arg(key));
                     continue;
                 }
+                check(section->body()->isHidden(), QStringLiteral("%1 页「高级」默认折叠").arg(key));
                 check(section->header()->property("wtfmlFoldCard").toBool(),
                       QStringLiteral("%1 页「高级」是卡片式折叠行（不再是一条透明正文）").arg(key));
                 checkFoldCardLook(QStringLiteral("%1 页「高级」").arg(key), section->header());

@@ -591,9 +591,9 @@ void MainWindowUI::setupDownloadGamePage() {
     fitLoaderTreeHeight();
 
     auto *defaults = new QHBoxLayout;
-    auto *keys = new QCheckBox(QCoreApplication::translate("MainWindowUI", "使用默认键位"), installBody);
+    auto *keys = new QCheckBox(QCoreApplication::translate("MainWindowUI", "使用自定义键位"), installBody);
     keys->setObjectName(installDefaultKeysName());
-    auto *options = new QCheckBox(QCoreApplication::translate("MainWindowUI", "使用默认选项"), installBody);
+    auto *options = new QCheckBox(QCoreApplication::translate("MainWindowUI", "使用自定义选项"), installBody);
     options->setObjectName(installDefaultOptionsName());
     defaults->addWidget(keys);
     defaults->addWidget(options);

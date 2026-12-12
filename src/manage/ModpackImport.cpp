@@ -755,8 +755,21 @@ ArchiveLayout detectArchiveLayout(const QStringList &entries) {
         }
     }
 
-    // ⑤ 世界存档：`level.dat` 就在这一层。
-    if (!findRelativeEntry(entries, prefix, QStringLiteral("level.dat")).isEmpty()) {
+    // ⑤ 世界存档：根目录或一层目录。根目录的说明文件不应盖过唯一的世界目录。
+    layout.worldLevelEntry = findRelativeEntry(entries, prefix, QStringLiteral("level.dat"));
+    if (layout.worldLevelEntry.isEmpty() && prefix.isEmpty()) {
+        for (const QString &entry : entries) {
+            const QString name = slashedEntry(entry);
+            if (name.count(QLatin1Char('/')) != 1 ||
+                !name.endsWith(QLatin1String("/level.dat"), Qt::CaseInsensitive)) continue;
+            if (!layout.worldLevelEntry.isEmpty()) {
+                layout.worldLevelEntry.clear();
+                break;
+            }
+            layout.worldLevelEntry = name;
+        }
+    }
+    if (!layout.worldLevelEntry.isEmpty()) {
         layout.worldSave = true;
         layout.gameDirPrefix = prefix;
         layout.detail = QObject::tr("此为世界存档（含 level.dat）");

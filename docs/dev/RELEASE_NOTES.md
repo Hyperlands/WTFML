@@ -2,6 +2,8 @@
 
 WTFML 的更新会用英文自动发到 Discord，内容有两类：发版说明，以及 dev 分支每三天一份的更新汇总。推送由 `.github/workflows/discord.yml` 调 `tools/discord_post.py` 完成，不调任何付费接口。Discord 的 webhook 存在仓库 secret `DISCORD_WEBHOOK_URL` 里，不写进代码。
 
+启动器的「设置 → 关于」通过 GitHub 读取标记为最新的正式版。标签采用 `v0.6.3` 这样的数字版本号；当前构建版本取自 `CMakeLists.txt`。用户可从检查结果打开对应发布页。
+
 ## 发版说明：中英两版都写
 
 GitHub 发版页面上中英两段都显示，读者自己选着看。版本号写在发版标题里（如 `v0.6.3`），正文照下面的格式：

@@ -11,6 +11,8 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/HudInstanceOrder.hpp"
+#include "controllers/InstanceTransferController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/UpgradeAssessment.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -23,6 +25,7 @@
 #include "manage/ModpackInstallReport.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "manage/VersionManager.hpp"
+#include "manage/WorldFiles.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
@@ -48,6 +51,7 @@
 #include <QScopedValueRollback>
 #include <QElapsedTimer>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 #include <atomic>
 #include <memory>
 
@@ -1845,6 +1849,13 @@ void ImportController::handleInstanceSettingsDrop(QWidget *page, const QString &
         return;
     }
 
+    for (const auto &result : results) {
+        if (!result.worldLevelEntry.isEmpty()) {
+            importWorldSource(result.path, result.worldLevelEntry, versionId, page);
+            return;
+        }
+    }
+
     // ---------- ② 其余几类：按类归堆，一类问一次 ----------
     //
     // 归堆是用户的体验问题：拖三个模组进来问三遍"是否继续"是骚扰，而"这一类装不装"
@@ -1995,6 +2006,12 @@ void ImportController::handleWindowDrop(const QStringList &paths) {
             return;
         }
     }
+    for (const auto &result : results) {
+        if (!result.worldLevelEntry.isEmpty()) {
+            importWorldSource(result.path, result.worldLevelEntry);
+            return;
+        }
+    }
     const FlowGuard flow(m_importFlow);
 
     // 其余几类：**装到哪个实例**要问（这一档没有上下文可推，见文件头那段 ★）。
@@ -2088,6 +2105,117 @@ void ImportController::handleWindowDrop(const QStringList &paths) {
         InlineMessage::information(m_owner->m_ui->overlay(), tr("安装完成"),
                                    tr("已安装到「%1」。").arg(destination));
     }
+}
+
+void ImportController::importWorldSource(const QString &path, const QString &archiveEntry,
+                                         const QString &instanceId, QWidget *page) {
+    if (importFlowActive()) return;
+    const FlowGuard flow(m_importFlow);
+    m_owner->beginFolderSwitchHold();
+    const auto folderHold = qScopeGuard([this] { m_owner->endFolderSwitchHold(); });
+    const auto pageGuard = QPointer(qobject_cast<InstanceSettingsDialog *>(page));
+    auto *overlay = m_owner->m_ui->overlay();
+    const QString title = tr("导入世界");
+    using Relation = WorldFiles::VersionRelation;
+
+    WorldFiles::LevelData level;
+    QString problem;
+    bool readable = false;
+    runOffUiThread([&] {
+        readable = archiveEntry.isEmpty()
+            ? WorldFiles::readLevelData(path, &level, &problem)
+            : WorldFiles::readArchivedLevelData(path, archiveEntry, &level, &problem);
+    });
+    if (!readable) {
+        InlineMessage::warning(overlay, title, problem);
+        return;
+    }
+
+    const QString sourceVersion = level.info.versionName.trimmed();
+    const QString knownFormat = level.info.hasDataVersion
+        ? tr("存档格式 %1").arg(level.info.dataVersion) : tr("未知");
+    const QString sourceLabel = sourceVersion.isEmpty() ? knownFormat : sourceVersion;
+    const auto versions = m_owner->m_versionManager->availableVersions();
+    const auto rowHint = [this](Relation relation) {
+        switch (relation) {
+        case Relation::Same: return tr("版本匹配");
+        case Relation::Upgrade: return tr("打开时将升级副本");
+        case Relation::Downgrade: return tr("较旧版本，可能损坏存档");
+        case Relation::Unknown: return tr("兼容性未知");
+        }
+        return QString();
+    };
+
+    QString targetId = instanceId;
+    if (!archiveEntry.isEmpty() || targetId.isEmpty()) {
+        const auto *combo = m_owner->m_ui->getInstalledVersionCombo();
+        const QString preferred = instanceId.isEmpty() && combo ? combo->currentData().toString() : instanceId;
+        auto rows = HudInstanceOrder::sorted(m_owner->currentFolderInstancePickerRows(preferred));
+        if (rows.isEmpty()) {
+            InlineMessage::information(overlay, title, tr("当前游戏目录没有可导入的实例。"));
+            return;
+        }
+        QHash<QString, int> ranks;
+        bool hasMatch = false;
+        for (auto &row : rows) {
+            const auto relation = WorldFiles::compareGameVersions(
+                sourceVersion, m_owner->m_versionManager->instanceDisplayGameVersion(row.id), versions);
+            const int rank = relation == Relation::Same ? 0 : relation == Relation::Upgrade ? 1
+                           : relation == Relation::Unknown ? 2 : 3;
+            ranks.insert(row.id, rank);
+            row.subtitle += QStringLiteral(" · ") + rowHint(relation);
+            row.current = !hasMatch && relation == Relation::Same;
+            hasMatch = hasMatch || row.current;
+        }
+        std::stable_sort(rows.begin(), rows.end(), [&ranks](const auto &a, const auto &b) {
+            return ranks.value(a.id) < ranks.value(b.id);
+        });
+        QString note = tr("存档版本：%1").arg(sourceLabel);
+        if (sourceVersion.isEmpty()) {
+            note += QLatin1Char('\n') + tr("未能识别 Minecraft 版本，请核对目标实例的兼容性。");
+        } else if (!hasMatch) {
+            note += QLatin1Char('\n') + tr("当前游戏目录没有版本匹配的实例。");
+        }
+        targetId = m_owner->m_ui->chooseWorldImportInstance(rows, note);
+    }
+    if (targetId.isEmpty()) return;
+    if (!QFileInfo(AppPaths::versionDir(targetId)).isDir()) {
+        InlineMessage::warning(overlay, title, tr("目标实例已移除，请重新选择。"));
+        return;
+    }
+
+    const QString targetVersion = m_owner->m_versionManager->instanceDisplayGameVersion(targetId);
+    const auto relation = WorldFiles::compareGameVersions(sourceVersion, targetVersion, versions);
+    if (relation != Relation::Same) {
+        const QString detail = relation == Relation::Downgrade
+            ? tr("较旧版本可能丢失区块、实体或物品，甚至损坏存档副本。")
+            : relation == Relation::Upgrade
+                ? tr("新版游戏首次打开时会升级副本，升级后可能无法用旧版打开。")
+                : tr("无法确认兼容性。若目标版本较低，打开时可能损坏存档副本。");
+        const QString note = tr("存档版本：%1。目标实例版本：%2。")
+                                 .arg(sourceLabel, targetVersion.isEmpty() ? tr("未知") : targetVersion);
+        if (InlineMessage::ask(overlay, relation == Relation::Upgrade ? MessageKind::Information : MessageKind::Warning,
+                               title, note + QLatin1Char('\n') + detail, {tr("继续"), tr("取消")}, 1) != 0) return;
+    }
+
+    QString suggested = QFileInfo(path).fileName();
+    if (!archiveEntry.isEmpty()) {
+        QString entry = archiveEntry;
+        entry.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        const int slash = entry.lastIndexOf(QLatin1Char('/'));
+        suggested = slash >= 0 ? QFileInfo(entry.left(slash)).fileName() : QFileInfo(path).completeBaseName();
+    }
+    bool accepted = false;
+    const QString name = InlineMessage::getText(overlay, title, tr("存档名称"), suggested, &accepted);
+    if (!accepted) return;
+
+    WorldFiles::ImportOptions options;
+    options.archiveLevelEntry = archiveEntry;
+    options.expectedLevelSha256 = level.sourceSha256;
+    m_owner->m_instanceTransferController->importWorldInBackground(
+        targetId, path, name, options, [pageGuard](bool success, const QString &) {
+            if (success && pageGuard) pageGuard->refreshFilePages();
+        });
 }
 
 void ImportController::preservePackSource(const QString &instanceId, const QString &zipPath) {

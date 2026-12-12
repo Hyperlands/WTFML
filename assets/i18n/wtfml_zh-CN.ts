@@ -12405,6 +12405,74 @@ Minecraft：%2%3
             <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>导入世界</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档格式 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未知</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本匹配</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>打开时将升级副本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>较旧版本，可能损坏存档</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>兼容性未知</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前游戏目录没有可导入的实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档版本：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未能识别 Minecraft 版本，请核对目标实例的兼容性。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前游戏目录没有版本匹配的实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例已移除，请重新选择。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>较旧版本可能丢失区块、实体或物品，甚至损坏存档副本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新版游戏首次打开时会升级副本，升级后可能无法用旧版打开。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确认兼容性。若目标版本较低，打开时可能损坏存档副本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档版本：%1。目标实例版本：%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档名称</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InlineMessageBox</name>
@@ -12538,11 +12606,11 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>用这个实例的键位替换已保存的默认键位？</source>
+            <source>用这个实例的键位替换已保存的自定义键位？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>用这个实例的游戏选项替换已保存的默认选项？</source>
+            <source>用这个实例的游戏选项替换已保存的自定义选项？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -12550,35 +12618,35 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>默认值保存失败，请重试。</source>
+            <source>自定义设置保存失败，请重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已存为默认键位。</source>
+            <source>已存为自定义键位。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已存为默认选项。</source>
+            <source>已存为自定义选项。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>还没有默认键位。请先在一个实例里存为默认键位。</source>
+            <source>还没有自定义键位。请在「设置 → 游戏」编辑，或从实例保存。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>还没有默认选项。请先在一个实例里存为默认选项。</source>
+            <source>还没有自定义选项。请在「设置 → 游戏」编辑，或从实例保存。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>用默认键位覆盖此实例中对应的原版键位？</source>
+            <source>用自定义键位覆盖此实例中对应的原版键位？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>用默认选项覆盖此实例中对应的原版游戏选项？</source>
+            <source>用自定义选项覆盖此实例中对应的原版游戏选项？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用默认值</source>
+            <source>使用自定义值</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -12586,11 +12654,11 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已使用默认键位。</source>
+            <source>已使用自定义键位。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已使用默认选项。</source>
+            <source>已使用自定义选项。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15222,23 +15290,23 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>默认键位与选项</source>
+            <source>自定义键位与选项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>存为默认键位</source>
+            <source>存为自定义键位</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用默认键位</source>
+            <source>使用自定义键位</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>存为默认选项</source>
+            <source>存为自定义选项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用默认选项</source>
+            <source>使用自定义选项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17632,6 +17700,42 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>已保存启动包装器：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法识别当前版本。可打开版本记录手动核对。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在检查更新…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查次数达到上限，请稍后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>GitHub 暂无可用的正式版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法从 GitHub 检查更新，请稍后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法识别 GitHub 上的正式版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>发现新版本 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前版本高于最新正式版 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前已是最新正式版。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -20728,20 +20832,20 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请先在实例的维护页保存默认值。</source>
-            <translation type="unfinished"></translation>
+            <source>请在「设置 → 游戏」编辑，或从实例保存自定义值。</source>
+            <translation>请在「设置 → 游戏」编辑，或从实例保存自定义值。</translation>
         </message>
         <message>
-            <source>已应用所选的游戏默认值。</source>
-            <translation type="unfinished"></translation>
+            <source>已应用所选的自定义设置。</source>
+            <translation>已应用所选的自定义设置。</translation>
         </message>
         <message>
-            <source>无法应用游戏默认值：%1</source>
-            <translation type="unfinished"></translation>
+            <source>无法应用自定义设置：%1</source>
+            <translation>无法应用自定义设置：%1</translation>
         </message>
         <message>
-            <source>安装完成，但默认值应用失败</source>
-            <translation type="unfinished"></translation>
+            <source>安装完成，但自定义设置应用失败</source>
+            <translation>安装完成，但自定义设置应用失败</translation>
         </message>
     </context>
     <context>
@@ -21194,11 +21298,11 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>提供了 MCIM 获取模组信息的帮助</source>
+            <source>MCIM 主要维护者</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>提供 BMCLAPI 镜像源下载帮助</source>
+            <source>BMCLAPI 主要维护者</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21211,6 +21315,42 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本记录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更新状态</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>尚未检查更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>项目</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>反馈问题</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>运行环境与许可</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>作者与鸣谢</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看新版本</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -22676,6 +22816,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>使用默认选项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用自定义键位</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用自定义选项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择导入实例</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -38129,6 +38281,26 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>level.dat 已被其它程序修改或无法读取，未覆盖；请重新打开世界设置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档压缩包需要重新确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>level.dat 超过读取上限。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取存档版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取压缩包中的 level.dat。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建存档版本预览。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

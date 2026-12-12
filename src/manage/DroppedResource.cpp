@@ -129,6 +129,10 @@ DroppedResource::Result DroppedResource::classify(const QString &path) {
     const ModpackImport::ArchiveLayout layout = ModpackImport::detectArchiveLayout(entries);
     if (layout.serverPack || layout.worldSave || layout.modsBundle) {
         result.detail = layout.detail;
+        if (layout.worldSave) {
+            const auto index = folded.indexOf(normalized(layout.worldLevelEntry));
+            if (index >= 0) result.worldLevelEntry = entries.at(index);
+        }
         return result;
     }
     if (layout.format != ModpackImport::Format::Unknown) {

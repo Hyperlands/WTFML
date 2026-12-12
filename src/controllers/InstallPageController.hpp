@@ -91,6 +91,7 @@ public:
     /// 这一个没关系。名称框里那份"用户改过没有"也一起清（默认名重新跟着加载器走）。
     /// 用户已经挑好的**预设**不在这里清（见文件头最后那段）。
     void openPage(const QString &gameVersion);
+    void refreshGameDefaultChoices();
     /// 「← 返回版本列表」：回树那一层。**什么都不清**。
     void backToVersionTree();
 

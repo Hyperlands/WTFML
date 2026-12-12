@@ -117,9 +117,9 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
             QStringList aboutTexts;
             if (aboutForm != nullptr)
                 for (QLabel *label : aboutForm->findChildren<QLabel *>()) aboutTexts << label->text();
-            check(aboutTexts.contains(QStringLiteral("提供了 MCIM 获取模组信息的帮助")) &&
-                      aboutTexts.contains(QStringLiteral("提供 BMCLAPI 镜像源下载帮助")),
-                  "鸣谢下面写了这两位帮了什么忙");
+            check(aboutTexts.contains(QStringLiteral("BMCLAPI 主要维护者")) &&
+                      aboutTexts.contains(QStringLiteral("MCIM 主要维护者")),
+                  "鸣谢标注 BMCLAPI 和 MCIM 的主要维护者");
 
             // Qt 版本取 `qVersion()`；许可按钮指向 LGPLv3 原文。
             auto *qtVersion = aboutForm != nullptr

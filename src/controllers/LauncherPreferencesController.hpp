@@ -3,10 +3,12 @@
 #include "settings/LauncherSettings.hpp"
 
 #include <QObject>
+#include <QUrl>
 #include <functional>
 
 class GlobalJavaSettings;
 class MainWindowUI;
+class QNetworkAccessManager;
 class ResourceStore;
 class VersionManager;
 
@@ -18,6 +20,7 @@ public:
         std::function<void(const QString &)> log;
         std::function<void()> refreshInstalled;
         std::function<void()> refreshAvailable;
+        QUrl releaseApiUrl{};
     };
 
     LauncherPreferencesController(MainWindowUI *ui, LauncherSettings *settings,
@@ -54,6 +57,7 @@ public:
 
 private:
     void log(const QString &message) const;
+    void checkLauncherUpdate();
 
     MainWindowUI *m_ui = nullptr;
     LauncherSettings *m_settings = nullptr;
@@ -61,4 +65,5 @@ private:
     VersionManager *m_versions = nullptr;
     ResourceStore *m_resources = nullptr;
     Host m_host;
+    QNetworkAccessManager *m_updateNetwork = nullptr;
 };

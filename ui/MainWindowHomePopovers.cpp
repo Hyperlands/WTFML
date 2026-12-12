@@ -231,8 +231,9 @@ public:
 class InstancePickerList final : public QWidget {
 public:
     InstancePickerList(const QList<MainWindowUI::HomePickerInstance> &instances, QWidget *parent,
-                       bool confirmSelection = false)
-        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection) {
+                       bool confirmSelection = false, bool groupRecent = true)
+        : QWidget(parent), m_instances(instances), m_confirmSelection(confirmSelection),
+          m_groupRecent(groupRecent) {
         auto *box = new QVBoxLayout(this);
         box->setContentsMargins(0, 0, 0, 0);
         box->setSpacing(4);
@@ -358,6 +359,7 @@ private:
     QList<MainWindowUI::HomePickerInstance> m_instances;
     bool m_confirmSelection;
     QString m_selectedId;
+    bool m_groupRecent;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
     QLabel *m_empty = nullptr;
@@ -458,8 +460,7 @@ void InstancePickerList::rebuild() {
         m_list->clear();
         const QStringList terms =
             m_search->text().trimmed().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-        if (!terms.isEmpty()) {
-            // 搜的时候只列结果（不分段）。
+        if (!terms.isEmpty() || !m_groupRecent) {
             for (const auto &instance : m_instances)
                 if (matches(instance, terms)) addRow(instance);
         } else {
@@ -655,6 +656,22 @@ T *openPopover(QWidget *anchor, const QString &name) {
     return nullptr;
 }
 
+QString execInstancePicker(OverlayHost *host, InlineMessageBox &box,
+                           const QList<MainWindowUI::HomePickerInstance> &instances,
+                           bool groupRecent = true) {
+    auto *content = new InstancePickerList(instances, &box, true, groupRecent);
+    content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
+    box.setContent(content);
+    auto *confirm = box.buttonAt(0);
+    content->onSelectionChanged = [content, confirm]() {
+        confirm->setEnabled(!content->selectedId().isEmpty());
+    };
+    content->onSelectionChanged();
+    content->onActivate = [confirm](const QString &, const QString &) { confirm->click(); };
+    host->execPrompt(&box);
+    return box.clickedIndex() == 0 ? content->selectedId() : QString();
+}
+
 }  // namespace
 
 QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
@@ -668,18 +685,18 @@ QString MainWindowUI::chooseResourceDownloadInstance(const QList<HomePickerInsta
                          {action, QCoreApplication::translate("MainWindowUI", "其他文件夹…"),
                           QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
     box.setObjectName(resourceDownloadInstancePickerName());
-    auto *content = new InstancePickerList(instances, &box, true);
-    content->setFixedHeight(34 + 4 + kDownloadPickerListHeight);
-    box.setContent(content);
-    auto *download = box.buttonAt(0);
-    content->onSelectionChanged = [content, download]() {
-        download->setEnabled(!content->selectedId().isEmpty());
-    };
-    content->onSelectionChanged();
-    content->onActivate = [download](const QString &, const QString &) { download->click(); };
-    overlay()->execPrompt(&box);
+    const QString selected = execInstancePicker(overlay(), box, instances);
     *otherFolder = box.clickedIndex() == 1;
-    return box.clickedIndex() == 0 ? content->selectedId() : QString();
+    return selected;
+}
+
+QString MainWindowUI::chooseWorldImportInstance(const QList<HomePickerInstance> &instances, const QString &note) {
+    InlineMessageBox box(MessageKind::Question, QCoreApplication::translate("MainWindowUI", "选择导入实例"),
+                         note,
+                         {QCoreApplication::translate("MainWindowUI", "继续"),
+                          QCoreApplication::translate("MainWindowUI", "取消")}, -1, -1);
+    box.setObjectName(QStringLiteral("worldImportInstancePicker"));
+    return execInstancePicker(overlay(), box, instances, false);
 }
 
 void MainWindowUI::openHomeInstancePicker(const QList<HomePickerFolder> &folders,

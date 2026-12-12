@@ -1,6 +1,6 @@
 // 设置页：顶部 5 个分段页签（启动 / 游戏 / 个性化 / 下载 / 关于）+ 单栏表单（最宽 720，居中）。
 // 每个分组 = 小标题 + 一层极淡分组底（方案 B）；行 = 左标签右 220px 控件列，内容宽 < 600 时上下叠放；
-// 输入失焦或回车即存，右上淡出「已保存」；少用项收进每页底部「高级」展开行。
+// 输入失焦或回车即存，右上淡出「已保存」；折叠行用于「高级」、游戏按键和关于页的详细信息。
 // 部件在 SettingsPageParts.*；这里只摆控件。
 #include "MainWindowUI.hpp"
 #include "HomeQuickLimit.hpp"
@@ -29,6 +29,8 @@
 #include <QAbstractButton>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QPointer>
 #include <QPointer>
@@ -120,6 +122,15 @@ SettingsPanel addSettingsPanel(QStackedWidget *stack, const QString &key) {
 SettingsGroup *addGroup(const SettingsPanel &panel, const QString &title) {
     auto *group = new SettingsGroup(title, panel.form);
     panel.layout->addWidget(group);
+    return group;
+}
+
+SettingsGroup *addFoldedGroup(const SettingsPanel &panel, const QString &title, const QString &key) {
+    auto *section = new ExpandSection(title, panel.form);
+    section->setObjectName(QStringLiteral("settingsGroup-") + key);
+    panel.layout->addWidget(section);
+    auto *group = new SettingsGroup(title, section, false);
+    section->bodyLayout()->addWidget(group);
     return group;
 }
 
@@ -238,7 +249,7 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
                              settingsCategoryStack->setCurrentIndex(index);
                      });
 
-    // 设置页里的折叠行（「高级」和高级配色那一行）：整行 44 高（靠左由应用级规则管）。
+    // 设置页的折叠行高 44，标题对齐由应用级样式控制。
     for (QPushButton *fold : settingsCategoryStack->findChildren<QPushButton *>()) {
         if (!fold->property("wtfmlFoldRow").toBool()) continue;
         fold->setStyleSheet(QStringLiteral(
@@ -292,7 +303,7 @@ bool MainWindowUI::showSettingsCategory(const QString &key, const QString &rowLa
                           label->property(Theme::textRolePropertyName().toUtf8().constData()).toString() ==
                               Theme::sectionTitleTextRoleValue();
         if (!name || label->text() != rowLabel) continue;
-        // 行在「高级」里：先展开。
+        // 定位到折叠分组内的设置时先打开这一组。
         for (QWidget *w = label->parentWidget(); w != nullptr; w = w->parentWidget()) {
             if (auto *section = qobject_cast<ExpandSection *>(w)) section->setExpanded(true, false);
         }
@@ -517,14 +528,48 @@ void MainWindowUI::setupSettingsGamePanel(QStackedWidget *stack) {
     auto *options = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "游戏选项"));
     options->setObjectName(QStringLiteral("gameSettingsOptions"));
     auto *rows = options->rowsHost();
-    QObject::connect(stack, &QStackedWidget::currentChanged, rows, [stack, scroll = panel.scroll, bindings, rows] {
+    QObject::connect(stack, &QStackedWidget::currentChanged, rows, [this, stack, scroll = panel.scroll, bindings, rows] {
         if (stack->currentWidget() != scroll || rows->layout()->count() != 0) return;
-        using Mode = PresetOptionsEditor::Mode;
-        constexpr auto inlineVanilla = PresetOptionsEditor::Presentation::InlineVanilla;
-        bindings->bodyLayout()->addWidget(new PresetOptionsEditor({}, bindings->body(), Mode::Keys, inlineVanilla));
-        rows->layout()->addWidget(new PresetOptionsEditor({}, rows, Mode::Options, inlineVanilla));
+        m_gameKeysEditor = createGameDefaultsEditor(bindings->body(), true);
+        bindings->bodyLayout()->addWidget(m_gameKeysEditor);
+        m_gameOptionsEditor = createGameDefaultsEditor(rows, false);
+        rows->layout()->addWidget(m_gameOptionsEditor);
     });
     panel.layout->addStretch(1);
+}
+
+void MainWindowUI::setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                           std::function<bool(bool, const QVariantMap &)> edit) {
+    m_loadGameDefaults = std::move(load);
+    m_editGameDefaults = std::move(edit);
+    reloadGameDefaults(true);
+    reloadGameDefaults(false);
+}
+
+PresetOptionsEditor *MainWindowUI::createGameDefaultsEditor(QWidget *parent, bool keys) {
+    QList<PresetOptionsEditor::Entry> entries;
+    if (m_loadGameDefaults) {
+        const auto values = m_loadGameDefaults(keys);
+        for (auto it = values.cbegin(); it != values.cend(); ++it) entries.append({it.key(), it.value().toString()});
+    }
+    using Mode = PresetOptionsEditor::Mode;
+    auto *editor = new PresetOptionsEditor(entries, parent, keys ? Mode::Keys : Mode::Options,
+                                            PresetOptionsEditor::Presentation::InlineVanilla);
+    if (m_editGameDefaults) {
+        editor->setVanillaEditsHandler([this, keys](const QVariantMap &edits) {
+            if (m_editGameDefaults(keys, edits)) settingsSavedToast->ping();
+        });
+    }
+    return editor;
+}
+
+void MainWindowUI::reloadGameDefaults(bool keys) {
+    auto *&editor = keys ? m_gameKeysEditor : m_gameOptionsEditor;
+    if (!editor) return;
+    auto *parent = editor->parentWidget();
+    delete editor;
+    editor = createGameDefaultsEditor(parent, keys);
+    parent->layout()->addWidget(editor);
 }
 
 void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
@@ -924,84 +969,154 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("about"));
     QWidget *form = panel.form;
 
-    // 版本号只有一份：`main.cpp` 把 CMakeLists.txt 的 `project(... VERSION ...)` 设进
-    // `QApplication`，这里读回来，不写字面量。本地构建与远程 dev 分支取的是同一个值。
-    SettingsGroup *app = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "应用"));
+    SettingsGroup *app = addGroup(panel, QStringLiteral("WTFML"));
+    m_aboutCheckUpdate = textButton(QCoreApplication::translate("MainWindowSettingsPage", "检查更新"), form);
+    m_aboutCheckUpdate->setObjectName(QStringLiteral("aboutCheckUpdate"));
+    Theme::markButton(m_aboutCheckUpdate, Theme::ButtonKind::Primary);
+    m_aboutReleaseLink = textButton(QCoreApplication::translate("MainWindowSettingsPage", "版本记录"), form);
+    m_aboutReleaseLink->setObjectName(QStringLiteral("aboutReleaseLink"));
+    QObject::connect(m_aboutReleaseLink, &QPushButton::clicked, m_aboutReleaseLink, [link = m_aboutReleaseLink] {
+        QDesktopServices::openUrl(QUrl(link->toolTip()));
+    });
+    app->setHeaderAction(hbox(form, {m_aboutReleaseLink, m_aboutCheckUpdate}));
+
+    // main.cpp 将构建时的项目版本写入 QApplication。
     auto *version = new QLabel(form);
     version->setObjectName(aboutVersionLabelName());
     const QString applicationVersion = QCoreApplication::applicationVersion().trimmed();
     version->setText(applicationVersion.isEmpty() ? QStringLiteral("—") : applicationVersion);
     version->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    QFont versionFont = version->font();
+    versionFont.setPixelSize(24);
+    versionFont.setWeight(QFont::DemiBold);
+    version->setFont(versionFont);
     addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "版本"), version, Placement::Natural);
+    m_aboutUpdateStatus = new QLabel(form);
+    m_aboutUpdateStatus->setObjectName(QStringLiteral("aboutUpdateStatus"));
+    m_aboutUpdateStatus->setWordWrap(true);
+    m_aboutUpdateStatus->setTextFormat(Qt::PlainText);
+    addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "更新状态"), m_aboutUpdateStatus,
+           Placement::Wide);
+    setAboutUpdateState(false, QCoreApplication::translate("MainWindowSettingsPage", "尚未检查更新。"));
 
-    // Qt 版本跟着编 exe 的那份 Qt 走（`qVersion()`），不抄 CMakePresets 里的路径。
-    SettingsGroup *runtime = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "运行环境"));
+    const auto linkButton = [&](const QString &text, const QString &name, const QString &address) {
+        auto *button = textButton(text, form);
+        button->setObjectName(name);
+        button->setToolTip(address);
+        QObject::connect(button, &QPushButton::clicked, button,
+                         [address] { QDesktopServices::openUrl(QUrl(address)); });
+        return button;
+    };
+    SettingsGroup *project = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "项目"));
+    auto *source = linkButton(QCoreApplication::translate("MainWindowSettingsPage", "打开仓库"),
+                              aboutSourceButtonName(), aboutSourceUrl());
+    auto *issues = linkButton(QCoreApplication::translate("MainWindowSettingsPage", "反馈问题"),
+                              QStringLiteral("aboutIssuesButton"), aboutSourceUrl() + QStringLiteral("/issues"));
+    addRow(project, QStringLiteral("GitHub"), hbox(form, {source, issues}), Placement::Natural);
+
+    SettingsGroup *runtime = addFoldedGroup(panel,
+        QCoreApplication::translate("MainWindowSettingsPage", "运行环境与许可"), QStringLiteral("about-runtime"));
     auto *qtVersion = new QLabel(aboutQtVersionText(), form);
     qtVersion->setObjectName(aboutQtVersionLabelName());
     qtVersion->setTextInteractionFlags(Qt::TextSelectableByMouse);
     addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 版本"), qtVersion,
-           Placement::Natural,
-           QCoreApplication::translate("MainWindowSettingsPage", "界面、网络与并发使用的 Qt 框架。"));
-    {
-        auto *button = textButton(QCoreApplication::translate("MainWindowSettingsPage", "查看许可证"), form);
-        button->setObjectName(aboutQtLicenseButtonName());
-        button->setToolTip(aboutQtLicenseUrl());
-        QObject::connect(button, &QPushButton::clicked, button,
-                         [] { QDesktopServices::openUrl(QUrl(MainWindowUI::aboutQtLicenseUrl())); });
-        addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 许可"), button,
-               Placement::Natural,
-               QCoreApplication::translate("MainWindowSettingsPage", "Qt 6 以 LGPLv3 / GPLv3 提供。"));
-    }
+           Placement::Natural);
+    const QString viewLicense = QCoreApplication::translate("MainWindowSettingsPage", "查看许可证");
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "Qt 许可"),
+           linkButton(viewLicense, aboutQtLicenseButtonName(), aboutQtLicenseUrl()), Placement::Natural,
+           QCoreApplication::translate("MainWindowSettingsPage", "Qt 6 以 LGPLv3 / GPLv3 提供。"));
+    addRow(runtime, QCoreApplication::translate("MainWindowSettingsPage", "许可证"),
+           linkButton(viewLicense, aboutLicenseButtonName(), aboutLicenseUrl()), Placement::Natural,
+           QCoreApplication::translate("MainWindowSettingsPage", "以 GNU GPL v3 发布。"));
 
-    // 鸣谢与作者都是「一行一个人」：行标题是账号、点开是主页；鸣谢多一行小字说明帮了什么忙。
-    // 空控件占着右侧控件列，让这一行仍然走 SettingsRow 的左右两栏与圆角底。
-    const auto addPerson = [&](SettingsGroup *group, const QString &account, const QString &help) {
-        auto *row = group->addRow(RowSpec{account, help, QString(), Placement::Natural, aboutPersonUrl(account)},
-                                  new QWidget(form));
-        row->label()->setObjectName(aboutPersonLabelName(account));
+    auto *people = new ExpandSection(QCoreApplication::translate("MainWindowSettingsPage", "作者与鸣谢"), form);
+    people->setObjectName(QStringLiteral("settingsGroup-about-people"));
+    panel.layout->addWidget(people);
+    const auto personCard = [](QWidget *parent, const QString &account, const QString &help = QString()) {
+        const bool author = help.isEmpty();
+        auto *card = new QWidget(parent);
+        QBoxLayout *layout = author ? static_cast<QBoxLayout *>(new QVBoxLayout(card)) : new QHBoxLayout(card);
+        layout->setContentsMargins(0, 2, 0, 2);
+        layout->setSpacing(author ? 6 : 12);
+
+        constexpr int side = 36;
+        auto *avatar = new QLabel(card);
+        avatar->setObjectName(QStringLiteral("aboutAvatar-") + account);
+        avatar->setFixedSize(side, side);
+        const QPixmap image(QStringLiteral(":/assets/about/%1.png").arg(account));
+        const qreal scale = avatar->devicePixelRatioF();
+        const int pixels = qRound(side * scale);
+        QPixmap circle(pixels, pixels);
+        circle.fill(Qt::transparent);
+        {
+            QPainter painter(&circle);
+            painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+            QPainterPath mask;
+            mask.addEllipse(QRectF(circle.rect()));
+            painter.setClipPath(mask);
+            painter.drawPixmap(circle.rect(), image);
+        }
+        circle.setDevicePixelRatio(scale);
+        avatar->setPixmap(circle);
+        layout->addWidget(avatar, 0, author ? Qt::AlignHCenter : Qt::AlignVCenter);
+
+        auto *text = new QWidget(card);
+        auto *textLayout = new QVBoxLayout(text);
+        textLayout->setContentsMargins(0, 0, 0, 0);
+        textLayout->setSpacing(2);
+        const QString url = aboutPersonUrl(account);
+        auto *name = new QLabel(QStringLiteral("<a href=\"%1\">%2</a>")
+                                    .arg(url.toHtmlEscaped(), account.toHtmlEscaped()), text);
+        name->setObjectName(aboutPersonLabelName(account));
+        name->setProperty("settingsItemLabel", true);
+        name->setTextFormat(Qt::RichText);
+        name->setOpenExternalLinks(true);
+        name->setTextInteractionFlags(Qt::TextBrowserInteraction);
+        name->setFocusPolicy(Qt::StrongFocus);
+        name->setAccessibleName(account);
+        name->setToolTip(url);
+        textLayout->addWidget(name, 0, author ? Qt::AlignHCenter : Qt::AlignLeft);
+        if (!author) {
+            auto *detail = new QLabel(help, text);
+            detail->setWordWrap(true);
+            detail->setFont(Theme::textFont(detail->font(), Theme::TextRole::Caption));
+            markTextRole(detail, Theme::secondaryTextRoleValue());
+            textLayout->addWidget(detail);
+        }
+        layout->addWidget(text, author ? 0 : 1);
+        return card;
     };
 
-    SettingsGroup *thanks = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "鸣谢"));
-    addPerson(thanks, QStringLiteral("z0z0r4"),
-              QCoreApplication::translate("MainWindowSettingsPage", "提供了 MCIM 获取模组信息的帮助"));
-    addPerson(thanks, QStringLiteral("bangbang93"),
-              QCoreApplication::translate("MainWindowSettingsPage", "提供 BMCLAPI 镜像源下载帮助"));
-
-    SettingsGroup *authors = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "作者"));
+    auto *authors = new SettingsGroup(QCoreApplication::translate("MainWindowSettingsPage", "作者"), people);
+    people->bodyLayout()->addWidget(authors);
+    auto *authorCards = new QWidget(authors);
+    authorCards->setObjectName(QStringLiteral("aboutAuthorCards"));
+    auto *authorRow = new QHBoxLayout(authorCards);
+    authorRow->setContentsMargins(0, 0, 0, 0);
+    authorRow->setSpacing(8);
     for (const QString &account : {QStringLiteral("mydosu"), QStringLiteral("0x7fffff"),
                                    QStringLiteral("LoserKugua"), QStringLiteral("awa108")}) {
-        addPerson(authors, account, QString());
+        authorRow->addWidget(personCard(authorCards, account), 1);
     }
+    addRow(authors, QString(), authorCards, Placement::Wide);
 
-    SettingsGroup *license = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "许可"));
-    {
-        auto *box = new QWidget(form);
-        auto *layout = new QHBoxLayout(box);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(10);
-        auto *name = new QLabel(QStringLiteral("GNU General Public License v3.0"), box);
-        name->setObjectName(QStringLiteral("aboutLicenseName"));
-        layout->addWidget(name);
-        auto *button = textButton(QCoreApplication::translate("MainWindowSettingsPage", "查看许可证"), box);
-        button->setObjectName(aboutLicenseButtonName());
-        button->setToolTip(aboutLicenseUrl());
-        QObject::connect(button, &QPushButton::clicked, button,
-                         [] { QDesktopServices::openUrl(QUrl(MainWindowUI::aboutLicenseUrl())); });
-        layout->addWidget(button);
-        layout->addStretch(1);
-        addRow(license, QCoreApplication::translate("MainWindowSettingsPage", "许可证"), box, Placement::Wide,
-               QCoreApplication::translate("MainWindowSettingsPage", "以 GNU GPL v3 发布。"));
-    }
-    {
-        auto *button = textButton(QCoreApplication::translate("MainWindowSettingsPage", "打开仓库"), form);
-        button->setObjectName(aboutSourceButtonName());
-        button->setToolTip(aboutSourceUrl());
-        QObject::connect(button, &QPushButton::clicked, button,
-                         [] { QDesktopServices::openUrl(QUrl(MainWindowUI::aboutSourceUrl())); });
-        addRow(license, QCoreApplication::translate("MainWindowSettingsPage", "源代码"), button, Placement::Natural,
-               QCoreApplication::translate("MainWindowSettingsPage", "源码与许可原文在 GitHub 上公开。"));
-    }
+    auto *thanks = new SettingsGroup(QCoreApplication::translate("MainWindowSettingsPage", "鸣谢"), people);
+    people->bodyLayout()->addWidget(thanks);
+    addRow(thanks, QString(), personCard(thanks, QStringLiteral("bangbang93"),
+              QCoreApplication::translate("MainWindowSettingsPage", "BMCLAPI 主要维护者")), Placement::Wide);
+    addRow(thanks, QString(), personCard(thanks, QStringLiteral("z0z0r4"),
+              QCoreApplication::translate("MainWindowSettingsPage", "MCIM 主要维护者")), Placement::Wide);
     panel.layout->addStretch(1);
+}
+
+void MainWindowUI::setAboutUpdateState(bool checking, const QString &message, const QString &releaseTag) {
+    m_aboutCheckUpdate->setEnabled(!checking);
+    m_aboutUpdateStatus->setText(message);
+    const bool newer = !releaseTag.isEmpty();
+    m_aboutReleaseLink->setText(newer ? QCoreApplication::translate("MainWindowSettingsPage", "查看新版本")
+                                     : QCoreApplication::translate("MainWindowSettingsPage", "版本记录"));
+    const QString releases = aboutSourceUrl() + QStringLiteral("/releases");
+    m_aboutReleaseLink->setToolTip(newer ? releases + QStringLiteral("/tag/") + releaseTag : releases);
 }
 
 QPushButton *MainWindowUI::getThemeSemanticButton(int index) const {

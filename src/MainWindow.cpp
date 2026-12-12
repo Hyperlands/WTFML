@@ -801,6 +801,26 @@ MainWindow::MainWindow(QWidget *parent)
     // 上一次会话留下的、已经没有报告在用的本模块暂存，启动时收掉（只碰自己的目录名）。
     m_fileRecovery->cleanupStaleStaging(AppPaths::minecraftDir());
     m_instanceDialogController = new InstanceDialogController(this);
+    m_ui->setGameDefaultsHandlers(&InstanceDialogController::gameDefaults,
+        [this](bool keys, const QVariantMap &edits) {
+            if (!InstanceDialogController::editGameDefaults(keys, edits)) {
+                QTimer::singleShot(0, this, [this, keys] {
+                    m_ui->reloadGameDefaults(keys);
+                    const auto title = keys ? QCoreApplication::translate("MainWindowSettingsPage", "按键绑定")
+                                            : QCoreApplication::translate("MainWindowSettingsPage", "游戏选项");
+                    InlineMessage::warning(m_ui->overlay(), title,
+                        QCoreApplication::translate("InstanceDialogController", "自定义设置保存失败，请重试。"));
+                });
+                return false;
+            }
+            m_installPage->refreshGameDefaultChoices();
+            return true;
+        });
+    connect(m_instanceDialogController, &InstanceDialogController::gameDefaultsCaptured,
+            this, [this](bool keys) {
+                m_ui->reloadGameDefaults(keys);
+                m_installPage->refreshGameDefaultChoices();
+            });
     m_instanceEditorController = new InstanceEditorController(this);
     m_importController = new ImportController(this);
     // GameSessionController 要写启动历史，所以必须等 m_launchHistory 就位后再创建。

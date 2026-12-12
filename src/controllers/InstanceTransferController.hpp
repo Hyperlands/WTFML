@@ -14,6 +14,7 @@
 class LauncherManager;
 class OverlayHost;
 class VersionManager;
+namespace WorldFiles { struct ImportOptions; }
 
 class InstanceTransferController final : public QObject {
     Q_OBJECT
@@ -105,6 +106,9 @@ public:
     /// 界面入口：复制在工作线程执行，完成后才刷新；同步入口保留给兼容调用。
     void importWorldInBackground(const QString &instanceId, const QString &worldDir,
                                  const QString &name,
+                                 std::function<void(bool, const QString &)> whenDone = {});
+    void importWorldInBackground(const QString &instanceId, const QString &worldSource,
+                                 const QString &name, WorldFiles::ImportOptions options,
                                  std::function<void(bool, const QString &)> whenDone = {});
     /// 「删除世界」那一趟：确认过了才进来，整棵目录树在工作线程里**移进回收站**。
     ///

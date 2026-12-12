@@ -16,7 +16,11 @@ public:
     void open(const QString &versionId, const QString &pageKey);
 
     static QVariantMap gameDefaults(bool keys);
+    static bool editGameDefaults(bool keys, const QVariantMap &edits);
     static QString applyGameDefaults(const QString &instanceId, const QVariantMap &values);
+
+signals:
+    void gameDefaultsCaptured(bool keys);
 
 private:
     void changeGameDefaults(InstanceSettingsDialog &dialog, const QString &targetId, bool keys, bool save);

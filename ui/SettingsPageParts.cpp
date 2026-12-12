@@ -120,6 +120,7 @@ SettingsRow::SettingsRow(const RowSpec &spec, QWidget *control, QWidget *parent)
 
     m_left = new QWidget(this);
     m_left->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    if (spec.label.isEmpty() && spec.help.isEmpty() && spec.tip.isEmpty()) m_left->hide();
     auto *leftLayout = new QVBoxLayout(m_left);
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(2);
@@ -288,7 +289,7 @@ void SettingsRow::paintEvent(QPaintEvent *) {
 // SettingsGroup
 // ---------------------------------------------------------------------------
 
-SettingsGroup::SettingsGroup(const QString &title, QWidget *parent) : QWidget(parent), m_title(title) {
+SettingsGroup::SettingsGroup(const QString &title, QWidget *parent, bool showTitle) : QWidget(parent), m_title(title) {
     setProperty("settingsSectionTitle", title);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -296,6 +297,7 @@ SettingsGroup::SettingsGroup(const QString &title, QWidget *parent) : QWidget(pa
     m_header = new QHBoxLayout;
     m_header->setContentsMargins(0, 0, 0, 0);
     auto *titleLabel = new QLabel(title, this);
+    titleLabel->setVisible(showTitle);
     markTextRole(titleLabel, Theme::sectionTitleTextRoleValue());
     titleLabel->setFont(uiFont(16, QFont::DemiBold));
     m_header->addWidget(titleLabel);

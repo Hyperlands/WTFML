@@ -12588,6 +12588,74 @@ Instance folder: %1</translation>
             <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
             <translation>Click "Complete installation" to verify again. If it still fails, import the original modpack again with the same instance name, "%1". Files already downloaded and verified aren't downloaded again.</translation>
         </message>
+        <message>
+            <source>导入世界</source>
+            <translation>Import world</translation>
+        </message>
+        <message>
+            <source>存档格式 %1</source>
+            <translation>World data version %1</translation>
+        </message>
+        <message>
+            <source>未知</source>
+            <translation>Unknown</translation>
+        </message>
+        <message>
+            <source>版本匹配</source>
+            <translation>Matching version</translation>
+        </message>
+        <message>
+            <source>打开时将升级副本</source>
+            <translation>Upgrades the copy when opened</translation>
+        </message>
+        <message>
+            <source>较旧版本，可能损坏存档</source>
+            <translation>Older version may damage the world</translation>
+        </message>
+        <message>
+            <source>兼容性未知</source>
+            <translation>Compatibility unknown</translation>
+        </message>
+        <message>
+            <source>当前游戏目录没有可导入的实例。</source>
+            <translation>There are no instances in this game directory to import into.</translation>
+        </message>
+        <message>
+            <source>存档版本：%1</source>
+            <translation>World version: %1</translation>
+        </message>
+        <message>
+            <source>未能识别 Minecraft 版本，请核对目标实例的兼容性。</source>
+            <translation>The Minecraft version could not be identified. Check the target instance for compatibility.</translation>
+        </message>
+        <message>
+            <source>当前游戏目录没有版本匹配的实例。</source>
+            <translation>No instance in this game directory matches the world version.</translation>
+        </message>
+        <message>
+            <source>目标实例已移除，请重新选择。</source>
+            <translation>The target instance was removed. Choose another one.</translation>
+        </message>
+        <message>
+            <source>较旧版本可能丢失区块、实体或物品，甚至损坏存档副本。</source>
+            <translation>Opening the copy in an older version may delete chunks, entities, or items, and can damage the world.</translation>
+        </message>
+        <message>
+            <source>新版游戏首次打开时会升级副本，升级后可能无法用旧版打开。</source>
+            <translation>The newer game version upgrades the copy when you first open it. Older versions may no longer be able to open it.</translation>
+        </message>
+        <message>
+            <source>无法确认兼容性。若目标版本较低，打开时可能损坏存档副本。</source>
+            <translation>Compatibility is unknown. Opening the copy in an older version can damage the world.</translation>
+        </message>
+        <message>
+            <source>存档版本：%1。目标实例版本：%2。</source>
+            <translation>World version: %1. Target instance version: %2.</translation>
+        </message>
+        <message>
+            <source>存档名称</source>
+            <translation>World name</translation>
+        </message>
     </context>
     <context>
         <name>InlineMessageBox</name>
@@ -12721,60 +12789,60 @@ Instance folder: %1</translation>
             <translation>This instance has no vanilla options to save yet. Open the game and save its settings first.</translation>
         </message>
         <message>
-            <source>用这个实例的键位替换已保存的默认键位？</source>
-            <translation>Replace your saved default keys with this instance’s keys?</translation>
+            <source>用这个实例的键位替换已保存的自定义键位？</source>
+            <translation>Replace your saved custom key bindings with this instance’s bindings?</translation>
         </message>
         <message>
-            <source>用这个实例的游戏选项替换已保存的默认选项？</source>
-            <translation>Replace your saved default options with this instance’s game options?</translation>
+            <source>用这个实例的游戏选项替换已保存的自定义选项？</source>
+            <translation>Replace your saved custom options with this instance’s game options?</translation>
         </message>
         <message>
             <source>替换</source>
             <translation>Replace</translation>
         </message>
         <message>
-            <source>默认值保存失败，请重试。</source>
-            <translation>Could not save the defaults. Try again.</translation>
+            <source>自定义设置保存失败，请重试。</source>
+            <translation>Could not save your custom settings. Try again.</translation>
         </message>
         <message>
-            <source>已存为默认键位。</source>
-            <translation>Saved as default keys.</translation>
+            <source>已存为自定义键位。</source>
+            <translation>Saved as custom key bindings.</translation>
         </message>
         <message>
-            <source>已存为默认选项。</source>
-            <translation>Saved as default options.</translation>
+            <source>已存为自定义选项。</source>
+            <translation>Saved as custom options.</translation>
         </message>
         <message>
-            <source>还没有默认键位。请先在一个实例里存为默认键位。</source>
-            <translation>Save default keys from an instance first.</translation>
+            <source>还没有自定义键位。请在「设置 → 游戏」编辑，或从实例保存。</source>
+            <translation>No custom key bindings saved. Edit them in Settings → Game or save them from an instance.</translation>
         </message>
         <message>
-            <source>还没有默认选项。请先在一个实例里存为默认选项。</source>
-            <translation>Save default options from an instance first.</translation>
+            <source>还没有自定义选项。请在「设置 → 游戏」编辑，或从实例保存。</source>
+            <translation>No custom options saved. Edit them in Settings → Game or save them from an instance.</translation>
         </message>
         <message>
-            <source>用默认键位覆盖此实例中对应的原版键位？</source>
-            <translation>Replace this instance’s matching vanilla keys with your defaults?</translation>
+            <source>用自定义键位覆盖此实例中对应的原版键位？</source>
+            <translation>Replace the matching vanilla key bindings in this instance with your custom bindings?</translation>
         </message>
         <message>
-            <source>用默认选项覆盖此实例中对应的原版游戏选项？</source>
-            <translation>Replace this instance’s matching vanilla game options with your defaults?</translation>
+            <source>用自定义选项覆盖此实例中对应的原版游戏选项？</source>
+            <translation>Replace the matching vanilla game options in this instance with your custom options?</translation>
         </message>
         <message>
-            <source>使用默认值</source>
-            <translation>Use defaults</translation>
+            <source>使用自定义值</source>
+            <translation>Apply custom settings</translation>
         </message>
         <message>
             <source>无法保存实例的游戏选项文件。</source>
             <translation>Could not save the instance’s game options.</translation>
         </message>
         <message>
-            <source>已使用默认键位。</source>
-            <translation>Applied default keys.</translation>
+            <source>已使用自定义键位。</source>
+            <translation>Applied custom key bindings.</translation>
         </message>
         <message>
-            <source>已使用默认选项。</source>
-            <translation>Applied default options.</translation>
+            <source>已使用自定义选项。</source>
+            <translation>Applied custom options.</translation>
         </message>
         <message>
             <source>原版</source>
@@ -15491,24 +15559,24 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Backup and restore</translation>
         </message>
         <message>
-            <source>默认键位与选项</source>
-            <translation>Default keys and options</translation>
+            <source>自定义键位与选项</source>
+            <translation>Custom keys and options</translation>
         </message>
         <message>
-            <source>存为默认键位</source>
-            <translation>Save default keys</translation>
+            <source>存为自定义键位</source>
+            <translation>Save custom keys</translation>
         </message>
         <message>
-            <source>使用默认键位</source>
-            <translation>Use default keys</translation>
+            <source>使用自定义键位</source>
+            <translation>Use custom keys</translation>
         </message>
         <message>
-            <source>存为默认选项</source>
-            <translation>Save default options</translation>
+            <source>存为自定义选项</source>
+            <translation>Save custom options</translation>
         </message>
         <message>
-            <source>使用默认选项</source>
-            <translation>Use default options</translation>
+            <source>使用自定义选项</source>
+            <translation>Use custom options</translation>
         </message>
         <message>
             <source>复制与导出</source>
@@ -17961,6 +18029,42 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>已保存启动包装器：%1</source>
             <translation>Launch wrapper saved: %1</translation>
+        </message>
+        <message>
+            <source>无法识别当前版本。可打开版本记录手动核对。</source>
+            <translation>Could not identify the installed version. Compare it in the release history.</translation>
+        </message>
+        <message>
+            <source>正在检查更新…</source>
+            <translation>Checking for updates…</translation>
+        </message>
+        <message>
+            <source>检查次数达到上限，请稍后再试。</source>
+            <translation>The update check limit was reached. Try again later.</translation>
+        </message>
+        <message>
+            <source>GitHub 暂无可用的正式版本。</source>
+            <translation>There are no stable releases on GitHub yet.</translation>
+        </message>
+        <message>
+            <source>无法从 GitHub 检查更新，请稍后重试。</source>
+            <translation>Could not check GitHub for updates. Try again later.</translation>
+        </message>
+        <message>
+            <source>无法识别 GitHub 上的正式版本。</source>
+            <translation>Could not identify the stable release on GitHub.</translation>
+        </message>
+        <message>
+            <source>发现新版本 %1。</source>
+            <translation>Version %1 is available.</translation>
+        </message>
+        <message>
+            <source>当前版本高于最新正式版 %1。</source>
+            <translation>This build is newer than the latest stable release, %1.</translation>
+        </message>
+        <message>
+            <source>当前已是最新正式版。</source>
+            <translation>You have the latest stable release.</translation>
         </message>
     </context>
     <context>
@@ -21181,20 +21285,20 @@ You can undo the last update in "Update center".</translation>
             <translation>File download failed.</translation>
         </message>
         <message>
-            <source>请先在实例的维护页保存默认值。</source>
-            <translation>Save defaults from an instance maintenance page first.</translation>
+            <source>请在「设置 → 游戏」编辑，或从实例保存自定义值。</source>
+            <translation>Edit custom settings in Settings → Game or save them from an instance.</translation>
         </message>
         <message>
-            <source>已应用所选的游戏默认值。</source>
-            <translation>Applied the selected game defaults.</translation>
+            <source>已应用所选的自定义设置。</source>
+            <translation>Applied the selected custom settings.</translation>
         </message>
         <message>
-            <source>无法应用游戏默认值：%1</source>
-            <translation>Could not apply game defaults: %1</translation>
+            <source>无法应用自定义设置：%1</source>
+            <translation>Could not apply custom settings: %1</translation>
         </message>
         <message>
-            <source>安装完成，但默认值应用失败</source>
-            <translation>Installation complete, game defaults could not be applied</translation>
+            <source>安装完成，但自定义设置应用失败</source>
+            <translation>Installation complete, custom settings could not be applied</translation>
         </message>
     </context>
     <context>
@@ -21647,12 +21751,12 @@ You can undo the last update in "Update center".</translation>
             <translation>Credits</translation>
         </message>
         <message>
-            <source>提供了 MCIM 获取模组信息的帮助</source>
-            <translation>Provided help with fetching mod info through MCIM.</translation>
+            <source>MCIM 主要维护者</source>
+            <translation>Lead maintainer of MCIM</translation>
         </message>
         <message>
-            <source>提供 BMCLAPI 镜像源下载帮助</source>
-            <translation>Provided help with BMCLAPI mirror downloads.</translation>
+            <source>BMCLAPI 主要维护者</source>
+            <translation>Lead maintainer of BMCLAPI</translation>
         </message>
         <message>
             <source>作者</source>
@@ -21665,6 +21769,42 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。</source>
             <translation>Prepended to the Java command. Quote paths that contain spaces. Leave empty for no wrapper.</translation>
+        </message>
+        <message>
+            <source>检查更新</source>
+            <translation>Check for updates</translation>
+        </message>
+        <message>
+            <source>版本记录</source>
+            <translation>Release history</translation>
+        </message>
+        <message>
+            <source>更新状态</source>
+            <translation>Update status</translation>
+        </message>
+        <message>
+            <source>尚未检查更新。</source>
+            <translation>Updates have not been checked yet.</translation>
+        </message>
+        <message>
+            <source>项目</source>
+            <translation>Project</translation>
+        </message>
+        <message>
+            <source>反馈问题</source>
+            <translation>Report an issue</translation>
+        </message>
+        <message>
+            <source>运行环境与许可</source>
+            <translation>Runtime and licenses</translation>
+        </message>
+        <message>
+            <source>作者与鸣谢</source>
+            <translation>Contributors and acknowledgments</translation>
+        </message>
+        <message>
+            <source>查看新版本</source>
+            <translation>View new release</translation>
         </message>
     </context>
     <context>
@@ -23136,6 +23276,18 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>使用默认选项</source>
             <translation>Use default game options</translation>
+        </message>
+        <message>
+            <source>使用自定义键位</source>
+            <translation>Use custom key bindings</translation>
+        </message>
+        <message>
+            <source>使用自定义选项</source>
+            <translation>Use custom game options</translation>
+        </message>
+        <message>
+            <source>选择导入实例</source>
+            <translation>Choose an instance for this world</translation>
         </message>
     </context>
     <context>
@@ -38824,6 +38976,26 @@ Install incomplete; check folder permissions and retry.</translation>
         <message>
             <source>level.dat 已被其它程序修改或无法读取，未覆盖；请重新打开世界设置。</source>
             <translation>level.dat was modified externally or couldn't be read; not overwritten. Reopen world settings.</translation>
+        </message>
+        <message>
+            <source>存档压缩包需要重新确认。</source>
+            <translation>Confirm the world archive again before importing.</translation>
+        </message>
+        <message>
+            <source>level.dat 超过读取上限。</source>
+            <translation>level.dat exceeds the size limit.</translation>
+        </message>
+        <message>
+            <source>读取存档版本</source>
+            <translation>Reading world version</translation>
+        </message>
+        <message>
+            <source>无法读取压缩包中的 level.dat。</source>
+            <translation>Could not read level.dat from the archive.</translation>
+        </message>
+        <message>
+            <source>无法创建存档版本预览。</source>
+            <translation>Could not prepare the world version preview.</translation>
         </message>
     </context>
     <context>

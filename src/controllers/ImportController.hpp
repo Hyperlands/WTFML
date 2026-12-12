@@ -29,6 +29,8 @@ public:
     QString lastFileCopyFailureReport() const { return m_lastFileCopyFailureReport; }
     void handleInstanceSettingsDrop(QWidget *page, const QString &versionId, const QStringList &paths);
     void importDroppedModpack(const QString &zipPath, const QString &namePrefill);
+    void importWorldSource(const QString &path, const QString &archiveEntry,
+                           const QString &instanceId = {}, QWidget *page = nullptr);
     void handleWindowDrop(const QStringList &paths);
     /// 导入流程（预览 / 问名字 / 提示排队）是否已起：下载队列判忙要问（`sharedDownloaderIdle()`）。
     bool importFlowActive() const { return m_importFlow || m_importPromptQueued; }

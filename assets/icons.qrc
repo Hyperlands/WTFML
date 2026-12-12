@@ -13,6 +13,13 @@
 -->
 <RCC version="1.0">
     <qresource prefix="/assets">
+        <!-- 关于页内置头像，来自 https://github.com/<账号>.png 对应的公开头像。 -->
+        <file>about/mydosu.png</file>
+        <file>about/0x7fffff.png</file>
+        <file>about/LoserKugua.png</file>
+        <file>about/awa108.png</file>
+        <file>about/z0z0r4.png</file>
+        <file>about/bangbang93.png</file>
         <file alias="loader/fabric.png">loader/fabric.png</file>
         <file alias="loader/forge.png">loader/forge.png</file>
         <file alias="loader/neoforge.png">loader/neoforge.png</file>

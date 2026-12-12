@@ -35,6 +35,7 @@
 #include <QStringList>
 #include <QTabWidget>
 #include <QTreeWidget>
+#include <QVariant>
 #include <QVector>
 #include <QWidget>
 
@@ -152,6 +153,7 @@ protected:
 
 class ThemeAdvancedEditor;
 class AgentPage;
+class PresetOptionsEditor;
 class MainWindowUI {
 public:
     explicit MainWindowUI(QMainWindow *parent);
@@ -1736,6 +1738,7 @@ public:
     }
     QString chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
                                            bool *otherFolder, bool importing = false);
+    QString chooseWorldImportInstance(const QList<HomePickerInstance> &instances, const QString &note);
     /// 保留的运行态通知入口：当前实例已在跑时主按钮仍保持「启动游戏」（用于多开），停止统一走底栏运行面板。
     void setHomeLaunchRunning(bool running);
     /// 主页启动卡片（issue #65）：点「启动游戏」后，启动区那一行原地换成「手写 W + 步骤 / 进度 + 取消」，
@@ -2911,6 +2914,8 @@ public:
     /// 「关于」页显示的版本号。文字取自 `QCoreApplication::applicationVersion()`（唯一出处是
     /// CMakeLists.txt 的 `project(... VERSION ...)`），这里只给控件名。
     static QString aboutVersionLabelName() { return QStringLiteral("aboutVersionLabel"); }
+    QPushButton *aboutCheckUpdateButton() const { return m_aboutCheckUpdate; }
+    void setAboutUpdateState(bool checking, const QString &message, const QString &releaseTag = {});
     static QString aboutLicenseButtonName() { return QStringLiteral("aboutLicenseButton"); }
     static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
     /// 「关于」页的 Qt 版本与 Qt 许可。版本文字只在 `aboutQtVersionText()` 里拼一次，
@@ -3620,6 +3625,9 @@ public:
     /// 切到设置页的某个页签（键见 settingsCategoryKeys()），给出行标题时展开所在「高级」并把那一行滚进视野。
     /// @return 找到该行（或只切页签时页签存在）
     bool showSettingsCategory(const QString &key, const QString &rowLabel = QString());
+    void setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                 std::function<bool(bool, const QVariantMap &)> edit);
+    void reloadGameDefaults(bool keys);
     QStackedWidget *getSettingsCategoryStack() const { return settingsCategoryStack; }
     /// 「游戏」那一页里的两层（版本树 / 安装页）。下标见 downloadGameTreeIndex()
     /// 和 downloadGameInstallIndex()。
@@ -3899,6 +3907,7 @@ private:
     /// 每一页都是"自己的滚动区 + 自己的表格"，页面从 addSettingsPanel() 拿。
     void setupSettingsLaunchPanel(QStackedWidget *stack);
     void setupSettingsGamePanel(QStackedWidget *stack);
+    PresetOptionsEditor *createGameDefaultsEditor(QWidget *parent, bool keys);
     void setupSettingsLookPanel(QStackedWidget *stack);
     void setupSettingsDownloadPanel(QStackedWidget *stack);
     void setupSettingsAboutPanel(QStackedWidget *stack);
@@ -4054,6 +4063,13 @@ private:
     SettingsParts::CommitOnFocusOut *launchWrapperCommit = nullptr;
     QLineEdit *launchWrapperEdit = nullptr;
     QStackedWidget *settingsCategoryStack = nullptr;
+    PresetOptionsEditor *m_gameKeysEditor = nullptr;
+    PresetOptionsEditor *m_gameOptionsEditor = nullptr;
+    std::function<QVariantMap(bool)> m_loadGameDefaults;
+    std::function<bool(bool, const QVariantMap &)> m_editGameDefaults;
+    QPushButton *m_aboutCheckUpdate = nullptr;
+    QPushButton *m_aboutReleaseLink = nullptr;
+    QLabel *m_aboutUpdateStatus = nullptr;
     /// 「游戏」那一页里的两层：版本树 / 安装页（见头文件上面那段）。
     QStackedWidget *gameStack = nullptr;
     QTreeWidget *versionTree = nullptr;
