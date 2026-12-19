@@ -133,6 +133,10 @@ void ConnectionsController::setup() {
     // 「导入整合包…」在左栏「游戏文件夹」那一组（「添加文件夹…」下面）。
     connect(m_owner->m_ui->getImportModpackButton(), &QPushButton::clicked, m_owner,
             &MainWindow::onImportModpackClicked);
+    // 实例页页头右上角那颗「刷新」：外部把实例拖进 versions/ 后列表不会自动跟上
+    // （没有文件监听），点它或按 F5 重新扫一遍当前游戏目录里的实例（含服务端那一页）。
+    connect(m_owner->m_ui->getInstanceRefreshButton(), &QPushButton::clicked, m_owner,
+            [this] { m_owner->refreshInstalledVersions(); });
     // ---------- 实例页顶部的模式切换 + 服务端那一页 ----------
     //
     // 客户端与服务端模式按钮互斥—— `m_owner->setInstanceMode()` 是"停在哪一页 +

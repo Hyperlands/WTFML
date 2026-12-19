@@ -212,6 +212,7 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
         const auto expectedInstanceButtons = [] {
             return QSet<QString>{QStringLiteral("groupInstanceButton"),     QStringLiteral("instanceFolderPill"),
                                  QStringLiteral("addFolderButton"),         QStringLiteral("importModpackButton"),
+                                 QStringLiteral("instanceRefreshButton"),
                                  QStringLiteral("instanceModeClient"),      QStringLiteral("instanceModeServer"),
                                  QStringLiteral("newClientButton"),
                                  QStringLiteral("newServerButton"),         QStringLiteral("instanceFilterVanilla"),
@@ -254,6 +255,7 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               // 建入口）。
               // 实例行行尾那三颗（齿轮/上箭头/垃圾桶）**不是按钮**：它们是代理画出来的格子，
               // 数不进来（它们的命中在 mw_check 里量）。
+              // 17 变 18：页头右上角那颗「刷新」（instanceRefreshButton，外部拖入实例后重扫，#442）。
               "实例页是「左文件夹 + 右实例」两张列表 + 模式行三颗 + 三颗页面按钮 + 三颗筛选 chip",
               (instanceButtonNames() - expectedInstanceButtons()).values().join(QLatin1Char(',')) + QStringLiteral(" / 缺：") +
                   (expectedInstanceButtons() - instanceButtonNames()).values().join(QLatin1Char(',')));

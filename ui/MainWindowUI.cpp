@@ -1764,6 +1764,25 @@ QWidget *MainWindowUI::setupInstancePage() {
     // 「分组设置…」= 打开另一个窗（一般性），不是"干这件事"。
     Theme::markButton(groupInstanceButton, Theme::ButtonKind::Neutral);
     instance.right.actions->addWidget(groupInstanceButton);
+    // 页头右上角那颗「刷新」：icon-only（字进悬停提示与无障碍名）。外部把实例拖进
+    // versions/ 之后列表不会自动跟上（没有文件监听），点它或按 F5 重扫当前游戏目录。
+    instanceRefreshButton = new QPushButton(instance.right.header);
+    instanceRefreshButton->setObjectName(instanceRefreshButtonName());
+    Theme::markRefreshButton(instanceRefreshButton);  // F5 认它
+    Theme::markButton(instanceRefreshButton, Theme::ButtonKind::Ghost);
+    Theme::markIconButton(instanceRefreshButton);
+    instanceRefreshButton->setFixedSize(Theme::iconButtonSide(), Theme::iconButtonSide());
+    instanceRefreshButton->setProperty("wtfmlIconOnly", true);
+    instanceRefreshButton->setToolTip(instanceRefreshText());
+    instanceRefreshButton->setAccessibleName(instanceRefreshText());
+    {
+        const auto tint = [b = instanceRefreshButton] {
+            b->setIcon(VersionIcons::line(QStringLiteral("refresh"), 18, Theme::tokens().secondary));
+        };
+        tint();
+        Theme::follow(instanceRefreshButton, tint);
+    }
+    instance.right.actions->addWidget(instanceRefreshButton);
     // 设计稿 manage.html：没有左栏。标题右边一颗「游戏文件夹」胶囊，点开是文件夹列表浮层
     // （原左栏的 folderList / 添加文件夹… 原样搬进去，数据流不变）；标题下保留路径行。
     instance.left.widget->setVisible(false);
@@ -1957,9 +1976,10 @@ QWidget *MainWindowUI::setupInstancePage() {
             row->addWidget(instanceSearchEdit);
         }
         clientLayout->addWidget(instanceFilterRow);
-        // Tab 顺序跟着设计稿的版面走（左→右）：页头胶囊 → 导入 → 分组设置；三颗 chip → 搜索框。
+        // Tab 顺序跟着设计稿的版面走（左→右）：页头胶囊 → 导入 → 分组设置 → 刷新；三颗 chip → 搜索框。
         QWidget::setTabOrder(folderPill, importModpackButton);
         QWidget::setTabOrder(importModpackButton, groupInstanceButton);
+        QWidget::setTabOrder(groupInstanceButton, instanceRefreshButton);
         QWidget::setTabOrder(instanceFilterButtons.last(), instanceSearchEdit);
 
         // 「无符合筛选条件的实例」那一行：摆在这儿（筛选行下面、树上面）而不是树的

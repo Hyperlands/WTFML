@@ -1019,6 +1019,8 @@ public:
     /// 这个是**造**一个新实例出来。所以它不在右栏那一排里 —— 它归左栏
     /// 「游戏文件夹」那一组，紧挨在「添加文件夹…」下面。两者都是"往这一列里添东西"。
     static QString importModpackButtonName() { return QStringLiteral("importModpackButton"); }
+    /// 页头右上角那颗「刷新」：重新扫一遍当前游戏目录里的实例（外部拖进来的也能看到）。
+    static QString instanceRefreshButtonName() { return QStringLiteral("instanceRefreshButton"); }
     /// 那颗按钮**下面**那句说明（"收 Modrinth 格式的整合包…"）。
     static QString importHintLabelName() { return QStringLiteral("importHintLabel"); }
     // 按钮上的字。验证工程**不要**拿它们当身份标识（那是显示内容），只用来核对文案。
@@ -1035,6 +1037,8 @@ public:
     /// NOTE: 带省略号 —— 按 Qt 的规矩，点了之后还要弹框问点什么的，文案结尾就带省略号
     /// （这个字传出去的信息是"点下去不等于事情就开始了"）。
     static QString importModpackText() { return QCoreApplication::translate("MainWindowUI", "导入整合包…"); }
+    /// 页头右上角那颗「刷新」的提示（icon-only 按钮，字只进悬停提示和无障碍名）。
+    static QString instanceRefreshText() { return QCoreApplication::translate("MainWindowUI", "刷新实例列表"); }
     // ---------- 实例列表那张树里的「组」 ----------
     // 组头不是实例：选中它不等于选中某个版本。判据是**它有没有组 id**（存在
     // Qt::UserRole+1 里，见 .cpp），而不是"它的 UserRole 是不是空的"—— 后者在
@@ -3567,6 +3571,8 @@ public:
     /// 能不能点由状态决定的话，用户会先花时间猜"为什么它是灰的"）。**它在左栏那一组里**
     /// （「游戏文件夹」组，「添加文件夹…」下面），不在上面那三个那一排。
     QPushButton *getImportModpackButton() const { return importModpackButton; }
+    /// 实例页页头右上角那颗「刷新」（重新扫当前游戏目录里的实例）。
+    QPushButton *getInstanceRefreshButton() const { return instanceRefreshButton; }
     // 两个下拉框，数据源互不相干，**也因此不在一页上**：
     // installedVersionCombo —— 磁盘上已经装好的（.minecraft/versions/<id>/<id>.jar），
     // 在「主页」，启动用它
@@ -4026,6 +4032,8 @@ private:
     /// 「分组设置…」。**右栏那一排放按钮的地方现在只剩它一颗**，而且它在框外右上角。
     QPushButton *groupInstanceButton = nullptr;
     QPushButton *importModpackButton = nullptr;
+    /// 实例页页头右上角那颗「刷新」（见 getInstanceRefreshButton() 那段）。
+    QPushButton *instanceRefreshButton = nullptr;
     QLabel *instanceFolderLabel = nullptr;
     /// 页头那句副标题的两份底稿（普通档 = 文件夹 + 实例数；预设档 = 预设数）。
     /// 两份都留着，换档只是换着写，切换回来不用等外面重灌一遍。
