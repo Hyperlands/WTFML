@@ -1291,7 +1291,13 @@ MainWindow::MainWindow(QWidget *parent)
     m_settings->setLastOpenedDate(QDate::currentDate());
     // 开着窗跨了时段（下午 → 晚上），切回来时换一句。不挂定时器。
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-        if (state == Qt::ApplicationActive) updateHomeGreeting();
+        if (state == Qt::ApplicationActive) {
+            updateHomeGreeting();
+            // 窗口重新激活时后台重扫一遍已安装实例（#442）：用户在别的程序里把实例拖进
+            // versions/ 之后，列表不会自动跟上（没有文件监听），切回来这一下就是刷新时机。
+            // 走异步那条：实例清单没变就不重建树（列表不闪、滚动和展开都保留）。
+            refreshInstalledVersionsAsync();
+        }
     });
     // 底栏那三格的初始值：登录名可能已经从存下来的令牌里恢复了，进度两格先藏起来，
     // 运行状态也要等第一次真的启动才有内容。
