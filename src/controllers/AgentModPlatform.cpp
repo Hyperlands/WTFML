@@ -103,6 +103,14 @@ bool isPositiveDecimal(const QString &text) {
     return ok && value > 0 && value <= 9007199254740991LL;
 }
 
+bool isNonRunnableModAttachment(const QString &fileName) {
+    const QString lower = fileName.trimmed().toLower();
+    return lower.endsWith(QStringLiteral("-sources.jar")) ||
+           lower.endsWith(QStringLiteral("-javadoc.jar")) ||
+           lower.endsWith(QStringLiteral("-javadocs.jar")) ||
+           lower.endsWith(QStringLiteral("-sources-dev.jar"));
+}
+
 }  // namespace
 
 namespace AgentModPlatform {
@@ -164,6 +172,47 @@ LookupResult lookupModrinth(const LookupQuery &query) {
             if (entry.projectId.isEmpty()) entry.problem = tr("Modrinth 没有这个哈希的项目号");
             result.entries.append(entry);
         }
+    }
+    return result;
+}
+
+LookupResult lookupCurseForgeFingerprints(const CurseForgeFingerprintQuery &query) {
+    LookupResult result;
+    if (query.fingerprints.isEmpty()) return result;
+    QNetworkAccessManager network;
+    const QString root = apiBaseFor(query.apiBase, ResourceCatalog::Source::CurseForge, query.apiKey);
+    const QList<QPair<QByteArray, QByteArray>> headers =
+        headersFor(ResourceCatalog::Source::CurseForge, query.apiKey);
+    const bool hasKey = !query.apiKey.trimmed().isEmpty();
+    const QList<quint32> unique = ModpackExport::uniqueFingerprints(query.fingerprints);
+    const QByteArray body = ModpackExport::curseForgeFingerprintsRequestBody(unique);
+    if (body.isEmpty()) return result;
+    const QUrl url(root + QStringLiteral("/fingerprints"));
+    const HttpClient::Reply reply = HttpClient::sendRetrying(
+        &network, url, HttpClient::Verb::Post, body, QByteArrayLiteral("application/json"),
+        QByteArray(), HttpClient::kDefaultTimeoutMs, headers);
+    if (!reply.ok()) {
+        logQueryFailure("curseforge-fingerprints", url, reply);
+        result.problem = requestProblem(ResourceCatalog::Source::CurseForge, reply, hasKey);
+        return result;
+    }
+    QString parseProblem;
+    const QHash<quint32, ModpackExport::CurseForgeHit> hits =
+        ModpackExport::parseCurseForgeFingerprints(reply.raw, &parseProblem);
+    if (!parseProblem.isEmpty()) {
+        result.problem = parseProblem;
+        return result;
+    }
+    for (const quint32 fp : unique) {
+        const auto it = hits.constFind(fp);
+        if (it == hits.constEnd()) continue;
+        const ModpackExport::CurseForgeHit &hit = it.value();
+        AgentModCompat::PlatformEntry entry;
+        entry.sha1 = hit.sha1.trimmed().toLower();
+        entry.projectId = hit.projectId > 0 ? QString::number(hit.projectId) : QString();
+        entry.versionId = hit.fileId > 0 ? QString::number(hit.fileId) : QString();
+        entry.versionNumber = !hit.displayName.isEmpty() ? hit.displayName : hit.fileName;
+        result.entries.append(entry);
     }
     return result;
 }
@@ -274,6 +323,7 @@ TargetResult resolveTarget(const TargetQuery &query) {
         return result;
     }
     const ResourceCatalog::FileEntry *file = nullptr;
+    const ResourceCatalog::FileEntry *primary = chosen->primaryFile();
     if (!query.expectedSha1.isEmpty()) {
         for (const ResourceCatalog::FileEntry &candidate : chosen->files) {
             if (candidate.sha1.compare(query.expectedSha1, Qt::CaseInsensitive) == 0) {
@@ -285,8 +335,15 @@ TargetResult resolveTarget(const TargetQuery &query) {
             result.problem = tr("这一版里没有哈希为 %1 的文件。").arg(query.expectedSha1);
             return result;
         }
+        if (!file->primary && primary != nullptr && primary != file &&
+            isNonRunnableModAttachment(file->filename)) {
+            result.problem =
+                tr("哈希 %1 指向非主文件附件 %2，拒绝作为模组安装；请改用主文件 %3（sha1 %4）。")
+                    .arg(query.expectedSha1, file->filename, primary->filename, primary->sha1);
+            return result;
+        }
     } else {
-        file = chosen->primaryFile();
+        file = primary;
         if (file == nullptr && !chosen->files.isEmpty()) file = &chosen->files.constFirst();
     }
     if (file == nullptr || file->url.isEmpty()) {

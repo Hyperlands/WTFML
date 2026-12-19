@@ -29,6 +29,7 @@ constexpr int kMaxRecommendations = 8;
 constexpr int kMaxFailureRegionChars = 8000;
 constexpr int kMaxExcerptChars = 400;
 constexpr int kMaxModList = 2000;
+constexpr int kMaxModLoadingFailures = 20;
 constexpr int kMaxMissingPaths = 20;
 
 /// Minecraft 日志行头：`[12:00:00] [main/ERROR]: `（第三段 `[Mixin]` 之类可有可无）。
@@ -41,9 +42,10 @@ QString logPayload(const QString &line) {
 }
 
 /// 全限定名形态的异常类型；裸词不认（崩溃报告里到处是普通单词）。
+/// 注意 `java.lang.Exception` / `java.lang.Error` 这类简单类名本身就是后缀的情况也要认得。
 QString exceptionType(const QString &text) {
-    static const QRegularExpression pattern(
-        QStringLiteral(R"(^([A-Za-z_$][\w$]*(?:\.[\w$]+)+(?:Exception|Error|Throwable|Failure))(?=[\s:;(]|$))"));
+    static const QRegularExpression pattern(QStringLiteral(
+        R"(^([A-Za-z_$][\w$]*(?:\.[\w$]+)*\.(?:[\w$]*(?:Exception|Error|Throwable|Failure)))(?=[\s:;(]|$))"));
     const auto match = pattern.match(text.trimmed());
     return match.hasMatch() ? match.captured(1) : QString();
 }
@@ -90,7 +92,7 @@ void addUnique(QStringList *list, const QString &value, int limit) {
     list->append(value);
 }
 
-/// `Suspected Mods: a (A 1.0), b (B 2.0)` → `a`、`b`。
+/// `Suspected Mods: a (A 1.0), b (B 2.0)` → `a`、`b`。跳过 `NONE` / `UNKNOWN` 占位词。
 QStringList splitSuspectedMods(const QString &value) {
     QStringList result;
     for (const QString &part : value.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
@@ -98,9 +100,34 @@ QStringList splitSuspectedMods(const QString &value) {
         const int paren = id.indexOf(QStringLiteral(" ("));
         if (paren > 0) id = id.left(paren);
         id = id.trimmed();
-        if (!id.isEmpty()) result.append(id);
+        if (id.isEmpty() || id.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0 ||
+            id.compare(QStringLiteral("unknown"), Qt::CaseInsensitive) == 0) {
+            continue;
+        }
+        result.append(id);
     }
     return result;
+}
+
+void parseModFailureRequirement(AgentCrashSnapshot::ModLoadingFailure *item) {
+    if (item == nullptr || item->failureMessage.isEmpty()) return;
+    static const QRegularExpression requiresPattern(
+        QStringLiteral(R"(Mod\s+([A-Za-z0-9_.\-]+)\s+requires\s+([A-Za-z0-9_.\-]+)\s+([^\r\n;]+))"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto req = requiresPattern.match(item->failureMessage);
+    if (req.hasMatch()) {
+        if (item->modId.isEmpty()) item->modId = req.captured(1).trimmed();
+        item->requiredModId = req.captured(2).trimmed();
+        item->requiredRange = req.captured(3).trimmed();
+    }
+    static const QRegularExpression currentPattern(
+        QStringLiteral(R"(Currently,\s+([A-Za-z0-9_.\-]+)\s+is\s+([^\r\n;]+))"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto cur = currentPattern.match(item->failureMessage);
+    if (cur.hasMatch()) {
+        if (item->requiredModId.isEmpty()) item->requiredModId = cur.captured(1).trimmed();
+        item->currentVersion = cur.captured(2).trimmed();
+    }
 }
 
 bool isWordChar(QChar ch) {
@@ -288,17 +315,79 @@ Parsed parse(const QString &text, bool truncated) {
     bool inModList = false;
     bool inFabricMods = false;
     bool inLogModList = false;
+    bool inModFailureSection = false;
+    bool inFailureMessage = false;
+    AgentCrashSnapshot::ModLoadingFailure currentModFailure;
     bool failureStarted = false;
     bool failureClosed = false;
     QString failure;
     QSet<QString> stackSeen;
+
+    const auto flushModFailure = [&]() {
+        if (!inModFailureSection) return;
+        inModFailureSection = false;
+        inFailureMessage = false;
+        currentModFailure.failureMessage = currentModFailure.failureMessage.trimmed();
+        if (currentModFailure.failureMessage.isEmpty() ||
+            parsed.modLoadingFailures.size() >= kMaxModLoadingFailures) {
+            currentModFailure = {};
+            return;
+        }
+        parseModFailureRequirement(&currentModFailure);
+        parsed.modLoadingFailures.append(currentModFailure);
+        const QString summaryLine =
+            QStringLiteral("MOD %1: %2").arg(currentModFailure.modId, currentModFailure.failureMessage);
+        if (failure.size() + summaryLine.size() + 1 <= kMaxFailureRegionChars) {
+            failure += summaryLine;
+            failure += QLatin1Char('\n');
+        }
+        currentModFailure = {};
+    };
+
+    static const QRegularExpression modSectionPattern(
+        QStringLiteral(R"(^--\s*MOD\s+([A-Za-z0-9_.\-]+)\s*--$)"),
+        QRegularExpression::CaseInsensitiveOption);
 
     for (const QString &raw : lines) {
         QString line = raw;
         if (line.endsWith(QLatin1Char('\r'))) line.chop(1);
         const QString payload = logPayload(line);
         const QString trimmed = payload.trimmed();
-        if (trimmed.isEmpty()) continue;
+        if (trimmed.isEmpty()) {
+            inFailureMessage = false;
+            continue;
+        }
+
+        // Forge/NeoForge FML 模组加载失败块：`-- MOD <modid> --`
+        const auto modSection = modSectionPattern.match(trimmed);
+        if (modSection.hasMatch()) {
+            flushModFailure();
+            inModFailureSection = true;
+            inFailureMessage = false;
+            currentModFailure = {};
+            currentModFailure.modId = modSection.captured(1).trimmed();
+        } else if (inModFailureSection) {
+            if (trimmed.startsWith(QStringLiteral("--"))) {
+                flushModFailure();
+            } else if (trimmed.startsWith(QStringLiteral("Failure message:"))) {
+                currentModFailure.failureMessage = trimmed.mid(16).trimmed();
+                inFailureMessage = true;
+            } else if (trimmed.startsWith(QStringLiteral("Mod Version:"))) {
+                currentModFailure.modVersion = trimmed.mid(12).trimmed();
+                inFailureMessage = false;
+            } else if (trimmed.startsWith(QStringLiteral("Details:")) ||
+                       trimmed.startsWith(QStringLiteral("Mod File:")) ||
+                       trimmed.startsWith(QStringLiteral("Mod Issue URL:")) ||
+                       trimmed.startsWith(QStringLiteral("Exception message:")) ||
+                       trimmed.startsWith(QStringLiteral("Stacktrace:"))) {
+                inFailureMessage = false;
+            } else if (inFailureMessage) {
+                if (!currentModFailure.failureMessage.isEmpty()) {
+                    currentModFailure.failureMessage += QStringLiteral(" ; ");
+                }
+                currentModFailure.failureMessage += trimmed;
+            }
+        }
 
         // 失败区只到下一个 "-- " 段之前：报告尾部的模组清单不算"在这段失败里提到过"。
         if (failureStarted && !failureClosed) {
@@ -449,6 +538,7 @@ Parsed parse(const QString &text, bool truncated) {
             addUnique(&parsed.mixinConfigs, match.captured(1), kMaxSuspects);
         }
     }
+    flushModFailure();
 
     parsed.failureRegion = failure.left(kMaxFailureRegionChars);
     parsed.missingPaths = parseMissingPaths(text);
@@ -563,6 +653,20 @@ Snapshot build(const SnapshotInput &input) {
     for (const QString &modId : parsed.mixinMods) {
         addSuspect(&drafts, &order, modId, 1, QStringLiteral("Mixin apply for mod 语句"));  // i18n-ignore
     }
+    for (const ModLoadingFailure &item : parsed.modLoadingFailures) {
+        if (!item.requiredModId.isEmpty() && !isPlatformModId(item.requiredModId)) {
+            const QString detail =
+                item.currentVersion.isEmpty()
+                    ? QStringLiteral("%1 要求 %2 %3").arg(item.modId, item.requiredModId, item.requiredRange)  // i18n-ignore
+                    : QStringLiteral("%1 要求 %2 %3（当前 %4）").arg(item.modId, item.requiredModId, item.requiredRange, item.currentVersion);  // i18n-ignore
+            addSuspect(&drafts, &order, item.requiredModId, 1, detail);
+        }
+        if (!item.modId.isEmpty() && !isPlatformModId(item.modId)) {
+            const int tier = item.requiredModId.isEmpty() ? 1 : 2;
+            addSuspect(&drafts, &order, item.modId, tier,
+                       QStringLiteral("FML 模组加载失败：%1").arg(item.failureMessage.left(160)));  // i18n-ignore
+        }
+    }
     for (const QString &config : parsed.mixinConfigs) {
         const QString normalized = AgentMixinOwnership::normalizeConfig(config);
         const QString owner = input.mixinOwners.value(normalized);
@@ -650,9 +754,19 @@ Snapshot build(const SnapshotInput &input) {
 
     // ---- 证据 ----
     QJsonArray evidence;
-    const QString excerpt = parsed.failureRegion.isEmpty()
+    QString modFailuresSummary;
+    if (!parsed.modLoadingFailures.isEmpty()) {
+        QStringList lines;
+        for (const ModLoadingFailure &item : parsed.modLoadingFailures) {
+            lines.append(QStringLiteral("%1: %2").arg(item.modId, item.failureMessage));
+        }
+        modFailuresSummary = lines.join(QStringLiteral("\n"));
+    }
+    const QString excerptSource =
+        !modFailuresSummary.isEmpty() ? modFailuresSummary : parsed.failureRegion;
+    const QString excerpt = excerptSource.isEmpty()
                                 ? QString()
-                                : parsed.failureRegion.left(kMaxExcerptChars);
+                                : excerptSource.left(kMaxExcerptChars);
     const QString sha256 = QString::fromLatin1(
         QCryptographicHash::hash(input.parsed.failureRegion.toUtf8(), QCryptographicHash::Sha256)
             .toHex());
@@ -737,6 +851,25 @@ Snapshot build(const SnapshotInput &input) {
         {QStringLiteral("knowledgeVersion"), input.rules.version},
         {QStringLiteral("truncated"), parsed.truncated},
         {QStringLiteral("evidence"), evidence}};
+    if (!parsed.modLoadingFailures.isEmpty()) {
+        QJsonArray failures;
+        for (const ModLoadingFailure &item : parsed.modLoadingFailures) {
+            QJsonObject entry{{QStringLiteral("modId"), item.modId},
+                              {QStringLiteral("failureMessage"), item.failureMessage}};
+            if (!item.modVersion.isEmpty()) entry.insert(QStringLiteral("modVersion"), item.modVersion);
+            if (!item.requiredModId.isEmpty()) {
+                entry.insert(QStringLiteral("requiredModId"), item.requiredModId);
+            }
+            if (!item.requiredRange.isEmpty()) {
+                entry.insert(QStringLiteral("requiredRange"), item.requiredRange);
+            }
+            if (!item.currentVersion.isEmpty()) {
+                entry.insert(QStringLiteral("currentVersion"), item.currentVersion);
+            }
+            failures.append(entry);
+        }
+        json.insert(QStringLiteral("modLoadingFailures"), failures);
+    }
     if (!input.rules.problems.isEmpty() || !input.rules.resourceProblem.isEmpty()) {
         QStringList problems = input.rules.problems;
         if (!input.rules.resourceProblem.isEmpty()) problems.prepend(input.rules.resourceProblem);

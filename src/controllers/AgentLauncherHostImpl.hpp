@@ -119,6 +119,9 @@ public:
                            const QString &loaderVersion, const QString &loader,
                            const QStringList &sha1s, const PlatformCompletion &done,
                            QString *problem) override;
+    bool supportsCurseForgeFingerprintLookup() const override { return true; }
+    bool lookupCurseForgeModFile(const QString &instanceId, const QString &filePath,
+                                 const PlatformCompletion &done, QString *problem) override;
     bool resolveModTarget(const QString &instanceId, const QString &projectId,
                           const QString &versionId, const QString &expectedSha1,
                           const QString &source, const ResolveCompletion &done,

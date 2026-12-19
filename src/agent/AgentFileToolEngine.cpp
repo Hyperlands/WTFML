@@ -183,6 +183,7 @@ AgentToolResult AgentFileToolEngine::invoke(const Agent::ToolCall &call) {
     if (internalName == QStringLiteral("fs.read")) return handleRead(routed, context);
     if (internalName == QStringLiteral("fs.write")) return handleWrite(routed, context);
     if (internalName == QStringLiteral("artifact.read")) return handleArtifactRead(routed, context);
+    if (internalName == QStringLiteral("artifact.search")) return handleArtifactSearch(routed, context);
     return errorResult(Agent::ErrorKind::ToolError,
                        QCoreApplication::translate("AgentFileToolEngine", "工具未实现。"),
                        QStringLiteral("unsupported_operation"));
@@ -590,6 +591,77 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     return result;
 }
 
+AgentToolResult AgentFileToolEngine::handleArtifactSearch(const Agent::ToolCall &call,
+                                                          const AgentToolContext &context) {
+    const QString artifactId = call.arguments.value(QStringLiteral("artifactId")).toString();
+    const QString query = call.arguments.value(QStringLiteral("query")).toString();
+    const int maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(20);
+    const int contextLines = call.arguments.value(QStringLiteral("contextLines")).toInt(2);
+    const bool caseSensitive = call.arguments.value(QStringLiteral("caseSensitive")).toBool(false);
+    QJsonArray matches;
+    int totalLines = 0;
+    int totalChars = 0;
+    QString problem;
+    if (m_artifacts == nullptr ||
+        !m_artifacts->searchModel(context.sessionId, artifactId, query, maxMatches, contextLines,
+                                  caseSensitive, &matches, &totalLines, &totalChars, &problem)) {
+        const QString code =
+            query.trimmed().isEmpty() ? QStringLiteral("invalid_arguments")
+                                      : QStringLiteral("not_found");
+        return errorResult(Agent::ErrorKind::ToolError,
+                           problem.isEmpty()
+                               ? QCoreApplication::translate("AgentFileToolEngine", "artifact 不存在或不可读。")
+                               : problem,
+                           code);
+    }
+    const QJsonObject payload{{QStringLiteral("artifactId"), artifactId},
+                              {QStringLiteral("query"), query},
+                              {QStringLiteral("matchCount"), matches.size()},
+                              {QStringLiteral("totalLines"), totalLines},
+                              {QStringLiteral("totalChars"), totalChars},
+                              {QStringLiteral("matches"), matches}};
+    const QString serialized = QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    AgentEgressPolicy::Request request;
+    request.kind = AgentEgressPolicy::Kind::ArtifactRead;
+    request.content = serialized;
+    request.strictMode = context.strictEgress || m_strictEgress;
+    request.autoApproveReads = autoApproveReads(context);
+    const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, egress, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason, QStringLiteral("permission_denied"));
+    }
+    QJsonObject searchData = payload;
+    searchData.insert(QStringLiteral("egress"), egressJson(egress, request.kind));
+    searchData.insert(QStringLiteral("autoReadNotice"), autoNotice(egress));
+    Pending pending;
+    pending.kind = Pending::Kind::ArtifactSearch;
+    pending.call = call;
+    pending.context = context;
+    pending.egress = egressJson(egress, request.kind);
+    pending.summary = QCoreApplication::translate("AgentFileToolEngine", "检索 artifact：命中 %1 条（已脱敏）。")
+                          .arg(matches.size());
+    pending.artifactId = artifactId;
+    pending.searchData = searchData;
+    if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
+        AgentToolResult asked = approvalRequired(
+            pending, pending.summary, AgentRedaction::preview(egress.redactedContent, 4000), QString(),
+            QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),
+            pending.egress);
+        annotateApprovalReason(verdict, &asked);
+        return asked;
+    }
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Ok;
+    result.summary = pending.summary;
+    result.data = searchData;
+    return result;
+}
+
 AgentToolResult AgentFileToolEngine::approvalRequired(const Pending &pending,
                                                       const QString &summary,
                                                       const QString &preview,
@@ -731,6 +803,13 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
                                                                      ? QJsonValue(QJsonValue::Null)
                                                                      : QJsonValue(pending.artifactNextOffset)},
                                   {QStringLiteral("egress"), pending.egress}};
+        return result;
+    }
+    case Pending::Kind::ArtifactSearch: {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = pending.summary;
+        result.data = pending.searchData;
         return result;
     }
     }

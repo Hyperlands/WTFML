@@ -17,32 +17,56 @@ inline bool numeric(const QString &text, QVersionNumber *out) {
     for (const auto &segment : text.split('.')) { bool ok = false; segment.toInt(&ok); if (!ok) return false; }
     *out = QVersionNumber::fromString(text); return !out->isNull();
 }
+inline bool compareNumericOrPrefixed(const QString &left, const QString &right, int *cmpOut) {
+    QVersionNumber lv;
+    QVersionNumber rv;
+    if (numeric(left, &lv) && numeric(right, &rv)) {
+        if (cmpOut != nullptr) *cmpOut = compare(lv, rv);
+        return true;
+    }
+    // Forge 模组常见 `1.20-2.16.19` 与 `1.20-2.13.45`：同前缀（数字段）时比后半段版本号。
+    const int dashL = left.indexOf(QLatin1Char('-'));
+    const int dashR = right.indexOf(QLatin1Char('-'));
+    if (dashL > 0 && dashL == dashR && left.left(dashL) == right.left(dashR)) {
+        QVersionNumber pv;
+        if (numeric(left.left(dashL), &pv) && numeric(left.mid(dashL + 1), &lv) &&
+            numeric(right.mid(dashR + 1), &rv)) {
+            if (cmpOut != nullptr) *cmpOut = compare(lv, rv);
+            return true;
+        }
+    }
+    return false;
+}
 inline Match predicate(QString rule, const QString &target) {
     rule = rule.trimmed();
     if (rule == QStringLiteral("*")) return Match::Yes;
     if (!rule.isEmpty() && rule == target) return Match::Yes;
-    QVersionNumber version;
-    if (!numeric(target, &version)) return Match::Unknown;
     if (rule.startsWith('[') || rule.startsWith('(')) {
         if (!(rule.endsWith(']') || rule.endsWith(')'))) return Match::Unknown;
         const auto bounds = rule.mid(1, rule.size() - 2).split(',');
-        if (bounds.size() == 1 && rule.startsWith('[') && rule.endsWith(']')) rule = bounds.first();
-        else if (bounds.size() == 2) {
+        if (bounds.size() == 1 && rule.startsWith('[') && rule.endsWith(']')) {
+            rule = bounds.first().trimmed();
+            if (!rule.isEmpty() && rule == target) return Match::Yes;
+        } else if (bounds.size() == 2) {
             for (const auto &bound : bounds) {
-                QVersionNumber value;
-                if (!bound.trimmed().isEmpty() && !numeric(bound.trimmed(), &value)) return Match::Unknown;
+                const QString trimmedBound = bound.trimmed();
+                if (!trimmedBound.isEmpty() && !compareNumericOrPrefixed(target, trimmedBound, nullptr)) {
+                    return Match::Unknown;
+                }
             }
             for (int side = 0; side < 2; ++side) {
                 const QString bound = bounds.at(side).trimmed();
                 if (bound.isEmpty()) continue;
-                QVersionNumber value; if (!numeric(bound, &value)) return Match::Unknown;
-                const int cmp = compare(version, value);
+                int cmp = 0;
+                if (!compareNumericOrPrefixed(target, bound, &cmp)) return Match::Unknown;
                 if (side == 0 && (cmp < 0 || (cmp == 0 && rule.startsWith('(')))) return Match::No;
                 if (side == 1 && (cmp > 0 || (cmp == 0 && rule.endsWith(')')))) return Match::No;
             }
             return Match::Yes;
         } else return Match::Unknown;
     }
+    QVersionNumber version;
+    if (!numeric(target, &version)) return Match::Unknown;
     const auto tokens = rule.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
     if (tokens.isEmpty()) return Match::Unknown;
     const QRegularExpression expression(QStringLiteral("^(>=|<=|>|<|=|~|\\^)?([0-9]+(?:\\.[0-9]+)*)(?:\\.([xX*]))?$"));

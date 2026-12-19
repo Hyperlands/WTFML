@@ -23,6 +23,7 @@
 #include "manage/BackupFiles.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "manage/LaunchHistory.hpp"
+#include "manage/ModpackExport.hpp"
 #include "download/DownloadManager.hpp"
 #include "download/ResourceCatalog.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -226,6 +227,53 @@ bool AgentLauncherHostImpl::lookupModPlatform(const QString &instanceId,
     return true;
 }
 
+bool AgentLauncherHostImpl::lookupCurseForgeModFile(const QString &instanceId,
+                                                    const QString &filePath,
+                                                    const PlatformCompletion &done,
+                                                    QString *problem) {
+    Q_UNUSED(instanceId);
+    if (m_owner == nullptr) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");  // i18n-ignore
+        return false;
+    }
+    if (filePath.trimmed().isEmpty()) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "缺少模组文件路径。");
+        return false;
+    }
+    if (m_modPlatformBusy) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "上一次平台查询尚未结束。");
+        return false;
+    }
+    m_modPlatformBusy = true;
+    const QString apiBase = m_owner->m_settings->curseForgeApiBaseOverride();
+    const QString apiKey = m_owner->m_settings->curseForgeApiKey();
+    QPointer<MainWindow> owner(m_owner);
+    (void)QtConcurrent::run([this, owner, filePath, apiBase, apiKey, done]() {
+        AgentModPlatform::LookupResult result;
+        quint32 fingerprint = 0;
+        QString fpError;
+        if (!ModpackExport::curseForgeFingerprint(filePath, &fingerprint, &fpError)) {
+            result.problem = fpError;
+        } else {
+            AgentModPlatform::CurseForgeFingerprintQuery query;
+            query.fingerprints = {fingerprint};
+            query.apiBase = apiBase;
+            query.apiKey = apiKey;
+            result = AgentModPlatform::lookupCurseForgeFingerprints(query);
+        }
+        MainWindow *window = owner.data();
+        if (window == nullptr) return;
+        QMetaObject::invokeMethod(
+            window,
+            [this, result, done]() {
+                m_modPlatformBusy = false;
+                if (done) done(result.entries, result.problem);
+            },
+            Qt::QueuedConnection);
+    });
+    return true;
+}
+
 bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QString &projectId,
                                              const QString &versionId,
                                              const QString &expectedSha1,
@@ -358,8 +406,17 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
             [this, result, done]() {
                 QJsonArray versions;
                 for (const ResourceCatalog::VersionEntry &entry : result.versions) {
+                    const bool hasPrimary = entry.primaryFile() != nullptr;
                     QJsonArray files;
                     for (const ResourceCatalog::FileEntry &file : entry.files) {
+                        const QString lowerName = file.filename.trimmed().toLower();
+                        const bool nonRunnableAttachment =
+                            !file.primary && hasPrimary &&
+                            (lowerName.endsWith(QStringLiteral("-sources.jar")) ||
+                             lowerName.endsWith(QStringLiteral("-javadoc.jar")) ||
+                             lowerName.endsWith(QStringLiteral("-javadocs.jar")) ||
+                             lowerName.endsWith(QStringLiteral("-sources-dev.jar")));
+                        if (nonRunnableAttachment) continue;
                         // 地址**不进结果**：模型只挑版本，下载地址由工具侧本地解析。
                         files.append(QJsonObject{
                             {QStringLiteral("fileName"), file.filename},

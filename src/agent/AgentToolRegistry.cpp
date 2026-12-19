@@ -286,6 +286,29 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                       {QStringLiteral("length"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("maximum"), 1048576}}}})});
+    list.append(AgentToolSpec{
+        QStringLiteral("artifact.search"), QCoreApplication::translate("AgentToolRegistry", "检索模型 artifact"),
+        QStringLiteral("在本会话模型可读 artifact 内按关键词检索命中行、字符偏移与上下文；"  // i18n-ignore
+                       "比从头分页 artifact.read 快，定位后可用返回 offset 精确读取。"),  // i18n-ignore
+        AgentRisk::ReadOnly,
+        objectSchema({QStringLiteral("artifactId"), QStringLiteral("query")},
+                     {{QStringLiteral("artifactId"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 64}}},
+                      {QStringLiteral("query"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("minLength"), 1},
+                                   {QStringLiteral("maxLength"), 200}}},
+                      {QStringLiteral("maxMatches"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1},
+                                   {QStringLiteral("maximum"), 50}}},
+                      {QStringLiteral("contextLines"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0},
+                                   {QStringLiteral("maximum"), 10}}},
+                      {QStringLiteral("caseSensitive"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}})});
     return list;
 }
 

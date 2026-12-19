@@ -209,7 +209,8 @@ Loader loaderFromKey(const QString &key) {
 QStringList metadataEntries() {
     return {QStringLiteral("fabric.mod.json"), QStringLiteral("quilt.mod.json"),
             QStringLiteral("META-INF/neoforge.mods.toml"), QStringLiteral("META-INF/mods.toml"),
-            QStringLiteral("mcmod.info")};
+            QStringLiteral("mcmod.info"), QStringLiteral("META-INF/jarjar/metadata.json"),
+            QStringLiteral("META-INF/MANIFEST.MF")};
 }
 
 bool Mod::hasUsableDeclaration() const {
@@ -468,21 +469,57 @@ void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
             if (mod->version.isEmpty()) mod->version = entry.value(QStringLiteral("version")).toString();
         }
     }
-    if (mod->declarations.isEmpty()) mod->problem = tr("JAR 里没有可识别的模组声明");
+    if (entries.contains(QStringLiteral("META-INF/jarjar/metadata.json"))) {
+        QJsonParseError jarjarErr{};
+        const QJsonDocument jarjarDoc =
+            QJsonDocument::fromJson(entries.value(QStringLiteral("META-INF/jarjar/metadata.json")),
+                                    &jarjarErr);
+        if (jarjarErr.error == QJsonParseError::NoError && jarjarDoc.isObject()) {
+            for (const QJsonValue &item :
+                 jarjarDoc.object().value(QStringLiteral("jars")).toArray()) {
+                const QString path = item.toObject().value(QStringLiteral("path")).toString().trimmed();
+                if (!path.isEmpty() && !mod->nestedJarEntries.contains(path)) {
+                    mod->nestedJarEntries.append(path);
+                }
+            }
+        }
+    }
+    if (entries.contains(QStringLiteral("META-INF/MANIFEST.MF"))) {
+        const QString manifest = QString::fromUtf8(entries.value(QStringLiteral("META-INF/MANIFEST.MF")));
+        static const QRegularExpression fmlTypeRe(
+            QStringLiteral("(?mi)^\\s*FMLModType\\s*:\\s*([A-Za-z0-9_\\-]+)\\s*$"));
+        const auto match = fmlTypeRe.match(manifest);
+        if (match.hasMatch()) mod->fmlModType = match.captured(1).trimmed().toUpper();
+    }
+    if (mod->declarations.isEmpty() && mod->nestedJarEntries.isEmpty() && mod->fmlModType.isEmpty()) {
+        mod->problem = tr("JAR 里没有可识别的模组声明");
+    }
     mod->requiredModIds.removeDuplicates();
     mod->requiredLoaderIds.removeDuplicates();
     // 这个文件**提供**哪些 id：自己的 id + 各条声明的 `provides`。
     // 嵌套 JAR 里的 id 由 `collectEmbeddedIds()` 另行补进来（它要解包，不在这里做）。
-    if (!mod->modId.isEmpty()) mod->providedIds.append(mod->modId);
+    if (!mod->modId.isEmpty()) {
+        mod->providedIds.append(mod->modId);
+        if (!mod->version.isEmpty()) {
+            mod->providedVersions.insert(mod->modId.toLower(), mod->version);
+        }
+    }
     for (const Declaration &declaration : mod->declarations) {
         for (const QString &id : declaration.providedIds) {
             if (!id.isEmpty() && !mod->providedIds.contains(id)) mod->providedIds.append(id);
+            if (!id.isEmpty() && !mod->version.isEmpty() &&
+                !mod->providedVersions.contains(id.toLower())) {
+                mod->providedVersions.insert(id.toLower(), mod->version);
+            }
         }
     }
 }
 
 QStringList nestedJarEntries(const Mod &mod) {
     QStringList entries;
+    for (const QString &entry : mod.nestedJarEntries) {
+        if (!entry.isEmpty() && !entries.contains(entry)) entries.append(entry);
+    }
     for (const Declaration &declaration : mod.declarations) {
         for (const QString &entry : declaration.nestedJarEntries) {
             if (!entries.contains(entry)) entries.append(entry);
@@ -541,8 +578,16 @@ void collectEmbeddedIds(Mod *mod, const QString &archivePath, int maxDepth, int 
         if (!nested.modId.isEmpty() && !mod->providedIds.contains(nested.modId)) {
             mod->providedIds.append(nested.modId);
         }
+        if (!nested.modId.isEmpty() && !nested.version.isEmpty() &&
+            !mod->providedVersions.contains(nested.modId.toLower())) {
+            mod->providedVersions.insert(nested.modId.toLower(), nested.version);
+        }
         for (const QString &id : nested.providedIds) {
             if (!id.isEmpty() && !mod->providedIds.contains(id)) mod->providedIds.append(id);
+            if (!id.isEmpty() && nested.providedVersions.contains(id.toLower()) &&
+                !mod->providedVersions.contains(id.toLower())) {
+                mod->providedVersions.insert(id.toLower(), nested.providedVersions.value(id.toLower()));
+            }
         }
         // 嵌套 JAR 还可以再嵌套（官方规范允许）：继续排队，深度与条数都有上限。
         for (const QString &deeper : nestedJarEntries(nested)) {

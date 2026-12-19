@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <QJsonArray>
 #include <QString>
 
 class AgentArtifactStore {
@@ -29,6 +30,12 @@ public:
     /// 只读模型可读 artifact；每次调用都重新执行 AgentRedaction。
     bool readModel(const QString &sessionId, const QString &artifactId, int offset, int length,
                    QString *content, QString *problem = nullptr, int *nextOffset = nullptr);
+
+    /// 在模型可读 artifact 内按字面子串检索并附上下文行；每条命中均重新脱敏。
+    bool searchModel(const QString &sessionId, const QString &artifactId, const QString &query,
+                     int maxMatches, int contextLines, bool caseSensitive, QJsonArray *matches,
+                     int *totalLines = nullptr, int *totalChars = nullptr,
+                     QString *problem = nullptr);
 
     /// 本地用户显式导出/查看原始存档；**不经过工具层**。
     bool readLocalRaw(const QString &sessionId, const QString &artifactId, QString *content,

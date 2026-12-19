@@ -618,6 +618,43 @@ function Get-DeclaredJars($json) {
  foreach($jar in $jars){ if($jar -and $jar.file){ $list.Add([string]$jar.file) } }
  return $list
 }
+function Get-JarJarPaths($zip) {
+ $list=[Collections.Generic.List[string]]::new()
+ $entry=$zip.GetEntry('META-INF/jarjar/metadata.json')
+ if(!$entry -or $entry.Length -gt 1048576){return $list}
+ $reader=$null
+ try {
+  $reader=[IO.StreamReader]::new($entry.Open())
+  $meta=ConvertFrom-Json -InputObject $reader.ReadToEnd()
+  if($meta -and $meta.jars){
+   foreach($jar in $meta.jars){ if($jar -and $jar.path){ $list.Add([string]$jar.path) } }
+  }
+ } catch {} finally { if($reader){$reader.Dispose()} }
+ return $list
+}
+function Read-TomlMods($zip) {
+ $found=[Collections.Generic.List[hashtable]]::new()
+ foreach($name in @('META-INF/neoforge.mods.toml','META-INF/mods.toml')) {
+  $entry=$zip.GetEntry($name)
+  if(!$entry -or $entry.Length -gt 1048576){continue}
+  $reader=$null
+  try {
+   $reader=[IO.StreamReader]::new($entry.Open())
+   $text=$reader.ReadToEnd()
+   $blocks=[regex]::Matches($text, '(?ms)^\s*\[\[mods\]\]\s*(.*?)(?=^\s*\[\[|\z)')
+   foreach($m in $blocks) {
+    $blk=$m.Groups[1].Value
+    $idM=[regex]::Match($blk, '(?m)^\s*modId\s*=\s*["'']([^"'']+)["'']')
+    if($idM.Success) {
+     $verM=[regex]::Match($blk, '(?m)^\s*version\s*=\s*["'']([^"'']*)["'']')
+     $ver=if($verM.Success){$verM.Groups[1].Value.Trim()}else{''}
+     $found.Add(@{id=$idM.Groups[1].Value.Trim(); version=$ver})
+    }
+   }
+  } catch {} finally { if($reader){$reader.Dispose()} }
+ }
+ return $found
+}
 function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $maxEntryBytes, $watch, [ref]$readCount) {
  if($depth -gt 2){return}
  if($readCount.Value -ge $maxJars){ $row.truncated=$true; return }
@@ -644,13 +681,19 @@ function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $max
    if($json.PSObject.Properties.Name -contains 'provides'){$provides=$json.provides}
    elseif($json.quilt_loader -and $json.quilt_loader.provides){$provides=$json.quilt_loader.provides}
    if($provides){ foreach($provided in @($provides)){ if($provided){ $row.provided += [string]$provided } } }
-   # Depth 2 recurses while the current $nested is still open: queueing deeper entries and
-   # disposing first would throw ObjectDisposedException.
-   if($depth -lt 2){
-    foreach($deeper in (Get-DeclaredJars $json)){
-     Read-Nested $nested $deeper ($depth+1) $seen $row $maxJars $maxEntryBytes $watch $readCount
-     if($row.truncated){break}
-    }
+  }
+  foreach($tm in (Read-TomlMods $nested)){
+   if($tm.id){ $row.ids += $tm.id; if($tm.version){ $row.versions[$tm.id]=$tm.version } }
+  }
+  # Depth 2 recurses while the current $nested is still open: queueing deeper entries and
+  # disposing first would throw ObjectDisposedException.
+  if($depth -lt 2){
+   $deeperList=[Collections.Generic.List[string]]::new()
+   if($json){ foreach($d in (Get-DeclaredJars $json)){ $deeperList.Add($d) } }
+   foreach($d in (Get-JarJarPaths $nested)){ $deeperList.Add($d) }
+   foreach($deeper in $deeperList){
+    Read-Nested $nested $deeper ($depth+1) $seen $row $maxJars $maxEntryBytes $watch $readCount
+    if($row.truncated){break}
    }
   }
  } catch {} finally {
@@ -666,7 +709,10 @@ try {
    $zip=[IO.Compression.ZipFile]::OpenRead($archivePath.ioPath)
    $seen=[Collections.Generic.HashSet[string]]::new()
    [int]$read=0
-   foreach($name in (Get-DeclaredJars (Read-Declaration $zip))){
+   $topJars=[Collections.Generic.List[string]]::new()
+   foreach($n in (Get-DeclaredJars (Read-Declaration $zip))){ $topJars.Add($n) }
+   foreach($n in (Get-JarJarPaths $zip)){ $topJars.Add($n) }
+   foreach($name in $topJars){
     Read-Nested $zip $name 1 $seen $row $inputData.maxJars $inputData.maxEntryBytes $watch ([ref]$read)
     if($row.truncated){break}
    }

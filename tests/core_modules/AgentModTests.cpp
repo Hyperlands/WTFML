@@ -509,6 +509,25 @@ public:
     /// 同上：为假时这次平台查询没能开始，`platformStartProblem` 是宿主写下的原因。
     bool platformStarts = true;
     QString platformStartProblem;
+    bool supportCurseForgeFingerprint = false;
+    QList<AgentModCompat::PlatformEntry> cfFingerprintEntries;
+    QString cfFingerprintProblem;
+    int cfFingerprintCalls = 0;
+    bool supportsCurseForgeFingerprintLookup() const override {
+        return supportCurseForgeFingerprint;
+    }
+    bool lookupCurseForgeModFile(const QString &instanceId, const QString &filePath,
+                                 const PlatformCompletion &done, QString *problem) override {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(filePath);
+        if (!supportCurseForgeFingerprint) {
+            if (problem != nullptr) problem->clear();
+            return false;
+        }
+        ++cfFingerprintCalls;
+        queue([this, done] { done(cfFingerprintEntries, cfFingerprintProblem); });
+        return true;
+    }
     bool lookupModPlatform(const QString &instanceId, const QString &gameVersion,
                            const QString &loaderVersion, const QString &loader,
                            const QStringList &sha1s, const PlatformCompletion &done,
@@ -3233,7 +3252,8 @@ version="1.0.0"
         check(replacedNames.contains(QStringLiteral("etf-7.1.0.jar")),
               "自动替换：replaced 列出旧 ETF 文件名", replacedNames.join(QLatin1Char(',')));
 
-        // 重复安装同版本：同哈希进入 skippedExisting / alreadyInstalled，不再写第二个文件。
+        // 重复安装同版本：同哈希进入 skippedExisting / alreadyInstalled，不再写第二个文件也不再发起网络下载。
+        const int downloadsBeforeRepeat = modHost.downloadCalls;
         autoCollector.done = false;
         autoCollector.result = {};
         AgentToolResult againAsk = engine.invoke(callFor(
@@ -3245,8 +3265,9 @@ version="1.0.0"
         check(autoCollector.result.status == AgentToolResult::Status::Ok &&
                   autoCollector.result.data.value(QStringLiteral("alreadyInstalled")).toBool() &&
                   autoCollector.result.data.value(QStringLiteral("skippedExisting")).toArray().size() == 2 &&
+                  modHost.downloadCalls == downloadsBeforeRepeat &&
                   QDir(autoMods).entryList(QDir::Files, QDir::Name).size() == 2,
-              "自动替换：重复安装同版本幂等，不产生重复 JAR",
+              "自动替换：重复安装同版本幂等，不产生重复 JAR 且跳过网络下载",
               autoCollector.result.summary);
         autoTransactions.updateState(autoRecord.id, QStringLiteral("rolled_back"), QString(),
                                      &autoProblem);
@@ -3505,6 +3526,166 @@ version="1.0.0"
                 }
             }
             check(!sawMissing, "★★★★ 嵌套深度 2：第二层模块算提供，不再报假缺前置");
+        }
+    }
+
+    // ---------------------------------------------------------------- Forge Jar-in-Jar、双加载器隔离、模组间版本约束与 CF 指纹回退
+    {
+        // 1) ModVersionDeclaration 同前缀 Forge 版本区间
+        check(ModVersionDeclaration::matches(QJsonValue(QStringLiteral("[1.20-2.16.19,)")),
+                                             QStringLiteral("1.20-2.13.45")) ==
+                  ModVersionDeclaration::Match::No,
+              "版本范围：同前缀 Forge 版本 1.20-2.13.45 不满足 [1.20-2.16.19,)");
+        check(ModVersionDeclaration::matches(QJsonValue(QStringLiteral("[1.20-2.16.19,)")),
+                                             QStringLiteral("1.20-2.16.26")) ==
+                  ModVersionDeclaration::Match::Yes,
+              "版本范围：同前缀 Forge 版本 1.20-2.16.26 满足 [1.20-2.16.19,)");
+        check(ModVersionDeclaration::matches(QJsonValue(QStringLiteral("[1.20-2.16.19,)")),
+                                             QStringLiteral("1.21-2.16.26")) ==
+                  ModVersionDeclaration::Match::Unknown,
+              "版本范围：不同前缀保守判 Unknown");
+
+        // 2) ModDeclarations 解析 Forge META-INF/jarjar/metadata.json 与 FMLModType
+        {
+            ModDeclarations::Mod parsedJarJar;
+            const QHash<QString, QByteArray> entries{
+                {QStringLiteral("META-INF/jarjar/metadata.json"),
+                 QByteArrayLiteral(R"({"jars":[{"path":"META-INF/jarjar/kffmod-4.11.0.jar"}]})")},
+                {QStringLiteral("META-INF/MANIFEST.MF"),
+                 QByteArrayLiteral("Manifest-Version: 1.0\r\nFMLModType: LANGPROVIDER\r\n")}};
+            ModDeclarations::parse(QStringLiteral("kotlinforforge-4.11.0-all.jar"), entries, {},
+                                   &parsedJarJar);
+            check(ModDeclarations::nestedJarEntries(parsedJarJar) ==
+                          QStringList{QStringLiteral("META-INF/jarjar/kffmod-4.11.0.jar")} &&
+                      parsedJarJar.fmlModType == QStringLiteral("LANGPROVIDER") &&
+                      parsedJarJar.problem.isEmpty(),
+                  "模组声明：识别 Forge jarjar/metadata.json 与 FMLModType: LANGPROVIDER");
+        }
+
+        // 3) AgentModCompat：双加载器 JAR 不泄漏另一加载器的依赖 + 模组间版本约束检查
+        {
+            ModDeclarations::Mod dualMod;
+            const QHash<QString, QByteArray> dualEntries{
+                {QStringLiteral("fabric.mod.json"),
+                 QByteArrayLiteral(R"({"id":"satisfying_buttons","version":"1.1.2","depends":{"minecraft":"1.20.1","fabric-api":"*"}})")},
+                {QStringLiteral("META-INF/mods.toml"),
+                 QByteArrayLiteral("[[mods]]\nmodId=\"satisfying_buttons\"\nversion=\"1.1.2\"\n"
+                                   "[[dependencies.satisfying_buttons]]\nmodId=\"forge\"\nmandatory=true\nversionRange=\"[47,)\"\n"
+                                   "[[dependencies.satisfying_buttons]]\nmodId=\"minecraft\"\nmandatory=true\nversionRange=\"[1.20.1,1.21)\"\n")}};
+            ModDeclarations::parse(QStringLiteral("satisfying_buttons-forge-1.1.2.jar"), dualEntries, {}, &dualMod);
+
+            ModDeclarations::Mod esfMod;
+            ModDeclarations::parse(
+                QStringLiteral("esf-0.8.2.jar"),
+                {{QStringLiteral("META-INF/mods.toml"),
+                  QByteArrayLiteral("[[mods]]\nmodId=\"entity_sound_features\"\nversion=\"0.8.2\"\n"
+                                    "[[dependencies.entity_sound_features]]\nmodId=\"entity_texture_features\"\nmandatory=true\nversionRange=\"[7.2,)\"\n")}},
+                {}, &esfMod);
+
+            ModDeclarations::Mod etfMod;
+            ModDeclarations::parse(
+                QStringLiteral("etf-7.1.jar"),
+                {{QStringLiteral("META-INF/mods.toml"),
+                  QByteArrayLiteral("[[mods]]\nmodId=\"entity_texture_features\"\nversion=\"7.1\"\n")}},
+                {}, &etfMod);
+
+            ModDeclarations::Mod kffMod;
+            ModDeclarations::parse(
+                QStringLiteral("kotlinforforge-4.11.0-all.jar"),
+                {{QStringLiteral("META-INF/MANIFEST.MF"),
+                  QByteArrayLiteral("FMLModType: LANGPROVIDER\r\n")}},
+                {}, &kffMod);
+
+            auto wrap = [](const QString &name, const ModDeclarations::Mod &decl) {
+                AgentModCompat::InstalledFile f;
+                f.fileName = name;
+                f.enabled = true;
+                f.bytes = 1024;
+                f.declaration = decl;
+                return f;
+            };
+            AgentModCompat::Target forgeTarget;
+            forgeTarget.gameVersion = QStringLiteral("1.20.1");
+            forgeTarget.loader = QStringLiteral("forge");
+            forgeTarget.loaderVersion = QStringLiteral("47.3.22");
+            forgeTarget.javaMajor = 17;
+
+            const AgentModCompat::Analysis analysis = AgentModCompat::analyzeLocal(
+                {wrap(QStringLiteral("satisfying_buttons-forge-1.1.2.jar"), dualMod),
+                 wrap(QStringLiteral("esf-0.8.2.jar"), esfMod),
+                 wrap(QStringLiteral("etf-7.1.jar"), etfMod),
+                 wrap(QStringLiteral("kotlinforforge-4.11.0-all.jar"), kffMod)},
+                forgeTarget);
+            check(!hasIssue(analysis, QStringLiteral("missing_dependency"),
+                            QStringLiteral("satisfying_buttons-forge-1.1.2.jar")),
+                  "兼容判定：双加载器 JAR 在 Forge 实例下不误报缺 fabric-api");
+            check(!hasIssue(analysis, QStringLiteral("unknown"),
+                            QStringLiteral("kotlinforforge-4.11.0-all.jar")),
+                  "兼容判定：FMLModType: LANGPROVIDER 不误报无模组声明");
+            const AgentModCompat::Issue *depMismatch = findIssue(
+                analysis, QStringLiteral("incompatible_version"), QStringLiteral("esf-0.8.2.jar"));
+            check(depMismatch != nullptr &&
+                      depMismatch->detail.contains(QStringLiteral("entity_texture_features")) &&
+                      depMismatch->detail.contains(QStringLiteral("[7.2,)")),
+                  "兼容判定：模组间前置版本过低直接报 incompatible_version",
+                  depMismatch != nullptr ? depMismatch->detail : QString());
+        }
+
+        // 4) mods.resolveProject：Modrinth 未命中时自动回退 CurseForge 指纹反查
+        {
+            QTemporaryDir cfTemp;
+            check(cfTemp.isValid(), "CF 指纹夹具：临时目录");
+            const QString cfMods = cfTemp.filePath(QStringLiteral("mods"));
+            QDir().mkpath(cfMods);
+            const QString cfJar = cfMods + QStringLiteral("/citadel_fix-1.2.jar");
+            check(makeFakeJar(
+                      cfJar,
+                      {{QStringLiteral("META-INF/mods.toml"),
+                        QByteArrayLiteral("[[mods]]\nmodId=\"citadel_fix\"\nversion=\"1.2\"\n")}}),
+                  "CF 指纹夹具：造 citadel_fix JAR");
+            FakeLauncherHost cfLauncher;
+            cfLauncher.modsDirectoryPath = cfMods;
+            AgentHostModEntry cfEntry;
+            cfEntry.fileName = QStringLiteral("citadel_fix-1.2.jar");
+            cfEntry.enabled = true;
+            cfEntry.bytes = QFileInfo(cfJar).size();
+            cfEntry.path = cfJar;
+            cfLauncher.modEntries.append(cfEntry);
+            FakeModHost cfModHost;
+            cfModHost.supportCurseForgeFingerprint = true;
+            cfModHost.platformEntries = {};  // Modrinth 未命中
+            AgentModCompat::PlatformEntry cfHit;
+            cfHit.projectId = QStringLiteral("1265931");
+            cfHit.versionId = QStringLiteral("6539241");
+            cfHit.versionNumber = QStringLiteral("citadel_fix-1.2.jar");
+            cfModHost.cfFingerprintEntries = {cfHit};
+            AgentModToolEngine cfEngine(&cfLauncher, &cfModHost,
+                                        [](QString *p) {
+                                            if (p != nullptr) p->clear();
+                                            AgentToolContext ctx = testContext();
+                                            ctx.permissionMode = AgentPermissionMode::Auto;
+                                            return ctx;
+                                        },
+                                        QCoreApplication::instance());
+            Collector cfCollector;
+            cfCollector.attach(&cfEngine);
+            const AgentToolResult ask = cfEngine.invoke(callFor(
+                QStringLiteral("mods.resolveProject"),
+                QJsonObject{{QStringLiteral("modId"), QStringLiteral("citadel_fix")}}));
+            if (ask.status == AgentToolResult::Status::ApprovalRequired) {
+                cfEngine.resolveApproval(approvalIdOf(ask), true);
+            }
+            check(waitFor(cfCollector), "CF 指纹回退：在时限内交付");
+            check(cfCollector.result.status == AgentToolResult::Status::Ok &&
+                      cfCollector.result.data.value(QStringLiteral("source")).toString() ==
+                          QStringLiteral("curseforge") &&
+                      cfCollector.result.data.value(QStringLiteral("matchedBy")).toString() ==
+                          QStringLiteral("fingerprint") &&
+                      cfCollector.result.data.value(QStringLiteral("projectId")).toString() ==
+                          QStringLiteral("1265931") &&
+                      cfModHost.cfFingerprintCalls == 1,
+                  "CF 指纹回退：Modrinth 未命中时自动按 CurseForge 指纹精确认领项目号",
+                  cfCollector.result.summary);
         }
     }
 }

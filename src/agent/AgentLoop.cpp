@@ -937,8 +937,10 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
     const int cap = toolResultTokenCap(m_config.profile.contextWindow,
                                        qMin(m_config.profile.maxOutput, outputHardCap()),
                                        estimateCalibration());
+    const QString internalToolName = AgentToolRegistry::internalName(call.name);
     const bool isArtifactRead =
-        AgentToolRegistry::internalName(call.name) == QStringLiteral("artifact.read");
+        internalToolName == QStringLiteral("artifact.read") ||
+        internalToolName == QStringLiteral("artifact.search");
     const int estimate = AgentContextBuilder::estimateTokens(content);
     if (m_resultArtifactSink && m_hasArtifactRead && !isArtifactRead && estimate > cap) {
         // 复用只认「同一调用 + 同一份稳定 payload」：reusedRepeat 等外围标记和当次 summary
@@ -968,7 +970,7 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
             pointer.insert(QStringLiteral("tool"), QStringLiteral("artifact_read"));
             pointer.insert(QStringLiteral("suggestedLength"), cap);
             pointer.insert(QStringLiteral("hint"),  // i18n-ignore
-                           QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：用 artifact_read 按 offset / length 分页读，每页 length 建议不超过 %1。").arg(cap));  // i18n-ignore
+                           QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：可用 artifact_search 按关键词定位，或用 artifact_read 按 offset / length 分页读，每页 length 建议不超过 %1。").arg(cap));  // i18n-ignore
             body = QJsonObject{{QStringLiteral("ok"), result.status == AgentToolResult::Status::Ok},
                                {QStringLiteral("summary"), result.summary},
                                {QStringLiteral("data"), pointer},
@@ -1006,6 +1008,7 @@ bool AgentLoop::canReuseResult(const Agent::ToolCall &call) {
     return !spec.name.isEmpty() &&
            (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
            name != QStringLiteral("artifact.read") &&
+           name != QStringLiteral("artifact.search") &&
            !name.startsWith(QStringLiteral("workflow.")) &&
            name != QStringLiteral("launcher.openPage") && name != QStringLiteral("upgrade.openWizard");
 }

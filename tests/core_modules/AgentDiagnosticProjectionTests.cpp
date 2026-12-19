@@ -351,5 +351,24 @@ void runAgentDiagnosticProjectionTests() {
             }
         }
         check(sawModResolution, "失败信号：模组解析冲突 kind=mod_resolution");
+
+        // 无害可选兼容 WARN 排在致命 Mixin 注入失败之前：摘要必须指向真正的致命错误。
+        const QString mixedLog = QStringLiteral(
+            "[stdout] [21:27:56] [main/WARN] [mixin/]: Error loading class: "
+            "com/simibubi/create/content/fluids/spout/FillingBySpout "
+            "(java.lang.ClassNotFoundException: com.simibubi.create.content.fluids.spout.FillingBySpout)\n"
+            "[stdout] [21:28:05] [Render thread/ERROR] [ne.mi.fm.ja.FMLModContainer/LOADING]: "
+            "Failed to load class com.github.alexthe666.citadel.Citadel\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: "
+            "An unexpected critical error was encountered\n"
+            "Caused by: org.spongepowered.asm.mixin.injection.throwables.InjectionError: "
+            "Critical injection failure: in citadel_fix.mixins.json:CitadelUpdateCheckMixin failed injection check\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings mixed =
+            AgentDiagnosticProjection::launchFailureFindings(mixedLog);
+        check(mixed.summary.contains(QStringLiteral("InjectionError")) &&
+                  mixed.summary.contains(QStringLiteral("citadel_fix.mixins.json")) &&
+                  !mixed.summary.contains(QStringLiteral("FillingBySpout")),
+              "失败信号：致命 Mixin/Caused by 异常优先于前面的无害 WARN ClassNotFoundException",
+              mixed.summary);
     }
 }

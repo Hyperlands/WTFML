@@ -1000,6 +1000,7 @@ void runAgentRepairTests() {
 
         check(keepDelivered && keepResult.status == AgentToolResult::Status::Error &&
                   keepResult.data.value(QStringLiteral("workspaceKept")).toBool() &&
+                  keepResult.data.value(QStringLiteral("canContinueRepair")).toBool() &&
                   keepResult.data.value(QStringLiteral("autoRollback")).toObject()
                           .value(QStringLiteral("skipped")).toBool() &&
                   keepResult.data.value(QStringLiteral("autoRollback")).toObject()
@@ -1007,7 +1008,7 @@ void runAgentRepairTests() {
                       QStringLiteral("keepWorkspaceOnFailure") &&
                   keepResult.data.value(QStringLiteral("transactionState")).toString() ==
                       QStringLiteral("failed"),
-              "M7 keepWorkspace：失败结果标 workspaceKept 与 skipped 的自动回滚",
+              "M7 keepWorkspace：失败结果标 workspaceKept、canContinueRepair 与 skipped 的自动回滚",
               keepResult.summary);
         check(keepRepairHost.finishTransactionId.isEmpty(),
               "M7 keepWorkspace：显式保留工作区时不触发自动回滚",
@@ -1016,6 +1017,39 @@ void runAgentRepairTests() {
         check(keepStore.load(keepRecord.id, &keepStored, &problem) &&
                   keepStored.state == QStringLiteral("failed"),
               "M7 keepWorkspace：事务状态落 failed", keepStored.state);
+
+        // 保留工作区后可在同一笔事务里再次发起 repair.verify（支持 world_loaded + quickPlay），
+        // 二次验证通过后状态转回 ready_to_commit。
+        keepDelivered = false;
+        const AgentToolResult retryVerify = keepEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), keepRecord.id},
+                        {QStringLiteral("milestone"), QStringLiteral("world_loaded")},
+                        {QStringLiteral("quickPlay"),
+                         QJsonObject{{QStringLiteral("world"), QStringLiteral("test-world")}}},
+                        {QStringLiteral("keepWorkspaceOnFailure"), true}}));
+        check(retryVerify.status == AgentToolResult::Status::Pending,
+              "M7 keepWorkspace：failed 事务可在同工作区再次 repair.verify（含 world_loaded + quickPlay）",
+              retryVerify.summary);
+        AgentTestLaunchSummary keepPassed;
+        keepPassed.ok = true;
+        keepPassed.launchId = QStringLiteral("launch-keep-pass");
+        keepPassed.workspaceId = keepRecord.workspaceId;
+        AgentTestLaunchRunResult keepPassRun;
+        keepPassRun.processStarted = true;
+        keepPassRun.milestoneReached = true;
+        keepPassRun.logTail = QStringLiteral("[stderr] java.lang.NullPointerException: in is null\n");
+        keepPassed.runs.append(keepPassRun);
+        keepLaunchHost.launchDone(keepPassed);
+        check(keepDelivered && keepResult.status == AgentToolResult::Status::Ok &&
+                  keepResult.data.value(QStringLiteral("failureSummary")).toString().isEmpty() &&
+                  keepStore.load(keepRecord.id, &keepStored, &problem) &&
+                  keepStored.state == QStringLiteral("ready_to_commit"),
+              "M7 keepWorkspace：同工作区二次验证通过后转 ready_to_commit 且不带失败摘要",
+              keepResult.summary);
+        check(keepStore.updateState(keepRecord.id, QStringLiteral("failed"), QStringLiteral("reset"),
+                                    &problem),
+              "M7 keepWorkspace：恢复 failed 以继续验证 rollback", problem);
 
         // failed 但工作区仍在的事务随后能用 repair.finish(rollback) 收尾。
         keepDelivered = false;

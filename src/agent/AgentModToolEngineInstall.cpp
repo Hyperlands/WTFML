@@ -197,6 +197,19 @@ void AgentModToolEngine::downloadNext(Run run) {
         return;
     }
     const AgentHostModTarget target = run.targets.at(run.downloadIndex);
+    // 下载前先看工作区 mods/ 是否已有同文件名且同 SHA-1 的文件：命中则直接跳过网络下载。
+    if (!target.sha1.trimmed().isEmpty()) {
+        const QString existingPath =
+            workspaceModsDir(run.pending.workspace) + QLatin1Char('/') + target.fileName;
+        if (QFileInfo(existingPath).isFile() &&
+            sha1OfFile(existingPath).compare(target.sha1.trimmed(), Qt::CaseInsensitive) == 0) {
+            Run next = run;
+            next.staged.append(qMakePair(target, existingPath));
+            ++next.downloadIndex;
+            downloadNext(next);
+            return;
+        }
+    }
     QString problem;
     const bool started = m_modHost->downloadModFile(
         target, run.stagingDir,
@@ -446,17 +459,32 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
                       .arg(skippedExisting.size())
                       .arg(run.pending.transactionId);
     } else if (replaced.isEmpty()) {
-        summary = QCoreApplication::translate("AgentModToolEngine",
-                                              "模组修复：%1 个文件已写进工作区（事务 %2）")
-                      .arg(run.staged.size())
-                      .arg(run.pending.transactionId);
+        summary = skippedExisting.isEmpty()
+                      ? QCoreApplication::translate("AgentModToolEngine",
+                                                    "模组修复：%1 个文件已写进工作区（事务 %2）")
+                            .arg(copied.size())
+                            .arg(run.pending.transactionId)
+                      : QCoreApplication::translate(
+                            "AgentModToolEngine",
+                            "模组修复：%1 个文件已写进工作区，跳过 %2 个已存在文件（事务 %3）")
+                            .arg(copied.size())
+                            .arg(skippedExisting.size())
+                            .arg(run.pending.transactionId);
     } else {
-        summary = QCoreApplication::translate(
-                      "AgentModToolEngine",
-                      "模组修复：%1 个文件已写进工作区，删掉 %2 个旧文件（事务 %3）")
-                      .arg(run.staged.size())
-                      .arg(replaced.size())
-                      .arg(run.pending.transactionId);
+        summary = skippedExisting.isEmpty()
+                      ? QCoreApplication::translate(
+                            "AgentModToolEngine",
+                            "模组修复：%1 个文件已写进工作区，删掉 %2 个旧文件（事务 %3）")
+                            .arg(copied.size())
+                            .arg(replaced.size())
+                            .arg(run.pending.transactionId)
+                      : QCoreApplication::translate(
+                            "AgentModToolEngine",
+                            "模组修复：%1 个文件已写进工作区，跳过 %2 个已存在文件，删掉 %3 个旧文件（事务 %4）")
+                            .arg(copied.size())
+                            .arg(skippedExisting.size())
+                            .arg(replaced.size())
+                            .arg(run.pending.transactionId);
     }
     finishWithData(run, data, summary);
 }

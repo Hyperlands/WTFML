@@ -145,9 +145,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.resolveProject"),
         QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
-        QStringLiteral("按 modId 或 fileName 找到 mods/ 下的 jar，用 SHA-1 让 Modrinth 认领平台项目，"  // i18n-ignore
-                       "不按名字猜。返回 modId、fileName、sha1、projectId、versionId；"  // i18n-ignore
-                       "认不出回 not_found 并提示可改用 resources.search 查 CurseForge。"),  // i18n-ignore
+        QStringLiteral("按 modId 或 fileName 找到 mods/ 下的 jar，按 SHA-1 在 Modrinth 认领平台项目，"  // i18n-ignore
+                       "未命中时自动按 CurseForge 指纹反查，不按名字猜。返回 modId、fileName、sha1、"  // i18n-ignore
+                       "projectId、versionId、source；都认不出回 not_found 并提示可用 resources.search。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({},
                      {{QStringLiteral("modId"), stringField(QStringLiteral("string"), 80)},
@@ -512,7 +512,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                                            "source 只收 modrinth 或 curseforge。"),
                                QStringLiteral("invalid_arguments"));
         }
-        if (resolveSource == QStringLiteral("curseforge")) {
+        if (resolveSource == QStringLiteral("curseforge") &&
+            (m_modHost == nullptr || !m_modHost->supportsCurseForgeFingerprintLookup())) {
             AgentToolResult hint = errorResult(
                 Agent::ErrorKind::ToolError,
                 QCoreApplication::translate(
@@ -628,6 +629,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                                               : match->declaration.modId;
         pending.wantFileName = match->fileName;
         pending.resolvedSha1 = match->sha1.trimmed().toLower();
+        pending.resolvedFilePath = match->path;
         pending.resolvedEnabled = match->enabled;
         pending.matchedVia = matches.constFirst().via;
         // 同一个 mod id 有多份启用文件（重复副本）时全部报出来：以前只拿第一份去认哈希，

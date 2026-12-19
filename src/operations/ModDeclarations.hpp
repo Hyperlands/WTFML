@@ -71,8 +71,14 @@ struct Mod {
     /// 这个文件**提供**哪些 mod id：自己的 id + 声明里的 `provides` + 嵌套 JAR 里的 id。
     /// 依赖判定按这一份算 —— 只看顶层 id 会把 fabric-api 那些模块判成"缺前置"。
     QStringList providedIds;
+    /// 每个提供的 id（小写）对应的版本号（用于模组间依赖版本范围核对）。
+    QHash<QString, QString> providedVersions;
     /// 嵌套 JAR 里认出来的 id（`providedIds` 已包含，单独留一份给依赖图标注 `nested`）。
     QStringList embeddedIds;
+    /// Forge/NeoForge `META-INF/jarjar/metadata.json` 声明的嵌套 JAR 条目路径。
+    QStringList nestedJarEntries;
+    /// `META-INF/MANIFEST.MF` 的 `FMLModType`（如 `LANGPROVIDER`、`LIBRARY`、`GAMELIBRARY`）。
+    QString fmlModType;
     QString problem;            ///< 读不到/读不懂声明
 
     bool hasUsableDeclaration() const;

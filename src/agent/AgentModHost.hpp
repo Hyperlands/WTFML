@@ -59,6 +59,19 @@ public:
                                    const QStringList &sha1s, const PlatformCompletion &done,
                                    QString *problem) = 0;
 
+    /// 是否支持按 CurseForge Murmur2 指纹反查单个模组文件。
+    virtual bool supportsCurseForgeFingerprintLookup() const { return false; }
+
+    /// 按本机模组文件路径计算 CurseForge Murmur2 指纹并问 `/v1/fingerprints`。
+    virtual bool lookupCurseForgeModFile(const QString &instanceId, const QString &filePath,
+                                         const PlatformCompletion &done, QString *problem) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(filePath);
+        Q_UNUSED(done);
+        if (problem != nullptr) problem->clear();
+        return false;
+    }
+
     /// 列出一个项目在给定 Minecraft/加载器下的可用版本（**不含下载地址**）。
     /// 给 `mods.listVersions` 用：让模型挑版本，而不是自己猜 versionId。
     using VersionListCompletion =

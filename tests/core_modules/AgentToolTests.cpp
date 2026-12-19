@@ -847,6 +847,51 @@ void runAgentToolTests() {
               lastPage.data.value(QStringLiteral("nextOffset")).isNull(),
           "工具：按存档偏移续读，末页没有下一页");
 
+    // ---------- artifact.search：不读本地存档、返回命中行与偏移并脱敏、严格外发需审批 ----------
+    {
+        const AgentToolResult localSearch = engine.invoke(callFor(
+            QStringLiteral("artifact.search"),
+            QJsonObject{{QStringLiteral("artifactId"), localId},
+                        {QStringLiteral("query"), QStringLiteral("secret")}}));
+        check(!localSearch.ok(), "工具：artifact.search 读不到本地原始存档");
+
+        QString logArtId;
+        const QString logBody = QStringLiteral(
+            "line1: info startup\n"
+            "line2: password=abc123456\n"
+            "line3: Caused by: InjectionError in citadel_fix.mixins.json\n"
+            "line4: tail\n");
+        artifacts.putModelReadable(QStringLiteral("s1"), logBody, &logArtId, nullptr);
+        const AgentToolResult searchRes = engine.invoke(callFor(
+            QStringLiteral("artifact.search"),
+            QJsonObject{{QStringLiteral("artifactId"), logArtId},
+                        {QStringLiteral("query"), QStringLiteral("citadel_fix")},
+                        {QStringLiteral("contextLines"), 1}}));
+        check(searchRes.ok() && searchRes.data.value(QStringLiteral("matchCount")).toInt() == 1,
+              "工具：artifact.search 精准命中关键词", searchRes.summary);
+        const QJsonArray matches = searchRes.data.value(QStringLiteral("matches")).toArray();
+        check(matches.size() == 1 &&
+                  matches.first().toObject().value(QStringLiteral("line")).toInt() == 3 &&
+                  matches.first().toObject().value(QStringLiteral("offset")).toInt() > 0 &&
+                  !matches.first().toObject().value(QStringLiteral("context")).toString().contains(
+                      QStringLiteral("abc123456")),
+              "工具：artifact.search 返回行号、字符偏移且上下文重新脱敏");
+
+        engine.setStrictEgress(true);
+        const AgentToolResult strictSearch = engine.invoke(callFor(
+            QStringLiteral("artifact.search"),
+            QJsonObject{{QStringLiteral("artifactId"), logArtId},
+                        {QStringLiteral("query"), QStringLiteral("citadel_fix")}}));
+        check(strictSearch.status == AgentToolResult::Status::ApprovalRequired,
+              "工具：严格外发模式下 artifact.search 需确认");
+        const AgentToolResult strictSearchOk = engine.resolveApproval(
+            strictSearch.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(strictSearchOk.ok() &&
+                  strictSearchOk.data.value(QStringLiteral("matchCount")).toInt() == 1,
+              "工具：严格外发模式下 artifact.search 批准后返回命中结果");
+        engine.setStrictEgress(false);
+    }
+
     // ---------- 事务工作区里改已有文件：fs.read 带 workspaceId 拿副本的 token ----------
     {
         AgentWorkspaceStore workspaces;

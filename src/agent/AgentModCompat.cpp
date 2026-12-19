@@ -123,10 +123,15 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
     Analysis analysis;
     analysis.scanned = int(files.size());
 
+    struct ProviderInfo {
+        QString fileName;
+        bool enabled = false;
+        QString version;
+    };
     // mod id → 提供它的文件（启用与停用都算，用来区分"没装"和"只有停用文件"）。
     // **按 `providedIds` 建**（自己的 id + 声明的 provides + 嵌套 JAR 的 id）：只看顶层
     // modId 会把 fabric-api 那些模块判成"缺前置"（真机上一片假问题）。
-    QHash<QString, QList<QPair<QString, bool>>> providers;
+    QHash<QString, QList<ProviderInfo>> providers;
     for (const InstalledFile &file : files) {
         QStringList ids = file.declaration.providedIds;
         const QString own = modIdOf(file).toLower();
@@ -134,7 +139,9 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
         for (const QString &raw : std::as_const(ids)) {
             const QString id = raw.toLower().trimmed();
             if (id.isEmpty()) continue;
-            providers[id].append({file.fileName, file.enabled});
+            QString version = file.declaration.providedVersions.value(id);
+            if (version.isEmpty() && id == own) version = file.declaration.version;
+            providers[id].append({file.fileName, file.enabled, version.trimmed()});
         }
     }
 
@@ -151,14 +158,17 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
             continue;
         }
         if (file.declaration.declarations.isEmpty()) {
-            addIssue(&analysis, QStringLiteral("unknown"), QStringLiteral("info"), QString(), file.fileName,
-                     tr("JAR 里没有可识别的模组声明"));
+            // 语言提供者/库类 JAR（如 kotlinforforge-all.jar）或仅打包嵌套 JAR 的容器不是坏文件。
+            if (file.declaration.fmlModType.isEmpty() && file.declaration.embeddedIds.isEmpty()) {
+                addIssue(&analysis, QStringLiteral("unknown"), QStringLiteral("info"), QString(),
+                         file.fileName, tr("JAR 里没有可识别的模组声明"));
+            }
             continue;
         }
+        const ModDeclarations::Declaration *chosen = nullptr;
         if (!target.loader.isEmpty()) {
             bool fallback = false;
-            const ModDeclarations::Declaration *chosen =
-                chooseDeclaration(file.declaration, target.loader, &fallback);
+            chosen = chooseDeclaration(file.declaration, target.loader, &fallback);
             if (chosen == nullptr) {
                 addIssue(&analysis, QStringLiteral("loader_mismatch"), QStringLiteral("problem"),
                          modIdOf(file), file.fileName,
@@ -239,26 +249,42 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
                      file.fileName, tr("读不到 mod id，依赖图里对不上"));
         } else {
             const QString id = modIdOf(file).toLower();
-            const auto files = providers.value(id);
-            if (files.size() > 1 && !duplicateReported.contains(id)) {
+            const auto providerList = providers.value(id);
+            if (providerList.size() > 1 && !duplicateReported.contains(id)) {
                 duplicateReported.insert(id);
                 int enabledCount = 0;
                 QStringList names;
-                for (const auto &item : files) {
-                    if (item.second) ++enabledCount;
-                    names.append(item.first);
+                for (const auto &item : providerList) {
+                    if (item.enabled) ++enabledCount;
+                    names.append(item.fileName);
                 }
                 addIssue(&analysis, QStringLiteral("duplicate_mod"),
                          enabledCount > 1 ? QStringLiteral("problem") : QStringLiteral("warning"),
-                         modIdOf(file), files.constFirst().first,
+                         modIdOf(file), providerList.constFirst().fileName,
                          tr("同一个 mod id 出现在 %1 个文件里：%2")
-                             .arg(files.size())
+                             .arg(providerList.size())
                              .arg(names.join(QStringLiteral(", "))));
             }
         }
         // 依赖：只对启用的文件算（停用的模组不加载，缺前置是正常的）。
+        // 双加载器 JAR 只按当前加载器命中的声明检查依赖，避免把 Fabric 侧依赖漏到 Forge 实例。
         if (!file.enabled) continue;
-        for (const QString &required : file.declaration.requiredModIds) {
+        QList<ModDeclarations::RequiredDependency> dependencies;
+        if (chosen != nullptr && file.declaration.declarations.size() > 1) {
+            dependencies = chosen->requiredDependencies;
+        } else if (chosen != nullptr && !chosen->requiredDependencies.isEmpty()) {
+            dependencies = chosen->requiredDependencies;
+        } else if (!file.declaration.requiredDependencies.isEmpty()) {
+            dependencies = file.declaration.requiredDependencies;
+        } else {
+            for (const QString &required : file.declaration.requiredModIds) {
+                dependencies.append({required, QString()});
+            }
+        }
+        const ModDeclarations::Declaration rangeDecl =
+            chosen != nullptr ? *chosen : file.declaration.declarations.constFirst();
+        for (const ModDeclarations::RequiredDependency &dep : std::as_const(dependencies)) {
+            const QString required = dep.id;
             const QString key = required.toLower();
             // 错误加载器（Fabric jar 放进 Forge 实例）带出来的内部依赖 id 不是真前置。
             if (key == QStringLiteral("fabric") || key == QStringLiteral("fabricloader") ||
@@ -269,20 +295,48 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
             const auto provided = providers.value(key);
             bool satisfied = false;
             QStringList disabledFiles;
+            QStringList enabledVersions;
             for (const auto &item : provided) {
-                if (item.second) {
+                if (item.enabled) {
                     satisfied = true;
+                    if (!item.version.isEmpty() && !item.version.startsWith(QStringLiteral("${"))) {
+                        enabledVersions.append(item.version);
+                    }
+                } else {
+                    disabledFiles.append(item.fileName);
+                }
+            }
+            if (!satisfied) {
+                const QString detail = disabledFiles.isEmpty()
+                                           ? tr("缺少前置 %1（未安装）").arg(required)
+                                           : tr("缺少前置 %1（只有停用文件：%2）")
+                                                 .arg(required, disabledFiles.join(QStringLiteral(", ")));
+                addIssue(&analysis, QStringLiteral("missing_dependency"), QStringLiteral("problem"),
+                         modIdOf(file), file.fileName, detail, {required});
+                continue;
+            }
+            const QString range = dep.range.trimmed();
+            if (range.isEmpty() || range == QStringLiteral("*") || enabledVersions.isEmpty()) {
+                continue;
+            }
+            bool anyYesOrUnknown = false;
+            bool anyNo = false;
+            for (const QString &installedVer : std::as_const(enabledVersions)) {
+                const QString match = matchText(rangeDecl, QJsonValue(range), installedVer);
+                if (match == QStringLiteral("no")) {
+                    anyNo = true;
+                } else {
+                    anyYesOrUnknown = true;
                     break;
                 }
-                disabledFiles.append(item.first);
             }
-            if (satisfied) continue;
-            const QString detail = disabledFiles.isEmpty()
-                                       ? tr("缺少前置 %1（未安装）").arg(required)
-                                       : tr("缺少前置 %1（只有停用文件：%2）")
-                                             .arg(required, disabledFiles.join(QStringLiteral(", ")));
-            addIssue(&analysis, QStringLiteral("missing_dependency"), QStringLiteral("problem"),
-                     modIdOf(file), file.fileName, detail, {required});
+            if (!anyYesOrUnknown && anyNo) {
+                addIssue(&analysis, QStringLiteral("incompatible_version"), QStringLiteral("problem"),
+                         modIdOf(file), file.fileName,
+                         tr("需要前置 %1 %2（当前 %3）")
+                             .arg(required, range, enabledVersions.join(QStringLiteral(", "))),
+                         {required});
+            }
         }
     }
     return analysis;

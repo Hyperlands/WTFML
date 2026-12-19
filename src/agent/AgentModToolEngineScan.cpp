@@ -48,13 +48,14 @@ QString nestedCachePath(const QString &sha1) {
     return AgentPaths::dataDir() + QStringLiteral("/cache/nested/") + sha1 + QStringLiteral(".json");
 }
 
-/// 缓存格式版本。2 = 整批一次读全（schema 1 只解了前 8 个嵌套 JAR，旧缓存一律作废）。
-constexpr int kNestedCacheSchema = 2;
+/// 缓存格式版本。3 = 同时覆盖 Fabric `jars` 与 Forge/NeoForge `jarjar/metadata.json` 并缓存版本号。
+constexpr int kNestedCacheSchema = 3;
 
 /// 一个外层 JAR 的嵌套 id 缓存（空 = 没有 / 版本不对）。
 struct NestedCacheEntry {
     QStringList ids;
     QStringList provided;
+    QHash<QString, QString> versions;
 };
 
 NestedCacheEntry readNestedCache(const QString &sha1) {
@@ -72,6 +73,11 @@ NestedCacheEntry readNestedCache(const QString &sha1) {
         const QString id = value.toString().trimmed();
         if (!id.isEmpty()) entry.provided.append(id);
     }
+    const QJsonObject versions = object.value(QStringLiteral("versions")).toObject();
+    for (auto it = versions.constBegin(); it != versions.constEnd(); ++it) {
+        const QString version = it.value().toString().trimmed();
+        if (!version.isEmpty()) entry.versions.insert(it.key().toLower(), version);
+    }
     return entry;
 }
 
@@ -80,9 +86,14 @@ void writeNestedCache(const QString &sha1, const NestedCacheEntry &entry) {
     QDir().mkpath(AgentPaths::dataDir() + QStringLiteral("/cache/nested"));
     QSaveFile file(nestedCachePath(sha1));
     if (!file.open(QIODevice::WriteOnly)) return;
+    QJsonObject versions;
+    for (auto it = entry.versions.constBegin(); it != entry.versions.constEnd(); ++it) {
+        versions.insert(it.key(), it.value());
+    }
     QJsonObject object{{QStringLiteral("schema"), kNestedCacheSchema},
                        {QStringLiteral("ids"), QJsonArray::fromStringList(entry.ids)},
-                       {QStringLiteral("provided"), QJsonArray::fromStringList(entry.provided)}};
+                       {QStringLiteral("provided"), QJsonArray::fromStringList(entry.provided)},
+                       {QStringLiteral("versions"), versions}};
     file.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
     file.commit();
 }
@@ -570,6 +581,11 @@ void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
         for (const QString &id : entry.provided) {
             if (!file->declaration.providedIds.contains(id)) file->declaration.providedIds.append(id);
         }
+        for (auto it = entry.versions.constBegin(); it != entry.versions.constEnd(); ++it) {
+            if (!it.value().isEmpty() && !file->declaration.providedVersions.contains(it.key().toLower())) {
+                file->declaration.providedVersions.insert(it.key().toLower(), it.value());
+            }
+        }
         if (!entry.ids.isEmpty() || !entry.provided.isEmpty()) expanded = true;
     };
     for (const Job &job : std::as_const(jobs)) {
@@ -577,6 +593,9 @@ void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
         NestedCacheEntry entry;
         entry.ids = found.ids;
         entry.provided = found.providedIds;
+        for (auto it = found.versions.constBegin(); it != found.versions.constEnd(); ++it) {
+            if (!it.value().isEmpty()) entry.versions.insert(it.key().toLower(), it.value());
+        }
         if (!entry.ids.isEmpty() || !entry.provided.isEmpty()) {
             writeNestedCache(job.sha1, entry);
         }

@@ -681,4 +681,47 @@ void runAgentAutoSafeTests() {
               "Auto-safe 事务来源：写到别的工作区回到逐次确认", asked.summary);
         rig.composite.cancelPending();
     }
+
+    // ---------------------------------------------------------------- 异步 repair.finish(commit) 审计不提前落 failed
+    {
+        TransactionSourceRig rig(true);
+        rig.transactionId = QStringLiteral("tx-async-commit");
+        rig.workspaceId = QStringLiteral("ws-async-commit");
+        rig.engine.asyncApproval = true;
+        rig.authorizer.bindTransaction(rig.transactionId, rig.workspaceId);
+        rig.composite.setPermissionMode(AgentPermissionMode::Full);
+
+        bool delivered = false;
+        AgentToolResult finalResult;
+        rig.composite.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &res) {
+            delivered = true;
+            finalResult = res;
+        });
+        const Agent::ToolCall finishCall = callFor(
+            QStringLiteral("repair.finish"),
+            {{QStringLiteral("transactionId"), rig.transactionId},
+             {QStringLiteral("action"), QStringLiteral("commit")}});
+        const AgentToolResult pending = rig.composite.invoke(finishCall);
+        check(pending.status == AgentToolResult::Status::Pending,
+              "Auto-safe 审计：异步 repair.finish 放行后先返回 Pending", pending.summary);
+        check(rig.authorizer.audit().value(QStringLiteral("state")).toString() ==
+                  QStringLiteral("active"),
+              "Auto-safe 审计：Pending 期间不提前写成 failed",
+              rig.authorizer.audit().value(QStringLiteral("state")).toString());
+
+        AgentToolResult completed;
+        completed.status = AgentToolResult::Status::Ok;
+        completed.summary = QStringLiteral("修复已应用。");
+        completed.data = QJsonObject{{QStringLiteral("transactionId"), rig.transactionId},
+                                     {QStringLiteral("committed"), true}};
+        rig.engine.completion(finishCall, completed);
+        check(delivered &&
+                  finalResult.data.value(QStringLiteral("autoSafeAudit")).toObject()
+                          .value(QStringLiteral("state")).toString() == QStringLiteral("committed") &&
+                  finalResult.data.value(QStringLiteral("autoSafe")).toObject()
+                          .value(QStringLiteral("state")).toString() == QStringLiteral("committed"),
+              "Auto-safe 审计：异步提交完成后 audit.state 记为 committed 而非 failed",
+              finalResult.data.value(QStringLiteral("autoSafeAudit")).toObject()
+                  .value(QStringLiteral("state")).toString());
+    }
 }

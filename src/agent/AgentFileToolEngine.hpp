@@ -37,7 +37,7 @@ public:
 
 private:
     struct Pending {
-        enum class Kind { DirectoryMetadata, FileNames, Read, Write, ArtifactRead };
+        enum class Kind { DirectoryMetadata, FileNames, Read, Write, ArtifactRead, ArtifactSearch };
         Kind kind = Kind::Read;
         Agent::ToolCall call;
         AgentToolContext context;
@@ -52,6 +52,7 @@ private:
         QString artifactId;
         int artifactOffset = 0;
         int artifactNextOffset = -1;
+        QJsonObject searchData;
     };
 
     AgentToolResult handleList(const Agent::ToolCall &call, const AgentToolContext &context);
@@ -59,6 +60,7 @@ private:
     AgentToolResult handleRead(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleWrite(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleArtifactRead(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleArtifactSearch(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult approvalRequired(const Pending &pending, const QString &summary,
                                      const QString &preview, const QString &diff,
                                      const QString &backupHint, const QJsonObject &egress);

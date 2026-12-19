@@ -353,5 +353,24 @@ void runAgentTestLaunchTests() {
                   evidence.first().toObject().value(QStringLiteral("excerpt")).toString().contains(
                       QStringLiteral("Invalid paths argument")),
               "测试启动：evidence.excerpt 优先使用 failureSummary");
+
+        // 达到目标里程碑且未崩溃/未超时的一轮，即使日志里有非致命 stderr NPE 也不记成 failureSummary。
+        AgentTestLaunchSummary passedSummary;
+        passedSummary.ok = true;
+        passedSummary.launchId = QStringLiteral("launch-pass");
+        AgentTestLaunchRunResult passedRun;
+        passedRun.processStarted = true;
+        passedRun.milestoneReached = true;
+        passedRun.crashed = false;
+        passedRun.timedOut = false;
+        passedRun.logTail = QStringLiteral(
+            "[stderr] java.lang.NullPointerException: in is null\n"
+            "[Render thread/INFO]: Created: 1024x1024 textures-atlas\n");
+        passedSummary.runs.append(passedRun);
+        const QJsonObject passedJson = AgentTestLaunchToolEngine::summaryJson(passedSummary);
+        check(passedJson.value(QStringLiteral("failureSummary")).toString().isEmpty() &&
+                  passedJson.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "测试启动：达标通过的试启动不把非致命 stderr 噪音记成 failureSummary",
+              passedJson.value(QStringLiteral("failureSummary")).toString());
     }
 }

@@ -620,4 +620,82 @@ void runAgentCrashSnapshotTests() {
                   .isEmpty(),
               "crashKey：报告和退出时间都缺时返回空串");
     }
+
+    // ---------------------------------------------------------------- Forge FML 依赖失败结构化解析
+    {
+        const QString fmlCrash = QStringLiteral(
+            "---- Minecraft Crash Report ----\n"
+            "Time: 2026-12-19 21:24:37\n"
+            "Description: Mod loading error has occurred\n\n"
+            "java.lang.Exception: Mod Loading has failed\n"
+            "\tat net.minecraftforge.logging.CrashReportExtender.dumpModLoadingCrashReport(CrashReportExtender.java:60)\n\n"
+            "-- Head --\n"
+            "Thread: Render thread\n"
+            "Suspected Mods: NONE\n"
+            "-- MOD entity_sound_features --\n"
+            "Details:\n"
+            "\tMod File: /<path>\n"
+            "\tFailure message: Mod entity_sound_features requires entity_texture_features 7.2 or above\n"
+            "\t\tCurrently, entity_texture_features is 7.1\n"
+            "\tMod Version: 0.8.2\n"
+            "-- MOD dummmmmmy --\n"
+            "Details:\n"
+            "\tMod File: /<path>\n"
+            "\tFailure message: Mod dummmmmmy requires moonlight 1.20-2.16.19 or above\n"
+            "\t\tCurrently, moonlight is 1.20-2.13.45\n"
+            "\tMod Version: 1.20-2.0.11\n"
+            "-- MOD fluidium --\n"
+            "Details:\n"
+            "\tMod File: /<path>\n"
+            "\tFailure message: Mod fluidium requires duplicationless 1.1.5 or above\n"
+            "\t\tCurrently, duplicationless is not installed\n"
+            "\tMod Version: 1.20.1-1.4.0\n"
+            "-- System Details --\n"
+            "\tMinecraft Version: 1.20.1\n");
+        const AgentCrashSnapshot::Parsed fmlParsed = AgentCrashSnapshot::parse(fmlCrash);
+        check(fmlParsed.exception == QStringLiteral("java.lang.Exception"),
+              "FML 解析：简单类名为 Exception 的 java.lang.Exception 也能识别",
+              fmlParsed.exception);
+        check(fmlParsed.suspectedMods.isEmpty(),
+              "FML 解析：Suspected Mods: NONE 不当成真实模组",
+              fmlParsed.suspectedMods.join(QStringLiteral(",")));
+        check(fmlParsed.modLoadingFailures.size() == 3,
+              "FML 解析：抽齐 3 段 -- MOD xxx -- 失败记录",
+              QString::number(fmlParsed.modLoadingFailures.size()));
+        if (fmlParsed.modLoadingFailures.size() == 3) {
+            check(fmlParsed.modLoadingFailures.at(0).requiredModId ==
+                          QStringLiteral("entity_texture_features") &&
+                      fmlParsed.modLoadingFailures.at(0).currentVersion == QStringLiteral("7.1"),
+                  "FML 解析：结构化抽出前置 id 与当前版本");
+            check(fmlParsed.modLoadingFailures.at(1).requiredModId ==
+                          QStringLiteral("moonlight") &&
+                      fmlParsed.modLoadingFailures.at(1).requiredRange.contains(
+                          QStringLiteral("1.20-2.16.19")),
+                  "FML 解析：带游戏版本前缀的约束完整保留");
+            check(fmlParsed.modLoadingFailures.at(2).requiredModId ==
+                          QStringLiteral("duplicationless") &&
+                      fmlParsed.modLoadingFailures.at(2).currentVersion ==
+                          QStringLiteral("not installed"),
+                  "FML 解析：未安装依赖记为 not installed");
+        }
+        const AgentCrashSnapshot::Snapshot fmlSnapshot = build(fmlCrash);
+        const QJsonObject fmlJson = fmlSnapshot.json;
+        check(fmlJson.value(QStringLiteral("modLoadingFailures")).toArray().size() == 3,
+              "FML 快照：输出结构化 modLoadingFailures 数组");
+        check(suspectFor(fmlJson, QStringLiteral("NONE")).isEmpty(),
+              "FML 快照：suspects 不含占位词 NONE");
+        check(suspectFor(fmlJson, QStringLiteral("entity_texture_features"))
+                      .value(QStringLiteral("role"))
+                      .toString() == QStringLiteral("candidate"),
+              "FML 快照：缺失/过旧的前置进入 candidate 嫌疑列表");
+        const QString fmlExcerpt = fmlJson.value(QStringLiteral("evidence"))
+                                       .toArray()
+                                       .first()
+                                       .toObject()
+                                       .value(QStringLiteral("excerpt"))
+                                       .toString();
+        check(fmlExcerpt.contains(QStringLiteral("entity_texture_features")) &&
+                  fmlExcerpt.contains(QStringLiteral("duplicationless")),
+              "FML 快照：证据摘录直接带出失败约束", fmlExcerpt);
+    }
 }

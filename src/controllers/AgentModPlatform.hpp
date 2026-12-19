@@ -41,6 +41,16 @@ struct LookupResult {
 /// 阻塞：分批（每批 ≤100）问 `POST {root}/version_files`。
 LookupResult lookupModrinth(const LookupQuery &query);
 
+struct CurseForgeFingerprintQuery {
+    QList<quint32> fingerprints;
+    QString apiBase;
+    QString apiKey;
+    qint64 deadlineMs = 30000;
+};
+
+/// 阻塞：问 CurseForge `POST {root}/fingerprints`，按文件 Murmur2 指纹精确认领项目与文件号。
+LookupResult lookupCurseForgeFingerprints(const CurseForgeFingerprintQuery &query);
+
 struct TargetQuery {
     QString projectId;
     QString versionId;    ///< 空 = 取最新兼容版本

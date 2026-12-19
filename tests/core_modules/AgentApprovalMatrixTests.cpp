@@ -139,6 +139,7 @@ void runAgentApprovalMatrixTests() {
     // 本地只读：标准外发自动，严格外发逐次；无外发闸的只读工具严格模式也自动。
     const QStringList localReads{
         QStringLiteral("fs.list"), QStringLiteral("fs.read"), QStringLiteral("artifact.read"),
+        QStringLiteral("artifact.search"),
         QStringLiteral("instance.list"), QStringLiteral("instance.context"),
         QStringLiteral("diagnostics.startup"), QStringLiteral("diagnostics.crash"),
         QStringLiteral("diagnostics.crashSnapshot"), QStringLiteral("logs.tail"),

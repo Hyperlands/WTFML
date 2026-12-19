@@ -203,13 +203,17 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
     };
     auto resolveRun = [](const AgentTestLaunchRunResult &run) {
         ResolvedRun resolved;
-        const AgentDiagnosticProjection::LaunchFailureFindings computed =
-            AgentDiagnosticProjection::launchFailureFindings(run.logTail);
-        resolved.failureSummary =
-            run.failureSummary.isEmpty() ? computed.summary : run.failureSummary;
-        resolved.failureSignals =
-            run.failureSignals.isEmpty() ? computed.failureSignals : run.failureSignals;
-        resolved.findings = AgentDiagnosticProjection::modResolutionFindings(run.logTail);
+        // 达到目标里程碑且未崩溃/未超时的一轮不再把非致命 stderr 噪音提升成 failureSummary。
+        const bool succeeded = run.milestoneReached && !run.crashed && !run.timedOut;
+        if (!succeeded) {
+            const AgentDiagnosticProjection::LaunchFailureFindings computed =
+                AgentDiagnosticProjection::launchFailureFindings(run.logTail);
+            resolved.failureSummary =
+                run.failureSummary.isEmpty() ? computed.summary : run.failureSummary;
+            resolved.failureSignals =
+                run.failureSignals.isEmpty() ? computed.failureSignals : run.failureSignals;
+            resolved.findings = AgentDiagnosticProjection::modResolutionFindings(run.logTail);
+        }
         return resolved;
     };
     for (const AgentTestLaunchRunResult &run : summary.runs) {

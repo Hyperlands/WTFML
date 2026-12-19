@@ -74,6 +74,8 @@ void AgentCompositeToolEngine::setSkillLoadState(const QStringList &loadedIds, b
 void AgentCompositeToolEngine::observeResult(const Agent::ToolCall &call,
                                              AgentToolResult *result) {
     if (m_autoSafe == nullptr || result == nullptr) return;
+    // 异步工具尚在 Pending 时未产生终态，不能提前写审计（否则会把正在提交的 repair.finish 错记成 failed）。
+    if (result->status == AgentToolResult::Status::Pending) return;
     if (!m_autoSafe->enabled() && m_autoSafe->audit().value(QStringLiteral("state")).toString() !=
                                       QStringLiteral("active")) {
         return;
@@ -176,7 +178,9 @@ AgentToolResult AgentCompositeToolEngine::applyAllowance(const Agent::ToolCall &
     if (m_autoSafe != nullptr && verdict.autoSafeApplied) {
         m_autoSafe->record(call, resolved, verdict.autoSafeLaunches, QDateTime::currentDateTimeUtc());
     }
-    observeResult(call, &resolved);
+    if (resolved.status != AgentToolResult::Status::Pending) {
+        observeResult(call, &resolved);
+    }
     if (verdict.fullAccessApplied) {
         if (resolved.status == AgentToolResult::Status::Pending) {
             if (!call.id.isEmpty()) m_pendingAutoExecuted.insert(call.id);

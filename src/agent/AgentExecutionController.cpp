@@ -824,8 +824,9 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
         internal != QStringLiteral("mods.dependencyGraph") &&
         internal != QStringLiteral("mods.listIssues") &&
-        // artifact.read 每次都重新走外发确认（脱敏 + 严格模式逐次审批），不能用去重缓存绕过。
+        // artifact.read / artifact.search 每次都重新走外发确认（脱敏 + 严格模式逐次审批），不能用去重缓存绕过。
         internal != QStringLiteral("artifact.read") &&
+        internal != QStringLiteral("artifact.search") &&
         internal != QStringLiteral("skill.load");
     bool staleFingerprint = false;
     if (dedupeEligible && AgentRepairState::isCollectTool(internal) && m_fingerprint) {
@@ -1107,7 +1108,8 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             internal != QStringLiteral("workflow.startNewIncident") &&
             internal != QStringLiteral("mods.dependencyGraph") &&
             internal != QStringLiteral("mods.listIssues") &&
-            internal != QStringLiteral("artifact.read")) {
+            internal != QStringLiteral("artifact.read") &&
+            internal != QStringLiteral("artifact.search")) {
             m_cache.insert(signatureOf(routed), result);
         }
         if (internal == QStringLiteral("workflow.startNewIncident")) {

@@ -187,20 +187,25 @@ QList<AgentToolSpec> AgentRepairToolEngine::specs() {
     const QJsonObject txSchema = objectSchema(
         QStringLiteral("transactionId"),
         {{QStringLiteral("transactionId"), stringField(QStringLiteral("string"), 80)}});
+    const QJsonObject quickPlay = objectSchema(
+        QString(), {{QStringLiteral("world"), stringField(QStringLiteral("string"), 128)}});
     const QJsonObject verifySchema = objectSchema(
         QStringLiteral("transactionId"),
         {{QStringLiteral("transactionId"), stringField(QStringLiteral("string"), 80)},
          {QStringLiteral("timeoutSeconds"), integerField(600)},
          {QStringLiteral("settleSeconds"), integerField(60)},
          {QStringLiteral("milestone"),
-          enumField({QStringLiteral("process_started"), QStringLiteral("main_menu")})},
+          enumField({QStringLiteral("process_started"), QStringLiteral("main_menu"),
+                     QStringLiteral("world_loaded")})},
+         {QStringLiteral("quickPlay"), quickPlay},
          {QStringLiteral("repeat"), integerField(3)},
          {QStringLiteral("keepWorkspaceOnFailure"),
           QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
                       {QStringLiteral("description"),
-                       QStringLiteral("Keep the transaction workspace when verification fails so it "
-                                      "can be diagnosed and rolled back later; default false rolls "
-                                      "back automatically under Auto-safe.")}}}});
+                       QStringLiteral("Keep the transaction workspace when verification fails so you "
+                                      "can diagnose, apply follow-up fixes and re-run repair.verify "
+                                      "in the same workspace, or roll back later; default false "
+                                      "rolls back automatically under Auto-safe.")}}}});
     const QJsonObject finishSchema = objectSchema(
         QStringLiteral("transactionId"),
         {{QStringLiteral("transactionId"), stringField(QStringLiteral("string"), 80)},
@@ -615,21 +620,25 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
             result.status = summary.ok ? AgentToolResult::Status::Ok
                                        : AgentToolResult::Status::Error;
             // 没过时把结论摆到摘要里：优先用 launchFailureFindings 的一句话原因
-            // （核心库缺失 / 首条 stderr 异常），再退到 loader 自己的模组解析冲突。
+            // （核心库缺失 / 致命异常），再退到 loader 自己的模组解析冲突；验证通过时不把非致命日志当失败信号。
             const AgentDiagnosticProjection::ModResolutionFindings findings =
-                AgentDiagnosticProjection::modResolutionFindings(
-                    verification.value(QStringLiteral("logTail")).toString());
+                summary.ok ? AgentDiagnosticProjection::ModResolutionFindings{}
+                           : AgentDiagnosticProjection::modResolutionFindings(
+                                 verification.value(QStringLiteral("logTail")).toString());
             const AgentDiagnosticProjection::LaunchFailureFindings launchFindings =
-                AgentDiagnosticProjection::launchFailureFindings(
-                    verification.value(QStringLiteral("logTail")).toString());
+                summary.ok ? AgentDiagnosticProjection::LaunchFailureFindings{}
+                           : AgentDiagnosticProjection::launchFailureFindings(
+                                 verification.value(QStringLiteral("logTail")).toString());
             const QString failureSummary =
-                !verification.value(QStringLiteral("failureSummary")).toString().isEmpty()
-                    ? verification.value(QStringLiteral("failureSummary")).toString()
-                    : launchFindings.summary;
+                summary.ok ? QString()
+                           : (!verification.value(QStringLiteral("failureSummary")).toString().isEmpty()
+                                  ? verification.value(QStringLiteral("failureSummary")).toString()
+                                  : launchFindings.summary);
             const QJsonArray failureSignals =
-                !verification.value(QStringLiteral("failureSignals")).toArray().isEmpty()
-                    ? verification.value(QStringLiteral("failureSignals")).toArray()
-                    : launchFindings.failureSignals;
+                summary.ok ? QJsonArray{}
+                           : (!verification.value(QStringLiteral("failureSignals")).toArray().isEmpty()
+                                  ? verification.value(QStringLiteral("failureSignals")).toArray()
+                                  : launchFindings.failureSignals);
             if (summary.ok) {
                 result.summary = QStringLiteral("事务验证通过。");  // i18n-ignore
             } else if (!failureSummary.isEmpty()) {
@@ -677,9 +686,10 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                 result.data.insert(QStringLiteral("errorCode"),
                                    timedOut ? QStringLiteral("timeout")
                                             : QStringLiteral("verification_failed"));
-                // 显式要求保留工作区：不自动回滚，事务落 failed，随后可用 repair.finish(rollback) 收尾。
+                // 显式要求保留工作区：不自动回滚，事务落 failed，可继续在同工作区修补并重验，或用 repair.finish(rollback) 收尾。
                 if (keepWorkspaceOnFailure) {
                     result.data.insert(QStringLiteral("workspaceKept"), true);
+                    result.data.insert(QStringLiteral("canContinueRepair"), true);
                     result.data.insert(
                         QStringLiteral("autoRollback"),
                         QJsonObject{{QStringLiteral("skipped"), true},

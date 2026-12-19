@@ -345,70 +345,157 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
     m_run = run;
     AgentToolSink sink = m_sink;
     const QString instanceId = pending.context.instanceId;
+    const auto buildResolvedOk = [](const Run &doneRun, const AgentModCompat::PlatformEntry &entry,
+                                    const QString &sourceName, const QString &matchedBy) {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary =
+            QCoreApplication::translate("AgentModToolEngine", "已按哈希认领：%1 → 项目 %2")
+                .arg(entry.versionNumber, entry.projectId);
+        result.data = QJsonObject{{QStringLiteral("modId"), doneRun.pending.wantModId},
+                                  {QStringLiteral("fileName"), doneRun.pending.wantFileName},
+                                  {QStringLiteral("sha1"), doneRun.pending.resolvedSha1},
+                                  {QStringLiteral("enabled"), doneRun.pending.resolvedEnabled},
+                                  {QStringLiteral("projectId"), entry.projectId},
+                                  {QStringLiteral("versionId"), entry.versionId},
+                                  {QStringLiteral("versionNumber"), entry.versionNumber},
+                                  {QStringLiteral("source"), sourceName},
+                                  // 这次是按哪一格认上的：顶层 modId、嵌套 JAR 还是 provides。
+                                  {QStringLiteral("matchedVia"), doneRun.pending.matchedVia},
+                                  {QStringLiteral("matchedBy"), matchedBy}};
+        if (!doneRun.pending.duplicateFiles.isEmpty()) {
+            // 同一个 mod id 还有另外几份启用文件：模型必须看得见，否则会按“只有一个”去修。
+            result.data.insert(QStringLiteral("duplicateFiles"),
+                               doneRun.pending.duplicateFiles);
+            result.summary += QCoreApplication::translate(
+                                  "AgentModToolEngine", "（另有 %1 份同 id 的启用文件）")
+                                  .arg(doneRun.pending.duplicateFiles.size());
+        }
+        return result;
+    };
+    const auto buildNotFound = [](const Run &doneRun, const QString &sourceName,
+                                  const QString &hintKey, const QString &problemText) {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Error;
+        const QString base =
+            problemText.isEmpty()
+                ? (sourceName == QStringLiteral("curseforge")
+                       ? QCoreApplication::translate(
+                             "AgentModToolEngine",
+                             "CurseForge 指纹库没认出这个文件（%1）；不按名字猜项目号。")
+                             .arg(doneRun.pending.resolvedSha1)
+                       : QCoreApplication::translate(
+                             "AgentModToolEngine",
+                             "Modrinth 没认出这个文件（%1）；不按名字猜项目号。")
+                             .arg(doneRun.pending.resolvedSha1))
+                : problemText;
+        result.summary =
+            base + QLatin1Char(' ') +
+            QCoreApplication::translate(
+                "AgentModToolEngine",
+                "可用 resources.search 查 source=curseforge 的项目号。");
+        result.error.kind = Agent::ErrorKind::ToolError;
+        result.error.message = result.summary;
+        result.data = QJsonObject{
+            {QStringLiteral("errorCode"), QStringLiteral("not_found")},
+            {QStringLiteral("source"), sourceName},
+            {QStringLiteral("platformHint"), hintKey},
+            {QStringLiteral("sha1"), doneRun.pending.resolvedSha1},
+            {QStringLiteral("fileName"), doneRun.pending.wantFileName}};
+        return result;
+    };
+
     QString problem;
+    if (pending.source == QStringLiteral("curseforge")) {
+        const bool started = m_modHost->lookupCurseForgeModFile(
+            instanceId, pending.resolvedFilePath,
+            [this, sink, run, buildResolvedOk, buildNotFound](
+                const QList<AgentModCompat::PlatformEntry> &entries, const QString &cfProblem) {
+                if (!runAlive(run)) return;
+                m_active = false;
+                const AgentModCompat::PlatformEntry entry =
+                    entries.isEmpty() ? AgentModCompat::PlatformEntry{} : entries.constFirst();
+                AgentToolResult result =
+                    (cfProblem.isEmpty() && !entry.projectId.isEmpty())
+                        ? buildResolvedOk(run, entry, QStringLiteral("curseforge"),
+                                          QStringLiteral("fingerprint"))
+                        : buildNotFound(run, QStringLiteral("curseforge"),
+                                        QStringLiteral("curseforge_not_found"), cfProblem);
+                if (sink) sink(run.pending.call, result);
+            },
+            &problem);
+        if (!started) {
+            m_active = false;
+            return errorResult(Agent::ErrorKind::ToolError,
+                               problem.isEmpty()
+                                   ? QCoreApplication::translate("AgentModToolEngine",
+                                                                 "无法开始 CurseForge 指纹查询。")
+                                   : problem,
+                               QStringLiteral("missing_required_context"));
+        }
+        AgentToolResult pendingResult;
+        pendingResult.status = AgentToolResult::Status::Pending;
+        pendingResult.summary =
+            QCoreApplication::translate("AgentModToolEngine", "正在按 CurseForge 指纹认领项目号…");
+        return pendingResult;
+    }
+
     const bool started = m_modHost->lookupModPlatform(
         instanceId, pending.target.gameVersion, pending.target.loaderVersion, pending.target.loader,
         QStringList{sha1},
-        [this, sink, run, sha1](const QList<AgentModCompat::PlatformEntry> &entries,
-                                const QString &problem) {
+        [this, sink, run, instanceId, buildResolvedOk, buildNotFound](
+            const QList<AgentModCompat::PlatformEntry> &entries, const QString &problem) {
             if (!runAlive(run)) return;
-            m_active = false;
-            AgentToolResult result;
             const AgentModCompat::PlatformEntry entry =
                 entries.isEmpty() ? AgentModCompat::PlatformEntry{} : entries.constFirst();
             if (!problem.isEmpty() || entry.projectId.isEmpty()) {
-                result.status = AgentToolResult::Status::Error;
-                const QString base =
-                    problem.isEmpty()
-                        ? QCoreApplication::translate(
-                              "AgentModToolEngine",
-                              "Modrinth 没认出这个文件（%1）；不按名字猜项目号。")
-                              .arg(sha1)
-                        : problem;
-                result.summary =
-                    base + QLatin1Char(' ') +
-                    QCoreApplication::translate(
-                        "AgentModToolEngine",
-                        "可用 resources.search 查 source=curseforge 的项目号。");
-                result.error.kind = Agent::ErrorKind::ToolError;
-                result.error.message = result.summary;
-                result.data = QJsonObject{
-                    {QStringLiteral("errorCode"), QStringLiteral("not_found")},
-                    {QStringLiteral("source"),
-                     run.pending.source.isEmpty() ? QStringLiteral("modrinth")
-                                                  : run.pending.source},
-                    {QStringLiteral("platformHint"), QStringLiteral("modrinth_not_found")},
-                    {QStringLiteral("sha1"), sha1},
-                    {QStringLiteral("fileName"), run.pending.wantFileName}};
-                if (sink) sink(run.pending.call, result);
+                // Modrinth 未命中（非网络错误）时自动改走 CurseForge 指纹反查，避免 CurseForge 独占模组盲搜。
+                if (problem.isEmpty() && m_modHost != nullptr &&
+                    m_modHost->supportsCurseForgeFingerprintLookup() &&
+                    !run.pending.resolvedFilePath.isEmpty()) {
+                    QString cfStartProblem;
+                    const bool cfStarted = m_modHost->lookupCurseForgeModFile(
+                        instanceId, run.pending.resolvedFilePath,
+                        [this, sink, run, buildResolvedOk, buildNotFound](
+                            const QList<AgentModCompat::PlatformEntry> &cfEntries,
+                            const QString &cfProblem) {
+                            if (!runAlive(run)) return;
+                            m_active = false;
+                            const AgentModCompat::PlatformEntry cfEntry =
+                                cfEntries.isEmpty() ? AgentModCompat::PlatformEntry{}
+                                                    : cfEntries.constFirst();
+                            if (cfProblem.isEmpty() && !cfEntry.projectId.isEmpty()) {
+                                if (sink) {
+                                    sink(run.pending.call,
+                                         buildResolvedOk(run, cfEntry,
+                                                         QStringLiteral("curseforge"),
+                                                         QStringLiteral("fingerprint")));
+                                }
+                                return;
+                            }
+                            if (sink) {
+                                sink(run.pending.call,
+                                     buildNotFound(run, QStringLiteral("modrinth"),
+                                                   QStringLiteral("modrinth_not_found"), QString()));
+                            }
+                        },
+                        &cfStartProblem);
+                    if (cfStarted) return;
+                }
+                m_active = false;
+                if (sink) {
+                    sink(run.pending.call,
+                         buildNotFound(run,
+                                       run.pending.source.isEmpty() ? QStringLiteral("modrinth")
+                                                                    : run.pending.source,
+                                       QStringLiteral("modrinth_not_found"), problem));
+                }
                 return;
             }
-            result.status = AgentToolResult::Status::Ok;
-            result.summary =
-                QCoreApplication::translate("AgentModToolEngine", "已按哈希认领：%1 → 项目 %2")
-                    .arg(entry.versionNumber, entry.projectId);
-            result.data = QJsonObject{{QStringLiteral("modId"), run.pending.wantModId},
-                                      {QStringLiteral("fileName"), run.pending.wantFileName},
-                                      {QStringLiteral("sha1"), sha1},
-                                      {QStringLiteral("enabled"), run.pending.resolvedEnabled},
-                                      {QStringLiteral("projectId"), entry.projectId},
-                                      {QStringLiteral("versionId"), entry.versionId},
-                                      {QStringLiteral("versionNumber"), entry.versionNumber},
-                                      {QStringLiteral("source"),
-                                       run.pending.source.isEmpty() ? QStringLiteral("modrinth")
-                                                                    : run.pending.source},
-                                      // 这次是按哪一格认上的：顶层 modId、嵌套 JAR 还是 provides。
-                                      {QStringLiteral("matchedVia"), run.pending.matchedVia},
-                                      {QStringLiteral("matchedBy"), QStringLiteral("sha1")}};
-            if (!run.pending.duplicateFiles.isEmpty()) {
-                // 同一个 mod id 还有另外几份启用文件：模型必须看得见，否则会按“只有一个”去修。
-                result.data.insert(QStringLiteral("duplicateFiles"),
-                                   run.pending.duplicateFiles);
-                result.summary += QCoreApplication::translate(
-                                      "AgentModToolEngine", "（另有 %1 份同 id 的启用文件）")
-                                      .arg(run.pending.duplicateFiles.size());
-            }
-            if (sink) sink(run.pending.call, result);
+            m_active = false;
+            const QString sourceName =
+                run.pending.source.isEmpty() ? QStringLiteral("modrinth") : run.pending.source;
+            if (sink) sink(run.pending.call, buildResolvedOk(run, entry, sourceName, QStringLiteral("sha1")));
         },
         &problem);
     if (!started) {

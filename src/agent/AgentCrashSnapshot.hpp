@@ -39,6 +39,15 @@ struct Environment {
     int javaMajor = 0;     ///< 0 = 不知道
 };
 
+struct ModLoadingFailure {
+    QString modId;
+    QString modVersion;
+    QString failureMessage;
+    QString requiredModId;
+    QString requiredRange;
+    QString currentVersion;
+};
+
 struct Parsed {
     QString kind;          ///< crash-report / native-log / game-log
     /// 喂进来的原文（QString 隐式共享，不拷贝）；规则匹配用它，分段事实用它派生。
@@ -49,6 +58,7 @@ struct Parsed {
     QStringList causeChain;///< 顶层 + `Caused by:` 的类型名
     QStringList suspectedMods;  ///< 报告头 `Suspected Mods` 里的 mod id
     QList<ModEntry> modList;
+    QList<ModLoadingFailure> modLoadingFailures;  ///< Forge/NeoForge `-- MOD <id> --` 里的失败条目
     QStringList mixinMods;     ///< `Mixin apply for mod X failed`
     QStringList mixinConfigs;  ///< 文本里点名的 `xxx.mixins.json`
     /// `Invalid paths argument, contained no existing paths: [...]` 里的缺失路径，

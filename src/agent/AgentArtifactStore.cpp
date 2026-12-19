@@ -139,6 +139,63 @@ bool AgentArtifactStore::readModel(const QString &sessionId, const QString &arti
     return true;
 }
 
+bool AgentArtifactStore::searchModel(const QString &sessionId, const QString &artifactId,
+                                     const QString &query, int maxMatches, int contextLines,
+                                     bool caseSensitive, QJsonArray *matches, int *totalLines,
+                                     int *totalChars, QString *problem) {
+    const QString needle = query.trimmed();
+    if (needle.isEmpty() || needle.size() > 200) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentArtifactStore", "artifact 检索关键词无效。");
+        }
+        return false;
+    }
+    QString plain;
+    if (!readEncrypted(sessionId, artifactId, true, &plain, problem)) return false;
+    const int cappedMatches = qBound(1, maxMatches, 50);
+    const int cappedContext = qBound(0, contextLines, 10);
+    const Qt::CaseSensitivity sensitivity =
+        caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+
+    QStringList lines;
+    QList<int> lineOffsets;
+    int pos = 0;
+    while (pos <= plain.size()) {
+        lineOffsets.append(pos);
+        const int nl = plain.indexOf(QLatin1Char('\n'), pos);
+        if (nl < 0) {
+            lines.append(plain.mid(pos));
+            break;
+        }
+        QString line = plain.mid(pos, nl - pos);
+        if (line.endsWith(QLatin1Char('\r'))) line.chop(1);
+        lines.append(line);
+        pos = nl + 1;
+        if (pos == plain.size()) break;
+    }
+    if (totalLines != nullptr) *totalLines = int(lines.size());
+    if (totalChars != nullptr) *totalChars = int(plain.size());
+
+    QJsonArray out;
+    for (int i = 0; i < lines.size() && out.size() < cappedMatches; ++i) {
+        if (!lines.at(i).contains(needle, sensitivity)) continue;
+        const int first = qMax(0, i - cappedContext);
+        const int last = qMin(int(lines.size()) - 1, i + cappedContext);
+        QStringList snippet;
+        for (int j = first; j <= last; ++j) {
+            snippet.append(QStringLiteral("%1: %2").arg(j + 1).arg(lines.at(j).left(500)));
+        }
+        const QString redactedLine = AgentRedaction::redact(lines.at(i).left(500)).text;
+        const QString redactedContext = AgentRedaction::redact(snippet.join(QLatin1Char('\n'))).text;
+        out.append(QJsonObject{{QStringLiteral("line"), i + 1},
+                               {QStringLiteral("offset"), lineOffsets.at(i)},
+                               {QStringLiteral("text"), redactedLine},
+                               {QStringLiteral("context"), redactedContext}});
+    }
+    if (matches != nullptr) *matches = out;
+    return true;
+}
+
 bool AgentArtifactStore::readLocalRaw(const QString &sessionId, const QString &artifactId,
                                       QString *content, QString *problem) {
     QString plain;

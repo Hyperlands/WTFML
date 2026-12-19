@@ -159,6 +159,7 @@ private:
         QString wantModId;        ///< 按 mod id 认（从本地 jar 的 fabric.mod.json）
         QString wantFileName;     ///< 按 mods/ 下的文件名认
         QString resolvedSha1;     ///< invoke 时本地算好的哈希（审批之后直接用它，不再重扫）
+        QString resolvedFilePath; ///< 本机文件路径（CurseForge Murmur2 指纹反查用，不外发）
         bool resolvedEnabled = true;  ///< 认领到的那个文件是否启用（点名 fileName 时可能是禁用的）
         /// 这次是按哪一格认上的：`declared`（顶层 modId）/ `embedded`（嵌套 JAR）/ `provided`。
         QString matchedVia;
