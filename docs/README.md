@@ -26,6 +26,7 @@
 | [HIGH_SPEED_DOWNLOAD.md](features/HIGH_SPEED_DOWNLOAD.md) | 高速下载：暂停/显式继续/跨进程恢复、分段与限速、本机文件复用、速度与剩余时间 |
 | [HUD.md](features/HUD.md) | HUD 小窗形态：打开与切换、胶囊输入条与浮层、实例列表、登录、位置与置顶、托盘与限制 |
 | [MODPACK_IMPORT.md](features/MODPACK_IMPORT.md) | 整合包导入的支持范围与安全边界：声明式启动补丁（GTNH）、MCLib AssetDirector 首启资源预取、缺项报告 |
+| [MULTIPLAYER.md](features/MULTIPLAYER.md) | 联机：Scaffolding 房间码与信息协议、EasyTier 适配、会话状态机、运行时管理与局域网发现；联机界面未实现 |
 | [PRESETS.md](features/PRESETS.md) | 实例预设的使用方式与边界：清单校验、综合预设投影、模组执行保护、查询/确认/恢复 |
 | [INSTANCE_UPGRADE.md](features/INSTANCE_UPGRADE.md) | 实例版本更新：向导、模组适配替换/声明覆盖、两种模组判断分开显示、原地升级与回滚的数据保护 |
 | [JAVA_MANAGEMENT.md](features/JAVA_MANAGEMENT.md) | Java 发现与额外扫描目录、运行时下载来源（Temurin / Zulu / GraalVM CE / EE）、垃圾回收器与 JVM 参数 |

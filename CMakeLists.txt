@@ -296,6 +296,23 @@ set(HEADER_FILES
     ui/AgentApprovalCard.hpp
     ui/AgentMcpPage.hpp
     src/net/HttpClient.hpp
+    src/network/NetworkTypes.hpp
+    src/network/NetworkBackend.hpp
+    src/network/NetworkSecurityPolicy.hpp
+    src/network/NetworkStatusMonitor.hpp
+    src/network/EasyTierBackend.hpp
+    src/network/NetworkRuntimeManager.hpp
+    src/network/NetworkRoomStore.hpp
+    src/network/ScaffoldingCode.hpp
+    src/network/ScaffoldingProtocol.hpp
+    src/network/NetworkServerBridge.hpp
+    src/network/NetworkServerLink.hpp
+    src/network/NetworkManager.hpp
+    src/network/MultiplayerSession.hpp
+    src/network/MultiplayerConfig.hpp
+    src/network/LanDiscovery.hpp
+    src/network/MultiplayerSessionController.hpp
+    src/settings/NetworkSettings.hpp
     src/manage/DroppedResource.hpp
     src/manage/FolderManager.hpp
     src/manage/InstanceFiles.hpp
@@ -702,6 +719,21 @@ set(SOURCE_FILES
     src/controllers/AgentTestLaunchRunner.cpp
     src/controllers/AgentRepairRunner.cpp
     src/net/HttpClient.cpp
+    src/network/NetworkSecurityPolicy.cpp
+    src/network/NetworkStatusMonitor.cpp
+    src/network/EasyTierBackend.cpp
+    src/network/NetworkRuntimeManager.cpp
+    src/network/NetworkRoomStore.cpp
+    src/network/ScaffoldingCode.cpp
+    src/network/ScaffoldingProtocol.cpp
+    src/network/NetworkServerBridge.cpp
+    src/network/NetworkServerLink.cpp
+    src/network/NetworkManager.cpp
+    src/network/MultiplayerSession.cpp
+    src/network/MultiplayerConfig.cpp
+    src/network/LanDiscovery.cpp
+    src/network/MultiplayerSessionController.cpp
+    src/settings/NetworkSettings.cpp
     src/manage/DroppedResource.cpp
     src/manage/FolderManager.cpp
     src/manage/InstanceFiles.cpp

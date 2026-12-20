@@ -2279,6 +2279,9 @@ void runFolderRemovalTests();
 
 void runToolboxExtraTests();
 
+// 联机兼容层：状态机、安全策略与 EasyTier 输出解析（verify_network）。
+void runNetworkTests();
+
 // ---------------------------------------------------------------------------
 // ZA–ZC. 微软登录：构建配置、刷新策略、设备代码流程（申请代码 / 轮询 / 失败分类 / 取消）。
 //

@@ -211,6 +211,15 @@ inline QString agentWorkspacesDir() {
     return launcherCacheDir() + QStringLiteral("/agent-workspaces");
 }
 
+/// 联机数据根：<当前游戏目录>/versions/.wtfml/network。
+inline QString networkDataDir() { return launcherGameDataDir() + QStringLiteral("/network"); }
+inline QString networkRoomsDir() { return networkDataDir() + QStringLiteral("/rooms"); }
+inline QString networkLogsDir() { return networkDataDir() + QStringLiteral("/logs"); }
+inline QString networkProfilesDir() { return networkDataDir() + QStringLiteral("/profiles"); }
+
+/// 联机运行时：<游戏目录>/versions/.wtfml/cache/network-runtime/easytier。
+inline QString networkRuntimeDir() { return launcherCacheDir() + QStringLiteral("/network-runtime/easytier"); }
+
 /// 已安装版本的根目录：<数据目录>/versions
 inline QString versionsDir() { return minecraftDir() + QStringLiteral("/versions"); }
 

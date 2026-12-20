@@ -203,6 +203,16 @@ wtfml_core_compile(verify_activity)
 list(APPEND WTFML_CORE_MODULE_TARGETS verify_activity)
 wtfml_add_test(NAME wtfml.core-activity COMMAND verify_activity)
 set_tests_properties(wtfml.core-activity PROPERTIES LABELS "core;core-activity;ci-core" TIMEOUT 900 RUN_SERIAL TRUE)
+add_library(core_cases_network OBJECT
+ core_modules/NetworkTests.cpp
+)
+wtfml_core_compile(core_cases_network)
+list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_network>)
+add_executable(verify_network core_modules/network_main.cpp $<TARGET_OBJECTS:core_cases_network>)
+wtfml_core_compile(verify_network)
+list(APPEND WTFML_CORE_MODULE_TARGETS verify_network)
+wtfml_add_test(NAME wtfml.core-network COMMAND verify_network)
+set_tests_properties(wtfml.core-network PROPERTIES LABELS "core;core-network;ci-core" TIMEOUT 900 RUN_SERIAL TRUE)
 add_library(core_cases_presets OBJECT
  core_modules/PresetCompatibilityTests.cpp
  core_modules/PresetStressTests.cpp

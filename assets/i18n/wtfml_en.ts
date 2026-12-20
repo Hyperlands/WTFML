@@ -902,7 +902,7 @@ The current account's sign-in credentials were kept.</translation>
         </message>
         <message>
             <source>剪贴板里有图片来自网页，读不到。请把图片存成文件后拖进来，或用截图工具复制。</source>
-            <translation>Some images on the clipboard come from a web page and can't be read. Save them as files and drag them in, or copy them with a screenshot tool.</translation>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -1566,6 +1566,13 @@ This server runs with your Windows user privileges and can access local files an
         </message>
     </context>
     <context>
+        <name>AgentDiagnosticProjection</name>
+        <message>
+            <source>加载器 profile 这一趟没有核对（推不出可核对的坐标）；profile.ok=true 只表示没发现问题，不表示档案已核对。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentEgressPolicy</name>
         <message>
             <source>禁止读取和发送凭据文件或凭据存储。</source>
@@ -1645,6 +1652,14 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>计划已连续 %1 次未通过本地校验，不再接受重新提交。请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。</source>
             <translation>The plan has failed local validation %1 times in a row; resubmission is no longer accepted. Gather more information with read-only tools first; when you can't continue, call workflow.reportBlocked to state what's missing.</translation>
+        </message>
+        <message>
+            <source>参数 %1 是 $from 占位符（%2）。占位符只在计划步骤里由启动器解析，直接调用请填上一步结果里的具体值，或把这次调用写成计划步骤。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>填具体值后重新调用；不要原样重试占位符。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>参数无效：%1</source>
@@ -2041,6 +2056,10 @@ This server runs with your Windows user privileges and can access local files an
     <context>
         <name>AgentLauncherHost</name>
         <message>
+            <source>当前宿主不支持读取类路径。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>当前宿主不支持选择 Java。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2118,6 +2137,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>mods 目录不存在。</source>
             <translation>mods folder doesn't exist.</translation>
+        </message>
+        <message>
+            <source>读不到实例的版本 json，无法列出类路径。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>该实例没有 mods 目录。</source>
@@ -2359,6 +2382,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Integrity check</translation>
         </message>
         <message>
+            <source>类路径检查</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>列模组</source>
             <translation>List mods</translation>
         </message>
@@ -2583,6 +2610,14 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Full crash report</translation>
         </message>
         <message>
+            <source>类路径 %1 个条目都在盘上</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>类路径 %1 个条目里 %2 个不在盘上</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>模组概况</source>
             <translation>Mod summary</translation>
         </message>
@@ -2755,6 +2790,30 @@ This server runs with your Windows user privileges and can access local files an
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>实例版本 json 缺失或打不开，无法核对加载器档案。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例没有安装加载器（原版）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器档案不完整：实例是扁平目录，但版本 json 里认不出加载器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器档案缺失：实例挂在 %1 上，但目标加载器目录或档案不在了。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器档案在，但读不到版本号，无法与期望版本 %1 核对。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器档案在，但版本不符：当前 %1 %2，期望 %3。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>只恢复记录里那几份文件（版本 json、wtfml.meta、客户端 jar）；新装的加载器目录、libraries、存档与模组都不动。</source>
             <translation>Only restores the files recorded in the snapshot (version JSON, wtfml.meta, client JAR); newly installed loader folders, libraries, worlds, and mods stay untouched.</translation>
         </message>
@@ -2813,10 +2872,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>实例自带加载器（扁平目录）：%1 %2</source>
             <translation>Instance has a built-in loader (flat folder): %1 %2</translation>
-        </message>
-        <message>
-            <source>实例没有可用的加载器目录（原版或目录丢失）</source>
-            <translation>The instance has no usable loader folder (vanilla, or the folder is gone)</translation>
         </message>
         <message>
             <source>这个实例没有可回滚的加载器改动。</source>
@@ -3087,6 +3142,10 @@ Location: %4
         <message>
             <source>已装好加载器 %1 %2；要用它请再调 loader.attach。</source>
             <translation>Loader %1 %2 is installed; call loader.attach to start using it.</translation>
+        </message>
+        <message>
+            <source>loader.attach（同版本 attach 是空操作；要重建档案得装不同版本再 attach）</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>已经恢复过了（状态一致，无需再改）。</source>
@@ -4356,6 +4415,10 @@ Location: %4
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>；保留本事务已改过的 %1 个同 mod id 前置文件（skippedDependencies）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>核心文件修复失败。</source>
             <translation>Couldn't repair game core files.</translation>
         </message>
@@ -4460,6 +4523,10 @@ Location: %4
             <translation>Available versions: %1 (%2 on this page). Pick a versionId and pass it to mods.installFix.</translation>
         </message>
         <message>
+            <source>%1 找不到该项目，请核对 projectId，且勿使用 versionId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法开始查询版本列表。</source>
             <translation>Can't start the version list lookup.</translation>
         </message>
@@ -4480,12 +4547,12 @@ Location: %4
             <translation>Modrinth didn't recognize this file (%1); project IDs aren't guessed from names.</translation>
         </message>
         <message>
-            <source>已按哈希认领：%1 → 项目 %2</source>
-            <translation>Identified by hash: %1 → project %2</translation>
+            <source>可用 resources.search 查 source=curseforge 的项目号。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 找不到该项目，请核对 projectId，且勿使用 versionId。</source>
-            <translation type="unfinished"></translation>
+            <source>已按哈希认领：%1 → 项目 %2</source>
+            <translation>Identified by hash: %1 → project %2</translation>
         </message>
         <message>
             <source>（另有 %1 份同 id 的启用文件）</source>
@@ -4493,10 +4560,6 @@ Location: %4
         </message>
         <message>
             <source>CurseForge 指纹库没认出这个文件（%1）；不按名字猜项目号。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>可用 resources.search 查 source=curseforge 的项目号。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -6615,6 +6678,14 @@ Start a new chat for each separate problem.</translation>
             <translation>%1 references unknown tool %2.</translation>
         </message>
         <message>
+            <source>最接近的合法工具名：%1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>工具内部名用点号写法（例如 %1），不是下划线写法。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1 不能为工作流工具本身。</source>
             <translation>%1 cannot be a workflow tool.</translation>
         </message>
@@ -6635,14 +6706,6 @@ Start a new chat for each separate problem.</translation>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>只能引用索引 0–%1，可用 step:&lt;索引&gt;.result.data.&lt;字段&gt;。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前步骤没有可引用的前序步骤，可用 step:&lt;索引&gt;.result.data.&lt;字段&gt;。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>%1 的参数 %2 引用了第 %3 步（或更后），只能引用前序步骤。</source>
             <translation>In %1, argument %2 references step %3 or a later step; only earlier steps can be referenced.</translation>
         </message>
@@ -6659,12 +6722,40 @@ Start a new chat for each separate problem.</translation>
             <translation>Reason for %1 is too long (max %2 characters).</translation>
         </message>
         <message>
+            <source>验证修复结果</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划须至少包含一个验证步：某一步写 `"verify": true`，或直接用 repair.verify / instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，没有任何一步能观测修好没有。可直接复制到 planSteps 的修正模板：%1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>计划缺少目标：顶层 `goal`（≤ %1 字）没有写。整个参数是 {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}；`goal` 与 `steps` 平级。</source>
             <translation>Plan is missing a goal: top-level `goal` (≤ %1 characters) wasn't provided. The full argument shape is {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}; `goal` is at the same level as `steps`.</translation>
         </message>
         <message>
             <source>计划目标过长（上限 %1 字）。</source>
             <translation>Plan goal is too long (max %1 characters).</translation>
+        </message>
+        <message>
+            <source>自动补上的验证步</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>…（共 %1 步）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>第 %1 步 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划仍有 %1 步未执行（已完成 %2 步：%3；还差：%4）。直接调用成功不算计划步骤，须按计划顺序补齐；无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>本次处置从崩溃开始：收尾前先调用 diagnostics.crash 或 diagnostics.crashSnapshot 拿到现场。</source>
@@ -6675,12 +6766,16 @@ Start a new chat for each separate problem.</translation>
             <translation>%1 is marked for verification, but it's a write action.</translation>
         </message>
         <message>
-            <source>计划未包含任何修复步骤，不能仅包含只读步骤。</source>
-            <translation>Plan must include at least one repair step, not only read-only steps.</translation>
+            <source>合法引用范围是索引 0–%1。把 %2 的 %3 改成 {"$from":"%4"} 再提交。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>计划须至少包含一个验证步：某一步写 `"verify": true`，或直接用 repair.verify / instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，没有任何一步能观测修好没有。</source>
-            <translation>The plan needs at least one verification step: set `"verify": true` on a step, or use repair.verify / instance.testLaunch directly (both count as verification). Every step in this plan is a write, so nothing would observe whether the fix works.</translation>
+            <source>当前步骤没有可引用的前序步骤，不能使用 $from；删掉这个字段，改成具体值。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划未包含任何修复步骤，不能仅包含只读步骤。</source>
+            <translation>Plan must include at least one repair step, not only read-only steps.</translation>
         </message>
         <message>
             <source>现在不能改计划：只有已批准、还没收尾的计划才能改剩下的步骤。</source>
@@ -6711,10 +6806,6 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>修复计划尚未通过审批。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
             <translation>Repair plan isn't approved. When you can't continue, call workflow.reportBlocked first and state why.</translation>
-        </message>
-        <message>
-            <source>计划仍有 %1 步未执行。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
-            <translation>%1 plan steps haven't run. When you can't continue, call workflow.reportBlocked first and state why.</translation>
         </message>
         <message>
             <source>未执行验证步，不能标记完成。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
@@ -8141,10 +8232,6 @@ Sign in with an account that owns the game and has a profile.</translation>
             <translation>The auth server didn't provide a signing public key and can't be used.</translation>
         </message>
         <message>
-            <source>该认证服务器未声明 %1，本启动器暂不支持。</source>
-            <translation>This auth server doesn't declare %1 and isn't supported.</translation>
-        </message>
-        <message>
             <source>连不上认证服务器：%1</source>
             <translation>Can't connect to the auth server: %1</translation>
         </message>
@@ -8228,16 +8315,16 @@ Sign in with an account that owns the game and has a profile.</translation>
     <context>
         <name>AuthlibLoginPrompt</name>
         <message>
-            <source>该服务器未声明 Mojang 反特性检查。继续登录会让 authlib-injector 接管部分 Mojang 权限查询，请只在你信任该服务器时继续。</source>
-            <translation>This server doesn't declare Mojang anti-features. Continuing lets authlib-injector handle some Mojang permission checks locally. Continue only if you trust this server.</translation>
-        </message>
-        <message>
             <source>服务器：%1
 %2
 确认无误后再点一次「%3」。</source>
             <translation>Server: %1
 %2
 Verify the address, then click "%3" again.</translation>
+        </message>
+        <message>
+            <source>该服务器未声明 Mojang 反特性检查。继续登录会让 authlib-injector 接管部分 Mojang 权限查询，请只在你信任该服务器时继续。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>请填写认证服务器地址。</source>
@@ -8273,7 +8360,7 @@ Verify the address, then click "%3" again.</translation>
         </message>
         <message>
             <source>支持 Yggdrasil / authlib-injector 认证服务器。未声明 Mojang 反特性检查的服务器会在确认时提示风险；第三方账号不能用于正版验证服务器或 Realms。</source>
-            <translation>Yggdrasil / authlib-injector auth servers are supported. Servers without the Mojang anti-features declaration show a warning before sign-in. Third-party accounts can't join online-mode servers or Realms.</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>登录</source>
@@ -22472,15 +22559,15 @@ Exit details: %4
         <name>MainWindowDownloadPage</name>
         <message>
             <source>上一页</source>
-            <translation>Previous page</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>第 1 页</source>
-            <translation>Page 1</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>下一页</source>
-            <translation>Next page</translation>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -26094,6 +26181,632 @@ How to complete: Open the project page above, find the file matching the game ve
         <message>
             <source>无法读取 servers.dat：%1</source>
             <translation>Can't read servers.dat: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>Network</name>
+        <message>
+            <source>尚未启动</source>
+            <translation>Not started</translation>
+        </message>
+        <message>
+            <source>已经有一个联机引擎在运行</source>
+            <translation>A multiplayer engine is already running</translation>
+        </message>
+        <message>
+            <source>找不到 EasyTier 程序：%1</source>
+            <translation>EasyTier program not found: %1</translation>
+        </message>
+        <message>
+            <source>联机运行时目录不可用：%1</source>
+            <translation>Multiplayer runtime directory is unavailable: %1</translation>
+        </message>
+        <message>
+            <source>正在启动联机引擎</source>
+            <translation>Starting the multiplayer engine</translation>
+        </message>
+        <message>
+            <source>房间配置写入失败</source>
+            <translation>Could not write the room configuration</translation>
+        </message>
+        <message>
+            <source>联机引擎启动超时：%1</source>
+            <translation>Multiplayer engine start timed out: %1</translation>
+        </message>
+        <message>
+            <source>引擎已启动，等本机 RPC 就绪</source>
+            <translation>Engine started; waiting for the local RPC</translation>
+        </message>
+        <message>
+            <source>已启动 EasyTier（PID %1，RPC 127.0.0.1:%2）</source>
+            <translation>EasyTier started (PID %1, RPC 127.0.0.1:%2)</translation>
+        </message>
+        <message>
+            <source>正在停止联机引擎</source>
+            <translation>Stopping the multiplayer engine</translation>
+        </message>
+        <message>
+            <source>已停止</source>
+            <translation>Stopped</translation>
+        </message>
+        <message>
+            <source>房间凭据强度不足，拒绝写入配置</source>
+            <translation>Room credential is too weak; refusing to write the configuration</translation>
+        </message>
+        <message>
+            <source>房间配置写入失败：%1</source>
+            <translation>Could not write the room configuration: %1</translation>
+        </message>
+        <message>
+            <source>RPC 端口未分配</source>
+            <translation>No RPC port assigned</translation>
+        </message>
+        <message>
+            <source>RPC 返回无法识别</source>
+            <translation>RPC response could not be recognized</translation>
+        </message>
+        <message>
+            <source>RPC 请求失败：%1</source>
+            <translation>RPC request failed: %1</translation>
+        </message>
+        <message>
+            <source>无法读取联机节点状态</source>
+            <translation>Could not read the multiplayer node status</translation>
+        </message>
+        <message>
+            <source>easytier-cli 查询超时</source>
+            <translation>easytier-cli query timed out</translation>
+        </message>
+        <message>
+            <source>联机引擎的本机 RPC 未就绪：%1</source>
+            <translation>The multiplayer engine's local RPC is not ready: %1</translation>
+        </message>
+        <message>
+            <source>RPC 返回不是 JSON 对象</source>
+            <translation>RPC response is not a JSON object</translation>
+        </message>
+        <message>
+            <source>easytier-cli 退出码 %1</source>
+            <translation>easytier-cli exited with code %1</translation>
+        </message>
+        <message>
+            <source>easytier-cli 没有返回节点</source>
+            <translation>easytier-cli returned no peers</translation>
+        </message>
+        <message>
+            <source>联机引擎异常退出（退出码 %1）</source>
+            <translation>Multiplayer engine crashed (exit code %1)</translation>
+        </message>
+        <message>
+            <source>联机引擎退出（退出码 %1）</source>
+            <translation>Multiplayer engine exited (exit code %1)</translation>
+        </message>
+        <message>
+            <source>联机引擎程序无法启动：%1</source>
+            <translation>Multiplayer engine program could not start: %1</translation>
+        </message>
+        <message>
+            <source>联机引擎出错：%1</source>
+            <translation>Multiplayer engine error: %1</translation>
+        </message>
+        <message>
+            <source>RPC 返回里没有可识别字段</source>
+            <translation>RPC response has no recognizable fields</translation>
+        </message>
+        <message>
+            <source>局域网消息里没有端口</source>
+            <translation>The LAN message has no port</translation>
+        </message>
+        <message>
+            <source>局域网消息里的端口不合法</source>
+            <translation>The LAN message has an invalid port</translation>
+        </message>
+        <message>
+            <source>无法监听局域网广播：%1</source>
+            <translation>Could not listen for LAN broadcasts: %1</translation>
+        </message>
+        <message>
+            <source>本机映射端口无效</source>
+            <translation>The local mapped port is invalid</translation>
+        </message>
+        <message>
+            <source>组件没有下载完成，重新安装一次联机组件。</source>
+            <translation>The component was not downloaded completely; install the multiplayer component again.</translation>
+        </message>
+        <message>
+            <source>下载的文件不完整，换一个网络环境重新下载。</source>
+            <translation>The downloaded file is incomplete; download it again on another network.</translation>
+        </message>
+        <message>
+            <source>组件被安全软件或权限拦住了，允许它运行后再试。</source>
+            <translation>Security software or permissions blocked the component; allow it to run and try again.</translation>
+        </message>
+        <message>
+            <source>检查邀请码是否完整；`U/` 后面应有四组字符。</source>
+            <translation>Check that the invite code is complete; four groups follow U/.</translation>
+        </message>
+        <message>
+            <source>房间已关闭或邀请码被重置，请向房主确认。</source>
+            <translation>The room is closed or the invite code was reset; ask the host.</translation>
+        </message>
+        <message>
+            <source>房间人数已满，请房主调大上限或稍后再进。</source>
+            <translation>The room is full; ask the host to raise the limit or try later.</translation>
+        </message>
+        <message>
+            <source>房主拒绝了这次加入；可以请房主重新批准。</source>
+            <translation>The host declined this join request; ask the host to approve again.</translation>
+        </message>
+        <message>
+            <source>房主把这部设备移出了房间，请联系房主。</source>
+            <translation>The host removed this device from the room; contact the host.</translation>
+        </message>
+        <message>
+            <source>没有找到房主。确认双方使用的是同一个发现节点，或让房主把节点填进设置。</source>
+            <translation>The host was not found. Make sure both sides use the same discovery node, or ask the host to set it in Settings.</translation>
+        </message>
+        <message>
+            <source>找到了房主但双方网络无法直连。可以换一个网络，或换一个人当房主。</source>
+            <translation>The host was found but the two networks cannot connect directly. Try another network, or let someone else host.</translation>
+        </message>
+        <message>
+            <source>连接房主超时。检查网络后重试。</source>
+            <translation>Timed out connecting to the host. Check the network and try again.</translation>
+        </message>
+        <message>
+            <source>发现节点不可达。换成自动节点或换一个自定义节点。</source>
+            <translation>The discovery node is unreachable. Switch to automatic or another custom node.</translation>
+        </message>
+        <message>
+            <source>本机端口被占用了，换一个端口或关掉占用它的程序。</source>
+            <translation>The local port is in use; pick another port or close the program using it.</translation>
+        </message>
+        <message>
+            <source>这个端口上没有服务在监听，确认服务端已经启动。</source>
+            <translation>Nothing is listening on this port; make sure the server is running.</translation>
+        </message>
+        <message>
+            <source>虚拟网卡没有创建成功；以管理员身份运行启动器，或检查网络驱动。</source>
+            <translation>The virtual network adapter could not be created; run the launcher as administrator or check the network driver.</translation>
+        </message>
+        <message>
+            <source>共享的世界或服务端已经不在了，房间会自动关闭。</source>
+            <translation>The shared world or server is gone; the room will close automatically.</translation>
+        </message>
+        <message>
+            <source>出现了未归类的问题，导出联机日志后反馈。</source>
+            <translation>Something unexpected happened; export the multiplayer log and report it.</translation>
+        </message>
+        <message>
+            <source>本机没有可用的联机信息端口</source>
+            <translation>No local port is available for the multiplayer information service</translation>
+        </message>
+        <message>
+            <source>房主名不能为空</source>
+            <translation>Host name must not be empty</translation>
+        </message>
+        <message>
+            <source>房间不存在或已撤销：%1</source>
+            <translation>Room does not exist or was revoked: %1</translation>
+        </message>
+        <message>
+            <source>加入方不能创建房间邀请码</source>
+            <translation>A guest cannot create a room invite code</translation>
+        </message>
+        <message>
+            <source>房间不存在或不能重置：%1</source>
+            <translation>Room does not exist or cannot be reset: %1</translation>
+        </message>
+        <message>
+            <source>房主</source>
+            <translation>Host</translation>
+        </message>
+        <message>
+            <source>没有可用的联机后端</source>
+            <translation>No multiplayer backend is available</translation>
+        </message>
+        <message>
+            <source>联机运行时还没有安装</source>
+            <translation>The multiplayer runtime is not installed yet</translation>
+        </message>
+        <message>
+            <source>成员加入：%1（%2）</source>
+            <translation>Member joined: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>联机信息接口失败：%1 %2</source>
+            <translation>Multiplayer information service failed: %1 %2</translation>
+        </message>
+        <message>
+            <source>已经有一个房间在运行</source>
+            <translation>A room is already running</translation>
+        </message>
+        <message>
+            <source>当前没有正在运行的房间</source>
+            <translation>No room is currently running</translation>
+        </message>
+        <message>
+            <source>房间数据写入失败：%1</source>
+            <translation>Could not write room data: %1</translation>
+        </message>
+        <message>
+            <source>房间数据文件过大，已拒绝读取</source>
+            <translation>Room data file is too large; it was not read</translation>
+        </message>
+        <message>
+            <source>房间数据读取失败：%1</source>
+            <translation>Could not read room data: %1</translation>
+        </message>
+        <message>
+            <source>房间数据格式不对：%1</source>
+            <translation>Room data is malformed: %1</translation>
+        </message>
+        <message>
+            <source>房间目录不可用：%1</source>
+            <translation>Room directory is unavailable: %1</translation>
+        </message>
+        <message>
+            <source>房间凭据或房间数据不合法，未写入明文</source>
+            <translation>Room credential or room data is invalid; nothing was written in plain text</translation>
+        </message>
+        <message>
+            <source>房间标识或网络名不能为空</source>
+            <translation>Room id and network name must not be empty</translation>
+        </message>
+        <message>
+            <source>房间不存在：%1</source>
+            <translation>Room not found: %1</translation>
+        </message>
+        <message>
+            <source>邀请码有效期必须是正数</source>
+            <translation>Invite lifetime must be a positive number</translation>
+        </message>
+        <message>
+            <source>邀请码已撤销</source>
+            <translation>Invite code was revoked</translation>
+        </message>
+        <message>
+            <source>邀请码已过期</source>
+            <translation>Invite code has expired</translation>
+        </message>
+        <message>
+            <source>房间不存在或已撤销</source>
+            <translation>Room does not exist or was revoked</translation>
+        </message>
+        <message>
+            <source>邀请码无效</source>
+            <translation>Invite code is invalid</translation>
+        </message>
+        <message>
+            <source>版本号不合法</source>
+            <translation>Invalid version number</translation>
+        </message>
+        <message>
+            <source>该版本没有安装，或校验信息缺失</source>
+            <translation>This version is not installed, or its verification record is missing</translation>
+        </message>
+        <message>
+            <source>还没有可用的联机运行时</source>
+            <translation>No multiplayer runtime is available yet</translation>
+        </message>
+        <message>
+            <source>校验值不是 64 位十六进制</source>
+            <translation>Checksum is not a 64-character hexadecimal value</translation>
+        </message>
+        <message>
+            <source>只接受 https 下载地址</source>
+            <translation>Only https download addresses are accepted</translation>
+        </message>
+        <message>
+            <source>下载地址不能带用户名</source>
+            <translation>Download address must not contain a user name</translation>
+        </message>
+        <message>
+            <source>下载地址不在可信主机列表</source>
+            <translation>Download address is not on the trusted host list</translation>
+        </message>
+        <message>
+            <source>下载的运行时包不存在：%1</source>
+            <translation>The runtime package does not exist: %1</translation>
+        </message>
+        <message>
+            <source>运行时包校验失败，已丢弃</source>
+            <translation>Runtime package checksum failed; it was discarded</translation>
+        </message>
+        <message>
+            <source>运行时目录不可用：%1</source>
+            <translation>Runtime directory is unavailable: %1</translation>
+        </message>
+        <message>
+            <source>无法创建暂存目录</source>
+            <translation>Could not create the staging directory</translation>
+        </message>
+        <message>
+            <source>运行时包解压失败：%1</source>
+            <translation>Could not extract the runtime package: %1</translation>
+        </message>
+        <message>
+            <source>运行时包里没有 %1</source>
+            <translation>The runtime package does not contain %1</translation>
+        </message>
+        <message>
+            <source>无法设置联机运行时的执行权限</source>
+            <translation>Could not make the multiplayer runtime executable</translation>
+        </message>
+        <message>
+            <source>无法写入运行时校验记录</source>
+            <translation>Could not write the runtime verification record</translation>
+        </message>
+        <message>
+            <source>无法替换已有的运行时版本</source>
+            <translation>Could not replace the existing runtime version</translation>
+        </message>
+        <message>
+            <source>运行时发布失败</source>
+            <translation>Could not publish the runtime</translation>
+        </message>
+        <message>
+            <source>无法写入当前版本指针</source>
+            <translation>Could not write the current version pointer</translation>
+        </message>
+        <message>
+            <source>没有可用的下载器</source>
+            <translation>No downloader is available</translation>
+        </message>
+        <message>
+            <source>无法创建下载暂存目录</source>
+            <translation>Could not create the download staging directory</translation>
+        </message>
+        <message>
+            <source>下载大小与清单不符</source>
+            <translation>Download size does not match the manifest</translation>
+        </message>
+        <message>
+            <source>没有可以回滚的旧版本</source>
+            <translation>No older version is available to roll back to</translation>
+        </message>
+        <message>
+            <source>当前已经是最旧版本，没有可回滚的目标</source>
+            <translation>The current version is already the oldest; nothing to roll back to</translation>
+        </message>
+        <message>
+            <source>本机没有可用的回环端口：%1</source>
+            <translation>No loopback port available: %1</translation>
+        </message>
+        <message>
+            <source>本机没有可用的 UDP 端口：%1</source>
+            <translation>No UDP port available: %1</translation>
+        </message>
+        <message>
+            <source>服务端目录为空</source>
+            <translation>Server directory is empty</translation>
+        </message>
+        <message>
+            <source>读不到服务端配置：%1</source>
+            <translation>Could not read the server configuration: %1</translation>
+        </message>
+        <message>
+            <source>服务端配置里没有可用的 server-port</source>
+            <translation>The server configuration has no usable server-port</translation>
+        </message>
+        <message>
+            <source>引擎报告失败</source>
+            <translation>Engine reported a failure</translation>
+        </message>
+        <message>
+            <source>引擎进程不在</source>
+            <translation>Engine process is not running</translation>
+        </message>
+        <message>
+            <source>等本机 RPC 就绪</source>
+            <translation>Waiting for the local RPC</translation>
+        </message>
+        <message>
+            <source>等虚拟网络就绪</source>
+            <translation>Waiting for the virtual network</translation>
+        </message>
+        <message>
+            <source>节点经中继转发，没有 P2P 直连</source>
+            <translation>Peers are forwarded through a relay; no direct P2P path</translation>
+        </message>
+        <message>
+            <source>%1 个节点，其中 %2 个 P2P 直连</source>
+            <translation>Peers: %1, %2 connected directly over P2P</translation>
+        </message>
+        <message>
+            <source>%1 个节点在线，还没有 P2P 直连</source>
+            <translation>Peers online: %1; no direct P2P path yet</translation>
+        </message>
+        <message>
+            <source>虚拟网络就绪，等待好友加入</source>
+            <translation>Virtual network ready; waiting for friends to join</translation>
+        </message>
+        <message>
+            <source>%1（从 %2 跳过非法迁移到 %3）</source>
+            <translation>%1 (illegal transition from %2 to %3)</translation>
+        </message>
+    </context>
+    <context>
+        <name>Network::MultiplayerSessionController</name>
+        <message>
+            <source>运行时管理器不可用</source>
+            <translation>The runtime manager is unavailable</translation>
+        </message>
+        <message>
+            <source>组件安装失败</source>
+            <translation>Component installation failed</translation>
+        </message>
+        <message>
+            <source>组件已就绪</source>
+            <translation>The component is ready</translation>
+        </message>
+        <message>
+            <source>联机组件还没有安装</source>
+            <translation>The multiplayer component is not installed yet</translation>
+        </message>
+        <message>
+            <source>联机管理器不可用</source>
+            <translation>The multiplayer manager is unavailable</translation>
+        </message>
+        <message>
+            <source>建房失败</source>
+            <translation>Could not create the room</translation>
+        </message>
+        <message>
+            <source>正在准备网络</source>
+            <translation>Preparing the network</translation>
+        </message>
+        <message>
+            <source>无法监听局域网世界：%1</source>
+            <translation>Could not watch for LAN worlds: %1</translation>
+        </message>
+        <message>
+            <source>端口必须大于 1024</source>
+            <translation>The port must be greater than 1024</translation>
+        </message>
+        <message>
+            <source>端口已确定</source>
+            <translation>Port confirmed</translation>
+        </message>
+        <message>
+            <source>加入失败</source>
+            <translation>Could not join the room</translation>
+        </message>
+        <message>
+            <source>正在连接房主</source>
+            <translation>Connecting to the host</translation>
+        </message>
+        <message>
+            <source>请先关闭房间再重置邀请码</source>
+            <translation>Close the room before resetting the invite code</translation>
+        </message>
+        <message>
+            <source>重试建房</source>
+            <translation>Retrying room creation</translation>
+        </message>
+        <message>
+            <source>重试加入</source>
+            <translation>Retrying join</translation>
+        </message>
+        <message>
+            <source>已重新连接</source>
+            <translation>Reconnected</translation>
+        </message>
+        <message>
+            <source>重连失败</source>
+            <translation>Reconnect failed</translation>
+        </message>
+        <message>
+            <source>已回到空闲页</source>
+            <translation>Back to idle</translation>
+        </message>
+        <message>
+            <source>网络已就绪</source>
+            <translation>Network ready</translation>
+        </message>
+        <message>
+            <source>等待局域网世界</source>
+            <translation>Waiting for a LAN world</translation>
+        </message>
+        <message>
+            <source>已加入房间</source>
+            <translation>Joined the room</translation>
+        </message>
+        <message>
+            <source>联机引擎失败</source>
+            <translation>The multiplayer engine failed</translation>
+        </message>
+        <message>
+            <source>本机没有可用的回环映射端口</source>
+            <translation>No local loopback port is available for mapping</translation>
+        </message>
+        <message>
+            <source>重启联机引擎失败</source>
+            <translation>Could not restart the multiplayer engine</translation>
+        </message>
+        <message>
+            <source>WTFML 联机房间</source>
+            <translation>WTFML room</translation>
+        </message>
+        <message>
+            <source>无法广播局域网世界：%1</source>
+            <translation>Could not broadcast the LAN world: %1</translation>
+        </message>
+        <message>
+            <source>忽略非法状态迁移：%1 → %2</source>
+            <translation>Ignored an illegal state transition: %1 -&gt; %2</translation>
+        </message>
+        <message>
+            <source>导出目录为空</source>
+            <translation>The export directory is empty</translation>
+        </message>
+        <message>
+            <source>导出目录不可用：%1</source>
+            <translation>The export directory is unavailable: %1</translation>
+        </message>
+        <message>
+            <source>日志写入失败：%1</source>
+            <translation>Could not write the log: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>Network::ScaffoldingCode</name>
+        <message>
+            <source>房间码生成失败</source>
+            <translation>Could not generate a room code</translation>
+        </message>
+        <message>
+            <source>邀请码应以 U/ 开头</source>
+            <translation>Invite code should start with U/</translation>
+        </message>
+        <message>
+            <source>邀请码长度不对</source>
+            <translation>Invite code length is invalid</translation>
+        </message>
+        <message>
+            <source>邀请码里有不认识的字符</source>
+            <translation>Invite code contains unknown characters</translation>
+        </message>
+        <message>
+            <source>邀请码校验失败，可能抄错了</source>
+            <translation>Invite code check failed; it may have been copied incorrectly</translation>
+        </message>
+    </context>
+    <context>
+        <name>Network::ScaffoldingInfoClient</name>
+        <message>
+            <source>房主地址或端口无效</source>
+            <translation>Host address or port is invalid</translation>
+        </message>
+        <message>
+            <source>连接房主超时，可能网络无法直连</source>
+            <translation>Timed out reaching the host; a direct connection may be impossible</translation>
+        </message>
+        <message>
+            <source>房主接口返回了错误状态</source>
+            <translation>The host service returned an error status</translation>
+        </message>
+    </context>
+    <context>
+        <name>Network::ScaffoldingInfoServer</name>
+        <message>
+            <source>联机信息接口无法监听：%1</source>
+            <translation>Could not listen for the multiplayer information service: %1</translation>
+        </message>
+        <message>
+            <source>未知的请求类型</source>
+            <translation>Unknown request type</translation>
+        </message>
+    </context>
+    <context>
+        <name>Network::ScaffoldingProtocol</name>
+        <message>
+            <source>请求体过大</source>
+            <translation>Request body is too large</translation>
+        </message>
+        <message>
+            <source>响应体过大</source>
+            <translation>Response body is too large</translation>
         </message>
     </context>
     <context>
@@ -34012,20 +34725,20 @@ Wait a minute or two and retry.</translation>
     <context>
         <name>ResourceSearchController</name>
         <message>
-            <source>下一页</source>
-            <translation>Next page</translation>
-        </message>
-        <message>
             <source>正在加载第 %1 页…</source>
-            <translation>Loading page %1…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>第 %1 页</source>
-            <translation>Page %1</translation>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下一页</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>重试下一页</source>
-            <translation>Retry next page</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>搜索%1失败：%2</source>
@@ -35639,18 +36352,6 @@ Close the app using the port, or change the port in General.</translation>
     <context>
         <name>ServerRun::ServerProcess</name>
         <message>
-            <source>无法启动服务端后台进程。</source>
-            <translation>Could not start the server's background process.</translation>
-        </message>
-        <message>
-            <source>无法连接服务端后台控制台。</source>
-            <translation>Could not connect to the server's background console.</translation>
-        </message>
-        <message>
-            <source>无法向服务端发送停止命令。</source>
-            <translation>Could not send the stop command to the server.</translation>
-        </message>
-        <message>
             <source>服务端进程未启动（%1）。请检查 Java 设置。</source>
             <translation>Server process didn't start (%1). Check Java settings.</translation>
         </message>
@@ -35669,6 +36370,18 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务端使用的 Java 版本过旧，已停止失败的启动；请选择匹配的 Java 后重试。</source>
             <translation>Server Java version is too old; stopped failed launch. Select a compatible Java and retry.</translation>
+        </message>
+        <message>
+            <source>无法启动服务端后台进程。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法连接服务端后台控制台。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法向服务端发送停止命令。</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -37968,7 +38681,7 @@ Close the app using the port, or change the port in General.</translation>
         </message>
         <message>
             <source>材料</source>
-            <translation type="unfinished"></translation>
+            <translation type="unfinished">Material</translation>
         </message>
         <message>
             <source>添加物品</source>

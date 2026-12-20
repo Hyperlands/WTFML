@@ -89,6 +89,7 @@
   "ServerResourcePackTests.cpp": "servers",
   "ServerContentTests.cpp": "servers",
   "TaskLedgerTests.cpp": "activity",
+  "NetworkTests.cpp": "network",
   "PresetCompatibilityTests.cpp": "presets",
   "PresetStressTests.cpp": "presets",
   "PresetStoreTests.cpp": "presets",

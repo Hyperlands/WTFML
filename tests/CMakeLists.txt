@@ -287,6 +287,38 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/ui/AgentMarkdown.hpp
     ${REPO_ROOT}/src/net/HttpClient.cpp
     ${REPO_ROOT}/src/net/HttpClient.hpp
+    ${REPO_ROOT}/src/network/NetworkTypes.hpp
+    ${REPO_ROOT}/src/network/NetworkBackend.hpp
+    ${REPO_ROOT}/src/network/NetworkStatusMonitor.cpp
+    ${REPO_ROOT}/src/network/NetworkStatusMonitor.hpp
+    ${REPO_ROOT}/src/network/NetworkSecurityPolicy.cpp
+    ${REPO_ROOT}/src/network/NetworkSecurityPolicy.hpp
+    ${REPO_ROOT}/src/network/EasyTierBackend.cpp
+    ${REPO_ROOT}/src/network/EasyTierBackend.hpp
+    ${REPO_ROOT}/src/network/NetworkRuntimeManager.cpp
+    ${REPO_ROOT}/src/network/NetworkRuntimeManager.hpp
+    ${REPO_ROOT}/src/network/NetworkRoomStore.cpp
+    ${REPO_ROOT}/src/network/NetworkRoomStore.hpp
+    ${REPO_ROOT}/src/network/ScaffoldingCode.cpp
+    ${REPO_ROOT}/src/network/ScaffoldingCode.hpp
+    ${REPO_ROOT}/src/network/ScaffoldingProtocol.cpp
+    ${REPO_ROOT}/src/network/ScaffoldingProtocol.hpp
+    ${REPO_ROOT}/src/network/MultiplayerSession.cpp
+    ${REPO_ROOT}/src/network/MultiplayerSession.hpp
+    ${REPO_ROOT}/src/network/MultiplayerConfig.cpp
+    ${REPO_ROOT}/src/network/MultiplayerConfig.hpp
+    ${REPO_ROOT}/src/network/LanDiscovery.cpp
+    ${REPO_ROOT}/src/network/LanDiscovery.hpp
+    ${REPO_ROOT}/src/network/NetworkServerBridge.cpp
+    ${REPO_ROOT}/src/network/NetworkServerBridge.hpp
+    ${REPO_ROOT}/src/network/NetworkServerLink.cpp
+    ${REPO_ROOT}/src/network/NetworkServerLink.hpp
+    ${REPO_ROOT}/src/network/NetworkManager.cpp
+    ${REPO_ROOT}/src/network/NetworkManager.hpp
+    ${REPO_ROOT}/src/network/MultiplayerSessionController.cpp
+    ${REPO_ROOT}/src/network/MultiplayerSessionController.hpp
+    ${REPO_ROOT}/src/settings/NetworkSettings.cpp
+    ${REPO_ROOT}/src/settings/NetworkSettings.hpp
     ${REPO_ROOT}/src/download/DownloadManager.cpp
     ${REPO_ROOT}/src/download/DownloadManagerRecovery.cpp
     ${REPO_ROOT}/src/download/DownloadManagerLocalReuse.cpp
