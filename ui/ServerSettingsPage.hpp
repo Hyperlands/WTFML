@@ -359,6 +359,8 @@ signals:
     /// 模组文件页那一行的开关 / 删除（路径是绝对路径，删改由主窗口那一层做）。
     void contentFileToggleRequested(const QString &path);
     void contentFileDeleteRequested(const QString &path);
+    /// 双击 / 回车一条：服务端这边没有资源详情页，打开一条只读的文件信息。
+    void contentFileActivateRequested(const QString &path);
     void contentRefreshRequested();
     /// 玩家那一页换了一份名单（白名单 / 管理员 / 封禁两个）。
     void playerListChanged(int listIndex);

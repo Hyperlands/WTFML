@@ -2502,6 +2502,8 @@ private:
     /// 服务端模组文件页发来的两条：按**绝对路径**改名（启用/禁用）或删除。
     void toggleServerContentFile(const QString &path);
     void deleteServerContentFile(const QString &path);
+    /// 服务端模组的一条只读信息（大小 / 修改时间 / 启用状态 / 完整路径）。
+    void showServerContentFileInfo(const QString &path);
     void openServerContentFolder();
     /// 现在这一页选中的那一类落在哪个文件夹（找不到 / `level-name` 认不出来回空串）。
     QString serverContentFolder() const;

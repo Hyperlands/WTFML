@@ -26,6 +26,7 @@
  */
 
 #include "server/ServerContent.hpp"
+#include "manage/BackupFiles.hpp"
 #include "MainWindow.hpp"
 
 #include "..\ui\InlineMessage.hpp"
@@ -1046,6 +1047,23 @@ void MainWindow::deleteServerContentFile(const QString &path) {
     }
     appendLog(tr("已从服务端内容里删除「%1」。").arg(name));
     refreshServerContent();
+}
+
+void MainWindow::showServerContentFileInfo(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+        refreshServerContent();
+        return;
+    }
+    const QString name = info.fileName();
+    const bool disabled = ServerContent::isDisabledName(name);
+    QString text = tr("名称：%1\n大小：%2\n修改时间：%3\n状态：%4\n\n路径：%5")
+                       .arg(name, BackupFiles::sizeText(info.size()),
+                            info.lastModified().toLocalTime().toString(
+                                QStringLiteral("yyyy-MM-dd HH:mm")),
+                            disabled ? tr("已禁用") : tr("启用中"),
+                            QDir::toNativeSeparators(path));
+    InlineMessage::information(m_ui->overlay(), tr("文件信息"), text);
 }
 
 void MainWindow::openServerContentFolder() {

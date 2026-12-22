@@ -261,6 +261,8 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 [this](const QString &path) { m_owner.toggleServerContentFile(path); });
         connect(m_page, &ServerSettingsPage::contentFileDeleteRequested, this,
                 [this](const QString &path) { m_owner.deleteServerContentFile(path); });
+        connect(m_page, &ServerSettingsPage::contentFileActivateRequested, this,
+                [this](const QString &path) { m_owner.showServerContentFileInfo(path); });
         // 「踢出…」：送一条 kick 命令进正在跑的服务端（必须走控制台、回显结果）。
         connect(m_page, &ServerSettingsPage::playerKickRequested, this,
                 [this](const QString &name) { m_owner.kickServerPlayer(name); });

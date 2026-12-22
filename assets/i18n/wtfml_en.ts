@@ -21873,6 +21873,32 @@ Delete this server?</translation>
             <translation>Removed "%1" from the server's content.</translation>
         </message>
         <message>
+            <source>名称：%1
+大小：%2
+修改时间：%3
+状态：%4
+
+路径：%5</source>
+            <translation>Name: %1
+Size: %2
+Modified: %3
+State: %4
+
+Path: %5</translation>
+        </message>
+        <message>
+            <source>已禁用</source>
+            <translation type="unfinished">Disabled</translation>
+        </message>
+        <message>
+            <source>启用中</source>
+            <translation type="unfinished">Enabled</translation>
+        </message>
+        <message>
+            <source>文件信息</source>
+            <translation>File information</translation>
+        </message>
+        <message>
             <source>同意并启动</source>
             <translation>Accept and start</translation>
         </message>

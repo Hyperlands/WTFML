@@ -397,6 +397,8 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 &ServerSettingsPage::contentFileDeleteRequested);
         connect(m_contentFiles, &InstanceFilesPage::openFolderRequested, this,
                 [this](const QString &) { emit contentOpenFolderRequested(); });
+        connect(m_contentFiles, &InstanceFilesPage::activateRequested, this,
+                [this](const QString &path, bool) { emit contentFileActivateRequested(path); });
 
         {
             auto *row = new QWidget();

@@ -21435,6 +21435,27 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>名称：%1
+大小：%2
+修改时间：%3
+状态：%4
+
+路径：%5</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已禁用</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启用中</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件信息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>同意并启动</source>
             <translation type="unfinished"></translation>
         </message>

@@ -523,3 +523,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-22｜模组页与实例升级收尾：「依赖与冲突」提供「补全依赖」并保留只读报告；来源未识别时右键给不可点提示；Java 跟随全局且版本不符时改报「版本不匹配」不再报缺失｜wtfml.ui、wtfml.main-window、wtfml.instance-upgrade 全过，check-i18n PASS｜关闭确认、三步向导、失败原因与「询问智能体」为同批改动。
 
 2026-12-22｜服务端「内容 → 模组」换成与客户端文件管理同一套文件页（搜索、行内启用/禁用与删除、图标、空态），数据包保持不变｜wtfml.ui、wtfml.main-window 通过，check-i18n / 文档链接 PASS｜仍由主窗口那一层改盘，页面只发绝对路径；服务端运行中沿用原有锁定提示。
+
+2026-12-22｜服务端模组页双击打开只读「文件信息」（大小 / 修改时间 / 启用状态 / 路径）｜wtfml.ui、wtfml.main-window 通过，check-i18n / 文档链接 PASS｜服务端没有资源详情页，先用本地信息补齐；更新检测仍待接。
