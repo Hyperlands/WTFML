@@ -2,9 +2,9 @@
  * @file AgentApprovalCard.hpp
  * @brief 写/外发审批卡：目标、摘要、预览/diff、备份提示、允许/拒绝。
  *
- * `sessionAllowAvailable` 只对实现了会话放行的工具为真：`web.search` / `web.fetch`
- * （「本会话允许此来源」）。平台查询、工作区写、外部 MCP 与真实写入各档都是假，按钮一直隐藏；
- * 严格外发模式下联网工具也不给这颗按钮（#221 第 5 项）。
+ * `sessionAllowAvailable` 只对实现了会话放行的工具为真：联网工具 `web.search` / `web.fetch`
+ * （「本会话允许此来源」）与平台查询档（「本会话允许平台查询」，只发 SHA-1 / 项目号）。
+ * 工作区写、外部 MCP 与真实写入各档都是假，按钮一直隐藏；严格外发模式下两档都不给这颗按钮（#221 第 5 项）。
  *
  * 两个可选字段（HUD 方案 §6.2）：`approveText` / `denyText` 有值就用作两颗按钮的字，
  * 没有就照旧「允许本次」「拒绝」。
@@ -78,6 +78,8 @@ private:
     QPushButton *m_previewToggle = nullptr;
     Popups::ChevronRotator *m_previewChevron = nullptr;
     QLabel *m_backup = nullptr;
+    /// 平台查询发出去的是什么 + 本批合并卡的条数；没有对应字段时隐藏。
+    QLabel *m_note = nullptr;
     /// 写权限不够时那一行（「点「允许」后还要过 UAC」）。没有 `elevation` 对象时隐藏。
     QLabel *m_elevation = nullptr;
     QLabel *m_egress = nullptr;

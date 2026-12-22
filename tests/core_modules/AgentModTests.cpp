@@ -1516,8 +1516,11 @@ version="1.0.0"
               "模组工具：解析项目号前要确认（只发哈希）");
         check(result.approval.value(QStringLiteral("approvalTier")).toString() ==
                       QStringLiteral("platform_query") &&
-                  !result.approval.value(QStringLiteral("sessionAllowAvailable")).toBool(),
-              "模组工具：解析项目号属于平台查询档，不给「本会话允许」");
+                  result.approval.value(QStringLiteral("sessionAllowAvailable")).toBool() &&
+                  result.approval.value(QStringLiteral("batchMergeable")).toBool() &&
+                  result.approval.value(QStringLiteral("platformNote")).toString().contains(
+                      QStringLiteral("SHA-1")),
+              "模组工具：解析项目号属于平台查询档，可「本会话允许」且卡上写明只发哈希");
         const int callsBeforeResolve = modHost.platformCalls;
         const AgentToolResult resolving = resolveEngine.resolveApproval(approvalIdOf(result), true);
         check(resolving.status == AgentToolResult::Status::Pending,

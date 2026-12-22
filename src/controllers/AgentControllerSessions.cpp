@@ -40,6 +40,7 @@ AgentView::SessionMeta viewMeta(const AgentSessionMeta &meta) {
     view.pinned = meta.pinned;
     view.encrypted = meta.encrypted;
     view.corrupt = meta.corrupt;
+    view.unfinished = meta.unfinished;
     return view;
 }
 

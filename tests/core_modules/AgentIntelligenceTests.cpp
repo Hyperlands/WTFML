@@ -516,9 +516,9 @@ void runAgentIntelligenceTests() {
                   AgentApprovalPolicy::Tier::SharedLibraryWrite,
               "R13：repairCore 是共享 libraries/ 写入档");
 
-        // 放行策略：只有联网那一档可以"本会话允许"（#221 第 5 项）。
-        check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
-              "第 5 项：平台查询不给本会话放行");
+        // 放行策略：联网与平台查询两档可以"本会话允许"（严格外发下一律不给）。
+        check(AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
+              "第 5 项：平台查询在非严格外发下给本会话放行");
         check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("fs.write"),
                                                           QStringLiteral("ws-1")),
               "第 5 项：工作区修改不给本会话放行");
@@ -552,8 +552,9 @@ void runAgentIntelligenceTests() {
             QJsonObject());
         check(readRequest.value(QStringLiteral("approvalTier")).toString() ==
                       QStringLiteral("platform_query") &&
-                  !readRequest.value(QStringLiteral("sessionAllowAvailable")).toBool(),
-              "第 5 项：平台查询那一档不给「本会话允许」（没有实现，点了也不生效）");
+                  readRequest.value(QStringLiteral("sessionAllowAvailable")).toBool() &&
+                  readRequest.value(QStringLiteral("batchMergeable")).toBool(),
+              "第 5 项：平台查询那一档给「本会话允许」并可并卡");
     }
 
     // ---------------------------------------------------------------- R9 版本区间

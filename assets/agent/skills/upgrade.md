@@ -7,6 +7,7 @@ version: 1
 3. Hand off with `upgrade.openWizard`. The player picks and confirms in the launcher's upgrade wizard.
 
 - Say which directories the upgrade touches and how to roll back if it fails.
+- When the upgrade failed, read the failure detail with `operations.report`; take the id from `operations.list` or from `reportId=` in the handoff text. Never read paths outside the instance with `fs.read`. If a report cannot be read, call `operations.list` first instead of `workflow.reportBlocked`.
 - Do not move files yourself. Do not re-implement the wizard's nine-category selection.
 - Whether a mod works on the new version comes only from tool results and declared metadata. Never guess from file names or memory.
 - When the inventories disagree, say which evidence is missing and let the player decide in the wizard.
