@@ -246,6 +246,7 @@ AgentToolResult AgentPlayToolEngine::invoke(const Agent::ToolCall &call) {
         AgentApprovalPolicy::Context policyContext;
         policyContext.permissionMode = m_permissionMode;
         policyContext.strictEgress = m_strictEgress;
+        policyContext.modPlatformSessionApproved = m_platformApproved.contains(platformSessionKey());
         const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(routed, policyContext);
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
             return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
@@ -781,6 +782,24 @@ AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
     result.summary = summary;
     result.approval = request;
     return result;
+}
+
+QString AgentPlayToolEngine::platformSessionKey() const {
+    // 没接会话标识（测试里直接摆引擎）时不给会话放行：键为空 = 不记也不认。
+    const QString sessionId = m_sessionKey ? m_sessionKey() : QString();
+    if (sessionId.isEmpty()) return {};
+    return sessionId;
+}
+
+AgentToolResult AgentPlayToolEngine::resolveSessionApproval(const QString &approvalId) {
+    const auto it = m_pending.constFind(approvalId);
+    const QString key = platformSessionKey();
+    if (it != m_pending.constEnd() && !m_strictEgress && !key.isEmpty() &&
+        (it->kind == PendingInstall::Kind::SearchModpacks ||
+         it->kind == PendingInstall::Kind::ModpackVersions)) {
+        m_platformApproved.insert(key);
+    }
+    return resolveApproval(approvalId, true);
 }
 
 AgentToolResult AgentPlayToolEngine::resolveApproval(const QString &approvalId, bool approved) {

@@ -37,7 +37,18 @@ public:
 
 private:
     struct Pending {
-        enum class Kind { DirectoryMetadata, FileNames, Read, Write, ArtifactRead, ArtifactSearch };
+        enum class Kind {
+            DirectoryMetadata,
+            FileNames,
+            Read,
+            Write,
+            ArtifactRead,
+            ArtifactSearch,
+            /// `fs.listArchive` 的条目表。
+            ArchiveList,
+            /// `fs.readArchiveEntry` 的条目正文。
+            ArchiveEntry,
+        };
         Kind kind = Kind::Read;
         Agent::ToolCall call;
         AgentToolContext context;
@@ -53,12 +64,25 @@ private:
         int artifactOffset = 0;
         int artifactNextOffset = -1;
         QJsonObject searchData;
+        /// 归档两个工具的结果体（已含 egress）。
+        QJsonObject archiveData;
     };
 
     AgentToolResult handleList(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleListNames(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleRead(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleWrite(const Agent::ToolCall &call, const AgentToolContext &context);
+    /// `fs.listArchive`：列归档条目名、大小与是否目录（不解压）。
+    AgentToolResult handleListArchive(const Agent::ToolCall &call, const AgentToolContext &context);
+    /// `fs.readArchiveEntry`：读归档里的一个文本条目。
+    AgentToolResult handleReadArchiveEntry(const Agent::ToolCall &call,
+                                           const AgentToolContext &context);
+    /// 归档两个工具共用的出口：外发判定 → 审批 → 直接返回。
+    AgentToolResult deliverArchive(const Agent::ToolCall &call, const AgentToolContext &context,
+                                   Pending::Kind kind, AgentEgressPolicy::Kind egressKind,
+                                   const QString &relative, const QString &content,
+                                   const QString &summary, const QString &preview,
+                                   const QJsonObject &data);
     AgentToolResult handleArtifactRead(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleArtifactSearch(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult approvalRequired(const Pending &pending, const QString &summary,

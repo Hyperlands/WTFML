@@ -8,6 +8,7 @@
 #include "AgentCommandTools.hpp"
 #include "AgentLauncherTools.hpp"
 #include "AgentModToolEngine.hpp"
+#include "AgentOperationReportTools.hpp"
 #include "AgentPlayToolEngine.hpp"
 #include "AgentSkillToolEngine.hpp"
 #include "AgentTestLaunchToolEngine.hpp"
@@ -338,6 +339,8 @@ const QHash<QString, AgentToolScope> &scopeTable() {
         {QStringLiteral("java.select"), AgentToolScope::Session},
         {QStringLiteral("memory.suggest"), AgentToolScope::Session},
         {QStringLiteral("backup.list"), AgentToolScope::Session},
+        {QStringLiteral("operations.list"), AgentToolScope::Session},
+        {QStringLiteral("operations.report"), AgentToolScope::Session},
         {QStringLiteral("resources.search"), AgentToolScope::Session},
         {QStringLiteral("workflow.submitPlan"), AgentToolScope::Session},
         {QStringLiteral("workflow.amendPlan"), AgentToolScope::Session},
@@ -365,7 +368,9 @@ const QHash<QString, AgentToolScope> &scopeTable() {
         // 必须有锁定的客户端实例
         {QStringLiteral("fs.list"), AgentToolScope::Instance},
         {QStringLiteral("fs.listNames"), AgentToolScope::Instance},
+        {QStringLiteral("fs.listArchive"), AgentToolScope::Instance},
         {QStringLiteral("fs.read"), AgentToolScope::Instance},
+        {QStringLiteral("fs.readArchiveEntry"), AgentToolScope::Instance},
         {QStringLiteral("fs.write"), AgentToolScope::Instance},
         {QStringLiteral("instance.context"), AgentToolScope::Instance},
         {QStringLiteral("instance.integrity"), AgentToolScope::Instance},
@@ -529,6 +534,51 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                    {QStringLiteral("maxLength"), 80}}}})});
     list.append(AgentToolSpec{
+        QStringLiteral("fs.listArchive"), QCoreApplication::translate("AgentToolRegistry", "列出压缩包条目"),
+        QStringLiteral("列出锁定实例内 zip/jar 归档的条目名、大小与是否目录，不解压任何内容；"  // i18n-ignore
+                       "path 与 fs.read 同一套相对路径规则；默认 500 条，用 offset 续读。"  // i18n-ignore
+                       "条目数超过 20000 的包拒绝。"  // i18n-ignore
+                       "只拿得到文件名与哈希时（数据包、整合包里的 zip）用它看结构。"),  // i18n-ignore
+        AgentRisk::ReadOnly,
+        objectSchema({QStringLiteral("path")},
+                     {{QStringLiteral("path"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 1024}}},
+                      {QStringLiteral("limit"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1},
+                                   {QStringLiteral("maximum"), 500}}},
+                      {QStringLiteral("offset"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0}}},
+                      {QStringLiteral("workspaceId"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 80}}}})});
+    list.append(AgentToolSpec{
+        QStringLiteral("fs.readArchiveEntry"), QCoreApplication::translate("AgentToolRegistry", "读取压缩包内条目"),
+        QStringLiteral("读锁定实例内 zip/jar 归档里的一个文本条目（默认 256 KB，上限 256 KB，"  // i18n-ignore
+                       "offset 续读）；entry 用 fs.listArchive 给出的条目名，绝对路径与 .. 拒绝。"  // i18n-ignore
+                       "二进制与凭据文件拒绝；单条目超过 32 MB、压缩比超过 200 的条目拒绝。"  // i18n-ignore
+                       "读别的条目要先 fs.listArchive 拿到名字。"),  // i18n-ignore
+        AgentRisk::ReadOnly,
+        objectSchema({QStringLiteral("path"), QStringLiteral("entry")},
+                     {{QStringLiteral("path"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 1024}}},
+                      {QStringLiteral("entry"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 1024}}},
+                      {QStringLiteral("maxBytes"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1},
+                                   {QStringLiteral("maximum"), 262144}}},
+                      {QStringLiteral("offset"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0}}},
+                      {QStringLiteral("workspaceId"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 80}}}})});
+    list.append(AgentToolSpec{
         QStringLiteral("artifact.read"), QCoreApplication::translate("AgentToolRegistry", "读取模型 artifact"),
         QStringLiteral("只读本会话模型可读 artifact；每次重新脱敏；本地原始存档不可读。"),  // i18n-ignore
         AgentRisk::ReadOnly,
@@ -570,6 +620,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
 QList<AgentToolSpec> AgentToolRegistry::builtins() {
     QList<AgentToolSpec> list = fileBuiltins();
     list.append(AgentLauncherTools::specs());
+    list.append(AgentOperationReportTools::specs());
     list.append(AgentTestLaunchToolEngine::specs());
     list.append(AgentRepairToolEngine::specs());
     list.append(AgentModToolEngine::specs());

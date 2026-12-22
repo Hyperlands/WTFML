@@ -15,6 +15,7 @@
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentModToolEngine.hpp"
+#include "agent/AgentOperationReportTools.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentRepairTransaction.hpp"
@@ -318,9 +319,10 @@ void runAgentToolTests() {
         AgentPlayToolEngine playTools(nullptr);
         AgentWebTools webTools(nullptr);
         AgentCommandTools commandTools;
+        AgentOperationReportTools operationReportTools(nullptr, {});
         const QList<AgentToolEngine *> engines{&fileEngine, &launcherTools, &modTools, &repairTools,
                                               &testLaunch, &workflowEngine, &skillEngine, &playTools,
-                                              &webTools, &commandTools};
+                                              &webTools, &commandTools, &operationReportTools};
         QStringList unhandled;
         for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
             bool handled = false;

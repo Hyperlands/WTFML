@@ -209,7 +209,10 @@ std::optional<int> runServerSessionCommand(int argc, char *argv[]) {
 }
 
 bool ServerProcess::attachManaged(const QString &id, const QString &directory) {
-    if (isRunning() || !activeLease(directory)) return false;
+    // `m_hostSocket != nullptr` 也要挡住：会话刚报"已停止"、退出帧还没到的那一瞬，
+    // `isRunning()` 已经是 false 了，但那条通道还连着 —— 这时候再 `connectHost()`
+    // 会把旧 socket 直接覆盖掉（泄漏一条连接），也会把两趟会话搅在一起。
+    if (isRunning() || m_hostSocket != nullptr || !activeLease(directory)) return false;
     m_serverId = id;
     m_dir = directory;
     m_hostPid = hostPidFromLease(directory);

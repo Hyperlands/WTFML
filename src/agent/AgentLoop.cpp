@@ -5,10 +5,12 @@
 
 #include "AgentLoop.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentProviderAdapters.hpp"
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -251,6 +253,10 @@ void AgentLoop::start() {
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
+    m_batchApproved = false;
+    m_batchCardCovers = false;
+    m_closingRound = false;
+    m_closingError = {};
     m_overflowCompactions = 0;
     m_compactionStart = 0;
     m_assistant = {};
@@ -285,6 +291,10 @@ void AgentLoop::retry() {
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
+    m_batchApproved = false;
+    m_batchCardCovers = false;
+    m_closingRound = false;
+    m_closingError = {};
     m_overflowCompactions = 0;
     m_compactionStart = 0;
     m_assistant = {};
@@ -578,6 +588,11 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     }
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
+    // 收尾轮：没有工具表，答复就是结论。
+    if (m_closingRound) {
+        finishClosingRound(reply);
+        return;
+    }
     // 在线校准：服务端回报的真实输入 token 与本机估算的比值，记最近几次里最坏的那一个。
     // 压缩请求不走这里（它有自己的 id），不参与校准。短样本受固定开销支配、比值虚高，跳过。
     const int sentRawEstimate = std::exchange(m_lastRawEstimate, 0);
@@ -616,6 +631,9 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
         m_toolQueue = m_assistant.toolCalls;
         m_nextToolCall = 0;
         m_batchResults.clear();  // 新的一批：同参重复只在这一批里复用
+        // 上一批的合并卡不跨批生效：模型下一轮再问同一个，必须重新确认。
+        m_batchApproved = false;
+        m_batchCardCovers = false;
         // 引擎那边也有自己的同批复用表（执行控制器按 epoch 记），一并让它换代。
         if (m_toolEngine != nullptr) m_toolEngine->beginToolBatch();
         processToolCalls();
@@ -685,6 +703,14 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
     m_requestId.clear();
     m_sentRequest = {};
     m_lastRawEstimate = 0;
+    if (m_closingRound) {
+        // 收尾请求自己没成：按原来的终止原因收尾，不再重试。
+        const Agent::Error closing = m_closingError;
+        m_closingRound = false;
+        m_closingError = {};
+        deliverFailure(closing.isEmpty() ? error : closing);
+        return;
+    }
     if (!m_firstTruncatedReply.id.isEmpty()) {
         m_assistant = std::exchange(m_firstTruncatedReply, {});
         if (error.kind != Agent::ErrorKind::Cancelled) {
@@ -766,6 +792,167 @@ void AgentLoop::deliverFailure(const Agent::Error &error) {
     emit turnFailed(error);
 }
 
+void AgentLoop::startClosingRound(const Agent::Error &error) {
+    m_toolQueue.clear();
+    m_nextToolCall = 0;
+    // 收尾轮只发一次：拿不到答复（或已经收过一次尾）就按原终止原因收尾。
+    const Agent::Error configuration = configurationError();
+    if (m_closingRound || m_cancelled || m_client == nullptr || !configuration.isEmpty()) {
+        deliverFailure(error);
+        return;
+    }
+    m_closingRound = true;
+    m_closingError = error;
+    // 这一批里已经发出去、还没拿到结果的调用先补齐，否则收尾请求带出去的是一段对不上
+    // `tool_call_id` 的历史（服务端会整轮拒绕）。
+    closePendingToolCalls(error.message);
+
+    const int generation = m_generation;
+    setState(State::Preparing);
+    if (m_generation != generation || m_state != State::Preparing) return;
+
+    const int maxOutput = qMin(m_config.profile.maxOutput, outputHardCap());
+    const bool echoReasoning = m_config.profile.reasoningEcho == QLatin1String("send-back");
+    QList<Agent::Message> outgoing = m_history;
+    if (m_compaction.valid()) {
+        if (!AgentContextCompactor::coverageFound(m_history, m_compaction)) {
+            m_compaction = {};
+        } else {
+            const int inputBudget = qMax(
+                1, int(double(AgentContextBuilder::budgetFor(m_config.profile.contextWindow,
+                                                             maxOutput)) /
+                       estimateCalibration()));
+            const auto projection =
+                AgentContextCompactor::project(m_history, m_compaction, inputBudget);
+            if (!projection.problem.isEmpty()) {
+                m_closingRound = false;
+                m_closingError = {};
+                deliverFailure(error);
+                return;
+            }
+            outgoing = projection.messages;
+        }
+    }
+    // 收尾请求的正文只给模型看，不进会话正文（控制器只收 `messageAdded` 上的助手与工具消息）。
+    Agent::Message instruction;
+    instruction.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    instruction.role = Agent::Role::User;
+    instruction.status = Agent::MessageStatus::Complete;
+    instruction.createdAt = QDateTime::currentDateTimeUtc();
+    instruction.content = QStringLiteral("本轮不能再调用工具，请给出结论。");  // i18n-ignore
+    instruction.modelContext = QStringLiteral(
+        "Launcher note, not a user message: tools are disabled for this closing turn (%1). "
+        "Reply with the conclusion the collected evidence supports and list what is still "
+        "missing. Do not call any tool.")  // i18n-ignore
+                                   .arg(error.message);
+    outgoing.append(instruction);
+
+    AgentContextReport report;
+    const QList<Agent::Message> context = AgentContextBuilder::build(
+        outgoing, m_config.systemPrompt, m_config.profile.contextWindow, maxOutput,
+        &report, {}, echoReasoning, estimateCalibration());
+    if (report.overBudget) {
+        m_closingRound = false;
+        m_closingError = {};
+        deliverFailure(error);
+        return;
+    }
+    if (m_generation != generation || m_state != State::Preparing) return;
+
+    m_assistant = {};
+    m_assistant.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_assistant.role = Agent::Role::Assistant;
+    m_assistant.status = Agent::MessageStatus::Streaming;
+    m_assistant.createdAt = QDateTime::currentDateTimeUtc();
+    m_assistantAppended = false;
+
+    Agent::ModelRequest request;
+    request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    request.baseUrl = m_config.profile.baseUrl;
+    request.model = m_config.profile.model;
+    request.profileId = m_config.profile.id;
+    request.streamUsageUnsupported = m_config.profile.streamUsageUnsupported;
+    request.sessionId = m_config.sessionId;
+    request.apiKey = m_config.apiKey;
+    request.messages = context;
+    request.systemPrompt = m_config.systemPrompt;
+    request.commonPromptLength = m_config.commonPromptLength;
+    request.contextWindow = m_config.profile.contextWindow;
+    request.maxOutput = qMin(maxOutput, m_config.profile.contextWindow - report.estimatedTokens -
+                                          AgentContextBuilder::safetyMargin(
+                                              m_config.profile.contextWindow, report.estimatedTokens));
+    request.temperature = m_config.profile.temperature;
+    request.timeoutSec = m_config.profile.timeoutSec;
+    request.authMode = m_config.profile.authMode;
+    request.stream = m_config.profile.stream;
+    request.maxTokensField = m_config.profile.maxTokensField;
+    request.systemRole = m_config.profile.systemRole;
+    request.reasoningEcho = m_config.profile.reasoningEcho;
+    request.sendTemperature = m_config.profile.sendTemperature;
+    // 空工具表：收尾轮不给工具，模型只能写字。
+    request.tools = {};
+    request.sendToolChoice = false;
+    request.purpose = QStringLiteral("closing");
+    sendChatRequest(request, report.rawEstimatedTokens);
+}
+
+void AgentLoop::finishClosingRound(const Agent::ModelReply &reply) {
+    const Agent::Error error = m_closingError;
+    m_closingRound = false;
+    m_closingError = {};
+    m_sentRequest = {};
+    m_lastRawEstimate = 0;
+    // 收尾轮没给出正文（只回了工具调用、或空响应）：拿不到结论，按原终止原因收尾。
+    if (reply.message.content.trimmed().isEmpty()) {
+        Agent::Error fallback = error;
+        if (fallback.isEmpty()) {
+            fallback.kind = Agent::ErrorKind::ToolError;
+            fallback.message = tr("收尾轮没有给出结论。");
+        }
+        deliverFailure(fallback);
+        return;
+    }
+    if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
+    if (!reply.message.reasoning.isEmpty()) m_assistant.reasoning = reply.message.reasoning;
+    m_assistant.toolCalls.clear();
+    m_assistant.status = Agent::MessageStatus::Complete;
+    m_assistant.errorText.clear();
+    m_assistant.errorKind = Agent::ErrorKind::None;
+    appendAssistantToHistory();
+    emit assistantUpdated(m_assistant);
+    emit messageAdded(m_assistant);
+    setState(State::Completed);
+    emit turnFinished(m_assistant);
+    // 结论已经给出；工具为什么停了照样告诉用户（提示条与轮次日志）。
+    if (!error.isEmpty()) emit turnFailed(error);
+}
+
+bool AgentLoop::batchMergeableCall(const Agent::ToolCall &call) {
+    const QString name = AgentToolRegistry::internalName(call.name);
+    const AgentToolSpec spec = AgentToolRegistry::find(name);
+    if (spec.name.isEmpty()) return false;
+    if (spec.risk != AgentRisk::ReadOnly && spec.risk != AgentRisk::NetworkRead) return false;
+    if (AgentApprovalPolicy::alwaysConfirm(call)) return false;
+    const AgentApprovalPolicy::TierInfo tier = AgentApprovalPolicy::infoFor(
+        AgentApprovalPolicy::tierOf(
+            name, spec.risk, call.arguments.value(QStringLiteral("workspaceId")).toString()));
+    return !tier.batchForbidden && tier.tier != AgentApprovalPolicy::Tier::ExternalMcp;
+}
+
+QJsonArray AgentLoop::batchMergeablePeers() const {
+    QJsonArray peers;
+    for (qsizetype index = m_nextToolCall + 1; index < m_toolQueue.size(); ++index) {
+        const Agent::ToolCall &peer = m_toolQueue.at(index);
+        if (!batchMergeableCall(peer)) continue;
+        const QString name = AgentToolRegistry::internalName(peer.name);
+        peers.append(QJsonObject{{QStringLiteral("callId"), peer.id},
+                                {QStringLiteral("tool"), name},
+                                {QStringLiteral("displayName"),
+                                 AgentToolRegistry::find(name).displayName}});
+    }
+    return peers;
+}
+
 void AgentLoop::closePendingToolCalls(const QString &reason, const QString &interruptedId) {
     if (m_assistant.toolCalls.isEmpty() || !m_assistantAppended) return;
     QSet<QString> answered;
@@ -823,9 +1010,7 @@ void AgentLoop::processToolCalls() {
             error.kind = Agent::ErrorKind::ToolError;
             error.message = tr("本会话的工具调用已达上限（%1 次）。需要继续排查时开一个新会话。")
                                 .arg(m_config.maxSessionToolCalls);
-            m_toolQueue.clear();
-            m_nextToolCall = 0;
-            deliverFailure(error);
+            startClosingRound(error);
             return;
         }
         const Agent::ToolCall call = m_toolQueue.at(m_nextToolCall);
@@ -879,10 +1064,40 @@ void AgentLoop::processToolCalls() {
             return;
         }
         if (result.status == AgentToolResult::Status::ApprovalRequired) {
+            const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
+            const bool mergeable =
+                result.approval.value(QStringLiteral("batchMergeable")).toBool() &&
+                !result.approval.value(QStringLiteral("requiresUserConfirm")).toBool() &&
+                !result.approval.value(QStringLiteral("budgetRequiresConfirm")).toBool() &&
+                batchMergeableCall(call);
+            if (mergeable && m_batchApproved) {
+                // 本批的只读调用已经被上一张卡批准盖住：直接放行，不再弹第二张卡。
+                const AgentToolResult resolved = m_toolEngine->resolveApproval(approvalId, true);
+                emit batchApprovalApplied(call, approvalId);
+                if (resolved.status == AgentToolResult::Status::Pending) {
+                    m_asyncPending = true;
+                    m_asyncGeneration = m_generation;
+                    return;
+                }
+                handleToolOutcome(call, resolved);
+                ++m_nextToolCall;
+                continue;
+            }
             m_pendingCall = call;
-            m_approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
+            m_approvalId = approvalId;
+            QJsonObject request = result.approval;
+            m_batchCardCovers = false;
+            if (mergeable) {
+                const QJsonArray peers = batchMergeablePeers();
+                if (!peers.isEmpty()) {
+                    m_batchCardCovers = true;
+                    request.insert(QStringLiteral("batch"),
+                                   QJsonObject{{QStringLiteral("count"), peers.size() + 1},
+                                               {QStringLiteral("peers"), peers}});
+                }
+            }
             setState(State::AwaitingApproval);
-            emit approvalRequested(m_approvalId, call, result.approval);
+            emit approvalRequested(m_approvalId, call, request);
             return;
         }
         handleToolOutcome(call, result);
@@ -896,7 +1111,7 @@ void AgentLoop::processToolCalls() {
         Agent::Error error;
         error.kind = Agent::ErrorKind::ToolError;
         error.message = tr("智能体因重复调用已停止。可基于现有结果继续提问。");
-        deliverFailure(error);
+        startClosingRound(error);
         return;
     }
     m_toolSteps += 1;
@@ -904,7 +1119,7 @@ void AgentLoop::processToolCalls() {
         Agent::Error error;
         error.kind = Agent::ErrorKind::ToolError;
         error.message = tr("超过最大工具步数，已停止。");
-        deliverFailure(error);
+        startClosingRound(error);
         return;
     }
     setState(State::Preparing);
@@ -1055,7 +1270,10 @@ bool AgentLoop::reuseBatchResult(const Agent::ToolCall &call) {
 void AgentLoop::resolveSessionApproval() {
     if (m_state != State::AwaitingApproval || m_toolEngine == nullptr) return;
     const QString approvalId = m_approvalId;
+    const bool coversBatch = m_batchCardCovers;
     m_approvalId.clear();
+    m_batchCardCovers = false;
+    if (coversBatch) m_batchApproved = true;
     setState(State::ExecutingTool);
     const AgentToolResult result = m_toolEngine->resolveSessionApproval(approvalId);
     if (result.status == AgentToolResult::Status::Pending) {
@@ -1073,7 +1291,10 @@ void AgentLoop::resolveSessionApproval() {
 void AgentLoop::resolveApproval(bool approved) {
     if (m_state != State::AwaitingApproval || m_toolEngine == nullptr) return;
     const QString approvalId = m_approvalId;
+    const bool coversBatch = approved && m_batchCardCovers;
     m_approvalId.clear();
+    m_batchCardCovers = false;
+    if (coversBatch) m_batchApproved = true;
     setState(State::ExecutingTool);
     const AgentToolResult result = m_toolEngine->resolveApproval(approvalId, approved);
     if (result.status == AgentToolResult::Status::Pending) {
@@ -1128,6 +1349,10 @@ void AgentLoop::onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResu
 void AgentLoop::cancel() {
     if (!busy() || m_cancelled) return;
     m_cancelled = true;
+    m_batchApproved = false;
+    m_batchCardCovers = false;
+    m_closingRound = false;
+    m_closingError = {};
     const QString interruptedId = m_asyncPending && m_nextToolCall < m_toolQueue.size()
                                       ? m_toolQueue.at(m_nextToolCall).id
                                       : QString();

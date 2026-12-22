@@ -78,6 +78,31 @@ public:
             return;
         }
         const int mode = behaviours.isEmpty() ? 0 : behaviours.takeFirst();
+        // 收尾轮（不带工具表）：默认回一句结论；1 = 请求失败；2 = 只回工具调用、没正文。
+        if (request.purpose == QStringLiteral("closing")) {
+            const int closingMode = closingBehaviours.isEmpty() ? 0 : closingBehaviours.takeFirst();
+            QTimer::singleShot(0, this, [this, request, closingMode] {
+                if (closingMode == 1) {
+                    emit failed(request.requestId,
+                                Agent::Error{Agent::ErrorKind::Network,
+                                             QStringLiteral("收尾请求失败"), 0, -1, true});
+                    return;
+                }
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.status = Agent::MessageStatus::Complete;
+                if (closingMode == 2) {
+                    Agent::ToolCall call;
+                    call.id = QStringLiteral("closing-call");
+                    call.name = QStringLiteral("fs.list");
+                    reply.message.toolCalls.append(call);
+                } else {
+                    reply.message.content = closingReplyText;
+                }
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
         if (!scriptedRounds.isEmpty()) {
             const QList<Agent::ToolCall> calls = scriptedRounds.takeFirst();
             QTimer::singleShot(0, this, [this, request, calls] {
@@ -195,6 +220,9 @@ public:
     QStringList finishReasons;
     QList<int> behaviours;
     QList<int> compactBehaviours;
+    /// 收尾轮的行为：0 = 回一句结论；1 = 请求失败；2 = 只回工具调用、没正文。
+    QList<int> closingBehaviours;
+    QString closingReplyText = QStringLiteral("结论：现有证据够，缺的是 X。");
     QList<Agent::ModelRequest> requests;
     QStringList cancelled;
 };
@@ -242,6 +270,44 @@ public:
     mutable int schemaReads = 0;
     QJsonArray inventory;
     bool cancelled = false;
+};
+
+/// 每发都要审批的只读引擎：`batchMergeable` 决定这些卡能不能并成一张。
+class BatchApprovalEngine : public AgentToolEngine {
+public:
+    QJsonArray schemas() const override {
+        return QJsonArray{
+            QJsonObject{{QStringLiteral("type"), QStringLiteral("function")},
+                        {QStringLiteral("function"),
+                         QJsonObject{{QStringLiteral("name"), QStringLiteral("fs_list")}}}},
+            QJsonObject{{QStringLiteral("type"), QStringLiteral("function")},
+                        {QStringLiteral("function"),
+                         QJsonObject{{QStringLiteral("name"), QStringLiteral("fs_read")}}}}};
+    }
+    AgentToolResult invoke(const Agent::ToolCall &call) override {
+        ++invokeCount;
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::ApprovalRequired;
+        result.summary = QStringLiteral("需要审批");
+        result.approval = QJsonObject{{QStringLiteral("approvalId"), QStringLiteral("a-") + call.id},
+                                      {QStringLiteral("tool"), call.name},
+                                      {QStringLiteral("batchMergeable"), mergeable}};
+        return result;
+    }
+    AgentToolResult resolveApproval(const QString &, bool approved) override {
+        ++resolvedCount;
+        AgentToolResult result;
+        result.status = approved ? AgentToolResult::Status::Ok : AgentToolResult::Status::Error;
+        result.summary = QStringLiteral("已放行");
+        return result;
+    }
+    void cancelPending() override {}
+    bool handles(const QString &internalName) const override {
+        return internalName == QStringLiteral("fs.list") || internalName == QStringLiteral("fs.read");
+    }
+    int invokeCount = 0;
+    int resolvedCount = 0;
+    bool mergeable = true;
 };
 
 /// 异步引擎：invoke 立刻回 Pending，结果从 completion sink 回来（MCP 就是这个形状）。
@@ -373,6 +439,26 @@ public:
     bool advertiseArtifactRead = true;
     Agent::ToolCall lastCall;
 };
+
+/// 批准前 @p approvals 张卡，然后等这一轮收尾（Completed / Failed）。
+void settleApprovals(AgentLoop &loop, int approvals, int timeoutMs = 2000) {
+    QElapsedTimer clock;
+    clock.start();
+    int granted = 0;
+    while (clock.elapsed() < timeoutMs) {
+        if (loop.state() == AgentLoop::State::AwaitingApproval && granted < approvals) {
+            loop.resolveApproval(true);
+            ++granted;
+            continue;
+        }
+        if (loop.state() == AgentLoop::State::Completed ||
+            loop.state() == AgentLoop::State::Failed) {
+            return;
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(1);
+    }
+}
 
 bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 2000) {
     QElapsedTimer clock;
@@ -1198,20 +1284,32 @@ void runAgentLoopTests() {
         check(loop.sessionToolCalls() == 1, "Loop 会话上限：会话计数 +1",
               QString::number(loop.sessionToolCalls()));
 
+        QString limitFailure;
+        QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
+                         [&limitFailure](const Agent::Error &error) { limitFailure = error.message; });
         client.toolRounds = 0;  // 再让模型发一次工具调用
         loop.setHistory({user(QStringLiteral("再查一次"))});
         loop.start();
-        check(waitFor([&] { return loop.state() == AgentLoop::State::Failed; }),
-              "Loop 会话上限：第二次工具调用被挡");
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }),
+              "Loop 会话上限：第二次工具调用被挡，先走收尾轮");
         check(loop.sessionToolCalls() == 1, "Loop 会话上限：被挡的那次不计入次数");
-        bool sawLimit = false;
+        check(limitFailure.contains(QStringLiteral("上限")),
+              "Loop 会话上限：终止原因照样报给用户", limitFailure);
+        bool sawConclusion = false;
         for (const Agent::Message &message : loop.history()) {
             if (message.role == Agent::Role::Assistant &&
-                message.errorText.contains(QStringLiteral("上限"))) {
-                sawLimit = true;
+                message.status == Agent::MessageStatus::Complete &&
+                message.content.contains(QStringLiteral("结论"))) {
+                sawConclusion = true;
             }
         }
-        check(sawLimit, "Loop 会话上限：失败原因写清是会话上限");
+        check(sawConclusion, "Loop 会话上限：收尾轮的结论写进了历史");
+        // 收尾请求不带工具表。
+        check(!client.requests.isEmpty() &&
+                  client.requests.constLast().purpose == QStringLiteral("closing") &&
+                  client.requests.constLast().tools.isEmpty() &&
+                  !client.requests.constLast().sendToolChoice,
+              "Loop 会话上限：收尾请求不带工具表");
         // 超限时模型刚发来的那几条 tool_calls 必须逐条补上 tool 消息：
         // 只清掉 assistant 的 toolCalls 会留下一串没有 response 的 id，
         // 下一次发消息会被服务端整轮拒绕。
@@ -1247,8 +1345,8 @@ void runAgentLoopTests() {
         seededLoop.setSessionToolCalls(config.maxSessionToolCalls);
         seededLoop.setHistory({user(QStringLiteral("查一下目录"))});
         seededLoop.start();
-        check(waitFor([&] { return seededLoop.state() == AgentLoop::State::Failed; }),
-              "Loop 会话上限：切会话带过来的计数生效");
+        check(waitFor([&] { return seededLoop.state() == AgentLoop::State::Completed; }),
+              "Loop 会话上限：切会话带过来的计数生效（先走收尾轮）");
         check(seededEngine.invokeCount == 0, "Loop 会话上限：超限的工具一次都不执行");
     }
     {
@@ -1307,9 +1405,9 @@ void runAgentLoopTests() {
         check(waitFor([&] { return loop.state() == AgentLoop::State::AwaitingApproval; }),
               "Loop 去重：第一次调用照常审批");
         loop.resolveApproval(true);
-        check(waitFor([&] { return loop.state() == AgentLoop::State::Failed; }),
-              "#163 连续只重复读同一份结果时停止循环");
-        check(firstEngine.invokeCount == 1 && client.starts == AgentLoop::kRepeatReuseWindow + 1,
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }),
+              "#163 连续只重复读同一份结果时先走收尾轮再停");
+        check(firstEngine.invokeCount == 1 && client.starts == AgentLoop::kRepeatReuseWindow + 2,
               "#163 同参数只读工具只执行一次", QString::number(firstEngine.invokeCount));
         check(loop.assistantMessage().toolCalls.isEmpty(),
               "#163 循环停止时的错误消息没有待执行工具");
@@ -2288,4 +2386,164 @@ void runAgentLoopTests() {
               QString("maxOutput=%1 / 期望=%2").arg(client.requests.isEmpty() ? 0 : client.requests.at(0).maxOutput)
                   .arg(expected));
     }
+    {
+        // A9 收尾轮：步数用尽先发一次不带工具的请求，拿到结论才结束。
+        FakeModelClient client;
+        client.useTools = true;
+        client.toolRoundLimit = 5;
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        config.maxToolSteps = 1;
+        loop.setConfig(config);
+        loop.setHistory({user(QStringLiteral("查一下目录"))});
+        QString failure;
+        QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
+                         [&failure](const Agent::Error &error) { failure = error.message; });
+        loop.start();
+        // 两批工具（步数上限 1）之后撞上「超过最大工具步数」。
+        settleApprovals(loop, 2);
+        check(loop.state() == AgentLoop::State::Completed,
+              "A9 收尾轮：步数用尽后给出结论再结束");
+        check(!client.requests.isEmpty() &&
+                  client.requests.constLast().purpose == QStringLiteral("closing") &&
+                  client.requests.constLast().tools.isEmpty(),
+              "A9 收尾轮：收尾请求不带工具表");
+        check(loop.assistantMessage().content.contains(QStringLiteral("结论")),
+              "A9 收尾轮：结论进了助手消息");
+        check(failure.contains(QStringLiteral("步数")), "A9 收尾轮：终止原因照样报出", failure);
+    }
+    {
+        // A9 收尾轮自己失败：按原终止原因收尾，不重试。
+        FakeModelClient client;
+        client.useTools = true;
+        client.toolRoundLimit = 5;
+        client.closingBehaviours = {1};
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        config.maxToolSteps = 1;
+        loop.setConfig(config);
+        loop.setHistory({user(QStringLiteral("查一下目录"))});
+        loop.start();
+        settleApprovals(loop, 2);
+        check(loop.state() == AgentLoop::State::Failed,
+              "A9 收尾失败：收尾请求失败时按原错误收尾");
+        check(loop.history().constLast().status == Agent::MessageStatus::Error &&
+                  loop.history().constLast().errorText.contains(QStringLiteral("步数")),
+              "A9 收尾失败：失败原因还是原来的终止原因");
+    }
+    {
+        // A9 收尾轮没给出正文（只回工具调用）：按原终止原因收尾。
+        FakeModelClient client;
+        client.useTools = true;
+        client.toolRoundLimit = 5;
+        client.closingBehaviours = {2};
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        config.maxToolSteps = 1;
+        loop.setConfig(config);
+        loop.setHistory({user(QStringLiteral("查一下目录"))});
+        loop.start();
+        settleApprovals(loop, 2);
+        check(loop.state() == AgentLoop::State::Failed,
+              "A9 收尾无正文：拿不到结论就按原错误收尾");
+    }
+    {
+        // A10 合并卡：同一批里的只读调用一张卡，批准后本批不再逐条弹。
+        FakeModelClient client;
+        Agent::ToolCall listCall;
+        listCall.id = QStringLiteral("call-list");
+        listCall.name = QStringLiteral("fs.list");
+        listCall.arguments = QJsonObject{{QStringLiteral("path"), QStringLiteral("mods")}};
+        Agent::ToolCall readCall;
+        readCall.id = QStringLiteral("call-read");
+        readCall.name = QStringLiteral("fs.read");
+        readCall.arguments = QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}};
+        client.scriptedRounds = {{listCall, readCall}};
+        BatchApprovalEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setHistory({user(QStringLiteral("查目录并读配置"))});
+        int cards = 0;
+        int batchCount = 0;
+        int batchApplied = 0;
+        QObject::connect(&loop, &AgentLoop::approvalRequested, &loop,
+                         [&](const QString &, const Agent::ToolCall &, const QJsonObject &request) {
+                             ++cards;
+                             batchCount = request.value(QStringLiteral("batch"))
+                                              .toObject()
+                                              .value(QStringLiteral("count"))
+                                              .toInt(0);
+                         });
+        QObject::connect(&loop, &AgentLoop::batchApprovalApplied, &loop,
+                         [&](const Agent::ToolCall &, const QString &) { ++batchApplied; });
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::AwaitingApproval; }),
+              "A10 合并卡：第一条只读调用弹卡");
+        check(cards == 1 && batchCount == 2, "A10 合并卡：卡上写明本批共 2 条",
+              QStringLiteral("cards=%1 batch=%2").arg(cards).arg(batchCount));
+        loop.resolveApproval(true);
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }),
+              "A10 合并卡：批准后这一轮跑完");
+        check(cards == 1 && engine.resolvedCount == 2 && batchApplied == 1,
+              "A10 合并卡：第二条由本批批准覆盖，不再弹卡",
+              QStringLiteral("cards=%1 resolved=%2 applied=%3")
+                  .arg(cards).arg(engine.resolvedCount).arg(batchApplied));
+    }
+    {
+        // A10 不给并卡的档位（严格外发、不可批量放行）：本批每条各弹一张。
+        FakeModelClient client;
+        Agent::ToolCall listCall;
+        listCall.id = QStringLiteral("call-list");
+        listCall.name = QStringLiteral("fs.list");
+        listCall.arguments = QJsonObject{{QStringLiteral("path"), QStringLiteral("mods")}};
+        Agent::ToolCall readCall;
+        readCall.id = QStringLiteral("call-read");
+        readCall.name = QStringLiteral("fs.read");
+        readCall.arguments = QJsonObject{{QStringLiteral("path"), QStringLiteral("config/b.toml")}};
+        client.scriptedRounds = {{listCall, readCall}};
+        BatchApprovalEngine engine;
+        engine.mergeable = false;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setHistory({user(QStringLiteral("查目录并读配置"))});
+        int cards = 0;
+        QObject::connect(&loop, &AgentLoop::approvalRequested, &loop,
+                         [&](const QString &, const Agent::ToolCall &, const QJsonObject &) { ++cards; });
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::AwaitingApproval; }),
+              "A10 不并卡：第一条只读调用弹卡");
+        loop.resolveApproval(true);
+        check(waitFor([&] { return loop.state() == AgentLoop::State::AwaitingApproval; }) && cards == 2,
+              "A10 不并卡：第二条照样弹自己的卡");
+        loop.resolveApproval(true);
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  engine.resolvedCount == 2,
+              "A10 不并卡：两条各自批准后跑完");
+    }
 }
+

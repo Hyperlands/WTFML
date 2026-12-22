@@ -58,6 +58,7 @@ class AgentModToolEngine;
 class AgentPlayHost;
 class AgentPlayToolEngine;
 class AgentSkillToolEngine;
+class AgentOperationReportTools;
 class AgentPage;
 class AgentSettingsPage;
 class AgentModelClient;
@@ -290,6 +291,10 @@ private:
     void showImageProbeBlocked(const QString &reason) const;
     void onStop();
     void onRetry(const QString &messageId);
+    /// 流中断后点「继续」：已收到的正文留在历史里当断点，再发一轮要模型接着写。
+    void onContinue(const QString &messageId);
+    /// 轮次收尾时把「还开着事务」落盘：恢复说明留给下一条消息，会话列表标「未收尾」。
+    void noteUnfinishedIncident();
     void onRename(const QString &sessionId, const QString &title);
     void onPin(const QString &sessionId, bool pinned);
     void onDelete(const QString &sessionId);
@@ -436,6 +441,8 @@ private:
     AgentWorkflowEngine *m_workflowEngine = nullptr;
     /// #317 E1：按需加载的内置 skill（`skill.load`）。
     AgentSkillToolEngine *m_skillTools = nullptr;
+    /// 操作报告只读工具（`operations.list` / `operations.report`）：不需要实例锁。
+    AgentOperationReportTools *m_operationReportTools = nullptr;
     AgentLauncherTools *m_launcherTools = nullptr;
     AgentTestLaunchToolEngine *m_testLaunchTools = nullptr;
     AgentRepairToolEngine *m_repairTools = nullptr;

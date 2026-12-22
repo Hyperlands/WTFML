@@ -161,6 +161,7 @@ int AgentPage::streamStartIndex() const {
 void AgentPage::renderMessage(const AgentView::Message &message, int layoutIndex) {
     AgentMessageView *view = new AgentMessageView(message, m_messageHost);
     connect(view, &AgentMessageView::retryRequested, this, &AgentPage::retryRequested);
+    connect(view, &AgentMessageView::continueRequested, this, &AgentPage::continueRequested);
     m_views.insert(message.id, view);
     if (layoutIndex < 0) {
         insertStreamWidget(view);

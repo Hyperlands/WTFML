@@ -195,7 +195,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
 - **复制暂存机制**：复制实例先拷贝到 `versions/.wtfml-staging/<uuid>`，完整拷贝并重命名 jar/json/meta 成功后再原子发布；失败仅清理当前暂存，不影响已有数据。
 - **升级目标**：目标栏显示加载器版本的获取状态，失败时可就地重试，无版本时显示原因。预览与安装使用目标栏选中的版本。「游戏存档」显示世界数和整个存档目录的实际大小。目标游戏版本可选当前版本或更新版本，选到可确定更早的版本时显示原因并禁用确认。
 - **升级兼容性检查**：检查期间可打开预览，并在向导里等待或停止平台查询。检查结束后可直接打开兼容性报告。待确认模组可逐项处理，也可批量保留或禁用，处理完才能进入方案确认。报告分组支持点击整行或选中后按回车展开、收起，长项目名称和依据会换行。
-- **升级模组依赖**：已核对的通用发行版按目标加载器补齐前置。自动前置与选中的替换文件内容相同时只写入一份，变更记录列出实际写入项。模组适配失败时，结果页与「询问智能体」都带上目标版本、加载器和具体失败项，完整明细写入原因报告。
+- **升级模组依赖**：已核对的通用发行版按目标加载器补齐前置。自动前置与选中的替换文件内容相同时只写入一份，变更记录列出实际写入项。模组适配失败时，结果页与「询问智能体」都带上目标版本、加载器和具体失败项，完整明细写入原因报告；智能体用 `operations.report` 按 `reportId` 读完整明细。
 - **原地升级保护**：扫描、副本校验与快照校验共用协作取消位。大文件按 1 MiB 块检查取消，取消或关窗停在最近安全点，源实例与用户文件保持完整可重试。
 - **统一文件操作报告**：世界导入、迁移/升级副本、单文件拷贝与批量文件操作共用结构化报告：记录逐项结果、同名冲突策略（取消/跳过/覆盖）、可续暂存与失败原因；中断时可在任务中心选择「继续未完成操作」，失败时写出 `<报告>.failure.txt`；自动清理仅处理匹配自身 UUID 的暂存目录。
 - **状态保护与互斥**：实例运行中或执行复制/备份/还原/安装期间，文件页禁用启用、禁用与删除操作；批量操作期间将实例标记为忙碌。
@@ -406,6 +406,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
   - 支持「下载所有缺少的 Java」与逐行下载，可选下载来源：Temurin（Adoptium，默认）、Azul Zulu、GraalVM CE、Oracle GraalVM（EE）；运行时统一装到启动器目录的 `WTFML/java/<主版本>`，先核对官方 SHA-256 并通过受限 zip 解压到临时目录、校验主版本通过后再替换旧目录。GraalVM 来源只提供 17 / 21 / 25，其他主版本按钮置灰且批量下载跳过。
   - 启动设置「高级 → JVM 参数」提供垃圾回收器下拉框：G1GC（默认）、ZGC、ShenandoahGC、ParallelGC、SerialGC、由 JVM 决定；选择存 `Java/GcMode`，ZGC 在低于 Java 15、ShenandoahGC 在低于 Java 17 时跳过。全局额外参数默认空，排在回收器参数之后，实例追加参数排在最后。
 - 版本 JSON 自己声明的 GC（`arguments.default-user-jvm`，26.x 的 ZGC）优先于启动器档位；不认 `os.versionRange` 或不读 `default-user-jvm` 时 26.x 会落回 G1，而 JDK 25 的 G1「按时间回收已提交堆」在空闲评估时有已知崩溃——所以主版本 25 且用 G1 时会追加 `-XX:+UnlockDiagnosticVMOptions -XX:-G1UseTimeBasedHeapSizing` 关掉那个特性（不替用户换回收器）。
+- 托管会话里「在跑」以服务端状态为准（启动中 / 运行中 / 停止中），不是通道还连着；停服退出帧到了就重算底栏进程数（不会停在旧的那一个数上）。
 - 启动前 Java 版本不符：实例钉的 Java 与跟随全局（全局手动档）走同一个三选一框（仍使用此 Java 启动 / 改用匹配的 Java 启动 / 取消），后者的正文说明 Java 来自全局设置；跟随全局且自动选择开着时不问。总闸关掉或实例勾了不再提醒时照那个 Java 启动。改用匹配的 Java 只会写回钉住它的那一层（实例覆盖写实例，全局写全局）。
 - **内存**：
   - 手动分配：调节 `MemorySlider` 或数字框，数值直接对应 `-Xmx`，`-Xms` 由启动器结合策略维护；
@@ -578,6 +579,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
 - 工具按会话类型下发：只锁了服务端的会话不下发需要客户端实例的工具（文件、模组、加载器、修复事务、升级、备份写入等），只留日志与崩溃取证那一组；没锁实例的普通会话照旧，第一次实例工具调用锁定主页实例。
 - `fs.list` 只返回目录元数据（数量/大小/是否截断），不返回文件名；`fs.listNames` 返回完整文件名清单（逐项确认档每次审批；自动审批与完全访问档自动，严格外发逐次），最多 2000 项。
 - `fs.read` 只读锁定实例内文本，默认 256 KB、最大 1 MB；二进制/凭据文件拒绝；返回 sha256 + `fileIdentityToken`；可选 `offset` / `tailBytes` 读中间或末尾（互斥，返回 `offset` / `bytesRead` / `nextOffset`）；大文本写模型可读 artifact。日志工具按来源键读 `logs/latest.log`、实例 `logs/debug.log`、共享日志与启动器日志，`logs.search source=auto` 会按顺序跨源查第一个命中，`logs.tail` / `logs.search` / `logs.readRange` 都返回 `availableSources`。`logs.readRange` 的 `maxChars` 是本次调用的总字符预算，默认 4096、上限 256 KB，结果写明 `truncatedBy`（`char_budget` / `line_count` / `eof`）与续读参数 `suggestedNext`；`logs.search` 可用 `maxChars`（1000–24000）收紧正文、`countOnly` 只回命中总数。工具参数写错时报错直接给出最接近的合法字段、该字段实际属于哪个工具与一份改对后的完整参数示例；只读工具接受登记过的别名（`lines` → `lineCount`、`limit` → `maxMatches`），写类工具照旧拒绝。
+- `fs.listArchive` / `fs.readArchiveEntry` 只读实例内的 zip / jar（数据包、整合包里的压缩包）：前者列条目名、大小与是否目录（不解压，默认 500 条，`offset` 续读），后者读其中一个文本条目（默认 256 KB、上限 256 KB）；路径规则与 `fs.read` 完全一致，可带 `workspaceId`；二进制与凭据条目拒读；单条目解压后超过 32 MB、压缩比超过 200、条目数超过 20000 的包拒读。`fs.read` 撞上 zip 时的那句拒绝文案直接指到这两个工具。
 - `fs.write` 只允许 `config/**`、`defaultconfigs/**`、`options.txt`；必须带旧哈希与身份 token；每次审批；写前备份到 `versions/.wtfml/cache/backups/files`（写修复工作区不备份）、原子替换、写后回读；对象/内容变化拒绝。
 - `artifact.read` 只读模型可读 artifact，每次重新脱敏；本地原始存档 id 模型不可读；大文本 artifact 只保存本次读取窗口，不是整个原文件。
 - 外发（D11）：日志/崩溃报告/锁定实例元数据/目录元数据自动读取，配置/完整文件名/其他文本在逐项确认档逐次确认、自动审批与完全访问档自动读取脱敏片段，凭据文件/凭据存储/二进制硬阻断；严格模式三档都逐次确认；自动读取不另弹提示，审批卡上的外发行只在内容真离开本机时显示。
@@ -605,7 +607,10 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
 - 提示词与知识分层：常驻提示词 `assets/agent/prompts/core.md`（≤ 4 KB）+ skill 索引合计 ≤ 6 KB；7 个按需 skill 放在 `assets/agent/skills/<id>.md`（各 ≤ 8 KB）；崩溃签名与里程碑在 `assets/agent/knowledge/`；提示词不背崩溃类型清单。
 - 隔离测试启动：`instance.testLaunch` 将工作区复制到 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/`，用启动器自己的参数生成与资产/库路径；离线测试身份，不刷新令牌、不连服务器、不下载 Java。等待 `process_started` / `main_menu` / `world_loaded` 里程碑，同时看进程退出码、新崩溃报告和 `hs_err_pid`；超时 1–600 秒、观察窗口 0–60 秒、重复 1–3 次，进程树用 Job Object 清理。测试结果在游戏进程退出后返回，取消后可以立即发起新的测试启动。原实例在启动期间不被写，世界验证只进工作区副本；工作区默认保留，自动清理尚未实现；日志留在本地。
 - 修复事务：`repair.begin` 复制隔离工作区并记录 `mods/config/defaultconfigs/options` 基线，`settings.set` 在事务内只记增量；`fs.write`/`mods.setEnabled`/`settings.set` 带 `workspaceId` 只改工作区。事务的磁盘预算按实测范围大小自动批（不写死 512 MB），预算超过 8 GB 自动上限时要用户确认，超过 32 GB 硬上限不批；准备工作区失败的事务不占实例，下一次可以直接重开。事务写工具与 `repair.verify` / `repair.finish` 省略的 `workspaceId` / `transactionId` 按锁定实例的活动事务自动注入，显式值不覆盖。`repair.diff` 列改动，`repair.verify` 在工作区跑测试启动（可选 `keepWorkspaceOnFailure: true` 在失败时保留工作区、跳过自动回滚，之后仍可回滚收尾），`repair.finish(commit)` 先核对源文件哈希、备份、原子重放差异，失败回滚；`repair.finish(rollback)` 不动原实例。事务活动期间不带 `workspaceId` 的直接写和 `backup.restore` 被拒绝；一个实例同时只允许一个活动事务。回滚成功后工作流回到收集阶段：失败的那份计划作废，写工具不再被「计划已停在这一步」拦着。
+- 收尾轮与续写：步数用尽、连续复用停机或会话调用上限命中时，先发一次不带工具的请求要模型用现有证据给出结论与待办，拿到正文才结束这一轮并照旧报出终止原因。流中断保留已收到的正文，消息行给「继续」从断点接着写，不重放已经跑完的工具调用。轮次收尾时还开着事务就把处置状态落盘、下一条消息带恢复说明，会话列表标「未收尾」。
+- 审批吞吐：平台查询档在非严格外发下可「本会话允许平台查询」，卡上写明只发 SHA-1 / 项目号；同一批 `tool_calls` 里的只读调用并成一张卡，批准后本批一起放行。严格外发与不可批量放行的档位不变。
 - 启动器工具：实例清单（默认只给总数）、实例摘要、启动诊断、崩溃诊断、日志结尾（实例目录 `logs/latest.log` 优先，数据根兜底）、崩溃报告列表（实例目录 `crash-reports/` 优先，数据根兜底、同名去重）、完整性体检、模组列表（默认只给数量）、设置读写（白名单键，`java.path` 只写不读）、Java 列表、内存建议、备份列表/创建/恢复、资源搜索与安装、加载器查询/安装/切换/回滚、升级检查、打开升级向导或已有页面，以及 7 个 `play.*` 启动/安装游戏工具。
+- 操作报告只读工具：`operations.list` 列启动器最近的文件操作报告（默认 5 份：id、kind、title、instanceId、startedAt、complete、failedFiles 与失败原因前 200 字），`operations.report` 按 id 读失败明细（汇总、未完成项前 50 条与原因报告全文，超过 16 KB 的部分落模型可读 artifact）。只收报告 id、不接受路径参数；正文先遮凭据再把本机路径换成 `<path>`；不需要实例锁。升级失败交接给智能体的正文带 `reportId=<uuid>` 与脱敏后的明细开头，盘上那份路径只进启动器日志。
 - 加载器查询与切换：`loader.inspect` 如实回答能不能装（只读会话说装不了），按实例 json / 元数据识别扁平 Forge 并按可用列表位置给出新旧，提示扁平 profile 可用 `loader.install` 补全；`loader.listVersions` 等待 35 秒、成功列表缓存 60 秒并复用在飞请求，超时/网络错分别回 `timeout` / `network_error`；`loader.install` 钉死版本不查可用列表（列表要联网，拉不到不再整条失败），自动用启动器设置或本机已发现的 Java 启动安装器，装出来的扁平自包含目录（自带客户端与库、没有 `inheritsFrom`）核对通过后算装好，结果同时给 `installedLoaderId` 与同值的 `loaderId`，下一步提示同版本 `loader.attach` 是空操作；`loader.verify` / `loader.attach` / `loader.rollback` 按 `InstanceFiles::jsonPath()` 解析改名实例的版本 json，不因文件名不叫 `<实例名>.json` 误报；`loader.verify` 的 `matches` 只在 `loaderAvailable` 为真时为真，摘要区分版本不符、档案缺失与原版；`loader.attach` 对扁平实例整份换核心（libraries / mainClass / 参数）并同步 `wtfml.meta`，只有在实例侧版本 json 存在且目标档案可用、已处于目标版本时才幂等，档案缺失照常写回，改名遗留的另一份 json 保留并列入 `preservedJsonPaths`；`loader.rollback` 把版本 json、元数据与客户端 jar 一起还原。`java.list` 带 `details`，`java.select({major})` 按本机已发现主版本写入设置并审批，不返回路径。
 - 只读工具自动执行，写操作与敏感读按权限档及 D11 外发边界审批；拒绝时一个字节不改。诊断结果经字段白名单投影：不带 Java 路径、数据根、日志与崩溃报告绝对路径、原始 stack trace；日志里的本机路径替换成 `<path>`。
 - 智能体备份支持一次多个文件（config/mods/options/servers）；恢复只认会话锁定实例的备份，实例忙时拒绝，恢复前先做一份备份，失败回滚；启动器自己的 zip 备份只列出。

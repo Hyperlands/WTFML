@@ -45,6 +45,8 @@ void runAgentBackupLifecycleTests();
 void runAgentTaskLedgerTests();
 void runPlayAfterInstallTests();
 void runAgentToolTests();
+void runAgentOperationReportTests();
+void runAgentArchiveToolsTests();
 void runAgentOpenAiClientTests();
 void runAgentDiagnosticProjectionTests();
 void runAgentLauncherToolsTests();
@@ -252,6 +254,8 @@ int main(int argc, char **argv) {
     runAgentTaskLedgerTests();
     runPlayAfterInstallTests();
     runAgentToolTests();
+    runAgentOperationReportTests();
+    runAgentArchiveToolsTests();
     runAgentOpenAiClientTests();
     runAgentDiagnosticProjectionTests();
     runAgentLauncherToolsTests();

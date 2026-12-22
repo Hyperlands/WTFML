@@ -1088,6 +1088,144 @@ ZipUtil::EntryStatus ZipUtil::listEntries(const QString &archive, QStringList *o
     return EntryStatus::Ok;
 }
 
+ZipUtil::EntryStatus ZipUtil::listEntryInfos(const QString &archive, QList<EntryInfo> *out,
+                                             QString *errorOut, const QString &what,
+                                             int maxEntries) {
+    if (out != nullptr) {
+        out->clear();
+    }
+    if (errorOut != nullptr) {
+        errorOut->clear();
+    }
+
+    // 与 listEntries 同一套：结果落**临时文件**（条目名里可以有换行，stdout 是文本通道），
+    // JSON 由 PowerShell 写、这里用 QJsonDocument 读；外面套一层对象是因为 Windows
+    // PowerShell 5.1 会把只有一条的数组摊成标量。
+    const QString tempPath = QDir::tempPath() + QStringLiteral("/wtfml-entryinfos-") +
+                             QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QByteArray temp = QFile::encodeName(tempPath);
+
+    // 退出码：4 = 打不开（不是 zip / 坏了），6 = 条目数超过 maxEntries（一条都不列）。
+    // 脚本里只放常量：三个占位符一次给全（分两次 .arg() 会重扫已经插入的内容）。
+    const QString script =
+        QStringLiteral("$ErrorActionPreference='Stop'\n"
+                       "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
+                       "try{ $zip=[System.IO.Compression.ZipFile]::OpenRead(%1) }"
+                       " catch { exit 4 }\n"
+                       "try{\n"
+                       "  $limit=%3\n"
+                       "  $rows=[System.Collections.ArrayList]::new()\n"
+                       "  $count=0\n"
+                       "  foreach($e in $zip.Entries){\n"
+                       "    $count++\n"
+                       "    if($limit -gt 0 -and $count -gt $limit){ exit 6 }\n"
+                       "    [void]$rows.Add([pscustomobject]@{ name=$e.FullName; size=$e.Length;"
+                       " compressedSize=$e.CompressedLength;"
+                       " directory=$e.FullName.EndsWith('/') })\n"
+                       "  }\n"
+                       "  $json=([pscustomobject]@{ entries = @($rows) }) |"
+                       " ConvertTo-Json -Compress -Depth 3\n"
+                       "  [System.IO.File]::WriteAllText(%2,$json,"
+                       "(New-Object System.Text.UTF8Encoding($false)))\n"
+                       "} finally { $zip.Dispose() }\n")
+            .arg(psFilePath(archive), psFilePath(QFile::decodeName(temp)),
+                 QString::number(maxEntries));
+
+    QProcess process;
+    process.start(PowerShell::executable(),
+                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                   QStringLiteral("-EncodedCommand"), encodeCommand(script)});
+    if (!process.waitForFinished(60000)) {
+        // 先读 error()/errorString()，再 kill（kill 之后它会变成 Crashed）。
+        const QProcess::ProcessError failure = process.error();
+        const QString detail = process.errorString();
+        process.kill();
+        process.waitForFinished(5000);
+        QFile::remove(tempPath);
+        if (errorOut != nullptr) {
+            *errorOut = describeProcessFailure(failure, detail, what);
+        }
+        return EntryStatus::Failed;
+    }
+    const int code = process.exitCode();
+    const QByteArray stderrBytes = process.readAllStandardError();
+    if (process.exitStatus() != QProcess::NormalExit) {
+        QFile::remove(tempPath);
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("ZipUtil", "%1过程中 PowerShell 被强制结束").arg(what);
+        }
+        return EntryStatus::Failed;
+    }
+    if (code == 4) {
+        QFile::remove(tempPath);
+        return EntryStatus::NotAnArchive;
+    }
+    if (code == 6) {
+        QFile::remove(tempPath);
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("ZipUtil", "%1：条目数超过 %2 上限，未列出条目。")
+                            .arg(what)
+                            .arg(maxEntries);
+        }
+        return EntryStatus::Failed;
+    }
+    if (code != 0) {
+        QFile::remove(tempPath);
+        if (errorOut != nullptr) {
+            const QString err = readProcessError(QString::fromLocal8Bit(stderrBytes));
+            *errorOut = err.isEmpty() ? QCoreApplication::translate("ZipUtil", "%1失败（退出码 %2）").arg(what).arg(code) : err;
+        }
+        return EntryStatus::Failed;
+    }
+
+    QFile file(tempPath);
+    const bool read = file.open(QIODevice::ReadOnly);
+    const QByteArray bytes = read ? file.readAll() : QByteArray();
+    file.close();
+    QFile::remove(tempPath);
+    if (!read) {
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("ZipUtil", "无法读取临时文件 %1").arg(tempPath);
+        }
+        return EntryStatus::Failed;
+    }
+
+    // 空压缩包：脚本写出来的是 `{"entries":null}` 或一个空文件，两种都算成功且一条都没有。
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes);
+    if (!doc.isObject()) {
+        if (bytes.trimmed().isEmpty()) {
+            return EntryStatus::Ok;
+        }
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("ZipUtil", "%1：无法读取条目表（临时文件不是 JSON）").arg(what);
+        }
+        return EntryStatus::Failed;
+    }
+    QJsonArray array;
+    const QJsonValue entries = doc.object().value(QStringLiteral("entries"));
+    if (entries.isArray()) {
+        array = entries.toArray();
+    } else if (entries.isObject()) {
+        // 只有一条时 5.1 会摊成一个对象（见上面那段 NOTE）。
+        array.append(entries);
+    }
+    if (out != nullptr) {
+        out->reserve(array.size());
+        for (const QJsonValue &item : array) {
+            const QJsonObject object = item.toObject();
+            EntryInfo info;
+            info.name = object.value(QStringLiteral("name")).toString();
+            info.size = static_cast<qint64>(object.value(QStringLiteral("size")).toDouble());
+            info.compressedSize =
+                static_cast<qint64>(object.value(QStringLiteral("compressedSize")).toDouble());
+            info.directory = object.value(QStringLiteral("directory")).toBool();
+            out->append(info);
+        }
+    }
+    return EntryStatus::Ok;
+}
+
 bool ZipUtil::extractSubtrees(const QStringList &archives, const QString &targetDir,
                               const QStringList &roots, int *extractedOut, QString *errorOut,
                               const std::function<bool()> &cancelled,
