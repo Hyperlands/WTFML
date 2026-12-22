@@ -11,6 +11,8 @@
 #include "controllers/InstanceFileController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "GameLogWindow.hpp"
+#include "InstanceUpgradePage.hpp"
+#include "UpgradeReportDialog.hpp"
 void runInstanceFilesPagesTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -2009,6 +2011,61 @@ void runInstanceFilesPagesTests() {
                         QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyh.ttc"));
                         wizard->setFont(QFont(QStringLiteral("Microsoft YaHei"), 10));
                         QApplication::processEvents(); wizard->grab().save(preview);
+                    }
+
+                    auto *previewButton = page->findChild<QPushButton *>(InstanceUpgradePage::previewButtonName());
+                    auto *reportButton = page->findChild<QPushButton *>(InstanceUpgradePage::reportButtonName());
+                    check(previewButton && reportButton, "T20.14 升级页有预览和报告入口");
+                    if (upgradeFilled && previewButton && reportButton) {
+                        if (game->count() == 1) {
+                            const QString target = QStringLiteral("1.98.9");
+                            game->addItem(target, target);
+                        }
+                        game->setCurrentIndex(1);
+                        check(pumpUntil([&] { return reportButton->isEnabled(); }, 10000)
+                                  && page->upgradePendingModCount() > 0,
+                              "T20.14 检查结束后，待确认模组与可用的报告入口同时存在");
+                        bool openedReport = false;
+                        QTimer closeReport;
+                        closeReport.setSingleShot(true);
+                        QObject::connect(&closeReport, &QTimer::timeout, page, [&] {
+                            if (auto *report = page->findChild<UpgradeReportDialog *>()) {
+                                openedReport = report->isVisible();
+                                report->accept();
+                            }
+                        });
+                        PromptAnswerer answerer({0});
+                        answerer.start();
+                        closeReport.start(0);
+                        reportButton->click();
+                        closeReport.stop();
+                        check(openedReport && answerer.answered.isEmpty(),
+                              "T20.14 兼容性报告直接打开结果页");
+
+                        page->setProperty("upgradeAssessmentReading", true);
+                        const bool previewWhileChecking = pumpUntil([&] { return !reportButton->isEnabled(); }, 3000)
+                            && previewButton->isEnabled();
+                        previewButton->click();
+                        auto *next = wizard->button(QWizard::NextButton);
+                        auto *keep = wizard->findChild<QPushButton *>(QStringLiteral("instanceUpdateKeepUnresolved"));
+                        const bool blockedInReview = pumpUntil([&] {
+                            return wizard->isVisible() && !next->isEnabled() && keep && !keep->isEnabled();
+                        }, 3000);
+                        check(previewWhileChecking && blockedInReview && answerer.answered.isEmpty(),
+                              "T20.14 检查中可进向导，检查结束前不能继续",
+                              QStringLiteral("preview=%1 wizard=%2 step=%3 next=%4 bulk=%5 prompts=%6")
+                                  .arg(previewWhileChecking).arg(wizard->isVisible()).arg(wizard->currentId())
+                                  .arg(next->isEnabled()).arg(keep && keep->isEnabled()).arg(answerer.answered.size()));
+                        page->setProperty("upgradeAssessmentReading", false);
+                        check(keep && pumpUntil([&] { return keep->isEnabled(); }, 3000)
+                                  && !next->isEnabled() && !start->isEnabled(),
+                              "T20.14 查询结束后批量操作可用，待确认项仍拦住下一步");
+                        if (keep) keep->click();
+                        check(pumpUntil([&] { return next->isEnabled(); }, 3000)
+                                  && page->upgradePendingModCount() == 0,
+                              "T20.14 批量保留后可以进入方案确认");
+                        wizard->reject();
+                        answerer.stop();
                     }
                 }
 

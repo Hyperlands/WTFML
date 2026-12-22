@@ -74,16 +74,18 @@ QJsonObject stateFrame(const ServerProcess &process) {
             {QStringLiteral("status"), static_cast<int>(process.status())},
             {QStringLiteral("startedAt"), process.startedAtMs()},
             {QStringLiteral("gracefulMs"), process.gracefulMs()},
-            {QStringLiteral("canKill"), process.forceKillAllowed()}};
+            {QStringLiteral("canKill"), process.forceKillAllowed()},
+            {QStringLiteral("nativeConsole"), process.usesNativeConsole()}};
 }
 
 int hostSession(QCoreApplication &app, const QStringList &args) {
-    if (args.size() < 6) return 2;
+    if (args.size() < 7) return 2;
     const QString id = args.at(2);
     const QString directory = QFileInfo(args.at(3)).canonicalFilePath();
     const QString program = args.at(4);
     bool validTimeout = false;
     const int gracefulMs = args.at(5).toInt(&validTimeout);
+    const bool nativeConsole = args.at(6) == QLatin1String("1");
     if (id.isEmpty() || directory.isEmpty() || !QFileInfo(directory).isDir() ||
         !QFileInfo(program).isAbsolute() || !validTimeout || gracefulMs < 0) return 2;
 
@@ -179,7 +181,7 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
         if (clients.isEmpty()) QTimer::singleShot(3000, &app, finish);
         else finish();
     });
-    process.start(id, directory, program, args.mid(6), gracefulMs);
+    process.start(id, directory, program, args.mid(7), gracefulMs, nativeConsole);
     const int result = app.exec();
     listener.disconnect();
     for (auto socket : std::as_const(clients)) {
@@ -208,7 +210,7 @@ bool ServerProcess::managedSessionExists(const QString &directory) {
 }
 
 void ServerProcess::startManaged(const QString &id, const QString &directory, const QString &program,
-                                 const QStringList &arguments, int gracefulMs) {
+                                 const QStringList &arguments, int gracefulMs, bool nativeConsole) {
     if (isRunning()) return;
     if (attachManaged(id, directory)) return;
     m_serverId = id;
@@ -222,13 +224,16 @@ void ServerProcess::startManaged(const QString &id, const QString &directory, co
     m_gracefulMs = gracefulMs;
     const QString executable = QFileInfo(program).isAbsolute() ? program : QStandardPaths::findExecutable(program);
     const QStringList args = {QString::fromLatin1(kSessionFlag), id, directory,
-                              executable, QString::number(gracefulMs)};
+                              executable, QString::number(gracefulMs),
+                              nativeConsole ? QStringLiteral("1") : QStringLiteral("0")};
     if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), args + arguments, directory)) {
         emit message(tr("无法启动服务端后台进程。"));
         finishHosted(ServerModel::Status::Crashed, -1);
         return;
     }
     connectHost(true);
+    // 在后台 host 的第一帧状态回来前，界面也要按用户选的控制台样式摆放按钮。
+    m_nativeConsole = nativeConsole;
 }
 
 void ServerProcess::connectHost(bool starting) {
@@ -292,6 +297,7 @@ void ServerProcess::readHost() {
             m_hostConfirmed = true;
             m_hostStarting = false;
             m_hostRetry->stop();
+            m_nativeConsole = frame.value(QStringLiteral("nativeConsole")).toBool();
             m_startedAtMs = frame.value(QStringLiteral("startedAt")).toInteger();
             m_gracefulMs = frame.value(QStringLiteral("gracefulMs")).toInt();
             const bool canKill = frame.value(QStringLiteral("canKill")).toBool();
@@ -343,7 +349,7 @@ bool ServerProcess::writeHost(const QString &action, const QString &command) {
 }
 
 bool ServerProcess::sendHostedCommand(const QString &command) {
-    if (command.size() > kMaxCommandChars ||
+    if (m_nativeConsole || command.size() > kMaxCommandChars ||
         m_pendingHostStop || m_status == ServerModel::Status::Stopping) return false;
     if (m_hostConfirmed) return writeHost(QStringLiteral("command"), command);
     if (!m_hostStarting || m_pendingHostCommands.size() >= 16) return false;

@@ -24,6 +24,7 @@
 #include "InstanceFilesPage.hpp"
 
 #include "InstanceFilesPageInternals.hpp"
+#include "Popups.hpp"
 
 #include <QEvent>
 #include <QListWidget>
@@ -105,8 +106,18 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
                 // 右键这一发 = 开这一条的详情页，并**保留上一页的选择**。**只认"认得出资源"的
                 // 那些** —— 判据和行尾「详情」那一格逐字相同（`m_resourceTips`）。
                 // 必须吃掉：视图收到右键会先把鼠标底下那一条选中。别的行 / 空白处照旧给右键菜单。
-                if (m_batchMode && !path.isEmpty() && m_resourceTips.contains(identityPath(path))) {
-                    emit detailRequested(path);
+                if (m_batchMode && !path.isEmpty()) {
+                    if (m_resourceTips.contains(identityPath(path))) {
+                        emit detailRequested(path);
+                    } else {
+                        // 来源还没查回来：以前这一支会落到「打开方式… / 在资源管理器中显示」
+                        // 那份**文件操作**菜单上 —— 同一颗右键一会儿进详情、一会儿弹菜单，
+                        // 用户以为右键坏了。这里统一给一句**不可点**的状态提示（气泡不是模态
+                        // 菜单：不转事件循环，自动化点完还能继续往下跑），等识别完再进详情。
+                        Popups::showTooltip(tr("正在搜索来源…"),
+                                            m_list->viewport()->mapToGlobal(pos + QPoint(12, 12)),
+                                            m_list->viewport());
+                    }
                     event->accept();
                     return true;
                 }

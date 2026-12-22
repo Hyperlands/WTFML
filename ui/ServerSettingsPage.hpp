@@ -77,6 +77,8 @@ class QFormLayout;
 class WorldSettingsPage;
 class ToggleSwitch;
 
+class InstanceFilesPage;
+
 class ServerSettingsPage : public QDialog {
     Q_OBJECT
 
@@ -259,6 +261,8 @@ public:
     int contentKind() const;
     /// 切到某一类（**不发 `contentKindChanged`** —— 这是程序摆的）。
     void setContentKind(int kindIndex);
+    /// 模组那一类用的文件页（和客户端文件管理同一套框架）。
+    InstanceFilesPage *contentFilesPage() const { return m_contentFiles; }
     /// 摆这一类的行（会清掉上一次的；`name` 记在 `Qt::UserRole`）。
     void setContentRows(const QList<ContentRow> &rows);
     /// 顶上那句说明（文件夹在哪儿、禁用是什么意思）。
@@ -352,6 +356,11 @@ signals:
     /// 「启用」/「禁用」：带那一行的文件名和想要的状态；改名在 `MainWindow`。
     void contentToggleRequested(const QString &name, bool enable);
     void contentOpenFolderRequested();
+    /// 模组文件页那一行的开关 / 删除（路径是绝对路径，删改由主窗口那一层做）。
+    void contentFileToggleRequested(const QString &path);
+    void contentFileDeleteRequested(const QString &path);
+    /// 双击 / 回车一条：服务端这边没有资源详情页，打开一条只读的文件信息。
+    void contentFileActivateRequested(const QString &path);
     void contentRefreshRequested();
     /// 玩家那一页换了一份名单（白名单 / 管理员 / 封禁两个）。
     void playerListChanged(int listIndex);
@@ -457,6 +466,7 @@ private:
     QLabel *m_contentNote = nullptr;
     int m_contentKindIndex = 0;
     QTreeWidget *m_contentTree = nullptr;
+    InstanceFilesPage *m_contentFiles = nullptr;
     QPushButton *m_contentAddButton = nullptr;
     QPushButton *m_contentToggleButton = nullptr;
     QPushButton *m_contentOpenFolderButton = nullptr;

@@ -10,6 +10,7 @@
 #include "AgentTestLaunchRunner.hpp"
 
 #include "MainWindow.hpp"
+#include "InlineMessage.hpp"
 
 #include "BackupController.hpp"
 #include "DownloadQueueController.hpp"
@@ -1742,6 +1743,23 @@ bool AgentLauncherHostImpl::openPage(const QString &page, const QString &instanc
         return false;
     }
     m_owner->openInstanceSettings(instanceId, pageKey);
+    if (page == QStringLiteral("upgrade")) {
+        m_owner->appendLog(QCoreApplication::translate(
+            "AgentLauncherHostImpl",
+            "智能体已打开实例升级页面；目标版本和加载器仍需由用户确认。"));
+        // 工具调用可能正处在智能体自己的事件循环里。把提示排到下一轮，
+        // 避免在工具回调中同步打开嵌套弹窗，阻塞页面切换和工具收尾。
+        const QPointer<MainWindow> ownerGuard(m_owner);
+        QTimer::singleShot(0, m_owner, [ownerGuard] {
+            if (ownerGuard == nullptr || ownerGuard->m_ui == nullptr) return;
+            InlineMessage::information(
+                ownerGuard->m_ui->overlay(),
+                QCoreApplication::translate("AgentLauncherHostImpl", "智能体已打开升级页面"),
+                QCoreApplication::translate(
+                    "AgentLauncherHostImpl",
+                    "智能体只能打开升级入口，不能替你确认目标版本。请在页面中选择对应的 Minecraft、加载器和版本后继续。"));
+        });
+    }
     return true;
 }
 

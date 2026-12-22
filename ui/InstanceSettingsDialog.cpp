@@ -1488,6 +1488,7 @@ void InstanceSettingsDialog::refreshFilePages() {
         if (stack != nullptr && stack->currentWidget() == m_resourcePackPage)
             emit resourcePackPageEntered();
     }
+    emit filePagesRefreshed();
 }
 
 void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bool checked,

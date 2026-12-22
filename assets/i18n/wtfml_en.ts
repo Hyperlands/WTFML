@@ -948,6 +948,10 @@ The current account's sign-in credentials were kept.</translation>
             <translation>Unknown tool.</translation>
         </message>
         <message>
+            <source>服务端会话没有客户端实例，这个工具不可用：%1。服务端证据用 logs.* / crash.* / diagnostics.crashSnapshot。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>审批请求已失效。</source>
             <translation>Approval request expired.</translation>
         </message>
@@ -1225,6 +1229,12 @@ First part:
             <translation>"%1" is missing files. Follow the repair workflow right away: check the integrity evidence first, then submit a repair plan; after approval, restore the files and re-check. Do whatever you can yourself instead of giving me manual steps. When everything is done, report the conclusion, how to roll back, and any unresolved items.
 
 %2</translation>
+        </message>
+        <message>
+            <source>「%1」的实例升级流程失败。请先核对升级阶段、失败原因、模组兼容性和文件状态，再给出可执行的修复计划。需要修改文件时先备份并取得确认，完成后汇报原因、回退方式和未解决项。
+
+%2</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>本会话已锁定实例：%1</source>
@@ -1566,6 +1576,13 @@ This server runs with your Windows user privileges and can access local files an
         </message>
     </context>
     <context>
+        <name>AgentDiagnosticProjection</name>
+        <message>
+            <source>加载器 profile 这一趟没有核对（推不出可核对的坐标）；profile.ok=true 只表示没发现问题，不表示档案已核对。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentEgressPolicy</name>
         <message>
             <source>禁止读取和发送凭据文件或凭据存储。</source>
@@ -1645,6 +1662,14 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>计划已连续 %1 次未通过本地校验，不再接受重新提交。请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。</source>
             <translation>The plan has failed local validation %1 times in a row; resubmission is no longer accepted. Gather more information with read-only tools first; when you can't continue, call workflow.reportBlocked to state what's missing.</translation>
+        </message>
+        <message>
+            <source>参数 %1 是 $from 占位符（%2）。占位符只在计划步骤里由启动器解析，直接调用请填上一步结果里的具体值，或把这次调用写成计划步骤。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>填具体值后重新调用；不要原样重试占位符。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>参数无效：%1</source>
@@ -2041,6 +2066,10 @@ This server runs with your Windows user privileges and can access local files an
     <context>
         <name>AgentLauncherHost</name>
         <message>
+            <source>当前宿主不支持读取类路径。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>当前宿主不支持选择 Java。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2118,6 +2147,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>mods 目录不存在。</source>
             <translation>mods folder doesn't exist.</translation>
+        </message>
+        <message>
+            <source>读不到实例的版本 json，无法列出类路径。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>该实例没有 mods 目录。</source>
@@ -2240,6 +2273,18 @@ This server runs with your Windows user privileges and can access local files an
             <translation>No instance locked for this chat.</translation>
         </message>
         <message>
+            <source>智能体已打开实例升级页面；目标版本和加载器仍需由用户确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>智能体已打开升级页面</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>智能体只能打开升级入口，不能替你确认目标版本。请在页面中选择对应的 Minecraft、加载器和版本后继续。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>测试启动未接入。</source>
             <translation>Test launch not connected.</translation>
         </message>
@@ -2357,6 +2402,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>完整性检查</source>
             <translation>Integrity check</translation>
+        </message>
+        <message>
+            <source>类路径检查</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>列模组</source>
@@ -2583,6 +2632,14 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Full crash report</translation>
         </message>
         <message>
+            <source>类路径 %1 个条目都在盘上</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>类路径 %1 个条目里 %2 个不在盘上</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>模组概况</source>
             <translation>Mod summary</translation>
         </message>
@@ -2755,6 +2812,30 @@ This server runs with your Windows user privileges and can access local files an
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>实例版本 json 缺失或打不开，无法核对加载器档案。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例没有安装加载器（原版）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器档案不完整：实例是扁平目录，但版本 json 里认不出加载器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器档案缺失：实例挂在 %1 上，但目标加载器目录或档案不在了。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器档案在，但读不到版本号，无法与期望版本 %1 核对。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器档案在，但版本不符：当前 %1 %2，期望 %3。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>只恢复记录里那几份文件（版本 json、wtfml.meta、客户端 jar）；新装的加载器目录、libraries、存档与模组都不动。</source>
             <translation>Only restores the files recorded in the snapshot (version JSON, wtfml.meta, client JAR); newly installed loader folders, libraries, worlds, and mods stay untouched.</translation>
         </message>
@@ -2813,10 +2894,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>实例自带加载器（扁平目录）：%1 %2</source>
             <translation>Instance has a built-in loader (flat folder): %1 %2</translation>
-        </message>
-        <message>
-            <source>实例没有可用的加载器目录（原版或目录丢失）</source>
-            <translation>The instance has no usable loader folder (vanilla, or the folder is gone)</translation>
         </message>
         <message>
             <source>这个实例没有可回滚的加载器改动。</source>
@@ -3087,6 +3164,10 @@ Location: %4
         <message>
             <source>已装好加载器 %1 %2；要用它请再调 loader.attach。</source>
             <translation>Loader %1 %2 is installed; call loader.attach to start using it.</translation>
+        </message>
+        <message>
+            <source>loader.attach（同版本 attach 是空操作；要重建档案得装不同版本再 attach）</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>已经恢复过了（状态一致，无需再改）。</source>
@@ -4353,6 +4434,10 @@ Location: %4
         </message>
         <message>
             <source>模组修复：%1 个文件已写进工作区，跳过 %2 个已存在文件，删掉 %3 个旧文件（事务 %4）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>；保留本事务已改过的 %1 个同 mod id 前置文件（skippedDependencies）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -6615,6 +6700,14 @@ Start a new chat for each separate problem.</translation>
             <translation>%1 references unknown tool %2.</translation>
         </message>
         <message>
+            <source>最接近的合法工具名：%1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>工具内部名用点号写法（例如 %1），不是下划线写法。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1 不能为工作流工具本身。</source>
             <translation>%1 cannot be a workflow tool.</translation>
         </message>
@@ -6635,14 +6728,6 @@ Start a new chat for each separate problem.</translation>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>只能引用索引 0–%1，可用 step:&lt;索引&gt;.result.data.&lt;字段&gt;。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前步骤没有可引用的前序步骤，可用 step:&lt;索引&gt;.result.data.&lt;字段&gt;。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>%1 的参数 %2 引用了第 %3 步（或更后），只能引用前序步骤。</source>
             <translation>In %1, argument %2 references step %3 or a later step; only earlier steps can be referenced.</translation>
         </message>
@@ -6659,12 +6744,40 @@ Start a new chat for each separate problem.</translation>
             <translation>Reason for %1 is too long (max %2 characters).</translation>
         </message>
         <message>
+            <source>验证修复结果</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划须至少包含一个验证步：某一步写 `"verify": true`，或直接用 repair.verify / instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，没有任何一步能观测修好没有。可直接复制到 planSteps 的修正模板：%1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>计划缺少目标：顶层 `goal`（≤ %1 字）没有写。整个参数是 {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}；`goal` 与 `steps` 平级。</source>
             <translation>Plan is missing a goal: top-level `goal` (≤ %1 characters) wasn't provided. The full argument shape is {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}; `goal` is at the same level as `steps`.</translation>
         </message>
         <message>
             <source>计划目标过长（上限 %1 字）。</source>
             <translation>Plan goal is too long (max %1 characters).</translation>
+        </message>
+        <message>
+            <source>自动补上的验证步</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>…（共 %1 步）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>第 %1 步 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划仍有 %1 步未执行（已完成 %2 步：%3；还差：%4）。直接调用成功不算计划步骤，须按计划顺序补齐；无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>本次处置从崩溃开始：收尾前先调用 diagnostics.crash 或 diagnostics.crashSnapshot 拿到现场。</source>
@@ -6675,12 +6788,16 @@ Start a new chat for each separate problem.</translation>
             <translation>%1 is marked for verification, but it's a write action.</translation>
         </message>
         <message>
-            <source>计划未包含任何修复步骤，不能仅包含只读步骤。</source>
-            <translation>Plan must include at least one repair step, not only read-only steps.</translation>
+            <source>合法引用范围是索引 0–%1。把 %2 的 %3 改成 {"$from":"%4"} 再提交。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>计划须至少包含一个验证步：某一步写 `"verify": true`，或直接用 repair.verify / instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，没有任何一步能观测修好没有。</source>
-            <translation>The plan needs at least one verification step: set `"verify": true` on a step, or use repair.verify / instance.testLaunch directly (both count as verification). Every step in this plan is a write, so nothing would observe whether the fix works.</translation>
+            <source>当前步骤没有可引用的前序步骤，不能使用 $from；删掉这个字段，改成具体值。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划未包含任何修复步骤，不能仅包含只读步骤。</source>
+            <translation>Plan must include at least one repair step, not only read-only steps.</translation>
         </message>
         <message>
             <source>现在不能改计划：只有已批准、还没收尾的计划才能改剩下的步骤。</source>
@@ -6711,10 +6828,6 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>修复计划尚未通过审批。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
             <translation>Repair plan isn't approved. When you can't continue, call workflow.reportBlocked first and state why.</translation>
-        </message>
-        <message>
-            <source>计划仍有 %1 步未执行。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
-            <translation>%1 plan steps haven't run. When you can't continue, call workflow.reportBlocked first and state why.</translation>
         </message>
         <message>
             <source>未执行验证步，不能标记完成。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
@@ -8139,10 +8252,6 @@ Sign in with an account that owns the game and has a profile.</translation>
         <message>
             <source>认证服务器没有提供签名公钥，无法使用。</source>
             <translation>The auth server didn't provide a signing public key and can't be used.</translation>
-        </message>
-        <message>
-            <source>该认证服务器未声明 %1，本启动器暂不支持。</source>
-            <translation>This auth server doesn't declare %1 and isn't supported.</translation>
         </message>
         <message>
             <source>连不上认证服务器：%1</source>
@@ -14060,10 +14169,6 @@ Versions won't be adapted, existing files won't be overwritten, and configs won'
             <translation>Add "%1" to Quick launch on Home?</translation>
         </message>
         <message>
-            <source>只读检查当前启用文件及有效缓存，不联网。资料未知时可先检查更新再查看。</source>
-            <translation>Offline read-only check of currently enabled files and valid cache. If metadata is unknown, run "Check for updates" first, then check again.</translation>
-        </message>
-        <message>
             <source>当前资源无可用的项目网址。</source>
             <translation>No project URL available for this resource.</translation>
         </message>
@@ -14206,6 +14311,18 @@ Target file: %3
 %1</source>
             <translation>These mods had no matching version or weren't downloaded:
 %1</translation>
+        </message>
+        <message>
+            <source>只读检查当前启用文件及有效缓存；缺失的前置可在这里直接补装。</source>
+            <translation>Read-only check of enabled files and the valid cache; missing prerequisites can be installed from here.</translation>
+        </message>
+        <message>
+            <source>只读检查当前启用文件及有效缓存。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>补全依赖</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>选择目标实例。同名文件不会被覆盖。</source>
@@ -15434,6 +15551,10 @@ Use a different instance name to keep the existing progress. To resume that impo
         <message>
             <source>留空恢复默认显示名。</source>
             <translation>Leave blank to restore the default name.</translation>
+        </message>
+        <message>
+            <source>正在搜索来源…</source>
+            <translation>Looking up the source…</translation>
         </message>
     </context>
     <context>
@@ -17188,8 +17309,8 @@ The current version is also kept without deleting files. New world save progress
             <translation>In-place upgrade: stage %1 / %2</translation>
         </message>
         <message>
-            <source>已完成。禁用旧模组 %1 个。恢复材料：%2</source>
-            <translation>Completed. Disabled %1 old mods. Recovery data: %2</translation>
+            <source>已完成。禁用旧模组 %1 个。恢复材料已保留。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>已取消：未向原实例发布新核心（已改动的部分将自动恢复）。</source>
@@ -17753,14 +17874,6 @@ Full snapshot: %1</translation>
     </context>
     <context>
         <name>InstanceUpgradeController</name>
-        <message>
-            <source>
-文件变更：
-</source>
-            <translation>
-File changes:
-</translation>
-        </message>
         <message>
             <source>升级工作发生异常；恢复检查：%1</source>
             <translation>Upgrade error; recovery check: %1</translation>
@@ -18533,6 +18646,24 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         <message>
             <source>这个实例的主类要 Java %1（version.json 里写的是 %2），按主类算。</source>
             <translation>This instance's main class requires Java %1 (version.json says %2); using the main class version.</translation>
+        </message>
+        <message>
+            <source>Java 版本不匹配：当前 %1（主版本 %2），此版本需要 Java %3</source>
+            <translation>Java version mismatch: current %1 (major %2), this version needs Java %3</translation>
+        </message>
+        <message>
+            <source>Java 版本不匹配</source>
+            <translation type="unfinished">Java version mismatch</translation>
+        </message>
+        <message>
+            <source>当前使用的 Java 是 %1（主版本 %2），而此版本需要 Java %3。
+
+请在「设置 → Java」里换一个匹配的运行时，或在「实例设置…」里给这个实例指定 Java %3。</source>
+            <translation>The current Java is %1 (major %2), but this version needs Java %3.\n\nSwitch to a matching runtime in Settings → Java, or pin Java %3 for this instance in Instance settings.</translation>
+        </message>
+        <message>
+            <source>Java 版本不匹配（需要 Java %1）</source>
+            <translation>Java version mismatch (Java %1 required)</translation>
         </message>
         <message>
             <source>无法获取所需的 Java 运行时环境：版本 %1</source>
@@ -21418,50 +21549,6 @@ Close anyway?</translation>
             <translation>Continue installing</translation>
         </message>
         <message>
-            <source>「%1」仍在运行。关闭启动器后，游戏、存档和联机会继续运行。
-
-确认关闭启动器？</source>
-            <translation>"%1" is still running. Closing the launcher leaves the game, saves, and multiplayer running.
-
-Close launcher anyway?</translation>
-        </message>
-        <message>
-            <source>仍有 %1 个游戏在运行：%2。
-
-关闭启动器后，这些游戏会继续运行。确认关闭启动器？</source>
-            <translation>%1 games are still running: %2.
-
-Closing the launcher leaves them running. Close anyway?</translation>
-        </message>
-        <message>
-            <source>游戏正在运行</source>
-            <translation>Game is running</translation>
-        </message>
-        <message>
-            <source>关闭启动器</source>
-            <translation>Close launcher</translation>
-        </message>
-        <message>
-            <source>已关闭启动器，服务端已停止。</source>
-            <translation>Launcher closed; server stopped.</translation>
-        </message>
-        <message>
-            <source>已关闭启动器，服务端继续运行。</source>
-            <translation>Launcher closed; server is still running.</translation>
-        </message>
-        <message>
-            <source>已关闭启动器，游戏继续运行。</source>
-            <translation>Launcher closed; game is still running.</translation>
-        </message>
-        <message>
-            <source>服务端「%1」仍在运行。
-
-可选择保存并停止服务端，或关闭启动器后让它在后台继续运行。</source>
-            <translation>Server "%1" is still running.
-
-Save and stop it now, or keep it running in the background after closing?</translation>
-        </message>
-        <message>
             <source>还有 %1 项排队任务将被取消。</source>
             <translation>%1 queued tasks will be canceled.</translation>
         </message>
@@ -21490,12 +21577,30 @@ Close anyway?</translation>
             <translation>Cancel tasks and close</translation>
         </message>
         <message>
-            <source>仍有 %1 个服务端在运行：%2。
+            <source>游戏：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>服务端：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仍有程序正在运行</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1
 
-可选择保存并停止服务端，或让它们在后台继续运行。</source>
-            <translation>%1 servers are still running: %2.
-
-Save and stop them now, or keep them running in the background?</translation>
+关闭启动器后，游戏和服务端会继续运行。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>继续关闭</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已关闭启动器，运行中的游戏和服务端继续运行。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>服务端正在运行</source>
@@ -21504,14 +21609,6 @@ Save and stop them now, or keep them running in the background?</translation>
         <message>
             <source>停止服务端</source>
             <translation>Stop server</translation>
-        </message>
-        <message>
-            <source>保持后台运行</source>
-            <translation>Keep running</translation>
-        </message>
-        <message>
-            <source>启动器已关闭，但服务端 %1 未正常停止。最近的存档修改可能未保存。</source>
-            <translation>Launcher closed, but server %1 didn't stop cleanly. Recent world changes may not be saved.</translation>
         </message>
         <message>
             <source>请先关闭当前提示</source>
@@ -21754,6 +21851,52 @@ Delete this server?</translation>
         <message>
             <source>已删除服务端 %1。</source>
             <translation>Deleted server %1.</translation>
+        </message>
+        <message>
+            <source>删除文件</source>
+            <translation type="unfinished">Delete files</translation>
+        </message>
+        <message>
+            <source>要从服务端「%1」里删除这个文件吗？
+
+%2</source>
+            <translation>Delete this file from the server "%1"?
+
+%2</translation>
+        </message>
+        <message>
+            <source>无法删除「%1」。请检查文件是否被占用。</source>
+            <translation type="unfinished">Can't delete "%1". Check if the file is in use.</translation>
+        </message>
+        <message>
+            <source>已从服务端内容里删除「%1」。</source>
+            <translation>Removed "%1" from the server's content.</translation>
+        </message>
+        <message>
+            <source>名称：%1
+大小：%2
+修改时间：%3
+状态：%4
+
+路径：%5</source>
+            <translation>Name: %1
+Size: %2
+Modified: %3
+State: %4
+
+Path: %5</translation>
+        </message>
+        <message>
+            <source>已禁用</source>
+            <translation type="unfinished">Disabled</translation>
+        </message>
+        <message>
+            <source>启用中</source>
+            <translation type="unfinished">Enabled</translation>
+        </message>
+        <message>
+            <source>文件信息</source>
+            <translation>File information</translation>
         </message>
         <message>
             <source>同意并启动</source>
@@ -24972,12 +25115,24 @@ File ID: %1</translation>
             <translation>%1 selected / %2 recognized enabled / %3 unrecognized enabled</translation>
         </message>
         <message>
+            <source> …（还有 %1 个）</source>
+            <translation> …(%1 more)</translation>
+        </message>
+        <message>
+            <source>未识别：%1</source>
+            <translation>Unrecognized: %1</translation>
+        </message>
+        <message>
             <source>重复启用：%1（%2）。不自动选定版本或删除文件。</source>
             <translation>Duplicate enabled: %1 (%2). Version won't be picked or files deleted automatically.</translation>
         </message>
         <message>
             <source>（已禁用）</source>
             <translation> (disabled)</translation>
+        </message>
+        <message>
+            <source>当前版本或依赖资料未知；未知不代表没有依赖。</source>
+            <translation>The current version or dependency metadata is unknown; unknown does not mean there are no dependencies.</translation>
         </message>
         <message>
             <source>当前版本：%1</source>
@@ -25002,12 +25157,6 @@ File ID: %1</translation>
         <message>
             <source>当前已识别启用清单</source>
             <translation>the active mod list</translation>
-        </message>
-        <message>
-            <source>
-仅根据有效缓存和已识别资料判断；未识别项目仍需自行确认。不是完整求解器，不保证可启动，也不会修改文件。</source>
-            <translation>
-Based only on valid cache and recognized metadata; verify unrecognized items yourself. Not a full solver, doesn't guarantee launch, and won't modify files.</translation>
         </message>
         <message>
             <source>指定版本（%1）不在目标实例的兼容版本列表中。</source>
@@ -25064,6 +25213,10 @@ Download them together?</translation>
         <message>
             <source>全部下载</source>
             <translation>Download all</translation>
+        </message>
+        <message>
+            <source>补全依赖</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>仅下载此项</source>
@@ -25128,10 +25281,6 @@ Download them together?</translation>
         <message>
             <source>游戏版本：%1</source>
             <translation>Game version: %1</translation>
-        </message>
-        <message>
-            <source>当前版本或依赖资料未知。可先检查更新，再回来查看；未知不代表没有依赖。</source>
-            <translation>Current version or dependency info unknown. Check for updates and view again; unknown doesn't mean no dependencies.</translation>
         </message>
         <message>
             <source>所选实例的游戏版本和加载器无兼容的前置版本。</source>
@@ -26418,6 +26567,10 @@ How to complete: Open the project page above, find the file matching the game ve
         <message>
             <source>未完成项：</source>
             <translation>Unfinished items:</translation>
+        </message>
+        <message>
+            <source>按上面的原因调整升级方案，再从实例更新向导重新执行。</source>
+            <translation>Adjust the upgrade plan based on the errors above, then retry from the instance upgrade wizard.</translation>
         </message>
         <message>
             <source>关闭占用相关文件的程序后，在任务中心选择「继续未完成操作」。已完成项目会跳过。若仍失败，可提供此报告及启动器日志。</source>
@@ -31155,10 +31308,6 @@ Select the target game and loader versions. Existing mods will be checked next; 
             <translation>Planned file changes (mod replacements):</translation>
         </message>
         <message>
-            <source>返回目标选择，重新检查</source>
-            <translation>Back to target selection and recheck</translation>
-        </message>
-        <message>
             <source>在独立向导中选择目标、检查模组并确认更新。更新当前实例前会创建完整快照。</source>
             <translation>Choose target versions, check mods, and confirm in the update wizard. A full snapshot is created before updating the current instance.</translation>
         </message>
@@ -31195,6 +31344,15 @@ Back up the instance first. Continue?</translation>
             <translation>Cancel</translation>
         </message>
         <message>
+            <source>当前实例：%1
+目标：Minecraft %2 / %3 %4
+
+保留启用：%5&#x3000;替换适配版：%6&#x3000;禁用但保留文件：%7&#x3000;待确认：%8
+
+%9%10</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>更新当前实例：完整快照并校验后替换，保留回滚。</source>
             <translation>Update current instance: create and verify full snapshot before replacing, with rollback kept.</translation>
         </message>
@@ -31203,40 +31361,16 @@ Back up the instance first. Continue?</translation>
             <translation>Create updated copy: %1, leaving the original instance unchanged.</translation>
         </message>
         <message>
-            <source>当前实例：%1
-目标：Minecraft %2 / %3 %4
-
-保留启用：%5&#x3000;替换适配版：%6&#x3000;禁用但保留文件：%7&#x3000;待确认：%8
-
-%9
-
-存档跨版本后可能无法降级；执行前会检查磁盘空间。
-%11%10</source>
-            <translation>Current instance: %1
-Target: Minecraft %2 / %3 %4
-
-Keep enabled: %5; Replace with adapted: %6; Disable (keep files): %7; Pending: %8
-
-%9
-
-Worlds may not downgrade after updating; disk space is checked before starting.
-%11%10</translation>
-        </message>
-        <message>
-            <source>更新当前实例：先创建并逐文件校验完整 ZIP 快照（约需 2 倍实例空间），原目录另行保留，可用「回滚上次更新…」恢复。</source>
-            <translation>Update current instance: creates and verifies a full ZIP snapshot first (requires about 2x instance size). The original folder is kept and can be restored via "Roll back last update…".</translation>
-        </message>
-        <message>
-            <source>创建独立副本并逐文件校验，约需一份实例空间；保留源实例，不重复创建 ZIP 快照。</source>
-            <translation>Create a verified standalone copy (requires about 1x instance size); original instance is kept without an extra ZIP snapshot.</translation>
-        </message>
-        <message>
             <source>兼容声明不是运行保证。未知项必须明确选择处理方式，不会自动禁用；只有平台明确给出目标发行版的模组才提供「替换为平台适配版」，必要前置会自动补齐，替换失败时整个更新流程回滚。</source>
             <translation>Compatibility declarations don't guarantee runtime behavior. Unknown items must be chosen manually and won't be disabled automatically; only mods with a confirmed platform release offer "Replace with adapted release". Required dependencies are added automatically, and any replacement failure rolls back the entire update.</translation>
         </message>
         <message>
             <source>点击「开始更新」后在此处显示进度</source>
             <translation>Progress will appear here after clicking "Start update"</translation>
+        </message>
+        <message>
+            <source>关闭并重新检查</source>
+            <translation>Close and check again</translation>
         </message>
         <message>
             <source>当前安装阶段暂时无法取消，请待该阶段结束。</source>
@@ -31269,14 +31403,6 @@ Copy name is invalid or already exists; change it.</translation>
 游戏目录已改变，请关闭向导后重新进入。</source>
             <translation>
 Game directory changed; close the wizard and reopen it.</translation>
-        </message>
-        <message>
-            <source>
-
-将下载并替换 %1 个模组；必要前置失败或任一替换失败时整个更新流程回滚，并生成原因报告。</source>
-            <translation>
-
-Will download and replace %1 mods; if a required dependency or replacement fails, the entire update rolls back and writes a report.</translation>
         </message>
         <message>
             <source>准备就绪</source>
@@ -31375,12 +31501,20 @@ Platform releases and local declarations are shown separately; choose below whet
             <translation>No replacements selected; keeping or disabling mods as chosen.</translation>
         </message>
         <message>
+            <source>
+
+目标：Minecraft %1 / %2 %3</source>
+            <translation>
+
+Target: Minecraft %1 / %2 %3</translation>
+        </message>
+        <message>
             <source>已取消下载适配模组；整个更新流程未执行，源实例未作任何改动。</source>
-            <translation>Canceled adapted mod downloads; update wasn't run and source instance wasn't modified.</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>模组适配下载或必要前置失败；整个更新流程已回滚，源实例未作任何改动。</source>
-            <translation>Adapted mod download or dependency failed; update rolled back and source instance wasn't modified.</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法读取适配模组的下载清单，整个更新流程未执行。</source>
@@ -31397,34 +31531,6 @@ Platform releases and local declarations are shown separately; choose below whet
         <message>
             <source>适配下载已完成，但无可用文件；整个更新流程未执行。</source>
             <translation>Adapted mod downloads finished with no usable files; update wasn't run.</translation>
-        </message>
-        <message>
-            <source>将要替换/新增以下 %1 个模组文件；嵌套 JAR 随父 JAR 一起替换。
-
-%2%3
-
-替换失败或必要前置失败时整个更新流程回滚，并生成原因报告。</source>
-            <translation>The following %1 mod files will be replaced or added (nested JARs are replaced with their parent JAR).
-
-%2%3
-
-If a replacement or required dependency fails, the entire update rolls back and writes a report.</translation>
-        </message>
-        <message>
-            <source>用户取消了替换；整个更新流程未执行，源实例未作任何改动。</source>
-            <translation>Replacement canceled by user; update wasn't run and source instance wasn't modified.</translation>
-        </message>
-        <message>
-            <source>更新到 Minecraft %1 / %2 %3。
-
-有目标发行版的模组可替换为适配版（缺的前置会自动补齐），其余按保留或禁用处理；无法确认的需先选处理方式。
-替换失败或前置失败时整个更新流程回滚，并生成报告。
-存档跨版本后可能无法降级；请勿同时运行实例。</source>
-            <translation>Update to Minecraft %1 / %2 %3.
-
-Mods with a target release can be replaced (missing dependencies added automatically); others are kept or disabled, and unknown ones must be chosen first.
-Any replacement or dependency failure rolls back the entire update and writes a report.
-Worlds may not downgrade across versions; don't run the instance during the update.</translation>
         </message>
         <message>
             <source>
@@ -31447,6 +31553,10 @@ Replacement failure report:
         <message>
             <source>正在复制更新副本并校验，请等待事务结果…</source>
             <translation>Copying and verifying updated copy; waiting for transaction…</translation>
+        </message>
+        <message>
+            <source>无法创建模组适配暂存目录，未开始替换。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>「%1」的适配信息不完整，未开始替换。</source>
@@ -31475,18 +31585,6 @@ Report:
 %1</translation>
         </message>
         <message>
-            <source>已取消模组适配替换</source>
-            <translation>Mod replacement canceled</translation>
-        </message>
-        <message>
-            <source>模组适配替换失败</source>
-            <translation>Mod replacement failed</translation>
-        </message>
-        <message>
-            <source>必要前置或适配文件缺失/校验失败。</source>
-            <translation>Required dependency or adapted mod missing or failed verification.</translation>
-        </message>
-        <message>
             <source>平台发行版在确认后发生变化（预览 %1，实际 %2）；更新已完整回滚，请重新检查配置后重试。</source>
             <translation>Platform release changed after confirmation (preview %1, actual %2); update rolled back. Recheck settings and retry.</translation>
         </message>
@@ -31507,24 +31605,6 @@ Report:
             <translation>Add required dependency: %1 (%2)</translation>
         </message>
         <message>
-            <source>
-…（还有 %1 个文件）</source>
-            <translation>
-… (%1 more files)</translation>
-        </message>
-        <message>
-            <source>确认替换模组</source>
-            <translation>Confirm mod replacement</translation>
-        </message>
-        <message>
-            <source>执行替换</source>
-            <translation>Replace mods</translation>
-        </message>
-        <message>
-            <source>取消并回滚</source>
-            <translation>Cancel and roll back</translation>
-        </message>
-        <message>
             <source>已下载并校验 %1 个文件。</source>
             <translation>Downloaded and verified %1 files.</translation>
         </message>
@@ -31535,6 +31615,18 @@ Report:
         <message>
             <source>暂时无法更新</source>
             <translation>Can't update right now</translation>
+        </message>
+        <message>
+            <source>
+
+将下载并替换 %1 个模组，失败时自动回滚。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>
+…（还有 %1 项）</source>
+            <translation>
+… (%1 more)</translation>
         </message>
         <message>
             <source>副本名称不可用</source>
@@ -31557,14 +31649,6 @@ Report:
 %2</source>
             <translation>Instance update declaration check: %1 unknown or unconfirmed (select each manually)
 %2</translation>
-        </message>
-        <message>
-            <source>确认实例更新</source>
-            <translation>Confirm instance update</translation>
-        </message>
-        <message>
-            <source>准备并继续</source>
-            <translation>Prepare and continue</translation>
         </message>
         <message>
             <source>无法创建升级核心暂存目录：%1</source>
@@ -34024,6 +34108,10 @@ Wait a minute or two and retry.</translation>
             <translation>Page %1</translation>
         </message>
         <message>
+            <source>正在获取其他来源…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>重试下一页</source>
             <translation>Retry next page</translation>
         </message>
@@ -35803,6 +35891,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>升级</source>
             <translation>Upgrade</translation>
+        </message>
+        <message>
+            <source>这个文件夹里还没有文件。</source>
+            <translation>This folder has no files yet.</translation>
         </message>
         <message>
             <source>设为启动世界</source>
@@ -37968,7 +38060,7 @@ Close the app using the port, or change the port in General.</translation>
         </message>
         <message>
             <source>材料</source>
-            <translation type="unfinished"></translation>
+            <translation type="unfinished">Material</translation>
         </message>
         <message>
             <source>添加物品</source>
@@ -38594,14 +38686,6 @@ Back up the instance first. Continue anyway?</translation>
             <translation>Select at least one category to migrate.</translation>
         </message>
         <message>
-            <source>请执行兼容性检查后确认迁移。</source>
-            <translation>Run compatibility check before confirming migration.</translation>
-        </message>
-        <message>
-            <source>目标或选择已更改，需要重新检查。</source>
-            <translation>Target or selection changed; recheck required.</translation>
-        </message>
-        <message>
             <source>已选中模组配置，未选中模组文件。请同时迁移模组，或取消迁移相关配置。</source>
             <translation>Mod configs selected without mod files. Either migrate mods too or uncheck mod configs.</translation>
         </message>
@@ -39086,6 +39170,10 @@ Couldn't detect target folder for %2 files; placed in mods/.</translation>
 安装已取消。</source>
             <translation>Invalid version filename (%1): %2
 Install canceled.</translation>
+        </message>
+        <message>
+            <source>文件已从下载缓存就绪。</source>
+            <translation>Files were ready from the download cache.</translation>
         </message>
         <message>
             <source>版本「%1」的继承链中出现循环，指向 %2。请重新安装此版本以恢复版本清单。</source>

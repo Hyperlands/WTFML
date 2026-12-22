@@ -513,4 +513,18 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-20｜完成 Part C 版本比较统一与崩溃快照数据质量并提交 PR #456（求解器 / 依赖图 / 兼容性分析共用 ModVersionDeclaration 一份比较器、构建元数据不参与优先级、多提供方逐个判、快照按最新启动日志重算嫌疑与规则、loaderVersion 只取数字段）｜远程 CI（plan、repo-rules、ci-app、ci-core、ci-integration）全绿；本地未跑测试｜FabricVersionDeclaration 保留成转发层，UpgradeAssessment 仍在用；补齐 AGENT.md / FEATURES.md 与本条验收记录。
 2026-12-21｜修复智能体隔离工作区使用启动时默认目录｜应用构建、core-agent、main-window-agent 通过｜自定义游戏目录下的事务可被执行工具读取，无备份和待恢复设置的旧草稿可安全结束。
 2026-12-21｜智能体工具按会话类型下发：登记表钉住 71 个内置工具的作用域，服务端会话不下发需要客户端实例的 39 个工具，硬调当场回 missing_required_context 并带 unavailable，modelContext 写明不可用清单｜core-agent 4330/4330、main-window-agent、main-window 通过，check-i18n / check-repo-layout / check-doc-links / check-agent-release / check-surface-registry PASS｜服务端会话的工具表从 71 个 35.7 KB（约 11.0k token）降到 32 个 14.9 KB（约 4.6k token）；没锁实例的普通会话不能隐藏实例工具（第一次调用会自动锁定主页实例），所以可用性探针做成只读会话锁、无副作用。
+2026-12-20｜修复大型 Modrinth 项目版本列表被 2 MiB 元数据上限截断｜wtfml.core-downloads 279/279、差异检查通过｜版本清单请求使用 16 MiB 专用上限，JEI 这类 3.6 MiB 响应可完整解析，未增加项目特例。
+2026-12-21｜统一关闭运行中程序的确认与服务端后台会话恢复，补齐升级失败智能体入口、文件页识别刷新和依赖按钮文案｜应用增量构建、core-resources、core-servers、lifecycle、instance-upgrade、mod-action-panel 全部通过，check-i18n、文档链接和差异检查通过｜原生命令行服务端通过后台 host 记录控制台样式，重新打开启动器后可恢复识别；关闭提示合并为一次。
+2026-12-21｜修复兼容性检查卡住升级预览｜应用增量构建、core-instances、ui、upgrade-report、instance-upgrade 与主窗口升级入口用例通过｜检查中可打开向导，报告可查看待确认模组，批量保留后可进入方案确认。
+2026-12-21｜修复 Zoomify 26.4 通用发行版阻断 Fabric 实例升级｜应用构建、core-instances、core-resources、core-presets 通过｜核对 Modrinth 发行元数据及实际 JAR，结果页和智能体带上具体失败项。
+2026-12-21｜修复升级时跨平台前置重复写入｜应用构建和 instance-upgrade 通过｜同一份钠同时被 CurseForge 适配替换和 Modrinth 前置命中，事务按内容合并并保留原有禁用文件。
+2026-12-21｜修复智能体隔离工作区使用启动时默认目录｜应用构建、core-agent、main-window-agent 通过｜自定义游戏目录下的事务可被执行工具读取，无备份和待恢复设置的旧草稿可安全结束。
+
+2026-12-22｜模组页与实例升级收尾：「依赖与冲突」提供「补全依赖」并保留只读报告；来源未识别时右键给不可点提示；Java 跟随全局且版本不符时改报「版本不匹配」不再报缺失｜wtfml.ui、wtfml.main-window、wtfml.instance-upgrade 全过，check-i18n PASS｜关闭确认、三步向导、失败原因与「询问智能体」为同批改动。
+
+2026-12-22｜服务端「内容 → 模组」换成与客户端文件管理同一套文件页（搜索、行内启用/禁用与删除、图标、空态），数据包保持不变｜wtfml.ui、wtfml.main-window 通过，check-i18n / 文档链接 PASS｜仍由主窗口那一层改盘，页面只发绝对路径；服务端运行中沿用原有锁定提示。
+
+2026-12-22｜服务端模组页双击打开只读「文件信息」（大小 / 修改时间 / 启用状态 / 路径）｜wtfml.ui、wtfml.main-window 通过，check-i18n / 文档链接 PASS｜服务端没有资源详情页，先用本地信息补齐；更新检测仍待接。
+
+2026-12-22｜服务端模组页接入更新检测（server:<id> 隔离）；下载内容加 sha1 内容寻址缓存，跨实例复用｜core-resources、core-servers、core-launch、download-retry、hud-window、ui、main-window、instance-upgrade 全过，check-i18n / 文档链接 PASS｜服务端结果不回写客户端实例的更新账；缓存命中直接复制到落点，下载成功后再写回缓存。
 2026-12-22｜放宽提示词字节预算并让守卫从常量读：core 4→6 KB、单个 skill 8→10 KB、常驻组合 6→8 KB，check-agent-release.ps1 改为从 AgentPromptLibrary.cpp 读这三个常量，占用到九成打警告不判失败｜core-agent、runner 五项（含 wtfml.agent-release）6/6 通过，check-i18n / check-repo-layout / check-doc-links / check-surface-registry PASS；临时把 crash-rescue.md 垫到 9771 字节验到警告、垫到 10612 字节验到失败（退出码 1），随后还原｜预算原先在 C++、守卫脚本和文档里各写一份，改一处会漏另两处，现在只有常量一处；crash-rescue 与 repair-plan 原本各只剩 22 与 9 字节余量，放宽后约八成占用。

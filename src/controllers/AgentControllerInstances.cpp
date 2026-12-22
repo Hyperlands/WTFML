@@ -163,6 +163,39 @@ bool AgentController::askAboutMissingFiles(const QString &context, const QString
     return true;
 }
 
+bool AgentController::askAboutUpgradeFailure(const QString &context, const QString &instanceId) {
+    if (m_page == nullptr || m_page->composer() == nullptr) return false;
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) {
+        m_page->showNotice(problem);
+        openSettings();
+        return false;
+    }
+    if (!ensureBlankSession()) return false;
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。"));
+        return false;
+    }
+    lockInstanceForHandoff(findInstance(instanceId, false));
+    startIncident(AgentRepairState::Reason::kUserNewProblem);
+    m_pendingAttachSkills << QStringLiteral("mod-maintenance") << QStringLiteral("repair-plan");
+    flushSave(true);
+    refreshSessions();
+    refreshChipBar();
+    updateHeader();
+
+    const QString prompt =
+        tr("「%1」的实例升级流程失败。请先核对升级阶段、失败原因、模组兼容性和文件状态，"
+           "再给出可执行的修复计划。需要修改文件时先备份并取得确认，完成后汇报原因、回退方式和未解决项。\n\n%2")
+            .arg(instanceLabel(instanceId), handoffContext(context));
+    m_page->composer()->setPlainText(prompt);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
+    onSend(prompt, {});
+    return true;
+}
+
 QString AgentController::handoffContext(const QString &context) {
     // 正文超过输入预算的四分之一就整份存成模型可读 artifact，用户消息里只留摘要与 id；
     // 存不成照原样发 —— 宁可大一点，也不把清单弄丢。

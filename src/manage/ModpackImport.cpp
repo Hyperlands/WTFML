@@ -8,6 +8,8 @@
  */
 #include "ModpackImport.hpp"
 #include <QCoreApplication>
+#include <QMutex>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QHash>
@@ -1945,6 +1947,44 @@ QHash<int, int> parseCurseForgeClassIds(const QByteArray &json, QString *problem
     return out;
 }
 
+namespace {
+/// 端点冷却窗口：官方或镜像网关抽风之后，这几分钟里别再拿同一台机器试（每发都等
+/// 三次重试的话，一个整合包几十发请求能拖到分钟级）。和 PCL2 的「失败自动切源」同一个思路。
+constexpr qint64 kCurseForgeCoolingMs = 2 * 60 * 1000;
+struct CurseForgeEndpointHealth {
+    QMutex mutex;
+    QElapsedTimer clock;
+    qint64 officialFailedAt = -1;
+    qint64 mirrorFailedAt = -1;
+    CurseForgeEndpointHealth() { clock.start(); }
+    qint64 windowRemaining(bool official) {
+        QMutexLocker lock(&mutex);
+        const qint64 failedAt = official ? officialFailedAt : mirrorFailedAt;
+        if (failedAt < 0) return 0;
+        const qint64 left = kCurseForgeCoolingMs - (clock.elapsed() - failedAt);
+        if (left <= 0) {
+            (official ? officialFailedAt : mirrorFailedAt) = -1;
+            return 0;
+        }
+        return left;
+    }
+    void note(bool official) {
+        QMutexLocker lock(&mutex);
+        (official ? officialFailedAt : mirrorFailedAt) = clock.elapsed();
+    }
+};
+CurseForgeEndpointHealth &curseForgeHealth() {
+    static CurseForgeEndpointHealth health;
+    return health;
+}
+}  // namespace
+
+void noteCurseForgeEndpointFailure(bool official) { curseForgeHealth().note(official); }
+
+bool curseForgeEndpointCoolingDown(bool official) {
+    return curseForgeHealth().windowRemaining(official) > 0;
+}
+
 QString curseForgeApiBase(const QString &apiKey, const QString &override) {
     // 验证工程的口子（`Launcher/CurseForgeApiBase`）：产品**从不写这个键**，
     // 但填了它就得最优先 —— 那是"把接口指到本机的假服务器上"的唯一办法。
@@ -1964,6 +2004,11 @@ QString curseForgeApiBase(const QString &apiKey, const QString &override) {
         base = apiKey.trimmed().isEmpty()
                    ? QStringLiteral("https://mod.mcimirror.top/curseforge/v1")
                    : QStringLiteral("https://api.curseforge.com/v1");
+        // 官方网关刚抽过（552/52x）：这一段时间改走镜像，别让用户每发都吃一次失败。
+        // 镜像没有 key 也能用，所以这条退路对带 key 的用户也成立。
+        if (!apiKey.trimmed().isEmpty() && curseForgeEndpointCoolingDown(true)) {
+            base = QStringLiteral("https://mod.mcimirror.top/curseforge/v1");
+        }
     }
     // 结尾那个 `/` 去掉：拼 URL 的地方一律自己带上它（`%1/mods/%2/files/%3`），
     // 两种写法都收下，免得用户在设置里多打或者少打一个斜杠就 404。

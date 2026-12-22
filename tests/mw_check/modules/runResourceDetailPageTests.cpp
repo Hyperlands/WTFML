@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
+#include "controllers/ResourceSearchController.hpp"
 void runResourceDetailPageTests() {
     {
         ResourceDetailPage page;
@@ -220,6 +221,9 @@ void runResourceDetailPageTests() {
               "Mod search shows localized and original names together, and preserves names without a translation");
         if (namedResults) saveDetailShot(QStringLiteral("mod-search-names"));
 
+        // ---- 翻页：先关预取，单独量失败/重试/回退 ----
+        ResourceSearchController::setPrefetchNextPageForTest(false);
+        api.holdCurseForgeSearchReplies = false;
         api.searchBody = QByteArrayLiteral(R"({"data":[
           {"id":2990000000,"name":"Page one","slug":"page-one",
             "latestFilesIndexes":[{"gameVersion":"1.21.1","modLoader":4}]}
@@ -244,8 +248,15 @@ void runResourceDetailPageTests() {
                 return nextPage->isEnabled() && nextPage->toolTip().contains(QStringLiteral("404"));
             }, 5000);
             check(retryOffered && tree->topLevelItem(0) == oldRow && oldRow->isExpanded() &&
-                      pageLabel->text() == QStringLiteral("第 1 页") && nextPage->isVisible(),
-                  "A failed next page leaves the current page untouched and offers a retry");
+                      pageLabel->text() == QStringLiteral("第 1 页") && nextPage->isVisible() &&
+                      nextPage->text().contains(QStringLiteral("重试")),
+                  "A failed next page leaves the current page untouched and offers 重试下一页",
+                  QStringLiteral("enabled=%1 text=%2 tooltip=%3 sameRow=%4 expanded=%5 page=%6")
+                      .arg(nextPage->isEnabled())
+                      .arg(nextPage->text(), nextPage->toolTip())
+                      .arg(tree->topLevelItemCount() > 0 && tree->topLevelItem(0) == oldRow)
+                      .arg(oldRow->isExpanded())
+                      .arg(pageLabel->text()));
             api.searchStatus = 200;
             api.searchBody = QByteArrayLiteral(R"({"data":[
               {"id":2990000000,"name":"Page one","slug":"page-one"},
@@ -262,7 +273,7 @@ void runResourceDetailPageTests() {
                       prevPage->isEnabled() && !nextPage->isEnabled() &&
                       pageRequests.size() == 2 &&
                       pageRequests.filter(QStringLiteral("gameVersion=1.21.1")).size() == 2,
-                  "Next page replaces the list with that page only (no append), and hides 下一页 at the end",
+                  "「重试下一页」重试的是下一页，成功后就换成那一页（不再追加到旧列表）",
                   pageRequests.join(QLatin1Char('\n')));
             if (paged) {
                 api.requests.clear();
@@ -276,35 +287,71 @@ void runResourceDetailPageTests() {
                       "Going back re-renders the cached page without another request");
             }
         }
+
+        // ---- 一站在飞时也能翻页；慢站迟到的游标补进当前页 ----
         const int allIndex = sourceCombo->findData(QStringLiteral("all"));
-        check(allIndex >= 0, "Resource search offers both platforms together");
+        const int cfIndexValue = sourceCombo->findData(QStringLiteral("curseforge"));
+        check(allIndex >= 0 && cfIndexValue >= 0, "Resource search offers 全部 / CurseForge");
         if (allIndex >= 0) {
             sourceCombo->setCurrentIndex(allIndex);
-            searchEdit->setText(QStringLiteral("combined-pagination-fixture"));
+            api.holdCurseForgeSearchReplies = true;
+            api.requests.clear();
             api.searchBody = QByteArrayLiteral(R"({"data":[{"id":2990000010,"name":"Combined CF"}],
-              "pagination":{"index":0,"pageSize":20,"resultCount":1,"totalCount":1},
+              "pagination":{"index":0,"pageSize":20,"resultCount":1,"totalCount":3},
               "hits":[{"project_id":"mr-first","title":"Combined MR"}],"offset":0,"limit":20,"total_hits":2})");
+            searchEdit->setText(QStringLiteral("slow-cf-fixture"));
             searchButton->click();
-            const bool combinedReady = pumpUntil([&] {
-                return tree->topLevelItemCount() == 2 && nextPage->isVisible();
+            const bool fastPlatformShown = pumpUntil([&] {
+                return tree->topLevelItemCount() == 1 && nextPage->isEnabled();
             }, 5000);
-            check(combinedReady, "Combined results keep the next page when only one platform has more");
-            if (combinedReady) {
-                api.requests.clear();
-                api.searchBody = QByteArrayLiteral(R"({"hits":[{"project_id":"mr-next","title":"Combined MR next"}],
-                  "offset":1,"limit":20,"total_hits":2})");
+            check(fastPlatformShown,
+                  "CurseForge 还在路上时，先回来的平台已经能翻页（不再等另一站回信）");
+            if (fastPlatformShown) {
                 nextPage->click();
-                const bool combinedPaged = pumpUntil([&] {
-                    return tree->topLevelItemCount() == 1 && pageLabel != nullptr &&
-                           pageLabel->text() == QStringLiteral("第 2 页");
-                }, 5000);
-                check(combinedPaged && tree->topLevelItem(0)->text(0) == QStringLiteral("Combined MR next") &&
-                          api.requests.filter(QStringLiteral("/v2/search?")).filter(QStringLiteral("offset=1")).size() == 1 &&
-                          api.requests.filter(QStringLiteral("/v1/mods/search?")).isEmpty(),
-                      "Combined next page requests only the platform with remaining results",
-                      api.requests.join(QLatin1Char('\n')));
+                check(pumpUntil([&] { return pageLabel->text() == QStringLiteral("第 2 页"); }, 3000),
+                      "CurseForge 未回时点击下一页能立刻翻过去");
+                check(api.requests.filter(QStringLiteral("/v1/mods/search?"))
+                          .filter(QStringLiteral("index=1")).isEmpty(),
+                      "还没有 CurseForge 的下一页游标时不乱发请求");
+                api.holdCurseForgeSearchReplies = false;
+                api.releaseSearchReplies();
+                check(pumpUntil([&] { return tree->topLevelItemCount() >= 2; }, 5000),
+                      "CurseForge 上一页迟到后把这一站补进当前页，不是整页缺席");
             }
-            sourceCombo->setCurrentIndex(cfIndex);
+            api.holdCurseForgeSearchReplies = false;
+            api.releaseSearchReplies();
+            sourceCombo->setCurrentIndex(cfIndexValue);
+        }
+
+        // ---- 预取：第一页一收尾就拉下一页，点过去不再等 ----
+        if (cfIndexValue >= 0) {
+            ResourceSearchController::setPrefetchNextPageForTest(true);
+            sourceCombo->setCurrentIndex(cfIndexValue);
+            api.searchBody = QByteArrayLiteral(R"({"data":[
+              {"id":2990000000,"name":"Page one","slug":"page-one"}
+            ],"pagination":{"index":0,"pageSize":20,"resultCount":1,"totalCount":3}})");
+            api.requests.clear();
+            searchEdit->setText(QStringLiteral("prefetch-fixture"));
+            searchButton->click();
+            const bool firstPage = pumpUntil([&] {
+                return pageLabel != nullptr && pageLabel->text() == QStringLiteral("第 1 页") &&
+                       nextPage->isEnabled();
+            }, 5000);
+            const bool prefetched = pumpUntil([&] {
+                return api.requests.filter(QStringLiteral("index=1")).size() == 1;
+            }, 5000);
+            check(firstPage && prefetched, "第一页收尾后自动预取下一页");
+            if (prefetched) {
+                const int before = api.requests.filter(QStringLiteral("index=1")).size();
+                nextPage->click();
+                check(pumpUntil([&] {
+                          return pageLabel != nullptr && pageLabel->text() == QStringLiteral("第 2 页") &&
+                                 tree->topLevelItemCount() == 1;
+                      }, 3000) &&
+                          api.requests.filter(QStringLiteral("index=1")).size() == before,
+                      "预取好的下一页点了就出来，不再重复请求");
+            }
+            ResourceSearchController::setPrefetchNextPageForTest(true);
         }
         searchEdit->clear();
         api.searchBody = originalSearchBody;

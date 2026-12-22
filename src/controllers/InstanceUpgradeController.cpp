@@ -378,11 +378,10 @@ void InstanceTransferController::runUpgradeJob(const InstanceUpgrade::Request &r
             const bool cancelled = result.cancelled && !result.ok;
             QString detail = result.problem;
             if (result.ok) {
-                detail = tr("已完成。禁用旧模组 %1 个。恢复材料：%2")
-                             .arg(result.disabledMods).arg(InstanceUpgrade::transactionDir(request));
-                if (!result.changes.isEmpty()) {
-                    detail += QCoreApplication::translate("InstanceUpgradeController", "\n文件变更：\n") + result.changes.join("\n");
-                }
+                // 文件变更清单已经显示在升级向导和操作报告中。任务详情只保留摘要，
+                // 避免打开任务弹窗时再次铺出同一大段内容并把正文挤出可视区域。
+                detail = tr("已完成。禁用旧模组 %1 个。恢复材料已保留。")
+                             .arg(result.disabledMods);
             }
             if (cancelled && detail.isEmpty()) {
                 detail = tr("已取消：未向原实例发布新核心（已改动的部分将自动恢复）。");

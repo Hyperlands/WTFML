@@ -126,6 +126,13 @@ void runOperationReportTests() {
                   && failure.contains(QStringLiteral("继续未完成操作")),
               "RO3 失败说明逐个列出未完成项、原因和下一步（不只一句“失败了”）",
               failure.left(120));
+        auto rolledBack = report;
+        rolledBack.kind = OperationReport::Kind::ModReplacement;
+        rolledBack.stagingDir.clear();
+        const QString upgradeFailure = rolledBack.failureText(path);
+        check(upgradeFailure.contains(QStringLiteral("实例更新向导"))
+                  && !upgradeFailure.contains(QStringLiteral("继续未完成操作")),
+              "RO3 模组适配回滚后的报告指向升级向导");
         check(OperationReport::removeReport(path) && !QFileInfo::exists(path),
               "RO3 报告删得掉");
     }

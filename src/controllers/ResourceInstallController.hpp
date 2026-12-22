@@ -234,6 +234,15 @@ public:
     bool continueHeadlessInstall(const QJsonObject &intent, QString *problem = nullptr);
 
     /// 检查批量更新后的模组新增了哪些缺失的必装前置，缺的话复用既有前置查询与下载流程补装。
+    /// 「依赖与冲突」弹窗里的「补全依赖」：把这一批缺失的必装前置装进实例。
+    ///
+    /// 复用更新中心那条实例级前置流程（`reviewInstalled`）：问名字、问版本、让用户勾选、
+    /// 只装前置，不碰主模组。@p missing 由 `ModDependencies::missingRequiredDependenciesForSelected()`
+    /// 离线算出来，@p source 是那一批所属的平台。
+    void completeInstanceDependencies(const QString &instanceId,
+                                      const QList<ModDependencies::Lookup> &missing,
+                                      ResourceCatalog::Source source);
+
     void checkMissingDependenciesForUpdates(const QString &instanceId,
                                             const QList<SourceModUpdates> &updatesBySource,
                                             const QSet<QString> &extraInstalledKeys = {});

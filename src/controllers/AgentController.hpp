@@ -133,6 +133,9 @@ public:
     /// @param instanceId 出问题的实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
     bool askAboutMissingFiles(const QString &context, const QString &instanceId = QString());
 
+    /// 实例升级失败提示上的「询问智能体」：锁定实例，带上升级阶段和失败原因开工。
+    bool askAboutUpgradeFailure(const QString &context, const QString &instanceId = QString());
+
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
     void cancelForTest() { onStop(); }

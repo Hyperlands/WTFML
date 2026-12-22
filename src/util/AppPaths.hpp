@@ -421,6 +421,25 @@ inline QString previewResourcesDir() {
 ///
 /// NOTE: 挂在当前游戏目录的启动器数据根下，不挂 %APPDATA%：整份游戏目录拷走时缓存
 /// 跟着走。设置页可清除这一目录；过期或损坏的条目由 ResourceStore 单独更新。
+/// 下载内容的**内容寻址缓存**：`<cache>/objects/<sha1>`。下载前命中就直接落盘，
+/// 装第二个实例时不重复下载；下载成功后写回（见 VersionManager 那一批的收尾）。
+inline QString downloadObjectCacheDir() {
+    return launcherCacheDir() + QStringLiteral("/objects");
+}
+
+/// `sha1` 小写 40 位时给出缓存文件路径；其它形式（空 / 不合法）回空串。
+inline QString downloadObjectCachePath(const QString &sha1) {
+    const QString key = sha1.trimmed().toLower();
+    if (key.size() != 40) return QString();
+    for (const QChar c : key) {
+        if (!((c >= QLatin1Char('0') && c <= QLatin1Char('9')) ||
+              (c >= QLatin1Char('a') && c <= QLatin1Char('f')))) {
+            return QString();
+        }
+    }
+    return downloadObjectCacheDir() + QLatin1Char('/') + key;
+}
+
 inline QString iconCacheDir() {
     return launcherCacheDir() + QStringLiteral("/icons");
 }

@@ -264,6 +264,21 @@ int runInstanceUpgradeChecks() {
                         version.insert(QStringLiteral("dependencies"), QJsonArray{});
                         body = QJsonDocument(QJsonArray{version}).toJson(QJsonDocument::Compact);
                     }
+                    if (releaseMode && request.contains("fallback-project")) {
+                        const QJsonObject hashes{{"sha1", QString::fromLatin1(QByteArray(40, 'b'))}};
+                        const QJsonObject file{{"filename", "example-fallback.jar"},
+                                               {"url", "https://example.invalid/fallback.jar"},
+                                               {"size", 123}, {"hashes", hashes}, {"primary", true}};
+                        const QJsonObject version{{"id", "fallback-target-2"},
+                                                  {"project_id", "fallback-project"},
+                                                  {"version_number", "2.1"},
+                                                  {"version_type", "release"},
+                                                  {"game_versions", QJsonArray{"1.21.1", "1.21.2", "1.22.2"}},
+                                                  {"loaders", QJsonArray{"fabric"}},
+                                                  {"files", QJsonArray{file}},
+                                                  {"dependencies", QJsonArray{}}};
+                        body = QJsonDocument(QJsonArray{version}).toJson(QJsonDocument::Compact);
+                    }
                     if (fallbackMode && request.startsWith("GET /mods/")) status = 503;
                     if (fallbackMode && request.startsWith("POST /version_files")) {
                         ++fallbackLookups;
@@ -411,8 +426,11 @@ int runInstanceUpgradeChecks() {
             fallbackMode = true;
             store.setCurseForgeApiBaseOverride(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()));
             page.findChild<QPushButton *>(QStringLiteral("instanceUpgradeRecheck"))->click();
-            check(waitFor(QStringLiteral("平台未找到目标发行版")) && fallbackLookups == 1,
+            check(waitFor(QStringLiteral("平台有目标发行版")) && fallbackLookups == 1,
                 "CurseForge 503 uses exact file hash identity before querying Modrinth fallback");
+            check(page.upgradeModReplacements().value(QStringLiteral("example.jar")).toMap()
+                      .value(QStringLiteral("projectKey")).toString() == QStringLiteral("modrinth:fallback-project"),
+                  "fallback replacement keeps the actual Modrinth project identity for deployment");
             fallbackMode = false; maxInFlight = 0;
             hit.source = ResourceCatalog::Source::Modrinth; record.insert("hit", ResourceCatalog::hitToJson(hit));
             QJsonObject records{{jar, record}};
@@ -1504,7 +1522,16 @@ int runInstanceUpgradeChecks() {
         replacement.title = "Example Mod";
         replacement.fromVersion = "1.0";
         replacement.toVersion = "2.0";
-        core.replacements = {replacement};
+        auto dependency = replacement;
+        dependency.stagedPath = replacementScratch.path() + "/other-platform-mod.jar";
+        dependency.fileName = "other-platform-mod.jar";
+        dependency.projectKey = "curseforge:123";
+        dependency.replaces.clear();
+        dependency.fromDependency = true;
+        const QString disabled = old + "/mods/kept-by-user.jar.disabled";
+        check(write(dependency.stagedPath, newJarBytes) && write(disabled, newJarBytes),
+              "stage a cross-platform dependency copy and an existing disabled file");
+        core.replacements = {dependency, replacement};
 #ifdef Q_OS_WIN
         const auto originalJarBytes = read(old + "/mods/old-mod.jar");
         const auto lockedPath = QDir::toNativeSeparators(old + "/mods/old-mod.jar").toStdWString();
@@ -1555,6 +1582,8 @@ int runInstanceUpgradeChecks() {
                   && read(old + "/mods/new-mod.jar") == newJarBytes
                   && !QFileInfo::exists(old + "/mods/new-mod.jar.disabled"),
               "★★ replaced old JAR is gone, new JAR is present and not disabled");
+        check(!QFileInfo::exists(old + "/mods/other-platform-mod.jar") && read(disabled) == newJarBytes,
+              "★★ byte-identical cross-platform dependency is skipped and the disabled file is retained");
         QByteArray nested;
         QString nestedProblem;
         check(ZipUtil::readEntry(old + "/mods/new-mod.jar",

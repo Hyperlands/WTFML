@@ -184,7 +184,7 @@ int runUpgradeSelectionTests(const QString &) {
               "US10 已识别的降级先于加载器选择拦截并说明原因");
     }
 
-    // US10：页面状态——目标/名字/选择/报告四道闸。
+    // US10：目标、名字和迁移内容就绪后就能进预览。
     {
         using UpgradePageState::Blocker;
         UpgradePageState::State page;
@@ -218,27 +218,16 @@ int runUpgradeSelectionTests(const QString &) {
         check(UpgradePageState::firstBlocker(page) == Blocker::NoSelection,
               "US10 一类都没选 → 不许确认");
         page.selection.state.set(QStringLiteral("saves"), true);
-        check(UpgradePageState::firstBlocker(page) == Blocker::ReportMissing,
-              "US10 没检查过兼容性 → 不许确认");
-        UpgradePageState::markReportChecked(page);
         check(UpgradePageState::firstBlocker(page) == Blocker::None,
-              "US10 目标 + 名字 + 选择 + 报告齐了 → 可以确认");
+              "US10 目标、名字和迁移内容就绪即可预览");
 
-        const QString before = UpgradePageState::planFingerprint(page);
         UpgradePageState::setInstanceName(page, QStringLiteral("换个名字"), page.sourceId, {});
-        check(UpgradePageState::planFingerprint(page) == before,
-              "US10 改名字不影响检查指纹（只有目标与选择参与）");
         check(UpgradePageState::firstBlocker(page) == Blocker::None,
               "US10 改名字之后仍然可以确认");
 
         UpgradePageState::setTargetVersion(page, QStringLiteral("1.21.5"));
-        check(UpgradePageState::planFingerprint(page) != before,
-              "US10 目标版本一改指纹就变");
-        check(UpgradePageState::firstBlocker(page) == Blocker::ReportStale,
-              "US10 报告过期 → 要重新检查");
-        UpgradePageState::markReportChecked(page);
         check(UpgradePageState::firstBlocker(page) == Blocker::None,
-              "US10 重新检查之后恢复可确认");
+              "US10 换到另一个有效目标后仍可进入预览");
 
         page.selection.state.set(QStringLiteral("saves"), false);
         check(UpgradePageState::firstBlocker(page) == Blocker::NoSelection,
@@ -295,7 +284,6 @@ int runUpgradeSelectionTests(const QString &) {
         busy.target.gameVersion = QStringLiteral("1.21.4");
         busy.target.instanceName = QStringLiteral("新实例");
         busy.selection.state.set(QStringLiteral("saves"), true);
-        UpgradePageState::markReportChecked(busy);
         check(UpgradePageState::firstBlocker(busy) == Blocker::None,
               "US13 先摆一份可确认的状态");
         busy.instanceBusy = true;
@@ -315,17 +303,14 @@ int runUpgradeSelectionTests(const QString &) {
         page.target.gameVersion = QStringLiteral("1.21.4");
         page.target.instanceName = QStringLiteral("新实例");
         page.selection.state.set(QStringLiteral("config"), true);
-        UpgradePageState::markReportChecked(page);
         check(UpgradePageState::firstBlocker(page) == Blocker::ConfigWithoutMods,
               "★★ US14 只勾配置不勾模组时挡住确认");
         check(!UpgradePageState::blockerText(Blocker::ConfigWithoutMods).isEmpty(),
               "US14 而且说得出为什么");
         page.selection.state.set(QStringLiteral("mods"), true);
-        UpgradePageState::markReportChecked(page);
         check(UpgradePageState::firstBlocker(page) == Blocker::None,
               "US14 把模组一起勾上就放行");
         page.selection.state.set(QStringLiteral("config"), false);
-        UpgradePageState::markReportChecked(page);
         check(UpgradePageState::firstBlocker(page) == Blocker::None,
               "US14 不搬配置、只搬模组时没有这条阻断");
     }

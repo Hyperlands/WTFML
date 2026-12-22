@@ -194,8 +194,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     m_startedAt.insert(serverId, startedAt);
     QSettings().setValue(lastLaunchKey(serverId), startedAt.toMSecsSinceEpoch());
     tasks->setDetail(task, MainWindow::tr("正在等待服务端就绪…"));
-    if (nativeConsole) process->start(serverId, entry.dirPath, java, arguments, gracefulMs, true);
-    else process->startManaged(serverId, entry.dirPath, java, arguments, gracefulMs);
+    process->startManaged(serverId, entry.dirPath, java, arguments, gracefulMs, nativeConsole);
 }
 
 void ServerRunController::stop(const QString &serverId) {

@@ -1614,6 +1614,9 @@ private:
     /// 从两处喊：①开这一页的时候（拿下面那份会话缓存 —— 用户查过一次之后关掉再进来，
     /// 「可更新」还得筛得出东西）；②一趟检测收尾时（这时候才刚有结果）。
     void pushInstanceFileUpdates(InstanceSettingsDialog *dialog, const QString &instanceId);
+    /// 服务端模组页的更新检测与结果回填（键是 `server:<id>`，与客户端实例隔离）。
+    void checkServerModUpdates(const QString &serverId);
+    void pushServerModUpdates(const QString &serverId);
     /// 反查那一趟回来了（更新检测这条路上的收尾：逐个项目问版本列表）。
     void onUpdateCheckLookupFinished(const InstanceIconLookup::Result &result,
                                      const QString &instanceId);
@@ -2499,6 +2502,11 @@ private:
     void addServerContent();
     /// 「启用」/「禁用」：把 `.disabled` 尾巴加上或摘掉（文件内容一个字节都不动）。
     void toggleServerContent(const QString &name, bool enable);
+    /// 服务端模组文件页发来的两条：按**绝对路径**改名（启用/禁用）或删除。
+    void toggleServerContentFile(const QString &path);
+    void deleteServerContentFile(const QString &path);
+    /// 服务端模组的一条只读信息（大小 / 修改时间 / 启用状态 / 完整路径）。
+    void showServerContentFileInfo(const QString &path);
     void openServerContentFolder();
     /// 现在这一页选中的那一类落在哪个文件夹（找不到 / `level-name` 认不出来回空串）。
     QString serverContentFolder() const;

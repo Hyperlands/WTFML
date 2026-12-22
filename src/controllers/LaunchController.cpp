@@ -900,6 +900,30 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
     if (!javaReady) {
+        // 「缺失」和「版本不符」是两句话：这条路径上确实有一个 Java、只是主版本对不上时，
+        // 再报"未找到/缺失"会让用户去重装一个他本来就有的运行时（而且自动选择关着时
+        // 这就是他唯一看得到的线索）。
+        QString locatedVersion;
+        const int locatedMajor =
+            javaSettings.javaPath.trimmed().isEmpty()
+                ? 0
+                : GlobalJavaSettings::probeJavaMajorVersion(javaSettings.javaPath, &locatedVersion);
+        const bool versionMismatch = locatedMajor > 0 && locatedMajor != javaMajorVersion;
+        if (versionMismatch) {
+            m_owner->appendLog(LaunchController::tr("Java 版本不匹配：当前 %1（主版本 %2），此版本需要 Java %3")
+                                   .arg(javaSettings.javaPath)
+                                   .arg(locatedMajor)
+                                   .arg(javaMajorVersion));
+            InlineMessage::warning(
+                m_owner->m_ui->overlay(), tr("Java 版本不匹配"),
+                tr("当前使用的 Java 是 %1（主版本 %2），而此版本需要 Java %3。\n\n"
+                   "请在「设置 → Java」里换一个匹配的运行时，或在「实例设置…」里给这个实例指定 Java %3。")
+                    .arg(locatedVersion.isEmpty() ? javaSettings.javaPath : locatedVersion)
+                    .arg(locatedMajor)
+                    .arg(javaMajorVersion));
+            failReason = tr("Java 版本不匹配（需要 Java %1）").arg(javaMajorVersion);
+            return;
+        }
         m_owner->appendLog(LaunchController::tr("无法获取所需的 Java 运行时环境：版本 %1").arg(javaMajorVersion));
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("Java 运行时缺失"),
             instanceOwnsJavaPath

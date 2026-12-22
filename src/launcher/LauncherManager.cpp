@@ -704,12 +704,16 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     placeholders[QStringLiteral("classpath_separator")] = QStringLiteral(";");
     placeholders[QStringLiteral("version_name")] = versionId;
 
+    const QJsonObject versionArguments = versionJson.value(QStringLiteral("arguments")).toObject();
+    // `default-user-jvm` 是版本推荐的**默认** JVM 参数（26.x 在这里写了 ZGC / Win10 老构建
+    // 的 G1）。以前只读 `jvm`，等于把版本自己的推荐整段丢掉：26.x 于是落回启动器默认的
+    // G1，而 JDK 25.0.1 的 G1「按时间回收已提交堆」有已知崩溃（g1HeapRegionManager 断言）。
+    // 顺序与 Mojang 一致：默认在前，`jvm` 在后（后者覆盖前者）。
     QStringList declared =
-        VersionArguments::expand(versionJson.value(QStringLiteral("arguments"))
-                                     .toObject()
-                                     .value(QStringLiteral("jvm"))
-                                     .toArray(),
+        VersionArguments::expand(versionArguments.value(QStringLiteral("default-user-jvm")).toArray(),
                                  placeholders);
+    declared += VersionArguments::expand(versionArguments.value(QStringLiteral("jvm")).toArray(),
+                                         placeholders);
 
     // BootstrapLauncher 构建转换后的 Minecraft 模块时须忽略原版客户端。
     // 继承或改名实例的实际 JAR 不一定叫 <versionId>.jar；只补真实文件名，不改实例身份。
@@ -760,6 +764,27 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     }
     qDebug() << "Declared JVM arguments from version.json:" << declared;
     args << declared;
+
+    // 版本自己声明了 GC 就以它为准：把启动器档位那一发撤掉。否则 `-XX:+UseG1GC` 会跟
+    // default-user-jvm 里的 `-XX:+UseZGC` 同时出现在命令行上，JVM 取后写的那个 —— 后写的
+    // 是版本声明，本来能赢；但一旦顺序变化（或别的入口追加参数）就会退回 G1，而 JDK
+    // 25.0.1/25.0.2 的 G1 在空闲回收时有崩溃缺陷。只撤 GC 这一格，别的档位参数不动。
+    const auto declaresGc = [](const QStringList &list) {
+        for (const QString &arg : list) {
+            if (arg == QLatin1String("-XX:+UseG1GC") || arg == QLatin1String("-XX:+UseZGC") ||
+                arg == QLatin1String("-XX:+UseShenandoahGC") ||
+                arg == QLatin1String("-XX:+UseParallelGC") ||
+                arg == QLatin1String("-XX:+UseSerialGC") ||
+                arg == QLatin1String("-XX:+UseEpsilonGC")) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!gcArgs.isEmpty() && declaresGc(declared)) {
+        for (const QString &arg : gcArgs) args.removeAll(arg);
+        qDebug() << "Version declares its own GC; dropped launcher GC args:" << gcArgs;
+    }
 
     // 声明的参数引用了 natives 目录就把它建出来：26.3 把它的 /lwjgl /jna /netty /java
     // 子目录当作 LWJGL/JNA/netty 的提取目录，原版启动器在启动前总会创建这个目录。

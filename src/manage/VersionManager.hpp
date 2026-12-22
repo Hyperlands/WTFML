@@ -2021,6 +2021,9 @@ private:
         /// 这一批**真正会写**的绝对路径（`dir/filename`）。实例文件页的启用/禁用
         /// 用它做路径级判断：只挡这几个文件，同实例的其它模组仍可切换。
         QSet<QString> targetPaths;
+        /// 这一批**真正下载**的文件：文件名 → (落点, sha1)。下载成功时用它写回
+        /// `<cache>/objects/<sha1>`（内容寻址缓存，见 AppPaths::downloadObjectCachePath）。
+        QHash<QString, QPair<QString, QString>> cacheSourceByFile;
         void reset() { *this = ResourceDownload(); }
     };
     ResourceDownload m_resourceDownload;

@@ -190,7 +190,12 @@ QString Report::failureText(const QString &path) const {
         lines.append(QCoreApplication::translate("OperationReport", "未完成项："));
         lines.append(unfinished.join(QLatin1Char('\n')));
     }
-    lines.append(QCoreApplication::translate("OperationReport", "关闭占用相关文件的程序后，在任务中心选择「继续未完成操作」。已完成项目会跳过。若仍失败，可提供此报告及启动器日志。"));
+    if (kind == Kind::ModReplacement) {
+        lines.append(QCoreApplication::translate(
+            "OperationReport", "按上面的原因调整升级方案，再从实例更新向导重新执行。"));
+    } else {
+        lines.append(QCoreApplication::translate("OperationReport", "关闭占用相关文件的程序后，在任务中心选择「继续未完成操作」。已完成项目会跳过。若仍失败，可提供此报告及启动器日志。"));
+    }
     return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }
 

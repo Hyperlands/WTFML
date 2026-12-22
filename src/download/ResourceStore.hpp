@@ -380,6 +380,10 @@ public:
     /// 里面放一个数据成员 moc 会直接报 `Not a signal or slot declaration`。
     static constexpr int kSearchPageSize = 20;
 
+    /// Modrinth 的老项目可能有几千个版本，未筛选的版本清单会超过通用 2 MiB 元数据上限。
+    /// 仍保留明确上限，避免把异常响应无限读进内存。
+    static constexpr int kVersionListBodyLimit = 16 * 1024 * 1024;
+
 signals:
     /// 搜索回来了（成功和失败都发）。
     void searchFinished(const QString &requestKey, const ResourceCatalog::SearchResult &result);
@@ -424,7 +428,8 @@ signals:
 private:
     void startResourceGet(const QString &requestKey, const QNetworkRequest &request,
                           RequestBudget::ControlGet::Completion finished,
-                          bool fallbackAttempt = false);
+                          bool fallbackAttempt = false,
+                          int maxBodyBytes = RequestBudget::kDefaultBodyLimit);
     struct SearchRequest {
         QNetworkRequest request;
         ResourceCatalog::SearchCursor cursor;

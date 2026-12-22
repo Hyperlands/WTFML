@@ -429,6 +429,39 @@ void runLaunchOptionsTests(const QString &sandbox) {
                   valueOfFlag(args, QStringLiteral("--width")));
         }
 
+        // ---- (g) default-user-jvm 的 GC：版本推荐优先于启动器档位 ----
+        // 26.x 把 ZGC 写在 `arguments.default-user-jvm` 里（Win10 17134 以上）；以前只读
+        // `arguments.jvm`，整段丢掉，26.x 于是落回启动器默认的 G1。JDK 25.0.1 的 G1
+        // 「按时间回收已提交堆」有已知崩溃（g1HeapRegionManager 断言）——这一条是那件事的回归。
+        {
+            QJsonObject withDefaults = loadJson(metaDir + "/1.19.json");
+            QJsonObject arguments = withDefaults.value(QStringLiteral("arguments")).toObject();
+            arguments[QStringLiteral("default-user-jvm")] = QJsonArray{
+                QJsonObject{{QStringLiteral("value"),
+                             QJsonArray{QStringLiteral("-XX:+UseZGC")}}}};
+            withDefaults[QStringLiteral("arguments")] = arguments;
+            const QStringList args = launcher.generateJvmArguments(
+                QString(), QStringLiteral("1.19"), QStringLiteral("1"), withDefaults, jvm, true, 17);
+            check(args.contains(QStringLiteral("-XX:+UseZGC")),
+                  "ZD4 default-user-jvm 里推荐的 GC 会进命令行");
+            check(!args.contains(QStringLiteral("-XX:+UseG1GC")),
+                  "ZD4 版本声明了 GC 之后，启动器默认的 G1 不再跟着发",
+                  args.join(QLatin1Char(' ')));
+        }
+        {
+            // 真夹具（26.2）：同一时刻只能命中 default-user-jvm 里那一档 GC。
+            const QJsonObject real = loadJson(metaDir + "/26.2.json");
+            const QStringList args = launcher.generateJvmArguments(
+                QString(), QStringLiteral("26.2"), QStringLiteral("1"), real, jvm, true, 25);
+            const int gcFlags = countFlag(args, QStringLiteral("-XX:+UseG1GC")) +
+                                countFlag(args, QStringLiteral("-XX:+UseZGC"));
+            check(gcFlags == 1,
+                  "ZD4 26.2 夹具的 default-user-jvm 只命中一档 GC（ZGC 或旧构建的 G1）",
+                  QStringLiteral("G1=%1 ZGC=%2")
+                      .arg(countFlag(args, QStringLiteral("-XX:+UseG1GC")))
+                      .arg(countFlag(args, QStringLiteral("-XX:+UseZGC"))));
+        }
+
         // ---- (f) 那两个 resolution_* 占位符真的是填进去的 ----
         // LauncherManager 里填它们是为了**万一**有版本的 minecraftArguments 直接写着
         // `${resolution_width}`（那种拼法见过）：留一个没替换的 ${...} 在命令行上，

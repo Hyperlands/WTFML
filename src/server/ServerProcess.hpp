@@ -94,7 +94,8 @@ public:
                const QStringList &arguments, int gracefulMs, bool nativeConsole = false);
 
     void startManaged(const QString &serverId, const QString &dir, const QString &program,
-                      const QStringList &arguments, int gracefulMs);
+                      const QStringList &arguments, int gracefulMs,
+                      bool nativeConsole = false);
     bool attachManaged(const QString &serverId, const QString &dir);
     static bool managedSessionExists(const QString &dir);
 

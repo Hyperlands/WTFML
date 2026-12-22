@@ -160,6 +160,7 @@ void MainWindow::setupHud() {
         // 这一发在摆出来之前，提示开没开要等这一轮走完再看。
         QTimer::singleShot(0, this, &MainWindow::syncHudSwitchEnabled);
     });
+    connect(overlay, &OverlayHost::promptOpened, this, [this] { syncHudSwitchEnabled(); });
     connect(overlay, &OverlayHost::promptClosed, this, [this] {
         syncHudSwitchEnabled();
         // #4：被撑开过就回 HUD。排到下一轮 —— 排着的通知 / 页面可能紧接着再弹一条，那一发

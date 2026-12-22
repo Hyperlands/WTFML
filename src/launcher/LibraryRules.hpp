@@ -13,6 +13,7 @@
 #include <QJsonValue>
 #include <QLatin1String>
 #include <QOperatingSystemVersion>
+#include <QVersionNumber>
 #include <QRegularExpression>
 #include <QSet>
 #include <QString>
@@ -74,6 +75,22 @@ inline QString osVersion() {
 }
 
 /**
+ * @brief 给 `os.versionRange` 用的完整版本号（主.次.构建）。
+ *
+ * `osVersion()` 是给 `os.version` 正则用的（Java 的 `os.version` 在 Win10/11 上都是
+ * "10.0"）。但 26.x 的 `default-user-jvm` 用 `versionRange` 区分「Win10 17134 以上用
+ * ZGC、更老的用 G1」——拿 "10.0" 去比 10.0.17134 永远小于下界，会选择 **G1**，正好选反。
+ * 这里带上构建号（Win11 上是 26100），比较才是有意义的。
+ */
+inline QString osVersionForRange() {
+    const QOperatingSystemVersion current = QOperatingSystemVersion::current();
+    return QStringLiteral("%1.%2.%3")
+        .arg(current.majorVersion())
+        .arg(current.minorVersion())
+        .arg(current.microVersion());
+}
+
+/**
  * @brief 按 pattern 串缓存的 `QRegularExpression`（给 `ruleMatches()` 里那条 `os.version`
  * 规则用）。
  */
@@ -106,6 +123,23 @@ inline bool ruleMatches(const QJsonObject &rule, const QSet<QString> &features =
         const QString version = osObj.value(QStringLiteral("version")).toString();
         if (!version.isEmpty() && !cachedOsVersionPattern(version).match(osVersion()).hasMatch()) {
             return false;
+        }
+        // Mojang 的 `os.versionRange`（`{"min": "10.0.17134", "max": ...}`）：两端都是
+        // **闭区间**。26.x 的 default-user-jvm 就是靠它决定用 ZGC 还是 G1 —— 这一条不认，
+        // 两条规则会同时命中，最后一条（G1）把新 JVM 的 ZGC 覆盖掉。
+        const QJsonObject versionRange = osObj.value(QStringLiteral("versionRange")).toObject();
+        if (!versionRange.isEmpty()) {
+            const QVersionNumber current = QVersionNumber::fromString(osVersionForRange());
+            const QString minVersion = versionRange.value(QStringLiteral("min")).toString();
+            if (!minVersion.isEmpty() &&
+                current < QVersionNumber::fromString(minVersion)) {
+                return false;
+            }
+            const QString maxVersion = versionRange.value(QStringLiteral("max")).toString();
+            if (!maxVersion.isEmpty() &&
+                current > QVersionNumber::fromString(maxVersion)) {
+                return false;
+            }
         }
     }
 
