@@ -414,7 +414,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     policyContext.permissionMode = context.permissionMode;
     // 平台查询档（非严格外发）可会话放行：用户点过「本会话允许」之后，同一会话同一实例不再逐次确认。
     policyContext.modPlatformSessionApproved =
-        m_platformApproved.contains(platformApprovalKey(context));
+        m_platformSessionApproved.contains(platformApprovalKey(context));
 
     if (internal == QStringLiteral("mods.dependencyGraph")) {
         return handleDependencyGraph(call, context);
@@ -812,6 +812,10 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                        : call.arguments.value(QStringLiteral("platform")).toBool(false);
         pending.platform = wantsPlatform && m_modHost != nullptr;
         policyContext.modHostAvailable = m_modHost != nullptr;
+        // 兼容性分析与校验沿用旧行为：批准过一次就在本会话本实例里不再逐次确认（不含其他平台查询）。
+        policyContext.modPlatformSessionApproved =
+            policyContext.modPlatformSessionApproved ||
+            m_platformApproved.contains(platformApprovalKey(context));
         const AgentApprovalPolicy::Verdict verdict =
             AgentApprovalPolicy::decide(call, policyContext);
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
@@ -1050,7 +1054,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
 AgentToolResult AgentModToolEngine::resolveSessionApproval(const QString &approvalId) {
     const auto it = m_pending.constFind(approvalId);
     if (it != m_pending.constEnd() && !it->context.strictEgress && isPlatformJob(*it)) {
-        m_platformApproved.insert(platformApprovalKey(it->context));
+        m_platformSessionApproved.insert(platformApprovalKey(it->context));
     }
     return resolveApproval(approvalId, true);
 }

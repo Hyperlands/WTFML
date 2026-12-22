@@ -330,6 +330,8 @@ private:
     bool m_graphTruncated = false;
     QHash<QString, Pending> m_pending;
     QSet<QString> m_platformApproved;  ///< 非严格模式：已经确认过"把哈希发给 Modrinth"的（会话 + 实例）键
+    /// 非严格模式：用户点过「本会话允许」的（会话 + 实例）键，整个平台查询档都认。
+    QSet<QString> m_platformSessionApproved;
     bool m_active = false;
     Run m_run;
     int m_generation = 0;
