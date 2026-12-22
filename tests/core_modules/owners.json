@@ -145,6 +145,7 @@
   "PlayAfterInstallTests.cpp": "agent",
   "AgentToolTests.cpp": "agent",
   "AgentOperationReportToolsTests.cpp": "agent",
+  "AgentArchiveToolsTests.cpp": "agent",
   "AgentToolDetailTextTests.cpp": "agent",
   "AgentOpenAiClientTests.cpp": "agent",
   "AgentDiagnosticProjectionTests.cpp": "agent",

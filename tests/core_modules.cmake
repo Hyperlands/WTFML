@@ -271,6 +271,7 @@ add_library(core_cases_agent OBJECT
  core_modules/PlayAfterInstallTests.cpp
  core_modules/AgentToolTests.cpp
  core_modules/AgentOperationReportToolsTests.cpp
+ core_modules/AgentArchiveToolsTests.cpp
  core_modules/AgentOpenAiClientTests.cpp
  core_modules/AgentDiagnosticProjectionTests.cpp
  core_modules/AgentLauncherToolsTests.cpp
