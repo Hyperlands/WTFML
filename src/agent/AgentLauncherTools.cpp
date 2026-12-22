@@ -67,8 +67,11 @@ QJsonObject objectSchema(const QStringList &required, const QJsonObject &propert
 }
 
 AgentToolSpec spec(const QString &name, const QString &displayName, const QString &description,
-                   AgentRisk risk, const QJsonObject &schema) {
-    return AgentToolSpec{name, displayName, description, risk, schema};
+                   AgentRisk risk, const QJsonObject &schema,
+                   const QMap<QString, QString> &argAliases = {}) {
+    AgentToolSpec out{name, displayName, description, risk, schema};
+    out.argAliases = argAliases;
+    return out;
 }
 
 }  // namespace
@@ -138,7 +141,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                    {QStringLiteral("maxChars"),
                                     boundedIntegerField(kLogSearchCharsMin, kLogSearchCharsMax)},
                                    {QStringLiteral("countOnly"),
-                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}})));
+                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}}),
+                     {{QStringLiteral("limit"), QStringLiteral("maxMatches")}}));
     list.append(spec(QStringLiteral("logs.readRange"),
                      QCoreApplication::translate("AgentLauncherTools", "按行读日志"),
                      QStringLiteral("从 startLine（从 1 起）读 lineCount 行脱敏日志，默认 %1 行、最多 %2 行，"  // i18n-ignore
@@ -160,7 +164,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                    {QStringLiteral("lineCount"),
                                     integerField(AgentLogIndex::maxLinesLimit())},
                                    {QStringLiteral("maxChars"),
-                                    integerField(AgentLogIndex::maxCharsLimit())}})));
+                                    integerField(AgentLogIndex::maxCharsLimit())}}),
+                     {{QStringLiteral("lines"), QStringLiteral("lineCount")}}));
     list.append(spec(QStringLiteral("crash.readFull"),
                      QCoreApplication::translate("AgentLauncherTools", "读崩溃报告全文"),
                      QStringLiteral("把整份崩溃报告脱敏后存成 artifact，只返回分段目录与摘要；"  // i18n-ignore
@@ -223,7 +228,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     stringField(QStringLiteral("string"), 80)}})));
     list.append(spec(QStringLiteral("java.list"),
                      QCoreApplication::translate("AgentLauncherTools", "列本机 Java"),
-                     QStringLiteral("只返回主版本等非路径字段；details 给 major/available/autoSelected。"),  // i18n-ignore
+                     QStringLiteral("只返回主版本等非路径字段，不接收任何参数；"  // i18n-ignore
+                                    "结果 data.details 列出 major/available/autoSelected。"),  // i18n-ignore
                      AgentRisk::ReadOnly, objectSchema({}, {})));
     list.append(spec(QStringLiteral("java.select"),
                      QCoreApplication::translate("AgentLauncherTools", "选择本机 Java"),

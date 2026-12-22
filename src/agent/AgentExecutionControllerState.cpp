@@ -369,6 +369,7 @@ void AgentExecutionController::beginIncident() {
     m_approvalCalls.clear();
     m_approvalPlanIndex.clear();
     m_pendingPlanIndex.clear();
+    m_argumentNotes.clear();
     m_lastStateChange.clear();
     m_lastStateChangeFingerprint.clear();
     m_evidence.clear();

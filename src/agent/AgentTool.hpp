@@ -13,6 +13,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -68,6 +69,10 @@ struct AgentToolSpec {
     QString description;
     AgentRisk risk = AgentRisk::ExternalMcp;
     QJsonObject schema;
+    /// 模型常写错的参数别名 → 正名（`lines` → `lineCount`）。
+    /// 只读/联网读工具直接接受（改回正名并记进结果的 `data.argumentNotes`），写类工具照旧拒绝；
+    /// 见 `AgentToolRegistry::canonicalArguments()`。
+    QMap<QString, QString> argAliases;
 };
 
 struct AgentToolResult {
@@ -150,6 +155,15 @@ public:
     /// JSON Schema 子集：type/required/properties/enum/maxLength/maximum/additionalProperties。
     static bool validateArguments(const QJsonObject &schema, const QJsonObject &arguments,
                                   QString *problem);
+    /// 同上，但知道是哪个工具：未知字段的报错额外点名「这个字段其实是哪个工具的」，
+    /// 以及本工具登记的别名（写类工具不接受别名，报错里直说正名）。
+    static bool validateArguments(const AgentToolSpec &spec, const QJsonObject &arguments,
+                                  QString *problem);
+    /// 把 `AgentToolSpec::argAliases` 里登记的别名改回正名。只有只读/联网读工具接受别名，
+    /// 写类工具原样返回（照旧由校验拒绝）。被改写的字段记进 @p notes（给模型的
+    /// `data.argumentNotes`），已经给了正名时别名丢弃并记一条。
+    static QJsonObject canonicalArguments(const AgentToolSpec &spec, const QJsonObject &arguments,
+                                          QJsonArray *notes);
 
     /// 发给模型的那一份 schema（#317 工具定义压缩）：去掉只用于本地校验的长度与下限约束
     /// （`maxLength` / `minLength`、值为 0 或 1 的 `minimum`、值为 1 的 `minItems`）。

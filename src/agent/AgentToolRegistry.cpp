@@ -17,8 +17,12 @@
 
 #include <QCoreApplication>
 #include <QHash>
+#include <QJsonDocument>
 #include <QJsonValue>
+#include <QMap>
 #include <QStringList>
+
+#include <algorithm>
 
 namespace {
 QJsonObject objectSchema(const QStringList &required, const QJsonObject &properties) {
@@ -28,8 +32,121 @@ QJsonObject objectSchema(const QStringList &required, const QJsonObject &propert
                        {QStringLiteral("additionalProperties"), false}};
 }
 
+/// 未知字段报错要用的上下文：工具名（跨工具点名）、整份 schema（生成改对后的示例）与别名表。
+struct ValidationContext {
+    QString toolName;
+    QJsonObject schema;
+    QMap<QString, QString> argAliases;
+};
+
+/// 编辑距离（Levenshtein）：给未知字段找最接近的合法字段。
+int editDistance(const QString &left, const QString &right) {
+    QList<int> previous(right.size() + 1);
+    QList<int> current(right.size() + 1);
+    for (int j = 0; j <= right.size(); ++j) previous[j] = j;
+    for (int i = 1; i <= left.size(); ++i) {
+        current[0] = i;
+        for (int j = 1; j <= right.size(); ++j) {
+            const int cost = left.at(i - 1) == right.at(j - 1) ? 0 : 1;
+            current[j] = std::min({previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost});
+        }
+        previous = current;
+    }
+    return previous.constLast();
+}
+
+/// @p field 在 @p candidates 里最接近的一个；距离超过 3 就不给建议（宁可不说，也不乱指）。
+QString closestField(const QString &field, const QStringList &candidates) {
+    const QString wanted = field.toLower();
+    QString best;
+    int bestDistance = 4;
+    for (const QString &candidate : candidates) {
+        const int distance = editDistance(wanted, candidate.toLower());
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+/// 按字段 schema 给一个类型合法的占位值（枚举取第一个，数字取下限）。
+QJsonValue exampleValue(const QJsonObject &schema) {
+    const QJsonArray allowed = schema.value(QStringLiteral("enum")).toArray();
+    if (!allowed.isEmpty()) return allowed.first();
+    const QString type = schema.value(QStringLiteral("type")).toString();
+    if (type == QStringLiteral("string")) return QStringLiteral("<string>");
+    if (type == QStringLiteral("integer") || type == QStringLiteral("number")) {
+        return schema.value(QStringLiteral("minimum")).toDouble(0);
+    }
+    if (type == QStringLiteral("boolean")) return false;
+    if (type == QStringLiteral("array")) return QJsonArray{};
+    if (type == QStringLiteral("object")) {
+        QJsonObject object;
+        const QJsonObject properties = schema.value(QStringLiteral("properties")).toObject();
+        for (auto it = properties.begin(); it != properties.end(); ++it) {
+            object.insert(it.key(), exampleValue(it.value().toObject()));
+        }
+        return object;
+    }
+    return QJsonValue::Null;
+}
+
+/// 「改对后的完整参数」示例：每个字段一个占位值，模型照着改一次就能过。
+QString exampleArguments(const QJsonObject &schema) {
+    const QJsonObject properties = schema.value(QStringLiteral("properties")).toObject();
+    QJsonObject example;
+    for (auto it = properties.begin(); it != properties.end(); ++it) {
+        example.insert(it.key(), exampleValue(it.value().toObject()));
+    }
+    return QString::fromUtf8(QJsonDocument(example).toJson(QJsonDocument::Compact));
+}
+
+/// 别的内置工具用这个字段名（模型把 A 工具的字段写到 B 工具上）：最多列 3 个。
+QStringList toolsDeclaring(const QString &field, const QString &self) {
+    QStringList names;
+    for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+        if (spec.name == self) continue;
+        if (spec.schema.value(QStringLiteral("properties")).toObject().contains(field)) {
+            names.append(spec.name);
+        }
+    }
+    names.sort();
+    if (names.size() > 3) names = names.mid(0, 3);
+    return names;
+}
+
+/// 未知字段的纠错建议：最接近的合法字段、这个字段其实是哪个工具的、本工具的别名、
+/// 以及一份改对后的完整参数示例。只说「不认这个字段」模型只能换个写法再撞一次。
+/// 嵌套对象里的未知字段不给整份示例（示例是按顶层参数生成的，拿去套内层会误导）。
+QString unknownFieldAdvice(const QString &field, const QJsonObject &properties,
+                           const ValidationContext &context, bool topLevel) {
+    QString advice;
+    if (properties.isEmpty()) {
+        advice += QStringLiteral(" This tool takes no arguments.");
+    } else {
+        const QString closest = closestField(field, properties.keys());
+        if (!closest.isEmpty()) advice += QStringLiteral(" Did you mean %1?").arg(closest);
+    }
+    const QString alias = context.argAliases.value(field);
+    if (!alias.isEmpty()) {
+        advice += QStringLiteral(" %1 is an alias of %2 here, but aliases are only accepted for "
+                                 "read-only tools; call it %2.")
+                      .arg(field, alias);
+    }
+    const QStringList others = toolsDeclaring(field, context.toolName);
+    if (!others.isEmpty()) {
+        advice += QStringLiteral(" %1 is a field of %2, not of this tool.")
+                      .arg(field, others.join(QStringLiteral(" / ")));
+    }
+    if (topLevel && !context.schema.isEmpty()) {
+        advice += QStringLiteral(" Corrected example: %1").arg(exampleArguments(context.schema));
+    }
+    return advice;
+}
+
 bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const QString &path,
-                   QString *problem) {
+                   QString *problem, const ValidationContext &context) {
     const QJsonObject schema = schemaValue.toObject();
     const QString type = schema.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("string")) {
@@ -126,7 +243,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         if (!items.isEmpty()) {
             for (int i = 0; i < array.size(); ++i) {
                 if (!validateValue(items, array.at(i),
-                                   path + QStringLiteral("[%1]").arg(i), problem)) {
+                                   path + QStringLiteral("[%1]").arg(i), problem, context)) {
                     return false;
                 }
             }
@@ -156,14 +273,20 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
                         QStringList allowed = properties.keys();
                         allowed.sort();
                         *problem = QStringLiteral("%1 contains unknown field %2 (this tool does not accept it). Allowed fields: %3.")
-                                       .arg(path, it.key(), allowed.join(QStringLiteral(", ")));
+                                       .arg(path, it.key(),
+                                            allowed.isEmpty() ? QStringLiteral("(none)")
+                                                              : allowed.join(QStringLiteral(", ")));
+                        // 再加三句能直接照做的：最接近的合法字段、这个字段其实是哪个工具的、
+                        // 以及一份改对后的完整参数示例。
+                        *problem += unknownFieldAdvice(it.key(), properties, context,
+                                                       path == QStringLiteral("arguments"));
                     }
                     return false;
                 }
                 continue;
             }
             if (!validateValue(properties.value(it.key()), it.value(), path + QLatin1Char('.') + it.key(),
-                               problem)) {
+                               problem, context)) {
                 return false;
             }
         }
@@ -489,7 +612,40 @@ AgentToolSpec AgentToolRegistry::find(const QString &name) {
 
 bool AgentToolRegistry::validateArguments(const QJsonObject &schema, const QJsonObject &arguments,
                                           QString *problem) {
-    return validateValue(schema, arguments, QStringLiteral("arguments"), problem);
+    ValidationContext context;
+    context.schema = schema;
+    return validateValue(schema, arguments, QStringLiteral("arguments"), problem, context);
+}
+
+bool AgentToolRegistry::validateArguments(const AgentToolSpec &spec, const QJsonObject &arguments,
+                                          QString *problem) {
+    ValidationContext context;
+    context.toolName = spec.name;
+    context.schema = spec.schema;
+    context.argAliases = spec.argAliases;
+    return validateValue(spec.schema, arguments, QStringLiteral("arguments"), problem, context);
+}
+
+QJsonObject AgentToolRegistry::canonicalArguments(const AgentToolSpec &spec,
+                                                 const QJsonObject &arguments, QJsonArray *notes) {
+    // 写类工具不收别名：照原样交回校验，由未知字段那条报错说清正名。
+    if (spec.argAliases.isEmpty() ||
+        (spec.risk != AgentRisk::ReadOnly && spec.risk != AgentRisk::NetworkRead)) {
+        return arguments;
+    }
+    QJsonObject canonical = arguments;
+    for (auto it = spec.argAliases.constBegin(); it != spec.argAliases.constEnd(); ++it) {
+        if (!canonical.contains(it.key())) continue;
+        const QJsonValue value = canonical.take(it.key());
+        const bool alreadyGiven = canonical.contains(it.value());
+        if (!alreadyGiven) canonical.insert(it.value(), value);
+        if (notes != nullptr) {
+            notes->append(alreadyGiven
+                              ? QStringLiteral("%1 ignored (%2 already given)").arg(it.key(), it.value())
+                              : QStringLiteral("%1 -> %2").arg(it.key(), it.value()));
+        }
+    }
+    return canonical;
 }
 
 namespace {
