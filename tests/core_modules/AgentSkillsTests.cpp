@@ -26,12 +26,18 @@ void runAgentSkillsTests() {
     check(general.promptProblem.isEmpty(), "提示词：常驻段可加载", general.promptProblem);
     check(general.promptHash.size() == 64, "提示词：有 SHA-256", general.promptHash);
 
+    // 预算数字是产品约定（docs/features/AGENT.md §11.4）：改了要同步那里的表格与提示词正文。
+    check(AgentPromptLibrary::maxCorePromptBytes() == 6 * 1024 &&
+              AgentPromptLibrary::maxSkillPromptBytes() == 10 * 1024 &&
+              AgentPromptLibrary::maxResidentPromptBytes() == 8 * 1024,
+          "提示词：预算常量与文档一致（core 6 KB / skill 10 KB / 常驻 8 KB）");
+
     // 系统提示 = core.md + 空行 + 由 skill 注册表生成的索引。
     {
         QString coreProblem;
         const AgentPrompt core = AgentPromptLibrary::load(QStringLiteral("core"), &coreProblem);
         check(core.ok() && core.text.toUtf8().size() <= AgentPromptLibrary::maxCorePromptBytes(),
-              "提示词：core.md 可加载且在 4 KB 预算内", coreProblem);
+              "提示词：core.md 可加载且在预算内", coreProblem);
         check(general.systemPrompt.startsWith(core.text),
               "提示词：系统提示以 core.md 开头");
         const QString index = AgentSkillLibrary::indexText();
@@ -39,7 +45,7 @@ void runAgentSkillsTests() {
               "提示词：系统提示带 skill 索引");
         check(general.systemPrompt.toUtf8().size() <=
                   AgentPromptLibrary::maxResidentPromptBytes(),
-              "提示词：常驻组合（core + 索引）不超过 6 KB",
+              "提示词：常驻组合（core + 索引）不超过预算",
               QString::number(general.systemPrompt.toUtf8().size()));
         check(general.commonPromptLength == core.text.size(),
               "提示词：记录常驻段长度");
@@ -221,7 +227,7 @@ void runAgentSkillsTests() {
         check(compaction.ok() && compactionProblem.isEmpty(),
               "提示词：压缩请求的提示词可加载", compactionProblem);
         check(compaction.text.toUtf8().size() <= AgentPromptLibrary::maxSkillPromptBytes(),
-              "提示词：压缩提示词在 8 KB 预算内",
+              "提示词：压缩提示词在预算内",
               QString::number(compaction.text.toUtf8().size()));
     }
 
