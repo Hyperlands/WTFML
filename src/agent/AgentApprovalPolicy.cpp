@@ -298,13 +298,16 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                              QCoreApplication::translate("AgentCompositeToolEngine", "当前会话为只读，不能执行写操作。"),
                              QCoreApplication::translate("AgentApprovalPolicy", "当前会话只读，不能修改。"));
             }
-            // rollback 是失败后的收尾动作；commit 仍由工具自己要求和验证证据与逐次审批。
-            if (name != QStringLiteral("repair.finish")) {
+            // rollback 是失败后的收尾动作；`repair.recover` 是遗留事务的恢复入口；
+            // commit 仍由工具自己要求和验证证据与逐次审批。
+            if (name != QStringLiteral("repair.finish") &&
+                name != QStringLiteral("repair.recover")) {
                 // `play.*` 不碰修复文件与事务：计划停在失败阶段只该停住"继续改这个实例"，
                 // 不该连启动/装个新实例也拦（#317 E3）。
                 if (context.workflowStage == AgentWorkflowStage::Failed &&
                     name != QStringLiteral("workflow.finish") &&
-                    !name.startsWith(QLatin1String("play.")) && isWriteRisk(risk)) {
+                    !name.startsWith(QLatin1String("play.")) && isWriteRisk(risk) &&
+                    !context.stepRetryAvailable) {
                     // 只说“不能继续写入”模型只能重交整份计划（#304 那次会话交了 10 次）。
                     // 把失败的是哪一步、失败摘要、现在能做什么一起说清。
                     QString reason = QCoreApplication::translate(
@@ -461,6 +464,9 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                                            "严格外发模式已开启，此操作需逐次确认；可在智能体设置中关闭严格模式。")
                                      : QString();
     if (name == QStringLiteral("repair.verify")) return allow();
+    // 遗留事务的恢复：`adopt` 只把事务绑到当前会话；`rollback` 只关掉未提交、无备份、无设置待恢复的
+    // 草稿事务，原实例一个字节都不碰（不是草稿时由工具自己拒绝）。两步都不需要再弹一张卡。
+    if (name == QStringLiteral("repair.recover")) return allow();
     if (name == QStringLiteral("repair.finish")) {
         if (argumentText(call, "action") == QStringLiteral("rollback")) return allow();
         if (fullTier) {

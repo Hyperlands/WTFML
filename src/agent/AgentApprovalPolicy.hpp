@@ -102,6 +102,9 @@ struct Context {
     /// 计划已批准，而且这次调用就是计划里的当前这一步（工具名与整份参数都对得上）。
     /// 由复合层用 `AgentWorkflow::planCovers()` 填。
     bool planCovers = false;
+    /// 计划停在失败阶段时，这一发是不是「原地重发同一步」且还有重试次数
+    /// （由复合层用 `AgentWorkflow::stepRetryAvailable()` 填）：命中时失败阶段那道闸放行。
+    bool stepRetryAvailable = false;
 
     // 事务与 Auto-safe
     bool hasActiveTransaction = false;

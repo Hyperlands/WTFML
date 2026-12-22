@@ -367,6 +367,9 @@ void AgentApprovalCard::setPlanSteps(const QJsonArray &steps, const QJsonArray &
         QString reason = step.value(QStringLiteral("reason")).toString();
         if (step.value(QStringLiteral("verify")).toBool())
             reason += QCoreApplication::translate("AgentWorkflow", "（验证步）");
+        // 每步的回退方式（模型写的 `rollback`）：批准之前就能看到这一步怎么撤。
+        const QString rollback = step.value(QStringLiteral("rollback")).toString();
+        if (!rollback.isEmpty()) reason += tr("（回退：%1）").arg(rollback);
         auto *text = new QLabel(reason, row);
         text->setObjectName(QStringLiteral("agentApprovalStepReason"));
         text->setTextFormat(Qt::PlainText);

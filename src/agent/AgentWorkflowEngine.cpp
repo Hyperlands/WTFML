@@ -205,6 +205,8 @@ QList<AgentPlanStep> AgentWorkflowEngine::stepsFrom(const QJsonArray &array) {
         step.arguments = object.value(QStringLiteral("arguments")).toObject();
         step.reason = object.value(QStringLiteral("reason")).toString();
         step.verify = object.value(QStringLiteral("verify")).toBool(false);
+        // schema 收 `rollback`，解析时也留着：计划卡与计划预览要显示每步的回退方式。
+        step.rollback = object.value(QStringLiteral("rollback")).toString();
         steps.append(step);
     }
     return steps;
@@ -220,7 +222,9 @@ AgentToolResult AgentWorkflowEngine::planCard(const Agent::ToolCall &call, const
         call.name, QCoreApplication::translate("AgentWorkflowEngine", "修复计划"),
         m_instanceName ? m_instanceName() : QString(), goal,
         m_workflow->planPreview(), QString(),
-        QCoreApplication::translate("AgentWorkflowEngine", "开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。"),
+        QCoreApplication::translate("AgentWorkflowEngine", "开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。") +
+            QCoreApplication::translate("AgentWorkflowEngine",
+                                        "可重试的失败（事务冲突、工作区登记失效、网络、超时）原地重发同一步不需要再次批准。"),
         planEgress());
     request.insert(QStringLiteral("approvalId"), approvalId);
     request.insert(QStringLiteral("plan"), m_workflow->planJson());
