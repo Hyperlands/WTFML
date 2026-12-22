@@ -18205,6 +18205,18 @@ Full snapshot: %1</translation>
             <translation>Don't warn again for this instance</translation>
         </message>
         <message>
+            <source>启动「%1」时，全局设置的 Java 是 %2，此版本需要 Java %3。
+
+版本不兼容可能导致启动失败。建议切换到支持的 Java 版本。
+
+%4</source>
+            <translation>When starting "%1", the Java in global settings is %2, but this version needs Java %3.
+
+An incompatible Java may cause the game to fail to start. Switch to a supported Java version.
+
+%4</translation>
+        </message>
+        <message>
             <source>仍使用此 Java 启动</source>
             <translation>Launch with this Java</translation>
         </message>
@@ -18217,8 +18229,8 @@ Full snapshot: %1</translation>
             <translation>Cancel</translation>
         </message>
         <message>
-            <source>暂不启动，可先安装该 Java 或修改实例设置。</source>
-            <translation>Cancel launch so you can install Java or change instance settings first.</translation>
+            <source>暂不启动，可先安装该 Java 或修改 Java 设置。</source>
+            <translation>Don't start yet; install that Java or change the Java settings first.</translation>
         </message>
         <message>
             <source>Java %1（%2）</source>
@@ -18648,24 +18660,6 @@ Re-import the modpack with the same instance name to resume downloading.</transl
             <translation>This instance's main class requires Java %1 (version.json says %2); using the main class version.</translation>
         </message>
         <message>
-            <source>Java 版本不匹配：当前 %1（主版本 %2），此版本需要 Java %3</source>
-            <translation>Java version mismatch: current %1 (major %2), this version needs Java %3</translation>
-        </message>
-        <message>
-            <source>Java 版本不匹配</source>
-            <translation type="unfinished">Java version mismatch</translation>
-        </message>
-        <message>
-            <source>当前使用的 Java 是 %1（主版本 %2），而此版本需要 Java %3。
-
-请在「设置 → Java」里换一个匹配的运行时，或在「实例设置…」里给这个实例指定 Java %3。</source>
-            <translation>The current Java is %1 (major %2), but this version needs Java %3.\n\nSwitch to a matching runtime in Settings → Java, or pin Java %3 for this instance in Instance settings.</translation>
-        </message>
-        <message>
-            <source>Java 版本不匹配（需要 Java %1）</source>
-            <translation>Java version mismatch (Java %1 required)</translation>
-        </message>
-        <message>
             <source>无法获取所需的 Java 运行时环境：版本 %1</source>
             <translation>Could not obtain the required Java runtime: version %1</translation>
         </message>
@@ -18824,6 +18818,10 @@ Select the version and click "Download" to fetch its version info.</translation>
             <translation>Pre-launch checks failed; game can't launch:
 
 %1</translation>
+        </message>
+        <message>
+            <source>已把全局 Java 换成 %1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>继续启动可能导致卡顿。可关闭其他程序或调低内存分配。确认启动？</source>
@@ -21491,6 +21489,10 @@ This game directory and other instances won't be affected.</translation>
         <message>
             <source>已取消启动：「%1」指定的是 Java %2，而此版本要求 Java %3。</source>
             <translation>Launch canceled: "%1" uses Java %2, but this version requires Java %3.</translation>
+        </message>
+        <message>
+            <source>已取消启动：全局设置的 Java 是 %2，而此版本要求 Java %3。</source>
+            <translation>Launch canceled: the Java in global settings is %2, but this version requires Java %3.</translation>
         </message>
         <message>
             <source>无法保存「不再提醒」设置：%1</source>
@@ -35731,8 +35733,20 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Could not start the server's background process.</translation>
         </message>
         <message>
-            <source>无法连接服务端后台控制台。</source>
-            <translation>Could not connect to the server's background console.</translation>
+            <source>无法连接服务端后台控制台（%1）。</source>
+            <translation>Cannot connect to the server background console (%1).</translation>
+        </message>
+        <message>
+            <source>会话进程不在</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法连接服务端后台控制台（%1），仍在重试；必要时可强制结束服务端。</source>
+            <translation>Cannot connect to the server background console (%1); still retrying. You can force-stop the server if needed.</translation>
+        </message>
+        <message>
+            <source>原因未知</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法向服务端发送停止命令。</source>
@@ -35749,6 +35763,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>%1：已请求正常停止（保存存档限时 %2 秒）。</source>
             <translation>%1: Stopping gracefully (up to %2 s to save).</translation>
+        </message>
+        <message>
+            <source>%1：无法连接后台控制台，按进程树结束服务端（PID %2）。</source>
+            <translation>%1: cannot connect to the background console; ending the server process tree (PID %2).</translation>
         </message>
         <message>
             <source>%1：强制结束。</source>

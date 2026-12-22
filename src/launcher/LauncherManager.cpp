@@ -782,7 +782,17 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         return false;
     };
     if (!gcArgs.isEmpty() && declaresGc(declared)) {
-        for (const QString &arg : gcArgs) args.removeAll(arg);
+        for (const QString &arg : gcArgs) {
+            // 「解锁诊断参数」不是只有我们这一处在用：26.3 的 default-user-jvm 自己就带它
+            // （给 `-XX:-UseBASE64Intrinsics` 用）。版本或用户参数里已经有的那一份别一起删掉，
+            // 否则别的诊断参数会变成 Unrecognized VM option 起不来。
+            if (arg == QLatin1String("-XX:+UnlockDiagnosticVMOptions") &&
+                (declared.contains(arg) || versionJvmArgs.contains(arg) ||
+                 settings.extraJvmArgs.contains(arg))) {
+                continue;
+            }
+            args.removeAll(arg);
+        }
         qDebug() << "Version declares its own GC; dropped launcher GC args:" << gcArgs;
     }
 
