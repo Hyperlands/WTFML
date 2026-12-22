@@ -116,6 +116,83 @@ void runAgentToolTests() {
     check(engine.invoke(callFor(QStringLiteral("fs.nope"), {})).ok() == false,
           "工具：未知工具报错");
 
+    // A4：未知字段的报错要说清怎么改 —— 最接近的合法字段、这个字段实际属于哪个工具、
+    // 以及一份按 schema 生成的「改对后的完整参数」示例。只说「不认这个」模型只能换个写法再撞。
+    {
+        QString advice;
+        check(!AgentToolRegistry::validateArguments(
+                  writeSpec.schema,
+                  QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                              {QStringLiteral("content"), QStringLiteral("x")},
+                              {QStringLiteral("contents"), QStringLiteral("y")}},
+                  &advice),
+              "工具：拼错的字段照旧被拒");
+        check(advice.contains(QStringLiteral("Did you mean content?")) &&
+                  advice.contains(QStringLiteral("Corrected example:")) &&
+                  advice.contains(QStringLiteral("workspaceId")),
+              "工具：未知字段报错给出最接近的合法字段与改对后的完整参数示例", advice);
+
+        const AgentToolSpec searchSpec = AgentToolRegistry::find(QStringLiteral("logs.search"));
+        QString crossProblem;
+        check(!searchSpec.name.isEmpty() &&
+                  !AgentToolRegistry::validateArguments(
+                      searchSpec,
+                      QJsonObject{{QStringLiteral("query"), QStringLiteral("mixin")},
+                                  {QStringLiteral("contextLines"), 2}},
+                      &crossProblem) &&
+                  crossProblem.contains(QStringLiteral("artifact.search")) &&
+                  crossProblem.contains(QStringLiteral("not of this tool")),
+              "工具：把别的工具的字段写进来，报错点名它属于哪个工具", crossProblem);
+
+        const AgentToolSpec javaSpec = AgentToolRegistry::find(QStringLiteral("java.list"));
+        QString javaProblem;
+        check(!javaSpec.name.isEmpty() &&
+                  !AgentToolRegistry::validateArguments(
+                      javaSpec, QJsonObject{{QStringLiteral("details"), true}}, &javaProblem) &&
+                  javaProblem.contains(QStringLiteral("takes no arguments")),
+              "工具：不收参数的工具收到字段时报错说清", javaProblem);
+
+        // 别名：只读/联网读工具直接接受并记一笔，写类工具照旧拒绝。
+        const AgentToolSpec rangeSpec = AgentToolRegistry::find(QStringLiteral("logs.readRange"));
+        QJsonArray notes;
+        const QJsonObject canonical = AgentToolRegistry::canonicalArguments(
+            rangeSpec,
+            QJsonObject{{QStringLiteral("startLine"), 1}, {QStringLiteral("lines"), 20}}, &notes);
+        QString aliasProblem;
+        check(canonical.contains(QStringLiteral("lineCount")) &&
+                  !canonical.contains(QStringLiteral("lines")) &&
+                  canonical.value(QStringLiteral("lineCount")).toInt() == 20 &&
+                  notes.size() == 1 &&
+                  notes.first().toString().contains(QStringLiteral("lines")) &&
+                  AgentToolRegistry::validateArguments(rangeSpec, canonical, &aliasProblem),
+              "工具：只读工具接受别名、改回正名并记一笔", aliasProblem);
+        QJsonArray bothNotes;
+        const QJsonObject keptCanonical = AgentToolRegistry::canonicalArguments(
+            rangeSpec,
+            QJsonObject{{QStringLiteral("startLine"), 1},
+                        {QStringLiteral("lineCount"), 5},
+                        {QStringLiteral("lines"), 20}},
+            &bothNotes);
+        check(keptCanonical.value(QStringLiteral("lineCount")).toInt() == 5 &&
+                  !keptCanonical.contains(QStringLiteral("lines")) && bothNotes.size() == 1,
+              "工具：正名已经给了时别名丢弃并记一笔");
+        AgentToolSpec aliasedWrite = writeSpec;
+        aliasedWrite.argAliases = {{QStringLiteral("contents"), QStringLiteral("content")}};
+        QJsonArray writeNotes;
+        const QJsonObject unchanged = AgentToolRegistry::canonicalArguments(
+            aliasedWrite,
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("x")},
+                        {QStringLiteral("contents"), QStringLiteral("y")}},
+            &writeNotes);
+        QString writeAliasProblem;
+        check(unchanged.contains(QStringLiteral("contents")) && writeNotes.isEmpty() &&
+                  !AgentToolRegistry::validateArguments(aliasedWrite, unchanged,
+                                                        &writeAliasProblem) &&
+                  writeAliasProblem.contains(QStringLiteral("read-only tools")),
+              "工具：写类工具不收别名，照旧拒绝并说清正名", writeAliasProblem);
+    }
+
     const AgentToolResult list =
         engine.invoke(callFor(QStringLiteral("fs.list"),
                               QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));

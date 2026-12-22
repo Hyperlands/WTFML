@@ -298,4 +298,7 @@ private:
     QHash<QString, Agent::ToolCall> m_approvalCalls;  ///< 键 = approvalId
     QHash<QString, int> m_approvalPlanIndex;          ///< 键 = approvalId
     QHash<QString, int> m_pendingPlanIndex;           ///< 键 = 签名（异步挂起的那一发）
+    /// 派发时接受了哪些参数别名（`data.argumentNotes`）；键 = 归一后的调用签名。
+    /// 审批放行与异步完成的结果从别的出口回来，在 `onResult` 里按签名补回结果。
+    QHash<QString, QJsonArray> m_argumentNotes;
 };
