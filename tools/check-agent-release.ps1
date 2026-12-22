@@ -10,7 +10,8 @@
        测试用的假 key），tests/ 与 docs/ 不算；
     2. 产品源码里不许出现测试假端点（example.com / localhost:9 / 127.0.0.1 之类的默认地址）；
     3. 技能提示词必须放在 `assets/agent/prompts/`、登记进 `agent.qrc`、不带 BOM，
-       `AgentSkill.cpp` 里不许再出现提示词正文；内嵌知识（`assets/agent/knowledge/`）
+       `AgentSkill.cpp` 里不许再出现提示词正文；大小按 `AgentPromptLibrary.cpp` 的预算常量判，
+       占用到九成打警告（不判失败）；内嵌知识（`assets/agent/knowledge/`）
        同样要登记、是有效 JSON、规则字段齐；
     4. `command.run`（任意可执行文件）不许出现在工具注册表里；
     5. `command.diagnose`、MCP、联网工具都必须有审批/确认闸的调用点；
@@ -32,6 +33,26 @@ if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
 }
 $repo = (Resolve-Path -LiteralPath $RepoRoot).Path
 $violations = [Collections.Generic.List[string]]::new()
+$warnings = [Collections.Generic.List[string]]::new()
+
+# 提示词预算只有一处出处：`AgentPromptLibrary.cpp` 里的常量。守卫按那里的值判，
+# 改预算只改那一处，不会出现「运行时放行、守卫拦下」的两套数。
+$promptLibraryPath = Join-Path $repo 'src/agent/AgentPromptLibrary.cpp'
+function Get-PromptBudget([string]$Name) {
+    if (-not (Test-Path -LiteralPath $promptLibraryPath)) { return 0 }
+    $text = Get-Content -LiteralPath $promptLibraryPath -Raw
+    if ($text -match "$Name\s*=\s*(?:(\d+)\s*\*\s*(\d+)|(\d+))") {
+        if ($Matches[1]) { return [int]$Matches[1] * [int]$Matches[2] }
+        return [int]$Matches[3]
+    }
+    return 0
+}
+$coreBudget = Get-PromptBudget 'kMaxCoreBytes'
+$skillBudget = Get-PromptBudget 'kMaxSkillBytes'
+$residentBudget = Get-PromptBudget 'kMaxResidentBytes'
+if ($coreBudget -le 0 -or $skillBudget -le 0 -or $residentBudget -le 0) {
+    $violations.Add('读不到提示词预算常量（src/agent/AgentPromptLibrary.cpp 的 kMaxCoreBytes / kMaxSkillBytes / kMaxResidentBytes）')
+}
 
 function Get-ProductFiles([string[]]$roots) {
     $files = [Collections.Generic.List[object]]::new()
@@ -115,10 +136,14 @@ if (-not (Test-Path -LiteralPath $promptQrc)) {
             if ($bytes.Length -gt 65536) {
                 $violations.Add("技能提示词超过 64 KB：$($_.Name)")
             }
-            # 预算：常驻段 core ≤4 KB、其余单份 ≤8 KB；超预算的规则进知识库或工具。
-            $budget = if ($_.Name -eq 'core.md') { 4096 } else { 8192 }
-            if ($bytes.Length -gt $budget) {
-                $violations.Add("技能提示词超过预算（${budget} 字节）：$($_.Name)")
+            # 预算：常驻段 core 与其余单份各按 AgentPromptLibrary 的常量；超预算的规则进知识库或工具。
+            $budget = if ($_.Name -eq 'core.md') { $coreBudget } else { $skillBudget }
+            if ($budget -gt 0) {
+                if ($bytes.Length -gt $budget) {
+                    $violations.Add("技能提示词超过预算（${budget} 字节）：$($_.Name)")
+                } elseif ($bytes.Length -ge [int]($budget * 0.9)) {
+                    $warnings.Add("提示词占用已到预算九成：$($_.Name) $($bytes.Length)/$budget 字节")
+                }
             }
             if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
                 $violations.Add("技能提示词带 UTF-8 BOM：$($_.Name)")
@@ -257,7 +282,13 @@ if (-not (Test-Path -LiteralPath $skillDir)) {
             $violations.Add("skill 没有登记进 agent.qrc：$name")
         }
         $bytes = [IO.File]::ReadAllBytes($file.FullName)
-        if ($bytes.Length -gt 8192) { $violations.Add("skill 超过预算（8192 字节）：$name") }
+        if ($skillBudget -gt 0) {
+            if ($bytes.Length -gt $skillBudget) {
+                $violations.Add("skill 超过预算（$skillBudget 字节）：$name")
+            } elseif ($bytes.Length -ge [int]($skillBudget * 0.9)) {
+                $warnings.Add("skill 占用已到预算九成：$name $($bytes.Length)/$skillBudget 字节")
+            }
+        }
         if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
             $violations.Add("skill 带 UTF-8 BOM：$name")
         }
@@ -290,8 +321,12 @@ if (Test-Path -LiteralPath $corePrompt) {
     $indexHead = "## Skills`n" + 'Built-in playbooks. Load one with `skill.load` before acting on that kind of task. ' +
                  'The launcher may already have attached one (under an "Attached skill:" heading); do not load it again.' + "`n"
     $resident = $coreBytes.Length + 2 + [Text.Encoding]::UTF8.GetByteCount($indexHead) + $skillIndexBytes - 1
-    if ($resident -gt 6144) {
-        $violations.Add("常驻段（core.md + skill 索引）超过预算 6144 字节：$resident")
+    if ($residentBudget -gt 0) {
+        if ($resident -gt $residentBudget) {
+            $violations.Add("常驻段（core.md + skill 索引）超过预算 $residentBudget 字节：$resident")
+        } elseif ($resident -ge [int]($residentBudget * 0.9)) {
+            $warnings.Add("常驻段占用已到预算九成：$resident/$residentBudget 字节")
+        }
     }
 }
 
@@ -372,6 +407,9 @@ if (Test-Path -LiteralPath $mcpTypes) {
     }
 }
 
+if ($warnings.Count -gt 0) {
+    $warnings | ForEach-Object { Write-Host "WARN  $_" }
+}
 if ($violations.Count -gt 0) {
     $violations | ForEach-Object { Write-Host "FAIL  $_" }
     Write-Host "智能体发布检查：$($violations.Count) 项不通过"

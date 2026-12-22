@@ -25,9 +25,9 @@ static void initAgentPromptResources() {
 namespace {
 
 constexpr int kMaxPromptBytes = 64 * 1024;
-constexpr int kMaxCoreBytes = 4 * 1024;
-constexpr int kMaxSkillBytes = 8 * 1024;
-constexpr int kMaxResidentBytes = 6 * 1024;
+constexpr int kMaxCoreBytes = 6 * 1024;
+constexpr int kMaxSkillBytes = 10 * 1024;
+constexpr int kMaxResidentBytes = 8 * 1024;
 constexpr int kMaxIdLength = 64;
 
 QString normalizedPrompt(QString text) {

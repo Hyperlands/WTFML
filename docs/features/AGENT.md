@@ -815,11 +815,11 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 
 | 预算 | 上限 |
 | --- | --- |
-| `core.md` | 4 KB |
-| 单个 skill 文件 | 8 KB |
-| 常驻组合（`core.md` + skill 索引） | 6 KB |
+| `core.md` | 6 KB |
+| 单个 skill 文件 | 10 KB |
+| 常驻组合（`core.md` + skill 索引） | 8 KB |
 
-超预算的规则进知识库或工具。`tools/check-agent-release.ps1` 核对文件大小与“提示词里没有知识库签名”；`verify_agent` 核对组合大小与工具引用有效性。
+超预算的规则进知识库或工具。三个上限只在 `src/agent/AgentPromptLibrary.cpp` 的常量里（`kMaxCoreBytes` / `kMaxSkillBytes` / `kMaxResidentBytes`），`tools/check-agent-release.ps1` 从那里读，不另存一份；占用达到预算九成时守卫打警告、不判失败，超过才判失败，同一份守卫还核对提示词里没有知识库签名。`verify_agent` 核对组合大小与工具引用有效性。
 
 `core.md` 约定全局执行原则：按玩家最近一条消息的语言回复（无自然语言时跟界面语言）；有工具与权限直接完成，不把手动点菜单当结果；遵守执行控制器的 schema、预算、去重与封口提示；所有结论引用证据 id，不猜测、不索要凭据；写文件/模组/设置前先确认已加载 `repair-plan` 并在唯一修复事务工作区内操作，不直接打开源存档；需要确认或被拒绝时严格遵守边界；明显切换无关问题时调 `workflow.startNewIncident`。崩溃急救的报告状态（`fixed_verified` / `fixed_unverified` / `mitigated` / `not_fixed` / `needs_user`）与细则写在 `assets/agent/skills/crash-rescue.md` 和 `repair-plan.md` 中。
 

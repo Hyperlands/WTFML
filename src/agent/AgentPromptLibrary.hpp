@@ -42,7 +42,8 @@ public:
 
     /// 单份提示词的硬上限（字节；资源被截断/拒读的最后一道闸）。
     static int maxPromptBytes();
-    /// 预算：常驻段 `core` ≤4 KB、单个 skill ≤8 KB、常驻组合（core + 索引）≤6 KB。
+    /// 预算：常驻段 `core` ≤6 KB、单个 skill ≤10 KB、常驻组合（core + 索引）≤8 KB。
+    /// 这三个数是预算的唯一出处：`tools/check-agent-release.ps1` 从这里读，不另存一份。
     /// 超预算的规则应进知识库或工具。
     static int maxCorePromptBytes();
     static int maxSkillPromptBytes();
