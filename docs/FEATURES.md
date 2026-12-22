@@ -577,7 +577,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
 - 实例锁定：第一次实例工具调用锁定当前主页实例并先持久化；锁定后不跟随主页切换；换游戏文件夹/实例删除返回 `InstanceUnavailable`；可在实例下拉里预先选定或改回跟随主页，已有记录时切换需确认。「锁定实例还在不在」按当前游戏目录扫盘那份清单判（与实例清单工具同一口径），不跟「能启动的实例」列表 —— 智能体自己发起的补全期间实例级工具照常可用，右上角胶囊跟着清单重画。
 - 工具按会话类型下发：只锁了服务端的会话不下发需要客户端实例的工具（文件、模组、加载器、修复事务、升级、备份写入等），只留日志与崩溃取证那一组；没锁实例的普通会话照旧，第一次实例工具调用锁定主页实例。
 - `fs.list` 只返回目录元数据（数量/大小/是否截断），不返回文件名；`fs.listNames` 返回完整文件名清单（逐项确认档每次审批；自动审批与完全访问档自动，严格外发逐次），最多 2000 项。
-- `fs.read` 只读锁定实例内文本，默认 256 KB、最大 1 MB；二进制/凭据文件拒绝；返回 sha256 + `fileIdentityToken`；可选 `offset` / `tailBytes` 读中间或末尾（互斥，返回 `offset` / `bytesRead` / `nextOffset`）；大文本写模型可读 artifact。日志工具按来源键读 `logs/latest.log`、实例 `logs/debug.log`、共享日志与启动器日志，`logs.search source=auto` 会按顺序跨源查第一个命中，`logs.tail` / `logs.search` / `logs.readRange` 都返回 `availableSources`。
+- `fs.read` 只读锁定实例内文本，默认 256 KB、最大 1 MB；二进制/凭据文件拒绝；返回 sha256 + `fileIdentityToken`；可选 `offset` / `tailBytes` 读中间或末尾（互斥，返回 `offset` / `bytesRead` / `nextOffset`）；大文本写模型可读 artifact。日志工具按来源键读 `logs/latest.log`、实例 `logs/debug.log`、共享日志与启动器日志，`logs.search source=auto` 会按顺序跨源查第一个命中，`logs.tail` / `logs.search` / `logs.readRange` 都返回 `availableSources`。`logs.readRange` 的 `maxChars` 是本次调用的总字符预算，默认 4096、上限 256 KB，结果写明 `truncatedBy`（`char_budget` / `line_count` / `eof`）与续读参数 `suggestedNext`；`logs.search` 可用 `maxChars`（1000–24000）收紧正文、`countOnly` 只回命中总数。
 - `fs.write` 只允许 `config/**`、`defaultconfigs/**`、`options.txt`；必须带旧哈希与身份 token；每次审批；写前备份到 `versions/.wtfml/cache/backups/files`（写修复工作区不备份）、原子替换、写后回读；对象/内容变化拒绝。
 - `artifact.read` 只读模型可读 artifact，每次重新脱敏；本地原始存档 id 模型不可读；大文本 artifact 只保存本次读取窗口，不是整个原文件。
 - 外发（D11）：日志/崩溃报告/锁定实例元数据/目录元数据自动读取，配置/完整文件名/其他文本在逐项确认档逐次确认、自动审批与完全访问档自动读取脱敏片段，凭据文件/凭据存储/二进制硬阻断；严格模式三档都逐次确认；自动读取不另弹提示，审批卡上的外发行只在内容真离开本机时显示。

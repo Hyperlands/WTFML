@@ -1733,6 +1733,100 @@ void runAgentLauncherToolsTests() {
         check(!result.data.value(QStringLiteral("evidence")).toArray().isEmpty() &&
                   !QJsonDocument(result.data).toJson(QJsonDocument::Compact).contains("hunter2"),
               "启动器工具：日志分页保留脱敏证据");
+        // A3：结果写明这次为什么停（truncatedBy）并给出续读参数（suggestedNext）。
+        check(result.data.value(QStringLiteral("truncatedBy")).toString() ==
+                  QStringLiteral("line_count") &&
+                  result.data.value(QStringLiteral("suggestedNext"))
+                      .toObject()
+                      .value(QStringLiteral("startLine"))
+                      .toInt() == 4,
+              "启动器工具：logs.readRange 读满请求行数时标 line_count 并给 suggestedNext",
+              result.data.value(QStringLiteral("truncatedBy")).toString());
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 2},
+                                                  {QStringLiteral("lineCount"), 10}}));
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("truncatedBy")).toString() ==
+                      QStringLiteral("eof") &&
+                  result.data.value(QStringLiteral("nextStartLine")).isNull() &&
+                  result.data.value(QStringLiteral("suggestedNext")).isNull(),
+              "启动器工具：logs.readRange 读到文件末尾时标 eof 且没有下一页", result.summary);
+
+        // A3：maxChars 不再被夹在默认值 4096 上 —— 100 行 × 约 240 字符一次读完；
+        //     旧上限只会给回前二十行左右，模型得连发好几页。
+        {
+            const QString widePath = snapshotDir.filePath(QStringLiteral("wide.log"));
+            {
+                QFile file(widePath);
+                check(file.open(QIODevice::WriteOnly), "启动器工具：写宽行日志夹具");
+                for (int i = 1; i <= 100; ++i) {
+                    file.write(QStringLiteral("[12:00:00] [main/INFO]: wide line %1 %2\n")
+                                   .arg(i, 3)
+                                   .arg(QString(200, QLatin1Char('a')))
+                                   .toUtf8());
+                }
+                file.close();
+            }
+            AgentHostLogSource wide;
+            wide.key = QStringLiteral("shared");
+            wide.label = QStringLiteral("logs/wide.log");
+            wide.path = widePath;
+            wide.bytes = QFileInfo(widePath).size();
+            wide.modifiedAt = QFileInfo(widePath).lastModified();
+            host.extraLogSources = {wide};
+
+            const AgentToolResult wideRange = tools.invoke(
+                callFor(QStringLiteral("logs.readRange"),
+                        QJsonObject{{QStringLiteral("source"), QStringLiteral("shared")},
+                                    {QStringLiteral("startLine"), 1},
+                                    {QStringLiteral("lineCount"), 100},
+                                    {QStringLiteral("maxChars"), 60000}}));
+            check(wideRange.status == AgentToolResult::Status::Ok &&
+                      wideRange.data.value(QStringLiteral("lines")).toArray().size() == 100 &&
+                      wideRange.data.value(QStringLiteral("truncatedBy")).toString() ==
+                          QStringLiteral("eof"),
+                  "启动器工具：logs.readRange 的 maxChars 可以超过 4096，一次读完 100 行",
+                  wideRange.summary);
+            // 默认值仍是 4096：不写 maxChars 时只给回预算内的那几行，并说清是预算卡住的。
+            const AgentToolResult defaultBudget = tools.invoke(
+                callFor(QStringLiteral("logs.readRange"),
+                        QJsonObject{{QStringLiteral("source"), QStringLiteral("shared")},
+                                    {QStringLiteral("startLine"), 1},
+                                    {QStringLiteral("lineCount"), 100}}));
+            check(defaultBudget.status == AgentToolResult::Status::Ok &&
+                      defaultBudget.data.value(QStringLiteral("lines")).toArray().size() < 100 &&
+                      defaultBudget.data.value(QStringLiteral("truncatedBy")).toString() ==
+                          QStringLiteral("char_budget") &&
+                      defaultBudget.data.value(QStringLiteral("suggestedNext"))
+                          .toObject()
+                          .value(QStringLiteral("maxChars"))
+                          .toInt() > 4096,
+                  "启动器工具：不写 maxChars 时按 4096 截断、标 char_budget 并给出更大的续读预算",
+                  defaultBudget.summary);
+
+            // logs.search：countOnly 只回命中总数；maxChars 收紧后超出部分只计数。
+            const AgentToolResult countOnly = tools.invoke(
+                callFor(QStringLiteral("logs.search"),
+                        QJsonObject{{QStringLiteral("query"), QStringLiteral("wide line")},
+                                    {QStringLiteral("source"), QStringLiteral("shared")},
+                                    {QStringLiteral("countOnly"), true}}));
+            check(countOnly.status == AgentToolResult::Status::Ok &&
+                      countOnly.data.value(QStringLiteral("matches")).toArray().isEmpty() &&
+                      countOnly.data.value(QStringLiteral("totalMatches")).toInt() == 100 &&
+                      countOnly.data.value(QStringLiteral("countOnly")).toBool(),
+                  "启动器工具：logs.search countOnly 只回命中总数", countOnly.summary);
+            const AgentToolResult tight = tools.invoke(
+                callFor(QStringLiteral("logs.search"),
+                        QJsonObject{{QStringLiteral("query"), QStringLiteral("wide line")},
+                                    {QStringLiteral("source"), QStringLiteral("shared")},
+                                    {QStringLiteral("maxChars"), 1000}}));
+            check(tight.status == AgentToolResult::Status::Ok &&
+                      tight.data.value(QStringLiteral("truncated")).toBool() &&
+                      tight.data.value(QStringLiteral("totalMatches")).toInt() == 100 &&
+                      tight.data.value(QStringLiteral("matches")).toArray().size() < 50,
+                  "启动器工具：logs.search 的 maxChars 收紧后超出部分只计数", tight.summary);
+            host.extraLogSources.clear();
+        }
 
         tools.setStrictEgress(true);
         result = tools.invoke(callFor(QStringLiteral("logs.readRange"),

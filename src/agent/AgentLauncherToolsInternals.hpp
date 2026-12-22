@@ -35,6 +35,10 @@ constexpr int kLogTailLinesDefault = 120;
 constexpr int kLogTailLinesMax = 500;
 constexpr int kLogRangeLinesDefault = 50;
 constexpr int kLogRangeCharsDefault = 4096;
+/// `logs.search` 正文预算：默认与上限 24000 字符（与 `AgentLogIndex::SearchOptions::maxChars` 一致），
+/// 下限 1000 —— 再小就只剩一两行，搜出来也读不出东西。
+constexpr int kLogSearchCharsMin = 1000;
+constexpr int kLogSearchCharsMax = 24000;
 constexpr int kEvidenceExcerpt = 400;
 
 inline QJsonArray evidenceJson(const QList<AgentDiagnosticProjection::Evidence> &evidence) {
