@@ -453,6 +453,47 @@ void runAgentRepairTests() {
         check(noiseStore.updateState(noiseRecord.id, QStringLiteral("rolled_back"), QString(),
                                     &problem),
               "A6：噪音夹具收尾", problem);
+
+        // 提交没成：盘上不留「可以绕过验证」的标记，下一次提交仍要重新过闸。
+        AgentRepairTransactionRecord failedRecord = record;
+        failedRecord.id = AgentRepairTransactionStore::newId();
+        failedRecord.workspaceId = QStringLiteral("ws-noise-failed");
+        failedRecord.state = QStringLiteral("ready");
+        failedRecord.verification = {};
+        failedRecord.symptomKey = QStringLiteral("MixinApplyError");
+        check(noiseStore.create(failedRecord, &problem), "A6：提交失败夹具创建", problem);
+        noiseDelivered = false;
+        const AgentToolResult failedVerify = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), failedRecord.id}}));
+        check(failedVerify.status == AgentToolResult::Status::Pending, "A6：失败夹具进入等待");
+        AgentTestLaunchSummary failedSummary = noiseSummary;
+        failedSummary.launchId = QStringLiteral("launch-noise-failed");
+        failedSummary.workspaceId = QStringLiteral("ws-noise-failed");
+        noiseLaunchHost.launchDone(failedSummary);
+        const AgentToolResult failedAsked = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), failedRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("commit")},
+                        {QStringLiteral("allowNonFatal"), true}}));
+        check(failedAsked.status == AgentToolResult::Status::ApprovalRequired,
+              "A6：失败夹具的提交出确认卡", failedAsked.summary);
+        noiseEngine.resolveApproval(failedAsked.approval.value(QStringLiteral("approvalId")).toString(),
+                                    true);
+        AgentRepairFinishResult failedFinish;
+        failedFinish.ok = false;
+        failedFinish.committed = false;
+        failedFinish.transactionId = failedRecord.id;
+        failedFinish.problem = QStringLiteral("提交失败夹具。");
+        noiseRepairHost.finishDone(failedFinish);
+        AgentRepairTransactionRecord failedStored;
+        check(noiseDelivered && noiseStore.load(failedRecord.id, &failedStored, &problem) &&
+                  !failedStored.verification.contains(QStringLiteral("allowNonFatalCommit")) &&
+                  !failedStored.verification.value(QStringLiteral("committedWithNonFatal")).toBool(),
+              "A6：提交没成时不留 allowNonFatalCommit", problem);
+        check(noiseStore.updateState(failedRecord.id, QStringLiteral("rolled_back"), QString(),
+                                    &problem),
+              "A6：提交失败夹具收尾", problem);
     }
 
     // ---------- 工具：finish commit 审批 ----------

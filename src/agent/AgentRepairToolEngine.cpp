@@ -1121,19 +1121,25 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
     const QString transactionId = pending.transactionId;
     const bool nonFatalCommit = pending.nonFatalCommit;
     QString problem;
-    if (nonFatalCommit) {
-        // 宿主那一侧的提交闸只认 `verification.ok` 或这条标记；放行之后才写，拒绝的卡不留痕。
+    // 宿主那一侧的提交闸只认 `verification.ok` 或这条标记；放行之后才写，拒绝的卡不留痕。
+    // 提交没开始或没成时把它抹掉：盘上不留一张「可以绕过验证」的标记，下一次提交仍要重新过闸。
+    const auto setAllowNonFatal = [this, transactionId](bool allowed) {
         AgentRepairTransactionRecord stamped;
-        if (m_store.load(transactionId, &stamped, nullptr)) {
-            QJsonObject verification = stamped.verification;
+        if (!m_store.load(transactionId, &stamped, nullptr)) return;
+        QJsonObject verification = stamped.verification;
+        if (allowed) {
             verification.insert(QStringLiteral("allowNonFatalCommit"), true);
-            stamped.verification = verification;
-            m_store.save(stamped, nullptr);
+        } else {
+            verification.remove(QStringLiteral("allowNonFatalCommit"));
         }
-    }
+        stamped.verification = verification;
+        m_store.save(stamped, nullptr);
+    };
+    if (nonFatalCommit) setAllowNonFatal(true);
     const bool started = m_repairHost->finishTransaction(
         transactionId, true,
-        [this, activeCall, transactionId, nonFatalCommit](const AgentRepairFinishResult &finish) {
+        [this, activeCall, transactionId, nonFatalCommit, setAllowNonFatal](
+            const AgentRepairFinishResult &finish) {
             if (!m_active) return;
             if (nonFatalCommit) {
                 // 事后可查：这次提交是带非致命信号放行的，信号明细原样留在 verification 里。
@@ -1144,6 +1150,8 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
                     updated.verification = verification;
                     m_store.save(updated, nullptr);
                 }
+                // 提交没成：绕过验证的那条标记不留到下一次。
+                if (!finish.ok) setAllowNonFatal(false);
             }
             AgentToolResult result;
             result.status = finish.ok ? AgentToolResult::Status::Ok : AgentToolResult::Status::Error;
@@ -1185,6 +1193,7 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
     if (!started) {
         m_active = false;
         m_activeCall = {};
+        if (nonFatalCommit) setAllowNonFatal(false);
         return errorResult(Agent::ErrorKind::ToolError,
                            problem.isEmpty() ? QStringLiteral("事务提交没有开始。") : problem,  // i18n-ignore
                            QStringLiteral("missing_required_context"));

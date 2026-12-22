@@ -242,7 +242,7 @@ agent/
 
 模组版本列表按会话、项目与实例的游戏版本和加载器缓存，版本类型筛选及分页在本地完成。已解析的版本号误填到项目号时，直接指出对应的项目号；平台找不到项目时返回可纠正的参数错误。依赖图按实例清单和目标环境复用，清单变化后重建。兼容性分析按排序、去重后的问题计数，优先返回前 20 条，文件清单通过 `filesArtifactId` 获取。问题分页省略 `offset` 时从最严重的问题开始。
 
-工具结果的上限按输入预算的 1/8 计算，夹在 2000～12000 token 范围内，再按可用预算和校准比值收紧。本批实际下发的工具含 `artifact_read` 时，超限结果可以整份写成模型可读 artifact。返回消息保留本次 `summary`，在 `data` 提供 `artifactId`、`chars`、`estimatedTokens`、`tool` 和 `suggestedLength`，并标 `truncated: true`。模型通过 `artifact_read` 按 `offset` 和 `length` 分页，省略长度或请求超过当前工具预算时按预算分页。回读通过 `nextOffset` 给出下一页的起点，末页返回空值。`artifact_search` 每条命中只回命中处前后 200 字符的片段（超长单行不再回行首 500 字符），并给命中处的绝对偏移 `matchOffset`，接着读就按它定位。相邻命中的上下文窗口重叠时并成一段（`hitLines` / `hits` / `lines` 写清这一段覆盖哪几行），单次结果受 `maxChars`（默认 8000，1000–32000）约束：放不下的段不返回，`truncated=true` 并给 `nextOffset` 续读。回读页直接返回，每次重新脱敏并走当前外发策略。同一会话用规范调用与结果内容的指纹复用已存 artifact 的 ID 和大小，仍保留本次摘要与调用 ID。最多记住 64 条，写入或切换会话、模型、端点时清空。未下发回读工具或存储失败时返回原结果。
+工具结果的上限按输入预算的 1/8 计算，夹在 2000～12000 token 范围内，再按可用预算和校准比值收紧。本批实际下发的工具含 `artifact_read` 时，超限结果可以整份写成模型可读 artifact。返回消息保留本次 `summary`，在 `data` 提供 `artifactId`、`chars`、`estimatedTokens`、`tool` 和 `suggestedLength`，并标 `truncated: true`。模型通过 `artifact_read` 按 `offset` 和 `length` 分页，省略长度或请求超过当前工具预算时按预算分页。回读通过 `nextOffset` 给出下一页的起点，末页返回空值。`artifact_search` 每条命中只回命中处前后 200 字符的片段（超长单行不再回行首 500 字符），并给命中处的绝对偏移 `matchOffset`，接着读就按它定位。相邻命中的上下文窗口重叠时并成一段（`hitLines` / `hits` / `lines` 写清这一段覆盖哪几行），单次结果受 `maxChars`（默认 8000，1000–32000）约束：放不下的段不返回，`truncated=true` 并给 `nextOffset`（本工具不收 `offset`，续读按它走 `artifact.read`）。回读页直接返回，每次重新脱敏并走当前外发策略。同一会话用规范调用与结果内容的指纹复用已存 artifact 的 ID 和大小，仍保留本次摘要与调用 ID。最多记住 64 条，写入或切换会话、模型、端点时清空。未下发回读工具或存储失败时返回原结果。
 
 系统提示（`core.md` + skill 索引）先于历史消息。界面语言、工作流状态与启动器自动附上的 skill 正文在新用户轮记录，随该用户消息的 `modelContext` 追加。历史投影沿用已经发送的用户轮快照。压缩说明这类本地 system 消息只在界面显示，不进请求。
 
