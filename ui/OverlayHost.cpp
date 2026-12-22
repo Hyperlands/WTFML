@@ -645,6 +645,9 @@ QWidget *OverlayHost::openPrompt(bool dismissOnOutsideClick, bool fullSize) {
     // 整页那一层就此收起来（不是"藏起来就行" —— 藏起来之后底下那些控件还能收到键盘焦点
     // 和 Tab）。收的是**显示**，`m_mode` 说"现在最上面是提示"。
     applyVisibility();
+    // 提示**真的开着**了：这一发是同步的（aboutToOpen 那一刻 promptOpen() 还是 false，
+    // 靠它单排一轮会让「切换到 HUD」在慢机器上晚一拍才置灰）。
+    emit promptOpened();
     if (m_promptContent != nullptr) {
         m_promptContent->setFocus();
     }

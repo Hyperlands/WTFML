@@ -439,6 +439,9 @@ signals:
     /// 提示那一层收掉了（`closeOverlay()` 里，所有收提示的路都汇到这里）。
     /// 「切换到 HUD」提示开着时置灰，靠这一发恢复。
     void promptClosed();
+    /// 提示**已经**摆出来（`m_mode = Prompt` 之后同步发一次）。
+    /// 「切换到 HUD」那种要立刻跟提示状态走的按钮读这一发；aboutToOpen 时还没开。
+    void promptOpened();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

@@ -247,15 +247,25 @@ int MwHudChecks(QApplication &app) {
         // 定时器必须挂在这一块的 guard 上：挂在 window 上的 3000 ms 兜底在提示收掉后还活着，
         // 3 秒后会撞上后面 B-4 / B-9 刚弹出的提示、把它提前拒掉（hud-window 偶发红的根因）。
         QObject guard;
-        QTimer::singleShot(50, &guard, [&] {
+        // 不能按绝对时间（50 ms）采样：慢机器上"提示已摆出来"和"标题栏那颗被置灰"
+        // 不在同一拍上，CI 上就会偶发红（HUD-5）。改成等提示真的出现再采样，采样完
+        // 才 reject。
+        QTimer probe;
+        probe.setInterval(10);
+        QObject::connect(&probe, &QTimer::timeout, &guard, [&] {
+            if (promptOn(overlay) == nullptr) return;
             expandedBeforeLoop = window.isVisible() && !hud->isVisible();
             switchDisabled = hudSwitch != nullptr && !hudSwitch->isEnabled();
+            probe.stop();
             if (InlineMessageBox *box = promptOn(overlay)) box->reject();
         });
+        probe.start();
         QTimer::singleShot(3000, &guard, [&] {  // 兜底：别让嵌套循环卡死整个模块
+            probe.stop();
             if (InlineMessageBox *box = promptOn(overlay)) box->reject();
         });
         InlineMessage::information(overlay, QStringLiteral("hud-probe"), QStringLiteral("body"));
+        probe.stop();
     }
     settle();
     check(expandedBeforeLoop, "HUD-5 HUD 显示时主覆盖层弹提示：等回答期间完整界面已显示");
