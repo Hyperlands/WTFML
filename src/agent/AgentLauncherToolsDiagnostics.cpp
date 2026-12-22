@@ -610,6 +610,11 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
     options.before = call.arguments.value(QStringLiteral("before")).toInt(0);
     options.after = call.arguments.value(QStringLiteral("after")).toInt(0);
     options.maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(50);
+    options.maxChars = qBound(kLogSearchCharsMin,
+                              call.arguments.value(QStringLiteral("maxChars"))
+                                  .toInt(kLogSearchCharsMax),
+                              kLogSearchCharsMax);
+    options.countOnly = call.arguments.value(QStringLiteral("countOnly")).toBool(false);
 
     AgentLogIndex::SearchResult found;
     const AgentHostLogSource *source = nullptr;
@@ -647,6 +652,7 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
     int redactionHits = 0;
     QJsonArray matches;
     QString preview;
+    // countOnly：只要命中总数，正文与上下文都不收（`found.matches` 本来就是空的）。
     for (const AgentLogIndex::Match &match : found.matches) {
         QJsonArray contextLines;
         for (const AgentLogIndex::Line &line : match.context) {
@@ -673,6 +679,8 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
         {QStringLiteral("totalMatches"), found.totalMatches},
         {QStringLiteral("returned"), int(found.matches.size())},
         {QStringLiteral("maxMatches"), options.maxMatches},
+        {QStringLiteral("maxChars"), options.maxChars},
+        {QStringLiteral("countOnly"), options.countOnly},
         {QStringLiteral("bytes"), double(found.bytes)},
         {QStringLiteral("scannedLines"), found.scannedLines},
         {QStringLiteral("truncated"), found.truncated},
@@ -680,9 +688,13 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
         {QStringLiteral("redactionHits"), redactionHits},
         {QStringLiteral("matches"), matches},
         {QStringLiteral("evidence"), evidenceJson(evidence)}};
-    const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志搜索：命中 %1 处（返回 %2 处）")
-                                .arg(found.totalMatches)
-                                .arg(found.matches.size());
+    const QString summary =
+        options.countOnly
+            ? QCoreApplication::translate("AgentLauncherTools", "日志搜索：命中 %1 处（只计数）")
+                  .arg(found.totalMatches)
+            : QCoreApplication::translate("AgentLauncherTools", "日志搜索：命中 %1 处（返回 %2 处）")
+                  .arg(found.totalMatches)
+                  .arg(found.matches.size());
     return deliverRead(context, call, AgentEgressPolicy::Kind::Log, source->label, preview,
                        QCoreApplication::translate("AgentLauncherTools", "搜索日志"), summary,
                        AgentRedaction::preview(preview, 4000), data);
@@ -726,10 +738,14 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
                            QCoreApplication::translate("AgentLauncherTools", "startLine 从 1 开始。"),
                            QStringLiteral("invalid_arguments"));
     }
-    const int lineCount =
-        call.arguments.value(QStringLiteral("lineCount")).toInt(kLogRangeLinesDefault);
+    const int lineCount = qBound(1, call.arguments.value(QStringLiteral("lineCount"))
+                                        .toInt(kLogRangeLinesDefault),
+                                 AgentLogIndex::maxLinesLimit());
+    // 字符预算的上限跟着索引走（256 KB）：schema 与 handler 两边都不再夹在默认值上，
+    // 默认值仍是 4096 —— 模型不写就一页 4 KB，写了就能一次读完。
     const int charBudget = qBound(1, call.arguments.value(QStringLiteral("maxChars"))
-                                         .toInt(kLogRangeCharsDefault), kLogRangeCharsDefault);
+                                         .toInt(kLogRangeCharsDefault),
+                                  AgentLogIndex::maxCharsLimit());
     AgentLogIndex::LineRange range;
     if (!AgentLogIndex::readRange(source->path, startLine, lineCount, charBudget, &range, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
@@ -758,6 +774,25 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
         range.nextStartLine > 0 && range.nextStartLine <= range.totalLines
             ? QJsonValue(range.nextStartLine)
             : QJsonValue(QJsonValue::Null);
+    // 这次为什么停：模型靠它分清「预算不够」与「已经读完」，不用再靠 truncated 猜。
+    QString truncatedBy = QStringLiteral("line_count");
+    if (range.stop == AgentLogIndex::LineRange::Stop::CharBudget) {
+        truncatedBy = QStringLiteral("char_budget");
+    } else if (range.stop == AgentLogIndex::LineRange::Stop::EndOfFile) {
+        truncatedBy = QStringLiteral("eof");
+    }
+    // 还有下一页时直接给出续读参数：字符预算卡住的那一页把预算翻四倍（不超索引上限）。
+    const QJsonValue suggestedNext =
+        range.nextStartLine > 0 && range.nextStartLine <= range.totalLines
+            ? QJsonValue(QJsonObject{
+                  {QStringLiteral("startLine"), range.nextStartLine},
+                  {QStringLiteral("lineCount"), lineCount},
+                  {QStringLiteral("maxChars"),
+                   range.stop == AgentLogIndex::LineRange::Stop::CharBudget
+                       ? qMin(AgentLogIndex::maxCharsLimit(),
+                              qMax(charBudget * 4, kLogRangeCharsDefault))
+                       : charBudget}})
+            : QJsonValue(QJsonValue::Null);
     const QJsonObject data{
         {QStringLiteral("source"), source->label},
         {QStringLiteral("resolvedSource"), source->key},
@@ -765,6 +800,8 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
         {QStringLiteral("firstLine"), range.firstLine},
         {QStringLiteral("lastLine"), range.lastLine},
         {QStringLiteral("nextStartLine"), nextStartLine},
+        {QStringLiteral("truncatedBy"), truncatedBy},
+        {QStringLiteral("suggestedNext"), suggestedNext},
         {QStringLiteral("indexComplete"), range.indexComplete},
         {QStringLiteral("totalLines"), range.totalLines},
         {QStringLiteral("truncated"), range.truncated},

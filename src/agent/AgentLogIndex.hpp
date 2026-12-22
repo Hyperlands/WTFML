@@ -31,6 +31,9 @@ struct SearchOptions {
     int maxMatches = 50; ///< 1–200
     int maxChars = 24000;///< 结果文本预算（字符）
     qint64 budgetMs = 6000;  ///< 扫描时间预算；用尽后回部分结果并标 truncated
+    /// 只数命中总数：不收正文、不解码上下文（`logs.search countOnly`）。
+    /// 行号照旧扫完整份，`totalMatches` 与 `scannedLines` 仍然准确。
+    bool countOnly = false;
 };
 
 struct Match {
@@ -64,6 +67,13 @@ struct LineRange {
     bool truncatedLine = false;
     /// 续页起点：正常是 `lastLine + 1`；截断行时就是 `lastLine` 本身；0 = 没有下一页。
     int nextStartLine = 0;
+    /// 这次为什么停（工具层据此填 `truncatedBy`）。
+    enum class Stop {
+        LineCount,  ///< 读满了请求的行数，后面还有行（`line_count`）
+        CharBudget, ///< 字符预算放不下，提前结束（`char_budget`）
+        EndOfFile,  ///< 已经读到文件末尾，没有下一页（`eof`）
+    };
+    Stop stop = Stop::LineCount;
 };
 
 /// 从 1 开始的行号。`lineCount` 上限 500，`maxChars` 上限 256 KB（字符）。

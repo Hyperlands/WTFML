@@ -628,9 +628,23 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                     QString(), true, QStringLiteral("unsupported_operation"));
     }
 
+    // 2a-1. 别名归一：只读/联网读工具接受 `AgentToolSpec::argAliases` 里登记的别名，改回正名
+    //       再校验与派发；写类工具不改写，照旧由校验拒绝（报错里直说正名）。
+    //       被接受的别名记进结果里的 `data.argumentNotes`，模型看得见「写的是哪个别名、实际按哪个字段执行」。
+    const AgentToolSpec spec = AgentToolRegistry::find(internal);
+    QJsonArray argumentNotes;
+    if (!spec.name.isEmpty()) {
+        routed.arguments = AgentToolRegistry::canonicalArguments(spec, call.arguments, &argumentNotes);
+    }
+    const auto withArgumentNotes = [&argumentNotes](AgentToolResult result) {
+        if (!argumentNotes.isEmpty()) {
+            result.data.insert(QStringLiteral("argumentNotes"), argumentNotes);
+        }
+        return result;
+    };
+
     // 2a-2. 工作区/事务上下文自动注入（M7）：属于事务写工具的调用省略 workspaceId / transactionId
     //       时，按当前锁定实例的活动事务补上；显式值不覆盖，没有活动事务时不补、沿用原校验。
-    const AgentToolSpec spec = AgentToolRegistry::find(internal);
     const bool contextBoundTool =
         internal == QStringLiteral("mods.installFix") || internal == QStringLiteral("mods.remove") ||
         internal == QStringLiteral("mods.setEnabled") || internal == QStringLiteral("fs.write") ||
@@ -679,7 +693,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         }
         return out;
     };
-    QJsonObject validationArguments = withImpliedContext(call.arguments, nullptr);
+    QJsonObject validationArguments = withImpliedContext(routed.arguments, nullptr);
 
     const int planIndex = m_workflow != nullptr ? m_workflow->nextStepIndex() : -1;
     AgentPlanStep planned;
@@ -722,9 +736,10 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
 
     // 2b. 参数校验：不合法直接回，不派发。错误里带具体字段，模型照着改一次就够了。
+    //     用认得工具名的那一个重载：未知字段的报错会点名「这个字段其实是哪个工具的」并附改对后的示例。
     if (!spec.name.isEmpty()) {
         QString problem;
-        if (!AgentToolRegistry::validateArguments(spec.schema, validationArguments, &problem)) {
+        if (!AgentToolRegistry::validateArguments(spec, validationArguments, &problem)) {
             if (internal == QStringLiteral("workflow.submitPlan")) ++m_planRejects;
             return fail(QCoreApplication::translate("AgentExecutionController", "参数无效：%1")
                             .arg(problem),
@@ -872,7 +887,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             // 后面的步骤会被"须按顺序执行"挡住。
             if (m_workflow != nullptr) m_workflow->recordResult(routed, reusedEvidence);
             recordOperation(routed, reusedEvidence, QStringLiteral("evidence-reused"));
-            return reusedEvidence;
+            return withArgumentNotes(reusedEvidence);
         }
     }
 
@@ -915,7 +930,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             recordOperation(routed, reused, QStringLiteral("reused-batch"));
             recordStepResult(routed, reused.data, planIndex);
             if (m_workflow != nullptr) m_workflow->recordResult(routed, reused);
-            return reused;
+            return withArgumentNotes(reused);
         }
     }
     if (auto cached = m_cache.find(signature);
@@ -932,7 +947,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         recordStepResult(routed, reused.data, planIndex);
         // 同证据复用：没有派发到复合引擎，计划步数在这里推进。
         if (m_workflow != nullptr) m_workflow->recordResult(routed, reused);
-        return reused;
+        return withArgumentNotes(reused);
     }
 
     // 6. 预算：同一状态下做过的次数用完就要申请，不是硬上限。
@@ -997,6 +1012,8 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         if (!skillLostToCompaction(id)) skillsInContext.append(id);
     }
     m_inner->setSkillLoadState(skillsInContext, false);
+    // 别名备注先按签名记一份：审批放行与异步完成的结果都从别的出口回来，在 `onResult` 里补。
+    if (!argumentNotes.isEmpty()) m_argumentNotes.insert(signature, argumentNotes);
     AgentToolResult result = m_inner->invoke(routed);
     countUse(internal);
     if (result.status == AgentToolResult::Status::Pending) {
@@ -1134,6 +1151,17 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     // 证据 id 统一编成本次事故里的全局号：各子引擎都从 `E1` 起编，连着跑三个诊断工具
     // 就得到三个 `E1`，`workflow.finish` 引用的到底是哪一条分不清（阶段 C）。
     renumberEvidence(internal, &result);
+
+    // 审批放行 / 异步回来的那一发：把派发时记下的别名备注补回结果（同步那一发已经在 invoke 里贴了）。
+    {
+        const auto notes = m_argumentNotes.constFind(signatureOf(routed));
+        if (notes != m_argumentNotes.constEnd()) {
+            if (!notes.value().isEmpty()) {
+                result.data.insert(QStringLiteral("argumentNotes"), notes.value());
+            }
+            m_argumentNotes.remove(signatureOf(routed));
+        }
+    }
 
     // 规则拒绝的结果：把卡上给玩家看的那句写进结果（落盘后重开会话也读得到）。给模型的原句不动。
     if (result.status != AgentToolResult::Status::Ok && result.status != AgentToolResult::Status::Pending &&
@@ -1478,6 +1506,7 @@ void AgentExecutionController::cancelPending() {
     m_approvalCalls.clear();
     m_approvalPlanIndex.clear();
     m_pendingPlanIndex.clear();
+    m_argumentNotes.clear();
     if (m_inner != nullptr) m_inner->cancelPending();
 }
 

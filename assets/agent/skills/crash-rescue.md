@@ -17,7 +17,7 @@ Start with `diagnostics.crashSnapshot` (`diagnostics.crash` also satisfies the g
 - `profile.unknown` from `instance.integrity` means the loader profile was not checked, not that it is clean.
 - If `crashSnapshot` marks `staleCrashReport: true`, the old report is history: use `latestLaunch.summary`, `latestLaunch.logSource`, or `logs.tail` (`source: "launcher"`).
 - If `matchedRules` includes `LOADER_LIBRARIES_MISSING`, or `diagnostics.startup` / `instance.integrity` reports profile or classpath issues, run `instance.repairCore` and check `changedFiles`. Empty `changedFiles` with profile issues means declarations are missing: follow `loader.inspect` -> `loader.install` -> `loader.attach` (a different version), not more log searches.
-- For Java mismatch, `java.list` `details` lists majors; use `java.select({major})` when a compatible major is installed and auto-select is off. Do not guess `java.path`.
+- For Java mismatch, `java.list` (no arguments) returns `data.details` with the majors; use `java.select({major})` when a compatible major is installed and auto-select is off. Do not guess `java.path`.
 
 
 ## 2. Evidence and contradictions
