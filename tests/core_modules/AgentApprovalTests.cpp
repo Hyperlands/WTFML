@@ -58,9 +58,26 @@ void runAgentApprovalTests() {
         egress, true);
     check(!strictWeb.value(QStringLiteral("sessionAllowAvailable")).toBool(),
           "审批：严格外发模式下不给会话放行（D11）");
-    // 平台查询（mods.*）与外部 MCP 都不给：只有 AgentWebTools 实现了会话放行。
-    check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
-          "审批：平台查询不给会话放行");
+    // 平台查询（mods.*）在非严格外发下可以「本会话允许」：只发 SHA-1 / 项目号这类标识。
+    check(AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
+          "审批：平台查询在非严格外发下给会话放行");
+    check(!AgentApprovalPolicy::infoFor(AgentApprovalPolicy::Tier::PlatformQuery, true).sessionScoped,
+          "审批：严格外发下平台查询不给会话放行（D11）");
+    const QJsonObject platformRequest = AgentApprovalPolicy::request(
+        QStringLiteral("mods.listVersions"), QStringLiteral("查询模组版本"), QStringLiteral("proj"),
+        QStringLiteral("列版本"), QString(), QString(), QString(), QJsonObject());
+    check(platformRequest.value(QStringLiteral("sessionAllowAvailable")).toBool() &&
+              platformRequest.value(QStringLiteral("batchMergeable")).toBool() &&
+              platformRequest.value(QStringLiteral("platformNote")).toString().contains(
+                  QStringLiteral("SHA-1")),
+          "审批：平台查询卡写明只发标识、可并卡、可会话放行");
+    const QJsonObject strictPlatform = AgentApprovalPolicy::request(
+        QStringLiteral("mods.listVersions"), QStringLiteral("查询模组版本"), QStringLiteral("proj"),
+        QStringLiteral("列版本"), QString(), QString(), QString(), QJsonObject(), true);
+    check(!strictPlatform.value(QStringLiteral("sessionAllowAvailable")).toBool() &&
+              !strictPlatform.value(QStringLiteral("batchMergeable")).toBool() &&
+              !strictPlatform.contains(QStringLiteral("platformNote")),
+          "审批：严格外发下平台查询卡不给会话放行也不并卡");
     check(AgentApprovalPolicy::tierOf(QStringLiteral("mods.listVersions"),
                                       AgentRisk::NetworkRead) ==
               AgentApprovalPolicy::Tier::PlatformQuery,

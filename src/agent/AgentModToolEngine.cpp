@@ -357,7 +357,8 @@ AgentToolResult AgentModToolEngine::approvalRequired(const Pending &pending,
     AgentToolSpec toolSpec = AgentToolRegistry::find(pending.call.name);
     QJsonObject request = AgentApprovalPolicy::request(
         pending.call.name, displayName.isEmpty() ? toolSpec.displayName : displayName,
-        pending.context.instanceName, summary, preview, QString(), backupHint, egress);
+        pending.context.instanceName, summary, preview, QString(), backupHint, egress,
+        pending.context.strictEgress);
     request.insert(QStringLiteral("approvalId"), approvalId);
     m_pending.insert(approvalId, pending);
     AgentToolResult result;
@@ -411,6 +412,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
     policyContext.permissionMode = context.permissionMode;
+    // 平台查询档（非严格外发）可会话放行：用户点过「本会话允许」之后，同一会话同一实例不再逐次确认。
+    policyContext.modPlatformSessionApproved =
+        m_platformApproved.contains(platformApprovalKey(context));
 
     if (internal == QStringLiteral("mods.dependencyGraph")) {
         return handleDependencyGraph(call, context);
@@ -808,8 +812,6 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                        : call.arguments.value(QStringLiteral("platform")).toBool(false);
         pending.platform = wantsPlatform && m_modHost != nullptr;
         policyContext.modHostAvailable = m_modHost != nullptr;
-        policyContext.modPlatformSessionApproved =
-            m_platformApproved.contains(platformApprovalKey(context));
         const AgentApprovalPolicy::Verdict verdict =
             AgentApprovalPolicy::decide(call, policyContext);
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
@@ -1043,6 +1045,28 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
 
     // instance.repairCore
     return requestRepairCore(call, context);
+}
+
+AgentToolResult AgentModToolEngine::resolveSessionApproval(const QString &approvalId) {
+    const auto it = m_pending.constFind(approvalId);
+    if (it != m_pending.constEnd() && !it->context.strictEgress && isPlatformJob(*it)) {
+        m_platformApproved.insert(platformApprovalKey(it->context));
+    }
+    return resolveApproval(approvalId, true);
+}
+
+bool AgentModToolEngine::isPlatformJob(const Pending &pending) {
+    switch (pending.job) {
+    case Job::VersionList:
+    case Job::ResolveProject:
+    case Job::ResolveSet:
+        return true;
+    case Job::Analyze:
+    case Job::Verify:
+        return pending.platform;
+    default:
+        return false;
+    }
 }
 
 AgentToolResult AgentModToolEngine::resolveApproval(const QString &approvalId, bool approved) {

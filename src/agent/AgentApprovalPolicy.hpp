@@ -3,8 +3,9 @@
  * @brief 审批闸：统一决定工具调用是直接执行、逐次确认还是硬阻断。
  *
  * 放行只有三种来源：本地只读、已批准计划里的当前这一步（工具名与整份参数都对得上）、以及
- * Auto-safe 授权范围内的事务工作区写入。会话级放行只给联网工具（`web.search` / `web.fetch`
- * 的"本会话允许此来源"）。审批状态只存"请求"，不存"已批准"布尔；重启后必须重新确认。
+ * Auto-safe 授权范围内的事务工作区写入。会话级放行给两档：联网工具（`web.search` / `web.fetch`
+ * 的"本会话允许此来源"）与平台查询（`mods.*` / `resources.search` 这类只发标识的请求，
+ * 严格外发下一律不给）。审批状态只存"请求"，不存"已批准"布尔；重启后必须重新确认。
  */
 
 #pragma once
@@ -33,7 +34,7 @@ enum class Decision { Auto, PerAction, Blocked };
  */
 enum class Tier {
     LocalRead,          ///< 本地只读诊断（含内置诊断命令）
-    PlatformQuery,      ///< 外部平台查询（`mods.*` 这类启动器自己的请求）
+    PlatformQuery,      ///< 外部平台查询（`mods.*` 这类启动器自己的请求）；非严格外发下可会话放行
     WebSource,          ///< 联网读（`web.search` / `web.fetch`），本会话可按 host 放行
     WorkspaceWrite,     ///< 事务工作区里的修改（改的是副本）
     ExternalMcp,        ///< 外部 MCP 工具：只存请求、永远逐次
@@ -48,7 +49,7 @@ struct TierInfo {
                              ///< `workspace_write` / `external_mcp` / `real_version_write` /
                              ///< `shared_library_write` / `resource_install`
     bool autoApprove = false;///< 不需要审批卡
-    bool sessionScoped = false; ///< 可以“本会话允许”（会话内不再逐次确认）
+    bool sessionScoped = false; ///< 可以“本会话允许”（会话内不再逐次确认）；严格外发下一律为假
     bool batchForbidden = false;///< 不可批量放行：每次都是独立一张卡
 };
 
@@ -59,7 +60,7 @@ bool isWorkspaceBoundTool(const QString &toolName);
 /// @p strictEgress 打开时（D11 严格外发）会话放行一律不给。
 TierInfo infoFor(Tier tier, bool strictEgress = false);
 
-/// 只有联网那一档允许“本会话放行”，且只对 `web.search` / `web.fetch` 为真。
+/// 只有联网那一档与平台查询档允许“本会话放行”（严格外发下一律不给）。
 bool allowsSessionApproval(const QString &toolName, const QString &workspaceId);
 bool allowsSessionApproval(const QString &toolName);
 

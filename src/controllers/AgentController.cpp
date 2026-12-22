@@ -192,6 +192,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->setAvailabilityProvider([this] { return toolAvailability(); });
     m_playTools->setStrictEgress(AgentSettings::strictEgress());
     m_playTools->setPermissionMode(m_permissionMode);
+    // 平台查询的会话放行按会话记：会话换了就得重新确认。
+    m_playTools->setSessionKeyProvider([this] { return m_session.meta.id; });
     // #317：Auto-safe 授权器由权限档驱动（auto / full 常开，继续负责事务绑定与 audit.json 审计）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
     // 事务工具读同一份授权：开关状态只有一个来源，验证失败自动回滚也看它。
@@ -286,6 +288,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
         // 失败收尾前先把手里的正文刷进会话，再走原来的失败处理。
         flushAssistantUpdate();
+        noteUnfinishedIncident();
         m_session.pendingApproval = {};
         if (m_page != nullptr) {
             setPageStreaming(false);
@@ -313,6 +316,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         m_streamPending = {};
         upsertAssistant(message);
         m_session.pendingApproval = {};
+        noteUnfinishedIncident();
         m_saveTimer->stop();
         flushSave(true);
         if (m_page != nullptr) {
@@ -444,6 +448,14 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 flushSave(true);
                 showPageApproval(m_session.pendingApproval);
             });
+    // 同一批里被上一张合并卡盖住的只读调用：审计逐条记下放行来源。
+    connect(m_loop, &AgentLoop::batchApprovalApplied, this,
+            [this](const Agent::ToolCall &call, const QString &approvalId) {
+                AgentSessionLog::append(
+                    m_session.meta.id, QStringLiteral("approval"),
+                    QStringLiteral("batch-auto id=%1 approvalId=%2 tool=%3 source=batch-card")
+                        .arg(call.id, approvalId, AgentToolRegistry::internalName(call.name)));
+            });
 
     loadInitialSession();
     syncAutoSafeForPermissionMode();
@@ -464,6 +476,7 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::stopRequested, this, &AgentController::onStop);
     connect(m_page, &AgentPage::settingsRequested, this, &AgentController::openSettings);
     connect(m_page, &AgentPage::retryRequested, this, &AgentController::onRetry);
+    connect(m_page, &AgentPage::continueRequested, this, &AgentController::onContinue);
     connect(m_page, &AgentPage::sessionRenameRequested, this, &AgentController::onRename);
     connect(m_page, &AgentPage::sessionPinRequested, this, &AgentController::onPin);
     connect(m_page, &AgentPage::sessionDeleteRequested, this, &AgentController::onDelete);

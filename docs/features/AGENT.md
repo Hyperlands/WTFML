@@ -153,6 +153,8 @@ agent/
 
 消息状态 `complete/streaming/interrupted/error/tool_pending/awaiting_approval`；审批只存请求、不存「已批准」，重启后作废。完全访问档自动执行的记录存进正文 `autoExecuted`（含 `call.id`、工具与摘要、还原句柄、还原状态与消息锚点 `afterMessageId`），重开会话时插回对应工具卡之后。正文 8 MB / 2000 条上限。正文的 `summary` 存摘要压缩状态（`schema=1`，见 §7.3），与完整消息一起留给重启后继续使用。
 
+会话元数据带 `unfinished`：这一轮收尾时还有没提交也没回滚的事务就置 true，会话列表在标题前画一颗警示点、悬停提示写「还有没提交或回滚的修复事务」；事务收尾后的下一轮结束时回 false。
+
 消息新增 `attachments`（只有 user 消息带）：每条只存元数据（`id`、`fileName`、`mimeType`、`bytes`、`width`、`height`、`sha256`），内容按需从 `AgentAttachmentStore` 读。解析出的 data URL 与附件正文挂在 `inlinePayloads` 上，只在一次请求的生命周期内存在，不进 `toJson()`、不进会话文件、不进日志、不进导出。旧会话没有这个字段时按空处理，不加版本号。
 
 ### 6.3 原子写、快照与损坏隔离
@@ -322,9 +324,13 @@ agent/
 
 校验配置/密钥/实例 → 构建上下文 → 流式接收 → 合并文本/推理/工具调用 → 无工具则完成；有工具则校验名称/参数/风险 → 审批/执行 → 结果回灌继续。
 
+终止条件（步数用尽、连续复用停机、会话调用上限）命中时先发一次**不带工具表**的收尾请求（`purpose=closing`），要模型用已有证据给出结论与待办；拿到正文才结束这一轮，并照旧报出终止原因。收尾请求自己失败、或只回了工具调用没给正文时，按原终止原因失败收尾。一轮只收一次尾。
+
 ### 8.3 重试与取消
 
 首字节前网络/429/5xx 最多 2 次；流开始后失败不自动重发。取消时终止请求、清定时器、停止工具并保存部分消息。已经收到的完整工具调用逐条补齐结果，区分中断中的调用与尚未执行的调用，下一轮可沿用这段历史。
+
+流中断的那条消息给一颗「继续」：已收到的正文留在历史里当断点，再发一轮要模型从断点接着写，不重放已经跑完的工具调用（它们的结果也在历史里）。没有正文可接的只有「重试」。
 
 回复撞到单次输出上限（`finish_reason=length`）时，以这一发实际发出的输出上限为基线，按同一投影和更新后的校准估算判断剩余窗口，候选取 `min(2 × 已发上限, 可信硬上限, 窗口 − 估算输入 − 安全余量)`，必须严格大于已发值且不到压缩阈值才重发一次。可信硬上限优先用当前端点精确匹配的内置声明；用户手调或接口给过上限时以配置值为界。重发只在这一发提高输出上限，后续工具轮恢复配置值。重发被拒、失败或再次截断时保留第一次的正文、推理与工具调用配对，并提示「回复达到单次输出上限被截断」。截断那一发带的 `tool_calls` 一律不执行：逐条补一条 `status=error` 的结果说明参数可能不完整，模型下一轮自己重发。
 
@@ -394,7 +400,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | 操作类别 | 代表工具 | 逐项确认（`ask`） | 自动审批（`auto`，默认） | 完全访问（`full`） |
 | --- | --- | --- | --- | --- |
 | 本地只读与启动已有实例 | `diagnostics.*`、`logs.*`、`instance.context`、`java.list`、`skill.load`、`play.instances`/`gameVersions`/`loaderVersions`、`play.launch` | 自动 | 自动 | 自动 |
-| 平台查询 | `resources.search`、`mods.listVersions`/`resolveProject`/`resolveCompatibleSet`、联网 `analyzeCompatibility`/`verifyFiles`、`play.searchModpacks`/`modpackVersions` | 询问（`resources.search` 与模组兼容/校验支持本会话放行） | 自动 | 自动 |
+| 平台查询 | `resources.search`、`mods.listVersions`/`resolveProject`/`resolveCompatibleSet`、联网 `analyzeCompatibility`/`verifyFiles`、`play.searchModpacks`/`modpackVersions` | 询问（可「本会话允许平台查询」，同一会话同一实例不再逐次） | 自动 | 自动 |
 | 事务工作区修改、测试启动、开事务与建备份 | 同事务工作区内的 `fs.write`/`mods.setEnabled`/`mods.remove`/`mods.installFix`/`settings.set`/`instance.testLaunch`/`mods.bisect`、`repair.begin`、`backup.create` | 询问 | 自动 | 自动 |
 | 计划提交与修改 | `workflow.submitPlan`、`workflow.amendPlan` | 询问 | 询问 | 自动 |
 | 提交修复与有备份/独立目录的真实写 | 非计划覆盖的 `repair.finish(commit)`、`resources.install`、`play.install`、`loader.install`/`attach`/`rollback` | 询问 | 询问 | 自动（产出「已自动执行」卡） |
@@ -402,7 +408,8 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | 敏感读取（D11） | 配置文件 `fs.read`、`fs.listNames`、`detail=full` 清单 | 询问 | 自动（脱敏后） | 自动（脱敏后） |
 | 底线 6 项 | 见上 | 询问 | 询问 | 询问 |
 
-- **严格外发（D11）与权限档正交**：打开严格外发时，外发类确认在三档都回到逐次确认（含自动审批与完全访问档下的读取、平台查询与联网），`resources.search` 与 `web.*` 的「本会话放行」按钮隐藏且旧放行失效。智能体页输入框底部工具条在严格外发开着时亮一颗「严格外发已开」胶囊（点它直接关掉严格模式），权限档胶囊的悬停说明里也带一句；审批卡上写明逐次确认的原因（`autoSafeReason`），会话日志的 `approval requested … reason=` 同样记这一句。
+- **严格外发（D11）与权限档正交**：打开严格外发时，外发类确认在三档都回到逐次确认（含自动审批与完全访问档下的读取、平台查询与联网），平台查询与 `web.*` 的「本会话放行」按钮隐藏且旧放行失效。智能体页输入框底部工具条在严格外发开着时亮一颗「严格外发已开」胶囊（点它直接关掉严格模式），权限档胶囊的悬停说明里也带一句；审批卡上写明逐次确认的原因（`autoSafeReason`），会话日志的 `approval requested … reason=` 同样记这一句。
+- **同一批只读调用一张卡**：模型一批 `tool_calls` 里的只读调用（本地只读、平台查询、联网）并成一张卡，卡上写「本批共 N 条只读调用，批准后一起放行」；批准后本批剩下的只读调用直接放行，会话日志逐条记 `approval batch-auto … source=batch-card`。严格外发、底线清单与不可批量放行的档位（外部 MCP、真实写入、共享库写入、资源安装）不并卡，卡上也不出这一行。
 - **切档重算挂起的审批卡**：在卡还挂着时切权限档或关掉严格外发，当前这张卡按新档位重算一次；新档位允许就直接放行（走与用户点「允许」同一条路），仍需确认就原样留着。
 - **「已自动执行」卡与撤销**：在「完全访问」档下，上述自动执行的写/安装操作执行前先落盘备份或快照，并产出一条 `AutoExecutedRecord` 存进会话正文 `autoExecuted`。界面在对应工具卡后渲染只读「已自动执行」卡（HUD 显示时同步给出一行提示），按还原类型提供操作按钮：
   - `BackupRestore`（`repair.finish commit`、`resources.install`）：按钮「还原」，按 `backupId` 恢复写前备份。
@@ -411,7 +418,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
   - `DeleteInstance`（`play.install`）：按钮「删除此实例」，走启动器现有的删实例流程（含确认对话框以及运行中/安装中/扫描中等忙态拦截）；用户取消确认框时按钮保持可点。
   - 还原成功后按钮变为禁用的「已还原」；失败时在卡片上显示原因。
 
-审批卡片按 `AgentApprovalPolicy::tierOf()` 标明档位键（`local_read` / `platform_query` / `web_source` / `workspace_write` / `external_mcp` / `real_version_write` / `shared_library_write` / `resource_install`）与 `batchForbidden` / `sessionAllowAvailable` 标记：除 `resources.search` 与 `web.*` 外的类别不支持本会话放行。
+审批卡片按 `AgentApprovalPolicy::tierOf()` 标明档位键（`local_read` / `platform_query` / `web_source` / `workspace_write` / `external_mcp` / `real_version_write` / `shared_library_write` / `resource_install`）与 `batchForbidden` / `sessionAllowAvailable` / `batchMergeable` 标记：平台查询与 `web.*` 两档支持本会话放行。平台查询卡另起一行写「只发送 SHA-1 / 项目号，不发文件名与路径」。
 
 ### 9.2.1 游戏目录只有读权限时向 Windows 要一次授权
 
@@ -838,7 +845,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 | 单次 API 响应 / SSE 单行 | 16 MB / 1 MB |
 | 单条工具参数 / 单条工具内联结果 | 64 KB / 16 KB |
 | 单会话正文 / 消息条数 / 快照 | 8 MB / 2000 条 / 3 份 |
-| 单轮工具步数 / 单会话总数 | **不设上限**（`Config` 里两个字段默认 0 = 不限）；总数跨回合、跨重启按会话累计，只用于显示与审计。同一用户回合内，最近 3 次实际执行的只读工具可按相同参数复用成功结果（`data.reusedRepeat=true`）。写入和测试启动会清除旧结果并实际执行，仍受常规计划与授权约束。连续 3 轮工具请求都只复用旧结果时停止本轮。 |
+| 单轮工具步数 / 单会话总数 | **不设上限**（`Config` 里两个字段默认 0 = 不限）；总数跨回合、跨重启按会话累计，只用于显示与审计。同一用户回合内，最近 3 次实际执行的只读工具可按相同参数复用成功结果（`data.reusedRepeat=true`）。写入和测试启动会清除旧结果并实际执行，仍受常规计划与授权约束。连续 3 轮工具请求都只复用旧结果时停止本轮。配了上限时，命中终止条件先走一次不带工具的收尾轮（§8.2）。 |
 | 重试 / 模型请求总时长 | 2 次 / 10 分钟（可取消） |
 | 工具超时 | 文件 30 s、MCP 120 s、命令 60 s、联网 20 s |
 | 测试启动 | 1–600 s，观察 0–60 s，重复 1–3 次；工作区记录/日志在本地 |

@@ -18,6 +18,7 @@
 
 #include <QHash>
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
 
 class AgentPlayToolEngine : public AgentToolEngine {
@@ -30,6 +31,9 @@ public:
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
+    /// 用户点「本会话允许」：整合包平台查询（`play.searchModpacks` / `play.modpackVersions`）
+    /// 在本会话内不再逐次确认；严格外发下不记。安装（`play.install`）永远逐次。
+    AgentToolResult resolveSessionApproval(const QString &approvalId) override;
     void cancelPending() override;
     bool handles(const QString &internalName) const override;
     void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
@@ -37,6 +41,10 @@ public:
     /// 当前权限档（缺省 Auto，与默认档一致；逐项确认档下平台查询类工具会出审批卡）。
     void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
     void setStrictEgress(bool strict) { m_strictEgress = strict; }
+    /// 当前会话 id：平台查询的会话放行按会话记。没接时不给会话放行。
+    void setSessionKeyProvider(std::function<QString()> provider) {
+        m_sessionKey = std::move(provider);
+    }
 
 private:
     struct PendingInstall {
@@ -63,9 +71,16 @@ private:
     /// 异步终态经 sink 交回；没接 sink 时丢弃（与其它异步引擎一致）。
     void deliver(const Agent::ToolCall &call, AgentToolResult result);
 
+    /// 平台查询会话放行的键（会话 id）；空 = 不给会话放行。
+    QString platformSessionKey() const;
+
     AgentPlayHost *m_host = nullptr;
     AgentPermissionMode m_permissionMode = AgentPermissionMode::Auto;
     bool m_strictEgress = false;
+    /// 当前会话 id；没接时平台查询不给会话放行。
+    std::function<QString()> m_sessionKey;
+    /// 非严格外发下已经点过「本会话允许」的会话键。
+    QSet<QString> m_platformApproved;
     AgentToolSink m_sink;
     QHash<QString, PendingInstall> m_pending;
     QHash<QString, Agent::ToolCall> m_async;  ///< call.id → 正在等的异步调用
