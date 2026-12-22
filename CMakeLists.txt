@@ -281,6 +281,7 @@ set(HEADER_FILES
     src/controllers/AgentModPlatform.hpp
     src/controllers/AgentTestLaunchRunner.hpp
     src/controllers/AgentRepairRunner.hpp
+    src/controllers/AgentWorkspaceSeed.hpp
     ui/AgentMarkdown.hpp
     ui/AgentViewTypes.hpp
     ui/AgentMessageView.hpp

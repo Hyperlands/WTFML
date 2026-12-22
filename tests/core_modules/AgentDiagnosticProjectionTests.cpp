@@ -421,5 +421,39 @@ void runAgentDiagnosticProjectionTests() {
         check(classpath.summary.contains(QStringLiteral("类路径")),
               "失败信号：摘要优先说 classpath 缺失（根因），不是后面的异常",
               classpath.summary);
+
+        // A6：authlib 401、DNS/连接超时、模组更新检查失败与 Can't ping 归非致命，
+        // 既不进 failureSummary，也不否决一次验证。
+        const QString noiseLog = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "com.mojang.authlib.exceptions.AuthenticationException: 401 Unauthorized\n"
+            "[12:00:02] [main/WARN]: java.net.UnknownHostException: sessionserver.mojang.com\n"
+            "[12:00:03] [main/WARN]: Failed to check for updates\n"
+            "[12:00:04] [main/INFO]: Sound engine started\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings noise =
+            AgentDiagnosticProjection::launchFailureFindings(noiseLog);
+        QStringList noiseKinds;
+        for (const QJsonValue &value : noise.nonFatalSignals) {
+            noiseKinds.append(value.toObject().value(QStringLiteral("kind")).toString());
+        }
+        check(noise.failureSignals.isEmpty() && noise.summary.isEmpty(),
+              "A6：只有环境噪音时没有致命信号与摘要", noise.summary);
+        check(noiseKinds.contains(QStringLiteral("authlib_auth")) &&
+                  noiseKinds.contains(QStringLiteral("network")) &&
+                  noiseKinds.contains(QStringLiteral("mod_update_check")),
+              "A6：authlib / DNS / 更新检查归入 nonFatalSignals", noiseKinds.join(QLatin1Char(',')));
+
+        // 非致命与致命混在一起：摘要只取致命项。
+        const QString mixedNoiseLog = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "[12:00:02] [main/ERROR] [mixin/]: Mixin apply failed\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: "
+            "examplemod.mixins.json:ExampleMixin\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings mixedNoise =
+            AgentDiagnosticProjection::launchFailureFindings(mixedNoiseLog);
+        check(!mixedNoise.nonFatalSignals.isEmpty() &&
+                  mixedNoise.summary.contains(QStringLiteral("MixinApplyError")) &&
+                  !mixedNoise.summary.contains(QStringLiteral("user properties")),
+              "A6：混在一起时摘要只取致命项", mixedNoise.summary);
     }
 }

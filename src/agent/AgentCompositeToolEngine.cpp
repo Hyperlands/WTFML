@@ -132,13 +132,18 @@ AgentToolResult AgentCompositeToolEngine::applyAllowance(const Agent::ToolCall &
                             spec.risk == AgentRisk::Command;
     // 只读（计划提交/修订除外）、外发读与外部 MCP 不归复合层替点「允许」：它们各自按策略判。
     if (!approvable) return result;
-    // 预算确认卡（`repair.begin` 批到的预算超过自动上限）不在计划批准与 Auto-safe 的覆盖范围：
-    // 它花的是真盘空间，得用户自己点头。切档重算（`pendingApprovalAllowsNow`）同样不替点。
-    if (result.approval.value(QStringLiteral("budgetRequiresConfirm")).toBool()) {
+    // 预算确认卡（`repair.begin` 批到的预算超过自动上限）与「验证没过仍要提交」的卡不在计划批准与
+    // Auto-safe 的覆盖范围：前者花的是真盘空间，后者是用户自己的判断，都得用户自己点头。
+    // 切档重算（`pendingApprovalAllowsNow`）同样不替点。
+    if (result.approval.value(QStringLiteral("budgetRequiresConfirm")).toBool() ||
+        result.approval.value(QStringLiteral("requiresUserConfirm")).toBool()) {
         AgentToolResult pending = result;
         pending.approval.insert(QStringLiteral("autoSafeReason"),
-                                QCoreApplication::translate("AgentCompositeToolEngine",
-                                                            "本次事务预算超过自动上限，需要你确认。"));
+                                result.approval.value(QStringLiteral("budgetRequiresConfirm")).toBool()
+                                    ? QCoreApplication::translate("AgentCompositeToolEngine",
+                                                                  "本次事务预算超过自动上限，需要你确认。")
+                                    : QCoreApplication::translate("AgentCompositeToolEngine",
+                                                                  "验证没有通过，需要你确认后才能提交。"));
         return pending;
     }
     const AgentApprovalPolicy::Context context = policyContext(call, false);
@@ -398,10 +403,11 @@ AgentToolResult AgentCompositeToolEngine::resolveApproval(const QString &approva
 
 bool AgentCompositeToolEngine::pendingApprovalAllowsNow(const QString &approvalId) const {
     if (approvalId.isEmpty() || !m_approvalOwner.contains(approvalId)) return false;
-    // 预算确认卡不随切档自动放行：换档位不改变「这次要占多少盘」。
-    if (m_approvalRequests.value(approvalId)
-            .value(QStringLiteral("budgetRequiresConfirm"))
-            .toBool()) {
+    // 预算确认卡与「验证没过仍要提交」的卡不随切档自动放行：换档位不改变「这次要占多少盘」，
+    // 也不替用户改「没验证过也提交」这个判断。
+    const QJsonObject stored = m_approvalRequests.value(approvalId);
+    if (stored.value(QStringLiteral("budgetRequiresConfirm")).toBool() ||
+        stored.value(QStringLiteral("requiresUserConfirm")).toBool()) {
         return false;
     }
     const Agent::ToolCall call = m_approvalCalls.value(approvalId);

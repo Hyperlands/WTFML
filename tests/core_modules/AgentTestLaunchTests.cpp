@@ -372,5 +372,45 @@ void runAgentTestLaunchTests() {
                   passedJson.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
               "测试启动：达标通过的试启动不把非致命 stderr 噪音记成 failureSummary",
               passedJson.value(QStringLiteral("failureSummary")).toString());
+
+        // A6：顶层带 nonFatalSignals、preExistingCrashFiles 与 targetSymptomResolved。
+        AgentTestLaunchSummary noiseSummary;
+        noiseSummary.ok = false;
+        noiseSummary.launchId = QStringLiteral("launch-noise");
+        AgentTestLaunchRunResult noiseRun;
+        noiseRun.processStarted = true;
+        noiseRun.milestoneReached = true;
+        noiseRun.startupPhase = QStringLiteral("main_menu");
+        noiseRun.logTail = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "[12:00:02] [main/INFO]: Sound engine started\n");
+        noiseRun.preExistingCrashFiles = {QStringLiteral("hs_err_pid71360.log")};
+        noiseSummary.runs.append(noiseRun);
+        const QJsonObject noiseJson = AgentTestLaunchToolEngine::summaryJson(noiseSummary);
+        check(!noiseJson.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty() &&
+                  noiseJson.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  noiseJson.value(QStringLiteral("preExistingCrashFiles")).toArray() ==
+                      QJsonArray{QStringLiteral("hs_err_pid71360.log")},
+              "A6：summaryJson 顶层带非致命信号与跑之前就有的崩溃文件");
+
+        // 症状键还在致命信号里 → targetSymptomResolved=false；换成别的症状键 → true。
+        AgentTestLaunchSummary symptomSummary;
+        symptomSummary.ok = false;
+        symptomSummary.launchId = QStringLiteral("launch-symptom");
+        AgentTestLaunchRunResult symptomRun;
+        symptomRun.processStarted = true;
+        symptomRun.startupPhase = QStringLiteral("main_menu");
+        symptomRun.logTail = QStringLiteral(
+            "[12:00:01] [main/ERROR] [mixin/]: Mixin apply failed\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: "
+            "examplemod.mixins.json:ExampleMixin\n");
+        symptomSummary.runs.append(symptomRun);
+        const QJsonObject hitJson = AgentTestLaunchToolEngine::summaryJson(
+            symptomSummary, QStringLiteral("MixinApplyError"));
+        const QJsonObject goneJson = AgentTestLaunchToolEngine::summaryJson(
+            symptomSummary, QStringLiteral("OutOfMemoryError"));
+        check(!hitJson.value(QStringLiteral("targetSymptomResolved")).toBool() &&
+                  goneJson.value(QStringLiteral("targetSymptomResolved")).toBool(),
+              "A6：症状键与致命信号比对决定 targetSymptomResolved");
     }
 }
