@@ -160,7 +160,13 @@ bool ServerProcess::requestStop() {
     if (m_hostSocket) {
         if (m_pendingHostStop || m_status == ServerModel::Status::Stopping) return true;
         m_pendingHostStop = true;
-        if (m_hostConfirmed && writeHost(QStringLiteral("stop"))) m_pendingHostStop = false;
+        if (m_hostConfirmed && writeHost(QStringLiteral("stop"))) {
+            m_pendingHostStop = false;
+            return true;
+        }
+        // 会话还没确认：`stop` 只能先排队。宽限计时起起来 —— 到点允许强杀，否则界面会
+        // 停在「启动中」不动且连「强制结束」都不亮（用户点停止等于没反应）。
+        if (m_gracefulTimer) m_gracefulTimer->start(qMax(0, m_gracefulMs));
         return true;
     }
     if (m_nativeConsole || !isRunning() || m_process == nullptr) {
@@ -183,7 +189,18 @@ bool ServerProcess::requestStop() {
 
 void ServerProcess::forceKill() {
     if (m_hostSocket) {
-        writeHost(QStringLiteral("kill"));
+        if (m_hostConfirmed && writeHost(QStringLiteral("kill"))) return;
+        // 会话连不上（或命令写不进去）：按记下的 host PID 收整棵进程树（java 是它的子进程）。
+        if (m_hostPid > 0) {
+            m_killed = true;
+            emit message(tr("%1：无法连接后台控制台，按进程树结束服务端（PID %2）。")
+                             .arg(m_serverId)
+                             .arg(m_hostPid));
+            QProcess::execute(QStringLiteral("taskkill"),
+                              {QStringLiteral("/PID"), QString::number(m_hostPid),
+                               QStringLiteral("/T"), QStringLiteral("/F")});
+            finishHosted(ServerModel::Status::Stopped, -1);
+        }
         return;
     }
     if (m_process == nullptr || m_process->state() == QProcess::NotRunning) {
