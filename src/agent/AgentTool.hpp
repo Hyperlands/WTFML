@@ -71,8 +71,9 @@ struct AgentToolSpec {
     QJsonObject schema;
     /// 模型常写错的参数别名 → 正名（`lines` → `lineCount`）。
     /// 只读/联网读工具直接接受（改回正名并记进结果的 `data.argumentNotes`），写类工具照旧拒绝；
-    /// 见 `AgentToolRegistry::canonicalArguments()`。
-    QMap<QString, QString> argAliases;
+    /// 见 `AgentToolRegistry::canonicalArguments()`。带默认成员初始化：`AgentToolSpec` 是聚合类型，
+    /// 几十处按位置初始化时不能因为多一个成员触发 `-Wmissing-field-initializers`。
+    QMap<QString, QString> argAliases{};
 };
 
 struct AgentToolResult {
