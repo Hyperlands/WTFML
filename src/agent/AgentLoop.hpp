@@ -155,6 +155,8 @@ signals:
     void toolCallFinished(const Agent::ToolCall &call, const AgentToolResult &result);
     void approvalRequested(const QString &approvalId, const Agent::ToolCall &call,
                            const QJsonObject &request);
+    /// 同一批里被上一张合并卡盖住的只读调用（审计逐条看得到放行来源）。
+    void batchApprovalApplied(const Agent::ToolCall &call, const QString &approvalId);
 
 private:
     void setState(State state);
@@ -176,6 +178,14 @@ private:
     /// 失败收尾时如果只丢掉 `toolCalls`，历史里就留下一个“拿不到结果的调用”，
     /// 下一次发消息直接撞到服务端的校验上。
     void closePendingToolCalls(const QString &reason, const QString &interruptedId = {});
+    /// 终止条件命中时先发一次**不带工具表**的收尾请求：要模型用现有证据给出结论与待办，
+    /// 拿到答复才结束；收尾请求自己失败（或已经收过一次尾）才 `deliverFailure()`。
+    void startClosingRound(const Agent::Error &error);
+    void finishClosingRound(const Agent::ModelReply &reply);
+    /// 这一发能不能并进「本批只读调用一张卡」：只读/联网读、不是底线清单、所在档位不禁止批量。
+    static bool batchMergeableCall(const Agent::ToolCall &call);
+    /// 本批里排在当前这条之后、还能并进同一张卡的那几条（卡面上列出来）。
+    QJsonArray batchMergeablePeers() const;
     void processToolCalls();
     void handleToolOutcome(const Agent::ToolCall &call, const AgentToolResult &result,
                            bool recordForReuse = true);
@@ -248,6 +258,13 @@ private:
     QList<Agent::ToolCall> m_toolQueue;
     QString m_approvalId;
     Agent::ToolCall m_pendingCall;
+    /// 本批已经有一张卡盖住后续只读调用（用户批准后本批不再逐条弹卡）。
+    bool m_batchApproved = false;
+    /// 当前挂着的这张卡是不是本批只读调用的合并卡（批准后本批放行）。
+    bool m_batchCardCovers = false;
+    /// 收尾轮（不带工具的那一次请求）正在跑；它的原错误留给 `deliverFailure()` 兜底。
+    bool m_closingRound = false;
+    Agent::Error m_closingError;
     bool m_cancelled = false;
     bool m_assistantAppended = false;
     /// 正在等一个异步工具的结果：期间不能再发请求，也不能按"同步完成"推进。

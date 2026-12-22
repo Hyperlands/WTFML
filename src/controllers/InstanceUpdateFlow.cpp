@@ -24,6 +24,8 @@
 #include "controllers/InstallPageController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/AgentController.hpp"
+#include "agent/AgentDiagnosticProjection.hpp"
+#include "agent/AgentRedaction.hpp"
 #include "download/ModNameIndex.hpp"
 #include "manage/VersionManager.hpp"
 #include "operations/InstanceUpgrade.hpp"
@@ -73,6 +75,15 @@
 #include <memory>
 
 namespace {
+
+/// 交给智能体的失败明细：遮凭据，再把本机路径、账户与硬件痕迹换成占位符（与日志工具同一套）。
+/// 这段正文会原样进模型上下文，不能带着盘符与用户名。
+QString handoffFailureText(const OperationReport::Report &report) {
+    return AgentDiagnosticProjection::scrubLogText(
+               AgentRedaction::redact(report.failureText()).text)
+        .left(2000);
+}
+
 class ExecutionStepDelegate final : public QStyledItemDelegate {
 public:
     explicit ExecutionStepDelegate(QObject *parent = nullptr) : QStyledItemDelegate(parent) {}
@@ -940,6 +951,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             // 替换已经在候选目录里试过了，但事务在发布前失败：也写一份统一原因报告，
             // 说明是哪一步、哪个文件失败（引擎的 problem 已点名）。
             QString applyFailurePath;
+            QString applyFailureReportId;
+            QString applyFailureHead;
             if (!changed && !problem.isEmpty() && !state->replacementReportId.isEmpty()
                 && !state->engineCancelled) {
                 OperationReport::Report report;
@@ -971,6 +984,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                 QString saveProblem;
                 if (OperationReport::saveReport(reportPath, report, &saveProblem)) {
                     applyFailurePath = OperationReport::writeFailureText(reportPath, report);
+                    applyFailureReportId = report.id;
+                    applyFailureHead = handoffFailureText(report);
                 }
             }
             state->replacementReportId.clear();
@@ -982,9 +997,13 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             state->finished = true; state->requiresReload = changed;
             state->problem = !problem.isEmpty() ? problem : changed ? QObject::tr("更新已完成。点击完成返回；实例设置将重新读取新版本。")
                 : QObject::tr("本次更新未执行或已取消，未向原实例发布新核心。");
-            if (!applyFailurePath.isEmpty()) {
-                state->problem += QObject::tr("\n\n替换失败原因报告：\n%1")
-                                      .arg(QDir::toNativeSeparators(applyFailurePath));
+            if (!applyFailureReportId.isEmpty()) {
+                // 交接给智能体的是报告 id + 已脱敏的明细开头，不是绝对路径：`fs.read` 只收
+                // 实例内相对路径，模型拿到路径只会去撞那一面墙（完整明细走 `operations.report`）。
+                state->problem += QObject::tr("\n\n替换失败原因报告 reportId=%1（完整明细用 operations.report 读）：\n%2")
+                                      .arg(applyFailureReportId, applyFailureHead);
+                owner->appendLog(QObject::tr("替换失败原因报告：%1")
+                                     .arg(QDir::toNativeSeparators(applyFailurePath)));
                 owner->appendLog(state->problem);
             }
             if (state->parent != 0) {
@@ -1175,9 +1194,14 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                          text += QObject::tr("\n…（还有 %1 项）")
                                                      .arg(details.size() - detailLimit);
                                  }
-                                 if (!failurePath.isEmpty())
-                                     text += QObject::tr("\n\n原因报告：\n%1").arg(
-                                         QDir::toNativeSeparators(failurePath));
+                                 if (!failurePath.isEmpty()) {
+                                     // 交接给智能体的是报告 id + 已脱敏的明细开头，不是绝对路径
+                                     // （完整明细走 `operations.report`）；盘上那份路径只进启动器日志。
+                                     text += QObject::tr("\n\n原因报告 reportId=%1（完整明细用 operations.report 读）：\n%2")
+                                                 .arg(report.id, handoffFailureText(report));
+                                     owner->appendLog(QObject::tr("原因报告：%1")
+                                                          .arg(QDir::toNativeSeparators(failurePath)));
+                                 }
                                  state->executing = false;
                                  state->finished = true;
                                  state->requiresReload = false;

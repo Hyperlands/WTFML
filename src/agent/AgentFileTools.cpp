@@ -226,7 +226,7 @@ AgentFileReadResult AgentFileTools::read(const QString &root, const QString &rel
         result.binary = true;
         result.errorCode = QStringLiteral("unsupported_operation");
         result.error = makeError(Agent::ErrorKind::EgressBlocked,
-                                 QCoreApplication::translate("AgentFileTools", "检测到二进制内容，只能读取文件名、哈希等元数据。"));
+                                 QCoreApplication::translate("AgentFileTools", "检测到二进制内容，只能读取文件名、哈希等元数据。归档（zip / jar）请改用 fs.listArchive 列条目、fs.readArchiveEntry 读条目。"));
         return result;
     }
     const QString text = QString::fromUtf8(result.raw);

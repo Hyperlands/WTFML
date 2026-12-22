@@ -113,7 +113,9 @@ TierInfo infoFor(Tier tier, bool strictEgress) {
     case Tier::PlatformQuery:
         info.key = QStringLiteral("platform_query");
         info.autoApprove = false;
-        info.sessionScoped = false;
+        // 平台查询只发 SHA-1 / 项目号这类标识，不发文件名与路径：非严格外发下可以「本会话允许」，
+        // 同一会话同一实例里后续的平台查询不再逐次弹卡（严格外发在函数末尾统一收掉）。
+        info.sessionScoped = true;
         info.batchForbidden = false;
         break;
     case Tier::WebSource:
@@ -240,10 +242,6 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     verdict.tier = tier.tier;
     verdict.sessionAllowAvailable = tier.sessionScoped;
     verdict.batchForbidden = tier.batchForbidden;
-    // 平台查询只有 `resources.search` 做了会话级放行（同一个会话 + 实例内不再询问）。
-    if (name == QStringLiteral("resources.search") && !context.strictEgress) {
-        verdict.sessionAllowAvailable = true;
-    }
 
     // @p playerText 为空 = 这句原因本来就是人话，卡上照用。
     const auto block = [&verdict](BlockKind kind, const QString &reason, const QString &playerText = QString()) {
@@ -530,8 +528,15 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         name == QStringLiteral("mods.resolveCompatibleSet") ||
         name == QStringLiteral("play.searchModpacks") ||
         name == QStringLiteral("play.modpackVersions")) {
-        if (!context.strictEgress && platformAuto) return allow();
+        if (!context.strictEgress && (platformAuto || context.modPlatformSessionApproved)) {
+            return allow();
+        }
         return ask(strictReason);
+    }
+    // 平台查询档的其余工具：用户点过「本会话允许」之后，同一会话同一实例不再逐次确认。
+    if (verdict.tier == Tier::PlatformQuery && !context.strictEgress &&
+        context.modPlatformSessionApproved) {
+        return allow();
     }
     if (isWriteRisk(risk)) return ask();
     if (context.hasEgressDecision &&
@@ -574,7 +579,7 @@ QJsonObject requestForTool(const QString &toolName, const QString &workspaceId,
     // 审批卡上把档位摆出来：同一句"允许"在不同档上的后果不一样，用户有权知道。
     const TierInfo tier = infoFor(tierOf(toolName, AgentToolRegistry::find(toolName).risk, workspaceId),
                                   strictEgress);
-    return QJsonObject{
+    QJsonObject card{
         {QStringLiteral("schema"), 1},
         {QStringLiteral("tool"), toolName},
         {QStringLiteral("displayName"), displayName},
@@ -587,7 +592,19 @@ QJsonObject requestForTool(const QString &toolName, const QString &workspaceId,
         {QStringLiteral("approvalTier"), tier.key},
         {QStringLiteral("batchForbidden"), tier.batchForbidden},
         {QStringLiteral("sessionAllowAvailable"), tier.sessionScoped},
+        // 同一批 `tool_calls` 里的只读调用可以并成一张卡：严格外发与不可批量放行的档位不给。
+        {QStringLiteral("batchMergeable"),
+         !tier.batchForbidden && !strictEgress &&
+             (tier.tier == Tier::LocalRead || tier.tier == Tier::PlatformQuery ||
+              tier.tier == Tier::WebSource)},
     };
+    if (tier.tier == Tier::PlatformQuery && !strictEgress) {
+        // 平台查询卡上写清到底发出去了什么：只发标识，不发文件名与路径。
+        card.insert(QStringLiteral("platformNote"),
+                    QCoreApplication::translate("AgentApprovalPolicy",
+                                                "只发送 SHA-1 / 项目号，不发文件名与路径。"));
+    }
+    return card;
 }
 
 QString AutoExecutedRecord::undoKindKey(UndoKind kind) {

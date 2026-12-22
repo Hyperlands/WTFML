@@ -379,3 +379,52 @@ void AgentController::onRetry(const QString &messageId) {
     m_loop->setHistory(m_session.messages);
     m_loop->start();
 }
+
+void AgentController::onContinue(const QString &messageId) {
+    if (m_loop->busy()) return;
+    if (m_session.messages.isEmpty()) return;
+    qsizetype assistantIndex = m_session.messages.size() - 1;
+    while (assistantIndex >= 0 && m_session.messages.at(assistantIndex).role == Agent::Role::Tool) {
+        --assistantIndex;
+    }
+    if (assistantIndex < 0) return;
+    const Agent::Message last = m_session.messages.at(assistantIndex);
+    // 只接「流中断、且已经收到一段正文」的那一条：没正文可接的只能重试。
+    if (last.id != messageId || last.role != Agent::Role::Assistant ||
+        last.status != Agent::MessageStatus::Interrupted || last.content.trimmed().isEmpty()) {
+        return;
+    }
+    // 已收到的正文留在历史里当断点；已经跑完的工具调用连同结果一起留着，不重放。
+    Agent::Message resume;
+    resume.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    resume.role = Agent::Role::User;
+    resume.status = Agent::MessageStatus::Complete;
+    resume.createdAt = QDateTime::currentDateTimeUtc();
+    resume.content = QCoreApplication::translate("AgentController", "继续");
+    resume.modelContext = QStringLiteral(
+        "Launcher note, not a user message: the previous reply was cut off mid-stream. The text "
+        "already received is kept above as the prefix: continue from where it stopped, do not "
+        "repeat it, and do not re-run tool calls that already have results.");  // i18n-ignore
+    m_session.messages.append(resume);
+    if (m_page != nullptr) upsertPageMessage(viewMessageOf(resume));
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("send"),
+                            QStringLiteral("continue after stream interruption"));
+    flushSave(true);
+    applySkillToLoop();
+    m_loop->setSessionToolCalls(m_session.meta.toolCalls);
+    m_loop->setHistory(m_session.messages);
+    m_loop->start();
+}
+
+void AgentController::noteUnfinishedIncident() {
+    // 轮次收尾时还开着事务 = 这次处置没收尾：状态落盘、下一条消息带恢复说明、会话列表标「未收尾」。
+    const QPair<QString, QString> transaction = liveTransaction();
+    const bool unfinished = !transaction.first.isEmpty();
+    if (unfinished && m_execution != nullptr) {
+        saveRepairState(m_execution->repairState());
+        m_pendingResume = m_execution->repairState();
+    }
+    if (m_session.meta.unfinished == unfinished) return;
+    m_session.meta.unfinished = unfinished;
+    flushSave(true);
+}

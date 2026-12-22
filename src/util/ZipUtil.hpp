@@ -169,6 +169,32 @@ EntryStatus extractEntryToFile(const QString &archive, const QString &entryName,
 EntryStatus listEntries(const QString &archive, QStringList *out, QString *errorOut = nullptr,
                         const QString &what = QStringLiteral("读取压缩包条目列表"));
 
+/// 归档里的一个条目（只读元数据，不解压任何东西）。
+struct EntryInfo {
+    QString name;               ///< 条目名，`/` 分隔，**原样**
+    qint64 size = 0;            ///< 解压后的字节数（目录条目为 0）
+    qint64 compressedSize = 0;  ///< 压缩后的字节数（zip 头里的那个）
+    bool directory = false;     ///< 名字以 `/` 结尾的目录条目
+};
+
+/**
+ * @brief 列条目名 + 大小 + 是否目录（不解压任何东西）。
+ * @param archive 压缩包绝对路径。
+ * @param out 成功时写入条目表（会被 clear()），顺序与归档里一致。
+ * @param errorOut 失败时的人类可读描述（NotAnArchive 时是空串，同 listEntries）。
+ * @param what 这次动作叫什么，拼进 errorOut 那几句话里。
+ * @param maxEntries 条目数上限；>0 时超过就**不列出**、按失败返回（归档炸弹防护）。
+ *        0 = 不限。
+ * @return 见 EntryStatus。条目数超限时是 `Failed`，原因写在 errorOut 里。
+ *
+ * NOTE: 与 listEntries 一样**另起一个 PowerShell 进程**、结果走临时文件（条目名里可以有
+ * 换行和怪字符，stdout 是文本通道过一遍编码转换就变样了）。别放进每秒都要跑的循环里。
+ */
+EntryStatus listEntryInfos(const QString &archive, QList<EntryInfo> *out,
+                           QString *errorOut = nullptr,
+                           const QString &what = QStringLiteral("读取压缩包条目列表"),  // i18n-ignore
+                           int maxEntries = 0);
+
 /**
  * @brief 只解压某几个前缀底下的条目，而且**把前缀剥掉**（`overrides/config/x` → `<目标>/config/x`）。
  * @param archives 待解压的压缩包绝对路径（.zip）。

@@ -377,11 +377,14 @@ void AgentLauncherTools::deliver(const Agent::ToolCall &call, const AgentToolRes
 
 AgentToolResult AgentLauncherTools::resolveSessionApproval(const QString &approvalId) {
     const auto it = m_pending.constFind(approvalId);
-    if (it != m_pending.constEnd() &&
-        AgentToolRegistry::internalName(it->call.name) == QStringLiteral("resources.search") &&
-        !(it->context.strictEgress || m_strictEgress)) {
-        m_platformApproved.insert(it->context.sessionId + QLatin1Char('\n') +
-                                  it->context.instanceId);
+    if (it != m_pending.constEnd() && !(it->context.strictEgress || m_strictEgress)) {
+        // 平台查询档：用户点「本会话允许」之后，同一会话同一实例不再逐次确认。
+        const QString internal = AgentToolRegistry::internalName(it->call.name);
+        if (AgentApprovalPolicy::tierOf(internal, AgentToolRegistry::find(internal).risk) ==
+            AgentApprovalPolicy::Tier::PlatformQuery) {
+            m_platformApproved.insert(it->context.sessionId + QLatin1Char('\n') +
+                                      it->context.instanceId);
+        }
     }
     return resolveApproval(approvalId, true);
 }
@@ -479,7 +482,7 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
         egressObject);
     // 策略回退到逐次确认的原因贴到卡上：切了自动审批 / 完全访问仍弹卡时，用户能一眼看出原因。
     AgentApprovalPolicy::annotateApprovalReason(verdict, &result);
-    // 平台查询里只有 `resources.search` 做了会话级放行（`decide()` 已在 verdict 上标了）。
+    // 平台查询档的会话放行由 `decide()` 在 verdict 上标（`resources.search` 这类只发标识的请求）。
     if (verdict.sessionAllowAvailable) {
         result.approval.insert(QStringLiteral("sessionAllowAvailable"), true);
     }
@@ -500,7 +503,8 @@ AgentToolResult AgentLauncherTools::approvalRequired(const Pending &pending,
         pending.call.arguments.value(QStringLiteral("path")).toString().isEmpty()
             ? pending.context.instanceName
             : pending.call.arguments.value(QStringLiteral("path")).toString(),
-        summary, preview, diff, backupHint, egress);
+        summary, preview, diff, backupHint, egress,
+        pending.context.strictEgress || m_strictEgress);
     request.insert(QStringLiteral("approvalId"), approvalId);
     if (!pending.rows.isEmpty()) request.insert(QStringLiteral("rows"), pending.rows);
     if (!pending.approveText.isEmpty()) {

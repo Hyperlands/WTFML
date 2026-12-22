@@ -14,7 +14,6 @@
 #include "manage/FolderManager.hpp"
 
 namespace OperationReport {
-namespace {
 
 bool validId(const QString &id) {
     // 只认 UUID 形状（`QUuid::WithoutBraces`）。暂存目录的自动清理就靠这一条把
@@ -24,6 +23,8 @@ bool validId(const QString &id) {
         "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
     return pattern.match(id).hasMatch();
 }
+
+namespace {
 
 /// 报告里的路径只接受“相对目标根、`/` 分隔、没有 `..`”的形状。
 /// 这份文件可能来自上一次会话（或别处），不能拿它直接拼路径去写盘。
