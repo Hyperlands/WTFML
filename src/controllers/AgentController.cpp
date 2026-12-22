@@ -33,6 +33,7 @@
 #include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentSkillToolEngine.hpp"
+#include "agent/AgentOperationReportTools.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "agent/McpTypes.hpp"
 
@@ -155,6 +156,10 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_workflowEngine->setInstanceNameProvider([this] { return m_session.meta.instanceLock.name; });
     // #317 E1：按需加载的内置 skill（`skill.load`）。只读，不走审批。
     m_skillTools = new AgentSkillToolEngine;
+    // 操作报告（升级失败、导入、迁移的原因报告）在启动器数据目录里：不需要实例锁，
+    // 报告 id 是唯一入口，路径只由 `OperationReport::reportPath()` 拼。
+    m_operationReportTools = new AgentOperationReportTools(
+        &m_artifacts, [this] { return m_session.meta.id; });
     // Stage 2A：MCP。确认闸在 McpTrustStore，生命周期在 McpManager；这里的引擎只管
     // 逐次审批与异步交付。配置读不出来就当作没有服务器，不阻断其它功能。
     QString mcpProblem;
@@ -182,6 +187,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->addEngine(m_modTools);
     m_compositeEngine->addEngine(m_workflowEngine);
     m_compositeEngine->addEngine(m_skillTools);
+    m_compositeEngine->addEngine(m_operationReportTools);
     m_compositeEngine->addEngine(m_mcpTools);
     m_compositeEngine->addEngine(m_webTools);
     m_compositeEngine->addEngine(m_commandTools);
@@ -660,6 +666,8 @@ void AgentController::shutdown() {
         m_workflowEngine = nullptr;
         delete m_skillTools;
         m_skillTools = nullptr;
+        delete m_operationReportTools;
+        m_operationReportTools = nullptr;
         delete m_mcpTools;
         m_mcpTools = nullptr;
         delete m_webTools;

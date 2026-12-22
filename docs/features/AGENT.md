@@ -428,7 +428,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 限制：UAC 弹窗本身无法自动化测试；用户点「否」或组策略禁用提权时，工具回落到 `needs_user`。
 
-### 9.3 文件工具（5 个，只作用于锁定实例）
+### 9.3 文件工具（7 个，只作用于锁定实例）
 
 | 工具 | 审批 | 关键上限 |
 | --- | --- | --- |
@@ -436,17 +436,19 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `fs.listNames` | 逐项确认档每次；自动审批 / 完全访问档自动（严格外发逐次） | 完整文件名，最多 2000 项（默认 2000）。`path` 同上 |
 | `fs.read` | 自动（配置/其他文本：逐项确认档每次，自动审批 / 完全访问档自动；严格外发逐次） | 默认 256 KB、最大 1 MB；二进制/凭据拒绝；返回 sha256 + `fileIdentityToken`、`offset`、`bytesRead` 与 `nextOffset`（读完为 `null`）；>16 KB 转模型 artifact。可选 `offset`（字节偏移）与 `tailBytes`（读末尾 1–1048576 字节）互斥，同时给出回 `invalid_arguments`。带 `workspaceId` 时读事务工作区里的副本，两个值都属于副本 —— 改工作区里的已有文件必须走这条路 |
 | `fs.write` | 每次 | 只写 `config/**`、`defaultconfigs/**`、`options.txt`，≤1 MB；必须带旧哈希与身份 token；写前备份、原子替换、写后回读。带 `workspaceId` 而身份对不上时提示先用同一个 `workspaceId` 的 `fs.read` 重读副本 |
+| `fs.listArchive` | 同 `fs.listNames`（文件名清单那一档） | 只读实例内的 zip/jar：列条目名、大小与是否目录，**不解压**；路径规则与 `fs.read` 完全一致（实例内相对路径、拒绝 `..` 与绝对路径、可带 `workspaceId`）；一页最多 500 条（默认 500），`offset` 续读，超出标 `truncated` 并给 `nextOffset`；条目数超过 20000 的包拒读 |
+| `fs.readArchiveEntry` | 同 `fs.read`（按条目路径判外发档） | 读归档里**一个**文本条目：默认 256 KB、上限 256 KB，`offset` 续读；条目名拒绝绝对路径、盘符与 `..`；二进制与凭据条目拒读；单条目解压后超过 32 MB、压缩比超过 200 的条目拒读（归档炸弹防护）；超 16 KB 的正文落模型可读 artifact |
 | `artifact.read` | 自动，严格外发模式逐次确认 | 每次重新脱敏。聊天请求按当前工具结果预算限制页长。返回 `nextOffset` 供续读。本地原始存档不可读 |
 
-四个 `fs.*` 与 `listNames` 共用同一个解析入口（`AgentFileTools::resolveInstancePath()`）：先剥模型多写的 `versions/<实例名>/` 前缀（#290），再按实例根做句柄级校验。根**只有一处**：锁定实例目录，不是游戏目录，所以 `versions`（游戏目录那一层）不在这些工具的范围里。路径类失败一律带上「解析到的相对路径 + 相对的是哪个实例目录」，`versions` 开头的路径额外说明实例根用 `.`；这条说法由 `AgentFileToolEngine::pathProblem()` 一处生成，四个工具不各写一套（#303）。
+六个 `fs.*` 共用同一个解析入口（`AgentFileTools::resolveInstancePath()`）：先剥模型多写的 `versions/<实例名>/` 前缀（#290），再按实例根做句柄级校验。根**只有一处**：锁定实例目录，不是游戏目录，所以 `versions`（游戏目录那一层）不在这些工具的范围里。路径类失败一律带上「解析到的相对路径 + 相对的是哪个实例目录」，`versions` 开头的路径额外说明实例根用 `.`；这条说法由 `AgentFileToolEngine::pathProblem()` 一处生成，六个工具不各写一套（#303）。归档两个工具多一道凭据文件拒读，条目名另按归档内的相对路径再判一次外发档位。
 
 路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。模型把路径写成启动器视角的 `versions/<实例名>/…` 时剥掉这一层前缀（工具的根就是实例目录本身，照原样拼会得到两层）；只认根目录自己的名字，别的 `versions/` 照旧；根路径带尾分隔符（`D:/game/versions/atm10/`）与 Windows 上大小写不同（`versions/ATM10/…`）都照剥。
 
 报错只说结论，不回显主机路径：目标不存在回 `路径不存在…` 并标 `errorCode: not_found`，权限/占用回 `permission_denied`，写法本身不合法回 `invalid_arguments`。盘符与绝对路径不进模型上下文。路径落在 `versions/` 下面且是 `not_found` 时补一句「根就是当前锁定实例目录（`versions/<实例名>/`），不需要也不能再从 `versions/` 往上访问」。
 
-### 9.4 启动器工具（30 个，均经 `AgentLauncherHost` / `AgentModHost` / `AgentLaunchHost`）
+### 9.4 启动器工具（32 个；除 §9.4.10 的两个操作报告工具外，均经 `AgentLauncherHost` / `AgentModHost` / `AgentLaunchHost`）
 
-分两部分：基础表（下面两张表）+ Stage 5 的六个专节——§9.4.2 测试启动、§9.4.3 修复事务、§9.4.4 崩溃快照与日志检索、§9.4.5 模组兼容与文件修复、§9.4.6 依赖感知二分、§9.4.7 事务工作区自动授权（D12）。另外 §9.4.8 是加载器、§9.4.9 是 7 个 `play.*` 工具（经 `AgentPlayHost`）。
+分两部分：基础表（下面两张表）+ Stage 5 的六个专节——§9.4.2 测试启动、§9.4.3 修复事务、§9.4.4 崩溃快照与日志检索、§9.4.5 模组兼容与文件修复、§9.4.6 依赖感知二分、§9.4.7 事务工作区自动授权（D12）。另外 §9.4.8 是加载器、§9.4.9 是 7 个 `play.*` 工具（经 `AgentPlayHost`）、§9.4.10 是 2 个操作报告工具（不经宿主，直接读启动器数据目录）。
 
 只读自动：
 
@@ -696,8 +698,20 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 限制：安装完成后自动启动只在本次运行内有效，重启后续装完成不自动启动；等登录的那一个实例也只记在内存里。搜索结果与图标身份的缓存只放内存，重启启动器后同一组参数会重新请求。
 
-### 9.5 联网与固定诊断命令
+#### 9.4.10 操作报告只读工具（`operations.*`）
 
+升级失败、导入、迁移这类文件操作失败时，启动器把原因写进 `<游戏目录>/versions/.wtfml/cache/operation-reports/<id>.json` 与 `<id>.json.failure.txt`；任务详情交给智能体的是报告 id 与已脱敏的明细开头，不是绝对路径（`fs.read` 只收实例内相对路径，给路径只会让模型去撞那一面墙）。引擎是 `src/agent/AgentOperationReportTools.cpp`，不经宿主，直接读启动器数据目录；**不需要实例锁**（会话级作用域，服务端会话也下发）。
+
+| 工具 | 参数 | 审批 | 返回 |
+| --- | --- | --- | --- |
+| `operations.list` | `{kind?, instanceId?, limit?}`（`limit` 1–20，默认 5） | 只读；外发按「其他文本」判（逐项确认档逐次，自动审批 / 完全访问档自动，严格外发逐次） | 按文件时间新到旧列报告：`{reportId, kind, title, instanceId, startedAt, complete, failedFiles, failureReason（200 字）}`；一次最多扫 200 份 |
+| `operations.report` | `{reportId}` | 同上 | `kind`、`instanceId`、`failureReason`、`summary`（`Report::summaryText()`）、`unfinished`（未完成项前 50 条：`path` / `state` / `reason`）与 `unfinishedTotal`、`<报告>.failure.txt` 全文（读盘 ≤256 KB，内联 ≤16 KB，超出落模型可读 artifact） |
+
+- **路径只由 `OperationReport::reportPath()` 拼**：`reportId` 必须过 `OperationReport::validId()`（UUID 形状），不接受任何路径参数；非 UUID 回 `invalid_arguments`，合法但盘上没有回 `not_found`。
+- **正文先过 `AgentRedaction`（凭据）再过 `AgentDiagnosticProjection::scrubLogText()`**（本机路径、账户与硬件痕迹）：原因报告里的 `报告：` / `目标：` / `暂存：` 几行绝对路径进模型前换成 `<path>`。
+- **升级失败的交接文本**（`src/controllers/InstanceUpdateFlow.cpp`）：`state->problem` 里写 `reportId=<uuid>` 与脱敏后的 `failureText()` 前 2 KB，盘上那份路径只进启动器日志；「询问智能体」的提示补一句「失败明细用 `operations.report` 按正文里的 reportId 读，读不到先调 `operations.list`」，正文超预算时照旧走 `handoffContext()` 落 artifact。`assets/agent/skills/upgrade.md` 写明同一条规矩。
+
+### 9.5 联网与固定诊断命令
 | 工具 | 下发与审批 | 关键上限 |
 | --- | --- | --- |
 | `web.fetch` | 配置 SearXNG 后下发；`逐项确认`/`自动审批` 逐次确认（支持本会话按 host 放行），`完全访问` 自动；严格外发下始终逐次确认 | 只 http/https；全部 A/AAAA 必须公网（拒绝 loopback/私网/链路本地/组播/保留，含 `::ffff:`）；连接已校验 IP，Host 与 TLS 主机名仍用原 host；重定向 ≤5 跳且每跳重检；强制直连（不继承系统代理）；文本类 Content-Type；响应 2 MB、正文 20 万字符；超时 20 s |
@@ -850,6 +864,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 | 事务工作区自动授权 | 不设时效与启动次数；权限档 ≥ `auto` 时常开；事务结束不清授权只清事务绑定 |
 | 修复事务 | 范围 5 类；基线文件 ≤20000 个；范围总大小按实测批预算（省略 `diskBudgetMb` 时自动批 1.25 倍、不低于 512 MB，自动上限 8 GB、硬上限 32 GB）；实例整体 ≤16 GB、工作区卷剩余 ≥ 实例大小 + 1 GB；单实例同时 1 个活动事务；提交备份在 `versions/.wtfml/cache/backups/files/<id>`（`trigger=repair.commit`），上限取「不低于 512 MB 的本次事务预算」 |
 | 目录列表 / `fs.read` / `fs.write` | 2000 项 / 256 KB（最大 1 MB）/ 1 MB |
+| 归档只读检查 | 条目数 ≤20000；单条目解压后 ≤32 MB；压缩比 ≤200；`fs.listArchive` 一页 ≤500 条；`fs.readArchiveEntry` 一页 ≤256 KB；读盘原因报告 ≤256 KB、内联 ≤16 KB |
 | artifact 单会话配额 | 64 MB（按会话目录密文总字节；0 表示不限，只在测试里用） |
 | 修复病例库 | ≤200 条、每条 ≤12 个动作标签与 ≤12 条路径明细；症状键 ≤160 字符；默认关闭 |
 | MCP 单行 / 命令输出 | 8 MB / 256 KB |
@@ -880,6 +895,8 @@ pwsh tools/check-agent-release.ps1                             # 发布检查（
 - 修复病例库：默认关闭时空转、落盘与读回、同键合并计数、本地排序、结果更新、键与条数上限。
 - 端到端回归夹具：`AgentRescueRegressionTests` 与 `wtfml_agent_rescue_eval --self-check` 覆盖 CASE-1（旧崩溃报告 + 缺失 Forge 核心库/profile + `repair.verify` 失败摘要与 artifact + 空变更 `repair.core`）与 CASE-2（双源搜索、求解已装约束、CurseForge 安装、EMF 自动替换 ETF、重复安装幂等、`amendPlan` 省略上下文执行）。
 - `play.*` 与 HUD 跟随：7 个工具的 schema 与上限、`play.instances` 不带路径、`play.launch` 未知或正在安装的 id 回 `InstanceUnavailable`、`play.install` 参数校验/确认卡/完全访问自动执行与删除撤销、整合包版本缓存不出现在返回给模型的 JSON 里；装完自动启动（成功启动一次，失败与取消不启动，同一任务重复终态只启动一次）；HUD 跟随智能体页当前会话、不可用会话回退并提示「已新建对话。」、换会话清浮层、终态续接同一会话、离页或切换窗口不取消运行中的回合。
+- 操作报告工具：列表字段与 `kind` / `instanceId` / `limit` 过滤、非 UUID 的 `reportId` 与路径参数直接拒、合法但盘上没有的 id 回 `not_found`、本机绝对路径换成 `<path>`、超过 16 KB 的原因报告落 artifact、未完成项只回前 50 条并给总数、逐项确认档的批准与拒绝。
+- 归档只读检查：条目表与 `limit` / `offset` / `nextOffset` 分页、读出 `pack.mcmeta` 正文、二进制条目与高压缩比条目拒读、条目名带 `..` 或绝对路径拒读、实例外路径拒读、不是 zip 的文件说清原因、`fs.read` 撞上 zip 时指到归档工具、逐项确认档的批准。
 
 ### 13.3 待人工验证（核心）
 
