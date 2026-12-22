@@ -54,6 +54,16 @@ public:
     bool list(QList<AgentWorkspaceRecord> *records, QString *problem = nullptr) const;
     bool updateStatus(const QString &id, const QString &status, QString *problem = nullptr);
 
+    /// 只删物理工作区（`rootPath`），登记与 `logsDir(id)` 下的运行日志都留着：
+    /// 模型还要凭 `logArtifactId` / `logRefs` 读那一次启动的日志。
+    /// 只删登记过、路径正好等于 `workspacesRoot()/<id>` 的那一份，不跟随链接。
+    bool removeWorkspaceTree(const QString &id, QString *problem = nullptr);
+
+    /// 工作区登记读不出来（登记与 id 不匹配、登记被删、路径不在登记目录下）时给模型的出路：
+    /// 先看事务状态，再按需恢复或认领。工具把这一份并进错误结果的 `data`。
+    /// `workspaceRegistrationInvalid` 让计划步把它归到「原地重试」那一类。
+    static QJsonObject registrationRecoveryHint();
+
     /// 删登记；@p removeWorkspace 为真时同时删物理工作区（只删登记过、路径匹配的那一份）。
     bool remove(const QString &id, bool removeWorkspace, QString *problem = nullptr);
     bool cleanup(const QString &id, QString *problem = nullptr) { return remove(id, true, problem); }

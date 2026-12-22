@@ -60,6 +60,13 @@ AgentToolSpec spec() {
               QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
              {QStringLiteral("expect"),
               enumField({QStringLiteral("stable"), QStringLiteral("crash")})},
+             {QStringLiteral("keepWorkspace"),
+              QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
+                          {QStringLiteral("description"),
+                           QStringLiteral("Keep the temporary workspace after the run. By default "
+                                          "a workspace created for this call is deleted once the "
+                                          "run ends; logs stay readable via logArtifactId and "
+                                          "logRefs.")}}},
          }},
         {QStringLiteral("additionalProperties"), false}};
     return AgentToolSpec{QStringLiteral("instance.testLaunch"),
@@ -166,6 +173,15 @@ bool AgentTestLaunchToolEngine::parseOptions(const QJsonObject &arguments,
             return false;
         }
         options->captureLogs = capture.toBool();
+    }
+
+    const QJsonValue keepWorkspace = arguments.value(QStringLiteral("keepWorkspace"));
+    if (!keepWorkspace.isUndefined()) {
+        if (!keepWorkspace.isBool()) {
+            if (problem != nullptr) *problem = QStringLiteral("keepWorkspace must be a boolean.");
+            return false;
+        }
+        options->keepWorkspace = keepWorkspace.toBool();
     }
 
     const QJsonValue quickPlay = arguments.value(QStringLiteral("quickPlay"));

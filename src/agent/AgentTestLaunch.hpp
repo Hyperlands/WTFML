@@ -24,6 +24,9 @@ struct AgentTestLaunchOptions {
     /// 会话 id（日志 artifact 落盘用）；空 = 不写 artifact。
     QString sessionId;
     bool expectCrash = false;   ///< true = 成功复现崩溃才算 ok
+    /// 没给 `workspaceId`（临时工作区）时跑完是否留着工作区；默认 false = 用完即删。
+    /// 有事务绑定的工作区不受这个开关影响，照旧留着。
+    bool keepWorkspace = false;
 };
 
 struct AgentTestLaunchRunResult {

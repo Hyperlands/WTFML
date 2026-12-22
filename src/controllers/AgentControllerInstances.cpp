@@ -26,6 +26,7 @@
 #include "agent/AgentInstanceLock.hpp"
 #include "agent/AgentRepairState.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentWorkspaceStore.hpp"
 
 #include "AgentViewTypes.hpp"
 #include "InlineMessage.hpp"
@@ -550,4 +551,35 @@ QString AgentController::resumeBriefing() const {
     const QPair<QString, QString> transaction = liveTransaction();
     return AgentRepairState::resumeBriefing(m_pendingResume, transaction.first,
                                             transaction.second);
+}
+
+QString AgentController::orphanTransactionNotice() const {
+    // 孤儿事务：同实例的活动事务，所属会话已经结束（不是本会话开的），或者工作区登记已经失效。
+    // 下一条用户消息里给模型一行，它直接走 repair.recover，不必先撞 repair.begin 的
+    // transaction_conflict、再靠 amendPlan + 重新审批去回滚。
+    // 这一行每条消息都要算，所以只查事务记录与工作区登记，不去比工作区差异（那要哈希整份副本）。
+    const QString instanceId = lockedClientId();
+    if (instanceId.isEmpty()) return {};
+    AgentRepairTransactionRecord record;
+    if (!m_transactions.activeForInstance(instanceId, &record) || !record.active()) return {};
+    const bool sameSession = !record.sessionId.isEmpty() && record.sessionId == m_session.meta.id;
+    AgentWorkspaceStore workspaces;
+    AgentWorkspaceRecord workspace;
+    const bool loadable = workspaces.load(record.workspaceId, &workspace, nullptr);
+    if (sameSession && loadable) return {};
+
+    const QString detail = QStringLiteral("state=%1, draft=%2")
+                              .arg(record.state,
+                                   record.state == QStringLiteral("ready") &&
+                                           record.backupPath.isEmpty() && record.settings.isEmpty()
+                                       ? QStringLiteral("yes")
+                                       : QStringLiteral("no"));
+    // 固定英文、不走翻译：这一行只进 `modelContext`，不进用户气泡（同 `resumeBriefing`）。
+    return sameSession
+               ? QStringLiteral("Open transaction %1 has an unreadable workspace registration "
+                                "(%2). Call repair.recover to roll it back or adopt it.")
+                     .arg(record.id, detail)
+               : QStringLiteral("Open transaction from an earlier session: %1 (%2). "
+                                "Call repair.recover to roll it back or adopt it.")
+                     .arg(record.id, detail);
 }
