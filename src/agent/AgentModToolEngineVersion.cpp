@@ -28,6 +28,38 @@ using namespace AgentModToolEngineInternals;
 
 namespace {
 
+/// `mods.listVersions` 的一行只留这几格游戏版本：平台记录里整张表常常有十几个。
+constexpr int kVersionRowGameLimit = 3;
+
+/// 平台那一条版本记录能到几 KB（文件清单、依赖清单都在里面）；给模型挑版本只要这几格。
+/// 地址从来不进结果（`mods.installFix` 本地解析），这里连文件名与依赖一并省掉。
+QJsonObject versionRow(const QJsonObject &object) {
+    const QJsonArray allGames = object.value(QStringLiteral("gameVersions")).toArray();
+    QJsonArray games;
+    for (int i = 0; i < allGames.size() && i < kVersionRowGameLimit; ++i) {
+        games.append(allGames.at(i));
+    }
+    const QJsonArray files = object.value(QStringLiteral("files")).toArray();
+    QString sha1;
+    for (const QJsonValue &value : files) {
+        const QJsonObject file = value.toObject();
+        if (!file.value(QStringLiteral("primary")).toBool()) continue;
+        sha1 = file.value(QStringLiteral("sha1")).toString();
+        break;
+    }
+    if (sha1.isEmpty() && !files.isEmpty()) {
+        sha1 = files.first().toObject().value(QStringLiteral("sha1")).toString();
+    }
+    QJsonValue published = object.value(QStringLiteral("datePublished"));
+    if (published.isUndefined()) published = object.value(QStringLiteral("publishedAt"));
+    return QJsonObject{{QStringLiteral("versionId"), object.value(QStringLiteral("versionId"))},
+                       {QStringLiteral("versionNumber"), object.value(QStringLiteral("versionNumber"))},
+                       {QStringLiteral("gameVersions"), games},
+                       {QStringLiteral("loaders"), object.value(QStringLiteral("loaders"))},
+                       {QStringLiteral("datePublished"), published},
+                       {QStringLiteral("sha1"), sha1}};
+}
+
 /// 候选声明的 `depends` / `breaks` 是 Modrinth **项目号**，已装模组按 mod id 与 `provides`
 /// 登记；两边混在同一个表里比，正常数据下永远查不到（依赖 Fabric API 的模组被判"缺前置"）。
 /// 求解前先把项目号换成 mod id：换得出来的按 mod id 判，换不出来的记 `unknown_mapping`，
@@ -155,7 +187,7 @@ QJsonObject AgentModToolEngine::pageVersions(const QJsonArray &versions,
     const int bounded = qBound(1, limit, 100);
     QJsonArray page;
     for (int i = start; i < kept.size() && page.size() < bounded; ++i) {
-        page.append(kept.at(i));
+        page.append(versionRow(kept.at(i)));
     }
     const int next = start + page.size();
     if (totalOut != nullptr) *totalOut = kept.size();

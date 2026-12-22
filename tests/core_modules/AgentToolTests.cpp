@@ -912,6 +912,52 @@ void runAgentToolTests() {
                   bigMatch.value(QStringLiteral("matchOffset")).toInt() > 4000,
               "工具：artifact.search 对超长单行只回命中处片段并给出绝对偏移",
               bigSearch.summary);
+
+        // A5：相邻命中的上下文窗口重叠时并成一段（命中在 3、5 行，contextLines=1）。
+        QString mergeArtId;
+        const QString mergeBody = QStringLiteral(
+            "l1 filler\n"
+            "l2 filler\n"
+            "l3 needle\n"
+            "l4 filler\n"
+            "l5 needle\n"
+            "l6 filler\n");
+        artifacts.putModelReadable(QStringLiteral("s1"), mergeBody, &mergeArtId, nullptr);
+        const AgentToolResult merged = engine.invoke(callFor(
+            QStringLiteral("artifact.search"),
+            QJsonObject{{QStringLiteral("artifactId"), mergeArtId},
+                        {QStringLiteral("query"), QStringLiteral("needle")},
+                        {QStringLiteral("contextLines"), 1}}));
+        const QJsonArray mergedMatches = merged.data.value(QStringLiteral("matches")).toArray();
+        const QJsonObject mergedFirst =
+            mergedMatches.isEmpty() ? QJsonObject{} : mergedMatches.first().toObject();
+        check(merged.ok() && mergedMatches.size() == 1 &&
+                  mergedFirst.value(QStringLiteral("hits")).toInt() == 2 &&
+                  mergedFirst.value(QStringLiteral("hitLines")).toArray() == QJsonArray{3, 5} &&
+                  mergedFirst.value(QStringLiteral("lines")).toArray() == QJsonArray{2, 6},
+              "A5：相邻命中的上下文窗口重叠时并成一段",
+              QString::number(mergedMatches.size()));
+
+        // A5：单次结果受 maxChars 约束，放不下的段给 nextOffset。
+        QString wideArtId;
+        QString wideBody;
+        for (int i = 1; i <= 40; ++i) {
+            wideBody += QStringLiteral("line%1 needle ").arg(i) + QString(300, QLatin1Char('x')) +
+                        QLatin1Char('\n');
+        }
+        artifacts.putModelReadable(QStringLiteral("s1"), wideBody, &wideArtId, nullptr);
+        const AgentToolResult capped = engine.invoke(callFor(
+            QStringLiteral("artifact.search"),
+            QJsonObject{{QStringLiteral("artifactId"), wideArtId},
+                        {QStringLiteral("query"), QStringLiteral("needle")},
+                        {QStringLiteral("contextLines"), 0},
+                        {QStringLiteral("maxChars"), 1000}}));
+        const QJsonArray cappedMatches = capped.data.value(QStringLiteral("matches")).toArray();
+        check(capped.ok() && capped.data.value(QStringLiteral("truncated")).toBool() &&
+                  !capped.data.value(QStringLiteral("nextOffset")).isNull() &&
+                  cappedMatches.size() >= 1 && cappedMatches.size() < 40,
+              "A5：artifact.search 超出 maxChars 时截断并给 nextOffset",
+              QString::number(cappedMatches.size()));
     }
 
     // ---------- 事务工作区里改已有文件：fs.read 带 workspaceId 拿副本的 token ----------

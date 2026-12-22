@@ -802,5 +802,43 @@ void runAgentIntelligenceTests() {
             QStringLiteral("99"), &total);
         check(beyond.value(QStringLiteral("count")).toInt() == 0 && total == 4,
               "R10：游标越界回空页");
+
+        // A5：行只留六格；gameVersions 只给前 3 个；主文件 sha1 提到行顶层。
+        QJsonObject fat;
+        fat.insert(QStringLiteral("versionId"), QStringLiteral("v-fat"));
+        fat.insert(QStringLiteral("versionNumber"), QStringLiteral("9.9.9"));
+        fat.insert(QStringLiteral("versionType"), QStringLiteral("release"));
+        fat.insert(QStringLiteral("gameVersions"),
+                   QJsonArray{QStringLiteral("1.20.1"), QStringLiteral("1.20.2"),
+                              QStringLiteral("1.20.3"), QStringLiteral("1.20.4")});
+        fat.insert(QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")});
+        fat.insert(QStringLiteral("publishedAt"), QStringLiteral("2026-01-02T03:04:05Z"));
+        fat.insert(QStringLiteral("files"),
+                   QJsonArray{QJsonObject{{QStringLiteral("fileName"), QStringLiteral("x.jar")},
+                                          {QStringLiteral("primary"), false},
+                                          {QStringLiteral("sha1"), QStringLiteral("secondary")}},
+                              QJsonObject{{QStringLiteral("fileName"), QStringLiteral("y.jar")},
+                                          {QStringLiteral("primary"), true},
+                                          {QStringLiteral("sha1"), QStringLiteral("primarysha")}}});
+        fat.insert(QStringLiteral("dependencies"),
+                   QJsonArray{QJsonObject{{QStringLiteral("projectId"), QStringLiteral("p")},
+                                          {QStringLiteral("dependencyType"),
+                                           QStringLiteral("required")}}});
+        const QJsonObject fatPage = AgentModToolEngine::pageVersions(
+            QJsonArray{fat}, QString(), QStringLiteral("1.20.1"), QStringLiteral("fabric"), 10,
+            QString(), &total);
+        const QJsonObject fatRow = fatPage.value(QStringLiteral("versions")).toArray().at(0).toObject();
+        QStringList fatKeys = fatRow.keys();
+        fatKeys.sort();
+        check(fatKeys == QStringList({QStringLiteral("datePublished"),
+                                      QStringLiteral("gameVersions"), QStringLiteral("loaders"),
+                                      QStringLiteral("sha1"), QStringLiteral("versionId"),
+                                      QStringLiteral("versionNumber")}) &&
+                  fatRow.value(QStringLiteral("gameVersions")).toArray().size() == 3 &&
+                  fatRow.value(QStringLiteral("sha1")).toString() == QStringLiteral("primarysha") &&
+                  fatRow.value(QStringLiteral("datePublished")).toString() ==
+                      QStringLiteral("2026-01-02T03:04:05Z"),
+              "A5：版本行瘦身（只留六格、游戏版本前 3 个、主文件 sha1）",
+              fatKeys.join(QLatin1Char(',')));
     }
 }

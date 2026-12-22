@@ -598,13 +598,21 @@ AgentToolResult AgentFileToolEngine::handleArtifactSearch(const Agent::ToolCall 
     const int maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(20);
     const int contextLines = call.arguments.value(QStringLiteral("contextLines")).toInt(2);
     const bool caseSensitive = call.arguments.value(QStringLiteral("caseSensitive")).toBool(false);
+    // 单次结果的字符预算：默认 8 KB，放不下的命中段给 nextOffset 续读。
+    const int maxChars = qBound(
+        1000, call.arguments.value(QStringLiteral("maxChars")).toInt(
+                  AgentArtifactStore::defaultSearchMaxChars()),
+        32000);
     QJsonArray matches;
     int totalLines = 0;
     int totalChars = 0;
+    bool truncated = false;
+    int nextOffset = -1;
     QString problem;
     if (m_artifacts == nullptr ||
         !m_artifacts->searchModel(context.sessionId, artifactId, query, maxMatches, contextLines,
-                                  caseSensitive, &matches, &totalLines, &totalChars, &problem)) {
+                                  caseSensitive, &matches, &totalLines, &totalChars, &problem,
+                                  maxChars, &truncated, &nextOffset)) {
         const QString code =
             query.trimmed().isEmpty() ? QStringLiteral("invalid_arguments")
                                       : QStringLiteral("not_found");
@@ -619,6 +627,10 @@ AgentToolResult AgentFileToolEngine::handleArtifactSearch(const Agent::ToolCall 
                               {QStringLiteral("matchCount"), matches.size()},
                               {QStringLiteral("totalLines"), totalLines},
                               {QStringLiteral("totalChars"), totalChars},
+                              {QStringLiteral("maxChars"), maxChars},
+                              {QStringLiteral("truncated"), truncated},
+                              {QStringLiteral("nextOffset"),
+                               nextOffset < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(nextOffset)},
                               {QStringLiteral("matches"), matches}};
     const QString serialized = QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
     AgentEgressPolicy::Request request;

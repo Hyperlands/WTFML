@@ -144,7 +144,7 @@ private:
         QString projectId;
         /// 平台来源：modrinth（默认）/ curseforge。
         QString source = QStringLiteral("modrinth");
-        int limit = 20;
+        int limit = 10;
         QJsonObject egress;
         QJsonObject readData;
         QString readSummary;

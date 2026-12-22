@@ -20,6 +20,9 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <functional>
+#include <utility>
+
 class AgentPlayToolEngine : public AgentToolEngine {
 public:
     explicit AgentPlayToolEngine(AgentPlayHost *host);
@@ -37,6 +40,10 @@ public:
     /// 当前权限档（缺省 Auto，与默认档一致；逐项确认档下平台查询类工具会出审批卡）。
     void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
     void setStrictEgress(bool strict) { m_strictEgress = strict; }
+    /// 会话锁定的客户端实例 id（`play.instances` 默认那档要点名它）；没接时按未锁定算。
+    void setLockedInstanceIdProvider(std::function<QString()> provider) {
+        m_lockedInstanceId = std::move(provider);
+    }
 
 private:
     struct PendingInstall {
@@ -66,6 +73,8 @@ private:
     AgentPlayHost *m_host = nullptr;
     AgentPermissionMode m_permissionMode = AgentPermissionMode::Auto;
     bool m_strictEgress = false;
+    /// 会话锁定的客户端实例 id；空 = 未锁定。
+    std::function<QString()> m_lockedInstanceId;
     AgentToolSink m_sink;
     QHash<QString, PendingInstall> m_pending;
     QHash<QString, Agent::ToolCall> m_async;  ///< call.id → 正在等的异步调用
