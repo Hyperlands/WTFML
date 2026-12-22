@@ -813,6 +813,11 @@ int runDownloadBatchChecks(QApplication &app) {
     {
         const auto previousRoot = AppPaths::minecraftDir();
         const auto root = fixture.filePath("vm-root"); QDir().mkpath(root); AppPaths::setMinecraftDir(root);
+        // 内容寻址缓存：`VersionManager::downloadResourceFiles()` 命中 `<cache>/objects/<sha1>` 时
+        // 整批不出网，直接复制到落点并当场收尾 —— 没有可暂停 / 停放 / 取消的批次。下面三节要的正是
+        // 网络那一趟，而同一份 payload 的 sha1 全程一样、上一节下完就写进了缓存，所以每节开跑前
+        // 先把这一份缓存清掉（不清的话这几节在同一个 root 里第二次起就成了「秒完成」）。
+        const auto dropObjectCache = [&sha1] { QFile::remove(AppPaths::downloadObjectCachePath(sha1)); };
         ActivityCenterController activity; activity.tasks()->setHistoryPath(root + "/tasks.json");
         auto id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("实例资源文件"));
         VersionManager manager; manager.downloads()->setSegmentedDownloadEnabled(false);
@@ -820,6 +825,7 @@ int runDownloadBatchChecks(QApplication &app) {
         int terminals = 0; bool succeeded = false;
         QObject::connect(&manager, &VersionManager::resourceDownloadFinished, &manager,
             [&](const QString &, bool success, const QString &) { ++terminals; succeeded = success; activity.finish(id, success, {}, false); });
+        dropObjectCache();
         expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "mods",
             {{url, "a.bin", sha1, payload.size(), {}}, {url, "b.bin", sha1, payload.size(), {}}}) && controller.pause(id),
             "real VersionManager resource executor pauses through the activity controller");
@@ -1069,6 +1075,7 @@ int runDownloadBatchChecks(QApplication &app) {
             AppPaths::setMinecraftDir(root);
         }
         id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("取消已暂停资源"));
+        dropObjectCache();
         expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "cancelled",
             {{url, "cancelled.bin", sha1, payload.size(), {}}}) && controller.pause(id), "resource cancellation fixture pauses");
         expect(manager.canCancelDownload() && manager.cancelActiveDownload() && !manager.isDownloading() && !controller.owns(id) &&
@@ -1133,6 +1140,7 @@ int runDownloadBatchChecks(QApplication &app) {
             id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("让位后重启"));
             const auto first = root + "/mods/yield-a.bin", second = root + "/mods/yield-b.bin";
             const auto holdUrl = QString(url).replace("/file?", "/hold-yield?");
+            dropObjectCache();
             expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "yield-restart",
                        {{url, "yield-a.bin", sha1, payload.size(), {}}, {holdUrl, "yield-b.bin", sha1, payload.size(), {}}}) &&
                    wait([&] { return QFileInfo(first).size() == payload.size() && requestPaths.contains("/hold-yield") &&
