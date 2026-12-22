@@ -527,3 +527,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-22｜服务端模组页双击打开只读「文件信息」（大小 / 修改时间 / 启用状态 / 路径）｜wtfml.ui、wtfml.main-window 通过，check-i18n / 文档链接 PASS｜服务端没有资源详情页，先用本地信息补齐；更新检测仍待接。
 
 2026-12-22｜服务端模组页接入更新检测（server:<id> 隔离）；下载内容加 sha1 内容寻址缓存，跨实例复用｜core-resources、core-servers、core-launch、download-retry、hud-window、ui、main-window、instance-upgrade 全过，check-i18n / 文档链接 PASS｜服务端结果不回写客户端实例的更新账；缓存命中直接复制到落点，下载成功后再写回缓存。
+
+2026-12-22｜三件一起修：后台会话连接健壮性（重试换 socket、5 秒报因并放开强杀、按 host PID 收进程树、未确认时停止也起宽限计时）；Java 版本不符两条路并成一个三岔口框（实例钉的与全局手动档同框，正文分来源，改用匹配只写回钉住的那一层）；Java 25 + G1 追加关掉「按时间回收已提交堆」的诊断参数｜core-launch、main-window、instance-upgrade、ui 全过，check-i18n / 文档链接 PASS｜26.x 版本自己声明的 GC（default-user-jvm）仍优先；全局自动档不拦。

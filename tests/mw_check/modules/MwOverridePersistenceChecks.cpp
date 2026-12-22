@@ -347,6 +347,90 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
             check(globalJavaSettings() == globalBeforeLaunch, "U7 关闭提醒时，全局 Java 和内存设置保持原值");
         }
 
+        // ---- U8 跟随全局 + 全局手动档：和实例钉的一行，走同一个三岔口框 ----
+        // 以前这一档（全局手动指定、自动挑选关着、主版本对不上）只在失败后弹一句
+        // 「Java 版本不匹配」的硬错误，而实例钉的那条走三岔口框 —— 同一个问题两条路。
+        // 现在都走这一个框，正文说明 Java 来自全局设置，三个选择一模一样。
+        {
+            writeRemindMeta(QByteArrayLiteral("{\"autoMemory\":true}"));
+            {
+                GlobalJavaSettings seed;
+                seed.setAutoSelectJava(false);
+                seed.setJavaPath(fake8Exe);
+                seed.setWarnVersionMismatch(true);
+                seed.save();
+            }
+            MainWindow w;
+            prepare(w);
+            const QByteArray metaBeforeContinue = readBytesAt(remindMetaPath);
+            answerJavaMismatchDialog(JavaMismatchDialog::continueButtonName(), false);
+            QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+            QApplication::processEvents();
+            check(g_mismatchLabel.contains(QStringLiteral("全局设置的 Java")) &&
+                      !g_mismatchLabel.contains(QStringLiteral("实例「")),
+                  "U8 全局手动档对不上也弹同一个三岔口框（正文说明 Java 来自全局设置）",
+                  g_mismatchLabel);
+            check(!g_modalText.contains(QStringLiteral("Java 运行时")) &&
+                      !g_modalText.contains(QStringLiteral("请手动指定 Java 路径")),
+                  "U8 走了三岔口就不再落到「Java 运行时缺失」那条硬错误上", g_modalText);
+            check(g_modalText.contains(QStringLiteral("无法启动游戏进程")),
+                  "U8 点「仍使用此 Java」照它启动（假 java 起不来，报的是进程错误）", g_modalText);
+            check(readBytesAt(remindMetaPath) == metaBeforeContinue,
+                  "U8 继续用全局那个 Java 时，没有往实例里写 javaPath 覆盖");
+            check(globalJavaSettings().value(QStringLiteral("Path")).toString() == fake8Exe,
+                  "U8 继续用全局那个 Java 时，全局设置保持原值",
+                  globalJavaSettings().value(QStringLiteral("Path")).toString());
+        }
+        {
+            writeRemindMeta(QByteArrayLiteral("{\"autoMemory\":true}"));
+            {
+                GlobalJavaSettings seed;
+                seed.setAutoSelectJava(false);
+                seed.setJavaPath(fake8Exe);
+                seed.setWarnVersionMismatch(true);
+                seed.save();
+            }
+            MainWindow w;
+            prepare(w);
+            const QByteArray metaBeforeMatch = readBytesAt(remindMetaPath);
+            answerJavaMismatchDialog(JavaMismatchDialog::useMatchingButtonName(), false);
+            QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+            QApplication::processEvents();
+            check(g_mismatchLabel.contains(QStringLiteral("全局设置的 Java")),
+                  "U8 「改用匹配的 Java」也先弹同一个框", g_mismatchLabel);
+            check(globalJavaSettings().value(QStringLiteral("Path")).toString() == fake17Exe,
+                  "U8 改用匹配的 Java：挑中的路径写回全局那一层",
+                  globalJavaSettings().value(QStringLiteral("Path")).toString());
+            check(readBytesAt(remindMetaPath) == metaBeforeMatch,
+                  "U8 改用匹配的 Java：没有给实例凭空加一条 javaPath 覆盖");
+            answerJavaMismatchDialog(JavaMismatchDialog::continueButtonName(), false);
+            QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+            QApplication::processEvents();
+            check(g_mismatchLabel.isEmpty(), "U8 全局 Java 换过来之后再启动就不问了（版本已经对上）",
+                  g_mismatchLabel);
+        }
+        {
+            // 全局开着自动挑选：不拦也不弹框 —— 那一档本来就会自己挑一个匹配的。
+            writeRemindMeta(QByteArrayLiteral("{\"autoMemory\":true}"));
+            {
+                GlobalJavaSettings seed;
+                seed.setAutoSelectJava(true);
+                seed.setJavaPath(fake8Exe);
+                seed.setWarnVersionMismatch(true);
+                seed.save();
+            }
+            MainWindow w;
+            prepare(w);
+            answerJavaMismatchDialog(JavaMismatchDialog::continueButtonName(), false);
+            QMetaObject::invokeMethod(&w, "onStartButtonClicked", Qt::DirectConnection);
+            QApplication::processEvents();
+            check(g_mismatchLabel.isEmpty(),
+                  "U8 全局自动挑选开着就不弹三岔口框（自己会挑一个匹配的）", g_mismatchLabel);
+            check(globalJavaSettings().value(QStringLiteral("Path")).toString() == fake17Exe,
+                  "U8 自动挑中的那条路径写回全局",
+                  globalJavaSettings().value(QStringLiteral("Path")).toString());
+        }
+
         // 收拾：假运行时和专用实例都不能留在沙盒里 —— 后者会被后面 O 节数进"沙盒里有
         // 几个版本"，前者会让**下一次跑**的 scanLocalJavaVersions() 多出两个候选。
         QDir(javaDir + QStringLiteral("/fake8")).removeRecursively();

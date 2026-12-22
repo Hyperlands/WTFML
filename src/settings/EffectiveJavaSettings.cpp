@@ -75,7 +75,18 @@ QString normalizeJavaGarbageCollector(const QString &mode) {
 
 QStringList javaGarbageCollectorJvmArgs(const QString &mode, int javaMajorVersion) {
     const QString key = normalizeJavaGarbageCollector(mode);
-    if (key == QLatin1String("g1")) return {QStringLiteral("-XX:+UseG1GC")};
+    if (key == QLatin1String("g1")) {
+        // JDK 25 的 G1 新特性「按时间回收已提交堆」（`G1UseTimeBasedHeapSizing`，25.0.0 引入）
+        // 在空闲评估时会在 WatcherThread 上踩 free list 断言崩掉（`g1HeapRegionManager`，
+        // 25.0.3 修）。默认档位就是 g1，而匹配到 Java 25 的用户多半是新装的 25.0.x ——
+        // 用诊断参数把这一项关掉，不替用户换回收器（换成 ZGC 会改掉他选的档 / 默认档）。
+        // 只在主版本 25 上加：别的 JDK 没有这个参数，发出去就是 Unrecognized VM option 秒退。
+        if (javaMajorVersion == 25) {
+            return {QStringLiteral("-XX:+UseG1GC"), QStringLiteral("-XX:+UnlockDiagnosticVMOptions"),
+                    QStringLiteral("-XX:-G1UseTimeBasedHeapSizing")};
+        }
+        return {QStringLiteral("-XX:+UseG1GC")};
+    }
     if (key == QLatin1String("parallel")) return {QStringLiteral("-XX:+UseParallelGC")};
     if (key == QLatin1String("serial")) return {QStringLiteral("-XX:+UseSerialGC")};
     if (key == QLatin1String("zgc")) {

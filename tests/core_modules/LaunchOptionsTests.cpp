@@ -462,6 +462,46 @@ void runLaunchOptionsTests(const QString &sandbox) {
                       .arg(countFlag(args, QStringLiteral("-XX:+UseZGC"))));
         }
 
+        // ---- (h) Java 25 的 G1 兜底：默认档位仍是 g1，但在 25 上关掉那个会崩的特性 ----
+        // JDK 25 的「按时间回收已提交堆」在空闲评估时有已知崩溃（g1HeapRegionManager 断言）。
+        // 版本自己声明了 GC（26.x 的 ZGC）时走 (g)；没有声明的老版本配 Java 25 时靠这两个参数，
+        // 且只在主版本 25 上加（别的 JDK 没有这个选项，发出去会 Unrecognized VM option）。
+        {
+            const QJsonObject plain = loadJson(metaDir + "/1.19.json");
+            const QStringList on25 = launcher.generateJvmArguments(
+                QString(), QStringLiteral("1.19"), QStringLiteral("1"), plain, jvm, true, 25);
+            check(on25.contains(QStringLiteral("-XX:+UseG1GC")) &&
+                      on25.contains(QStringLiteral("-XX:-G1UseTimeBasedHeapSizing")) &&
+                      on25.contains(QStringLiteral("-XX:+UnlockDiagnosticVMOptions")),
+                  "ZD4 Java 25 + G1 会带上关掉「按时间回收已提交堆」的诊断参数",
+                  on25.join(QLatin1Char(' ')));
+            const QStringList on21 = launcher.generateJvmArguments(
+                QString(), QStringLiteral("1.19"), QStringLiteral("1"), plain, jvm, true, 21);
+            check(!on21.contains(QStringLiteral("-XX:-G1UseTimeBasedHeapSizing")) &&
+                      on21.contains(QStringLiteral("-XX:+UseG1GC")),
+                  "ZD4 Java 21 的 G1 不带那条参数（那个 JDK 不认识它）",
+                  on21.join(QLatin1Char(' ')));
+        }
+        {
+            // 版本自己声明了 GC + 也用 UnlockDiagnosticVMOptions（26.3 就是）：撤掉我们的
+            // G1 那一串时，版本那份「解锁」不能被一起删掉，否则它的其它诊断参数会起不来。
+            QJsonObject withDefaults = loadJson(metaDir + "/1.19.json");
+            QJsonObject arguments = withDefaults.value(QStringLiteral("arguments")).toObject();
+            arguments[QStringLiteral("default-user-jvm")] = QJsonArray{
+                QJsonObject{{QStringLiteral("value"),
+                             QJsonArray{QStringLiteral("-XX:+UnlockDiagnosticVMOptions"),
+                                        QStringLiteral("-XX:+UseZGC")}}}};
+            withDefaults[QStringLiteral("arguments")] = arguments;
+            const QStringList args = launcher.generateJvmArguments(
+                QString(), QStringLiteral("1.19"), QStringLiteral("1"), withDefaults, jvm, true, 25);
+            check(args.contains(QStringLiteral("-XX:+UseZGC")) &&
+                      args.contains(QStringLiteral("-XX:+UnlockDiagnosticVMOptions")) &&
+                      !args.contains(QStringLiteral("-XX:+UseG1GC")) &&
+                      !args.contains(QStringLiteral("-XX:-G1UseTimeBasedHeapSizing")),
+                  "ZD4 版本声明了 GC 时撤掉整个 G1 兜底，但保留版本自己的 UnlockDiagnosticVMOptions",
+                  args.join(QLatin1Char(' ')));
+        }
+
         // ---- (f) 那两个 resolution_* 占位符真的是填进去的 ----
         // LauncherManager 里填它们是为了**万一**有版本的 minecraftArguments 直接写着
         // `${resolution_width}`（那种拼法见过）：留一个没替换的 ${...} 在命令行上，

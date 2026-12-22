@@ -17891,6 +17891,14 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>启动「%1」时，全局设置的 Java 是 %2，此版本需要 Java %3。
+
+版本不兼容可能导致启动失败。建议切换到支持的 Java 版本。
+
+%4</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>仍使用此 Java 启动</source>
             <translation type="unfinished"></translation>
         </message>
@@ -17903,7 +17911,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>暂不启动，可先安装该 Java 或修改实例设置。</source>
+            <source>暂不启动，可先安装该 Java 或修改 Java 设置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18323,24 +18331,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Java 版本不匹配：当前 %1（主版本 %2），此版本需要 Java %3</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Java 版本不匹配</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前使用的 Java 是 %1（主版本 %2），而此版本需要 Java %3。
-
-请在「设置 → Java」里换一个匹配的运行时，或在「实例设置…」里给这个实例指定 Java %3。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Java 版本不匹配（需要 Java %1）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>无法获取所需的 Java 运行时环境：版本 %1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -18484,6 +18474,10 @@ Minecraft %2 / %3 %4</source>
             <source>启动前检查未通过，游戏无法启动：
 
 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已把全局 Java 换成 %1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21071,6 +21065,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>已取消启动：「%1」指定的是 Java %2，而此版本要求 Java %3。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消启动：全局设置的 Java 是 %2，而此版本要求 Java %3。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35157,7 +35155,19 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法连接服务端后台控制台。</source>
+            <source>无法连接服务端后台控制台（%1）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话进程不在</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法连接服务端后台控制台（%1），仍在重试；必要时可强制结束服务端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原因未知</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35174,6 +35184,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>%1：已请求正常停止（保存存档限时 %2 秒）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1：无法连接后台控制台，按进程树结束服务端（PID %2）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
