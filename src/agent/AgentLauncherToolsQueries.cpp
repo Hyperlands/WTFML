@@ -378,10 +378,10 @@ AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &
             continue;
         }
         targets.append(QJsonObject{
-            {QStringLiteral("id"), target.value(QStringLiteral("id"))},
-            {QStringLiteral("gameVersion"), target.value(QStringLiteral("gameVersion"))},
-            {QStringLiteral("loaderName"), target.value(QStringLiteral("loaderName"))},
-            {QStringLiteral("compatibility"), target.value(QStringLiteral("compatibility"))}});
+            {QStringLiteral("id"), target.value(QStringLiteral("id")).toString()},
+            {QStringLiteral("gameVersion"), target.value(QStringLiteral("gameVersion")).toString()},
+            {QStringLiteral("loaderName"), target.value(QStringLiteral("loaderName")).toString()},
+            {QStringLiteral("compatibility"), target.value(QStringLiteral("compatibility")).toString()}});
     }
     if (!targetId.isEmpty() && !found) {
         return errorResult(Agent::ErrorKind::ToolError,
