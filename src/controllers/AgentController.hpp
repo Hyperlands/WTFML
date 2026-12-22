@@ -410,6 +410,9 @@ private:
     QString resumeBriefing() const;
     /// 已经在办的事务 id 与它登记的工作区，从 `AgentRepairTransactionStore` 现查（不用状态副本）。
     QPair<QString, QString> liveTransaction() const;
+    /// 孤儿事务给模型的一行提示（别的会话留下的活动事务，或工作区登记已失效的那一个）；
+    /// 固定英文，只进用户消息的 `modelContext`。没有就回空串。
+    QString orphanTransactionNotice() const;
     /// 本处置的事务 {transactionId, workspaceId}：任务状态里那个 id，active 且实例对得上才回值。
     QPair<QString, QString> incidentTransaction() const;
     /// 压缩时刻注入摘要前缀的程序状态块（#300）：实例、事务、计划、写入流水、证据与封口签名。

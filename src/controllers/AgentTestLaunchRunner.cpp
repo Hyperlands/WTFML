@@ -599,6 +599,16 @@ void AgentTestLaunchRunner::finishAll(const QString &problem) {
     }
     m_store.updateStatus(m_workspaceId, summary.ok ? QStringLiteral("done")
                                                    : QStringLiteral("failed"));
+    // 临时工作区（这次调用自己建的、没给 workspaceId）用完即删：只删物理目录，登记与
+    // `logsDir` 下的运行日志留着，模型还能凭 `logArtifactId` / `logRefs` 读那一次启动的日志。
+    // 有事务绑定的工作区、或显式 keepWorkspace 时照旧留着。
+    if (m_ephemeral && !m_options.keepWorkspace && !m_workspaceId.isEmpty()) {
+        QString cleanupProblem;
+        if (m_store.removeWorkspaceTree(m_workspaceId, &cleanupProblem)) {
+            summary.workspaceKept = false;
+            m_store.updateStatus(m_workspaceId, QStringLiteral("cleaned"), nullptr);
+        }
+    }
     m_active = false;
     const AgentLaunchHost::Completion done = m_done;
     m_done = {};

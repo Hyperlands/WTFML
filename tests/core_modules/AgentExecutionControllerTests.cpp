@@ -488,6 +488,28 @@ void runAgentExecutionControllerTests() {
               "缺上下文：补齐之后同一调用真的执行了", second.summary);
     }
 
+    // ---------------------------------------------------------------- 原地重试类失败不立即封口
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+
+        const Agent::ToolCall call = callFor(
+            QStringLiteral("repair.begin"),
+            {{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}});
+        inner.failureCode = QStringLiteral("transaction_conflict");
+        controller.invoke(call);
+        controller.invoke(call);
+        check(inner.invokes == 2,
+              "原地重试：事务冲突不封口，同一步可以原样重发", QString::number(inner.invokes));
+        controller.invoke(call);
+        check(inner.invokes == 3, "原地重试：第三次仍然执行", QString::number(inner.invokes));
+        const AgentToolResult sealed = controller.invoke(call);
+        check(inner.invokes == 3 && sealed.summary.contains(QStringLiteral("不再执行")),
+              "原地重试：次数用完才封口", sealed.summary);
+    }
+
     // ---------------------------------------------------------------- 计划获批解除封口
     {
         FakeInnerEngine inner;
@@ -501,7 +523,7 @@ void runAgentExecutionControllerTests() {
         const Agent::ToolCall begin = callFor(
             QStringLiteral("repair.begin"),
             {{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}});
-        inner.failureCode = QStringLiteral("transaction_conflict");
+        inner.failureCode = QStringLiteral("not_found");
         controller.invoke(begin);
         const AgentToolResult sealed = controller.invoke(begin);
         check(inner.invokes == 1 && sealed.summary.contains(QStringLiteral("不再执行")),
@@ -582,7 +604,7 @@ void runAgentExecutionControllerTests() {
             QStringLiteral("fs.write"),
             QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
                         {QStringLiteral("content"), QStringLiteral("body")}});
-        inner.failureCode = QStringLiteral("transaction_conflict");
+        inner.failureCode = QStringLiteral("not_found");
         const AgentToolResult failed = controller.invoke(write);
         check(failed.status == AgentToolResult::Status::Error,
               "封口签名：写回不可重试的错", failed.summary);
@@ -597,7 +619,7 @@ void runAgentExecutionControllerTests() {
                       QStringLiteral("invalid_arguments") &&
                   again.data.value(QStringLiteral("planStep")).toInt() == 2 &&
                   again.data.value(QStringLiteral("previousErrorCode")).toString() ==
-                      QStringLiteral("transaction_conflict"),
+                      QStringLiteral("not_found"),
               "封口签名：参数被计划改写过时封模型原始那一发，并带回上一次的错误码",
               again.summary);
 
@@ -2106,7 +2128,7 @@ void runAgentExecutionControllerTests() {
 
         // 封口签名：不可重试的错记一条，状态块里要能看见。
         inner.extraData = {};
-        inner.failureCode = QStringLiteral("transaction_conflict");
+        inner.failureCode = QStringLiteral("not_found");
         controller.invoke(callFor(QStringLiteral("resources.install"),
                                   {{QStringLiteral("kind"), QStringLiteral("mod")},
                                    {QStringLiteral("projectId"), QStringLiteral("sodium")}}));

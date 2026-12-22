@@ -74,6 +74,8 @@ private:
     AgentToolResult handleDiff(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleVerify(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleFinish(const Agent::ToolCall &call, const AgentToolContext &context);
+    /// `repair.recover`：处理别的会话留下的活动事务（rollback 结束草稿 / adopt 绑到当前会话）。
+    AgentToolResult handleRecover(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleStatus(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult approvalRequired(const Pending &pending);
     void finishVerification(const Agent::ToolCall &call, const AgentTestLaunchSummary &summary);

@@ -75,6 +75,13 @@ AgentToolSpec spec(const QString &name, const QString &displayName, const QStrin
     return AgentToolSpec{name, displayName, description, risk, schema};
 }
 
+/// 工作区登记读不出来（或路径不在登记目录下）时并上出路：先看事务状态，再按需恢复或认领。
+AgentToolResult withWorkspaceRecoveryHint(AgentToolResult result) {
+    const QJsonObject hint = AgentWorkspaceStore::registrationRecoveryHint();
+    for (auto it = hint.begin(); it != hint.end(); ++it) result.data.insert(it.key(), it.value());
+    return result;
+}
+
 }  // namespace
 
 QList<AgentToolSpec> AgentModToolEngine::specs() {
@@ -863,9 +870,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         AgentWorkspaceStore workspaces;
         AgentWorkspaceRecord workspace;
         if (!workspaces.load(workspaceId, &workspace, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError,
+            return withWorkspaceRecoveryHint(errorResult(Agent::ErrorKind::ToolError,
                                problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "没有这个工作区。") : problem,  // i18n-ignore
-                               QStringLiteral("not_found"));
+                               QStringLiteral("not_found")));
         }
         if (workspace.sourceInstanceId != context.instanceId) {
             return errorResult(Agent::ErrorKind::ToolError,
@@ -874,9 +881,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         }
         const QString root = QDir(workspaces.workspacesRoot()).absolutePath();
         if (!QDir::cleanPath(workspace.rootPath).startsWith(root + QLatin1Char('/'))) {
-            return errorResult(Agent::ErrorKind::ToolError,
+            return withWorkspaceRecoveryHint(errorResult(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentModToolEngine", "工作区路径不在登记目录下，拒绝执行。"),  // i18n-ignore
-                               QStringLiteral("permission_denied"));
+                               QStringLiteral("permission_denied")));
         }
         AgentRepairTransactionStore transactions;
         AgentRepairTransactionRecord record;
@@ -956,9 +963,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         AgentWorkspaceStore workspaces;
         AgentWorkspaceRecord workspace;
         if (!workspaces.load(workspaceId, &workspace, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError,
+            return withWorkspaceRecoveryHint(errorResult(Agent::ErrorKind::ToolError,
                                problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "没有这个工作区。") : problem,
-                               QStringLiteral("not_found"));
+                               QStringLiteral("not_found")));
         }
         if (workspace.sourceInstanceId != context.instanceId) {
             return errorResult(Agent::ErrorKind::ToolError,
@@ -967,9 +974,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         }
         const QString root = QDir(workspaces.workspacesRoot()).absolutePath();
         if (!QDir::cleanPath(workspace.rootPath).startsWith(root + QLatin1Char('/'))) {
-            return errorResult(Agent::ErrorKind::ToolError,
+            return withWorkspaceRecoveryHint(errorResult(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentModToolEngine", "工作区路径不在登记目录下，拒绝写入。"),
-                               QStringLiteral("permission_denied"));
+                               QStringLiteral("permission_denied")));
         }
         AgentRepairTransactionStore transactions;
         AgentRepairTransactionRecord record;

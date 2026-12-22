@@ -95,6 +95,15 @@ void runAgentTestLaunchTests() {
     check(options.milestone == QStringLiteral("world_loaded") && options.expectCrash,
           "测试启动：枚举参数生效");
     check(options.quickPlayWorld == QStringLiteral("TestWorld"), "测试启动：世界名生效");
+    check(!options.keepWorkspace, "测试启动：默认不留临时工作区");
+    check(AgentTestLaunchToolEngine::parseOptions(
+              QJsonObject{{QStringLiteral("keepWorkspace"), true}}, &options, &problem) &&
+              options.keepWorkspace,
+          "测试启动：keepWorkspace 生效", problem);
+    check(!AgentTestLaunchToolEngine::parseOptions(
+              QJsonObject{{QStringLiteral("keepWorkspace"), QStringLiteral("yes")}}, &options,
+              &problem),
+          "测试启动：keepWorkspace 必须是布尔值");
 
     check(!AgentTestLaunchToolEngine::parseOptions(
               QJsonObject{{QStringLiteral("timeoutSeconds"), 0}}, &options, &problem),

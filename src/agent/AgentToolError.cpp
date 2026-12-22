@@ -132,6 +132,18 @@ bool isTerminal(const AgentToolResult &result) {
     return describe(result).terminal;
 }
 
+bool isRetryableStepFailure(const AgentToolResult &result) {
+    if (result.status == AgentToolResult::Status::Ok ||
+        result.status == AgentToolResult::Status::Pending ||
+        result.status == AgentToolResult::Status::ApprovalRequired) {
+        return false;
+    }
+    // 工作区登记读不出来（登记与 id 不匹配、登记被删）：先看事务状态、恢复或认领，再重发这一步。
+    if (result.data.value(QStringLiteral("workspaceRegistrationInvalid")).toBool()) return true;
+    const Code code = classify(result);
+    return code == Code::TransactionConflict || code == Code::NetworkError || code == Code::Timeout;
+}
+
 void annotate(AgentToolResult *result) {
     if (result == nullptr) return;
     if (result->status == AgentToolResult::Status::Ok ||
