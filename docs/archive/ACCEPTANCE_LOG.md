@@ -530,3 +530,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 
 2026-12-22｜三件一起修：后台会话连接健壮性（重试换 socket、5 秒报因并放开强杀、按 host PID 收进程树、未确认时停止也起宽限计时）；Java 版本不符两条路并成一个三岔口框（实例钉的与全局手动档同框，正文分来源，改用匹配只写回钉住的那一层）；Java 25 + G1 追加关掉「按时间回收已提交堆」的诊断参数｜core-launch、main-window、instance-upgrade、ui 全过，check-i18n / 文档链接 PASS｜26.x 版本自己声明的 GC（default-user-jvm）仍优先；全局自动档不拦。
 2026-12-22｜放宽提示词字节预算并让守卫从常量读：core 4→6 KB、单个 skill 8→10 KB、常驻组合 6→8 KB，check-agent-release.ps1 改为从 AgentPromptLibrary.cpp 读这三个常量，占用到九成打警告不判失败｜core-agent、runner 五项（含 wtfml.agent-release）6/6 通过，check-i18n / check-repo-layout / check-doc-links / check-surface-registry PASS；临时把 crash-rescue.md 垫到 9771 字节验到警告、垫到 10612 字节验到失败（退出码 1），随后还原｜预算原先在 C++、守卫脚本和文档里各写一份，改一处会漏另两处，现在只有常量一处；crash-rescue 与 repair-plan 原本各只剩 22 与 9 字节余量，放宽后约八成占用。
+
+2026-12-22｜托管服务端停服后底栏进程数不落回（isRunning 改按状态、退出帧重算）；Fabric API 列表点「刷新」时被拒掉的旧请求答复不再把新那一行闪成「获取失败」（请求代数守卫）｜core-launch、main-window（含 AH6b2 / T46.18）、i18n、文档链接、布局全过｜真机 v0.7.1-W1 上「2」徽标 vs 面板一行 的复现记录。

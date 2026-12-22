@@ -15,6 +15,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QMap>
+#include <QHash>
 #include <utility>
 #include <QPointer>
 #include <QTimer>
@@ -36,6 +37,10 @@ public:
                     [this](const QString &key, const QList<ResourceCatalog::VersionEntry> &list, const QString &problem) {
                 // 安装页、资源页那几把钥匙和换了游戏版本之后才回来的旧回复一律不认。
                 if (m_apiGame.isEmpty() || key != FabricApi::serverRequestKey(m_apiGame)) return;
+                // 点「刷新」时旧那一趟已经被换掉（`fetchVersions` 同一个键只认最后一发），但它
+                // 的答复可能**抢在新那一发前面**落下来（拒掉 / 超时）。不把那一份算数 ——
+                // 否则新请求还没回，这一行就先闪一下「获取失败」或把旧列表摆回来。
+                if (m_apiEpoch != m_apiRequestEpoch.value(m_apiGame, 0)) return;
                 m_apiVersions = problem.isEmpty() ? list : QList<ResourceCatalog::VersionEntry>();
                 m_apiState = !problem.isEmpty() ? FabricApiState::Failed
                              : list.isEmpty()   ? FabricApiState::Empty
@@ -268,6 +273,8 @@ private:
         m_apiState = game.isEmpty() || m_store == nullptr ? FabricApiState::Empty : FabricApiState::Fetching;
         pushFabricApi();
         if (m_apiState != FabricApiState::Fetching) return;
+        m_apiEpoch += 1;
+        m_apiRequestEpoch.insert(game, m_apiEpoch);
         // 和安装页同一条路：官方失败自动改走 MCIM（见 ResourceStore::startResourceGet）。
         m_store->fetchVersions(FabricApi::serverRequestKey(game), FabricApi::modrinthProjectId(),
                                ResourceCatalog::Source::Modrinth, game, QStringLiteral("fabric"));
@@ -349,6 +356,10 @@ private:
     QList<ResourceCatalog::VersionEntry> m_apiVersions;
     /// 那一行现在这份列表是哪个游戏版本的（空 = 还没问过）。
     QString m_apiGame;
+    /// Fabric API 列表请求的代数：每发一次新请求 +1，按游戏版本记；`versionsFinished`
+    /// 只认和当前代数一样的答复（同一键的旧请求被换掉之后那一发不算数）。
+    int m_apiEpoch = 0;
+    QHash<QString, int> m_apiRequestEpoch;
     QNetworkAccessManager *m_network;
     QPointer<RequestBudget::ControlGet> m_request;
     QHash<QString, QStringList> m_cache;

@@ -51,7 +51,15 @@ ServerProcess::~ServerProcess() {
 }
 
 bool ServerProcess::isRunning() const {
-    if (m_hostSocket) return true;
+    if (m_hostSocket) {
+        // 托管会话里"通道还连着"不等于"进程还在跑"：后台 host 先发 `state` 帧（服务端
+        // 已经停了 / 崩了），退出帧紧跟在后。只认 socket 的话，那一下它还当"在跑" ——
+        // 底栏的进程数就停在了旧的那个数上（服务端停了还写着「2 个进程运行中」）。
+        // 判据按状态来，和下面非托管那一路（QProcess 状态）是同一句话：进程还在不在。
+        return m_status == ServerModel::Status::Starting ||
+               m_status == ServerModel::Status::Running ||
+               m_status == ServerModel::Status::Stopping;
+    }
     return m_process != nullptr && m_process->state() != QProcess::NotRunning;
 }
 

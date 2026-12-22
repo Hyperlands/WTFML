@@ -406,6 +406,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
   - 支持「下载所有缺少的 Java」与逐行下载，可选下载来源：Temurin（Adoptium，默认）、Azul Zulu、GraalVM CE、Oracle GraalVM（EE）；运行时统一装到启动器目录的 `WTFML/java/<主版本>`，先核对官方 SHA-256 并通过受限 zip 解压到临时目录、校验主版本通过后再替换旧目录。GraalVM 来源只提供 17 / 21 / 25，其他主版本按钮置灰且批量下载跳过。
   - 启动设置「高级 → JVM 参数」提供垃圾回收器下拉框：G1GC（默认）、ZGC、ShenandoahGC、ParallelGC、SerialGC、由 JVM 决定；选择存 `Java/GcMode`，ZGC 在低于 Java 15、ShenandoahGC 在低于 Java 17 时跳过。全局额外参数默认空，排在回收器参数之后，实例追加参数排在最后。
 - 版本 JSON 自己声明的 GC（`arguments.default-user-jvm`，26.x 的 ZGC）优先于启动器档位；不认 `os.versionRange` 或不读 `default-user-jvm` 时 26.x 会落回 G1，而 JDK 25 的 G1「按时间回收已提交堆」在空闲评估时有已知崩溃——所以主版本 25 且用 G1 时会追加 `-XX:+UnlockDiagnosticVMOptions -XX:-G1UseTimeBasedHeapSizing` 关掉那个特性（不替用户换回收器）。
+- 托管会话里「在跑」以服务端状态为准（启动中 / 运行中 / 停止中），不是通道还连着；停服退出帧到了就重算底栏进程数（不会停在旧的那一个数上）。
 - 启动前 Java 版本不符：实例钉的 Java 与跟随全局（全局手动档）走同一个三选一框（仍使用此 Java 启动 / 改用匹配的 Java 启动 / 取消），后者的正文说明 Java 来自全局设置；跟随全局且自动选择开着时不问。总闸关掉或实例勾了不再提醒时照那个 Java 启动。改用匹配的 Java 只会写回钉住它的那一层（实例覆盖写实例，全局写全局）。
 - **内存**：
   - 手动分配：调节 `MemorySlider` 或数字框，数值直接对应 `-Xmx`，`-Xms` 由启动器结合策略维护；

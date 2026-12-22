@@ -282,6 +282,9 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
     m_owner.updateServerRow(serverId);
     m_owner.updateServerConsole();
     m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
+    // 退出帧到的时候状态多半已经翻成"已停止"了（`setStatus` 同值早退、不发信号），
+    // 底栏那份进程数不能指望那次状态变化去重算 —— 这里补一发。
+    m_owner.updateBottomBarRunState();
     if (exitCode == 0 && !zeroStartupFailure) {
         m_owner.appendLog(MainWindow::tr("%1 已退出。").arg(shown));
         return;
