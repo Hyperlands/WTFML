@@ -138,9 +138,17 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     m_retry->setObjectName(QStringLiteral("agentRetryButton"));
     m_retry->hide();
     footer->addWidget(m_retry);
+    // 流中断后接着写：不丢已收到的正文，也不重放已经跑完的工具调用。
+    m_continue = new QPushButton(tr("继续"), this);
+    m_continue->setObjectName(QStringLiteral("agentContinueButton"));
+    m_continue->hide();
+    footer->addWidget(m_continue);
     layout->addLayout(footer);
     connect(m_retry, &QPushButton::clicked, this, [this] {
         emit retryRequested(m_message.id);
+    });
+    connect(m_continue, &QPushButton::clicked, this, [this] {
+        emit continueRequested(m_message.id);
     });
 
     refresh();
@@ -296,6 +304,9 @@ void AgentMessageView::refresh() {
     const bool canRetry = !user && (m_message.status == AgentView::MessageStatus::Error ||
                                     m_message.status == AgentView::MessageStatus::Interrupted);
     m_retry->setVisible(canRetry);
+    // 「继续」只给「流中断、且已经收到一段正文」的那一条：没有正文可接就只能重试。
+    m_continue->setVisible(!user && m_message.status == AgentView::MessageStatus::Interrupted &&
+                           !m_message.content.trimmed().isEmpty());
 }
 
 void AgentMessageView::paintEvent(QPaintEvent *) {

@@ -45,6 +45,7 @@ QJsonObject AgentSessionMeta::toJson() const {
         {QStringLiteral("policyVersion"), policyVersion},
         {QStringLiteral("toolCalls"), toolCalls},
         {QStringLiteral("lastTurnState"), lastTurnState},
+        {QStringLiteral("unfinished"), unfinished},
         {QStringLiteral("deletionState"), deletionState},
     };
     if (instanceLock.isValid()) {
@@ -79,6 +80,7 @@ AgentSessionMeta AgentSessionMeta::fromJson(const QJsonObject &object) {
     meta.toolCalls = object.value(QStringLiteral("toolCalls")).toInt(0);
     meta.lastTurnState =
         object.value(QStringLiteral("lastTurnState")).toString(QStringLiteral("complete"));
+    meta.unfinished = object.value(QStringLiteral("unfinished")).toBool(false);
     meta.deletionState =
         object.value(QStringLiteral("deletionState")).toString(QStringLiteral("none"));
     return meta;

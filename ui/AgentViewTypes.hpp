@@ -57,6 +57,8 @@ struct SessionMeta {
     bool pinned = false;
     bool encrypted = false;
     bool corrupt = false;
+    /// 还有没提交也没回滚的修复事务：列表里标「未收尾」。
+    bool unfinished = false;
 
     bool isValid() const { return !id.isEmpty(); }
 };
