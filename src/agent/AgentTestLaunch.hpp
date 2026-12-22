@@ -50,6 +50,12 @@ struct AgentTestLaunchRunResult {
     QString failureSummary;
     /// 失败信号列表，每项 `{kind, headline, exceptionType, missingPaths[], excerpt}`。
     QJsonArray failureSignals;
+    /// 环境噪音（authlib 401/403、DNS 与连接超时、模组更新检查失败、`Can't ping`）：
+    /// 不否决这一轮，也不进 `failureSummary`。
+    QJsonArray nonFatalSignals;
+    /// 跑之前工作区里就有的崩溃报告与 hs_err 文件名（按大小与修改时间认的基线）：
+    /// 列出它们是为了让模型看得见「这份报告不是本次运行产生的」。
+    QStringList preExistingCrashFiles;
 };
 
 /// 测试启动日志合并（纯函数，便于单测）：以 `[stdout]/[stderr]` 捕获日志为主，

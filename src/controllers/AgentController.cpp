@@ -200,6 +200,10 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_playTools->setPermissionMode(m_permissionMode);
     // 平台查询的会话放行按会话记：会话换了就得重新确认。
     m_playTools->setSessionKeyProvider([this] { return m_session.meta.id; });
+    // `play.instances` 默认那档要点名会话锁定的实例：现查会话，不留副本。
+    m_playTools->setLockedInstanceIdProvider([this] {
+        return m_session.meta.instanceLock.clientId();
+    });
     // #317：Auto-safe 授权器由权限档驱动（auto / full 常开，继续负责事务绑定与 audit.json 审计）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
     // 事务工具读同一份授权：开关状态只有一个来源，验证失败自动回滚也看它。

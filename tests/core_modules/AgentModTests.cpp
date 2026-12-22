@@ -2427,26 +2427,32 @@ version="1.0.0"
         const QJsonObject first = versions.at(0).toObject();
         check(first.value(QStringLiteral("versionId")).toString() == QStringLiteral("ver-2"),
               "模组工具：版本 id 原样给出");
-        const QJsonObject file = first.value(QStringLiteral("files")).toArray().at(0).toObject();
-        check(!file.contains(QStringLiteral("url")),
+        // A5：一行只留挑版本要用的六格；文件清单与依赖清单不再整份进上下文。
+        QStringList rowKeys = first.keys();
+        rowKeys.sort();
+        check(rowKeys == QStringList({QStringLiteral("datePublished"),
+                                      QStringLiteral("gameVersions"), QStringLiteral("loaders"),
+                                      QStringLiteral("sha1"), QStringLiteral("versionId"),
+                                      QStringLiteral("versionNumber")}),
+              "A5：版本行只留 versionId/版本号/支持版本/加载器/发布日期/sha1",
+              rowKeys.join(QLatin1Char(',')));
+        check(!QString::fromUtf8(QJsonDocument(versions).toJson(QJsonDocument::Compact))
+                   .contains(QStringLiteral("url")),
               "★★★★ 版本列表**不返回下载地址**（地址只在 installFix 里本地解析）");
-        check(file.value(QStringLiteral("primary")).toBool() &&
-                  !file.value(QStringLiteral("sha1")).toString().isEmpty(),
-              "模组工具：文件带主文件标记与哈希");
-        const QJsonObject dep = first.value(QStringLiteral("dependencies")).toArray().at(0).toObject();
-        check(dep.value(QStringLiteral("dependencyType")).toString() == QStringLiteral("required"),
-              "模组工具：依赖带类型");
+        check(first.value(QStringLiteral("sha1")).toString() ==
+                  QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+              "A5：主文件哈希提到行顶层", first.value(QStringLiteral("sha1")).toString());
 
         const int fetched = modHost.versionListCalls;
         const AgentToolResult cached = engine.invoke(callFor(
             QStringLiteral("mods.listVersions"),
             QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-example")},
                         {QStringLiteral("limit"), 1},
-                        {QStringLiteral("cursor"), QStringLiteral("1")}}));
+                        {QStringLiteral("offset"), 1}}));
         check(cached.status == AgentToolResult::Status::Ok &&
                   cached.data.value(QStringLiteral("versions")).toArray().isEmpty() &&
                   modHost.versionListCalls == fetched,
-              "模组工具：同一项目改变 limit 或 cursor 直接从缓存分页", cached.summary);
+              "模组工具：同一项目改变 limit 或 offset 直接从缓存分页", cached.summary);
 
         // CurseForge 来源：请求带上 source，结果回显 source，缓存按来源分开。
         modHost.versionList = QJsonArray{

@@ -595,7 +595,10 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
     list.append(AgentToolSpec{
         QStringLiteral("artifact.search"), QCoreApplication::translate("AgentToolRegistry", "检索模型 artifact"),
         QStringLiteral("在本会话模型可读 artifact 内按关键词检索命中行、字符偏移与上下文；"  // i18n-ignore
-                       "比从头分页 artifact.read 快，定位后可用返回 offset 精确读取。"),  // i18n-ignore
+                       "相邻命中并成一段，单次结果受 maxChars（默认 8000）约束，"  // i18n-ignore
+                       "放不下时 truncated=true 并给 nextOffset（接着读用 artifact.read 按它定位，"  // i18n-ignore
+                       "本工具不收 offset，重搜一遍还是同一页）；比从头分页 artifact.read 快，"  // i18n-ignore
+                       "定位后可用返回 offset 精确读取。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("artifactId"), QStringLiteral("query")},
                      {{QStringLiteral("artifactId"),
@@ -613,6 +616,10 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("minimum"), 0},
                                    {QStringLiteral("maximum"), 10}}},
+                      {QStringLiteral("maxChars"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1000},
+                                   {QStringLiteral("maximum"), 32000}}},
                       {QStringLiteral("caseSensitive"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}})});
     return list;

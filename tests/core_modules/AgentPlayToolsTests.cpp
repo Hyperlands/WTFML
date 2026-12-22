@@ -334,12 +334,57 @@ void runAgentPlayToolsTests() {
         delivered.append(result);
     });
 
-    // play.instances：不含路径、有条数上限、自动外发。
+    // play.instances：默认那档只回锁定实例、最近 5 个与收藏；detail=full 才是整份清单。
     host.rowCount = 250;
-    const AgentToolResult instances = engine.invoke(callFor(QStringLiteral("play.instances")));
+    engine.setLockedInstanceIdProvider([] { return QStringLiteral("inst-9"); });
+    const AgentToolResult slim = engine.invoke(callFor(QStringLiteral("play.instances")));
+    check(slim.status == AgentToolResult::Status::Ok, "启动游戏：列实例成功", slim.summary);
+    check(slim.data.value(QStringLiteral("detail")).toString() == QStringLiteral("summary") &&
+              slim.data.value(QStringLiteral("total")).toInt() == 250 &&
+              slim.data.value(QStringLiteral("count")).toInt() == 7 &&
+              slim.data.value(QStringLiteral("truncated")).toBool() &&
+              slim.data.value(QStringLiteral("lockedInstanceId")).toString() ==
+                  QStringLiteral("inst-9"),
+          "启动游戏：默认只回锁定实例、最近 5 个与收藏（250 个实例只列 7 个）",
+          slim.summary);
+    QStringList slimIds;
+    for (const QJsonValue &value : slim.data.value(QStringLiteral("instances")).toArray()) {
+        slimIds.append(value.toObject().value(QStringLiteral("id")).toString());
+    }
+    check(slimIds.contains(QStringLiteral("inst-9")) &&
+              slimIds.contains(QStringLiteral("inst-1")) &&
+              slimIds.contains(QStringLiteral("inst-5")) &&
+              !slimIds.contains(QStringLiteral("inst-6")) &&
+              slimIds.contains(QStringLiteral("inst-0")),
+          "启动游戏：默认那档包含锁定实例、最近 5 个与收藏", slimIds.join(QLatin1Char(',')));
+
+    // query：按名称子串找，命中几条给几条（不管默认那档的收窄）。
+    // 「实例 7」命中 inst-7 与 inst-70…inst-79，共 11 条，默认 limit=20 不截断。
+    const AgentToolResult queried = engine.invoke(callFor(
+        QStringLiteral("play.instances"),
+        QJsonObject{{QStringLiteral("query"), QStringLiteral("实例 7")}}));
+    bool queryRowsMatch = true;
+    for (const QJsonValue &value : queried.data.value(QStringLiteral("instances")).toArray()) {
+        if (!value.toObject().value(QStringLiteral("name")).toString().contains(
+                QStringLiteral("实例 7"))) {
+            queryRowsMatch = false;
+        }
+    }
+    check(queried.status == AgentToolResult::Status::Ok &&
+              queried.data.value(QStringLiteral("matched")).toInt() == 11 &&
+              queried.data.value(QStringLiteral("count")).toInt() == 11 &&
+              !queried.data.value(QStringLiteral("truncated")).toBool() && queryRowsMatch,
+          "启动游戏：query 按名称子串筛", queried.summary);
+
+    // detail=full：不带路径、有条数上限、自动外发。
+    const AgentToolResult instances = engine.invoke(callFor(
+        QStringLiteral("play.instances"),
+        QJsonObject{{QStringLiteral("detail"), QStringLiteral("full")},
+                    {QStringLiteral("limit"), 200}}));
     check(instances.status == AgentToolResult::Status::Ok, "启动游戏：列实例成功", instances.summary);
-    check(instances.data.value(QStringLiteral("count")).toInt() == 200,
-          "启动游戏：实例最多 200 条");
+    check(instances.data.value(QStringLiteral("detail")).toString() == QStringLiteral("full") &&
+              instances.data.value(QStringLiteral("count")).toInt() == 200,
+          "启动游戏：detail=full 最多 200 条");
     check(instances.data.value(QStringLiteral("truncated")).toBool(), "启动游戏：超过上限标记截断");
     check(!hasUrl(instances.data), "启动游戏：实例列表不含地址");
     check(!QString::fromUtf8(QJsonDocument(instances.data).toJson(QJsonDocument::Compact))
@@ -360,6 +405,7 @@ void runAgentPlayToolsTests() {
               .value(QStringLiteral("decision"))
               .toString() == QStringLiteral("auto"),
           "启动游戏：列实例自动外发（P9）");
+    engine.setLockedInstanceIdProvider({});
 
     // play.launch：Pending 后经 sink 回来。
     host.rowCount = 3;

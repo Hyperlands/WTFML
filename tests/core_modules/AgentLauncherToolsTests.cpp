@@ -1507,6 +1507,59 @@ void runAgentLauncherToolsTests() {
     // ---------- 只读检查与打开页面 ----------
     result = tools.invoke(callFor(QStringLiteral("upgrade.inspect")));
     check(result.status == AgentToolResult::Status::Ok, "启动器工具：upgrade.inspect 只读自动");
+
+    // A5：默认每个目标只回四格；兼容性说明只在 detail=full 或点名 targetId 时给。
+    {
+        const auto target = [](const QString &id, const QString &text) {
+            return QJsonObject{{QStringLiteral("id"), id},
+                               {QStringLiteral("name"), id + QStringLiteral("-name")},
+                               {QStringLiteral("gameVersion"), QStringLiteral("1.21.1")},
+                               {QStringLiteral("loaderName"), QStringLiteral("fabric")},
+                               {QStringLiteral("loaderVersion"), QStringLiteral("0.15.0")},
+                               {QStringLiteral("compatibility"), QStringLiteral("compatible")},
+                               {QStringLiteral("compatibilityText"), text}};
+        };
+        host.upgradeTargets = QJsonArray{target(QStringLiteral("t-1"), QStringLiteral("说明一")),
+                                        target(QStringLiteral("t-2"), QStringLiteral("说明二"))};
+        const AgentToolResult slim = tools.invoke(callFor(QStringLiteral("upgrade.inspect")));
+        const QJsonArray slimTargets = slim.data.value(QStringLiteral("targets")).toArray();
+        QStringList slimKeys = slimTargets.at(0).toObject().keys();
+        slimKeys.sort();
+        check(slim.status == AgentToolResult::Status::Ok &&
+                  slim.data.value(QStringLiteral("detail")).toString() ==
+                      QStringLiteral("summary") &&
+                  slimTargets.size() == 2 &&
+                  slimKeys == QStringList({QStringLiteral("compatibility"),
+                                           QStringLiteral("gameVersion"), QStringLiteral("id"),
+                                           QStringLiteral("loaderName")}),
+              "A5：upgrade.inspect 默认只回 id/游戏版本/加载器/兼容性代码",
+              slimKeys.join(QLatin1Char(',')));
+        const AgentToolResult full = tools.invoke(callFor(
+            QStringLiteral("upgrade.inspect"),
+            QJsonObject{{QStringLiteral("detail"), QStringLiteral("full")}}));
+        check(full.status == AgentToolResult::Status::Ok &&
+                  full.data.value(QStringLiteral("targets")).toArray().at(0).toObject()
+                          .value(QStringLiteral("compatibilityText")).toString() ==
+                      QStringLiteral("说明一"),
+              "A5：detail=full 才给兼容性说明");
+        const AgentToolResult one = tools.invoke(callFor(
+            QStringLiteral("upgrade.inspect"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("t-2")}}));
+        check(one.status == AgentToolResult::Status::Ok &&
+                  one.data.value(QStringLiteral("targets")).toArray().size() == 1 &&
+                  one.data.value(QStringLiteral("targets")).toArray().at(0).toObject()
+                          .value(QStringLiteral("compatibilityText")).toString() ==
+                      QStringLiteral("说明二"),
+              "A5：targetId 只回那一个目标并带说明");
+        const AgentToolResult missing = tools.invoke(callFor(
+            QStringLiteral("upgrade.inspect"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("nope")}}));
+        check(missing.status == AgentToolResult::Status::Error &&
+                  missing.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found"),
+              "A5：不存在的 targetId 报 not_found", missing.summary);
+        host.upgradeTargets = QJsonArray{};
+    }
     result = tools.invoke(callFor(QStringLiteral("launcher.openPage"),
                                   QJsonObject{{QStringLiteral("page"), QStringLiteral("logs")}}));
     check(result.status == AgentToolResult::Status::Ok, "启动器工具：openPage 打开页面");

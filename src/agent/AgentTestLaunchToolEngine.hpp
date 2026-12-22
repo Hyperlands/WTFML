@@ -25,7 +25,10 @@ public:
     static QList<AgentToolSpec> specs();
     static bool parseOptions(const QJsonObject &arguments, AgentTestLaunchOptions *options,
                              QString *problem);
-    static QJsonObject summaryJson(const AgentTestLaunchSummary &summary);
+    /// @param symptomKey `repair.verify` 传入的症状键：与本次的致命信号比对，全不命中时
+    ///                  `targetSymptomResolved` 为 true（空串 = 没有可比对的症状）。
+    static QJsonObject summaryJson(const AgentTestLaunchSummary &summary,
+                                   const QString &symptomKey = QString());
 
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;

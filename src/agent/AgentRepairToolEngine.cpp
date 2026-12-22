@@ -264,7 +264,15 @@ QList<AgentToolSpec> AgentRepairToolEngine::specs() {
         QStringLiteral("transactionId"),
         {{QStringLiteral("transactionId"), stringField(QStringLiteral("string"), 80)},
          {QStringLiteral("action"),
-          enumField({QStringLiteral("commit"), QStringLiteral("rollback")})}});
+          enumField({QStringLiteral("commit"), QStringLiteral("rollback")})},
+         {QStringLiteral("allowNonFatal"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Commit even though repair.verify reported failure, when its "
+                                      "data.verificationOverridable is true (the target symptom is "
+                                      "gone and only environment noise remains). Each such commit "
+                                      "still needs the user's confirmation; never set it when the "
+                                      "game did not reach the milestone.")}}}});
     const QJsonObject recoverSchema = objectSchema(
         QStringLiteral("transactionId"),
         {{QStringLiteral("transactionId"), stringField(QStringLiteral("string"), 80)},
@@ -282,7 +290,9 @@ QList<AgentToolSpec> AgentRepairToolEngine::specs() {
                             "失败文本点名 mixin 配置时，按工作区 JAR 的声明把配置归属到模组（mixinOwners）。"),  // i18n-ignore
              AgentRisk::Command, verifySchema),
         spec(QStringLiteral("repair.finish"), QCoreApplication::translate("AgentRepairToolEngine", "提交或回滚事务"),
-             QStringLiteral("commit 先备份再重放差异；rollback 丢弃工作区。"),  // i18n-ignore
+             QStringLiteral("commit 先备份再重放差异；rollback 丢弃工作区。"  // i18n-ignore
+                            "验证只剩环境噪音（verificationOverridable=true）时可以传 allowNonFatal 提交，"  // i18n-ignore
+                            "每次都要用户确认。"),  // i18n-ignore
              AgentRisk::Write, finishSchema),
         spec(QStringLiteral("repair.status"), QCoreApplication::translate("AgentRepairToolEngine", "查看修复事务"),
              QStringLiteral("列出活动/中断事务、状态和验证结果；不返回本机路径。"),  // i18n-ignore
@@ -352,6 +362,10 @@ AgentToolResult AgentRepairToolEngine::approvalRequired(const Pending &pending) 
     // 「允许」，花的是真盘空间，得用户自己点头。
     if (pending.requiresBudgetConfirm) {
         request.insert(QStringLiteral("budgetRequiresConfirm"), true);
+    }
+    // 验证没过仍要提交的那张卡：计划批准与 Auto-safe 都不替用户点「允许」。
+    if (pending.requiresUserConfirm) {
+        request.insert(QStringLiteral("requiresUserConfirm"), true);
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::ApprovalRequired;
@@ -680,6 +694,7 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     m_activeCall = call;
     const Agent::ToolCall activeCall = call;
     const QString transactionId = record.id;
+    const QString symptomKey = record.symptomKey;
     // 验证跑的是工作区里的那份实例：失败文本点名 mixin 配置时，要按**工作区** mods/ 的声明认归属。
     QString workspaceModsDir;
     {
@@ -698,10 +713,20 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     }
     const bool started = m_launchHost->startTestLaunch(
         record.instanceId, record.workspaceId, options,
-        [this, activeCall, transactionId, keepWorkspaceOnFailure, workspaceModsDir](
+        [this, activeCall, transactionId, keepWorkspaceOnFailure, workspaceModsDir, symptomKey](
             const AgentTestLaunchSummary &summary) {
             if (!m_active) return;
-            const QJsonObject verification = AgentTestLaunchToolEngine::summaryJson(summary);
+            QJsonObject verification =
+                AgentTestLaunchToolEngine::summaryJson(summary, symptomKey);
+            // 验证没过、但本次症状已经不在致命信号里、失败原因只剩环境噪音：结果仍按失败交付
+            // （不谎报成功），只给出「可以由用户逐次确认后提交」的标记。
+            const bool timedOutRun = !summary.runs.isEmpty() && summary.runs.constLast().timedOut;
+            const bool overridable =
+                !summary.ok && !timedOutRun &&
+                verification.value(QStringLiteral("targetSymptomResolved")).toBool(false) &&
+                verification.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                verification.value(QStringLiteral("milestoneReached")).toBool(false);
+            verification.insert(QStringLiteral("verificationOverridable"), overridable);
             m_store.setVerification(transactionId, verification, nullptr);
             m_store.updateState(transactionId, summary.ok ? QStringLiteral("ready_to_commit")
                                                           : QStringLiteral("failed"),
@@ -763,6 +788,12 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                  verification.value(QStringLiteral("crashDetected"))},
                 {QStringLiteral("failureSummary"), failureSummary},
                 {QStringLiteral("failureSignals"), failureSignals},
+                {QStringLiteral("nonFatalSignals"),
+                 verification.value(QStringLiteral("nonFatalSignals"))},
+                {QStringLiteral("targetSymptomResolved"),
+                 verification.value(QStringLiteral("targetSymptomResolved"))},
+                // 失败但只剩环境噪音：这次可以由用户逐次确认后提交（repair.finish allowNonFatal）。
+                {QStringLiteral("verificationOverridable"), overridable},
                 {QStringLiteral("logArtifactId"),
                  verification.value(QStringLiteral("logArtifactId"))},
                 {QStringLiteral("logTail"), verification.value(QStringLiteral("logTail"))},
@@ -919,7 +950,11 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
     const QString action = call.arguments.value(QStringLiteral("action")).toString();
     if (action == QStringLiteral("commit")) {
         const bool verified = record.verification.value(QStringLiteral("ok")).toBool();
-        if (!verified) {
+        const bool overridable =
+            record.verification.value(QStringLiteral("verificationOverridable")).toBool(false);
+        const bool allowNonFatal = call.arguments.value(QStringLiteral("allowNonFatal")).toBool(false);
+        const bool nonFatalCommit = !verified && allowNonFatal && overridable;
+        if (!verified && !nonFatalCommit) {
             // 没验证过的事务不能提交：先 repair.verify，别靠"应该没事"。
             return errorResult(Agent::ErrorKind::ToolError,
                                QStringLiteral("事务还没有通过的验证；不能提交。"),  // i18n-ignore
@@ -939,10 +974,27 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
         pending.call = call;
         pending.context = context;
         pending.transactionId = record.id;
+        pending.nonFatalCommit = nonFatalCommit;
         pending.displayName = QCoreApplication::translate("AgentRepairToolEngine", "提交修复事务");
         pending.summary = QStringLiteral("把事务 %1 的差异提交到原实例；提交前逐个核对基线哈希。")  // i18n-ignore
                               .arg(record.id);
         pending.preview = QStringLiteral("先备份原文件，再原子替换；失败自动回滚。");  // i18n-ignore
+        if (nonFatalCommit) {
+            // 这一张不归计划批准与 Auto-safe 替点「允许」：验证没过，用户自己点头才算数。
+            pending.requiresUserConfirm = true;
+            pending.summary = QStringLiteral("验证没有通过（只剩环境噪音），仍要提交事务 %1。")  // i18n-ignore
+                                  .arg(record.id);
+            const QJsonArray noise =
+                record.verification.value(QStringLiteral("nonFatalSignals")).toArray();
+            QStringList headlines;
+            for (const QJsonValue &value : noise) {
+                headlines.append(value.toObject().value(QStringLiteral("headline")).toString());
+            }
+            pending.preview =
+                QStringLiteral("本次症状已不在失败信号里；剩下的是：%1")  // i18n-ignore
+                    .arg(headlines.isEmpty() ? QStringLiteral("无致命信号")  // i18n-ignore
+                                             : headlines.join(QStringLiteral("；")));  // i18n-ignore
+        }
         return approvalRequired(pending);
     }
     if (action != QStringLiteral("rollback")) {
@@ -1264,11 +1316,40 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
     m_activeCall = pending.call;
     const Agent::ToolCall activeCall = pending.call;
     const QString transactionId = pending.transactionId;
+    const bool nonFatalCommit = pending.nonFatalCommit;
     QString problem;
+    // 宿主那一侧的提交闸只认 `verification.ok` 或这条标记；放行之后才写，拒绝的卡不留痕。
+    // 提交没开始或没成时把它抹掉：盘上不留一张「可以绕过验证」的标记，下一次提交仍要重新过闸。
+    const auto setAllowNonFatal = [this, transactionId](bool allowed) {
+        AgentRepairTransactionRecord stamped;
+        if (!m_store.load(transactionId, &stamped, nullptr)) return;
+        QJsonObject verification = stamped.verification;
+        if (allowed) {
+            verification.insert(QStringLiteral("allowNonFatalCommit"), true);
+        } else {
+            verification.remove(QStringLiteral("allowNonFatalCommit"));
+        }
+        stamped.verification = verification;
+        m_store.save(stamped, nullptr);
+    };
+    if (nonFatalCommit) setAllowNonFatal(true);
     const bool started = m_repairHost->finishTransaction(
         transactionId, true,
-        [this, activeCall, transactionId](const AgentRepairFinishResult &finish) {
+        [this, activeCall, transactionId, nonFatalCommit, setAllowNonFatal](
+            const AgentRepairFinishResult &finish) {
             if (!m_active) return;
+            if (nonFatalCommit) {
+                // 事后可查：这次提交是带非致命信号放行的，信号明细原样留在 verification 里。
+                AgentRepairTransactionRecord updated;
+                if (m_store.load(transactionId, &updated, nullptr)) {
+                    QJsonObject verification = updated.verification;
+                    verification.insert(QStringLiteral("committedWithNonFatal"), finish.ok);
+                    updated.verification = verification;
+                    m_store.save(updated, nullptr);
+                }
+                // 提交没成：绕过验证的那条标记不留到下一次。
+                if (!finish.ok) setAllowNonFatal(false);
+            }
             AgentToolResult result;
             result.status = finish.ok ? AgentToolResult::Status::Ok : AgentToolResult::Status::Error;
             result.summary = finish.ok
@@ -1286,6 +1367,9 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
                                       {QStringLiteral("committed"), finish.committed},
                                       {QStringLiteral("changedFiles"), QJsonArray::fromStringList(finish.changedFiles)},
                                       {QStringLiteral("backupIds"), QJsonArray::fromStringList(finish.backupIds)}};
+            if (nonFatalCommit) {
+                result.data.insert(QStringLiteral("committedWithNonFatal"), finish.ok);
+            }
             if (!finish.backupIds.isEmpty()) {
                 // 玩家说「撤销刚才的修复」时模型直接拿它调 backup.restore。
                 result.data.insert(QStringLiteral("backupId"), finish.backupIds.constFirst());
@@ -1306,6 +1390,7 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
     if (!started) {
         m_active = false;
         m_activeCall = {};
+        if (nonFatalCommit) setAllowNonFatal(false);
         return errorResult(Agent::ErrorKind::ToolError,
                            problem.isEmpty() ? QStringLiteral("事务提交没有开始。") : problem,  // i18n-ignore
                            QStringLiteral("missing_required_context"));

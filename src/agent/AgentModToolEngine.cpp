@@ -30,6 +30,9 @@ using namespace AgentModToolEngineInternals;
 
 namespace {
 
+/// `mods.listVersions` 不传 `limit` 时的条数：一页 10 条够挑版本，整页 100 条会白吃上下文。
+constexpr int kVersionListDefaultLimit = 10;
+
 QJsonObject stringField(const QString &type, int maxLength) {
     return QJsonObject{{QStringLiteral("type"), type}, {QStringLiteral("maxLength"), maxLength}};
 }
@@ -136,9 +139,10 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.listVersions"),
         QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
-        QStringLiteral("列出项目在当前游戏版本与加载器下的可用版本（新到旧，最多 100 条）："  // i18n-ignore
-                       "versionId、版本号、支持版本、主文件 sha1 与大小、依赖类型。"  // i18n-ignore
-                       "source 选 modrinth 或 curseforge；不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
+        QStringLiteral("列出项目在当前游戏版本与加载器下的可用版本（新到旧，默认 10 条、最多 100 条）："  // i18n-ignore
+                       "每条只回 versionId、版本号、支持版本（前 3 个）、加载器、发布日期与主文件 sha1。"  // i18n-ignore
+                       "翻页传 offset（或上一页的 nextCursor）；source 选 modrinth 或 curseforge；"  // i18n-ignore
+                       "不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("projectId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
@@ -150,6 +154,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                       {QStringLiteral("versionType"),
                        enumField({QStringLiteral("release"), QStringLiteral("beta"),
                                   QStringLiteral("alpha")})},
+                      {QStringLiteral("offset"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0}}},
                       {QStringLiteral("cursor"), stringField(QStringLiteral("string"), 40)}})));
     list.append(spec(
         QStringLiteral("mods.resolveProject"),
@@ -449,7 +456,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"),
                                QStringLiteral("missing_required_context"));
         }
-        const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(20), 100);
+        const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(kVersionListDefaultLimit), 100);
         const QString source = normalizedSource(call.arguments.value(QStringLiteral("source")));
         if (!validSource(source)) {
             return errorResult(Agent::ErrorKind::ToolError,
@@ -476,6 +483,11 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.versionType =
             call.arguments.value(QStringLiteral("versionType")).toString().trimmed();
         pending.cursor = call.arguments.value(QStringLiteral("cursor")).toString().trimmed();
+        // `offset` 与 `cursor` 说的是同一件事（游标就是偏移量）；显式给的 offset 优先。
+        const QJsonValue offsetValue = call.arguments.value(QStringLiteral("offset"));
+        if (offsetValue.isDouble()) {
+            pending.cursor = QString::number(qMax(0, offsetValue.toInt()));
+        }
         pending.egress = egress;
         const QString summary =
             QCoreApplication::translate("AgentModToolEngine", "列出项目 %1 的可用版本（最多 %2 条）")

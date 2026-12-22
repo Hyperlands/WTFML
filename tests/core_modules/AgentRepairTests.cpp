@@ -364,6 +364,138 @@ void runAgentRepairTests() {
               "事务：验证码夹具收尾", problem);
     }
 
+    // ---------- A6：验证没过但只剩环境噪音 → verificationOverridable；allowNonFatal 逐次确认后提交 ----------
+    {
+        AgentRepairTransactionRecord noiseRecord = record;
+        noiseRecord.id = AgentRepairTransactionStore::newId();
+        noiseRecord.workspaceId = QStringLiteral("ws-noise");
+        noiseRecord.state = QStringLiteral("ready");
+        noiseRecord.verification = {};
+        noiseRecord.symptomKey = QStringLiteral("MixinApplyError");
+        AgentRepairTransactionStore noiseStore;
+        check(noiseStore.create(noiseRecord, &problem), "A6：噪音夹具创建", problem);
+
+        FakeRepairHost noiseRepairHost;
+        FakeLaunchHost noiseLaunchHost;
+        AgentRepairToolEngine noiseEngine(&noiseRepairHost, &noiseLaunchHost,
+                                          [](QString *contextProblem) {
+                                              if (contextProblem != nullptr) contextProblem->clear();
+                                              return testContext();
+                                          });
+        bool noiseDelivered = false;
+        AgentToolResult noiseResult;
+        noiseEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            noiseDelivered = true;
+            noiseResult = value;
+        });
+        const AgentToolResult noiseStart = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), noiseRecord.id}}));
+        check(noiseStart.status == AgentToolResult::Status::Pending, "A6：噪音夹具进入等待");
+        AgentTestLaunchSummary noiseSummary;
+        noiseSummary.ok = false;
+        noiseSummary.launchId = QStringLiteral("launch-noise");
+        noiseSummary.workspaceId = QStringLiteral("ws-noise");
+        noiseSummary.problem = QStringLiteral("进程在达到观察窗口前退出。");
+        AgentTestLaunchRunResult noiseRun;
+        noiseRun.processStarted = true;
+        noiseRun.milestoneReached = true;
+        noiseRun.startupPhase = QStringLiteral("main_menu");
+        noiseRun.logTail = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "[12:00:02] [main/INFO]: Sound engine started\n");
+        noiseSummary.runs.append(noiseRun);
+        noiseLaunchHost.launchDone(noiseSummary);
+        check(noiseDelivered && noiseResult.status == AgentToolResult::Status::Error &&
+                  noiseResult.data.value(QStringLiteral("verificationOverridable")).toBool() &&
+                  noiseResult.data.value(QStringLiteral("targetSymptomResolved")).toBool() &&
+                  !noiseResult.data.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty(),
+              "A6：失败但只剩环境噪音时给 verificationOverridable（状态仍为失败）",
+              noiseResult.summary);
+
+        // 不传 allowNonFatal：照旧拒。
+        const AgentToolResult refused = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), noiseRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("commit")}}));
+        check(refused.status == AgentToolResult::Status::Error &&
+                  refused.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "A6：没传 allowNonFatal 时提交照旧被拒", refused.summary);
+
+        // 传 allowNonFatal：出一张不归自动放行管的确认卡，放行后宿主收到提交。
+        const AgentToolResult asked = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), noiseRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("commit")},
+                        {QStringLiteral("allowNonFatal"), true}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired &&
+                  asked.approval.value(QStringLiteral("requiresUserConfirm")).toBool(),
+              "A6：allowNonFatal 提交出逐次确认卡", asked.summary);
+        const AgentToolResult committing = noiseEngine.resolveApproval(
+            asked.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(committing.status == AgentToolResult::Status::Pending &&
+                  noiseRepairHost.finishCommit &&
+                  noiseRepairHost.finishTransactionId == noiseRecord.id,
+              "A6：放行后提交传到宿主");
+        AgentRepairFinishResult noiseFinish;
+        noiseFinish.ok = true;
+        noiseFinish.committed = true;
+        noiseFinish.transactionId = noiseRecord.id;
+        noiseRepairHost.finishDone(noiseFinish);
+        check(noiseDelivered && noiseResult.data.value(QStringLiteral("committedWithNonFatal")).toBool(),
+              "A6：提交结果标 committedWithNonFatal");
+        AgentRepairTransactionRecord stored;
+        check(noiseStore.load(noiseRecord.id, &stored, &problem) &&
+                  stored.verification.value(QStringLiteral("committedWithNonFatal")).toBool() &&
+                  stored.verification.value(QStringLiteral("allowNonFatalCommit")).toBool(),
+              "A6：事务记录里留下带非致命信号提交的痕迹", problem);
+        check(noiseStore.updateState(noiseRecord.id, QStringLiteral("rolled_back"), QString(),
+                                    &problem),
+              "A6：噪音夹具收尾", problem);
+
+        // 提交没成：盘上不留「可以绕过验证」的标记，下一次提交仍要重新过闸。
+        AgentRepairTransactionRecord failedRecord = record;
+        failedRecord.id = AgentRepairTransactionStore::newId();
+        failedRecord.workspaceId = QStringLiteral("ws-noise-failed");
+        failedRecord.state = QStringLiteral("ready");
+        failedRecord.verification = {};
+        failedRecord.symptomKey = QStringLiteral("MixinApplyError");
+        check(noiseStore.create(failedRecord, &problem), "A6：提交失败夹具创建", problem);
+        noiseDelivered = false;
+        const AgentToolResult failedVerify = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), failedRecord.id}}));
+        check(failedVerify.status == AgentToolResult::Status::Pending, "A6：失败夹具进入等待");
+        AgentTestLaunchSummary failedSummary = noiseSummary;
+        failedSummary.launchId = QStringLiteral("launch-noise-failed");
+        failedSummary.workspaceId = QStringLiteral("ws-noise-failed");
+        noiseLaunchHost.launchDone(failedSummary);
+        const AgentToolResult failedAsked = noiseEngine.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            QJsonObject{{QStringLiteral("transactionId"), failedRecord.id},
+                        {QStringLiteral("action"), QStringLiteral("commit")},
+                        {QStringLiteral("allowNonFatal"), true}}));
+        check(failedAsked.status == AgentToolResult::Status::ApprovalRequired,
+              "A6：失败夹具的提交出确认卡", failedAsked.summary);
+        noiseEngine.resolveApproval(failedAsked.approval.value(QStringLiteral("approvalId")).toString(),
+                                    true);
+        AgentRepairFinishResult failedFinish;
+        failedFinish.ok = false;
+        failedFinish.committed = false;
+        failedFinish.transactionId = failedRecord.id;
+        failedFinish.problem = QStringLiteral("提交失败夹具。");
+        noiseRepairHost.finishDone(failedFinish);
+        AgentRepairTransactionRecord failedStored;
+        check(noiseDelivered && noiseStore.load(failedRecord.id, &failedStored, &problem) &&
+                  !failedStored.verification.contains(QStringLiteral("allowNonFatalCommit")) &&
+                  !failedStored.verification.value(QStringLiteral("committedWithNonFatal")).toBool(),
+              "A6：提交没成时不留 allowNonFatalCommit", problem);
+        check(noiseStore.updateState(failedRecord.id, QStringLiteral("rolled_back"), QString(),
+                                    &problem),
+              "A6：提交失败夹具收尾", problem);
+    }
+
     // ---------- 工具：finish commit 审批 ----------
     delivered = false;
     result = engine.invoke(callFor(QStringLiteral("repair.finish"),

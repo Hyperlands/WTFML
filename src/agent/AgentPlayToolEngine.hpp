@@ -21,6 +21,9 @@
 #include <QSet>
 #include <QString>
 
+#include <functional>
+#include <utility>
+
 class AgentPlayToolEngine : public AgentToolEngine {
 public:
     explicit AgentPlayToolEngine(AgentPlayHost *host);
@@ -41,6 +44,10 @@ public:
     /// 当前权限档（缺省 Auto，与默认档一致；逐项确认档下平台查询类工具会出审批卡）。
     void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
     void setStrictEgress(bool strict) { m_strictEgress = strict; }
+    /// 会话锁定的客户端实例 id（`play.instances` 默认那档要点名它）；没接时按未锁定算。
+    void setLockedInstanceIdProvider(std::function<QString()> provider) {
+        m_lockedInstanceId = std::move(provider);
+    }
     /// 当前会话 id：平台查询的会话放行按会话记。没接时不给会话放行。
     void setSessionKeyProvider(std::function<QString()> provider) {
         m_sessionKey = std::move(provider);
@@ -77,6 +84,8 @@ private:
     AgentPlayHost *m_host = nullptr;
     AgentPermissionMode m_permissionMode = AgentPermissionMode::Auto;
     bool m_strictEgress = false;
+    /// 会话锁定的客户端实例 id；空 = 未锁定。
+    std::function<QString()> m_lockedInstanceId;
     /// 当前会话 id；没接时平台查询不给会话放行。
     std::function<QString()> m_sessionKey;
     /// 非严格外发下已经点过「本会话允许」的会话键。

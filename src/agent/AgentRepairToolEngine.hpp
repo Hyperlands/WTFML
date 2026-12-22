@@ -63,6 +63,9 @@ private:
         qint64 budgetBytes = 0;
         QString grantedBy;
         bool requiresBudgetConfirm = false; ///< 超过自动上限：这张卡不归自动放行管
+        /// 验证没过仍要提交（`allowNonFatal`）：这张卡不归计划批准与 Auto-safe 管。
+        bool requiresUserConfirm = false;
+        bool nonFatalCommit = false; ///< 放行后提交时要在事务记录里记下这一条
     };
 
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,

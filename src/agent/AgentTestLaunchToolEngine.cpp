@@ -208,22 +208,27 @@ bool AgentTestLaunchToolEngine::parseOptions(const QJsonObject &arguments,
     return true;
 }
 
-QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary &summary) {
+QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary &summary,
+                                                   const QString &symptomKey) {
     QJsonArray runs;
     QJsonArray evidence;
     int evidenceIndex = 1;
     struct ResolvedRun {
         QString failureSummary;
         QJsonArray failureSignals;
+        QJsonArray nonFatalSignals;
         AgentDiagnosticProjection::ModResolutionFindings findings;
     };
     auto resolveRun = [](const AgentTestLaunchRunResult &run) {
         ResolvedRun resolved;
+        const AgentDiagnosticProjection::LaunchFailureFindings computed =
+            AgentDiagnosticProjection::launchFailureFindings(run.logTail);
+        // 环境噪音不论这一轮成没成都给（宿主算好的优先），不参与失败结论。
+        resolved.nonFatalSignals =
+            run.nonFatalSignals.isEmpty() ? computed.nonFatalSignals : run.nonFatalSignals;
         // 达到目标里程碑且未崩溃/未超时的一轮不再把非致命 stderr 噪音提升成 failureSummary。
         const bool succeeded = run.milestoneReached && !run.crashed && !run.timedOut;
         if (!succeeded) {
-            const AgentDiagnosticProjection::LaunchFailureFindings computed =
-                AgentDiagnosticProjection::launchFailureFindings(run.logTail);
             resolved.failureSummary =
                 run.failureSummary.isEmpty() ? computed.summary : run.failureSummary;
             resolved.failureSignals =
@@ -232,9 +237,26 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
         }
         return resolved;
     };
+    // 症状键与本次致命信号比对：任何一条信号的标题、异常类型或片段里还留着它，就算没解决。
+    const QString trimmedSymptom = symptomKey.trimmed();
+    const auto symptomHit = [&trimmedSymptom](const QJsonArray &signalArray) {
+        if (trimmedSymptom.isEmpty()) return false;
+        for (const QJsonValue &value : signalArray) {
+            const QJsonObject signal = value.toObject();
+            const QStringList fields{signal.value(QStringLiteral("headline")).toString(),
+                                     signal.value(QStringLiteral("exceptionType")).toString(),
+                                     signal.value(QStringLiteral("excerpt")).toString()};
+            for (const QString &field : fields) {
+                if (field.contains(trimmedSymptom, Qt::CaseInsensitive)) return true;
+            }
+        }
+        return false;
+    };
+    bool anySymptomHit = false;
     for (const AgentTestLaunchRunResult &run : summary.runs) {
         QJsonArray refs;
         const ResolvedRun resolved = resolveRun(run);
+        if (symptomHit(resolved.failureSignals)) anySymptomHit = true;
         // 证据片段优先用一眼结论；没有结论时回退 detail（再没有才用 loader 的冲突摘要）。
         QString excerpt = !resolved.failureSummary.isEmpty() ? resolved.failureSummary
                                                               : run.detail;
@@ -264,6 +286,9 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
             {QStringLiteral("detail"), run.detail},
             {QStringLiteral("failureSummary"), resolved.failureSummary},
             {QStringLiteral("failureSignals"), resolved.failureSignals},
+            {QStringLiteral("nonFatalSignals"), resolved.nonFatalSignals},
+            {QStringLiteral("preExistingCrashFiles"),
+             QJsonArray::fromStringList(run.preExistingCrashFiles)},
             {QStringLiteral("logRefs"), refs},
             // 日志尾与 artifact 直接给：模型不用猜工作区路径。
             {QStringLiteral("logTail"), run.logTail},
@@ -289,6 +314,11 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
         {QStringLiteral("crashDetected"), last.crashed || last.newCrashReport},
         {QStringLiteral("failureSummary"), lastResolved.failureSummary},
         {QStringLiteral("failureSignals"), lastResolved.failureSignals},
+        {QStringLiteral("nonFatalSignals"), lastResolved.nonFatalSignals},
+        {QStringLiteral("preExistingCrashFiles"),
+         QJsonArray::fromStringList(last.preExistingCrashFiles)},
+        // 本次症状是否已经不在致命信号里（没有症状键时按「全不命中」算 true）。
+        {QStringLiteral("targetSymptomResolved"), !anySymptomHit},
         {QStringLiteral("logArtifactId"), last.logArtifactId},
         {QStringLiteral("logTail"), last.logTail},
         {QStringLiteral("modResolution"), lastResolved.findings.toJson()},

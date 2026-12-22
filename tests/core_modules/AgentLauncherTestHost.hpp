@@ -50,6 +50,8 @@ public:
     QString lastSettingKey;
     QJsonValue lastSettingValue;
     QString lastPage;
+    /// `upgrade.inspect` 的候选目标夹具（默认空）。
+    QJsonArray upgradeTargets;
 
     bool instanceList(QList<AgentDiagnosticProjection::InstanceFacts> *items,
                       QString *problem) override {
@@ -444,7 +446,7 @@ public:
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
-        *data = QJsonObject{{QStringLiteral("targets"), QJsonArray{}}};
+        *data = QJsonObject{{QStringLiteral("targets"), upgradeTargets}};
         return true;
     }
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override {

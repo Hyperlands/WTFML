@@ -267,8 +267,15 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     stringField(QStringLiteral("string"), 64)}})));
     list.append(spec(QStringLiteral("upgrade.inspect"),
                      QCoreApplication::translate("AgentLauncherTools", "升级检查"),
-                     QStringLiteral("只读：列出可升级到的目标与兼容性结论，不执行升级。"),
-                     AgentRisk::ReadOnly, objectSchema({}, {})));
+                     QStringLiteral("只读：列出可升级到的目标与兼容性结论，不执行升级。"  // i18n-ignore
+                                    "默认每个目标只回 id、游戏版本、加载器与兼容性代码；"  // i18n-ignore
+                                    "要兼容性说明传 detail=full，或用 targetId 只看一个目标。"),  // i18n-ignore
+                     AgentRisk::ReadOnly,
+                     objectSchema({}, {{QStringLiteral("targetId"),
+                                        stringField(QStringLiteral("string"), 64)},
+                                       {QStringLiteral("detail"),
+                                        enumField({QStringLiteral("summary"),
+                                                   QStringLiteral("full")})}})));
     list.append(spec(QStringLiteral("loader.listVersions"),
                      QCoreApplication::translate("AgentLauncherTools", "列出加载器版本"),
                      QStringLiteral("只读：列出这个 Minecraft 版本可装的加载器版本（新到旧），"

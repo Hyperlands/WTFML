@@ -482,11 +482,73 @@ QJsonObject launchSignal(const QString &kind, const QString &headline,
     };
 }
 
+/// 与「游戏能不能跑起来」无关的环境噪音：归非致命，不进 failureSummary，也不否决验证。
+/// 命中时回信号类别（`authlib_auth` / `network` / `mod_update_check` / `ping`），否则回空串。
+///
+/// @param authlibNoise 整份日志里出现过 authlib 认证失败（`Failed to fetch user properties`
+///                     或 authlib 的 401/403）。为真时 authlib 自己的异常行一并归非致命 ——
+///                     那一行常紧跟在认证失败后面，单看它就是一条 `ERROR`。
+QString nonFatalLaunchKind(const QString &line, bool authlibNoise) {
+    const QString lower = line.toLower();
+    if (lower.contains(QStringLiteral("failed to fetch user properties"))) {
+        return QStringLiteral("authlib_auth");
+    }
+    if (lower.contains(QStringLiteral("authlib"))) {
+        if (lower.contains(QStringLiteral("401")) || lower.contains(QStringLiteral("403")) ||
+            lower.contains(QStringLiteral("unauthorized")) || lower.contains(QStringLiteral("forbidden"))) {
+            return QStringLiteral("authlib_auth");
+        }
+        if (authlibNoise && lower.contains(QStringLiteral("com.mojang.authlib"))) {
+            return QStringLiteral("authlib_auth");
+        }
+    }
+    if (lower.contains(QStringLiteral("can't ping")) || lower.contains(QStringLiteral("cant ping"))) {
+        return QStringLiteral("ping");
+    }
+    static const QStringList networkMarkers{
+        QStringLiteral("unknownhostexception"), QStringLiteral("unknownhosterror"),
+        QStringLiteral("name resolution"), QStringLiteral("getaddrinfo failed"),
+        QStringLiteral("temporary failure in name resolution"),
+        QStringLiteral("sockettimeoutexception"), QStringLiteral("connecttimeoutexception"),
+        QStringLiteral("httptimeoutexception"), QStringLiteral("connect timed out"),
+        QStringLiteral("connection timed out"), QStringLiteral("read timed out"),
+        QStringLiteral("network is unreachable"), QStringLiteral("no route to host")};
+    for (const QString &marker : networkMarkers) {
+        if (lower.contains(marker)) return QStringLiteral("network");
+    }
+    static const QStringList updateMarkers{
+        QStringLiteral("failed to check for updates"), QStringLiteral("update check failed"),
+        QStringLiteral("could not check for updates"), QStringLiteral("error checking for updates"),
+        QStringLiteral("failed to fetch update"), QStringLiteral("mod update check")};
+    for (const QString &marker : updateMarkers) {
+        if (lower.contains(marker)) return QStringLiteral("mod_update_check");
+    }
+    return {};
+}
+
 }  // namespace
 
 LaunchFailureFindings launchFailureFindings(const QString &text) {
     LaunchFailureFindings result;
     if (text.trimmed().isEmpty()) return result;
+
+    // 先把环境噪音挑出去：它们既进 nonFatalSignals，也不参与下面的致命信号挑选。
+    const bool authlibNoise =
+        text.contains(QStringLiteral("Failed to fetch user properties"), Qt::CaseInsensitive) ||
+        (text.contains(QStringLiteral("authlib"), Qt::CaseInsensitive) &&
+         (text.contains(QStringLiteral("401")) || text.contains(QStringLiteral("403"))));
+    QStringList nonFatalSeen;
+    for (const QString &rawLine : text.split(QLatin1Char('\n'))) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty()) continue;
+        const QString kind = nonFatalLaunchKind(line, authlibNoise);
+        if (kind.isEmpty()) continue;
+        const QString key = kind + QLatin1Char('|') + line;
+        if (nonFatalSeen.contains(key)) continue;
+        nonFatalSeen.append(key);
+        result.nonFatalSignals.append(launchSignal(kind, line.left(240), QString(), {}, line));
+        if (result.nonFatalSignals.size() >= 4) break;
+    }
 
     QString missingLine;
     QString missingException;
@@ -577,6 +639,8 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
         }
         if (isInfoLogLine(line)) continue;
         if (line.contains(QStringLiteral("caught an exception"), Qt::CaseInsensitive)) continue;
+        // 环境噪音不参与致命异常的挑选（已在上面归进 nonFatalSignals）。
+        if (!nonFatalLaunchKind(line, authlibNoise).isEmpty()) continue;
         QString foundType;
         const auto match = launchExceptionPattern().match(line);
         if (match.hasMatch()) {

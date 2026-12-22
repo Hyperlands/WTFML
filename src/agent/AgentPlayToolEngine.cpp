@@ -20,6 +20,10 @@
 namespace {
 
 constexpr int kMaxInstances = 200;
+/// `play.instances` 不传 `limit` 时的条数；默认那档（summary）还会再按最近/收藏收窄。
+constexpr int kDefaultInstanceLimit = 20;
+/// 默认那档只列最近启动的前几个。
+constexpr int kSummaryRecentLimit = 5;
 constexpr int kMaxSearchHits = 10;
 constexpr int kMaxModpackVersions = 20;
 constexpr int kMaxLoaderVersions = 40;
@@ -83,6 +87,27 @@ QJsonObject loaderJson(const QString &type, const QString &version) {
     return QJsonObject{{QStringLiteral("type"), type}, {QStringLiteral("version"), version}};
 }
 
+/// `play.instances` 的一行：只发 id、名称、版本、加载器：路径不出这一层（方案 §5.3、P9）。
+QJsonObject instanceRowJson(const AgentPlayInstanceRow &row) {
+    return QJsonObject{
+        {QStringLiteral("id"), row.instanceId},
+        {QStringLiteral("name"), row.name},
+        {QStringLiteral("minecraftVersion"), row.minecraftVersion},
+        {QStringLiteral("loader"), loaderJson(row.loaderType, row.loaderVersion)},
+        {QStringLiteral("favorite"), row.favorite},
+        {QStringLiteral("recentRank"), row.recentRank},
+    };
+}
+
+/// `query` 的子串匹配：名称、目录名、游戏版本与加载器（不分大小写）。
+bool instanceMatches(const AgentPlayInstanceRow &row, const QString &query) {
+    return row.name.contains(query, Qt::CaseInsensitive) ||
+           row.instanceId.contains(query, Qt::CaseInsensitive) ||
+           row.minecraftVersion.contains(query, Qt::CaseInsensitive) ||
+           row.loaderType.contains(query, Qt::CaseInsensitive) ||
+           row.loaderVersion.contains(query, Qt::CaseInsensitive);
+}
+
 QJsonObject egressJson(AgentEgressPolicy::Kind kind, const AgentEgressPolicy::Result &egress) {
     return QJsonObject{{QStringLiteral("kind"), AgentEgressPolicy::kindKey(kind)},
                        {QStringLiteral("decision"), AgentEgressPolicy::decisionKey(egress.decision)},
@@ -107,7 +132,10 @@ AgentPlayToolEngine::AgentPlayToolEngine(AgentPlayHost *host) : m_host(host) {}
 
 QList<AgentToolSpec> AgentPlayToolEngine::specs() {
     // 参数一律 additionalProperties=false；枚举与上限写进 schema，引擎里再夹一次（方案 §5.3）。
-    const QJsonObject instances = objectSchema({});
+    const QJsonObject instances = objectSchema(
+        {{QStringLiteral("query"), stringField(64)},
+         {QStringLiteral("limit"), limitField(kMaxInstances)},
+         {QStringLiteral("detail"), enumField({QStringLiteral("summary"), QStringLiteral("full")})}});
     const QJsonObject launch =
         objectSchema({{QStringLiteral("instanceId"), stringField(64)}},
                      {QStringLiteral("instanceId")});
@@ -156,7 +184,9 @@ QList<AgentToolSpec> AgentPlayToolEngine::specs() {
     return {
         makeSpec(QStringLiteral("play.instances"),
                  QCoreApplication::translate("AgentPlayToolEngine", "查看实例"),
-                 QStringLiteral("列出当前游戏目录里的实例：id、名称、游戏版本、加载器、收藏与最近启动排名。"),  // i18n-ignore
+                 QStringLiteral("列出当前游戏目录里的实例：id、名称、游戏版本、加载器、收藏与最近启动排名。"  // i18n-ignore
+                                "默认 detail=summary 只回锁定实例、最近 5 个与收藏；"  // i18n-ignore
+                                "按名称或版本找传 query，要完整清单传 detail=full（limit 默认 20）。"),  // i18n-ignore
                  AgentRisk::ReadOnly, instances),
         makeSpec(QStringLiteral("play.launch"),
                  QCoreApplication::translate("AgentPlayToolEngine", "启动实例"),
@@ -279,20 +309,62 @@ AgentToolResult AgentPlayToolEngine::handleInstances(const Agent::ToolCall &call
     if (!m_host->instances(&items, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
     }
-    const bool truncated = items.size() > kMaxInstances;
-    if (truncated) items = items.mid(0, kMaxInstances);
-    QJsonArray array;
-    for (const AgentPlayInstanceRow &row : items) {
-        // 只发 id、名称、版本、加载器：路径不出这一层（方案 §5.3、P9）。
-        array.append(QJsonObject{
-            {QStringLiteral("id"), row.instanceId},
-            {QStringLiteral("name"), row.name},
-            {QStringLiteral("minecraftVersion"), row.minecraftVersion},
-            {QStringLiteral("loader"), loaderJson(row.loaderType, row.loaderVersion)},
-            {QStringLiteral("favorite"), row.favorite},
-            {QStringLiteral("recentRank"), row.recentRank},
-        });
+    const QString query = call.arguments.value(QStringLiteral("query")).toString().trimmed();
+    const bool full =
+        call.arguments.value(QStringLiteral("detail")).toString() == QStringLiteral("full");
+    int limit = call.arguments.value(QStringLiteral("limit")).toInt(kDefaultInstanceLimit);
+    limit = qBound(1, limit, kMaxInstances);
+    const QString lockedId = m_lockedInstanceId ? m_lockedInstanceId() : QString();
+
+    QList<AgentPlayInstanceRow> matched;
+    if (query.isEmpty()) {
+        matched = items;
+    } else {
+        for (const AgentPlayInstanceRow &row : items) {
+            if (instanceMatches(row, query)) matched.append(row);
+        }
     }
+
+    // 默认那档只回锁定实例、最近 5 个与收藏（总数照给）；带 query 或 detail=full 时按条数列。
+    const bool summary = query.isEmpty() && !full;
+    QList<AgentPlayInstanceRow> selected;
+    bool truncated = false;
+    if (!summary) {
+        selected = matched.mid(0, limit);
+        truncated = matched.size() > selected.size();
+    } else {
+        QList<AgentPlayInstanceRow> recent;
+        for (const AgentPlayInstanceRow &row : items) {
+            if (row.recentRank > 0) recent.append(row);
+        }
+        std::stable_sort(recent.begin(), recent.end(),
+                         [](const AgentPlayInstanceRow &left, const AgentPlayInstanceRow &right) {
+                             return left.recentRank < right.recentRank;
+                         });
+        QStringList seen;
+        const auto take = [&](const AgentPlayInstanceRow &row) {
+            if (seen.contains(row.instanceId)) return;
+            if (selected.size() >= limit) {
+                truncated = true;
+                return;
+            }
+            seen.append(row.instanceId);
+            selected.append(row);
+        };
+        if (!lockedId.isEmpty()) {
+            for (const AgentPlayInstanceRow &row : items) {
+                if (row.instanceId == lockedId) take(row);
+            }
+        }
+        for (int i = 0; i < recent.size() && i < kSummaryRecentLimit; ++i) take(recent.at(i));
+        for (const AgentPlayInstanceRow &row : items) {
+            if (row.favorite) take(row);
+        }
+        truncated = truncated || selected.size() < items.size();
+    }
+
+    QJsonArray array;
+    for (const AgentPlayInstanceRow &row : selected) array.append(instanceRowJson(row));
     AgentEgressPolicy::Request request;
     request.kind = AgentEgressPolicy::Kind::InstanceListFull;
     request.toolName = call.name;
@@ -313,12 +385,26 @@ AgentToolResult AgentPlayToolEngine::handleInstances(const Agent::ToolCall &call
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
-    result.summary = QCoreApplication::translate("AgentPlayToolEngine", "共 %1 个实例%2。")
-                         .arg(items.size())
-                         .arg(truncated ? QCoreApplication::translate("AgentPlayToolEngine", "，只列出前 %1 个").arg(kMaxInstances)
-                                        : QString());
-    result.data = QJsonObject{{QStringLiteral("count"), int(items.size())},
+    result.summary =
+        summary ? QCoreApplication::translate(
+                      "AgentPlayToolEngine",
+                      "共 %1 个实例，列出 %2 个（锁定实例、最近 %3 个与收藏）；"
+                      "要完整清单传 detail=full，按名称或版本找传 query。")
+                      .arg(items.size())
+                      .arg(selected.size())
+                      .arg(kSummaryRecentLimit)
+                : QCoreApplication::translate("AgentPlayToolEngine", "共 %1 个实例，列出 %2 个%3。")
+                      .arg(matched.size())
+                      .arg(selected.size())
+                      .arg(truncated ? QCoreApplication::translate("AgentPlayToolEngine", "（已截断）")
+                                     : QString());
+    result.data = QJsonObject{{QStringLiteral("detail"),
+                               summary ? QStringLiteral("summary") : QStringLiteral("full")},
+                              {QStringLiteral("total"), int(items.size())},
+                              {QStringLiteral("matched"), int(matched.size())},
+                              {QStringLiteral("count"), int(selected.size())},
                               {QStringLiteral("instances"), array},
+                              {QStringLiteral("lockedInstanceId"), lockedId},
                               {QStringLiteral("truncated"), truncated},
                               {QStringLiteral("egress"), egressJson(request.kind, egress)},
                               {QStringLiteral("autoReadNotice"), egress.needsNotice}};

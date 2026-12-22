@@ -15,8 +15,9 @@
 #include "settings/EffectiveJavaSettings.hpp"
 
 #include <QJsonObject>
-#include <QList>
 #include <QFutureWatcher>
+#include <QHash>
+#include <QList>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -47,6 +48,12 @@ private:
         EffectiveJavaSettings java;
     };
 
+    /// 崩溃报告 / hs_err 的基线指纹：跑之前就存在的文件按它认，跑之中新增或变更的才算崩溃。
+    struct CrashFileStamp {
+        qint64 size = -1;
+        qint64 mtimeMs = -1;
+    };
+
     void onPrepared(const Prepared &prepared);
     void beginRun();
     void onProcessStarted();
@@ -64,6 +71,7 @@ private:
     bool targetReached() const;
     bool unsafeJvmArgs() const;
     QStringList crashReportNames() const;
+    QStringList hsErrNames() const;
 
     MainWindow *m_owner = nullptr;
     AgentWorkspaceStore m_store;
@@ -108,7 +116,9 @@ private:
     QTimer *m_timeoutTimer = nullptr;
     QTimer *m_startTimer = nullptr;
     void *m_jobHandle = nullptr;
-    QSet<QString> m_seenCrashReports;
+    QHash<QString, CrashFileStamp> m_crashBaseline;  ///< 路径 → 跑之前的指纹
+    QStringList m_preExistingCrashFiles;             ///< 基线内未变的文件名（给模型看）
+    QSet<QString> m_flaggedCrashFiles;               ///< 本次已记为新增/变更的路径
     std::shared_ptr<std::atomic_bool> m_cancelFlag;
     bool m_runFinished = false;
     QString m_logPartial;

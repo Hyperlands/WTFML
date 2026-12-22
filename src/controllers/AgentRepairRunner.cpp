@@ -5,6 +5,8 @@
 
 #include "AgentRepairRunner.hpp"
 
+#include "AgentWorkspaceSeed.hpp"
+
 #include "MainWindow.hpp"
 
 #include "agent/AgentBackupIndex.hpp"
@@ -308,8 +310,12 @@ bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scop
                                         versionId, &copyProblem)) {
             prepared.problem = copyProblem;
             return prepared;
-      
+
         }
+        // 播种进来的旧日志与崩溃报告不属于本次事务：清掉之后，验证那一趟只认本次运行。
+        // 这些路径不在事务范围里，不会进差异。
+        AgentWorkspaceSeed::pruneRuntimeNoise(workspaceRoot + QStringLiteral("/versions/") +
+                                              versionId);
         if (cancel->load()) {
             prepared.problem = QStringLiteral("事务创建已取消。");  // i18n-ignore
             return prepared;
@@ -366,7 +372,8 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
         if (problem != nullptr) *problem = QStringLiteral("事务已经结束。");  // i18n-ignore
         return false;
     }
-    if (commit && !record.verification.value(QStringLiteral("ok")).toBool()) {
+    if (commit && !record.verification.value(QStringLiteral("ok")).toBool() &&
+        !record.verification.value(QStringLiteral("allowNonFatalCommit")).toBool()) {
         if (problem != nullptr) *problem = QStringLiteral("事务还没有通过的验证，不能提交。");  // i18n-ignore
         return false;
     }
