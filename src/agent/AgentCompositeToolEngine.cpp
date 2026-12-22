@@ -268,6 +268,10 @@ AgentApprovalPolicy::Context AgentCompositeToolEngine::policyContext(const Agent
     context.planCovers =
         m_workflow != nullptr &&
         m_workflow->planCovers(AgentToolRegistry::internalName(call.name), call.arguments);
+    // 原地重发同一步且还有重试次数：失败阶段那道闸放行（#A8）。
+    context.stepRetryAvailable =
+        m_workflow != nullptr &&
+        m_workflow->stepRetryAvailable(AgentToolRegistry::internalName(call.name), call.arguments);
     return context;
 }
 

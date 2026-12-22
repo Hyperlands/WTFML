@@ -359,6 +359,7 @@ void AgentExecutionController::beginIncident() {
     m_batchCache.clear();
     m_batchEpoch = -1;
     m_hardFailures.clear();
+    m_retryableFailures.clear();
     m_planRejects = 0;
     m_planSynced = false;
     m_pendingNewIncident = false;
@@ -416,6 +417,7 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     m_batchCache.clear();
     m_batchEpoch = -1;
     m_hardFailures.clear();
+    m_retryableFailures.clear();
     m_rewriteOrigin.clear();
     m_lastStateChange = reason;
     m_lastStateChangeFingerprint = m_fingerprint ? m_fingerprint() : QString();

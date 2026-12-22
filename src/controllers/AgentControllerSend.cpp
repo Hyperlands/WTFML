@@ -248,6 +248,11 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
                                              transaction.second);
         m_pendingResume = AgentRepairState::State{};
     }
+    // 孤儿事务（别的会话留下的、或工作区登记已失效的）：给一行，模型直接 repair.recover。
+    const QString orphan = orphanTransactionNotice();
+    if (!orphan.isEmpty() && !user.modelContext.contains(orphan)) {
+        user.modelContext += QLatin1Char('\n') + orphan;
+    }
     // HUD 的固定提示：只进 `modelContext`，不动系统提示，对前缀缓存无影响（#317 A.2）。
     if (fromHud) {
         user.modelContext += QStringLiteral(

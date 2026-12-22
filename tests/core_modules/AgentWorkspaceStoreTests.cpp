@@ -69,6 +69,41 @@ void runAgentWorkspaceStoreTests() {
     check(!store.load(id, &loaded, &problem), "工作区：清理后读不到登记");
     check(!store.cleanup(id, &problem), "工作区：未知 id 不删任何东西");
 
+    // 只删物理目录：登记与 logsDir 下的运行日志留着（模型还要凭 logArtifactId / logRefs 读）。
+    {
+        const QString keptId = AgentWorkspaceStore::newId();
+        AgentWorkspaceRecord kept;
+        kept.id = keptId;
+        kept.sourceInstanceId = QStringLiteral("1.20.1-forge");
+        kept.versionId = AgentWorkspaceStore::newVersionId(keptId);
+        kept.rootPath = store.workspaceRoot(keptId);
+        kept.status = QStringLiteral("done");
+        check(store.create(kept, &problem), "工作区：保留日志的夹具登记成功", problem);
+        QFile treeMarker(store.workspaceRoot(keptId) + QStringLiteral("/versions/marker.txt"));
+        QDir().mkpath(store.workspaceRoot(keptId) + QStringLiteral("/versions"));
+        check(treeMarker.open(QIODevice::WriteOnly), "工作区：夹具可写物理目录");
+        treeMarker.write("x");
+        treeMarker.close();
+        QFile logFile(store.logsDir(keptId) + QStringLiteral("/launch-1.log"));
+        check(logFile.open(QIODevice::WriteOnly), "工作区：夹具可写运行日志");
+        logFile.write("log");
+        logFile.close();
+        check(store.removeWorkspaceTree(keptId, &problem), "工作区：只删物理目录成功", problem);
+        check(!QDir(store.workspaceRoot(keptId)).exists(), "工作区：物理目录已删");
+        check(QFile::exists(store.recordPath(keptId)) && QFile::exists(logFile.fileName()),
+              "工作区：登记与运行日志都留着");
+        check(store.removeWorkspaceTree(keptId, &problem),
+              "工作区：物理目录已经不在时再删一次算成功", problem);
+    }
+
+    const QJsonObject hint = AgentWorkspaceStore::registrationRecoveryHint();
+    check(hint.value(QStringLiteral("suggestedAction")).toString() ==
+                  QStringLiteral("repair.status") &&
+              hint.value(QStringLiteral("suggestedThen")).toString() ==
+                  QStringLiteral("repair.recover") &&
+              hint.value(QStringLiteral("workspaceRegistrationInvalid")).toBool(),
+          "工作区：登记读不出来时的出路（先看事务状态，再恢复或认领）");
+
     const QString previousRoot = AppPaths::minecraftDirOverride();
     AppPaths::setMinecraftDir(temp.filePath(QStringLiteral("startup-root")));
     AgentWorkspaceStore earlyStore(temp.filePath(QStringLiteral("late-records")));

@@ -113,6 +113,7 @@ bool isStateChangingTool(const QString &internal) {
            internal == QStringLiteral("repair.begin") ||
            internal == QStringLiteral("repair.verify") ||
            internal == QStringLiteral("repair.finish") ||
+           internal == QStringLiteral("repair.recover") ||
            internal == QStringLiteral("backup.restore");
 }
 
@@ -1237,11 +1238,25 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             // 只记事务 id：工作区不存副本，要它的时候向事务记录现查。
             noteTransaction(result.data.value(QStringLiteral("transactionId")).toString());
         }
+        if (internal == QStringLiteral("repair.recover")) {
+            // 认领遗留事务：绑到本会话，后续步骤的 `$from` 与省略的上下文才取得到它。
+            if (result.data.value(QStringLiteral("adopted")).toBool()) {
+                noteTransaction(result.data.value(QStringLiteral("transactionId")).toString());
+            } else if (routed.arguments.value(QStringLiteral("action")).toString() ==
+                       QLatin1String("rollback")) {
+                // 草稿事务已经结束：留着 id 会把「还有活动事务」说成现状。
+                if (!m_repairState.transactionId.isEmpty()) {
+                    m_repairState.transactionId.clear();
+                    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+                }
+            }
+        }
         if (internal == QStringLiteral("workflow.submitPlan") ||
             internal == QStringLiteral("workflow.amendPlan")) {
             // 计划（或剩下的步骤）获批 = 用户重新给了执行许可：先前那几条封口作废，让新的步骤能跑。
             // 只清这一项：去重缓存与按状态计的预算照旧（它们说的是"同一状态下别重复做"）。
             m_hardFailures.clear();
+            m_retryableFailures.clear();
             // 新计划清掉旧步骤结果（#295）。修改剩余步骤时，已执行步骤仍可被引用。
             if (internal == QStringLiteral("workflow.submitPlan") &&
                 !result.data.value(QStringLiteral("reusedRepeat")).toBool()) {
@@ -1307,8 +1322,15 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         }
         // 缺上下文补上就能成功（补参数、等前一步结果）：不封口。
         // 封口记的签名必须是第 4 步检查用的那一个 —— 也就是 `$from` 解析后的这一发。
-        if (info.code != AgentToolError::Code::MissingRequiredContext &&
-            (AgentToolError::isTerminal(result) || !info.retryable)) {
+        if (AgentToolError::isRetryableStepFailure(result)) {
+            // 原地重试类失败（事务冲突 / 工作区登记失效 / 网络 / 超时）：先不封口，同一步可以原样重发；
+            // 次数用完才封，免得无限重放。
+            const QString key = m_rewriteOrigin.value(signatureOf(routed), signatureOf(routed));
+            const int attempts = m_retryableFailures.value(key, 0) + 1;
+            m_retryableFailures.insert(key, attempts);
+            if (attempts > AgentToolError::kMaxStepRetries) sealHardFailure(routed, result);
+        } else if (info.code != AgentToolError::Code::MissingRequiredContext &&
+                   (AgentToolError::isTerminal(result) || !info.retryable)) {
             sealHardFailure(routed, result);
         }
         // 验证没过：现场已经被这一轮改动过，原来那份崩溃快照不再代表现在。

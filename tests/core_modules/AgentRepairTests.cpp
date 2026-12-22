@@ -188,7 +188,7 @@ void runAgentRepairTests() {
 
     for (const QString &name : {QStringLiteral("repair.begin"), QStringLiteral("repair.diff"),
                                 QStringLiteral("repair.verify"), QStringLiteral("repair.finish"),
-                                QStringLiteral("repair.status")}) {
+                                QStringLiteral("repair.recover"), QStringLiteral("repair.status")}) {
         check(!AgentToolRegistry::find(name).name.isEmpty(), "事务：工具已注册 " + name);
     }
 
@@ -1074,5 +1074,76 @@ void runAgentRepairTests() {
               "M7 keepWorkspace：夹具收尾", problem);
     }
 
+    // ---------- 遗留事务：repair.begin 报结构化冲突，repair.recover 认领或收尾 ----------
+    {
+        AgentRepairTransactionStore orphanStore;
+        AgentRepairTransactionRecord orphan;
+        orphan.id = AgentRepairTransactionStore::newId();
+        orphan.instanceId = QStringLiteral("orphan-instance");
+        orphan.workspaceId = QStringLiteral("ws-orphan");
+        orphan.state = QStringLiteral("ready");
+        orphan.scopes = {QStringLiteral("mods")};
+        orphan.sessionId = QStringLiteral("session-old");
+        check(orphanStore.create(orphan, &problem), "遗留事务：夹具创建", problem);
 
+        FakeRepairHost orphanHost;
+        FakeLaunchHost orphanLaunch;
+        AgentRepairToolEngine orphanEngine(&orphanHost, &orphanLaunch,
+                                           [](QString *contextProblem) {
+                                               if (contextProblem != nullptr) contextProblem->clear();
+                                               AgentToolContext context;
+                                               context.instanceId = QStringLiteral("orphan-instance");
+                                               context.instanceName = QStringLiteral("遗留实例");
+                                               context.sessionId = QStringLiteral("session-repair");
+                                               return context;
+                                           });
+
+        const AgentToolResult conflict = orphanEngine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        const QJsonObject active = conflict.data.value(QStringLiteral("activeTransaction")).toObject();
+        check(conflict.status == AgentToolResult::Status::Error &&
+                  conflict.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  conflict.data.value(QStringLiteral("suggestedAction")).toString() ==
+                      QStringLiteral("repair.recover") &&
+                  active.value(QStringLiteral("transactionId")).toString() == orphan.id &&
+                  !active.value(QStringLiteral("sameSession")).toBool() &&
+                  active.value(QStringLiteral("draft")).toBool(),
+              "遗留事务：repair.begin 报结构化冲突并指向 repair.recover", conflict.summary);
+
+        const AgentToolResult adopted = orphanEngine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), orphan.id},
+                        {QStringLiteral("action"), QStringLiteral("adopt")}}));
+        AgentRepairTransactionRecord adoptedRecord;
+        check(adopted.status == AgentToolResult::Status::Ok &&
+                  adopted.data.value(QStringLiteral("adopted")).toBool() &&
+                  orphanStore.load(orphan.id, &adoptedRecord, &problem) &&
+                  adoptedRecord.sessionId == QStringLiteral("session-repair"),
+              "遗留事务：adopt 把它绑到当前会话", adopted.summary);
+
+        bool recoveredDelivered = false;
+        AgentToolResult recoveredResult;
+        orphanEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            recoveredDelivered = true;
+            recoveredResult = value;
+        });
+        const AgentToolResult rolling = orphanEngine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), orphan.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(rolling.status == AgentToolResult::Status::Pending &&
+                  orphanHost.finishTransactionId == orphan.id && !orphanHost.finishCommit,
+              "遗留事务：草稿事务的 rollback 交给宿主收尾", rolling.summary);
+        AgentRepairFinishResult recovered;
+        recovered.ok = true;
+        recovered.transactionId = orphan.id;
+        orphanHost.finishDone(recovered);
+        check(recoveredDelivered && recoveredResult.status == AgentToolResult::Status::Ok &&
+                  recoveredResult.data.value(QStringLiteral("recovered")).toBool(),
+              "遗留事务：rollback 结果交付", recoveredResult.summary);
+        check(orphanStore.updateState(orphan.id, QStringLiteral("rolled_back"), QString(), &problem),
+              "遗留事务：夹具收尾", problem);
+    }
 }

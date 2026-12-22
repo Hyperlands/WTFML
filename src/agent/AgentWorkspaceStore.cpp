@@ -198,6 +198,28 @@ bool AgentWorkspaceStore::updateStatus(const QString &id, const QString &status,
     return writeRecord(record, problem);
 }
 
+bool AgentWorkspaceStore::removeWorkspaceTree(const QString &id, QString *problem) {
+    AgentWorkspaceRecord record;
+    if (!load(id, &record, problem)) return false;
+    if (!QFileInfo::exists(record.rootPath)) return true;  // 已经不在了：算成功
+    if (!samePath(record.rootPath, workspaceRoot(id))) {
+        if (problem != nullptr) *problem = QStringLiteral("拒绝删除路径不匹配的工作区。");  // i18n-ignore
+        return false;
+    }
+    if (!removeTreeWithoutFollowingLinks(record.rootPath)) {
+        if (problem != nullptr) *problem = QStringLiteral("工作区目录删不掉，可能仍被占用。");  // i18n-ignore
+        return false;
+    }
+    return true;
+}
+
+QJsonObject AgentWorkspaceStore::registrationRecoveryHint() {
+    return QJsonObject{
+        {QStringLiteral("suggestedAction"), QStringLiteral("repair.status")},
+        {QStringLiteral("suggestedThen"), QStringLiteral("repair.recover")},
+        {QStringLiteral("workspaceRegistrationInvalid"), true}};
+}
+
 bool AgentWorkspaceStore::remove(const QString &id, bool removeWorkspace, QString *problem) {
     AgentWorkspaceRecord record;
     if (!load(id, &record, problem)) return false;

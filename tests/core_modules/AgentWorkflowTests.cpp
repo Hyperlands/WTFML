@@ -1342,4 +1342,84 @@ void runAgentWorkflowTests() {
               refused.summary);
     }
     }
+
+    // ---------- 挂起、中止与原地重试 ----------
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        const QJsonObject beginArgs{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        QString planProblem;
+        check(wf.submitPlan(QStringLiteral("挂起与重试"),
+                            {stepFor(QStringLiteral("repair.begin"), beginArgs),
+                             stepFor(QStringLiteral("diagnostics.startup"), {}, QStringLiteral("验证"), true)},
+                            &planProblem),
+              "原地重试夹具：计划可提交", planProblem);
+        wf.approvePlan(true);
+
+        AgentToolResult pending;
+        pending.status = AgentToolResult::Status::Pending;
+        pending.summary = QStringLiteral("正在复制工作区");
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), pending);
+        check(wf.nextStepIndex() == 0 && wf.stage() == AgentWorkflowStage::Execute,
+              "挂起：Pending 不动步号与阶段");
+
+        AgentToolResult cancelled;
+        cancelled.status = AgentToolResult::Status::Cancelled;
+        cancelled.summary = QStringLiteral("用户拒绝了这次操作");
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), cancelled);
+        check(wf.nextStepIndex() == 0 && wf.stage() == AgentWorkflowStage::Execute &&
+                  wf.haltedSteps() == 1 && !wf.haltedReason().isEmpty() &&
+                  wf.statusJson().value(QStringLiteral("haltedSteps")).toInt() == 1,
+              "中止：拒绝/阻断记成 halted，不推进步号也不把计划判死");
+
+        AgentToolResult conflict;
+        conflict.status = AgentToolResult::Status::Error;
+        conflict.summary = QStringLiteral("这个实例已有活动事务");
+        conflict.data =
+            QJsonObject{{QStringLiteral("errorCode"), QStringLiteral("transaction_conflict")}};
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), conflict);
+        check(wf.nextStepIndex() == 0 && wf.stage() == AgentWorkflowStage::Execute &&
+                  wf.planCovers(QStringLiteral("repair.begin"), beginArgs),
+              "原地重试：事务冲突不把计划判死，计划批准仍然覆盖这一步");
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), conflict);
+        check(wf.stage() == AgentWorkflowStage::Execute, "原地重试：第二次仍可原样重发");
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), conflict);
+        check(wf.stage() == AgentWorkflowStage::Failed &&
+                  wf.failureReason().contains(QStringLiteral("原地重试")),
+              "原地重试：第三次失败才把计划判死", wf.failureReason());
+    }
+
+    // ---------- 每步的回退方式（rollback） ----------
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentWorkflowEngine engine(&wf);
+        const QJsonObject writeArgs{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                    {QStringLiteral("enabled"), false}};
+        const AgentToolResult card = engine.invoke(callFor(
+            QStringLiteral("workflow.submitPlan"),
+            QJsonObject{
+                {QStringLiteral("goal"), QStringLiteral("带回退的计划")},
+                {QStringLiteral("steps"),
+                 QJsonArray{
+                     QJsonObject{{QStringLiteral("tool"), QStringLiteral("mods.setEnabled")},
+                                 {QStringLiteral("arguments"), writeArgs},
+                                 {QStringLiteral("reason"), QStringLiteral("禁用冲突模组")},
+                                 {QStringLiteral("rollback"),
+                                  QStringLiteral("repair.finish rollback")}},
+                     QJsonObject{{QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
+                                 {QStringLiteral("arguments"), QJsonObject{}},
+                                 {QStringLiteral("reason"), QStringLiteral("验证")},
+                                 {QStringLiteral("verify"), true}}}}}));
+        const QJsonArray steps = card.approval.value(QStringLiteral("plan"))
+                                     .toObject()
+                                     .value(QStringLiteral("steps"))
+                                     .toArray();
+        check(card.status == AgentToolResult::Status::ApprovalRequired && steps.size() == 2 &&
+                  steps.at(0).toObject().value(QStringLiteral("rollback")).toString() ==
+                      QStringLiteral("repair.finish rollback"),
+              "回退方式：schema 收、解析时留着，计划卡上带 rollback", card.summary);
+        check(wf.planPreview().contains(QStringLiteral("repair.finish rollback")),
+              "回退方式：计划预览里显示每步的回退", wf.planPreview());
+    }
 }

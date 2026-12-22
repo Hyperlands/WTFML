@@ -406,6 +406,7 @@ const QHash<QString, AgentToolScope> &scopeTable() {
         {QStringLiteral("repair.diff"), AgentToolScope::Instance},
         {QStringLiteral("repair.verify"), AgentToolScope::Instance},
         {QStringLiteral("repair.finish"), AgentToolScope::Instance},
+        {QStringLiteral("repair.recover"), AgentToolScope::Instance},
         {QStringLiteral("repair.status"), AgentToolScope::Instance},
     };
     return table;
