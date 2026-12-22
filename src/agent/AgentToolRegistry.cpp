@@ -8,6 +8,7 @@
 #include "AgentCommandTools.hpp"
 #include "AgentLauncherTools.hpp"
 #include "AgentModToolEngine.hpp"
+#include "AgentOperationReportTools.hpp"
 #include "AgentPlayToolEngine.hpp"
 #include "AgentSkillToolEngine.hpp"
 #include "AgentTestLaunchToolEngine.hpp"
@@ -215,6 +216,8 @@ const QHash<QString, AgentToolScope> &scopeTable() {
         {QStringLiteral("java.select"), AgentToolScope::Session},
         {QStringLiteral("memory.suggest"), AgentToolScope::Session},
         {QStringLiteral("backup.list"), AgentToolScope::Session},
+        {QStringLiteral("operations.list"), AgentToolScope::Session},
+        {QStringLiteral("operations.report"), AgentToolScope::Session},
         {QStringLiteral("resources.search"), AgentToolScope::Session},
         {QStringLiteral("workflow.submitPlan"), AgentToolScope::Session},
         {QStringLiteral("workflow.amendPlan"), AgentToolScope::Session},
@@ -447,6 +450,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
 QList<AgentToolSpec> AgentToolRegistry::builtins() {
     QList<AgentToolSpec> list = fileBuiltins();
     list.append(AgentLauncherTools::specs());
+    list.append(AgentOperationReportTools::specs());
     list.append(AgentTestLaunchToolEngine::specs());
     list.append(AgentRepairToolEngine::specs());
     list.append(AgentModToolEngine::specs());

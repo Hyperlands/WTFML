@@ -359,6 +359,8 @@ $gateChecks = @(
     @{ File = 'src/agent/AgentCompositeToolEngine.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '复合层统一决策接入' },
     @{ File = 'src/agent/AgentExecutionController.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '执行控制器统一决策接入' },
     @{ File = 'src/agent/AgentFileToolEngine.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '文件工具统一决策接入' },
+    @{ File = 'src/agent/AgentOperationReportTools.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '操作报告工具统一决策接入' },
+    @{ File = 'src/agent/AgentOperationReportTools.cpp'; Pattern = 'AgentApprovalPolicy::request'; What = '操作报告工具审批闸' },
     @{ File = 'src/agent/AgentLauncherTools.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '启动器工具统一决策接入' },
     @{ File = 'src/agent/AgentLauncherToolsWrites.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '启动器写工具统一决策接入' },
     @{ File = 'src/agent/AgentLauncherToolsLoader.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '加载器工具统一决策接入' },

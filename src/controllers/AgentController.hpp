@@ -58,6 +58,7 @@ class AgentModToolEngine;
 class AgentPlayHost;
 class AgentPlayToolEngine;
 class AgentSkillToolEngine;
+class AgentOperationReportTools;
 class AgentPage;
 class AgentSettingsPage;
 class AgentModelClient;
@@ -436,6 +437,8 @@ private:
     AgentWorkflowEngine *m_workflowEngine = nullptr;
     /// #317 E1：按需加载的内置 skill（`skill.load`）。
     AgentSkillToolEngine *m_skillTools = nullptr;
+    /// 操作报告只读工具（`operations.list` / `operations.report`）：不需要实例锁。
+    AgentOperationReportTools *m_operationReportTools = nullptr;
     AgentLauncherTools *m_launcherTools = nullptr;
     AgentTestLaunchToolEngine *m_testLaunchTools = nullptr;
     AgentRepairToolEngine *m_repairTools = nullptr;
