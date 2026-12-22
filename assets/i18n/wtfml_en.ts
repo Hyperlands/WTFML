@@ -39172,6 +39172,10 @@ Couldn't detect target folder for %2 files; placed in mods/.</translation>
 Install canceled.</translation>
         </message>
         <message>
+            <source>文件已从下载缓存就绪。</source>
+            <translation>Files were ready from the download cache.</translation>
+        </message>
+        <message>
             <source>版本「%1」的继承链中出现循环，指向 %2。请重新安装此版本以恢复版本清单。</source>
             <translation>Inheritance loop in "%1" pointing to %2. Reinstall this version to repair its manifest.</translation>
         </message>

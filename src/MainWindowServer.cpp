@@ -28,6 +28,8 @@
 #include "server/ServerContent.hpp"
 #include "manage/BackupFiles.hpp"
 #include "MainWindow.hpp"
+#include "InstanceFilesPage.hpp"
+#include "controllers/InstanceUpdateCheckController.hpp"
 
 #include "..\ui\InlineMessage.hpp"
 #include <QElapsedTimer>
@@ -1047,6 +1049,22 @@ void MainWindow::deleteServerContentFile(const QString &path) {
     }
     appendLog(tr("已从服务端内容里删除「%1」。").arg(name));
     refreshServerContent();
+}
+
+void MainWindow::checkServerModUpdates(const QString &serverId) {
+    if (m_instanceUpdateCheck != nullptr && !serverId.isEmpty()) {
+        m_instanceUpdateCheck->checkServerUpdates(serverId);
+    }
+}
+
+void MainWindow::pushServerModUpdates(const QString &serverId) {
+    if (m_serverSettings == nullptr || serverId.isEmpty()) return;
+    ServerSettingsPage *page = m_serverSettings->settingsPage();
+    if (page == nullptr || page->contentFilesPage() == nullptr) return;
+    const QString key = QStringLiteral("server:") + serverId;
+    const auto it = m_instanceOutdatedPaths.constFind(key);
+    const bool checked = it != m_instanceOutdatedPaths.constEnd();
+    page->contentFilesPage()->setUpdateResult(checked ? it.value() : QStringList(), checked);
 }
 
 void MainWindow::showServerContentFileInfo(const QString &path) {

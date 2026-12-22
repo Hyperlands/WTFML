@@ -367,7 +367,13 @@ void ServerManagementActions::refreshServerContent(MainWindow *owner) {
                 }
                 return listed;
             });
+            files->setCanFilterUpdates(true);
             files->refresh();
+            // 这一页第一次露面就把更新检测跑起来（和客户端文件页开页即查同一条路）。
+            // 结果记在 `server:<id>` 键上，查过就不再重复起。
+            if (!owner->m_instanceOutdatedPaths.contains(QStringLiteral("server:") + serverId)) {
+                owner->checkServerModUpdates(serverId);
+            }
         }
     }
 }

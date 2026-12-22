@@ -1614,6 +1614,9 @@ private:
     /// 从两处喊：①开这一页的时候（拿下面那份会话缓存 —— 用户查过一次之后关掉再进来，
     /// 「可更新」还得筛得出东西）；②一趟检测收尾时（这时候才刚有结果）。
     void pushInstanceFileUpdates(InstanceSettingsDialog *dialog, const QString &instanceId);
+    /// 服务端模组页的更新检测与结果回填（键是 `server:<id>`，与客户端实例隔离）。
+    void checkServerModUpdates(const QString &serverId);
+    void pushServerModUpdates(const QString &serverId);
     /// 反查那一趟回来了（更新检测这条路上的收尾：逐个项目问版本列表）。
     void onUpdateCheckLookupFinished(const InstanceIconLookup::Result &result,
                                      const QString &instanceId);

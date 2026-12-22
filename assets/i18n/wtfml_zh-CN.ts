@@ -38537,6 +38537,10 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>文件已从下载缓存就绪。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>版本「%1」的继承链中出现循环，指向 %2。请重新安装此版本以恢复版本清单。</source>
             <translation type="unfinished"></translation>
         </message>

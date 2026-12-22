@@ -525,3 +525,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-22｜服务端「内容 → 模组」换成与客户端文件管理同一套文件页（搜索、行内启用/禁用与删除、图标、空态），数据包保持不变｜wtfml.ui、wtfml.main-window 通过，check-i18n / 文档链接 PASS｜仍由主窗口那一层改盘，页面只发绝对路径；服务端运行中沿用原有锁定提示。
 
 2026-12-22｜服务端模组页双击打开只读「文件信息」（大小 / 修改时间 / 启用状态 / 路径）｜wtfml.ui、wtfml.main-window 通过，check-i18n / 文档链接 PASS｜服务端没有资源详情页，先用本地信息补齐；更新检测仍待接。
+
+2026-12-22｜服务端模组页接入更新检测（server:<id> 隔离）；下载内容加 sha1 内容寻址缓存，跨实例复用｜core-resources、core-servers、core-launch、download-retry、hud-window、ui、main-window、instance-upgrade 全过，check-i18n / 文档链接 PASS｜服务端结果不回写客户端实例的更新账；缓存命中直接复制到落点，下载成功后再写回缓存。
