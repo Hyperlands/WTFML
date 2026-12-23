@@ -82,6 +82,7 @@ public:
         const bool hold = holdNext;
         holdNext = false;
         if (request.purpose == QStringLiteral("compaction")) {
+            compactionRequests += 1;
             QTimer::singleShot(0, this, [this, request] {
                 Agent::ModelReply reply;
                 reply.message.role = Agent::Role::Assistant;
@@ -206,6 +207,7 @@ public:
 
     int starts = 0;
     int toolRounds = 0;
+    int compactionRequests = 0;
     bool holdNext = false;
     bool toolCallNext = false;
     /// 按剧本逐轮发出的工具调用（`toolCallNext` 那一格只管 `fs.read`）。
@@ -2742,10 +2744,40 @@ int MwAgentChecks(QApplication &app) {
         const QMetaObject::Connection probApprovalConn = QObject::connect(
             controller->loop(), &AgentLoop::approvalRequested, controller,
             [&] { ++approvalsDuringNewProb; });
+        // 临时诊断（#476）：提示条被谁清掉的 —— 记下每一次变化与收尾信号。
+        QStringList noticeLog;
+        QStringList signalLog;
+        QTimer noticeProbe;
+        noticeProbe.setInterval(1);
+        QObject::connect(&noticeProbe, &QTimer::timeout, &noticeProbe, [&] {
+            const QString now = noticeText();
+            if (noticeLog.isEmpty() || noticeLog.last() != now) noticeLog.append(now);
+        });
+        const QMetaObject::Connection failedConn = QObject::connect(
+            controller->loop(), &AgentLoop::turnFailed, controller,
+            [&](const Agent::Error &error) {
+                signalLog.append(QStringLiteral("turnFailed(kind=%1,msg=%2)")
+                                     .arg(int(error.kind)).arg(error.message));
+            });
+        const QMetaObject::Connection finishedConn = QObject::connect(
+            controller->loop(), &AgentLoop::turnFinished, controller,
+            [&](const Agent::Message &message) {
+                signalLog.append(QStringLiteral("turnFinished(id=%1,err=%2)")
+                                     .arg(message.id, message.errorText));
+            });
+        noticeProbe.start();
         controller->sendForTest(QStringLiteral("换个问题，帮我看看光影为什么掉帧"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "C1-3 新问题：startNewIncident + 下一次工具调用跑完");
+        noticeProbe.stop();
         QObject::disconnect(probApprovalConn);
+        QObject::disconnect(failedConn);
+        QObject::disconnect(finishedConn);
+        std::printf("  C1-3E notices=%s\n  C1-3E signals=%s\n  C1-3E compactions=%d starts=%d\n",
+                    noticeLog.join(QStringLiteral(" | ")).toUtf8().constData(),
+                    signalLog.join(QStringLiteral(" | ")).toUtf8().constData(),
+                    fake.compactionRequests, fake.starts);
+        std::fflush(stdout);
 
         AgentRepairState::State afterNewProb;
         AgentSession afterSess;
