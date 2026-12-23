@@ -847,13 +847,205 @@ void runAgentLauncherToolsTests() {
         for (const QJsonValue &value : mismatch.data.value(QStringLiteral("staleReasons")).toArray()) {
             mismatchReasons.append(value.toString());
         }
+        const QString mismatchText =
+            QString::fromUtf8(QJsonDocument(mismatch.data).toJson(QJsonDocument::Compact));
         check(mismatch.status == AgentToolResult::Status::Ok &&
                   mismatch.data.value(QStringLiteral("staleCrashReport")).toBool() &&
-                  mismatchReasons.contains(QStringLiteral("report_game_dir_mismatch")) &&
-                  !QString::fromUtf8(QJsonDocument(mismatch.data).toJson(QJsonDocument::Compact))
-                       .contains(QStringLiteral("other-instance")),
-              "旧报告的 --gameDir 指向别的实例时标陈旧且不回显实例名",
+                  mismatchReasons.contains(QStringLiteral("report_game_dir_mismatch")),
+              "旧报告的 --gameDir 指向别的实例时标陈旧",
               mismatchReasons.join(QStringLiteral(",")));
+        // B1：报告属于哪个实例直接报出来（只给实例 id，不给盘上路径）。
+        QStringList mismatchNextTools;
+        for (const QJsonValue &value : mismatch.data.value(QStringLiteral("nextTools")).toArray()) {
+            mismatchNextTools.append(value.toString());
+        }
+        check(mismatch.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("other-instance") &&
+                  !mismatch.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  mismatch.data.value(QStringLiteral("reportAgeHours")).isDouble() &&
+                  mismatch.data.value(QStringLiteral("reportAgeHours")).toDouble() >= 0.0 &&
+                  !mismatchText.contains(QStringLiteral("--gameDir")),
+              "B1：快照报出报告所属实例、是否属于锁定实例与报告年龄，不回显盘上路径",
+              mismatchText);
+        check(mismatch.data.value(QStringLiteral("suspects")).toArray().isEmpty() &&
+                  mismatch.data.value(QStringLiteral("recommendedTests")).toArray().isEmpty() &&
+                  mismatchNextTools == QStringList{QStringLiteral("logs.tail"),
+                                                   QStringLiteral("instance.testLaunch")},
+              "B1：报告不属于锁定实例时清空嫌疑与建议验证，直接给 logs.tail + instance.testLaunch",
+              mismatchNextTools.join(QStringLiteral(",")));
+
+        // B1：快照的 latestLaunch 与 logs.tail 共用 A6 的致命/非致命分类 —— authlib 401 不算失败。
+        writeFile(launcherPath,
+                  QByteArrayLiteral("[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+                                    "com.mojang.authlib.exceptions.AuthenticationException: 401 Unauthorized\n"));
+        staleHost.crashEntries = {oldReport};
+        const AgentToolResult noise =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const QJsonObject noiseLaunch = noise.data.value(QStringLiteral("latestLaunch")).toObject();
+        check(noise.status == AgentToolResult::Status::Ok &&
+                  noiseLaunch.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  !noiseLaunch.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty(),
+              "B1：最新启动只有 authlib 401 噪音时不进 failureSignals",
+              QString::fromUtf8(QJsonDocument(noiseLaunch).toJson(QJsonDocument::Compact)));
+        const AgentToolResult noiseTail = staleTools.invoke(callFor(
+            QStringLiteral("logs.tail"),
+            QJsonObject{{QStringLiteral("source"), QStringLiteral("launcher")}}));
+        check(noiseTail.status == AgentToolResult::Status::Ok &&
+                  noiseTail.data.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  !noiseTail.data.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty(),
+              "B1：logs.tail 与快照共用同一份致命/非致命分类",
+              QString::fromUtf8(QJsonDocument(noiseTail.data).toJson(QJsonDocument::Compact)));
+
+        // B1 修补一：报告点到多个实例、其中一个就是锁定实例时，报锁定实例的 id。
+        const QString multiPath = staleDir.filePath(QStringLiteral("crash-reports/crash-multi.txt"));
+        writeFile(multiPath,
+                  QByteArrayLiteral("--gameDir C:\\game\\versions\\other-instance\n"
+                                    "--gameDir C:\\game\\versions\\1.20.1-Fabric\n"));
+        AgentHostCrashReport multiReport = oldReport;
+        multiReport.fileName = QStringLiteral("crash-multi.txt");
+        multiReport.path = multiPath;
+        multiReport.label = QStringLiteral("crash-reports/crash-multi.txt");
+        multiReport.modifiedAt =
+            QDateTime::fromString(QStringLiteral("2026-12-16T12:00:00Z"), Qt::ISODate);
+        staleHost.crashEntries = {multiReport};
+        const AgentToolResult multi =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(multi.status == AgentToolResult::Status::Ok &&
+                  multi.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  multi.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("1.20.1-Fabric"),
+              "B1：报告点到多个实例且其中一个是锁定实例时，报锁定实例的 id",
+              QString::fromUtf8(QJsonDocument(multi.data).toJson(QJsonDocument::Compact)));
+
+        // B1 修补二：启动记录丢了也照样给最新启动日志的结论，不再塞空对象。
+        writeFile(launcherPath,
+                  QByteArrayLiteral(
+                      "[12:00:00] [main/ERROR]: Invalid paths argument, contained no existing paths: "
+                      "[C:\\game\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\"
+                      "forge-1.20.1-47.3.22-client.jar]\n"));
+        check(LaunchHistory::save(LaunchHistory::historyPath(), {}),
+              "B1 夹具：清空启动记录");
+        staleHost.crashEntries = {mismatchReport};
+        const AgentToolResult noRecord =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const QJsonObject noRecordLaunch =
+            noRecord.data.value(QStringLiteral("latestLaunch")).toObject();
+        check(noRecord.status == AgentToolResult::Status::Ok &&
+                  !noRecord.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  !noRecordLaunch.isEmpty() &&
+                  noRecordLaunch.value(QStringLiteral("startedAt")).isNull() &&
+                  !noRecordLaunch.value(QStringLiteral("exitCodeKnown")).toBool() &&
+                  noRecordLaunch.value(QStringLiteral("logSource")).toString() ==
+                      QStringLiteral("launcher") &&
+                  !noRecordLaunch.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  noRecord.data.value(QStringLiteral("suggestedAction")).toString() ==
+                      QStringLiteral("check_latest_launch_log"),
+              "B1：没有启动记录时照样给最新启动日志的结论，startedAt 为 null",
+              QString::fromUtf8(QJsonDocument(noRecordLaunch).toJson(QJsonDocument::Compact)));
+
+        // 启动记录、最新日志与退出事实都拿不到：不塞空壳 latestLaunch，也不给那条 suggestedAction。
+        class NoLaunchFactsHost : public AgentLauncherTestHost {
+        public:
+            bool logSources(const QString &instanceId, QList<AgentHostLogSource> *items,
+                            QString *problem) override {
+                Q_UNUSED(instanceId);
+                Q_UNUSED(items);
+                if (problem != nullptr) *problem = QStringLiteral("没有日志来源。");
+                return false;
+            }
+            bool crashFacts(const QString &instanceId, GameExitDiagnosis::Facts *facts,
+                            QStringList *hints, QString *problem) override {
+                Q_UNUSED(instanceId);
+                Q_UNUSED(facts);
+                if (hints != nullptr) hints->clear();
+                if (problem != nullptr) *problem = QStringLiteral("没有退出事实。");
+                return false;
+            }
+        };
+        NoLaunchFactsHost noFactsHost;
+        noFactsHost.instances = staleHost.instances;
+        noFactsHost.crashEntries = {mismatchReport};
+        AgentLauncherTools noFactsTools(&noFactsHost, [](QString *) { return contextFor(); });
+        const AgentToolResult noFacts =
+            noFactsTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(noFacts.status == AgentToolResult::Status::Ok &&
+                  noFacts.data.value(QStringLiteral("staleCrashReport")).toBool() &&
+                  !noFacts.data.contains(QStringLiteral("latestLaunch")) &&
+                  noFacts.data.value(QStringLiteral("suggestedAction")).toString() !=
+                      QStringLiteral("check_latest_launch_log"),
+              "B1：启动记录、最新日志与退出事实都拿不到时不给空壳 latestLaunch",
+              QString::fromUtf8(QJsonDocument(noFacts.data).toJson(QJsonDocument::Compact)));
+
+        // B1 复核：认不出这份报告属于哪个实例时不能判成「属于别的实例」—— 清空嫌疑、把模型
+        // 引向 logs.tail 的代价，比多花一步确认大得多。认不出的三种形状各来一条。
+        const auto snapshotOf = [&](const QString &fileName, const QByteArray &body) {
+            const QString path = staleDir.filePath(QStringLiteral("crash-reports/") + fileName);
+            writeFile(path, body);
+            AgentHostCrashReport report;
+            report.fileName = fileName;
+            report.path = path;
+            report.label = QStringLiteral("crash-reports/") + fileName;
+            report.modifiedAt =
+                QDateTime::fromString(QStringLiteral("2026-12-17T12:00:00Z"), Qt::ISODate);
+            report.bytes = QFileInfo(path).size();
+            staleHost.crashEntries = {report};
+            return staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        };
+
+        const AgentToolResult alias = snapshotOf(
+            QStringLiteral("crash-alias.txt"),
+            QByteArrayLiteral("--gameDir C:\\MC\\.minecraft\\versions\\.wtfml\\cache\\ascii\\"
+                              "ab12cd\\game\n"));
+        check(alias.status == AgentToolResult::Status::Ok &&
+                  alias.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  alias.data.value(QStringLiteral("reportInstanceId")).toString().isEmpty() &&
+                  !alias.data.contains(QStringLiteral("nextTools")) &&
+                  !alias.summary.contains(QStringLiteral("不属于锁定的实例")),
+              "B1：--gameDir 指向 Java 8 的 ASCII 别名时认不出实例，不判成别的实例",
+              alias.summary);
+
+        const AgentToolResult workspace = snapshotOf(
+            QStringLiteral("crash-workspace.txt"),
+            QByteArrayLiteral("--gameDir C:\\MC\\.minecraft\\versions\\.wtfml\\cache\\"
+                              "agent-workspaces\\tx1\\versions\\1.20.1-Fabric\n"));
+        check(workspace.status == AgentToolResult::Status::Ok &&
+                  workspace.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  workspace.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("1.20.1-Fabric"),
+              "B1：智能体工作区的 --gameDir 认得出锁定实例", workspace.summary);
+
+        const AgentToolResult spaced = snapshotOf(
+            QStringLiteral("crash-spaced.txt"),
+            QByteArrayLiteral("--gameDir \"C:\\game\\versions\\Other Pack\"\n"));
+        check(spaced.status == AgentToolResult::Status::Ok &&
+                  !spaced.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  spaced.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("Other Pack") &&
+                  spaced.data.value(QStringLiteral("suspects")).toArray().isEmpty() &&
+                  spaced.data.value(QStringLiteral("recommendedTests")).toArray().isEmpty(),
+              "B1：带空格的实例名整段读全，报告属于别的实例照样判出来", spaced.summary);
+
+        const AgentToolResult textOnly = snapshotOf(
+            QStringLiteral("crash-text.txt"),
+            QByteArrayLiteral("---- Minecraft Crash Report ----\n"
+                              "Description: see E:\\MC\\.minecraft\\versions\\other-instance\\"
+                              "crash-reports\\crash-old.txt\n"));
+        check(textOnly.status == AgentToolResult::Status::Ok &&
+                  !textOnly.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  textOnly.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("other-instance"),
+              "B1：正文里读得全的 versions/<id> 照样判出别的实例", textOnly.summary);
+
+        const AgentToolResult cut = snapshotOf(
+            QStringLiteral("crash-cut.txt"),
+            QByteArrayLiteral("---- Minecraft Crash Report ----\n"
+                              "Description: stale copy in E:\\MC\\.minecraft\\versions\\"
+                              "other-instance was left behind\n"));
+        check(cut.status == AgentToolResult::Status::Ok &&
+                  cut.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  cut.data.value(QStringLiteral("reportInstanceId")).toString().isEmpty() &&
+                  !cut.data.contains(QStringLiteral("nextTools")),
+              "B1：正文里的 id 被空格截断时认不出，不拿半个 id 判成别的实例", cut.summary);
         AppPaths::setMinecraftDir(previousDir);
     }
 
