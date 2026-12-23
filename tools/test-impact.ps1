@@ -7,7 +7,7 @@ param([Alias('ChangedPath')][string[]]$ImpactChangedPath,
 function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
     $catalog = [ordered]@{
         core = @('core', 'core-bootstrap', 'core-downloads', 'core-install', 'core-instances', 'core-java', 'core-accounts', 'token-protection-fault',
-                 'core-resources', 'core-launch', 'core-servers', 'core-activity', 'core-presets', 'core-toolbox', 'core-agent')
+                 'core-resources', 'core-launch', 'core-servers', 'core-activity', 'core-presets', 'core-toolbox', 'core-agent', 'core-network')
         'core-downloads' = @('core-downloads')
         'core-bootstrap' = @('core-bootstrap')
         'core-install' = @('core-install')
@@ -22,6 +22,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'core-presets' = @('core-presets')
         'core-toolbox' = @('core-toolbox')
         'core-agent' = @('core-agent')
+        'core-network' = @('core-network')
         'ui-agent' = @('ui-agent')
         'ui-hud' = @('ui-hud', 'surface-sweep')
         'agent-window' = @('main-window-agent')
@@ -133,6 +134,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '(?i)(ArmorTrim|Toolbox|ToolFeature|Banner|Beacon|Enchantment)' { @('core','toolbox','ui'); break }
             '(?i)(TaskCenter|TaskDetail|Activity|Workspace|HomeQuick)' { @('workspace','ui','window'); break }
             '^src/agent/|^src/util/SecretProtector\.' { @('core-agent'); break }
+            # 联机兼容层：只有 core-network 钉它的状态机、配置生成与解析。
+            '^src/network/' { @('core-network'); break }
             '(?i)(ModAction|ModDepend|ResourceStore|ResourceCatalog|InstanceFile|ResourcePack)' { @('core','mods','resources','upgrade','presets','ui'); break }
             # 首启资源的已知集合清单与它的生成脚本：改的是 core-resources 那一套断言
             # （清单校验/嵌入字节一致）。不加这一条会落进 default ⇒ 整个 full。

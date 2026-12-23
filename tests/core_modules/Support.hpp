@@ -2535,5 +2535,5 @@ void runLocalFileReuseTests();
 // 5 万条往返逐格还在、第 50001 条拒收、投毒那份拒读且一个字节都不动。
 void runDownloadReceiptScaleTests(const QString &sandbox);
 
-
-
+// 联机兼容层（房间状态机 / 安全策略 / EasyTier 输出解析）：见 NetworkTests.cpp。
+void runNetworkTests();
