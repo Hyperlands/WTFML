@@ -2741,23 +2741,9 @@ int MwAgentChecks(QApplication &app) {
         int approvalsDuringNewProb = 0;
         // 这一发的结局要留痕：失败时只知道「没换处置」不够，得知道工具到底回了什么。
         QString startNewStatus;
-        // 提示条什么时候被清掉的：记下每次循环状态变化与工具边界那一刻的文本。
-        QStringList noticeTrace;
-        const auto trace = [&](const QString &at) {
-            if (noticeTrace.size() < 24) {
-                noticeTrace.append(at + QLatin1Char('=') + noticeText().left(24));
-            }
-        };
-        const QMetaObject::Connection probStateConn = QObject::connect(
-            controller->loop(), &AgentLoop::stateChanged, controller,
-            [&](AgentLoop::State state) { trace(QStringLiteral("s%1").arg(int(state))); });
-        const QMetaObject::Connection probStartConn = QObject::connect(
-            controller->loop(), &AgentLoop::toolCallStarted, controller,
-            [&](const Agent::ToolCall &call) { trace(QStringLiteral(">") + call.id.right(6)); });
         const QMetaObject::Connection probToolConn = QObject::connect(
             controller->loop(), &AgentLoop::toolCallFinished, controller,
             [&](const Agent::ToolCall &call, const AgentToolResult &result) {
-                trace(QStringLiteral("<") + call.id.right(6));
                 if (call.id != startNew.id) return;
                 startNewStatus =
                     (result.status == AgentToolResult::Status::Ok ? QStringLiteral("ok")
@@ -2773,8 +2759,6 @@ int MwAgentChecks(QApplication &app) {
               "C1-3 新问题：startNewIncident + 下一次工具调用跑完");
         QObject::disconnect(probApprovalConn);
         QObject::disconnect(probToolConn);
-        QObject::disconnect(probStartConn);
-        QObject::disconnect(probStateConn);
 
         AgentRepairState::State afterNewProb;
         AgentSession afterSess;
@@ -2793,7 +2777,6 @@ int MwAgentChecks(QApplication &app) {
             QStringLiteral("approvals=%1").arg(approvalsDuringNewProb),
             QStringLiteral("startNew=%1").arg(startNewStatus),
             QStringLiteral("notice=%1").arg(noticeText()),
-            QStringLiteral("trace=%1").arg(noticeTrace.join(QStringLiteral(" ; "))),
         }.join(QStringLiteral(" | "));
         check(approvalsDuringNewProb == 0 &&
                   newProbLoaded &&
