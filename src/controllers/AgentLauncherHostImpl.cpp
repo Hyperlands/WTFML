@@ -8,6 +8,7 @@
 #include "AgentModPlatform.hpp"
 #include "AgentRepairRunner.hpp"
 #include "AgentTestLaunchRunner.hpp"
+#include "AgentUpgradePreflight.hpp"
 
 #include "MainWindow.hpp"
 
@@ -347,7 +348,8 @@ bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QS
 bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QString &projectId,
                                             const QString &source, int limit,
                                             const VersionListCompletion &done,
-                                            QString *problem) {
+                                            QString *problem, const QString &gameVersion,
+                                            const QString &loader) {
     if (m_owner == nullptr) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");  // i18n-ignore
@@ -371,7 +373,12 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
         return false;
     }
     const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
-    if (facts.minecraftVersion.isEmpty() || facts.versionConflicted()) {
+    // 目标版本 / 加载器：调用方给了就按给的值问平台（升级、预检）；缺省才用实例当前那一套，
+    // 那时版本认不出来或来源矛盾就停手 —— 不带着推错的版本去问平台。
+    const QString wantedGame = gameVersion.trimmed();
+    const QString wantedLoader = loader.trimmed().toLower();
+    if (wantedGame.isEmpty() &&
+        (facts.minecraftVersion.isEmpty() || facts.versionConflicted())) {
         if (problem != nullptr) {
             *problem = facts.versionConflicted()
                            ? QCoreApplication::translate(
@@ -385,8 +392,8 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
     }
     AgentModPlatform::VersionQuery query;
     query.projectId = projectId;
-    query.gameVersion = facts.minecraftVersion;
-    query.loader = facts.loaderName.toLower();
+    query.gameVersion = wantedGame.isEmpty() ? facts.minecraftVersion : wantedGame;
+    query.loader = wantedLoader.isEmpty() ? facts.loaderName.toLower() : wantedLoader;
     query.source = sourceKey;
     query.apiBase = platformSource == ResourceCatalog::Source::CurseForge
                         ? m_owner->m_settings->curseForgeApiBaseOverride()
@@ -445,6 +452,213 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
                         {QStringLiteral("dependencies"), dependencies}});
                 }
                 if (done) done(versions, result.problem, result.httpStatus);
+            },
+            Qt::QueuedConnection);
+    });
+    return true;
+}
+
+bool AgentLauncherHostImpl::lookupModProjects(const QString &instanceId, const QString &source,
+                                              const QStringList &projectIds,
+                                              const ProjectCompletion &done, QString *problem) {
+    Q_UNUSED(instanceId);
+    if (m_owner == nullptr) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");  // i18n-ignore
+        return false;
+    }
+    const QString sourceKey = source.trimmed().isEmpty() ? QStringLiteral("modrinth")
+                                                         : source.trimmed().toLower();
+    ResourceCatalog::Source platformSource = ResourceCatalog::Source::Modrinth;
+    if (!ResourceCatalog::sourceFromKey(sourceKey, &platformSource)) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "认不出来源「%1」。")
+                           .arg(source);
+        }
+        return false;
+    }
+    if (projectIds.isEmpty()) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "缺少项目号。");
+        return false;
+    }
+    if (m_modPlatformBusy) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "上一次平台查询尚未结束。");
+        return false;
+    }
+    m_modPlatformBusy = true;
+    AgentModPlatform::ProjectQuery query;
+    query.projectIds = projectIds;
+    query.source = sourceKey;
+    query.apiBase = platformSource == ResourceCatalog::Source::CurseForge
+                        ? m_owner->m_settings->curseForgeApiBaseOverride()
+                        : m_owner->m_settings->modrinthApiBaseOverride();
+    query.apiKey = platformSource == ResourceCatalog::Source::CurseForge
+                       ? m_owner->m_settings->curseForgeApiKey()
+                       : QString();
+    QPointer<MainWindow> owner(m_owner);
+    (void)QtConcurrent::run([this, owner, query, done]() {
+        const AgentModPlatform::ProjectListResult result = AgentModPlatform::lookupProjects(query);
+        MainWindow *window = owner.data();
+        if (window == nullptr) return;
+        QMetaObject::invokeMethod(
+            window,
+            [this, result, done]() {
+                m_modPlatformBusy = false;
+                if (done) done(result.projects, result.problem);
+            },
+            Qt::QueuedConnection);
+    });
+    return true;
+}
+
+bool AgentLauncherHostImpl::upgradePreflight(const QString &instanceId, const QString &targetId,
+                                             const UpgradePreflightCompletion &done,
+                                             QString *problem, QString *errorCode) {
+    const auto fail = [problem, errorCode](const QString &text, const QString &code) {
+        if (problem != nullptr) *problem = text;
+        if (errorCode != nullptr) *errorCode = code;
+        return false;
+    };
+    if (m_owner == nullptr) {
+        return fail(QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。"),  // i18n-ignore
+                    QStringLiteral("missing_required_context"));
+    }
+    const QString target = targetId.trimmed();
+    if (target.isEmpty() || target == instanceId) {
+        return fail(QCoreApplication::translate("AgentLauncherHostImpl",
+                                                "targetId 必须是 upgrade.inspect 列出的另一个目标。"),
+                    QStringLiteral("invalid_arguments"));
+    }
+    if (!m_owner->m_versionManager->installedVersions().contains(target)) {
+        return fail(QCoreApplication::translate("AgentLauncherHostImpl",
+                                                "找不到目标版本「%1」；先用 upgrade.inspect 看候选目标。")
+                        .arg(target),
+                    QStringLiteral("not_found"));
+    }
+    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(target);
+    const QString targetGame = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
+    QString targetLoaderVersion;
+    const QString targetLoader = InstancePagesController::loaderName(
+        parts, m_owner->m_versionManager, &targetLoaderVersion);
+    if (targetGame.isEmpty()) {
+        return fail(QCoreApplication::translate("AgentLauncherHostImpl",
+                                                "认不出目标版本的 Minecraft 版本，无法预检。"),
+                    QStringLiteral("missing_required_context"));
+    }
+    if (m_modPlatformBusy) {
+        return fail(QCoreApplication::translate("AgentLauncherHostImpl", "上一次平台查询尚未结束。"),
+                    QStringLiteral("transaction_conflict"));
+    }
+    const QString modsPath = modsDir(instanceId);
+    m_modPlatformBusy = true;
+
+    const QString modrinthBase = m_owner->m_settings->modrinthApiBaseOverride();
+    const QString curseForgeBase = m_owner->m_settings->curseForgeApiBaseOverride();
+    const QString curseForgeKey = m_owner->m_settings->curseForgeApiKey();
+    const QString loaderKey = targetLoader.toLower();
+    AgentUpgradePreflight::Request request;
+    request.modsDir = modsPath;
+    request.gameVersion = targetGame;
+    request.loader = loaderKey;
+    AgentUpgradePreflight::Platform platform;
+    platform.lookupModrinth = [modrinthBase](const QStringList &sha1s, QString *why) {
+        AgentModPlatform::LookupQuery query;
+        query.sha1s = sha1s;
+        query.apiBase = modrinthBase;
+        const AgentModPlatform::LookupResult result = AgentModPlatform::lookupModrinth(query);
+        if (why != nullptr) *why = result.problem;
+        return result.entries;
+    };
+    platform.lookupCurseForge = [curseForgeBase, curseForgeKey](const QStringList &paths,
+                                                                 QString *why) {
+        QList<quint32> fingerprints;
+        for (const QString &path : paths) {
+            quint32 fingerprint = 0;
+            QString error;
+            if (ModpackExport::curseForgeFingerprint(path, &fingerprint, &error)) {
+                fingerprints.append(fingerprint);
+            }
+        }
+        if (fingerprints.isEmpty()) {
+            if (why != nullptr) {
+                *why = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "没有算得出 CurseForge 指纹的模组文件。");
+            }
+            return QList<AgentModCompat::PlatformEntry>{};
+        }
+        AgentModPlatform::CurseForgeFingerprintQuery query;
+        query.fingerprints = fingerprints;
+        query.apiBase = curseForgeBase;
+        query.apiKey = curseForgeKey;
+        const AgentModPlatform::LookupResult result =
+            AgentModPlatform::lookupCurseForgeFingerprints(query);
+        if (why != nullptr) *why = result.problem;
+        return result.entries;
+    };
+    platform.versions = [modrinthBase, curseForgeBase, curseForgeKey, targetGame,
+                         loaderKey](const QString &projectId, const QString &source) {
+        AgentModPlatform::VersionQuery query;
+        query.projectId = projectId;
+        query.gameVersion = targetGame;
+        query.loader = loaderKey;
+        query.source = source;
+        query.apiBase = source == QStringLiteral("curseforge") ? curseForgeBase : modrinthBase;
+        query.apiKey = source == QStringLiteral("curseforge") ? curseForgeKey : QString();
+        query.limit = 0;  // 全量：闭包要按整张候选表挑
+        const AgentModPlatform::VersionListResult result = AgentModPlatform::listVersions(query);
+        AgentUpgradePreflight::VersionAnswer answer;
+        answer.versions = result.versions;
+        // 平台明确说「这个版本下没有可用版本」时 HTTP 是 200：那是"没有"，不是"没问成"。
+        answer.queryFailed = !result.problem.isEmpty() &&
+                             !(result.httpStatus == 200 && result.versions.isEmpty());
+        answer.problem = result.problem;
+        return answer;
+    };
+
+    const bool hasMods = !modsPath.isEmpty() && QDir(modsPath).exists();
+    QPointer<MainWindow> owner(m_owner);
+    (void)QtConcurrent::run([this, owner, request, platform, done, hasMods, target, targetGame,
+                             loaderKey, targetLoaderVersion]() {
+        AgentUpgradePreflight::Result result;
+        if (hasMods) {
+            result = AgentUpgradePreflight::run(request, platform);
+        } else {
+            result.data = QJsonObject{
+                {QStringLiteral("solvable"), true},
+                {QStringLiteral("summary"),
+                 QCoreApplication::translate("AgentLauncherHostImpl",
+                                             "实例没有 mods 目录，没有模组需要预检。")},
+                {QStringLiteral("counts"), QJsonObject{}},
+                {QStringLiteral("mods"), QJsonArray{}},
+                {QStringLiteral("dependencies"), QJsonArray{}},
+                {QStringLiteral("unresolved"), QJsonArray{}},
+                {QStringLiteral("unidentified"), QJsonArray{}},
+                {QStringLiteral("disabled"), QJsonArray{}},
+                {QStringLiteral("conflicts"), QJsonArray{}},
+                {QStringLiteral("notes"), QJsonArray{}},
+                {QStringLiteral("truncated"), false},
+                {QStringLiteral("readOnly"), true}};
+        }
+        MainWindow *window = owner.data();
+        if (window == nullptr) return;
+        QMetaObject::invokeMethod(
+            window,
+            [this, result, done, target, targetGame, loaderKey, targetLoaderVersion]() {
+                m_modPlatformBusy = false;
+                if (!result.problem.isEmpty()) {
+                    if (done) {
+                        done(QJsonObject{{QStringLiteral("errorCode"),
+                                          QStringLiteral("missing_required_context")}},
+                             result.problem);
+                    }
+                    return;
+                }
+                QJsonObject data = result.data;
+                data.insert(QStringLiteral("targetId"), target);
+                data.insert(QStringLiteral("target"),
+                            QJsonObject{{QStringLiteral("gameVersion"), targetGame},
+                                        {QStringLiteral("loader"), loaderKey},
+                                        {QStringLiteral("loaderVersion"), targetLoaderVersion}});
+                if (done) done(data, QString());
             },
             Qt::QueuedConnection);
     });
@@ -1665,16 +1879,20 @@ bool AgentLauncherHostImpl::upgradeInspect(const QString &instanceId, QJsonObjec
             {QStringLiteral("loaderName"), targetLoader},
             {QStringLiteral("loaderVersion"), targetLoaderVersion},
             {QStringLiteral("compatibility"), TransferPlanner::compatibilityName(compatibility)},
+            // 智能体看到的这一句必须和向导的默认行为一致（向导默认替换为平台适配版），
+            // 不能用迁移那份「默认不迁移模组」的说法。
             {QStringLiteral("compatibilityText"),
-             TransferPlanner::compatibilityText(compatibility, sourceGame, sourceLoader, targetGame,
+             TransferPlanner::upgradeWizardText(compatibility, sourceGame, sourceLoader, targetGame,
                                                 targetLoader)}});
         if (targets.size() >= 40) break;
     }
     *data = QJsonObject{{QStringLiteral("instance"), factsFor(instanceId).toJson()},
                         {QStringLiteral("targets"), targets},
                         {QStringLiteral("executionPath"),
-                         QStringLiteral("Read-only check. To apply the upgrade, open the upgrade wizard "  // i18n-ignore
-                                        "(upgrade.openWizard), which handles transactions and rollback.")}};  // i18n-ignore
+                         QStringLiteral("Read-only check. Run upgrade.preflight with a target id to get "  // i18n-ignore
+                                        "the replacement plan and unresolved dependencies. To apply the "  // i18n-ignore
+                                        "upgrade, open the upgrade wizard (upgrade.openWizard), which handles "  // i18n-ignore
+                                        "transactions and rollback.")}};  // i18n-ignore
     return true;
 }
 

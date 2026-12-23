@@ -155,6 +155,11 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '^src/controllers/AgentRepairRunner\.(cpp|hpp)$' { @('agent-window','window'); break }
             # 「启动游戏」的宿主与「装完就启动」：只有 core-agent 那一套（假宿主）钉它。
             '^src/controllers/(AgentPlayHostImpl|PlayAfterInstall)\.(cpp|hpp)$' { @('core-agent'); break }
+            # 模组平台查询与升级预检（`upgrade.preflight`）：core-agent 拿假答复钉判据，
+            # agent-window 钉宿主接线。
+            '^src/controllers/(AgentModPlatform|AgentUpgradePreflight)\.(cpp|hpp)$' { @('core-agent','agent-window'); break }
+            # 迁移 / 升级副本的计划层：core-instances 钉判据，window 与 upgrade 钉用到它的流程。
+            '^src/operations/TransferPlanner\.(cpp|hpp)$' { @('core-instances','window','upgrade'); break }
             '^ui/Popups\.(cpp|hpp)$' { @('ui','theme','window','popups'); break }
             '^ui/' { @('ui','theme','window'); break }
             default { @() }

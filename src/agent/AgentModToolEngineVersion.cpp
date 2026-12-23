@@ -246,7 +246,7 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
             }
             if (sink) sink(run.pending.call, out);
         },
-        &problem);
+        &problem, pending.target.gameVersion, pending.target.loader);
     if (!started) {
         m_active = false;
         // 宿主写明的原因（版本认不出、来源矛盾、缺项目号）比「无法开始」有用得多。
@@ -260,6 +260,101 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
     result.summary = QCoreApplication::translate("AgentModToolEngine", "正在查询版本列表…");
+    return result;
+}
+
+AgentToolResult AgentModToolEngine::startProjectInfo(const Pending &pending) {
+    if (m_modHost == nullptr) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"),
+                           QStringLiteral("missing_required_context"));
+    }
+    if (m_active) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentModToolEngine",
+                                                       "已有一个模组任务在运行。"),
+                           QStringLiteral("transaction_conflict"));
+    }
+    m_active = true;
+    m_generation += 1;
+    Run run;
+    run.pending = pending;
+    run.generation = m_generation;
+    m_run = run;
+    AgentToolSink sink = m_sink;
+    QString problem;
+    const bool started = m_modHost->lookupModProjects(
+        pending.context.instanceId,
+        pending.source.isEmpty() ? QStringLiteral("modrinth") : pending.source,
+        pending.projectIds,
+        [this, sink, run](const QList<AgentModCompat::ProjectInfo> &projects,
+                          const QString &problem) {
+            if (!runAlive(run)) return;
+            m_active = false;
+            AgentToolResult out;
+            if (projects.isEmpty() && !problem.isEmpty()) {
+                out.status = AgentToolResult::Status::Error;
+                out.summary = problem;
+                out.error.kind = Agent::ErrorKind::ToolError;
+                out.error.message = problem;
+                out.error.retryable = true;
+                out.data = QJsonObject{{QStringLiteral("errorCode"), QStringLiteral("network_error")},
+                                       {QStringLiteral("retryable"), true}};
+                if (sink) sink(run.pending.call, out);
+                return;
+            }
+            QJsonArray rows;
+            QJsonArray notFound;
+            for (const AgentModCompat::ProjectInfo &info : projects) {
+                if (!info.problem.isEmpty()) {
+                    notFound.append(QJsonObject{{QStringLiteral("projectId"), info.projectId},
+                                                {QStringLiteral("reason"), info.problem}});
+                    continue;
+                }
+                rows.append(QJsonObject{
+                    {QStringLiteral("projectId"), info.projectId},
+                    {QStringLiteral("title"), info.title},
+                    {QStringLiteral("slug"), info.slug},
+                    {QStringLiteral("description"), info.description},
+                    {QStringLiteral("loaders"), QJsonArray::fromStringList(info.loaders)},
+                    {QStringLiteral("gameVersions"), QJsonArray::fromStringList(info.gameVersions)},
+                    {QStringLiteral("source"),
+                     info.source.isEmpty() ? run.pending.source : info.source}});
+            }
+            out.status = AgentToolResult::Status::Ok;
+            out.data = QJsonObject{{QStringLiteral("projects"), rows},
+                                   {QStringLiteral("notFound"), notFound},
+                                   {QStringLiteral("source"), run.pending.source},
+                                   {QStringLiteral("count"), rows.size()}};
+            if (!problem.isEmpty()) {
+                out.data.insert(QStringLiteral("partial"), true);
+                out.data.insert(QStringLiteral("problem"), problem);
+            }
+            out.data.insert(QStringLiteral("evidence"), QJsonArray{QJsonObject{
+                {QStringLiteral("id"), QStringLiteral("E1")},
+                {QStringLiteral("kind"), QStringLiteral("network")},
+                {QStringLiteral("source"), QStringLiteral("mods.projectInfo")},
+                {QStringLiteral("capturedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                {QStringLiteral("excerpt"), QStringLiteral("%1 project(s)").arg(rows.size())}}});
+            out.summary = QCoreApplication::translate(
+                              "AgentModToolEngine", "查到 %1 个项目的信息；%2 个项目号平台不认。")
+                              .arg(rows.size())
+                              .arg(notFound.size());
+            if (sink) sink(run.pending.call, out);
+        },
+        &problem);
+    if (!started) {
+        m_active = false;
+        return errorResult(Agent::ErrorKind::ToolError,
+                           problem.isEmpty()
+                               ? QCoreApplication::translate("AgentModToolEngine",
+                                                             "无法开始查询项目信息。")
+                               : problem,
+                           QStringLiteral("missing_required_context"));
+    }
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Pending;
+    result.summary = QCoreApplication::translate("AgentModToolEngine", "正在查询项目信息…");
     return result;
 }
 
@@ -599,7 +694,7 @@ void AgentModToolEngine::querySetTargets(const Run &run, int index) {
             }
             querySetTargets(run, index + 1);
         },
-        &problem);
+        &problem, run.pending.target.gameVersion, run.pending.target.loader);
     if (!started) {
         finishSetProblem(run,
                          problem.isEmpty()

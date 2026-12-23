@@ -115,6 +115,7 @@ private:
         RepairCore,
         Bisect,
         VersionList,
+        ProjectInfo,
         Graph,
         ResolveProject,
         ResolveSet,
@@ -142,6 +143,8 @@ private:
         QString modsDir;
         bool modsTruncated = false;
         QString projectId;
+        /// `mods.projectInfo` 要问的项目号（去重后）。
+        QStringList projectIds;
         /// 平台来源：modrinth（默认）/ curseforge。
         QString source = QStringLiteral("modrinth");
         int limit = 20;
@@ -251,6 +254,8 @@ private:
     AgentToolResult versionPage(const Pending &pending, const QJsonArray &versions) const;
     /// `mods.listVersions`：异步拉平台版本列表（不含下载地址）。
     AgentToolResult startVersionList(const Pending &pending);
+    /// `mods.projectInfo`：异步按项目号问平台的项目身份（标题、slug、支持的加载器与游戏版本）。
+    AgentToolResult startProjectInfo(const Pending &pending);
     void startRepairCore(const Pending &pending);
     /// `instance.repairCore` 的审批请求（实现在 `AgentModToolEngineInstall.cpp`）。
     AgentToolResult requestRepairCore(const Agent::ToolCall &call, const AgentToolContext &context);

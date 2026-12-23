@@ -7,9 +7,11 @@
 
 #include "agent/AgentLauncherHost.hpp"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QMetaObject>
 
 #include <utility>
 
@@ -431,6 +433,42 @@ public:
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
         *data = QJsonObject{{QStringLiteral("targets"), QJsonArray{}}};
+        return true;
+    }
+
+    // ---------- 升级预检（upgrade.preflight）----------
+    QJsonObject preflightData{{QStringLiteral("solvable"), true},
+                              {QStringLiteral("summary"), QStringLiteral("可解")}};
+    QString preflightProblem;
+    bool preflightStarts = true;
+    QString preflightStartProblem;
+    QString preflightStartErrorCode = QStringLiteral("unsupported_operation");
+    int preflightCalls = 0;
+    QString lastPreflightInstance;
+    QString lastPreflightTarget;
+    /// 真宿主在工作线程里算完再回主线程：默认排队一轮，测试自己推进事件循环。
+    bool preflightSynchronous = false;
+    bool upgradePreflight(const QString &instanceId, const QString &targetId,
+                          const UpgradePreflightCompletion &done, QString *problem,
+                          QString *errorCode = nullptr) override {
+        ++preflightCalls;
+        lastPreflightInstance = instanceId;
+        lastPreflightTarget = targetId;
+        if (!preflightStarts) {
+            if (problem != nullptr) *problem = preflightStartProblem;
+            if (errorCode != nullptr) *errorCode = preflightStartErrorCode;
+            return false;
+        }
+        const QJsonObject data = preflightData;
+        const QString failure = preflightProblem;
+        QObject *context = QCoreApplication::instance();
+        if (context != nullptr && !preflightSynchronous) {
+            QMetaObject::invokeMethod(
+                context, [done, data, failure] { if (done) done(data, failure); },
+                Qt::QueuedConnection);
+        } else if (done) {
+            done(data, failure);
+        }
         return true;
     }
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override {

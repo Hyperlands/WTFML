@@ -327,6 +327,27 @@ public:
     // ---------- 升级 / 页面 ----------
     virtual bool upgradeInspect(const QString &instanceId, QJsonObject *data,
                                 QString *problem) = 0;
+    /// `upgrade.preflight`：只读预检目标版本下每个模组的替换发行版与依赖闭包。
+    ///
+    /// 用与执行同一套 `Presets::planModInstall()` 算，不下载、不写盘；平台查询只发模组文件的
+    /// SHA-1，不发文件名。异步：结果经 @p done 回来（`data` 里带 `summary`）。
+    /// @param targetId `upgrade.inspect` 的 `targets[].id`。
+    /// @param errorCode 可选：`invalid_arguments` / `not_found` / `missing_required_context` /
+    ///        `network_error` / `unsupported_operation`。
+    using UpgradePreflightCompletion =
+        std::function<void(const QJsonObject &data, const QString &problem)>;
+    virtual bool upgradePreflight(const QString &instanceId, const QString &targetId,
+                                  const UpgradePreflightCompletion &done, QString *problem,
+                                  QString *errorCode = nullptr) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(targetId);
+        Q_UNUSED(done);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "升级预检还没接好。");
+        }
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
+        return false;
+    }
     /// 只打开已有入口，不执行写操作（§9.4 `launcher.openPage`）。
     virtual bool openPage(const QString &page, const QString &instanceId, QString *problem) = 0;
 };

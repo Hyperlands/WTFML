@@ -1436,8 +1436,9 @@ int MwAgentChecks(QApplication &app) {
                                            ? QString()
                                            : missingSession.messages.constFirst().modelContext;
         check(missingContext.contains(QStringLiteral("Attached skill: mod-maintenance")) &&
+                  missingContext.contains(QStringLiteral("Attached skill: upgrade")) &&
                   missingContext.contains(QStringLiteral("Attached skill: repair-plan")),
-              "文件缺失转发：首条用户消息附上 mod-maintenance + repair-plan",
+              "文件缺失转发：首条用户消息附上 mod-maintenance + upgrade + repair-plan",
               missingContext.left(120));
         AgentRepairState::Store states;
         AgentRepairState::State state;

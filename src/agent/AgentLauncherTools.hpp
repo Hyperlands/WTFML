@@ -70,6 +70,8 @@ private:
             ResourceInstall,
             /// 选择本机已发现的一个 Java 主版本（写入设置，不返回路径）。
             JavaSelect,
+            /// 升级预检（`upgrade.preflight`）：只读，批准后才发平台查询。
+            UpgradePreflight,
         };
         Kind kind = Kind::Generic;
         Agent::ToolCall call;
@@ -105,6 +107,8 @@ private:
         AgentHostBackupPlan plan;
         QString reason;
         AgentHostBackupRef backup;
+        // UpgradePreflight：`upgrade.inspect` 给出的目标 id。
+        QString targetId;
     };
 
     AgentToolResult handleInstanceList(const Agent::ToolCall &call, const AgentToolContext &context);
@@ -145,6 +149,10 @@ private:
                                         const AgentToolContext &context);
     AgentToolResult handleUpgradeInspect(const Agent::ToolCall &call,
                                          const AgentToolContext &context);
+    /// `upgrade.preflight`：出卡（或自动放行）后让宿主跑只读预检，结果经 sink 回来。
+    AgentToolResult handleUpgradePreflight(const Agent::ToolCall &call,
+                                           const AgentToolContext &context);
+    AgentToolResult startUpgradePreflight(const Pending &pending);
     AgentToolResult handleLoaderListVersions(const Agent::ToolCall &call,
                                              const AgentToolContext &context);
     AgentToolResult handleLoaderInspect(const Agent::ToolCall &call,

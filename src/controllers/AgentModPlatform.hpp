@@ -39,7 +39,30 @@ struct LookupResult {
 };
 
 /// 阻塞：分批（每批 ≤100）问 `POST {root}/version_files`。
+///
+/// 返回后还会把每个条目声明的必需前置项目号（不在已问到的项目里那些）补问一次
+/// `GET /projects?ids=[…]`，把项目 slug / 标题写进 `PlatformEntry::requiredProjectIdentities` ——
+/// 平台只给项目号，已装清单按 mod id 登记，不补这一格就判不出"嵌套 JAR 已经提供了它"。
+/// 补问失败不影主结果（`problem` 照旧只说反查那一趟）。
 LookupResult lookupModrinth(const LookupQuery &query);
+
+struct ProjectQuery {
+    QStringList projectIds;
+    QString source = QStringLiteral("modrinth"); ///< modrinth / curseforge
+    QString apiBase;
+    QString apiKey;       ///< CurseForge 可选 key（空 = 社区镜像）
+    qint64 deadlineMs = 60000;
+};
+
+struct ProjectListResult {
+    QList<AgentModCompat::ProjectInfo> projects;
+    QString problem;      ///< 非空 = 整趟没问成；已问到的条目照样有效
+};
+
+/// 阻塞：按项目号批量问项目身份（标题、slug、支持的加载器与游戏版本）。
+/// Modrinth 走 `GET {root}/projects?ids=[…]`（每批 ≤100），CurseForge 走 `POST {root}/mods`。
+/// 平台没回的项目号也各占一条，`problem` 写明"平台没有这个项目号"。
+ProjectListResult lookupProjects(const ProjectQuery &query);
 
 struct CurseForgeFingerprintQuery {
     QList<quint32> fingerprints;

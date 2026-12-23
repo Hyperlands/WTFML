@@ -46,7 +46,23 @@ struct PlatformEntry {
     QStringList gameVersions;
     QStringList loaders;
     QStringList requiredProjectIds;
+    /// `requiredProjectIds` 里那些项目**可能对应的 mod id**（项目 slug 与标题归一化后的小写串）。
+    /// 平台只给项目号，已装清单按 mod id 登记；没有这一格就永远判不出"嵌套 JAR 已经提供了它"。
+    /// 取不到（平台没回 / 查询失败）时这一格空 —— 那时照旧按"不在已装清单里"报。
+    QHash<QString, QStringList> requiredProjectIdentities;
     QString problem;        ///< 平台没认出这个文件
+};
+
+/// 一个平台项目的身份（`mods.projectInfo` 与依赖判定共用）。
+struct ProjectInfo {
+    QString projectId;
+    QString title;
+    QString slug;
+    QString description;
+    QStringList loaders;
+    QStringList gameVersions;
+    QString source;         ///< modrinth / curseforge
+    QString problem;        ///< 取不到时的一句人话；空 = 取到了
 };
 
 struct Issue {
@@ -71,9 +87,18 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target);
 
 /// 合并平台结果。@p platformComplete 为 false（平台查询失败/被拒绝）时**不**逐文件报
 /// "平台没有记录" —— 那会把"没问成"说成"平台不认识"。
+///
+/// 平台要求的必需前置按项目号对已装清单；项目号对不上时再拿 `requiredProjectIdentities`
+/// 里那个项目可能对应的 mod id 对一遍**已启用文件提供的 id**（自己的 + `provides` +
+/// 嵌套 JAR），对得上就算已满足 —— 嵌套在别的模组里的前置（modmenu 里的 placeholder-api）
+/// 否则会被报成"缺前置"。
 void applyPlatform(Analysis *analysis, const QList<InstalledFile> &files,
                    const QList<PlatformEntry> &platform, const Target &target,
                    bool platformComplete);
+
+/// 一个项目号可能对应的 mod id（slug 与标题归一化后的小写串，去重）。
+/// @p slug 网址里那一段；@p title 项目名。两者都空时回空表。
+QStringList projectIdentityCandidates(const QString &slug, const QString &title);
 
 /// 声明范围与目标值的比较（`Yes` / `No` / `Unknown`）。公开出来给工具复用。
 QString matchText(const ModDeclarations::Declaration &declaration, const QJsonValue &rule,

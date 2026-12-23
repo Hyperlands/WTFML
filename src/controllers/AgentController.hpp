@@ -128,7 +128,7 @@ public:
 
     /// 文件缺失提示上的「询问智能体」：另起一条会话、锁住出问题的实例，把**全部**缺失文件
     /// 信息（`MissingFilesContext::build()` 拼的那一份，一条都不截断）带进去直接开工；
-    /// 首条用户消息附上 mod-maintenance + repair-plan。
+    /// 首条用户消息附上 mod-maintenance + upgrade + repair-plan。
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
     /// @param instanceId 出问题的实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
     bool askAboutMissingFiles(const QString &context, const QString &instanceId = QString());

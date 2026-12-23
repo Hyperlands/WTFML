@@ -279,6 +279,7 @@ set(HEADER_FILES
     src/controllers/AgentTaskLedger.hpp
     src/controllers/AgentLauncherHostImpl.hpp
     src/controllers/AgentModPlatform.hpp
+    src/controllers/AgentUpgradePreflight.hpp
     src/controllers/AgentTestLaunchRunner.hpp
     src/controllers/AgentRepairRunner.hpp
     ui/AgentMarkdown.hpp
@@ -699,6 +700,8 @@ set(SOURCE_FILES
     src/controllers/AgentPlayHostImpl.cpp
     src/controllers/PlayAfterInstall.cpp
     src/controllers/AgentModPlatform.cpp
+    # 升级预检（`upgrade.preflight`）：只读算目标版本下的替换发行版与依赖闭包。
+    src/controllers/AgentUpgradePreflight.cpp
     src/controllers/AgentTestLaunchRunner.cpp
     src/controllers/AgentRepairRunner.cpp
     src/net/HttpClient.cpp
