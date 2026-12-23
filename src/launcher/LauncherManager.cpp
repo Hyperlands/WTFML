@@ -535,9 +535,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     const auto jarPath = [&]() {
         return roots != nullptr ? roots->jarPath : InstanceFiles::jarPath(versionId);
     };
-    const auto siblingJarDir = [&]() {
-        return roots != nullptr ? roots->siblingJarDir : versionDir();
-    };
+    // 兄弟 jar 的扫描目录现在只在 `buildClasspath()` 里用（那一层自己算一份，判据逐字相同）。
     // 分辨率那两个数**这一层不再自己判**：哪些数要发、发不发，全在 gameWindowArguments()
     // 那个纯函数里 —— 它是纯的，验证工程能直接把三档 + 屏幕尺寸喂进去看发出来什么。
     //
@@ -620,55 +618,6 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     // 两种地址都有时本来就先试 IPv4，这一条除了砍掉 IPv6 什么也没换到。用户自定义的、
     // 或 version.json 声明的 -Djava.net.prefer* 照常原样传（见下面的 declared）。
 
-    // NOTE: 去重按**路径**比，大小写不敏感 —— Windows 的路径本来就是大小写不敏感的，
-    // 而 BootstrapLauncher（Forge/NeoForge）拿 `java.class.path` 里的字符串去和
-    // JVM 模块路径里的**盘上路径**做 `Paths.get(a).equals(Paths.get(b))` 比较，
-    // `WindowsPath.equals` 也是忽略大小写的。这里跟着它保持一致。
-    //
-    // 判据改从一个跟着走的 `QSet`（键 = `toCaseFolded()`，和上面那句
-    // `Qt::CaseInsensitive` 同一套折叠规则）里查，不再每来一个库就把不断变长的
-    // `QStringList` 线性扫一遍 —— 一次启动约 200 个库，那就是约 200 次 O(n) 比较。
-    // `classpathSeen` 与 `classpath` **必须同时维护**，唯一写入口就是下面这个 lambda。
-    QStringList classpath;
-    QSet<QString> classpathSeen;
-    const auto addClasspathPath = [&](const QString &path) {
-        if (path.isEmpty()) {
-            return;
-        }
-        const QString key = path.toCaseFolded();
-        if (classpathSeen.contains(key)) {
-            return;
-        }
-        classpathSeen.insert(key);
-        classpath << path;
-    };
-
-    bool needsNativesDir = false;
-    // 先添加主版本 JAR 文件。NOTE: jar 的**名字和目录**都走 InstanceFiles 解析，而不是
-    // 直接写 versionId —— 两个坑：
-    // 1. 目录名被外部改过之后里面的 jar 还叫老名字，按 id 硬拼出来的 classpath 会指向一个
-    // 不存在的文件，表现是 JVM 一句 "Could not find or load main class" 就没了；
-    // 2. **带模组加载器的版本目录里根本没有 jar**（Fabric 装出来的只有一份 json），
-    // 客户端 jar 在原版那个目录里 —— jarRelativePath() 会顺着 inheritsFrom 链找到它。
-    //
-    // 必须发**绝对路径**：相对路径在这里
-    // 不是"风格问题"，是**实打实的启动失败**：
-    // Forge/NeoForge 的 version json 用 `${library_directory}`（绝对）拼了 `-p` 模块路径，
-    // 而 classpath 上是相对串 —— BootstrapLauncher 逐个比"这个 jar 是不是已经在 JVM 的
-    // 模块路径上了"，相对的 `Paths.get("libraries/cpw/...")` 和绝对路径
-    // cpw\\...")` 不相等，于是它认为同一个 jar 出现了两次并抛：
-    // IllegalStateException: Module named cpw.mods.bootstraplauncher was already on the
-    // JVMs module path loaded from D:\...\bootstraplauncher-2.0.2.jar but class-path
-    // contains it at location libraries\cpw\mods\bootstraplauncher\2.0.2\bootstraplauncher-2.0.2.jar
-    // 原版启动器发的也是绝对路径，这里与它一致。
-    //
-    // 绝对路径的基准是 AppPaths::minecraftDir()，和 startGame() 里那个 setWorkingDirectory
-    // 无关了 —— cwd 换成版本目录（PCL 那种）不再需要同时改这里。
-    const QString minecraftRoot = roots != nullptr ? roots->gameRoot : AppPaths::minecraftDir();
-    const auto absoluteEntry = [&minecraftRoot](const QString &relative) {
-        return QDir::toNativeSeparators(QDir(minecraftRoot).absoluteFilePath(relative));
-    };
-
     // ---------------- ASCII 别名（只对 Java 8 生效，见 AsciiPathAlias 那个文件） ----------
     // Java 8 打不开任何带非 ASCII 字符的路径（真机上 `20w14∞` 和中文名的 1.8 整合包都起不来，
     // 报的是 `找不到或无法加载主类`）。要换的那几条路径**共用这一个判据**：客户端 jar（进
@@ -696,84 +645,22 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         roots != nullptr ? QDir::toNativeSeparators(versionDir())
         : useAsciiAlias ? QDir::toNativeSeparators(asciiAlias.gameDir)
                         : QDir::toNativeSeparators(AppPaths::versionDir(versionId));
-    // 实例目录顶层某个 jar 在 classpath 上该用的路径（要不要走别名都在这里一处判）。
-    // `ownerId` 是**必填**的。这个 lambda 不能自己调
-    // `jarOwnerId(versionId)`：下面"兄弟 jar"那一圈读的是 `versionDir(versionId)` 里的
-    // 文件 —— 两处对同一个 `versionId` 问出了**不同**的目录：PCL 那种合并实例里客户端
-    // jar 在 `versions/<原版>`、兄弟 jar 在 `versions/<实例>`，于是兄弟 jar 的读取用实例
-    // 目录、拼出来的路径却指回原版目录。轻则那个 jar 不在 classpath 上（主类找不到，症状
-    // 和这个功能要修的 bug 一模一样），重则**同名不同物**：原版目录里恰好有个同名 jar 时
-    // 塞进 classpath 的是另一个文件。读取方和拼路径方必须是同一个目录。
-    const auto classpathJarFor = [&](const QString &ownerId, const QString &fileName,
-                                     bool sibling = false) {
-        if (roots != nullptr) {
-            if (sibling) {
-                return QDir::toNativeSeparators(
-                    QDir(siblingJarDir()).absoluteFilePath(fileName));
-            }
-            if (ownerId == versionId) return QDir::toNativeSeparators(roots->jarPath);
-        }
-        return useAsciiAlias ? QDir::toNativeSeparators(asciiAlias.jarFor(fileName))
-                             : absoluteEntry(
-                                   QStringLiteral("versions/%1/%2").arg(ownerId, fileName));
-    };
 
-    addClasspathPath(classpathJarFor(InstanceFiles::jarOwnerId(versionId),
-                                     InstanceFiles::jarName(versionId)));
-
-    // 根据 version.json library 依赖构建 classpath
-    if (!versionJson.isEmpty()) {
-        auto libs = versionJson[QStringLiteral("libraries")].toArray();
-        for (const auto &value : libs) {
-            auto libObj = value.toObject();
-            // 跳过不适用这个平台的库
-            if (!LibraryRules::libraryAllowed(libObj)) {
-                continue;
-            }
-
-            // 解析（含"只有 name+url"的 maven 风格库，加载器版本全是这种）在
-            // LibraryRules::artifactFor() —— 下载时挑库用的是同一个函数。
-            // NOTE: 加载器的库**必须**进 classpath，否则 Knot/Mixin 这些类找不到，
-            // 症状是 "Could not find or load main class net.fabricmc.loader..."。
-            //
-            // 判据用 hasPath() 而不是 valid()：valid() 要求有下载地址（那是"下得动"的意思，
-            // 下载列表用的是它），而 OptiFine 那两个库**没有地址**、jar 就在盘上 —— 拿
-            // valid() 当判据会把它们从 classpath 上漏掉，症状是启动时 launchwrapper 找不到。
-            const LibraryRules::Artifact artifact = LibraryRules::artifactFor(libObj);
-            if (artifact.hasPath()) {
-                addClasspathPath(
-                    absoluteEntry(QStringLiteral("libraries/%1").arg(artifact.path)));
-            }
-
-            // NOTE: 旧格式（1.18.2 及以下）的 natives classifier jar 不进 classpath ——
-            // 它们由 prepareNatives 解压到 versions/<id>/natives/，再通过
-            // -Djava.library.path 提供给 LWJGL。把不存在的 classifier 路径塞进
-            // classpath 会让这些版本崩在 UnsatisfiedLinkError。
-            // 1.19+ 的库没有 natives 字段，走上面的 artifact 分支留在 classpath 上，
-            // 由 LWJGL 自己从 jar 里提取。
-            //
-            // 判据**必须**和 prepareNatives()（决定"到底解压了没有"）以及
-            // checkPreLaunch()（决定"缺了要不要提前拦"）用的是**同一条**：
-            // LibraryRules::nativeClassifier(...).valid()。不能写成
-            // `!libObj["natives"].toObject().isEmpty()`：那只问"有没有
-            // natives 字段"，不问**这一台机器**用不用得上：1.12.2 的
-            // lwjgl-platform:2.9.2-nightly 在 Windows 上被 rules 禁掉、只有 Linux 的
-            // classifier 时，它照样让这里要一个 natives 目录，而 prepareNatives() 那份
-            // 一个 DLL 都不会解出来；两边对不上的表现是"verify 说这个版本没问题、启动时
-            // 只留一句 qWarning、进游戏崩在 UnsatisfiedLinkError"。
-            if (LibraryRules::nativeClassifier(libObj).valid()) {
-                needsNativesDir = true;
-            }
-        }
-    } else {
-        qDebug() << "Warning: versionJson is empty, classpath will include only the version JAR.";
-    }
+    // classpath 的拼装（客户端 jar / 库 / 兄弟 jar）**只有一处**：`buildClasspath()`。
+    // 只读诊断（`classpathEntries()`）走的是同一份，所以「体检说齐了、启动说缺了」这种
+    // 两套判据各说各话的事不会再发生。
+    const ClasspathPlan plan =
+        buildClasspath(versionId, versionJson, roots, useAsciiAlias, asciiAlias);
+    QStringList classpath;
+    classpath.reserve(plan.entries.size());
+    for (const ClasspathEntry &entry : plan.entries) classpath << entry.path;
+    const QString mainClass = plan.mainClass;
 
     // NOTE: 必须是绝对路径。JVM 在启动早期就读取并缓存 java.library.path，
     // 相对路径的解析基准是那一刻的工作目录，不可依赖；原版启动器传的也是绝对路径。
     // NOTE: 走了 ASCII 别名时这里换成别名里那一份（它是个联接，指的还是同一个目录）——
     // -Djava.library.path 是**递给 Java 看**的路径，非 ASCII 一样会被它认岔。
-    if (needsNativesDir) {
+    if (plan.needsNativesDir) {
         const QString nativesDir = useAsciiAlias ? asciiAlias.nativesDir : nativesDirFor();
         if (hasNativeLibraries(nativesDir)) {
             const QString nativePath = QDir::toNativeSeparators(nativesDir);
@@ -784,81 +671,6 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
             qWarning() << "Natives directory is missing or empty, the game will most likely fail "
                           "with UnsatisfiedLinkError:"
                        << nativesDir;
-        }
-    }
-
-    // 主类**从 version.json 读**，不再硬编码。硬编码的后果是带模组加载器的版本
-    // "装上了但没生效"：Fabric 的 KnotClient / Forge 的 bootstrap 都在这个字段里，
-    // 不看它就是把原版主类跑起来，加载器一行都没执行。
-    //
-    // NOTE: 取不到字段时退回原版主类。这不是兜底"猜一个"：
-    // 没有这个字段的版本（老版本、手写的 json）本来就是跑原版主类。
-    //
-    // NOTE: 这里（拼 classpath 的时候）就把它读出来，是因为下面那段"主类是不是装在
-    // 实例目录里另一个 jar 里"要用它判；发到命令行上是后面的事（位置见那里的 NOTE）。
-    const QString mainClass = versionJson.value(QStringLiteral("mainClass")).toString();
-    const QString mainClassEntry = mainClass.isEmpty()
-                                       ? QString()
-                                       : QString(mainClass).replace(QLatin1Char('.'), QLatin1Char('/')) +
-                                             QStringLiteral(".class");
-
-    // 主类既不在客户端 jar、也不在 libraries 那 107 条里时，最后在**实例目录**里找一找：
-    // 把"真的装着主类"的那个 jar 加进 classpath。
-    //
-    // NOTE: 真机上就这么一例（`GTNH 2.8.4`）—— 它用 lwjgl3ify 重生启动，主类
-    // `me.eigenraven.lwjgl3ify.relauncherstub.RelauncherStubMain` 装在版本目录里那个
-    // 和客户端 jar 并排的 `lwjgl3ify-forgePatches.jar` 里，而**那个 jar 不在
-    // libraries 里**（json 那 51 个库一个都不提它，arguments.jvm 也是空的）。
-    // PCL 的做法是把版本目录下**所有** jar 都塞进 classpath，那也能起来，但代价是
-    // 随便一个躺在版本目录里的 jar 都会进 classpath（可能带进同名类）。
-    // 这里只加"真的装着主类"的那一个：
-    // - `GTNH 2.8.4` 的那个 jar 里有这个类 ⇒ 加上（这正是它起不来的原因）；
-    // - `Hyperlands` 目录里也有第二个 jar（`hyperlands.jar`），那一个是模组、
-    // 里面没有主类 ⇒ 一个都不加，classpath 与不处理时逐字节相同。
-    // `魔改版ATT2-…` 那个重复的客户端 jar 同理（里面有主类，但它本来就在 classpath
-    // 上 —— 上面那句 contains 会把它挡掉）。
-    //
-    // 判据是"jar 的原始字节里有没有这条 `xxx/yyy/Main.class` 这个字符串"。zip 的条目名是
-    // **明文**存在文件里的（本地头 + 中央目录各一份），所以不需要解压、也不需要 zip 库
-    // （工程里没有引入 —— 读 zip 一律借 PowerShell，而这里每次启动都要查，不能再起进程）。
-    // 万一某个 jar 的**内容**里恰好有这串字节，后果也只是多加一个无害的 jar。
-    if (!mainClassEntry.isEmpty()) {
-        const QString instanceDir = siblingJarDir();
-        QStringList siblingJars;
-        if (roots != nullptr) {
-            siblingJars =
-                QDir(instanceDir).entryList(QStringList{QStringLiteral("*.jar")}, QDir::Files);
-            // 工作区副本里的客户端 jar 是源客户端的复制；classpath 已经用了源 jar，
-            // 不能再把副本当兄弟 jar 加一遍（同名类进两次）。
-            siblingJars.removeAll(versionId + QStringLiteral(".jar"));
-            const QString sourceJarName = QFileInfo(roots->jarPath).fileName();
-            if (!sourceJarName.isEmpty()) siblingJars.removeAll(sourceJarName);
-        } else {
-            siblingJars = InstanceFiles::scanDir(versionId).jarNames;
-        }
-        // 循环不变量：主类那串字节只算一次（不能每轮 `toUtf8()` 重来一遍）。
-        const QByteArray mainClassBytes = mainClassEntry.toUtf8();
-        for (const QString &jar : siblingJars) {
-            // 读的还是**真实**那一份（别名里的是硬链接，字节一模一样，但真实那份肯定在）；
-            // 加进 classpath 的是要递给 Java 的那一个路径（Java 8 时是别名，见上面）。
-            const QString full = QDir::toNativeSeparators(instanceDir + QLatin1Char('/') + jar);
-            // 这些 jar 就在**实例自己**的目录里（`instanceDir` 上面那句），owner 传 versionId。
-            const QString jarPath = classpathJarFor(versionId, jar, /*sibling=*/true);
-            if (classpathSeen.contains(jarPath.toCaseFolded())) {
-                continue;  // 已经在 classpath 上了（客户端 jar 自己，或者别的路径已经把
-                           // 同一个文件加过一遍）—— 别再进一遍
-            }
-            QFile file(full);
-            if (!file.open(QIODevice::ReadOnly)) {
-                continue;
-            }
-            const QByteArray bytes = file.readAll();
-            file.close();
-            if (bytes.contains(mainClassBytes)) {
-                qDebug() << "Main class" << mainClass << "is in a sibling jar of the instance:"
-                         << jar;
-                addClasspathPath(jarPath);
-            }
         }
     }
 
@@ -892,12 +704,16 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     placeholders[QStringLiteral("classpath_separator")] = QStringLiteral(";");
     placeholders[QStringLiteral("version_name")] = versionId;
 
+    const QJsonObject versionArguments = versionJson.value(QStringLiteral("arguments")).toObject();
+    // `default-user-jvm` 是版本推荐的**默认** JVM 参数（26.x 在这里写了 ZGC / Win10 老构建
+    // 的 G1）。以前只读 `jvm`，等于把版本自己的推荐整段丢掉：26.x 于是落回启动器默认的
+    // G1，而 JDK 25.0.1 的 G1「按时间回收已提交堆」有已知崩溃（g1HeapRegionManager 断言）。
+    // 顺序与 Mojang 一致：默认在前，`jvm` 在后（后者覆盖前者）。
     QStringList declared =
-        VersionArguments::expand(versionJson.value(QStringLiteral("arguments"))
-                                     .toObject()
-                                     .value(QStringLiteral("jvm"))
-                                     .toArray(),
+        VersionArguments::expand(versionArguments.value(QStringLiteral("default-user-jvm")).toArray(),
                                  placeholders);
+    declared += VersionArguments::expand(versionArguments.value(QStringLiteral("jvm")).toArray(),
+                                         placeholders);
 
     // BootstrapLauncher 构建转换后的 Minecraft 模块时须忽略原版客户端。
     // 继承或改名实例的实际 JAR 不一定叫 <versionId>.jar；只补真实文件名，不改实例身份。
@@ -948,6 +764,37 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     }
     qDebug() << "Declared JVM arguments from version.json:" << declared;
     args << declared;
+
+    // 版本自己声明了 GC 就以它为准：把启动器档位那一发撤掉。否则 `-XX:+UseG1GC` 会跟
+    // default-user-jvm 里的 `-XX:+UseZGC` 同时出现在命令行上，JVM 取后写的那个 —— 后写的
+    // 是版本声明，本来能赢；但一旦顺序变化（或别的入口追加参数）就会退回 G1，而 JDK
+    // 25.0.1/25.0.2 的 G1 在空闲回收时有崩溃缺陷。只撤 GC 这一格，别的档位参数不动。
+    const auto declaresGc = [](const QStringList &list) {
+        for (const QString &arg : list) {
+            if (arg == QLatin1String("-XX:+UseG1GC") || arg == QLatin1String("-XX:+UseZGC") ||
+                arg == QLatin1String("-XX:+UseShenandoahGC") ||
+                arg == QLatin1String("-XX:+UseParallelGC") ||
+                arg == QLatin1String("-XX:+UseSerialGC") ||
+                arg == QLatin1String("-XX:+UseEpsilonGC")) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!gcArgs.isEmpty() && declaresGc(declared)) {
+        for (const QString &arg : gcArgs) {
+            // 「解锁诊断参数」不是只有我们这一处在用：26.3 的 default-user-jvm 自己就带它
+            // （给 `-XX:-UseBASE64Intrinsics` 用）。版本或用户参数里已经有的那一份别一起删掉，
+            // 否则别的诊断参数会变成 Unrecognized VM option 起不来。
+            if (arg == QLatin1String("-XX:+UnlockDiagnosticVMOptions") &&
+                (declared.contains(arg) || versionJvmArgs.contains(arg) ||
+                 settings.extraJvmArgs.contains(arg))) {
+                continue;
+            }
+            args.removeAll(arg);
+        }
+        qDebug() << "Version declares its own GC; dropped launcher GC args:" << gcArgs;
+    }
 
     // 声明的参数引用了 natives 目录就把它建出来：26.3 把它的 /lwjgl /jna /netty /java
     // 子目录当作 LWJGL/JNA/netty 的提取目录，原版启动器在启动前总会创建这个目录。
@@ -1163,6 +1010,232 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
 
     qDebug() << "Total arguments count:" << args.length();
     return args;
+}
+
+LauncherManager::ClasspathPlan LauncherManager::buildClasspath(
+    const QString &versionId, const QJsonObject &versionJson, const LaunchRoots *roots,
+    bool useAsciiAlias, const AsciiPathAlias::Paths &asciiAlias) const {
+    // 这一层的路径根和 generateJvmArguments() 里那一份**逐字相同**（测试启动把
+    // versionDir 指到工作区，其余仍走当前游戏根），派生路径都从这里取。
+    const auto versionDir = [&]() {
+        return roots != nullptr ? roots->versionDir : AppPaths::versionDir(versionId);
+    };
+    const auto siblingJarDir = [&]() {
+        return roots != nullptr ? roots->siblingJarDir : versionDir();
+    };
+
+    ClasspathPlan plan;
+
+    // NOTE: 去重按**路径**比，大小写不敏感 —— Windows 的路径本来就是大小写不敏感的，
+    // 而 BootstrapLauncher（Forge/NeoForge）拿 `java.class.path` 里的字符串去和
+    // JVM 模块路径里的**盘上路径**做 `Paths.get(a).equals(Paths.get(b))` 比较，
+    // `WindowsPath.equals` 也是忽略大小写的。这里跟着它保持一致。
+    //
+    // 判据改从一个跟着走的 `QSet`（键 = `toCaseFolded()`，和上面那句
+    // `Qt::CaseInsensitive` 同一套折叠规则）里查，不再每来一个库就把不断变长的
+    // `QStringList` 线性扫一遍 —— 一次启动约 200 个库，那就是约 200 次 O(n) 比较。
+    // `classpathSeen` 与 `classpath` **必须同时维护**，唯一写入口就是下面这个 lambda。
+    QSet<QString> classpathSeen;
+    const auto addClasspathPath = [&](const QString &path, const QString &kind,
+                                     const QString &label) {
+        if (path.isEmpty()) {
+            return;
+        }
+        const QString key = path.toCaseFolded();
+        if (classpathSeen.contains(key)) {
+            return;
+        }
+        classpathSeen.insert(key);
+        plan.entries.append(ClasspathEntry{path, kind, label});
+    };
+
+    // 先添加主版本 JAR 文件。NOTE: jar 的**名字和目录**都走 InstanceFiles 解析，而不是
+    // 直接写 versionId —— 两个坑：
+    // 1. 目录名被外部改过之后里面的 jar 还叫老名字，按 id 硬拼出来的 classpath 会指向一个
+    // 不存在的文件，表现是 JVM 一句 "Could not find or load main class" 就没了；
+    // 2. **带模组加载器的版本目录里根本没有 jar**（Fabric 装出来的只有一份 json），
+    // 客户端 jar 在原版那个目录里 —— jarRelativePath() 会顺着 inheritsFrom 链找到它。
+    //
+    // 必须发**绝对路径**：相对路径在这里
+    // 不是"风格问题"，是**实打实的启动失败**：
+    // Forge/NeoForge 的 version json 用 `${library_directory}`（绝对）拼了 `-p` 模块路径，
+    // 而 classpath 上是相对串 —— BootstrapLauncher 逐个比"这个 jar 是不是已经在 JVM 的
+    // 模块路径上了"，相对的 `Paths.get("libraries/cpw/...")` 和绝对路径
+    // cpw\\...")` 不相等，于是它认为同一个 jar 出现了两次并抛：
+    // IllegalStateException: Module named cpw.mods.bootstraplauncher was already on the
+    // JVMs module path loaded from D:\...\bootstraplauncher-2.0.2.jar but class-path
+    // contains it at location libraries\cpw\mods\bootstraplauncher\2.0.2\bootstraplauncher-2.0.2.jar
+    // 原版启动器发的也是绝对路径，这里与它一致。
+    //
+    // 绝对路径的基准是 AppPaths::minecraftDir()，和 startGame() 里那个 setWorkingDirectory
+    // 无关了 —— cwd 换成版本目录（PCL 那种）不再需要同时改这里。
+    const QString minecraftRoot = roots != nullptr ? roots->gameRoot : AppPaths::minecraftDir();
+    const auto absoluteEntry = [&minecraftRoot](const QString &relative) {
+        return QDir::toNativeSeparators(QDir(minecraftRoot).absoluteFilePath(relative));
+    };
+
+    // 实例目录顶层某个 jar 在 classpath 上该用的路径（要不要走别名都在这里一处判）。
+    // `ownerId` 是**必填**的。这个 lambda 不能自己调
+    // `jarOwnerId(versionId)`：下面"兄弟 jar"那一圈读的是 `versionDir(versionId)` 里的
+    // 文件 —— 两处对同一个 `versionId` 问出了**不同**的目录：PCL 那种合并实例里客户端
+    // jar 在 `versions/<原版>`、兄弟 jar 在 `versions/<实例>`，于是兄弟 jar 的读取用实例
+    // 目录、拼出来的路径却指回原版目录。轻则那个 jar 不在 classpath 上（主类找不到，症状
+    // 和这个功能要修的 bug 一模一样），重则**同名不同物**：原版目录里恰好有个同名 jar 时
+    // 塞进 classpath 的是另一个文件。读取方和拼路径方必须是同一个目录。
+    const auto classpathJarFor = [&](const QString &ownerId, const QString &fileName,
+                                     bool sibling = false) {
+        if (roots != nullptr) {
+            if (sibling) {
+                return QDir::toNativeSeparators(
+                    QDir(siblingJarDir()).absoluteFilePath(fileName));
+            }
+            if (ownerId == versionId) return QDir::toNativeSeparators(roots->jarPath);
+        }
+        return useAsciiAlias ? QDir::toNativeSeparators(asciiAlias.jarFor(fileName))
+                             : absoluteEntry(
+                                   QStringLiteral("versions/%1/%2").arg(ownerId, fileName));
+    };
+
+    addClasspathPath(classpathJarFor(InstanceFiles::jarOwnerId(versionId),
+                                     InstanceFiles::jarName(versionId)),
+                     QStringLiteral("clientJar"), InstanceFiles::jarName(versionId));
+
+    // 根据 version.json library 依赖构建 classpath
+    if (!versionJson.isEmpty()) {
+        auto libs = versionJson[QStringLiteral("libraries")].toArray();
+        for (const auto &value : libs) {
+            auto libObj = value.toObject();
+            // 跳过不适用这个平台的库
+            if (!LibraryRules::libraryAllowed(libObj)) {
+                continue;
+            }
+
+            // 解析（含"只有 name+url"的 maven 风格库，加载器版本全是这种）在
+            // LibraryRules::artifactFor() —— 下载时挑库用的是同一个函数。
+            // NOTE: 加载器的库**必须**进 classpath，否则 Knot/Mixin 这些类找不到，
+            // 症状是 "Could not find or load main class net.fabricmc.loader..."。
+            //
+            // 判据用 hasPath() 而不是 valid()：valid() 要求有下载地址（那是"下得动"的意思，
+            // 下载列表用的是它），而 OptiFine 那两个库**没有地址**、jar 就在盘上 —— 拿
+            // valid() 当判据会把它们从 classpath 上漏掉，症状是启动时 launchwrapper 找不到。
+            const LibraryRules::Artifact artifact = LibraryRules::artifactFor(libObj);
+            if (artifact.hasPath()) {
+                addClasspathPath(
+                    absoluteEntry(QStringLiteral("libraries/%1").arg(artifact.path)),
+                    QStringLiteral("library"),
+                    libObj.value(QStringLiteral("name")).toString().isEmpty()
+                        ? artifact.path
+                        : libObj.value(QStringLiteral("name")).toString());
+            }
+
+            // NOTE: 旧格式（1.18.2 及以下）的 natives classifier jar 不进 classpath ——
+            // 它们由 prepareNatives 解压到 versions/<id>/natives/，再通过
+            // -Djava.library.path 提供给 LWJGL。把不存在的 classifier 路径塞进
+            // classpath 会让这些版本崩在 UnsatisfiedLinkError。
+            // 1.19+ 的库没有 natives 字段，走上面的 artifact 分支留在 classpath 上，
+            // 由 LWJGL 自己从 jar 里提取。
+            //
+            // 判据**必须**和 prepareNatives()（决定"到底解压了没有"）以及
+            // checkPreLaunch()（决定"缺了要不要提前拦"）用的是**同一条**：
+            // LibraryRules::nativeClassifier(...).valid()。不能写成
+            // `!libObj["natives"].toObject().isEmpty()`：那只问"有没有
+            // natives 字段"，不问**这一台机器**用不用得上：1.12.2 的
+            // lwjgl-platform:2.9.2-nightly 在 Windows 上被 rules 禁掉、只有 Linux 的
+            // classifier 时，它照样让这里要一个 natives 目录，而 prepareNatives() 那份
+            // 一个 DLL 都不会解出来；两边对不上的表现是"verify 说这个版本没问题、启动时
+            // 只留一句 qWarning、进游戏崩在 UnsatisfiedLinkError"。
+            if (LibraryRules::nativeClassifier(libObj).valid()) {
+                plan.needsNativesDir = true;
+            }
+        }
+    } else {
+        qDebug() << "Warning: versionJson is empty, classpath will include only the version JAR.";
+    }
+
+    // 主类**从 version.json 读**，不再硬编码。硬编码的后果是带模组加载器的版本
+    // "装上了但没生效"：Fabric 的 KnotClient / Forge 的 bootstrap 都在这个字段里，
+    // 不看它就是把原版主类跑起来，加载器一行都没执行。
+    //
+    // NOTE: 取不到字段时退回原版主类。这不是兜底"猜一个"：
+    // 没有这个字段的版本（老版本、手写的 json）本来就是跑原版主类。
+    //
+    // NOTE: 这里（拼 classpath 的时候）就把它读出来，是因为下面那段"主类是不是装在
+    // 实例目录里另一个 jar 里"要用它判；发到命令行上是后面的事（位置见那里的 NOTE）。
+    plan.mainClass = versionJson.value(QStringLiteral("mainClass")).toString();
+    const QString mainClassEntry = plan.mainClass.isEmpty()
+                                       ? QString()
+                                       : QString(plan.mainClass)
+                                             .replace(QLatin1Char('.'), QLatin1Char('/')) +
+                                             QStringLiteral(".class");
+
+    // 主类既不在客户端 jar、也不在 libraries 那 107 条里时，最后在**实例目录**里找一找：
+    // 把"真的装着主类"的那个 jar 加进 classpath。
+    //
+    // NOTE: 真机上就这么一例（`GTNH 2.8.4`）—— 它用 lwjgl3ify 重生启动，主类
+    // `me.eigenraven.lwjgl3ify.relauncherstub.RelauncherStubMain` 装在版本目录里那个
+    // 和客户端 jar 并排的 `lwjgl3ify-forgePatches.jar` 里，而**那个 jar 不在
+    // libraries 里**（json 那 51 个库一个都不提它，arguments.jvm 也是空的）。
+    // PCL 的做法是把版本目录下**所有** jar 都塞进 classpath，那也能起来，但代价是
+    // 随便一个躺在版本目录里的 jar 都会进 classpath（可能带进同名类）。
+    // 这里只加"真的装着主类"的那一个：
+    // - `GTNH 2.8.4` 的那个 jar 里有这个类 ⇒ 加上（这正是它起不来的原因）；
+    // - `Hyperlands` 目录里也有第二个 jar（`hyperlands.jar`），那一个是模组、
+    // 里面没有主类 ⇒ 一个都不加，classpath 与不处理时逐字节相同。
+    // `魔改版ATT2-…` 那个重复的客户端 jar 同理（里面有主类，但它本来就在 classpath
+    // 上 —— 上面那句 contains 会把它挡掉）。
+    //
+    // 判据是"jar 的原始字节里有没有这条 `xxx/yyy/Main.class` 这个字符串"。zip 的条目名是
+    // **明文**存在文件里的（本地头 + 中央目录各一份），所以不需要解压、也不需要 zip 库
+    // （工程里没有引入 —— 读 zip 一律借 PowerShell，而这里每次启动都要查，不能再起进程）。
+    // 万一某个 jar 的**内容**里恰好有这串字节，后果也只是多加一个无害的 jar。
+    if (!mainClassEntry.isEmpty()) {
+        const QString instanceDir = siblingJarDir();
+        QStringList siblingJars;
+        if (roots != nullptr) {
+            siblingJars =
+                QDir(instanceDir).entryList(QStringList{QStringLiteral("*.jar")}, QDir::Files);
+            // 工作区副本里的客户端 jar 是源客户端的复制；classpath 已经用了源 jar，
+            // 不能再把副本当兄弟 jar 加一遍（同名类进两次）。
+            siblingJars.removeAll(versionId + QStringLiteral(".jar"));
+            const QString sourceJarName = QFileInfo(roots->jarPath).fileName();
+            if (!sourceJarName.isEmpty()) siblingJars.removeAll(sourceJarName);
+        } else {
+            siblingJars = InstanceFiles::scanDir(versionId).jarNames;
+        }
+        // 循环不变量：主类那串字节只算一次（不能每轮 `toUtf8()` 重来一遍）。
+        const QByteArray mainClassBytes = mainClassEntry.toUtf8();
+        for (const QString &jar : siblingJars) {
+            // 读的还是**真实**那一份（别名里的是硬链接，字节一模一样，但真实那份肯定在）；
+            // 加进 classpath 的是要递给 Java 的那一个路径（Java 8 时是别名，见上面）。
+            const QString full = QDir::toNativeSeparators(instanceDir + QLatin1Char('/') + jar);
+            // 这些 jar 就在**实例自己**的目录里（`instanceDir` 上面那句），owner 传 versionId。
+            const QString jarPath = classpathJarFor(versionId, jar, /*sibling=*/true);
+            if (classpathSeen.contains(jarPath.toCaseFolded())) {
+                continue;  // 已经在 classpath 上了（客户端 jar 自己，或者别的路径已经把
+                           // 同一个文件加过一遍）—— 别再进一遍
+            }
+            QFile file(full);
+            if (!file.open(QIODevice::ReadOnly)) {
+                continue;
+            }
+            const QByteArray bytes = file.readAll();
+            file.close();
+            if (bytes.contains(mainClassBytes)) {
+                qDebug() << "Main class" << plan.mainClass << "is in a sibling jar of the instance:"
+                         << jar;
+                addClasspathPath(jarPath, QStringLiteral("siblingJar"), jar);
+            }
+        }
+    }
+    return plan;
+}
+
+QList<ClasspathEntry> LauncherManager::classpathEntries(
+    const QString &versionId, const QJsonObject &versionJson, const LaunchRoots *roots) const {
+    // 只读诊断用：**不做** Java 8 的 ASCII 别名 —— 别名里是联接/硬链接，指回同一批文件，
+    // 而"这个文件在不在"问真实路径才准（别名那一份是启动时才建的，诊断时可能还没建）。
+    return buildClasspath(versionId, versionJson, roots, false, AsciiPathAlias::Paths{})
+        .entries;
 }
 
 int LauncherManager::startGame(const QStringList &arguments, const EffectiveJavaSettings &settings,

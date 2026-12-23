@@ -346,9 +346,9 @@ MainWindow::MainWindow(QWidget *parent)
             if (combo == nullptr || combo->currentIndex() < 0) return info;
             info.id = combo->currentData().toString();
             if (info.id.isEmpty()) return info;
-            // 名字统一成「玩家起的那个名字」（HUD 修复 #8）：有名称就只用名称，
-            // 没有才是「版本-加载器」。下拉框那边照旧带版本号区分同名实例，是另一件事。
-            info.name = launchStatusName(m_versionManager->displayParts(info.id));
+            // 名字统一成「玩家起的那个名字」：与列表、主页、下拉框同一个出处（`instanceTitle()`）。
+            // 补齐 realVersion / loaderName（版本 json 里才有的那两格）之后才判得准目录名是不是默认名。
+            info.name = launchStatusName(m_versionManager->resolvedDisplayParts(info.id));
             info.gameRootId = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
             info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
             return info;
@@ -376,11 +376,15 @@ MainWindow::MainWindow(QWidget *parent)
             for (const QString &id : ids) {
                 AgentInstanceInfo info;
                 info.id = id;
-                const auto part = m_versionManager->displayParts(info.id);
+                const auto part = m_versionManager->resolvedDisplayParts(info.id);
                 info.name = launchStatusName(part);
                 info.gameRootId = root;
                 info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
-                info.searchText = formatVersionName(part);
+                // 搜索材料：显示名那一串（带版本号与加载器名）+ 目录名 + 自定义名 + 版本，
+                // 所以搜「26.2-Fabric」和搜「hyperlands」都找得到。
+                info.searchText = InstanceFilter::textsFor(part, part.loaderName, part.loaderVersion,
+                                                           part.realVersion)
+                                      .join(QLatin1Char(' '));
                 info.lastStartedAt = recent.value(info.id);
                 list.append(info);
             }

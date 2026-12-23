@@ -135,6 +135,44 @@ QJsonObject VersionManager::downloadContinuation() const {
     return intent;
 }
 
+namespace {
+/// 把一份**刚校验成功**的文件写进内容寻址缓存。失败只记一句日志：缓存是加速，
+/// 它写不进去不能反过来把一次装好的下载报成失败。
+void writeDownloadObjectCache(const QString &sha1, const QString &path) {
+    const QString cache = AppPaths::downloadObjectCachePath(sha1);
+    if (cache.isEmpty() || !QFileInfo::exists(path) || QFileInfo::exists(cache)) return;
+    QDir().mkpath(QFileInfo(cache).absolutePath());
+    QSaveFile out(cache);
+    QFile in(path);
+    if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly)) return;
+    while (!in.atEnd()) {
+        const QByteArray chunk = in.read(1024 * 1024);
+        if (chunk.isEmpty() || out.write(chunk) != chunk.size()) { out.cancelWriting(); return; }
+    }
+    if (!out.commit()) qWarning() << "Failed to write download cache object" << cache;
+}
+
+/// 缓存命中时把 `<cache>/objects/<sha1>` 复制到落点。返回 false = 没命中 / 复制失败，
+/// 调用方继续走网络。
+bool copyDownloadObjectFromCache(const QString &sha1, qint64 expectedSize, const QString &path) {
+    const QString cache = AppPaths::downloadObjectCachePath(sha1);
+    if (cache.isEmpty()) return false;
+    const QFileInfo cached(cache);
+    if (!cached.isFile() || cached.size() <= 0 || (expectedSize > 0 && cached.size() != expectedSize)) {
+        return false;
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile in(cache);
+    QSaveFile out(path);
+    if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly)) return false;
+    while (!in.atEnd()) {
+        const QByteArray chunk = in.read(1024 * 1024);
+        if (chunk.isEmpty() || out.write(chunk) != chunk.size()) { out.cancelWriting(); return false; }
+    }
+    return out.commit();
+}
+}  // namespace
+
 VersionManager::VersionManager(QObject *parent)
     : QObject(parent), downloadManager(new DownloadManager(this)) {
     // `loaderVersionsFetched` 那一个信号带的是一份 LoaderVersionList（不是 QStringList）——
@@ -157,6 +195,12 @@ VersionManager::VersionManager(QObject *parent)
     connect(downloadManager, &DownloadManager::downloadFinished, this,
             [this](const QString &fileName, bool success, const QString &errorMessage) {
                 if (m_resourceDownload.running) {
+                    if (success) {
+                        const auto cached = m_resourceDownload.cacheSourceByFile.constFind(fileName);
+                        if (cached != m_resourceDownload.cacheSourceByFile.constEnd()) {
+                            writeDownloadObjectCache(cached->second, cached->first);
+                        }
+                    }
                     emit resourceDownloadFileFinished(m_resourceDownload.label, fileName, success,
                                                       errorMessage);
                 }
@@ -760,6 +804,10 @@ QString VersionManager::resolveCurseForgeFiles(ModpackImport::Pack *pack,
 
     /// 这一发没成时那句话（**必须给出一条用户自己能走的路**：镜像是别人的服务）。
     const auto failureText = [hasKey](const HttpClient::Reply &reply) {
+        if (reply.status == 552 || reply.status == 530 ||
+            (reply.status >= 520 && reply.status <= 527)) {
+            ModpackImport::noteCurseForgeEndpointFailure(hasKey);
+        }
         const QString hint = ModpackImport::curseForgeKeyHint(hasKey);
         if (!reply.networkError.isEmpty()) {
             return tr("向 CurseForge 请求文件清单时连接失败：%1\n\n%2").arg(reply.networkError, hint);
@@ -1326,6 +1374,9 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
 
     QStringList paths;
     QSet<QString> targetPaths;
+    QList<ResourceFile> pendingFiles;
+    QStringList pendingPaths;
+    QHash<QString, QPair<QString, QString>> cacheSource;
     paths.reserve(files.size());
     targetPaths.reserve(files.size());
     for (const ResourceFile &file : files) {
@@ -1349,8 +1400,15 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
         // 接口给的东西 —— 所以这里不需要再防它一次（要防的是 `filename`，上面刚防过）。
         const QString dir = file.dir.isEmpty() ? destinationDir : file.dir;
         const QString path = dir + QLatin1Char('/') + file.filename;
-        paths.append(path);
         targetPaths.insert(QDir::cleanPath(path));
+        // 内容寻址缓存：命中就直接复制到落点，不排这一条进下载队列。
+        if (!QFileInfo::exists(path) && copyDownloadObjectFromCache(file.sha1, file.size, path)) {
+            continue;
+        }
+        paths.append(path);
+        pendingFiles.append(file);
+        pendingPaths.append(path);
+        cacheSource.insert(file.filename, {path, file.sha1});
     }
 
     // 这一批在写哪个实例记进 m_currentVersionDownloading（缓存那一类传空串 = 谁都不锁）。
@@ -1366,12 +1424,22 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
     m_resourceDownload.label = label;
     m_resourceDownload.continuation = continuation;
     m_resourceDownload.targetPaths = targetPaths;
+    m_resourceDownload.cacheSourceByFile = cacheSource;
     downloadManager->setAllowOverwrite(!preserveExisting);
 
+    if (pendingFiles.isEmpty()) {
+        // 整批都从缓存里拿到了：没有网络那一趟可等，当场收尾（同一个 label / 终态信号）。
+        m_resourceDownload.reset();
+        downloadManager->setAllowOverwrite(true);
+        emit resourceDownloadFinished(label, true, tr("文件已从下载缓存就绪。"));
+        return true;
+    }
+
     beginOwnBatch();
-    for (int i = 0; i < files.size(); ++i) {
-        downloadManager->downloadFile(files.at(i).url, paths.at(i), files.at(i).sha1,
-                                       files.at(i).size, VerifyMode::SizeAndSha1);
+    for (int i = 0; i < pendingFiles.size(); ++i) {
+        downloadManager->downloadFile(pendingFiles.at(i).url, pendingPaths.at(i),
+                                       pendingFiles.at(i).sha1, pendingFiles.at(i).size,
+                                       VerifyMode::SizeAndSha1);
     }
     endOwnBatch();
     // 跑到这儿才是"这一批真的开起来了"。上面那五道早退各自发过一次
@@ -2243,6 +2311,22 @@ VersionDisplayParts VersionManager::displayParts(const QString &versionId) const
     // 以及每装完 / 删掉一个实例都会重跑。
     // 每次每个版本一个 exists() 加（有文件时才有的）几百字节读取；真机上实例数可以到
     // 61 个，也仍然是可忽略的量级 —— 所以别再拿"数量少"当论据，真正的理由是上面那条。
+    return parts;
+}
+
+VersionDisplayParts VersionManager::resolvedDisplayParts(const QString &versionId) const {
+    VersionDisplayParts parts = displayParts(versionId);
+    if (parts.realVersion.trimmed().isEmpty()) {
+        parts.realVersion = instanceDisplayGameVersion(versionId);
+    }
+    if (parts.loaderName.isEmpty()) {
+        QString name;
+        QString version;
+        if (instanceModLoader(versionId, &name, &version)) {
+            parts.loaderName = name;
+            parts.loaderVersion = version;
+        }
+    }
     return parts;
 }
 

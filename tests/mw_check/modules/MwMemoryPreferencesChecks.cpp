@@ -1,6 +1,6 @@
 #include "Support.hpp"
 #include "ListRowDelegate.hpp"
-int MwMemoryPreferencesChecks(const bool settingsWired, const QString &kDecorated, MainWindow &window, QComboBox * &installed, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, SettingsParts::CommitOnFocusOut * &applyJvm, MemorySlider * &maxSlider) {
+int MwMemoryPreferencesChecks(const bool settingsWired, const QString &kRenamed, MainWindow &window, QComboBox * &installed, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, SettingsParts::CommitOnFocusOut * &applyJvm, MemorySlider * &maxSlider) {
     if (settingsWired) {
         // ---- 内存：改一个数就落盘 ----
         // 默认是手动档：条和数字框开窗就能改。这里量的第一件事是"它开窗时确实已经能改"，
@@ -288,24 +288,29 @@ int MwMemoryPreferencesChecks(const bool settingsWired, const QString &kDecorate
         // 那一组静态断言并不存在。这里只钉"下拉框 → 盘"这一跳，以及下面 N 节
         // "盘 → 新窗口的下拉框"那一跳。
 
-        // 启动下拉框使用紧凑显示名。管理列表独立显示实例名、游戏版本和加载器信息。
+        // 启动下拉框与实例列表写的是**同一个名字**（`VersionDisplay::instanceTitle()`）；
+        // 列表那一行另外摆游戏版本和加载器版本。
         {
             const int at = installed->findData(QStringLiteral("1.20.1"));
-            check(installed->itemText(at) == kDecorated,
-                  "实例下拉框里的显示名是 自定义名-实际版本-加载器名", installed->itemText(at));
-            check(!installed->itemText(at).contains(QStringLiteral("47.2.0")),
-                  "加载器版本不进显示名", installed->itemText(at));
+            check(installed->itemText(at) == kRenamed,
+                  "实例下拉框里的名字就是自定义名（不带版本号与加载器名后缀）",
+                  installed->itemText(at));
             bool listMatches = false;
+            QString listTitle;
             QTreeWidget *instanceListView =
                 byObjectName<QTreeWidget>(&window, MainWindowUI::instanceListName());
             for (QTreeWidgetItem *item : instanceItemsOf(instanceListView)) {
                 if (item->data(0, Qt::UserRole).toString() == QStringLiteral("1.20.1")) {
-                    listMatches = item->text(0) == QStringLiteral("我的整合包") &&
+                    listTitle = item->text(0);
+                    listMatches = listTitle == QStringLiteral("我的整合包") &&
                         item->data(0, ListRowDelegate::SubtitleRole).toString() == QStringLiteral("1.20.1") &&
                         item->data(0, ListRowDelegate::MetaRole).toString() == QStringLiteral("Forge 47.2.0");
                 }
             }
             check(listMatches, "实例列表分开显示自定义名称、游戏版本和加载器版本");
+            check(!listTitle.isEmpty() && installed->itemText(at) == listTitle,
+                  "★★ 下拉框文本与实例列表那一行的标题逐字相同（同一个实例只允许一个名字）",
+                  installed->itemText(at) + QStringLiteral(" / ") + listTitle);
         }
 
         // ---- JVM 参数：失焦（committed）才落盘，且去首尾空白 ----

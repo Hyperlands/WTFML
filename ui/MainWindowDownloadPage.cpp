@@ -1178,15 +1178,39 @@ void MainWindowUI::setupDownloadResourcePages() {
         Anim::animateExpansion(tree);
         pageLayout->addWidget(tree, 1);
 
-        auto *nextPage = new QPushButton(page);
+        // 翻页条：上一页 / 第 N 页 / 下一页。**第一次搜出结果就露**（不是滚到底才出现），
+        // 到头那一颗置灰而不是藏起来 —— 用户要能一眼看出"这一页有没有下文"。
+        auto *pager = new QWidget(page);
+        pager->setObjectName(categoryKey + QStringLiteral("Pager"));
+        auto *pagerLayout = new QHBoxLayout(pager);
+        pagerLayout->setContentsMargins(0, 0, 0, 0);
+        pagerLayout->setSpacing(8);
+        auto *prevPage = new QPushButton(QCoreApplication::translate("MainWindowDownloadPage", "上一页"), pager);
+        prevPage->setObjectName(categoryKey + QStringLiteral("PrevPage"));
+        prevPage->setAutoDefault(false);
+        Theme::markButton(prevPage, Theme::ButtonKind::Neutral);
+        auto *pageLabel = new QLabel(QCoreApplication::translate("MainWindowDownloadPage", "第 1 页"), pager);
+        pageLabel->setObjectName(categoryKey + QStringLiteral("PageLabel"));
+        pageLabel->setAlignment(Qt::AlignCenter);
+        pageLabel->setMinimumWidth(72);
+        auto *nextPage = new QPushButton(QCoreApplication::translate("MainWindowDownloadPage", "下一页"), pager);
         nextPage->setObjectName(categoryKey + QStringLiteral("NextPage"));
+        nextPage->setAutoDefault(false);
         Theme::markButton(nextPage, Theme::ButtonKind::Neutral);
-        nextPage->hide();
-        pageLayout->addWidget(nextPage, 0, Qt::AlignHCenter);
+        pagerLayout->addStretch(1);
+        pagerLayout->addWidget(prevPage);
+        pagerLayout->addWidget(pageLabel);
+        pagerLayout->addWidget(nextPage);
+        pagerLayout->addStretch(1);
+        pager->hide();
+        pageLayout->addWidget(pager);
 
         downloadResourceSearches.insert(categoryKey, search);
         downloadResourceTrees.insert(categoryKey, tree);
         downloadResourceNextPages.insert(categoryKey, nextPage);
+        downloadResourcePrevPages.insert(categoryKey, prevPage);
+        downloadResourcePageLabels.insert(categoryKey, pageLabel);
+        downloadResourcePagers.insert(categoryKey, pager);
         downloadFilterVersionCombos.insert(categoryKey, versionCombo);
         downloadFilterSourceCombos.insert(categoryKey, sourceCombo);
         downloadFilterTypeCombos.insert(categoryKey, typeCombo);

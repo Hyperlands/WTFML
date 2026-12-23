@@ -229,6 +229,16 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
                                 .arg(QString::fromUtf8(QJsonDocument(m_workflow.statusJson())
                                                            .toJson(QJsonDocument::Compact)));
     }
+    // 服务端会话没有客户端实例：需要实例的工具这次不下发，把这件事告诉模型，
+    // 免得它先去撞 `instance.context` 拿一句「会话尚未锁定实例」再换路。
+    const QStringList unavailable = AgentToolRegistry::unavailableGroups(toolAvailability());
+    if (!unavailable.isEmpty()) {
+        user.modelContext += QStringLiteral(
+            "\nTools not available in this session (server session, no client instance): %1. "
+            "Server evidence: logs.tail, logs.search, logs.readRange, crash.list, crash.readFull, "
+            "diagnostics.crashSnapshot.")
+            .arg(unavailable.join(QStringLiteral(", ")));
+    }
     // 上一次处置还没收尾（重启过、或者用户隔了一会儿又说"继续"）：把已知状态带给模型，
     // 它就不必靠聊天记忆猜下一步，也不会把同一份证据重采一遍。这段只进 `modelContext`，
     // 用户气泡里看到的还是他自己写的那句话；发一次就清，之后的消息不再重复带（#221 第 4 项）。
@@ -237,6 +247,11 @@ void AgentController::proceedSend(const QString &trimmed, const QList<EncodedAtt
         AgentRepairState::attachResumeNotice(&user, m_pendingResume, transaction.first,
                                              transaction.second);
         m_pendingResume = AgentRepairState::State{};
+    }
+    // 孤儿事务（别的会话留下的、或工作区登记已失效的）：给一行，模型直接 repair.recover。
+    const QString orphan = orphanTransactionNotice();
+    if (!orphan.isEmpty() && !user.modelContext.contains(orphan)) {
+        user.modelContext += QLatin1Char('\n') + orphan;
     }
     // HUD 的固定提示：只进 `modelContext`，不动系统提示，对前缀缓存无影响（#317 A.2）。
     if (fromHud) {
@@ -363,4 +378,53 @@ void AgentController::onRetry(const QString &messageId) {
     m_loop->setSessionToolCalls(m_session.meta.toolCalls);
     m_loop->setHistory(m_session.messages);
     m_loop->start();
+}
+
+void AgentController::onContinue(const QString &messageId) {
+    if (m_loop->busy()) return;
+    if (m_session.messages.isEmpty()) return;
+    qsizetype assistantIndex = m_session.messages.size() - 1;
+    while (assistantIndex >= 0 && m_session.messages.at(assistantIndex).role == Agent::Role::Tool) {
+        --assistantIndex;
+    }
+    if (assistantIndex < 0) return;
+    const Agent::Message last = m_session.messages.at(assistantIndex);
+    // 只接「流中断、且已经收到一段正文」的那一条：没正文可接的只能重试。
+    if (last.id != messageId || last.role != Agent::Role::Assistant ||
+        last.status != Agent::MessageStatus::Interrupted || last.content.trimmed().isEmpty()) {
+        return;
+    }
+    // 已收到的正文留在历史里当断点；已经跑完的工具调用连同结果一起留着，不重放。
+    Agent::Message resume;
+    resume.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    resume.role = Agent::Role::User;
+    resume.status = Agent::MessageStatus::Complete;
+    resume.createdAt = QDateTime::currentDateTimeUtc();
+    resume.content = QCoreApplication::translate("AgentController", "继续");
+    resume.modelContext = QStringLiteral(
+        "Launcher note, not a user message: the previous reply was cut off mid-stream. The text "
+        "already received is kept above as the prefix: continue from where it stopped, do not "
+        "repeat it, and do not re-run tool calls that already have results.");  // i18n-ignore
+    m_session.messages.append(resume);
+    if (m_page != nullptr) upsertPageMessage(viewMessageOf(resume));
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("send"),
+                            QStringLiteral("continue after stream interruption"));
+    flushSave(true);
+    applySkillToLoop();
+    m_loop->setSessionToolCalls(m_session.meta.toolCalls);
+    m_loop->setHistory(m_session.messages);
+    m_loop->start();
+}
+
+void AgentController::noteUnfinishedIncident() {
+    // 轮次收尾时还开着事务 = 这次处置没收尾：状态落盘、下一条消息带恢复说明、会话列表标「未收尾」。
+    const QPair<QString, QString> transaction = liveTransaction();
+    const bool unfinished = !transaction.first.isEmpty();
+    if (unfinished && m_execution != nullptr) {
+        saveRepairState(m_execution->repairState());
+        m_pendingResume = m_execution->repairState();
+    }
+    if (m_session.meta.unfinished == unfinished) return;
+    m_session.meta.unfinished = unfinished;
+    flushSave(true);
 }

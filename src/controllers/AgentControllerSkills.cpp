@@ -172,6 +172,8 @@ void AgentController::refreshPermissionModeUi() {
 void AgentController::syncAutoSafeForPermissionMode() {
     if (m_compositeEngine != nullptr) m_compositeEngine->setPermissionMode(m_permissionMode);
     if (m_playTools != nullptr) m_playTools->setPermissionMode(m_permissionMode);
+    // 执行控制器按同一份档位决定只读工具的追加预算申不申请（#B3）。
+    if (m_execution != nullptr) m_execution->setPermissionMode(m_permissionMode);
     const QString sessionId = m_session.meta.id;
     const QString instanceId = m_session.meta.instanceLock.clientId();
     if (m_permissionMode == AgentPermissionMode::Ask) {

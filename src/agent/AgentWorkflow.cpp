@@ -6,12 +6,15 @@
 #include "AgentWorkflow.hpp"
 
 #include "AgentRepairTransaction.hpp"
+#include "AgentToolError.hpp"
 
 
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+
+#include <algorithm>
 
 namespace {
 
@@ -35,6 +38,53 @@ QStringList equivalentTools(const QString &tool) {
 bool isWriteRisk(AgentRisk risk) {
     return risk == AgentRisk::Write || risk == AgentRisk::Destructive ||
            risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp;
+}
+
+int editDistance(const QString &left, const QString &right) {
+    QList<int> previous(right.size() + 1);
+    QList<int> current(right.size() + 1);
+    for (int j = 0; j <= right.size(); ++j) previous[j] = j;
+    for (int i = 1; i <= left.size(); ++i) {
+        current[0] = i;
+        for (int j = 1; j <= right.size(); ++j) {
+            const int cost = left.at(i - 1) == right.at(j - 1) ? 0 : 1;
+            current[j] = std::min({previous[j] + 1, current[j - 1] + 1,
+                                   previous[j - 1] + cost});
+        }
+        previous = current;
+    }
+    return previous.constLast();
+}
+
+/// 计划校验里未知工具名要找最接近的合法工具名：内部名与线上名都比一遍，最终给点号内部名。
+/// 只从当前会话白名单里挑，模型换到被禁用的工具上没有意义。
+QStringList closestPlanToolNames(const QString &unknown, const AgentSkill &skill) {
+    const QString wanted = unknown.trimmed().toLower();
+    if (wanted.isEmpty()) return {};
+    struct Candidate {
+        int distance = 0;
+        int order = 0;
+        QString name;
+    };
+    QList<Candidate> candidates;
+    int order = 0;
+    for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+        if (spec.name.startsWith(QStringLiteral("workflow."))) continue;
+        if (!skill.allows(spec.name)) continue;
+        const int internalDistance = editDistance(wanted, spec.name.toLower());
+        const int wireDistance =
+            editDistance(wanted, AgentToolRegistry::wireName(spec.name).toLower());
+        candidates.append(Candidate{qMin(internalDistance, wireDistance), order++, spec.name});
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate &left, const Candidate &right) {
+                  if (left.distance != right.distance) return left.distance < right.distance;
+                  return left.order < right.order;
+              });
+    QStringList names;
+    const int count = qMin(3, int(candidates.size()));
+    for (int i = 0; i < count; ++i) names.append(candidates.at(i).name);
+    return names;
 }
 
 /// `{"$from":"step:N.result.data.workspaceId"}`：提交时只留路径，执行到这一步再解析。
@@ -89,6 +139,8 @@ QJsonObject AgentPlanStep::toJson() const {
                        {QStringLiteral("arguments"), arguments},
                        {QStringLiteral("reason"), reason},
                        {QStringLiteral("verify"), verify}};
+    // 每步的回退方式：计划卡与计划预览按它显示，schema 收、解析时也留着。
+    if (!rollback.isEmpty()) object.insert(QStringLiteral("rollback"), rollback);
     // 计划卡上把待解析的引用标出来：人眼能看出“这一步的 workspaceId 取决于上一步”。
     if (!deferredArguments.isEmpty()) {
         object.insert(QStringLiteral("deferredArguments"), deferredArguments);
@@ -142,6 +194,10 @@ void AgentWorkflow::reset(const QString &reason) {
     m_touchedTools.clear();
     m_executedSteps = 0;
     m_failedSteps = 0;
+    m_stepRetries.clear();
+    m_lastFailureRetryable = false;
+    m_haltedSteps = 0;
+    m_haltedReason.clear();
     m_verified = false;
     m_failureReason = reason;
     m_blockedReason.clear();
@@ -192,7 +248,22 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
         const AgentPlanStep &step = steps.at(i);
         const QString label = QCoreApplication::translate("AgentWorkflow", "第 %1 步").arg(completedCount + i + 1);
         const AgentToolSpec toolSpec = AgentToolRegistry::find(step.tool);
-        if (toolSpec.name.isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "%1 的工具 %2 不存在。").arg(label, step.tool));
+        if (toolSpec.name.isEmpty()) {
+            QString message = QCoreApplication::translate(
+                                  "AgentWorkflow", "%1 的工具 %2 不存在。")
+                                  .arg(label, step.tool);
+            const QStringList suggestions = closestPlanToolNames(step.tool, m_skill);
+            if (!suggestions.isEmpty()) {
+                message += QCoreApplication::translate(
+                               "AgentWorkflow", "最接近的合法工具名：%1。")
+                               .arg(suggestions.join(QStringLiteral(", ")));
+            }
+            message += QCoreApplication::translate(
+                "AgentWorkflow",
+                "工具内部名用点号写法（例如 %1），不是下划线写法。")
+                .arg(QStringLiteral("mods.setEnabled"));
+            return fail(message);
+        }
         if (step.tool.startsWith(QStringLiteral("workflow."))) {
             return fail(QCoreApplication::translate("AgentWorkflow", "%1 不能为工作流工具本身。").arg(label));
         }
@@ -223,14 +294,21 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
                     .arg(completedCount + 1)
                     .arg(completedCount);
                 if (maxIndex >= 0) {
+                    const int pathStart = path.indexOf(QLatin1Char('.'));
+                    const QString rewritten = pathStart > 0
+                        ? QStringLiteral("step:%1").arg(maxIndex) + path.mid(pathStart)
+                        : QStringLiteral("step:%1.result.data.<field>").arg(maxIndex);
                     rangeHint += QCoreApplication::translate(
-                                     "AgentWorkflow",
-                                     "只能引用索引 0–%1，可用 step:<索引>.result.data.<字段>。")
-                                     .arg(maxIndex);
+                        "AgentWorkflow",
+                        "合法引用范围是索引 0–%1。把 %2 的 %3 改成 "
+                        "{\"$from\":\"%4\"} 再提交。")
+                        .arg(maxIndex)
+                        .arg(label, it.key(), rewritten);
                 } else {
                     rangeHint += QCoreApplication::translate(
                         "AgentWorkflow",
-                        "当前步骤没有可引用的前序步骤，可用 step:<索引>.result.data.<字段>。");
+                        "当前步骤没有可引用的前序步骤，不能使用 $from；"
+                        "删掉这个字段，改成具体值。");
                 }
                 return fail(QCoreApplication::translate(
                                 "AgentWorkflow",
@@ -324,6 +402,11 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
                             .arg(label)
                             .arg(kMaxReasonLength));
         }
+        if (step.rollback.size() > kMaxReasonLength) {
+            return fail(QCoreApplication::translate("AgentWorkflow", "%1 的回退方式过长（上限 %2 字）。")
+                            .arg(label)
+                            .arg(kMaxReasonLength));
+        }
         if (isRepairStep(step)) hasRepair = true;
         AgentPlanStep normalizedStep = step;
         // 验证步可以由工具本身认出来：`repair.verify` / `instance.testLaunch` 就是验证动作，
@@ -347,11 +430,30 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
     if (!hasRepair) return fail(QCoreApplication::translate("AgentWorkflow", "计划未包含任何修复步骤，不能仅包含只读步骤。"));
     if (!hasVerify) {
         // 把模板直接给出来：只说“缺验证步”模型会反复交同一份（#304）。
+        int beginIndex = -1;
+        for (int j = 0; j < completedCount + int(steps.size()); ++j) {
+            const AgentPlanStep &prior = j < completedCount ? m_steps.at(j)
+                                                            : steps.at(j - completedCount);
+            if (prior.tool == QStringLiteral("repair.begin")) {
+                beginIndex = j;
+                break;
+            }
+        }
+        const int referenceIndex = beginIndex >= 0 ? beginIndex : 0;
+        const QString reason =
+            QCoreApplication::translate("AgentWorkflow", "验证修复结果");
+        const QString templateText = QStringLiteral(
+            "{\"tool\":\"repair.verify\",\"arguments\":{\"transactionId\":"
+            "{\"$from\":\"step:%1.result.data.transactionId\"}},"
+            "\"reason\":\"%2\",\"verify\":true}")
+            .arg(referenceIndex)
+            .arg(reason);
         return fail(QCoreApplication::translate(
             "AgentWorkflow",
             "计划须至少包含一个验证步：某一步写 `\"verify\": true`，或直接用 repair.verify / "
             "instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，"
-            "没有任何一步能观测修好没有。"));
+            "没有任何一步能观测修好没有。可直接复制到 planSteps 的修正模板：%1。")
+            .arg(templateText));
     }
     return true;
 }
@@ -384,6 +486,10 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
     m_planApproved = false;
     m_executedSteps = 0;
     m_failedSteps = 0;
+    m_stepRetries.clear();
+    m_lastFailureRetryable = false;
+    m_haltedSteps = 0;
+    m_haltedReason.clear();
     m_failureReason.clear();
     m_verified = false;
     m_stage = AgentWorkflowStage::AwaitPlanApproval;
@@ -409,12 +515,71 @@ bool AgentWorkflow::amendPlan(const QList<AgentPlanStep> &remainingSteps, QStrin
         }
         return false;
     }
+    // 剩余步骤没写验证步时，有活动事务就直接补一步：缺验证步是 amendPlan 最常见的协议
+    // 失败，模型只剩这一步可改，补上比退回一条错误更安全。没有活动事务就不擅自补，
+    // 由 validateSteps 的报错给出可复制的修正模板。
+    QList<AgentPlanStep> stepsToValidate = remainingSteps;
+    bool needsVerify = true;
+    for (const AgentPlanStep &step : remainingSteps) {
+        if (isVerifyStep(step)) {
+            needsVerify = false;
+            break;
+        }
+    }
+    if (needsVerify && !remainingSteps.isEmpty()) {
+        int beginIndex = -1;
+        for (int j = 0; j < m_executedSteps; ++j) {
+            if (m_steps.at(j).tool == QStringLiteral("repair.begin")) beginIndex = j;
+        }
+        for (int j = 0; j < remainingSteps.size(); ++j) {
+            if (remainingSteps.at(j).tool == QStringLiteral("repair.begin")) {
+                beginIndex = m_executedSteps + j;
+                break;
+            }
+        }
+        AgentRepairTransactionRecord active;
+        const bool hasActive = !m_instanceId.isEmpty() &&
+                               AgentRepairTransactionStore().activeForInstance(
+                                   m_instanceId, &active, nullptr);
+        if (hasActive) {
+            QJsonObject verifyArgs;
+            if (beginIndex >= 0) {
+                verifyArgs.insert(
+                    QStringLiteral("transactionId"),
+                    QJsonObject{{QStringLiteral("$from"),
+                                 QStringLiteral("step:%1.result.data.transactionId")
+                                     .arg(beginIndex)}});
+            } else if (!active.id.trimmed().isEmpty()) {
+                verifyArgs.insert(QStringLiteral("transactionId"), active.id.trimmed());
+            }
+            if (!verifyArgs.isEmpty()) {
+                AgentPlanStep verifyStep;
+                verifyStep.tool = QStringLiteral("repair.verify");
+                verifyStep.arguments = verifyArgs;
+                verifyStep.reason =
+                    QCoreApplication::translate("AgentWorkflow", "自动补上的验证步");
+                verifyStep.verify = true;
+                int insertAt = stepsToValidate.size();
+                for (int j = 0; j < stepsToValidate.size(); ++j) {
+                    if (stepsToValidate.at(j).tool == QStringLiteral("repair.finish")) {
+                        insertAt = j;
+                        break;
+                    }
+                }
+                stepsToValidate.insert(insertAt, verifyStep);
+            }
+        }
+    }
     QList<AgentPlanStep> normalized;
-    if (!validateSteps(remainingSteps, &normalized, problem, m_executedSteps)) return false;
+    if (!validateSteps(stepsToValidate, &normalized, problem, m_executedSteps)) return false;
     // 已执行的步数不动：改的只是排在这一步之后的那几格。
     m_steps = m_steps.mid(0, m_executedSteps) + normalized;
     m_planApproved = false;
     m_failedSteps = 0;
+    m_stepRetries.clear();
+    m_lastFailureRetryable = false;
+    m_haltedSteps = 0;
+    m_haltedReason.clear();
     m_failureReason.clear();
     // 改完要重新点一次头：计划批准的是“这几步具体写什么”。
     m_stage = AgentWorkflowStage::AwaitPlanApproval;
@@ -437,6 +602,9 @@ QString AgentWorkflow::planPreview() const {
         text += QStringLiteral("%1. %2 — %3").arg(index).arg(step.tool, step.reason);
         if (step.verify) text += QCoreApplication::translate("AgentWorkflow", "（验证步）");
         text += QLatin1Char('\n');
+        if (!step.rollback.isEmpty()) {
+            text += QCoreApplication::translate("AgentWorkflow", "回退：%1\n").arg(step.rollback);
+        }
         if (!step.arguments.isEmpty()) {
             text += QString::fromUtf8(
                 QJsonDocument(step.arguments).toJson(QJsonDocument::Compact));
@@ -517,7 +685,12 @@ bool AgentWorkflow::planCovers(const QString &tool, const QJsonObject &resolvedA
     // 为假时这里直接返回假，不需要另判来源。
     if (!m_planApproved) return false;
     // 失败或受阻之后计划不再覆盖任何一步：先说明原因、重新提交计划。
-    if (m_stage != AgentWorkflowStage::Execute && m_stage != AgentWorkflowStage::Verify) return false;
+    // 原地重发同一步且还有重试次数时例外：那一步的批准仍然有效，不重新审批。
+    const bool retrying = stepRetryAvailable(tool, resolvedArguments);
+    if (!retrying && m_stage != AgentWorkflowStage::Execute &&
+        m_stage != AgentWorkflowStage::Verify) {
+        return false;
+    }
     if (m_executedSteps >= m_steps.size()) return false;
     const AgentPlanStep &step = m_steps.at(m_executedSteps);
     if (AgentToolRegistry::internalName(step.tool) != AgentToolRegistry::internalName(tool)) return false;
@@ -525,6 +698,17 @@ bool AgentWorkflow::planCovers(const QString &tool, const QJsonObject &resolvedA
 }
 
 int AgentWorkflow::nextStepIndex() const { return m_executedSteps; }
+
+bool AgentWorkflow::stepRetryAvailable(const QString &tool, const QJsonObject &arguments) const {
+    if (!m_planApproved || m_executedSteps >= m_steps.size()) return false;
+    if (!m_lastFailureRetryable) return false;
+    if (m_stepRetries.value(m_executedSteps, 0) >= AgentToolError::kMaxStepRetries) return false;
+    const AgentPlanStep &step = m_steps.at(m_executedSteps);
+    if (AgentToolRegistry::internalName(step.tool) != AgentToolRegistry::internalName(tool)) {
+        return false;
+    }
+    return stepArgumentsMatch(step, arguments);
+}
 
 void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolResult &result) {
     m_touchedTools.insert(call.name);
@@ -548,6 +732,10 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
         m_planApproved = false;
         m_executedSteps = 0;
         m_failedSteps = 0;
+        m_stepRetries.clear();
+        m_lastFailureRetryable = false;
+        m_haltedSteps = 0;
+        m_haltedReason.clear();
         m_failureReason.clear();
         m_verified = false;
         m_stage = AgentWorkflowStage::Collect;
@@ -560,14 +748,44 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
         const AgentPlanStep &step = m_steps.at(m_executedSteps);
         // 同名不同参的调用不算这一步：它按计划外处理（逐次确认），也不推进步号。
         if (step.tool != call.name || !stepArgumentsMatch(step, call.arguments)) return;
+        // 挂起（异步还没出终态、或中途又要一张卡）：步号与阶段都不动，结果从别的出口回来再记。
+        if (result.status == AgentToolResult::Status::Pending ||
+            result.status == AgentToolResult::Status::ApprovalRequired) {
+            return;
+        }
+        // 用户拒绝 / 策略阻断：记成 halted，与工具失败分开 —— 不推进步号、不把计划判死，
+        // 模型可以换一步、改计划或原地重发。
+        if (result.status == AgentToolResult::Status::Cancelled ||
+            result.status == AgentToolResult::Status::Blocked) {
+            ++m_haltedSteps;
+            m_haltedReason =
+                QCoreApplication::translate("AgentWorkflow",
+                                            "第 %1 步（%2）被中止（用户拒绝或策略阻断）：%3")
+                    .arg(m_executedSteps + 1)
+                    .arg(step.tool, result.summary);
+            return;
+        }
         if (result.status != AgentToolResult::Status::Ok) {
+            const bool retryable = AgentToolError::isRetryableStepFailure(result);
+            m_lastFailureRetryable = retryable;
+            const int used = m_stepRetries.value(m_executedSteps, 0);
+            if (retryable && used < AgentToolError::kMaxStepRetries) {
+                // 原地重发同一步：不转失败、不重交计划、不重新审批、不重开事务。
+                m_stepRetries.insert(m_executedSteps, used + 1);
+                return;
+            }
             ++m_failedSteps;
             m_failureReason = QCoreApplication::translate("AgentWorkflow", "第 %1 步（%2）失败：%3")
                                   .arg(m_executedSteps + 1)
                                   .arg(step.tool, result.summary);
+            if (retryable) {
+                m_failureReason += QCoreApplication::translate(
+                    "AgentWorkflow", "（已原地重试 %1 次）").arg(used);
+            }
             m_stage = AgentWorkflowStage::Failed;
             return;
         }
+        m_lastFailureRetryable = false;
         ++m_executedSteps;
         if (step.verify) {
             m_verified = true;
@@ -595,10 +813,39 @@ bool AgentWorkflow::canFinish(QString *problem) const {
                 "修复计划尚未通过审批。无法继续时，请先调用 workflow.reportBlocked 说明原因。"));
         }
         if (m_executedSteps < m_steps.size()) {
+            const auto describeSteps = [this](int from, int to) {
+                QStringList parts;
+                constexpr int kListLimit = 12;
+                for (int i = from; i < to; ++i) {
+                    if (parts.size() >= kListLimit) {
+                        parts.append(QCoreApplication::translate(
+                                         "AgentWorkflow", "…（共 %1 步）")
+                                         .arg(to - from));
+                        break;
+                    }
+                    parts.append(QCoreApplication::translate(
+                                     "AgentWorkflow", "第 %1 步 %2")
+                                     .arg(i + 1)
+                                     .arg(m_steps.at(i).tool));
+                }
+                if (parts.isEmpty()) {
+                    return QCoreApplication::translate("AgentWorkflow", "无");
+                }
+                return parts.join(QStringLiteral("; "));
+            };
             return fail(QCoreApplication::translate(
                             "AgentWorkflow",
-                            "计划仍有 %1 步未执行。无法继续时，请先调用 workflow.reportBlocked 说明原因。")
-                            .arg(m_steps.size() - m_executedSteps));
+                            "计划仍有 %1 步未执行（已完成 %2 步：%3；还差：%4）。"
+                            "直接调用成功不算计划步骤，须按计划顺序补齐；"
+                            "无法继续时，请先调用 workflow.reportBlocked 说明原因。")
+                            .arg(m_steps.size() - m_executedSteps)
+                            .arg(m_executedSteps)
+                            .arg(describeSteps(0, m_executedSteps),
+                                 describeSteps(m_executedSteps, int(m_steps.size()))) +
+                        (m_haltedReason.isEmpty()
+                             ? QString()
+                             : QCoreApplication::translate("AgentWorkflow", "被中止的那一步：%1")
+                                   .arg(m_haltedReason)));
         }
         if (!m_verified) {
             return fail(QCoreApplication::translate(
@@ -660,6 +907,9 @@ QJsonObject AgentWorkflow::statusJson() const {
                        {QStringLiteral("executedSteps"), m_executedSteps},
                        {QStringLiteral("evidenceIds"), QJsonArray::fromStringList(m_evidenceIds)}};
     if (!m_blockedReason.isEmpty()) object.insert(QStringLiteral("blockedReason"), m_blockedReason);
+    // 被中止的步数与原因：与工具失败分开，模型看得见「这一步是被拒绝的，不是坏了」。
+    if (m_haltedSteps > 0) object.insert(QStringLiteral("haltedSteps"), m_haltedSteps);
+    if (!m_haltedReason.isEmpty()) object.insert(QStringLiteral("haltedReason"), m_haltedReason);
     return object;
 }
 

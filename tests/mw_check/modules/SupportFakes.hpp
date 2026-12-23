@@ -381,6 +381,8 @@ struct FakeResourceApi {
     QByteArray filesBody;    ///< `/mods/{id}/files` 那一发的答复
     int searchStatus = 200;
     bool holdSearchReplies = false;
+    /// 只扣住 CurseForge 那一发（`/v1/mods/search?`）：用来量"一站在飞、另一站已经回来"的翻页。
+    bool holdCurseForgeSearchReplies = false;
     QList<std::function<void()>> heldSearchReplies;
     int filesStatus = 200;
     QStringList requests;    ///< 每一发的请求行（`GET /v1/mods/search?… HTTP/1.1`）
@@ -481,7 +483,8 @@ struct FakeResourceApi {
             socket->flush();
             socket->disconnectFromHost();
         };
-        if (isSearch && holdSearchReplies) {
+        const bool curseForgeSearch = target.startsWith(QLatin1String("/v1/mods/search?"));
+        if (isSearch && (holdSearchReplies || (curseForgeSearch && holdCurseForgeSearchReplies))) {
             heldSearchReplies.append([guard = QPointer<QTcpSocket>(socket), send] {
                 if (guard && guard->state() == QAbstractSocket::ConnectedState) send();
             });

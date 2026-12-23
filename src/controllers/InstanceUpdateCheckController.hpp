@@ -19,8 +19,15 @@ public:
     void waitForLookup();
     /// @param selectedPaths 只查这几个模组文件；空 = 查整个 `mods/`。资源包、数据包、
     /// 光影包不在检查范围内（见 `checkInstanceUpdates()` ①）。
+    /// 服务端的模组更新检查（结果记在 `server:<id>` 键上，和客户端实例完全隔离）。
+    void checkServerUpdates(const QString &serverId);
+
     void checkInstanceUpdates(const QString &instanceId, InstanceSettingsDialog *dialog,
                                      const QStringList &selectedPaths);
+    void beginUpdateCheck(const QString &instanceId, InstanceSettingsDialog *dialog,
+                          const QStringList &paths, const ModDependencies::Target &target,
+                          const QString &targetProblem, const QSet<QString> &selectedScope);
+
     void onUpdateCheckLookupFinished(const InstanceIconLookup::Result &result,
                                             const QString &instanceId);
     void requestUpdateCheckVersions(const QString &requestKey);

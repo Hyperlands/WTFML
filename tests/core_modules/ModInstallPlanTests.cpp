@@ -95,6 +95,52 @@ void runModInstallPlanTests() {
     Presets::ModInstallRequest base;
     base.gameVersion = QStringLiteral("1.20.1");
     base.loader = QStringLiteral("fabric");
+    {
+        // Modrinth reports the union of Fabric and NeoForge dependencies for this universal file.
+        const QString zoomify = QStringLiteral("w7ThoJFB");
+        const QString fabricKotlin = QStringLiteral("Ha28R6CL");
+        const QString forgeKotlin = QStringLiteral("1vrSzlao");
+        const QString fabricApi = QStringLiteral("P7dR8mSH");
+        const QString yacl = QStringLiteral("1eAoo2KR");
+        const QString fabric = QStringLiteral("fabric");
+        const QString neoForge = QStringLiteral("neoforge");
+        const QStringList games{QStringLiteral("26.4")};
+        auto universal = makeVersion(QStringLiteral("4zz5dAAC"), games, {fabric, neoForge},
+            {makeDependency(fabricKotlin, QStringLiteral("required")),
+             makeDependency(forgeKotlin, QStringLiteral("required")),
+             makeDependency(fabricApi, QStringLiteral("required")),
+             makeDependency(yacl, QStringLiteral("required"))});
+        universal.files[0].sha1 = QStringLiteral("f95c2b71ab4c91137ab546c9e63f71c1c27d8e54");
+        const auto key = [](const QString &id) { return QStringLiteral("modrinth:") + id; };
+        Presets::ModInstallRequest request;
+        request.gameVersion = games.first();
+        request.loader = fabric;
+        request.references = {makeInput(makeReference(zoomify, QStringLiteral("Zoomify")), {universal})};
+        request.dependencyAnswers[key(fabricKotlin)] = {makeVersion(QStringLiteral("flk"), games, {fabric})};
+        request.dependencyAnswers[key(fabricApi)] = {makeVersion(QStringLiteral("fapi"), games, {fabric})};
+        request.dependencyAnswers[key(yacl)] = {makeVersion(QStringLiteral("yacl"), games, {fabric, neoForge})};
+        request.dependencyAnswers[key(forgeKotlin)] = {};
+        auto plan = Presets::planModInstall(request);
+        check(plan.ok && plan.download == 4 && !findRow(plan, key(forgeKotlin)),
+              "PM Zoomify 26.4 Fabric download plan excludes KotlinLangForge");
+
+        request.dependencyAnswers[key(yacl)] = {};
+        check(!Presets::planModInstall(request).ok,
+              "PM Zoomify still requires its shared config library");
+        request.dependencyAnswers[key(yacl)] = {makeVersion(QStringLiteral("yacl"), games, {fabric, neoForge})};
+
+        request.loader = neoForge;
+        request.dependencyAnswers[key(forgeKotlin)] = {makeVersion(QStringLiteral("klf"), games, {neoForge})};
+        plan = Presets::planModInstall(request);
+        check(plan.ok && plan.download == 3 && findRow(plan, key(forgeKotlin))
+                  && !findRow(plan, key(fabricKotlin)) && !findRow(plan, key(fabricApi)),
+              "PM Zoomify 26.4 NeoForge download plan keeps KotlinLangForge");
+
+        request.loader = fabric;
+        request.references[0].versions[0].files[0].sha1 = QString(40, QLatin1Char('a'));
+        check(!Presets::planModInstall(request).ok,
+              "PM loader correction does not remove unresolved requirements from other files");
+    }
 
     {
         auto root = makeVersion(QStringLiteral("root-v"), {base.gameVersion}, {base.loader},

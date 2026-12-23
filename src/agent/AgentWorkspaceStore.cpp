@@ -60,8 +60,7 @@ AgentWorkspaceStore::AgentWorkspaceStore(const QString &recordsRoot,
                                          const QString &workspacesRoot)
     : m_recordsRoot(recordsRoot.isEmpty() ? AgentPaths::workspaceRecordsDir()
                                           : QDir::cleanPath(recordsRoot)),
-      m_workspacesRoot(workspacesRoot.isEmpty() ? AppPaths::agentWorkspacesDir()
-                                                : QDir::cleanPath(workspacesRoot)) {}
+      m_workspacesRoot(workspacesRoot.isEmpty() ? QString() : QDir::cleanPath(workspacesRoot)) {}
 
 QString AgentWorkspaceStore::newId() {
     return QStringLiteral("ws-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -97,8 +96,13 @@ QString AgentWorkspaceStore::logsDir(const QString &id) const {
     return recordDir(id) + QStringLiteral("/logs");
 }
 
+QString AgentWorkspaceStore::workspacesRoot() const {
+    // 宿主创建时设置可能还没加载，切换游戏目录后也要按当前目录登记和校验。
+    return m_workspacesRoot.isEmpty() ? AppPaths::agentWorkspacesDir() : m_workspacesRoot;
+}
+
 QString AgentWorkspaceStore::workspaceRoot(const QString &id) const {
-    return m_workspacesRoot + QLatin1Char('/') + id;
+    return workspacesRoot() + QLatin1Char('/') + id;
 }
 
 bool AgentWorkspaceStore::writeRecord(const AgentWorkspaceRecord &record,
@@ -192,6 +196,28 @@ bool AgentWorkspaceStore::updateStatus(const QString &id, const QString &status,
     record.status = status;
     record.updatedAt = QDateTime::currentDateTimeUtc();
     return writeRecord(record, problem);
+}
+
+bool AgentWorkspaceStore::removeWorkspaceTree(const QString &id, QString *problem) {
+    AgentWorkspaceRecord record;
+    if (!load(id, &record, problem)) return false;
+    if (!QFileInfo::exists(record.rootPath)) return true;  // 已经不在了：算成功
+    if (!samePath(record.rootPath, workspaceRoot(id))) {
+        if (problem != nullptr) *problem = QStringLiteral("拒绝删除路径不匹配的工作区。");  // i18n-ignore
+        return false;
+    }
+    if (!removeTreeWithoutFollowingLinks(record.rootPath)) {
+        if (problem != nullptr) *problem = QStringLiteral("工作区目录删不掉，可能仍被占用。");  // i18n-ignore
+        return false;
+    }
+    return true;
+}
+
+QJsonObject AgentWorkspaceStore::registrationRecoveryHint() {
+    return QJsonObject{
+        {QStringLiteral("suggestedAction"), QStringLiteral("repair.status")},
+        {QStringLiteral("suggestedThen"), QStringLiteral("repair.recover")},
+        {QStringLiteral("workspaceRegistrationInvalid"), true}};
 }
 
 bool AgentWorkspaceStore::remove(const QString &id, bool removeWorkspace, QString *problem) {

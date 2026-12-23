@@ -124,8 +124,12 @@ public:
     /// 只链 `DownloadRetryPolicy.hpp` 的验证目标（network_diag / 下载类测试）不必链 HttpClient.cpp。
     static bool transientError(int errorCode, int status) {
         if (status >= 400) {
+            // Cloudflare / 网关那一层回的状态码：520–527、530、552 都不是「请求本身错了」，
+            // 是上游那一跳（社区镜像、官方边缘节点）暂时不可用。按瞬时失败重试几次，
+            // 免得用户看到一次 552 就以为资源没了。
+            if (status >= 520 && status <= 527) return true;
             return status == 408 || status == 429 || status == 500 || status == 502 || status == 503 ||
-                   status == 504;
+                   status == 504 || status == 530 || status == 552;
         }
         const auto error = static_cast<QNetworkReply::NetworkError>(errorCode);
         return error == QNetworkReply::TimeoutError ||

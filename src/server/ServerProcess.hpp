@@ -94,7 +94,8 @@ public:
                const QStringList &arguments, int gracefulMs, bool nativeConsole = false);
 
     void startManaged(const QString &serverId, const QString &dir, const QString &program,
-                      const QStringList &arguments, int gracefulMs);
+                      const QStringList &arguments, int gracefulMs,
+                      bool nativeConsole = false);
     bool attachManaged(const QString &serverId, const QString &dir);
     static bool managedSessionExists(const QString &dir);
 
@@ -158,6 +159,8 @@ private:
     void appendLine(const QString &line);
     void drainOutput();
     void connectHost(bool starting);
+    /// 新建一条连后台会话的本地 socket（重试时**换新的**，不重用可能卡住的旧实例）。
+    void createHostSocket();
     void readHost();
     void finishHosted(ServerModel::Status status, int exitCode);
     void disconnectHost();
@@ -181,6 +184,10 @@ private:
     qint64 m_startedAtMs = 0;
     QLocalSocket *m_hostSocket = nullptr;
     QTimer *m_hostRetry = nullptr;
+    /// 后台会话进程的 PID（`startDetached` 拿到的，或从 lease 文件第一行读回来的）。
+    /// 连接建立不起来时，强杀就靠它收掉整棵进程树。
+    qint64 m_hostPid = 0;
+    QString m_lastHostError;
     QElapsedTimer m_hostWait;
     bool m_hostStarting = false;
     bool m_hostConfirmed = false;

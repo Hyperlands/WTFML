@@ -487,14 +487,16 @@ void runAgentApprovalMatrixTests() {
         expectAllow("审批矩阵：同会话同实例平台分析自动",
                     callFor(QStringLiteral("mods.analyzeCompatibility"), {{QStringLiteral("offline"), false}}),
                     context);
-        expectAsk("审批矩阵：listVersions 不消费平台批准",
-                  callFor(QStringLiteral("mods.listVersions")), context);
-        expectAsk("审批矩阵：resolveProject 不消费平台批准",
-                  callFor(QStringLiteral("mods.resolveProject")), context);
+        expectAllow("审批矩阵：listVersions 消费平台批准",
+                    callFor(QStringLiteral("mods.listVersions")), context);
+        expectAllow("审批矩阵：resolveProject 消费平台批准",
+                    callFor(QStringLiteral("mods.resolveProject")), context);
         context.strictEgress = true;
         expectAsk("审批矩阵：严格外发忽略平台批准",
                   callFor(QStringLiteral("mods.analyzeCompatibility"), {{QStringLiteral("offline"), false}}),
                   context);
+        expectAsk("审批矩阵：严格外发下 listVersions 也逐次",
+                  callFor(QStringLiteral("mods.listVersions")), context);
     }
     expectAllow("审批矩阵：本地模组校验自动",
                 callFor(QStringLiteral("mods.verifyFiles"), {{QStringLiteral("platform"), false}}),

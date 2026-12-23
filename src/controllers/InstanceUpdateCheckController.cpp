@@ -7,6 +7,10 @@
 #include "InlineMessage.hpp"
 #include "InstanceFilesPage.hpp"
 #include "InstanceSettingsDialog.hpp"
+#include "manage/VersionDisplay.hpp"
+#include "server/ServerContent.hpp"
+#include "download/ServerInstall.hpp"
+#include "server/ServerRegistry.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "download/ResourceStore.hpp"
 #include "util/AppPaths.hpp"
@@ -77,6 +81,37 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
     const QString targetProblem =
         ModDependencies::updateTargetProblem(target, ResourceCatalog::Source::Modrinth);
 
+    beginUpdateCheck(instanceId, dialog, paths, target, targetProblem, selectedScope);
+}
+
+void InstanceUpdateCheckController::checkServerUpdates(const QString &serverId) {
+    if (serverId.isEmpty()) return;
+    if (m_updateCheck.thread != nullptr) return;
+    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
+    if (!entry.installed || entry.dirPath.isEmpty()) return;
+    const QString modsDir = ServerContent::modsDir(entry.dirPath);
+    QStringList paths;
+    const QFileInfoList jars = QDir(modsDir).entryInfoList(QStringList{QStringLiteral("*.jar")},
+                                                           QDir::Files, QDir::Name);
+    for (const QFileInfo &info : jars) paths.append(info.absoluteFilePath());
+    if (paths.isEmpty()) return;
+    ModDependencies::Target target;
+    target.instanceId = QStringLiteral("server:") + serverId;
+    target.gameVersion = entry.gameVersion;
+    target.loader = ServerInstall::flavorToken(entry.flavor);
+    target.source = ResourceCatalog::Source::Modrinth;
+    const ModDependencies::Target probe = target;
+    const QString targetProblem =
+        ModDependencies::updateTargetProblem(probe, ResourceCatalog::Source::Modrinth);
+    beginUpdateCheck(probe.instanceId, nullptr, paths, probe, targetProblem, {});
+}
+
+void InstanceUpdateCheckController::beginUpdateCheck(const QString &instanceId,
+                                                    InstanceSettingsDialog *dialog,
+                                                    const QStringList &paths,
+                                                    const ModDependencies::Target &target,
+                                                    const QString &targetProblem,
+                                                    const QSet<QString> &selectedScope) {
     m_updateCheck = UpdateCheckRun{};
     m_updateCheck.selectedScope = selectedScope;
     m_updateCheck.instanceId = instanceId;
@@ -95,8 +130,12 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
         finishUpdateCheck(instanceId);
         return;
     }
+    const bool serverScope = instanceId.startsWith(QStringLiteral("server:"));
+    const QString label = serverScope
+        ? ServerRegistry::describe(instanceId.mid(int(QStringLiteral("server:").size()))).name
+        : m_owner.instanceDisplayName(instanceId);
     m_owner.appendLog(MainWindow::tr("正在检查「%1」的模组更新（%2 个文件）…")
-                  .arg(m_owner.instanceDisplayName(instanceId))
+                  .arg(label)
                   .arg(paths.size()));
 
     InstanceIconLookup::Options options;
@@ -420,6 +459,11 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     if (m_updateCheck.instanceId != instanceId || !m_updateCheck.waitingKeys.isEmpty() ||
         !m_updateCheck.pendingBatchKeys.isEmpty()) return;
     const UpdateCheckRun run = m_updateCheck;
+    const bool serverScope = instanceId.startsWith(QStringLiteral("server:"));
+    const QString serverId = serverScope ? instanceId.mid(int(QStringLiteral("server:").size())) : QString();
+    const QString instanceLabel = serverScope
+        ? ServerRegistry::describe(serverId).name
+        : m_owner.instanceDisplayName(instanceId);
     if (run.thread != nullptr) {
         if (!run.thread->isFinished()) {
             run.thread->wait();
@@ -472,7 +516,7 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     for (auto it = run.latestByPath.cbegin(); it != run.latestByPath.cend(); ++it)
         targets.insert(it.key(), it.value());
     m_owner.m_instanceUpdateTargets.insert(instanceId, targets);
-    {
+    if (!serverScope) {
         QHash<QString, QString> sha1ByKey;
         const QString instanceDirForPolicy = AppPaths::versionDir(instanceId);
         for (const ModDependencies::UpdateVerdict &verdict : run.verdicts) {
@@ -489,10 +533,20 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
         }
     }
     // 名单由**唯一那一处**按现在这本账算（见 rebuildInstanceOutdatedPaths）。
-    m_owner.rebuildInstanceOutdatedPaths(instanceId);
-    // **先记账再递**：递出去的那一份是上面这一行写的（不是从这里临时拼的），于是"这一页
-    // 现在筛得出来的"和"下一次开这一页筛得出来的"永远是同一份。
-    m_owner.pushInstanceFileUpdates(run.dialog, instanceId);
+    if (serverScope) {
+        QStringList outdatedPaths;
+        for (const ModDependencies::UpdateVerdict &verdict : outdated) {
+            outdatedPaths.append(verdict.item.path);
+        }
+        outdatedPaths.sort();
+        m_owner.m_instanceOutdatedPaths.insert(instanceId, outdatedPaths);
+        m_owner.pushServerModUpdates(serverId);
+    } else {
+        m_owner.rebuildInstanceOutdatedPaths(instanceId);
+        // **先记账再递**：递出去的那一份是上面这一行写的（不是从这里临时拼的），于是"这一页
+        // 现在筛得出来的"和"下一次开这一页筛得出来的"永远是同一份。
+        m_owner.pushInstanceFileUpdates(run.dialog, instanceId);
+    }
     const auto byName = [](const ModDependencies::UpdateVerdict &a,
                            const ModDependencies::UpdateVerdict &b) {
         return a.item.title < b.item.title;
@@ -534,7 +588,7 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
                        .arg(unchecked);
     }
 
-    m_owner.appendLog(MainWindow::tr("更新检测（%1）：%2").arg(m_owner.instanceDisplayName(instanceId), summary));
+    m_owner.appendLog(MainWindow::tr("更新检测（%1）：%2").arg(instanceLabel, summary));
     for (const QString &line : lines) {
         m_owner.appendLog(QStringLiteral("  ") + line);
     }
@@ -553,7 +607,7 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     m_lastIncompleteReports.insert(instanceId, details);
     const auto task = m_owner.m_activityCenter->begin(
         Tasks::TaskKind::UpdateCheck,
-        MainWindow::tr("模组更新检查 / %1").arg(m_owner.instanceDisplayName(instanceId)),
+        MainWindow::tr("模组更新检查 / %1").arg(instanceLabel),
         instanceId);
     // **有查成的就记完成**：个别资源没查成（认不出来、那一发没回来、这一版不在列表里）是
     // 这趟结果里的一条事实，写在详情里就够；记成失败会让「查了 80 个、1 个没查成」和

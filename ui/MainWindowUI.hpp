@@ -3709,6 +3709,17 @@ public:
     QPushButton *getDownloadResourceNextPage(const QString &categoryKey) const {
         return downloadResourceNextPages.value(categoryKey, nullptr);
     }
+    QPushButton *getDownloadResourcePrevPage(const QString &categoryKey) const {
+        return downloadResourcePrevPages.value(categoryKey, nullptr);
+    }
+    /// 翻页条上「第 N 页」那一格（`ResourceSearchController` 写它）。
+    QLabel *getDownloadResourcePageLabel(const QString &categoryKey) const {
+        return downloadResourcePageLabels.value(categoryKey, nullptr);
+    }
+    /// 整条翻页条（上一页 / 页码 / 下一页）。没搜过、或这一页一条都没有时整条收着。
+    QWidget *getDownloadResourcePager(const QString &categoryKey) const {
+        return downloadResourcePagers.value(categoryKey, nullptr);
+    }
     /// 那一页上面那个搜索框（回车就搜，见 downloadSearchHint() 那段）。
     /// 它同时是筛子行里的**「名称」那一格**（行的排法见 .cpp 里那一段）。
     QLineEdit *getDownloadSearchEdit(const QString &categoryKey) const {
@@ -4128,6 +4139,9 @@ private:
     /// 五页里「游戏」不在里头（它不用搜），所以这里是四对。
     QHash<QString, QTreeWidget *> downloadResourceTrees;
     QHash<QString, QPushButton *> downloadResourceNextPages;
+    QHash<QString, QPushButton *> downloadResourcePrevPages;
+    QHash<QString, QLabel *> downloadResourcePageLabels;
+    QHash<QString, QWidget *> downloadResourcePagers;
     QHash<QString, QLineEdit *> downloadResourceSearches;
     /// 那几页筛子行里的控件（按分类键索引，键就是 downloadCategoryKeys() 里那几个之一）。
     /// 「模组加载器」那一份**只有模组页有一个条目**（别的页没有这个键）—— 取的时候回 nullptr，

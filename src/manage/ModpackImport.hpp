@@ -476,6 +476,19 @@ QHash<int, int> parseCurseForgeClassIds(const QByteArray &json, QString *problem
  */
 QString curseForgeApiBase(const QString &apiKey, const QString &override = QString());
 
+/**
+ * @brief 记一次「这个 CurseForge 接口端点刚刚网关级失败」（552 / 520–527 / 530）。
+ * @param official true = 官方 `api.curseforge.com`；false = 社区镜像。
+ *
+ * 官方和镜像背后的网关不是同一条命。官方连续 552 时，带 key 的用户还会一直打它；
+ * 记下来之后 `curseForgeApiBase()` 会在这几分钟里改走镜像（PCL2 的「失败自动切源」
+ * 就是这一条），冷却结束再换回来。
+ */
+void noteCurseForgeEndpointFailure(bool official);
+
+/// 这个端点是不是还在冷却（`noteCurseForgeEndpointFailure()` 之后的一段时间）。
+bool curseForgeEndpointCoolingDown(bool official);
+
 /// CurseForge 接口失败时给用户的那条出路：填了 key 就查 key，没填就指向设置里的
 /// CurseForge API 密钥（默认走的是社区镜像，它限流/停机/断连都不是用户能修的）。
 /// 文案上下文保持 QObject，和 VersionManager、ResourceStore、智能体这边同一句。

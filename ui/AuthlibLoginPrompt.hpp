@@ -47,7 +47,8 @@ public:
     void setStatus(const QString &text);
     /// 服务器解析完了：把最终地址摆出来，并把主按钮换成「确认登录」——
     /// 用户点第二下才发密码（地址能跳，密码不能跟着跳，见 MainWindow 那一段）。
-    void setConfirmation(const QString &serverName, const QUrl &apiRoot);
+    void setConfirmation(const QString &serverName, const QUrl &apiRoot,
+                         bool antiFeaturesEnabled = true);
 
     /// 卡片本体与三格输入，给验证工程认。没开着时为 nullptr。
     InlineMessageBox *box() const { return m_box; }
@@ -65,7 +66,7 @@ public:
     static QString userPlaceholderText() { return tr("用户名或邮箱"); }
     static QString passwordPlaceholderText() { return tr("密码"); }
     static QString hintText() {
-        return tr("只支持声明开启 Mojang 反特性检查（feature.enable_mojang_anti_features）的服务器。"
+        return tr("支持 Yggdrasil / authlib-injector 认证服务器。未声明 Mojang 反特性检查的服务器会在确认时提示风险；"
                   "第三方账号不能用于正版验证服务器或 Realms。");
     }
     static QString serverEditName() { return QStringLiteral("authlibServerEdit"); }

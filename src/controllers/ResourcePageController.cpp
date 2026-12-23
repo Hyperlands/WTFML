@@ -117,8 +117,12 @@ void ResourcePageController::refreshVersions() {
     m_page->setLoading(tr("正在读取版本列表…"));
     // 详情页要的是**整份**版本清单：CurseForge 的 `/files` 默认只回第一页 50 条，
     // 不翻页的话按游戏版本筛选后只剩第一页里的那几条（Sodium 26.2 只剩 2 条）。
+    // 从实例模组页进入时把已知的游戏版本和加载器交给接口，让镜像先在服务端过滤，
+    // 避免为了一份只显示 26.4 的详情串行翻过几百个无关版本。
+    const QString gameVersion = m_state.preselectedGameVersion;
+    const QString loader = gameVersion.isEmpty() ? QString() : m_state.preferredLoader;
     m_owner.m_resourceStore->fetchVersions(m_state.requestKey, m_state.projectId, m_state.source,
-                                          QString(), QString(), /*allPages=*/true);
+                                          gameVersion, loader, /*allPages=*/true);
 }
 
 void ResourcePageController::selectVersionSource(const QString &key) {

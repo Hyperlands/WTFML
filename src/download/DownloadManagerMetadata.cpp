@@ -17,6 +17,28 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
+#include <QSaveFile>
+
+namespace {
+
+bool usableVersionManifest(const QJsonDocument &json) {
+    if (!json.isObject()) return false;
+    const QJsonArray versions = json.object().value(QStringLiteral("versions")).toArray();
+    if (versions.isEmpty()) return false;
+    for (const QJsonValue &value : versions) {
+        const QJsonObject entry = value.toObject();
+        const QUrl url(entry.value(QStringLiteral("url")).toString());
+        if (entry.value(QStringLiteral("id")).toString().isEmpty() ||
+            entry.value(QStringLiteral("type")).toString().isEmpty() || !url.isValid() ||
+            url.host().isEmpty() || (url.scheme() != QStringLiteral("http") &&
+                                     url.scheme() != QStringLiteral("https"))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}
 
 void DownloadManager::parseVersionManifest(const QJsonDocument &json) {
     availableVersions.clear();
@@ -31,6 +53,29 @@ void DownloadManager::parseVersionManifest(const QJsonDocument &json) {
         version.time = vObj["time"].toString();
         version.releaseTime = vObj["releaseTime"].toString();
         availableVersions.append(version);
+    }
+}
+
+bool DownloadManager::loadVersionManifestCache() {
+    QFile file(AppPaths::versionManifestCachePath());
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) return false;
+    QJsonParseError error;
+    const QJsonDocument json = QJsonDocument::fromJson(file.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !usableVersionManifest(json)) return false;
+    parseVersionManifest(json);
+    return !availableVersions.isEmpty();
+}
+
+void DownloadManager::saveVersionManifestCache(const QJsonDocument &json) const {
+    if (!m_versionManifestUrlOverride.isEmpty()) return;
+    if (!usableVersionManifest(json)) return;
+    const QString path = AppPaths::versionManifestCachePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return;
+    const QByteArray bytes = json.toJson(QJsonDocument::Compact);
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        qWarning() << "Failed to save version manifest cache:" << path;
     }
 }
 

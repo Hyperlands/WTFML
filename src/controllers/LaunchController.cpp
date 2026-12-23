@@ -900,6 +900,9 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
     if (!javaReady) {
+        // 到这儿只剩「拿不到可用的 Java」：路径无效 / 本机没有匹配的 / 下载失败。
+        // 「版本不符」那一档在进这一步之前就被 `askAboutJavaMismatch()` 的三岔口接走了
+        // （实例钉的与全局手动钉的都走同一个框），这里不再另说一句。
         m_owner->appendLog(LaunchController::tr("无法获取所需的 Java 运行时环境：版本 %1").arg(javaMajorVersion));
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("Java 运行时缺失"),
             instanceOwnsJavaPath
@@ -928,16 +931,17 @@ void LaunchController::onStartButtonClicked() {
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 2, Tasks::TaskStepState::Done);
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 3, Tasks::TaskStepState::Running);
 
-    // 「改用匹配的 Java」：把刚挑中的那条路径写回**这个实例**。
+    // 「改用匹配的 Java」：把刚挑中的那条路径写回**钉住它的那一层**。
     //
-    // 「改用匹配的 Java」写的是**这个实例**的 wtfml.meta，
-    // 不是全局 —— 下面那段 adoptJavaPath 的注释说的就是为什么不能写全局。
+    // · 实例钉的（`instanceOwnsJavaPath`）→ 写这个实例的 wtfml.meta；
+    // · 跟随全局且全局手动档 → 不写实例 meta（那会凭空给实例加一条覆盖），由下面
+    //   `adoptJavaPath()` 把挑中的路径写回全局那一层。
     //
-    // NOTE: 这一步失败**要弹窗而且不启动**。这次启动其实能成（javaSettings 里已经有
-    // 路径了），但下次启动开头又会读到原来的覆盖、又问一遍同一个问题 ——
+    // NOTE: 实例那一层写失败**要弹窗而且不启动**。这次启动其实能成（javaSettings 里已经
+    // 有路径了），但下次启动开头又会读到原来的覆盖、又问一遍同一个问题 ——
     // 看起来就像"他的选择没被记住"。宁可现在说清楚，也别让用户对着一个反复
     // 出现的框去猜。
-    if (answer == MainWindow::JavaMismatchAnswer::UseMatchingJava) {
+    if (answer == MainWindow::JavaMismatchAnswer::UseMatchingJava && instanceOwnsJavaPath) {
         QString writeError;
         if (!m_owner->m_versionManager->updateVersionMeta(
                 versionId, {{javaPathMetaField(), QJsonValue(javaSettings.javaPath)}},
@@ -964,6 +968,9 @@ void LaunchController::onStartButtonClicked() {
     // （adoptJavaPath() 里那句"值没变就不写盘"也守着同一条）。
     if (!instanceOwnsJavaPath) {
         m_owner->m_javaSettings->adoptJavaPath(javaSettings.javaPath);
+        if (answer == MainWindow::JavaMismatchAnswer::UseMatchingJava) {
+            m_owner->appendLog(LaunchController::tr("已把全局 Java 换成 %1").arg(javaSettings.javaPath));
+        }
     }
 
     // 临近启动时读取可用内存，将系统余量和已运行实例的堆增长计入预算。

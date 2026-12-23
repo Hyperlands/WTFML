@@ -14,7 +14,6 @@
 #include "manage/FolderManager.hpp"
 
 namespace OperationReport {
-namespace {
 
 bool validId(const QString &id) {
     // 只认 UUID 形状（`QUuid::WithoutBraces`）。暂存目录的自动清理就靠这一条把
@@ -24,6 +23,8 @@ bool validId(const QString &id) {
         "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
     return pattern.match(id).hasMatch();
 }
+
+namespace {
 
 /// 报告里的路径只接受“相对目标根、`/` 分隔、没有 `..`”的形状。
 /// 这份文件可能来自上一次会话（或别处），不能拿它直接拼路径去写盘。
@@ -190,7 +191,12 @@ QString Report::failureText(const QString &path) const {
         lines.append(QCoreApplication::translate("OperationReport", "未完成项："));
         lines.append(unfinished.join(QLatin1Char('\n')));
     }
-    lines.append(QCoreApplication::translate("OperationReport", "关闭占用相关文件的程序后，在任务中心选择「继续未完成操作」。已完成项目会跳过。若仍失败，可提供此报告及启动器日志。"));
+    if (kind == Kind::ModReplacement) {
+        lines.append(QCoreApplication::translate(
+            "OperationReport", "按上面的原因调整升级方案，再从实例更新向导重新执行。"));
+    } else {
+        lines.append(QCoreApplication::translate("OperationReport", "关闭占用相关文件的程序后，在任务中心选择「继续未完成操作」。已完成项目会跳过。若仍失败，可提供此报告及启动器日志。"));
+    }
     return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }
 

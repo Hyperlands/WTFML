@@ -26,6 +26,7 @@
 #include "ToggleSwitch.hpp"
 
 #include <QCheckBox>
+#include <QBuffer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEnterEvent>
@@ -45,6 +46,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -315,6 +317,86 @@ int UiAgentCheck() {
                   probe.toPlainText().isEmpty(),
               "#389 输入框：本地文件只发路径，不读盘");
 
+        // 多张图片的剪贴板给的是 HTML：`hasImage()` 一张都拿不到，图在 <img src> 里。
+        int htmlAttachments = 0;
+        int htmlImageCount = 0;
+        QStringList htmlPaths;
+        QStringList htmlNotices;
+        QObject::connect(&probe, &AgentComposer::attachmentsProvided, &probe,
+                         [&](const QList<AgentView::PendingAttachment> &list) {
+                             htmlAttachments += list.size();
+                             for (const AgentView::PendingAttachment &item : list) {
+                                 if (!item.image.isNull()) ++htmlImageCount;
+                             }
+                         });
+        QObject::connect(&probe, &AgentComposer::filesProvided, &probe,
+                         [&](const QStringList &paths) { htmlPaths = paths; });
+        QObject::connect(&probe, &AgentComposer::noticeRequested, &probe,
+                         [&](const QString &text) { htmlNotices.append(text); });
+        const auto resetHtml = [&] {
+            htmlAttachments = 0;
+            htmlImageCount = 0;
+            htmlPaths.clear();
+            htmlNotices.clear();
+            probe.clear();
+        };
+
+        QByteArray pngBytes;
+        {
+            QBuffer buffer(&pngBytes);
+            buffer.open(QIODevice::WriteOnly);
+            pasted.save(&buffer, "PNG");
+        }
+        const QString dataUri =
+            QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+
+        resetHtml();
+        QMimeData htmlMime;
+        htmlMime.setHtml(QStringLiteral("<img src=\"%1\"><img src=\"%2\">").arg(dataUri, dataUri));
+        // 多图剪贴板常带一段纯文本：不该再被收成文本附件，也不该插进输入框。
+        htmlMime.setText(QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('c')));
+        probe.insertFromMimeData(&htmlMime);
+        check(htmlAttachments == 2 && htmlImageCount == 2 && htmlPaths.isEmpty() &&
+                  htmlNotices.isEmpty() && probe.toPlainText().isEmpty(),
+              "#389 输入框：HTML 里两张 data: 图变成两个附件，长文本不再被收成文本附件");
+
+        resetHtml();
+        QMimeData localHtml;
+        localHtml.setHtml(QStringLiteral("<img width=\"10\" src=\"file:///C:/tmp/a.png\">"
+                                         "<img src='file:///C:/tmp/b.png'>"));
+        localHtml.setText(QStringLiteral("\r\n"));
+        probe.insertFromMimeData(&localHtml);
+        check(htmlAttachments == 0 && htmlPaths.size() == 2 &&
+                  htmlPaths.constFirst().endsWith(QStringLiteral("a.png")) &&
+                  htmlPaths.constLast().endsWith(QStringLiteral("b.png")) &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：HTML 里的本地图片只发路径，不读盘");
+
+        resetHtml();
+        QMimeData remoteHtml;
+        remoteHtml.setHtml(QStringLiteral("<img src=\"https://example.com/a.png\">"));
+        remoteHtml.setText(QString(AgentComposer::pasteAttachmentChars(), QLatin1Char('d')));
+        probe.insertFromMimeData(&remoteHtml);
+        check(htmlNotices.size() == 1 && htmlAttachments == 1 && htmlImageCount == 0 &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：HTML 里只有远程图时给一条提示，文本照旧收成文本附件");
+
+        resetHtml();
+        QMimeData mixedHtml;
+        mixedHtml.setHtml(
+            QStringLiteral("<img src=\"%1\"><img src=\"https://example.com/b.png\">").arg(dataUri));
+        probe.insertFromMimeData(&mixedHtml);
+        check(htmlAttachments == 1 && htmlImageCount == 1 && htmlNotices.size() == 1 &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：HTML 里一半读得到一半读不到时，读得到的收下并给提示");
+
+        resetHtml();
+        QMimeData blankText;
+        blankText.setText(QStringLiteral("\r\n\r\n"));
+        probe.insertFromMimeData(&blankText);
+        check(htmlAttachments == 0 && htmlNotices.isEmpty() && probe.toPlainText().isEmpty(),
+              "#389 输入框：只带空白的文本不插进输入框");
+
         // 页面那一侧：附件条、发送按钮与删除。
         page->composer()->clear();
         page->clearPendingAttachments();
@@ -338,6 +420,37 @@ int UiAgentCheck() {
         check(strip != nullptr && !strip->isVisible() && page->pendingAttachments().isEmpty() &&
                   send != nullptr && !send->isEnabled(),
               "#389 附件条：删掉最后一份后条子收起、发送灰");
+
+        // 文本附件的卡片必须画出图标：图标名写错时 `VersionIcons::line()` 什么都不画，卡片只剩一块
+        // 底色（看着像空白）。量卡片内圈（避开圆角）的不重复颜色数，只有一色就是没画。
+        AgentView::PendingAttachment textPending;
+        textPending.name = QStringLiteral("pasted-text-1.txt");
+        textPending.text = QString(120, QLatin1Char('x'));
+        page->addPendingAttachments({textPending});
+        QApplication::processEvents();
+        QLabel *card = nullptr;
+        if (strip != nullptr) {
+            const auto previews = strip->findChildren<QLabel *>(QStringLiteral("agentAttachmentPreview"));
+            for (QLabel *candidate : previews) {
+                if (candidate->isVisible()) {
+                    card = candidate;
+                    break;
+                }
+            }
+        }
+        int distinctColors = 0;
+        if (card != nullptr && !card->pixmap().isNull()) {
+            const QImage image = card->pixmap().toImage().convertToFormat(QImage::Format_ARGB32);
+            QSet<QRgb> seen;
+            for (int y = 12; y < image.height() - 12; ++y) {
+                for (int x = 12; x < image.width() - 12; ++x) seen.insert(image.pixel(x, y));
+            }
+            distinctColors = seen.size();
+        }
+        check(card != nullptr && distinctColors >= 2, "#389 附件条：文本附件的卡片画出图标",
+              QStringLiteral("卡片内圈颜色数 %1").arg(distinctColors));
+        page->clearPendingAttachments();
+        QApplication::processEvents();
     }
 
     QList<AgentView::SessionMeta> sessions;

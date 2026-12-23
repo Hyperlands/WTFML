@@ -109,6 +109,11 @@ QByteArray manifestBody(const QByteArray &id) {
     return "{\"versions\":[{\"id\":\"" + id + "\",\"type\":\"release\",\"url\":\"https://example.test/version.json\"}]}";
 }
 void runManifestRaceScenario(int scenario) {
+    // 这四个场景量的是「两条清单请求只发一次信号」。`fetchVersionManifest()` 开头会先把
+    // 上一次成功的清单从盘上读出来交给界面（`versions/.wtfml/cache/version-manifest.json`），
+    // 而场景 0 跑完就把一份写进去了 —— 不先删掉的话，从场景 1 起每一场都多一发缓存信号，
+    // 判据（`emissions == 1`）量的就不是竞速本身了。
+    QFile::remove(AppPaths::versionManifestCachePath());
     ManifestRaceNetwork *network = nullptr;
     DownloadManager manager(nullptr, [&](QObject *owner) {
         network = new ManifestRaceNetwork(owner, [scenario](const QUrl &url, int number) {
@@ -517,6 +522,57 @@ void runDownloadConcurrencyTests() {
         check(completions == 1 && urlsOk &&
                   (status == 200 ? reason.isEmpty() : reason.contains(QString::number(status))),
               "Modrinth 版本请求在暂时性故障时切换一次，保留筛选和最终错误", reason);
+    }
+
+    {
+        // JEI 等维护时间很长的项目会有几千个 Modrinth 版本。未筛选的响应可能超过通用
+        // 2 MiB 元数据上限，版本详情页应该使用版本清单专用上限而不是把它当作网络失败。
+        QJsonArray entries;
+        for (int i = 0; i < 9000; ++i) {
+            entries.append(QJsonObject{
+                {QStringLiteral("id"), QStringLiteral("fixture-%1").arg(i)},
+                {QStringLiteral("version_number"), QStringLiteral("1.%1.0").arg(i)},
+                {QStringLiteral("name"), QStringLiteral("fixture version with a deliberately long name %1").arg(i)},
+                {QStringLiteral("version_type"), QStringLiteral("release")},
+                {QStringLiteral("date_published"), QStringLiteral("2026-01-01T00:00:00Z")},
+                {QStringLiteral("game_versions"), QJsonArray{QStringLiteral("1.21.1")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("forge")}},
+                {QStringLiteral("files"), QJsonArray{QJsonObject{
+                    {QStringLiteral("url"), QStringLiteral("https://cdn.example.test/fixture-%1.jar").arg(i)},
+                    {QStringLiteral("filename"), QStringLiteral("fixture-%1.jar").arg(i)},
+                    {QStringLiteral("size"), 123456},
+                    {QStringLiteral("hashes"), QJsonObject{{QStringLiteral("sha1"), QString(40, QLatin1Char('a'))}}},
+                    {QStringLiteral("primary"), true},
+                }}}
+            });
+        }
+        const QByteArray body = QJsonDocument(entries).toJson(QJsonDocument::Compact);
+        ManifestRaceNetwork *network = nullptr;
+        ResourceStore store(nullptr, [&](QObject *owner) {
+            network = new ManifestRaceNetwork(owner, [body](const QUrl &, int) {
+                return qMakePair(body, 5);
+            });
+            return network;
+        });
+        QEventLoop loop;
+        QList<ResourceCatalog::VersionEntry> got;
+        QString problem;
+        QObject::connect(&store, &ResourceStore::versionsFinished, &loop,
+                         [&](const QString &, const auto &versions, const QString &why) {
+            got = versions;
+            problem = why;
+            loop.quit();
+        });
+        store.fetchVersions(QStringLiteral("modrinth-large"), QStringLiteral("u6dRKJwZ"),
+                            ResourceCatalog::Source::Modrinth, QString(), QString(), false);
+        QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+        loop.exec();
+        check(body.size() > RequestBudget::kDefaultBodyLimit &&
+                  body.size() < ResourceStore::kVersionListBodyLimit && problem.isEmpty() &&
+                  got.size() == 9000 && network != nullptr && network->requests == 1,
+              "JEI 这类大型 Modrinth 版本清单不会被 2 MiB 通用上限截断",
+              QStringLiteral("body=%1 versions=%2 problem=%3")
+                  .arg(body.size()).arg(got.size()).arg(problem));
     }
 
     {

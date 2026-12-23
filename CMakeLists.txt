@@ -245,6 +245,7 @@ set(HEADER_FILES
     src/agent/AgentTool.hpp
     src/agent/AgentApprovalPolicy.hpp
     src/agent/AgentFileToolEngine.hpp
+    src/agent/AgentOperationReportTools.hpp
     src/agent/AgentDiagnosticProjection.hpp
     src/agent/AgentLauncherHost.hpp
     src/agent/AgentLauncherTools.hpp
@@ -650,6 +651,7 @@ set(SOURCE_FILES
     src/agent/AgentToolError.hpp
     src/agent/AgentApprovalPolicy.cpp
     src/agent/AgentFileToolEngine.cpp
+    src/agent/AgentOperationReportTools.cpp
     src/agent/AgentDiagnosticProjection.cpp
     src/agent/AgentLauncherTools.cpp
     # AgentLauncherTools 的六份实现：规格与审批、诊断与日志、只读查询、加载器、写工具、资源。

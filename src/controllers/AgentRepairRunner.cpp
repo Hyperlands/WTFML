@@ -5,6 +5,8 @@
 
 #include "AgentRepairRunner.hpp"
 
+#include "AgentWorkspaceSeed.hpp"
+
 #include "MainWindow.hpp"
 
 #include "agent/AgentBackupIndex.hpp"
@@ -308,8 +310,12 @@ bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scop
                                         versionId, &copyProblem)) {
             prepared.problem = copyProblem;
             return prepared;
-      
+
         }
+        // 播种进来的旧日志与崩溃报告不属于本次事务：清掉之后，验证那一趟只认本次运行。
+        // 这些路径不在事务范围里，不会进差异。
+        AgentWorkspaceSeed::pruneRuntimeNoise(workspaceRoot + QStringLiteral("/versions/") +
+                                              versionId);
         if (cancel->load()) {
             prepared.problem = QStringLiteral("事务创建已取消。");  // i18n-ignore
             return prepared;
@@ -366,7 +372,8 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
         if (problem != nullptr) *problem = QStringLiteral("事务已经结束。");  // i18n-ignore
         return false;
     }
-    if (commit && !record.verification.value(QStringLiteral("ok")).toBool()) {
+    if (commit && !record.verification.value(QStringLiteral("ok")).toBool() &&
+        !record.verification.value(QStringLiteral("allowNonFatalCommit")).toBool()) {
         if (problem != nullptr) *problem = QStringLiteral("事务还没有通过的验证，不能提交。");  // i18n-ignore
         return false;
     }
@@ -387,7 +394,12 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
         const QString backupRoot = record.backupPath.isEmpty()
                                        ? legacyBackupRoot
                                        : record.backupPath + QStringLiteral("/files");
-        if (!record.baseline.isEmpty() || QDir(backupRoot).exists()) {
+        // 未提交、无原件备份也无设置待恢复的草稿，只需关闭事务。即使工作区登记失效，
+        // 也不用回放文件，更不能拿工作区里的新增项去删除原实例同名文件。
+        const bool hasBackup = !record.backupPath.isEmpty() || QDir(backupRoot).exists();
+        const bool discardDraft = record.state == QLatin1String("ready")
+            && !hasBackup && record.settings.isEmpty();
+        if (!discardDraft && (!record.baseline.isEmpty() || hasBackup)) {
             if (m_workspaces.load(record.workspaceId, &workspace, &restoreProblem)) {
                 const QString workspaceVersion = workspace.rootPath +
                                                  QStringLiteral("/versions/") +
@@ -430,11 +442,12 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
         record.state = restoreProblem.isEmpty() ? QStringLiteral("rolled_back")
                                                 : QStringLiteral("failed");
         record.problem = restoreProblem;
-        m_transactions.save(record, nullptr);
-        m_workspaces.updateStatus(record.workspaceId,
-                                  restoreProblem.isEmpty() ? QStringLiteral("rolled_back")
-                                                           : QStringLiteral("failed"),
-                                  nullptr);
+        QString saveProblem;
+        if (m_transactions.save(record, &saveProblem)) {
+            m_workspaces.updateStatus(record.workspaceId, record.state, nullptr);
+        } else if (restoreProblem.isEmpty()) {
+            restoreProblem = saveProblem;
+        }
         m_active = false;
         QTimer::singleShot(0, this, [this, record, restoreProblem, changed] {
             const AgentRepairHost::FinishCompletion callback = m_finishDone;

@@ -5,6 +5,8 @@
 
 #include "AgentTestLaunchRunner.hpp"
 
+#include "AgentWorkspaceSeed.hpp"
+
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentDiagnosticProjection.hpp"
 
@@ -150,6 +152,15 @@ QStringList AgentTestLaunchRunner::crashReportNames() const {
     return names;
 }
 
+QStringList AgentTestLaunchRunner::hsErrNames() const {
+    const QString dir = workspaceVersionDir();
+    const QStringList files =
+        QDir(dir).entryList(QStringList{QStringLiteral("hs_err_pid*.log")}, QDir::Files, QDir::Name);
+    QStringList names;
+    for (const QString &file : files) names.append(dir + QLatin1Char('/') + file);
+    return names;
+}
+
 bool AgentTestLaunchRunner::unsafeJvmArgs() const {
     return !unsafeJvmOptions(m_javaSettings.extraJvmArgs).isEmpty() ||
            !unsafeJvmOptions(m_versionJvmArgs.join(QLatin1Char(' '))).isEmpty();
@@ -200,21 +211,29 @@ void AgentTestLaunchRunner::consumeLatestLog() {
 }
 
 void AgentTestLaunchRunner::checkCrashReports() {
-    const QStringList names = crashReportNames();
-    for (const QString &name : names) {
-        if (m_seenCrashReports.contains(name)) continue;
-        m_seenCrashReports.insert(name);
-        m_newCrashReport = true;
+    // 只认基线之外的**新增或变更**文件：工作区里带进来的旧报告不算本次崩溃。
+    const auto inspect = [this](const QString &path, bool crashReport) {
+        const QFileInfo info(path);
+        const CrashFileStamp stamp{info.size(), info.lastModified().toMSecsSinceEpoch()};
+        const auto known = m_crashBaseline.constFind(path);
+        const bool unchanged = known != m_crashBaseline.constEnd() && known->size == stamp.size &&
+                               known->mtimeMs == stamp.mtimeMs;
+        const QString name = info.fileName();
+        if (unchanged) {
+            if (!m_preExistingCrashFiles.contains(name)) m_preExistingCrashFiles.append(name);
+            return;
+        }
+        if (m_flaggedCrashFiles.contains(path)) return;
+        m_flaggedCrashFiles.insert(path);
         m_crashed = true;
-        if (m_detail.isEmpty()) m_detail = QStringLiteral("出现新的崩溃报告。");  // i18n-ignore
-    }
-    const QStringList hsErr = QDir(workspaceVersionDir())
-                                  .entryList(QStringList{QStringLiteral("hs_err_pid*.log")},
-                                             QDir::Files);
-    if (!hsErr.isEmpty()) {
-        m_crashed = true;
-        if (m_detail.isEmpty()) m_detail = QStringLiteral("出现 hs_err_pid 日志。");  // i18n-ignore
-    }
+        if (crashReport) m_newCrashReport = true;
+        if (m_detail.isEmpty()) {
+            m_detail = crashReport ? QStringLiteral("出现新的崩溃报告。")  // i18n-ignore
+                                   : QStringLiteral("出现 hs_err_pid 日志。");  // i18n-ignore
+        }
+    };
+    for (const QString &name : crashReportNames()) inspect(name, true);
+    for (const QString &name : hsErrNames()) inspect(name, false);
 }
 
 bool AgentTestLaunchRunner::targetReached() const {
@@ -254,7 +273,14 @@ void AgentTestLaunchRunner::beginRun() {
     m_phase = QStringLiteral("starting");
     m_detail.clear();
     m_logPartial.clear();
-    m_seenCrashReports.clear();
+    m_flaggedCrashFiles.clear();
+    m_preExistingCrashFiles.clear();
+    m_crashBaseline.clear();
+    for (const QString &path : crashReportNames() + hsErrNames()) {
+        const QFileInfo info(path);
+        m_crashBaseline.insert(path, CrashFileStamp{info.size(),
+                                                    info.lastModified().toMSecsSinceEpoch()});
+    }
     m_logRefs.clear();
     m_runStartMs = QDateTime::currentMSecsSinceEpoch();
 
@@ -269,8 +295,6 @@ void AgentTestLaunchRunner::beginRun() {
 
     m_logPath = workspaceVersionDir() + QStringLiteral("/logs/latest.log");
     m_logOffset = QFileInfo(m_logPath).size();
-    const QStringList before = crashReportNames();
-    for (const QString &name : before) m_seenCrashReports.insert(name);
 
 #ifdef Q_OS_WIN
     const auto reportJobFailure = [this] {
@@ -451,6 +475,7 @@ void AgentTestLaunchRunner::finishRun(bool ok, const QString &phase, const QStri
     run.timedOut = phase == QStringLiteral("timed_out");
     run.milestoneReached = targetReached();
     run.newCrashReport = m_newCrashReport;
+    run.preExistingCrashFiles = m_preExistingCrashFiles;
     run.stoppedAfterSettle = m_settled;
     run.startupPhase = phase;
     run.durationMs = m_runStartMs > 0
@@ -475,6 +500,7 @@ void AgentTestLaunchRunner::finishRun(bool ok, const QString &phase, const QStri
             AgentDiagnosticProjection::launchFailureFindings(mergedRaw);
         run.failureSummary = failure.summary;
         run.failureSignals = failure.failureSignals;
+        run.nonFatalSignals = failure.nonFatalSignals;
         const QString text = AgentDiagnosticProjection::scrubLogText(mergedRaw);
         const QStringList lines = text.split(QChar(10));
         const int tailStart = qMax(0, int(lines.size()) - kLaunchLogTailLines);
@@ -562,14 +588,27 @@ void AgentTestLaunchRunner::finishAll(const QString &problem) {
     summary.problem = problem;
     summary.ok = problem.isEmpty() && !m_runs.isEmpty();
     for (const AgentTestLaunchRunResult &run : m_runs) {
+        // 里程碑达成 + 无本次新增崩溃 + 未超时 + 退出码 0 或由我们正常停机。
+        // 旧 `hs_err` / 崩溃报告已由基线排除（checkCrashReports），不会再把跑通的一轮判成崩溃。
+        const bool cleanStop = run.exitCode == 0 || run.stoppedAfterSettle;
         const bool runOk = m_options.expectCrash
                                ? (run.crashed && !run.timedOut)
                                : (run.milestoneReached && !run.crashed && !run.timedOut &&
-                                  run.stoppedAfterSettle);
+                                  cleanStop);
         if (!runOk) summary.ok = false;
     }
     m_store.updateStatus(m_workspaceId, summary.ok ? QStringLiteral("done")
                                                    : QStringLiteral("failed"));
+    // 临时工作区（这次调用自己建的、没给 workspaceId）用完即删：只删物理目录，登记与
+    // `logsDir` 下的运行日志留着，模型还能凭 `logArtifactId` / `logRefs` 读那一次启动的日志。
+    // 有事务绑定的工作区、或显式 keepWorkspace 时照旧留着。
+    if (m_ephemeral && !m_options.keepWorkspace && !m_workspaceId.isEmpty()) {
+        QString cleanupProblem;
+        if (m_store.removeWorkspaceTree(m_workspaceId, &cleanupProblem)) {
+            summary.workspaceKept = false;
+            m_store.updateStatus(m_workspaceId, QStringLiteral("cleaned"), nullptr);
+        }
+    }
     m_active = false;
     const AgentLaunchHost::Completion done = m_done;
     m_done = {};
@@ -711,6 +750,9 @@ bool AgentTestLaunchRunner::start(const QString &instanceId, const QString &work
                 prepared.problem = prepareProblem;
                 return prepared;
             }
+            // 播种进来的旧日志与崩溃报告不属于本次运行：先清掉，崩溃判据与日志读取都只认本次。
+            AgentWorkspaceSeed::pruneRuntimeNoise(
+                workspaceRoot + QStringLiteral("/versions/") + versionId);
         }
         if (!QDir(workspaceRoot + QStringLiteral("/versions/") + versionId).exists()) {
             prepared.problem = QStringLiteral("工作区实例目录没有建出来。");  // i18n-ignore

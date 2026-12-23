@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "agent/AgentLoaderTransaction.hpp"
+#include "manage/InstanceFiles.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QDir>
@@ -221,6 +222,48 @@ void runAgentLoaderTransactionTests() {
         check(legacyRecord.extraFiles.isEmpty() && legacyRecord.relativeJsonPath == flatRelative,
               "schema 1 记录：读回来没有额外文件，不报错");
         QDir(AppPaths::versionDir(flatId)).removeRecursively();
+    }
+
+    // ---------------------------------------------------------------- 改名实例：解析到的 json 不是 <id>.json
+    {
+        const QString renamedId = QStringLiteral("hyperlands");
+        const QString renamedDir = AppPaths::versionDir(renamedId);
+        QDir(renamedDir).removeRecursively();
+        QDir().mkpath(renamedDir);
+        const QString renamedPath = renamedDir + QStringLiteral("/海波篮子.json");
+        const QString renamedRelative =
+            QDir(AppPaths::minecraftDir()).relativeFilePath(renamedPath);
+        check(writeAll(renamedPath,
+                       QStringLiteral("{\"id\":\"hyperlands\","
+                                      "\"libraries\":[{\"name\":\"net.fabricmc:fabric-loader:0.19.5\"}]}")),
+              "改名实例夹具：目录 hyperlands 里放一份 海波篮子.json");
+        QString resolvedRelative = QDir(AppPaths::minecraftDir())
+                                       .relativeFilePath(InstanceFiles::jsonPath(renamedId));
+        resolvedRelative.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        check(resolvedRelative == renamedRelative,
+              "改名实例：InstanceFiles::jsonPath 解析到海波篮子.json", resolvedRelative);
+
+        const QString original =
+            QStringLiteral("{\"id\":\"hyperlands\",\"mainClass\":\"knot\",\"libraries\":[]}");
+        check(writeAll(renamedPath, original), "改名实例夹具：重写旧 json");
+        AgentLoaderTransaction::Record record;
+        QString problem;
+        check(AgentLoaderTransaction::prepare(renamedId, renamedRelative, original.toUtf8(), true,
+                                              QString(),
+                                              QStringLiteral("fabric-loader-0.20.1-26.2"),
+                                              &record, &problem),
+              "★★★★ 改名实例快照：按解析到的 json 相对路径落盘", problem);
+        check(record.relativeJsonPath == renamedRelative,
+              "改名实例快照：清单里的 relativeJsonPath 是海波篮子.json", record.relativeJsonPath);
+        check(writeAll(renamedPath,
+                       QStringLiteral("{\"id\":\"hyperlands\",\"mainClass\":\"knot\","
+                                      "\"libraries\":[{\"name\":\"net.fabricmc:fabric-loader:0.20.1\"}]}")),
+              "改名实例夹具：模拟 attach 改写 json");
+        bool already = true;
+        check(AgentLoaderTransaction::restore(record.id, &already, &problem) && !already &&
+                  readAll(renamedPath) == original,
+              "★★★★ 改名实例回滚：海波篮子.json 逐字节还原", problem);
+        QDir(renamedDir).removeRecursively();
     }
 
     QDir(AppPaths::versionDir(instanceId)).removeRecursively();

@@ -5,7 +5,6 @@
 
 #include "AgentModCompat.hpp"
 
-#include "../operations/FabricVersionDeclaration.hpp"
 #include "../operations/ModVersionDeclaration.hpp"
 
 #include <QCoreApplication>
@@ -130,20 +129,33 @@ QString modIdOf(const InstalledFile &file) {
     return file.declaration.modId.trimmed();
 }
 
+QList<ModDeclarations::RequiredDependency> requiredDependenciesOf(
+    const InstalledFile &file, const ModDeclarations::Declaration *chosen) {
+    if (chosen != nullptr && file.declaration.declarations.size() > 1) {
+        return chosen->requiredDependencies;
+    }
+    if (chosen != nullptr && !chosen->requiredDependencies.isEmpty()) {
+        return chosen->requiredDependencies;
+    }
+    if (!file.declaration.requiredDependencies.isEmpty()) {
+        return file.declaration.requiredDependencies;
+    }
+    QList<ModDeclarations::RequiredDependency> fallback;
+    for (const QString &required : file.declaration.requiredModIds) {
+        fallback.append({required, QString()});
+    }
+    return fallback;
+}
+
 QString matchText(const ModDeclarations::Declaration &declaration, const QJsonValue &rule,
                   const QString &target) {
     if (target.isEmpty()) return QStringLiteral("unknown");
-    ModVersionDeclaration::Match match;
-    if (declaration.loader == ModDeclarations::Loader::Fabric) {
-        const FabricVersionDeclaration::Match fabric = FabricVersionDeclaration::matches(rule, target);
-        match = fabric == FabricVersionDeclaration::Match::Yes
-                    ? ModVersionDeclaration::Match::Yes
-                    : fabric == FabricVersionDeclaration::Match::No
-                          ? ModVersionDeclaration::Match::No
-                          : ModVersionDeclaration::Match::Unknown;
-    } else {
-        match = ModVersionDeclaration::matches(rule, target);
-    }
+    const ModVersionDeclaration::Syntax syntax = ModVersionDeclaration::declarationSyntax(
+        declaration.mavenRanges,
+        declaration.loader == ModDeclarations::Loader::Fabric ||
+            declaration.loader == ModDeclarations::Loader::Quilt);
+    const ModVersionDeclaration::Match match =
+        ModVersionDeclaration::matches(rule, target, syntax);
     if (match == ModVersionDeclaration::Match::Yes) return QStringLiteral("yes");
     if (match == ModVersionDeclaration::Match::No) return QStringLiteral("no");
     return QStringLiteral("unknown");
@@ -299,18 +311,8 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
         // 依赖：只对启用的文件算（停用的模组不加载，缺前置是正常的）。
         // 双加载器 JAR 只按当前加载器命中的声明检查依赖，避免把 Fabric 侧依赖漏到 Forge 实例。
         if (!file.enabled) continue;
-        QList<ModDeclarations::RequiredDependency> dependencies;
-        if (chosen != nullptr && file.declaration.declarations.size() > 1) {
-            dependencies = chosen->requiredDependencies;
-        } else if (chosen != nullptr && !chosen->requiredDependencies.isEmpty()) {
-            dependencies = chosen->requiredDependencies;
-        } else if (!file.declaration.requiredDependencies.isEmpty()) {
-            dependencies = file.declaration.requiredDependencies;
-        } else {
-            for (const QString &required : file.declaration.requiredModIds) {
-                dependencies.append({required, QString()});
-            }
-        }
+        const QList<ModDeclarations::RequiredDependency> dependencies =
+            requiredDependenciesOf(file, chosen);
         const ModDeclarations::Declaration rangeDecl =
             chosen != nullptr ? *chosen : file.declaration.declarations.constFirst();
         for (const ModDeclarations::RequiredDependency &dep : std::as_const(dependencies)) {

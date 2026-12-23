@@ -21,6 +21,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <climits>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -82,6 +83,11 @@ ResourceStore::IconValidators validatorsOf(QNetworkReply *reply) {
 /// 自己解不了，得让 ImageDecode 去问系统的 WIC。盘上那份缓存同理 —— 里面两种字节都会躺着。
 QPixmap decodeIcon(const QByteArray &bytes) {
     return QPixmap::fromImage(ImageDecode::decode(bytes));
+}
+
+int iconCacheCost(const QPixmap &icon) {
+    const qint64 pixels = qMax<qint64>(1, qint64(icon.width()) * qint64(icon.height()));
+    return static_cast<int>(qMin<qint64>(INT_MAX, pixels * 4));
 }
 
 /// project_id 能不能直接当文件名用。
@@ -186,6 +192,10 @@ ResourceStore::ResourceStore(QObject *parent,
     : QObject(parent), m_net(networkFactory ? networkFactory(this) : new QNetworkAccessManager(this)) {}
 
 ResourceStore::~ResourceStore() { abortAll(); }
+
+void ResourceStore::releaseMemoryCache() {
+    m_icons.clear();
+}
 
 void ResourceStore::setCurseForgeApiKey(const QString &apiKey) { m_curseForgeApiKey = apiKey.trimmed(); }
 
@@ -334,9 +344,15 @@ QString ResourceStore::failureText(QNetworkReply *reply, const QByteArray &body,
     /// 镜像，它限流了、停了、或者官方那边改了规矩，用户在设置里填一份自己的 key 就能绕过去。
     /// 措辞和 VersionManager::resolveCurseForgeFiles 那条路对齐（同一个来源、同一个出口）。
     QString hint;
+    const bool gatewayDown = status == 552 || status == 530 || (status >= 520 && status <= 527);
+    if (source == ResourceCatalog::Source::CurseForge && gatewayDown) {
+        // 记住这一台端点刚抽过（见 ModpackImport::noteCurseForgeEndpointFailure）：
+        // 带 key 的用户下一步会自动改走镜像，不必每发都等满重试。
+        ModpackImport::noteCurseForgeEndpointFailure(hasKey);
+    }
     if (source == ResourceCatalog::Source::CurseForge &&
-        ((!hasKey && (status == 0 || status == 401 || status == 403 || status == 429)) ||
-         (hasKey && (status == 401 || status == 403)))) {
+        ((!hasKey && (status == 0 || status == 401 || status == 403 || status == 429 || gatewayDown)) ||
+         (hasKey && (status == 401 || status == 403 || gatewayDown)))) {
         hint = QStringLiteral("\n\n") + ModpackImport::curseForgeKeyHint(hasKey);
     }
 
@@ -362,7 +378,7 @@ void ResourceStore::cancelSearch(ResourceCatalog::Kind kind, ResourceCatalog::So
 
 void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRequest &request,
                                      RequestBudget::ControlGet::Completion finished,
-                                     bool fallbackAttempt) {
+                                     bool fallbackAttempt, int maxBodyBytes) {
     QUrl fallback;
     const QUrl url = request.url();
     if (!fallbackAttempt && m_modrinthApiBaseOverride.isEmpty() && url.scheme() == QLatin1String("https") &&
@@ -376,8 +392,8 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
     const int attempts = (!fallback.isEmpty() || fallbackAttempt) ? 1 : kMetadataAttempts;
     auto *job = RequestBudget::ControlGet::start(
         this, m_net, request, HttpClient::kDefaultTimeoutMs,
-        [this, requestKey, url, fallback, finished = std::move(finished)](QNetworkReply *reply,
-                                                                         const QString &jobError) mutable {
+        [this, requestKey, url, fallback, finished = std::move(finished), maxBodyBytes](QNetworkReply *reply,
+                                                                                         const QString &jobError) mutable {
             m_replies.remove(requestKey);
             const int status = reply ? statusOf(reply) : 0;
             if (!fallback.isEmpty() && reply &&
@@ -385,13 +401,13 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
                  DownloadRetryPolicy::transient(reply->error(), status) ||
                  reply->property(RequestBudget::kDeadlineExpiredProperty).toBool())) {
                 startResourceGet(requestKey, resourceRequest(fallback.toString(QUrl::FullyEncoded)),
-                                 std::move(finished), true);
+                                 std::move(finished), true, maxBodyBytes);
                 return;
             }
             logRequestFailure(url, reply, jobError);
             finished(reply, jobError);
         },
-        RequestBudget::kDefaultBodyLimit, attempts);
+        maxBodyBytes, attempts);
     m_replies.insert(requestKey, job);
 }
 
@@ -732,7 +748,7 @@ void ResourceStore::fetchVersions(const QString &requestKey, const QString &proj
             if (parseVersionsReply(requestKey, source, reply, jobError, &page)) {
                 emit versionsFinished(requestKey, page, QString());
             }
-        });
+                         }, false, kVersionListBodyLimit);
         return;
     }
 
@@ -1036,8 +1052,8 @@ void ResourceStore::noteIconFailure(int httpStatus) {
 
 void ResourceStore::answerIcon(const QString &iconId) {
     // 见声明处那条 NOTE：手上那张（旧的但没坏）重发一遍，别把已经画上去的那一格擦掉。
-    if (const auto it = m_icons.constFind(iconId); it != m_icons.constEnd()) {
-        emit iconReady(iconId, it.value());
+    if (const QPixmap *icon = m_icons.object(iconId)) {
+        emit iconReady(iconId, *icon);
         return;
     }
     emit iconReady(iconId, QPixmap());
@@ -1050,8 +1066,8 @@ void ResourceStore::requestIcon(const ResourceCatalog::Hit &hit) {
     // 认这一格用的是**缓存键**（带来源前缀），不是裸 project_id —— 两个来源的 id 空间会撞，
     // 撞上的症状是"这一格永远画着另一个资源的图标"（见声明处那段）。
     const QString iconId = hit.iconCacheId();
-    if (const auto it = m_icons.constFind(iconId); it != m_icons.constEnd()) {
-        emit iconReady(iconId, it.value());
+    if (const QPixmap *icon = m_icons.object(iconId)) {
+        emit iconReady(iconId, *icon);
         return;
     }
     if (m_iconMissing.contains(iconId)) {
@@ -1076,7 +1092,7 @@ void ResourceStore::requestIcon(const ResourceCatalog::Hit &hit) {
             dropIconFromCache(iconId);
         } else {
             onDisk = true;
-            m_icons.insert(iconId, icon);
+            m_icons.insert(iconId, new QPixmap(icon), iconCacheCost(icon));
             emit iconReady(iconId, icon);
             // 上面那张已经发出去了，下面这几种情况到此为止：
             // * 这一趟运行已经核过它了 —— 用户要的是"每次打开"核一遍，不是每翻一页核一遍；
@@ -1246,7 +1262,7 @@ void ResourceStore::startIconRequest(const QString &iconId, const QString &url,
         if (!onDiskBytes.isEmpty() && body == onDiskBytes) {
             return;
         }
-        m_icons.insert(iconId, icon);
+        m_icons.insert(iconId, new QPixmap(icon), iconCacheCost(icon));
         saveIconToCache(iconId, body);
         emit iconReady(iconId, icon);
     });

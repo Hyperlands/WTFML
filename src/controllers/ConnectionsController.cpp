@@ -723,6 +723,10 @@ void ConnectionsController::setup() {
             connect(nextPage, &QPushButton::clicked, m_owner,
                     [this, kind] { m_owner->m_resourceSearch->loadNextPage(kind); });
         }
+        if (QPushButton *prevPage = m_owner->m_ui->getDownloadResourcePrevPage(key)) {
+            connect(prevPage, &QPushButton::clicked, m_owner,
+                    [this, kind] { m_owner->m_resourceSearch->loadPreviousPage(kind); });
+        }
         // 「清空条件」：把名称框和四个筛子退回"不筛"，然后**重搜一发**（清完不动的话，
         // 界面和列表就对不上 —— 六个框全空着，底下还摆着上一批按老条件筛出来的结果）。
         if (QPushButton *resetButton = m_owner->m_ui->getDownloadFilterResetButton(key)) {

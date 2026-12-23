@@ -30,6 +30,9 @@ using namespace AgentModToolEngineInternals;
 
 namespace {
 
+/// `mods.listVersions` 不传 `limit` 时的条数：一页 10 条够挑版本，整页 100 条会白吃上下文。
+constexpr int kVersionListDefaultLimit = 10;
+
 QJsonObject stringField(const QString &type, int maxLength) {
     return QJsonObject{{QStringLiteral("type"), type}, {QStringLiteral("maxLength"), maxLength}};
 }
@@ -79,6 +82,13 @@ AgentToolSpec spec(const QString &name, const QString &displayName, const QStrin
     return AgentToolSpec{name, displayName, description, risk, schema};
 }
 
+/// 工作区登记读不出来（或路径不在登记目录下）时并上出路：先看事务状态，再按需恢复或认领。
+AgentToolResult withWorkspaceRecoveryHint(AgentToolResult result) {
+    const QJsonObject hint = AgentWorkspaceStore::registrationRecoveryHint();
+    for (auto it = hint.begin(); it != hint.end(); ++it) result.data.insert(it.key(), it.value());
+    return result;
+}
+
 }  // namespace
 
 QList<AgentToolSpec> AgentModToolEngine::specs() {
@@ -102,6 +112,8 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QCoreApplication::translate("AgentModToolEngine", "模组依赖图"),
         QStringLiteral("取依赖图：节点是文件提供的 id（含 provides 与嵌套 JAR），"  // i18n-ignore
                        "边是 depends/breaks/provides/nested，带版本区间与本地判定 yes/no/unknown。"  // i18n-ignore
+                       "模组间 depends 的 satisfied 同时判存在、启用与版本区间，source 写声明条目与点名的前置；"  // i18n-ignore
+                       "mods.toml 的裸版本号按 Maven「推荐版本」处理，不限制版本。"  // i18n-ignore
                        "传 modIds + depth 只取子图；模组变了 graphRef 作废。"  // i18n-ignore
                        "detail=summary 默认回计数与未满足约束，detail=full 回完整边表。"),  // i18n-ignore
         AgentRisk::ReadOnly,
@@ -134,10 +146,11 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.listVersions"),
         QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
-        QStringLiteral("列出项目在指定游戏版本与加载器下的可用版本（新到旧，最多 100 条）："  // i18n-ignore
-                       "versionId、版本号、支持版本、主文件 sha1 与大小、依赖类型。"  // i18n-ignore
+        QStringLiteral("列出项目在指定游戏版本与加载器下的可用版本（新到旧，默认 10 条、最多 100 条）："  // i18n-ignore
+                       "每条只回 versionId、版本号、支持版本（前 3 个）、加载器、发布日期与主文件 sha1。"  // i18n-ignore
                        "gameVersion / loader 省略时用实例当前值；升级或预检时传目标版本。"  // i18n-ignore
-                       "source 选 modrinth 或 curseforge；不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
+                       "翻页传 offset（或上一页的 nextCursor）；source 选 modrinth 或 curseforge；"  // i18n-ignore
+                       "不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("projectId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
@@ -151,6 +164,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                       {QStringLiteral("versionType"),
                        enumField({QStringLiteral("release"), QStringLiteral("beta"),
                                   QStringLiteral("alpha")})},
+                      {QStringLiteral("offset"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0}}},
                       {QStringLiteral("cursor"), stringField(QStringLiteral("string"), 40)}})));
     list.append(spec(
         QStringLiteral("mods.resolveProject"),
@@ -186,7 +202,10 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                        "depends/breaks/provides/游戏版本/加载器求解，尽量少禁用、少改动。"  // i18n-ignore
                        "gameVersion / loader 省略时用实例当前值；升级或预检时传目标版本。"  // i18n-ignore
                        "无解回 errorCode=no_solution 并列出未满足的约束；对不上 mod id 的项目"  // i18n-ignore
-                       "记进 unknownMapping，不算缺前置。source 可选 modrinth/curseforge，默认 modrinth。"),  // i18n-ignore
+                       "记进 unknownMapping，不算缺前置。source 可选 modrinth/curseforge，默认 modrinth。"  // i18n-ignore
+                       "已装模组之间原本就不满足、且候选补不上的旧声明会把整次求解顶成无解；"  // i18n-ignore
+                       "确认与本次目标无关时传 ignoreInstalledViolations=true 放过它们，"  // i18n-ignore
+                       "被放过的约束原样列在 ignoredConstraints 里（方案没有修好它们）。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("targets")},
                      {{QStringLiteral("source"), sourceField()},
@@ -215,13 +234,16 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                                    {QStringLiteral("items"),
                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                                 {QStringLiteral("maxLength"), 80}}}}},
-                      {QStringLiteral("allowDisable"), boolField()}})));
+                      {QStringLiteral("allowDisable"), boolField()},
+                      {QStringLiteral("ignoreInstalledViolations"), boolField()}})));
     list.append(spec(
         QStringLiteral("mods.installFix"), QCoreApplication::translate("AgentModToolEngine", "修复模组文件"),
         QStringLiteral("按 projectId（可加 versionId、expectedSha1）下载平台文件，校验大小与 SHA-1 "  // i18n-ignore
                        "后写进事务工作区，可补齐必需前置；不收下载地址，必须有活动事务。"  // i18n-ignore
                        "source 选 modrinth 或 curseforge；同 mod id 旧文件自动替换，同哈希跳过。"  // i18n-ignore
-                       "replace 填装完要删的旧文件名，换版本一步完成。"),  // i18n-ignore
+                       "replace 填装完要删的旧文件名，换版本一步完成。"  // i18n-ignore
+                       "自动补的前置不覆盖本事务已改过的同 mod id 文件（计划里选定的版本），"  // i18n-ignore
+                       "记进 skippedDependencies；版本不够时由验证暴露再显式装。"),  // i18n-ignore
         AgentRisk::Write,
         objectSchema({QStringLiteral("projectId"), QStringLiteral("workspaceId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
@@ -378,7 +400,8 @@ AgentToolResult AgentModToolEngine::approvalRequired(const Pending &pending,
     AgentToolSpec toolSpec = AgentToolRegistry::find(pending.call.name);
     QJsonObject request = AgentApprovalPolicy::request(
         pending.call.name, displayName.isEmpty() ? toolSpec.displayName : displayName,
-        pending.context.instanceName, summary, preview, QString(), backupHint, egress);
+        pending.context.instanceName, summary, preview, QString(), backupHint, egress,
+        pending.context.strictEgress);
     request.insert(QStringLiteral("approvalId"), approvalId);
     m_pending.insert(approvalId, pending);
     AgentToolResult result;
@@ -432,6 +455,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     policyContext.instanceId = context.instanceId;
     policyContext.strictEgress = context.strictEgress;
     policyContext.permissionMode = context.permissionMode;
+    // 平台查询档（非严格外发）可会话放行：用户点过「本会话允许」之后，同一会话同一实例不再逐次确认。
+    policyContext.modPlatformSessionApproved =
+        m_platformSessionApproved.contains(platformApprovalKey(context));
 
     if (internal == QStringLiteral("mods.dependencyGraph")) {
         return handleDependencyGraph(call, context);
@@ -459,7 +485,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"),
                                QStringLiteral("missing_required_context"));
         }
-        const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(20), 100);
+        const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(kVersionListDefaultLimit), 100);
         const QString source = normalizedSource(call.arguments.value(QStringLiteral("source")));
         if (!validSource(source)) {
             return errorResult(Agent::ErrorKind::ToolError,
@@ -486,6 +512,11 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.versionType =
             call.arguments.value(QStringLiteral("versionType")).toString().trimmed();
         pending.cursor = call.arguments.value(QStringLiteral("cursor")).toString().trimmed();
+        // `offset` 与 `cursor` 说的是同一件事（游标就是偏移量）；显式给的 offset 优先。
+        const QJsonValue offsetValue = call.arguments.value(QStringLiteral("offset"));
+        if (offsetValue.isDouble()) {
+            pending.cursor = QString::number(qMax(0, offsetValue.toInt()));
+        }
         pending.egress = egress;
         // 目标游戏版本 / 加载器：给了就按给的值问平台并在本地再筛一遍；缺省才用实例当前值。
         const QString wantGame =
@@ -838,6 +869,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             if (!id.isEmpty()) pending.keep.append(id);
         }
         pending.allowDisable = call.arguments.value(QStringLiteral("allowDisable")).toBool(true);
+        pending.ignoreInstalledViolations =
+            call.arguments.value(QStringLiteral("ignoreInstalledViolations")).toBool(false);
         pending.job = Job::ResolveSet;
         const QString reason = QCoreApplication::translate(
             "AgentModToolEngine", "向 Modrinth 或 CurseForge 查询 %1 个项目的可用版本，不发送文件名。")
@@ -910,7 +943,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                        : call.arguments.value(QStringLiteral("platform")).toBool(false);
         pending.platform = wantsPlatform && m_modHost != nullptr;
         policyContext.modHostAvailable = m_modHost != nullptr;
+        // 兼容性分析与校验沿用旧行为：批准过一次就在本会话本实例里不再逐次确认（不含其他平台查询）。
         policyContext.modPlatformSessionApproved =
+            policyContext.modPlatformSessionApproved ||
             m_platformApproved.contains(platformApprovalKey(context));
         const AgentApprovalPolicy::Verdict verdict =
             AgentApprovalPolicy::decide(call, policyContext);
@@ -947,9 +982,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         AgentWorkspaceStore workspaces;
         AgentWorkspaceRecord workspace;
         if (!workspaces.load(workspaceId, &workspace, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError,
+            return withWorkspaceRecoveryHint(errorResult(Agent::ErrorKind::ToolError,
                                problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "没有这个工作区。") : problem,  // i18n-ignore
-                               QStringLiteral("not_found"));
+                               QStringLiteral("not_found")));
         }
         if (workspace.sourceInstanceId != context.instanceId) {
             return errorResult(Agent::ErrorKind::ToolError,
@@ -958,9 +993,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         }
         const QString root = QDir(workspaces.workspacesRoot()).absolutePath();
         if (!QDir::cleanPath(workspace.rootPath).startsWith(root + QLatin1Char('/'))) {
-            return errorResult(Agent::ErrorKind::ToolError,
+            return withWorkspaceRecoveryHint(errorResult(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentModToolEngine", "工作区路径不在登记目录下，拒绝执行。"),  // i18n-ignore
-                               QStringLiteral("permission_denied"));
+                               QStringLiteral("permission_denied")));
         }
         AgentRepairTransactionStore transactions;
         AgentRepairTransactionRecord record;
@@ -1040,9 +1075,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         AgentWorkspaceStore workspaces;
         AgentWorkspaceRecord workspace;
         if (!workspaces.load(workspaceId, &workspace, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError,
+            return withWorkspaceRecoveryHint(errorResult(Agent::ErrorKind::ToolError,
                                problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "没有这个工作区。") : problem,
-                               QStringLiteral("not_found"));
+                               QStringLiteral("not_found")));
         }
         if (workspace.sourceInstanceId != context.instanceId) {
             return errorResult(Agent::ErrorKind::ToolError,
@@ -1051,9 +1086,9 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         }
         const QString root = QDir(workspaces.workspacesRoot()).absolutePath();
         if (!QDir::cleanPath(workspace.rootPath).startsWith(root + QLatin1Char('/'))) {
-            return errorResult(Agent::ErrorKind::ToolError,
+            return withWorkspaceRecoveryHint(errorResult(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentModToolEngine", "工作区路径不在登记目录下，拒绝写入。"),
-                               QStringLiteral("permission_denied"));
+                               QStringLiteral("permission_denied")));
         }
         AgentRepairTransactionStore transactions;
         AgentRepairTransactionRecord record;
@@ -1145,6 +1180,28 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
 
     // instance.repairCore
     return requestRepairCore(call, context);
+}
+
+AgentToolResult AgentModToolEngine::resolveSessionApproval(const QString &approvalId) {
+    const auto it = m_pending.constFind(approvalId);
+    if (it != m_pending.constEnd() && !it->context.strictEgress && isPlatformJob(*it)) {
+        m_platformSessionApproved.insert(platformApprovalKey(it->context));
+    }
+    return resolveApproval(approvalId, true);
+}
+
+bool AgentModToolEngine::isPlatformJob(const Pending &pending) {
+    switch (pending.job) {
+    case Job::VersionList:
+    case Job::ResolveProject:
+    case Job::ResolveSet:
+        return true;
+    case Job::Analyze:
+    case Job::Verify:
+        return pending.platform;
+    default:
+        return false;
+    }
 }
 
 AgentToolResult AgentModToolEngine::resolveApproval(const QString &approvalId, bool approved) {

@@ -543,6 +543,9 @@ void DownloadManager::fetchVersionManifest() {
         previous->abort(); previous->deleteLater();
     }
     if (m_versionManifestUrlOverride.isEmpty()) {
+        // 先把上一次成功扫描的清单交给界面，网络回来后再用新清单替换。
+        // 覆盖地址是验证工程的临时接口，不能污染产品缓存，也不能读入用户的旧数据。
+        if (loadVersionManifestCache()) emit versionManifestFetched(availableVersions);
         struct Race { int pending = 2; bool done = false; QList<QPointer<QNetworkReply>> replies; };
         auto race = QSharedPointer<Race>::create();
         const QStringList urls{versionManifestUrl(), officialVersionManifestUrl()};
@@ -581,6 +584,7 @@ void DownloadManager::fetchVersionManifest() {
                 race->done = true;
                 if (valid) {
                     parseVersionManifest(document);
+                    saveVersionManifestCache(document);
                     if (DownloadDiag::enabled())
                         DownloadDiag::line(QStringLiteral("manifest race winner url=%1 versions=%2")
                             .arg(DownloadDiag::safeUrl(reply->url())).arg(availableVersions.size()));
@@ -2098,6 +2102,7 @@ void DownloadManager::onVersionManifestReplyFinished() {
         QJsonDocument json = QJsonDocument::fromJson(reply->readAll(), &error);
         if (error.error == QJsonParseError::NoError) {
             parseVersionManifest(json);
+            saveVersionManifestCache(json);
             if (DownloadDiag::enabled()) {
                 DownloadDiag::line(
                     QStringLiteral("manifest parsed versions=%1").arg(availableVersions.size()));

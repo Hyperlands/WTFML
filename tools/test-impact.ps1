@@ -112,6 +112,9 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             $null = $modules.Add('window'); continue
         }
         $selected = switch -Regex ($path) {
+            # 工作区播种后清旧运行痕迹的头文件：只被两个 runner include，与它们同一档。
+            # 必须排在下面按名字归类的通则前面（`Workspace` 那条会先把它吃掉）。
+            '^src/controllers/AgentWorkspaceSeed\.hpp$' { @('agent-window','window'); break }
             '(?i)VersionDeclaration' { @('core','upgrade'); break }
             '(?i)(ResourceSearchController|InstanceUpdateCheckController)' { @('window','mods','resources'); break }
             '^src/controllers/(ImportController|ResourceInstallController|ResourceInstallHeadless)\.(cpp|hpp)$' { @('core-resources','window','resources','network','install'); break }

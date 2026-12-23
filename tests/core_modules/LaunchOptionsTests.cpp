@@ -429,6 +429,79 @@ void runLaunchOptionsTests(const QString &sandbox) {
                   valueOfFlag(args, QStringLiteral("--width")));
         }
 
+        // ---- (g) default-user-jvm 的 GC：版本推荐优先于启动器档位 ----
+        // 26.x 把 ZGC 写在 `arguments.default-user-jvm` 里（Win10 17134 以上）；以前只读
+        // `arguments.jvm`，整段丢掉，26.x 于是落回启动器默认的 G1。JDK 25.0.1 的 G1
+        // 「按时间回收已提交堆」有已知崩溃（g1HeapRegionManager 断言）——这一条是那件事的回归。
+        {
+            QJsonObject withDefaults = loadJson(metaDir + "/1.19.json");
+            QJsonObject arguments = withDefaults.value(QStringLiteral("arguments")).toObject();
+            arguments[QStringLiteral("default-user-jvm")] = QJsonArray{
+                QJsonObject{{QStringLiteral("value"),
+                             QJsonArray{QStringLiteral("-XX:+UseZGC")}}}};
+            withDefaults[QStringLiteral("arguments")] = arguments;
+            const QStringList args = launcher.generateJvmArguments(
+                QString(), QStringLiteral("1.19"), QStringLiteral("1"), withDefaults, jvm, true, 17);
+            check(args.contains(QStringLiteral("-XX:+UseZGC")),
+                  "ZD4 default-user-jvm 里推荐的 GC 会进命令行");
+            check(!args.contains(QStringLiteral("-XX:+UseG1GC")),
+                  "ZD4 版本声明了 GC 之后，启动器默认的 G1 不再跟着发",
+                  args.join(QLatin1Char(' ')));
+        }
+        {
+            // 真夹具（26.2）：同一时刻只能命中 default-user-jvm 里那一档 GC。
+            const QJsonObject real = loadJson(metaDir + "/26.2.json");
+            const QStringList args = launcher.generateJvmArguments(
+                QString(), QStringLiteral("26.2"), QStringLiteral("1"), real, jvm, true, 25);
+            const int gcFlags = countFlag(args, QStringLiteral("-XX:+UseG1GC")) +
+                                countFlag(args, QStringLiteral("-XX:+UseZGC"));
+            check(gcFlags == 1,
+                  "ZD4 26.2 夹具的 default-user-jvm 只命中一档 GC（ZGC 或旧构建的 G1）",
+                  QStringLiteral("G1=%1 ZGC=%2")
+                      .arg(countFlag(args, QStringLiteral("-XX:+UseG1GC")))
+                      .arg(countFlag(args, QStringLiteral("-XX:+UseZGC"))));
+        }
+
+        // ---- (h) Java 25 的 G1 兜底：默认档位仍是 g1，但在 25 上关掉那个会崩的特性 ----
+        // JDK 25 的「按时间回收已提交堆」在空闲评估时有已知崩溃（g1HeapRegionManager 断言）。
+        // 版本自己声明了 GC（26.x 的 ZGC）时走 (g)；没有声明的老版本配 Java 25 时靠这两个参数，
+        // 且只在主版本 25 上加（别的 JDK 没有这个选项，发出去会 Unrecognized VM option）。
+        {
+            const QJsonObject plain = loadJson(metaDir + "/1.19.json");
+            const QStringList on25 = launcher.generateJvmArguments(
+                QString(), QStringLiteral("1.19"), QStringLiteral("1"), plain, jvm, true, 25);
+            check(on25.contains(QStringLiteral("-XX:+UseG1GC")) &&
+                      on25.contains(QStringLiteral("-XX:-G1UseTimeBasedHeapSizing")) &&
+                      on25.contains(QStringLiteral("-XX:+UnlockDiagnosticVMOptions")),
+                  "ZD4 Java 25 + G1 会带上关掉「按时间回收已提交堆」的诊断参数",
+                  on25.join(QLatin1Char(' ')));
+            const QStringList on21 = launcher.generateJvmArguments(
+                QString(), QStringLiteral("1.19"), QStringLiteral("1"), plain, jvm, true, 21);
+            check(!on21.contains(QStringLiteral("-XX:-G1UseTimeBasedHeapSizing")) &&
+                      on21.contains(QStringLiteral("-XX:+UseG1GC")),
+                  "ZD4 Java 21 的 G1 不带那条参数（那个 JDK 不认识它）",
+                  on21.join(QLatin1Char(' ')));
+        }
+        {
+            // 版本自己声明了 GC + 也用 UnlockDiagnosticVMOptions（26.3 就是）：撤掉我们的
+            // G1 那一串时，版本那份「解锁」不能被一起删掉，否则它的其它诊断参数会起不来。
+            QJsonObject withDefaults = loadJson(metaDir + "/1.19.json");
+            QJsonObject arguments = withDefaults.value(QStringLiteral("arguments")).toObject();
+            arguments[QStringLiteral("default-user-jvm")] = QJsonArray{
+                QJsonObject{{QStringLiteral("value"),
+                             QJsonArray{QStringLiteral("-XX:+UnlockDiagnosticVMOptions"),
+                                        QStringLiteral("-XX:+UseZGC")}}}};
+            withDefaults[QStringLiteral("arguments")] = arguments;
+            const QStringList args = launcher.generateJvmArguments(
+                QString(), QStringLiteral("1.19"), QStringLiteral("1"), withDefaults, jvm, true, 25);
+            check(args.contains(QStringLiteral("-XX:+UseZGC")) &&
+                      args.contains(QStringLiteral("-XX:+UnlockDiagnosticVMOptions")) &&
+                      !args.contains(QStringLiteral("-XX:+UseG1GC")) &&
+                      !args.contains(QStringLiteral("-XX:-G1UseTimeBasedHeapSizing")),
+                  "ZD4 版本声明了 GC 时撤掉整个 G1 兜底，但保留版本自己的 UnlockDiagnosticVMOptions",
+                  args.join(QLatin1Char(' ')));
+        }
+
         // ---- (f) 那两个 resolution_* 占位符真的是填进去的 ----
         // LauncherManager 里填它们是为了**万一**有版本的 minecraftArguments 直接写着
         // `${resolution_width}`（那种拼法见过）：留一个没替换的 ${...} 在命令行上，
@@ -820,6 +893,58 @@ void runLaunchOptionsTests(const QString &sandbox) {
               "ZD8 下一次保存把上次失败的那一项补进去了（基线没有推进）",
               reopened.lastLaunchedVersion());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
+    }
+
+    // ---------- ZD9. classpathEntries() 与真正发出去的 -cp 是同一份 ----------
+    //
+    // 诊断侧（智能体 `instance.classpath`）和启动侧一旦各写一份判据，就会出现
+    // 「体检说齐了、启动说缺了」；这里钉住两者同源、且顺序与去重一致。
+    section("ZD9. classpathEntries() 与 -cp 同源（含只有 name、没有下载地址的库）");
+    {
+        LauncherManager launcher;
+        GlobalJavaSettings jvm;
+        const QJsonObject modern = loadJson(metaDir + "/1.19.json");
+        check(!modern.isEmpty(), "ZD9 前提：读到了 1.19 那份夹具");
+        const QString versionId = QStringLiteral("1.19");
+
+        // 「只有 name、连 url 都没有」的库（OptiFine 那两个就是这种）：classpath 上必须有它，
+        // 而下载清单里没有 —— 体检扫不到，只有 classpath 这一层看得见。
+        QJsonObject json = modern;
+        QJsonArray libs = json.value(QStringLiteral("libraries")).toArray();
+        libs.append(QJsonObject{{QStringLiteral("name"),
+                                 QStringLiteral("org.example:local-only:1.0")}});
+        json.insert(QStringLiteral("libraries"), libs);
+
+        const QStringList args = launcher.generateJvmArguments(
+            {}, versionId, QStringLiteral("1"), json, jvm, true, 17);
+        const int cpAt = args.lastIndexOf(QStringLiteral("-cp"));
+        const QStringList onCommandLine =
+            cpAt >= 0 && cpAt + 1 < args.size() ? args.at(cpAt + 1).split(QLatin1Char(';'))
+                                                : QStringList();
+        const QList<ClasspathEntry> entries =
+            launcher.classpathEntries(versionId, json);
+        QStringList fromTool;
+        for (const ClasspathEntry &entry : entries) fromTool << entry.path;
+
+        check(!onCommandLine.isEmpty() && fromTool == onCommandLine,
+              "ZD9 classpathEntries() 与 -cp 逐条一致（顺序、去重都一样）",
+              QStringLiteral("%1 vs %2").arg(fromTool.size()).arg(onCommandLine.size()));
+
+        bool sawLocalOnly = false;
+        for (const ClasspathEntry &entry : entries) {
+            if (entry.label != QStringLiteral("org.example:local-only:1.0")) continue;
+            sawLocalOnly = true;
+            // 路径是 native 分隔符（Windows 上是 `\`），比对前先归一。
+            QString normalized = entry.path;
+            normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+            check(entry.kind == QStringLiteral("library") &&
+                      normalized.endsWith(
+                          QStringLiteral("org/example/local-only/1.0/local-only-1.0.jar")),
+                  "ZD9 只有 name 的库也在 classpath 清单里（体检清单里没有它）", entry.path);
+        }
+        check(sawLocalOnly, "ZD9 classpath 清单里找得到那条只有 name 的库");
+        check(!entries.isEmpty() && entries.first().kind == QStringLiteral("clientJar"),
+              "ZD9 第一条是客户端 jar", entries.isEmpty() ? QString() : entries.first().path);
     }
 
     // 收摊：把沙盒删掉，默认格式和路径由 settingsScope 还原成入口那一套 ——

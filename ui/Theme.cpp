@@ -3749,6 +3749,16 @@ PartImage partImage(Part part) {
     return image;
 }
 
+namespace {
+
+QCache<QString, QImage> &imageCache() {
+    constexpr int kImageCacheBudget = 48 * 1024 * 1024;
+    static QCache<QString, QImage> cache(kImageCacheBudget);
+    return cache;
+}
+
+}
+
 QImage cachedImage(const QString &path) {
     if (path.isEmpty()) {
         return {};
@@ -3757,16 +3767,26 @@ QImage cachedImage(const QString &path) {
     // `路径|大小|修改时间`：和 `ThemeBackground` 那一串同一个口径，换了一张图时后两位会变。
     const QString key = path + QLatin1Char('|') + QString::number(info.size()) +
                         QLatin1Char('|') + QString::number(info.lastModified().toMSecsSinceEpoch());
-    // 按张数封顶：一张 4K 图解码后约 33 MB，留住的是"最近用过的那几张"，不是整个相册。
-    static QCache<QString, QImage> cache(6);
+    // 按解码后的字节数封顶，而不是按张数封顶。一张 4K 图约 33 MB，六张上限会让
+    // 主题切换把大量私有内存长期留在进程里。QCache 的 cost 是 int，因此预算也明确
+    // 控制在 int 范围内。超过预算的单张图片只是不缓存，当前调用仍会正常得到它。
+    constexpr int kImageCacheBudget = 48 * 1024 * 1024;
+    QCache<QString, QImage> &cache = imageCache();
     if (const QImage *hit = cache.object(key)) {
         return *hit;
     }
     const QImage image(path);
     if (!image.isNull()) {
-        cache.insert(key, new QImage(image));
+        const qsizetype bytes = image.sizeInBytes();
+        if (bytes > 0 && bytes <= kImageCacheBudget) {
+            cache.insert(key, new QImage(image), static_cast<int>(bytes));
+        }
     }
     return image;
+}
+
+void releaseCachedImages() {
+    imageCache().clear();
 }
 
 QColor scrimColor() {

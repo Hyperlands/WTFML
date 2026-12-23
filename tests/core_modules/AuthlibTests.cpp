@@ -2,8 +2,7 @@
  * @file AuthlibTests.cpp
  * @brief 第三方认证（Yggdrasil / authlib-injector）的验证。
  *
- * 这一节用内存回复，**不联网**：地址规范化、元数据校验（含
- * `feature.enable_mojang_anti_features` 那道门槛）、凭据在活动槽与账号列表里的往返、
+ * 这一节用内存回复，**不联网**：地址规范化、标准与兼容元数据校验、凭据在活动槽与账号列表里的往返、
  * 以及启动时那条 `-javaagent:` 的拼法。真正的 /authserver 请求由本机假服务端那一套
  * 覆盖不到这一节 —— 不在这里重复造一个 HTTP 服务器。
  */
@@ -77,16 +76,22 @@ private:
     }
 };
 
-QByteArray metadataWith(bool antiFeatures, bool publicKey = true) {
+QByteArray metadataWith(bool antiFeatures, bool publicKey = true, bool nestedMeta = false) {
     QJsonObject object;
-    object.insert(QStringLiteral("serverName"), QStringLiteral("LittleSkin"));
-    object.insert(QStringLiteral("skinDomains"), QJsonArray{QStringLiteral("littleskin.cn")});
+    QJsonObject meta;
+    meta.insert(QStringLiteral("serverName"), QStringLiteral("LittleSkin"));
+    meta.insert(QStringLiteral("skinDomains"), QJsonArray{QStringLiteral("littleskin.cn")});
     if (publicKey) {
         object.insert(QStringLiteral("signaturePublickey"),
                       QStringLiteral("-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n-----END PUBLIC KEY-----"));
     }
     if (antiFeatures) {
-        object.insert(QStringLiteral("feature.enable_mojang_anti_features"), true);
+        (nestedMeta ? meta : object).insert(QStringLiteral("feature.enable_mojang_anti_features"), true);
+    }
+    if (nestedMeta) object.insert(QStringLiteral("meta"), meta);
+    else {
+        object.insert(QStringLiteral("serverName"), meta.value(QStringLiteral("serverName")));
+        object.insert(QStringLiteral("skinDomains"), meta.value(QStringLiteral("skinDomains")));
     }
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
@@ -136,26 +141,35 @@ void runAuthlibTests() {
         const QUrl root(QStringLiteral("https://littleskin.cn/api/yggdrasil"));
         AuthlibServer server;
         QString error;
-        check(AuthlibClient::parseServerMetadata(root, metadataWith(true), &server, &error),
-              "ZM1 声明 anti-features + 公钥的元数据通过");
+        check(AuthlibClient::parseServerMetadata(root, metadataWith(true, true, true), &server, &error),
+              "ZM1 标准 meta 结构声明 anti-features + 公钥的元数据通过");
         check(server.serverName == QStringLiteral("LittleSkin") &&
                   server.apiRoot == root &&
-                  server.skinDomains == QStringList{QStringLiteral("littleskin.cn")},
-              "ZM2 serverName / apiRoot / skinDomains 读进来");
+                  server.skinDomains == QStringList{QStringLiteral("littleskin.cn")} &&
+                  server.antiFeaturesEnabled,
+              "ZM2 meta 里的 serverName / apiRoot / skinDomains / anti-features 读进来");
 
+        AuthlibServer legacy;
+        check(AuthlibClient::parseServerMetadata(root, metadataWith(false), &legacy, &error) &&
+                  legacy.serverName == QStringLiteral("LittleSkin") && !legacy.antiFeaturesEnabled,
+              "ZM3 兼容根级字段，未声明 anti-features 的服务器交给登录确认页提示风险");
+        AuthlibServer mua;
+        check(AuthlibClient::parseServerMetadata(
+                  QUrl(QStringLiteral("https://skin.mualliance.ltd/api/union/yggdrasil")),
+                  R"({"signaturePublicKey":"-----BEGIN PUBLIC KEY-----\nkey\n-----END PUBLIC KEY-----"})",
+                  &mua, &error) && mua.serverName == QStringLiteral("skin.mualliance.ltd") &&
+                  !mua.antiFeaturesEnabled,
+              "ZM4 MUA 只有签名公钥的元数据也能识别");
         AuthlibServer rejected;
-        check(!AuthlibClient::parseServerMetadata(root, metadataWith(false), &rejected, &error) &&
-                  error.contains(QStringLiteral("enable_mojang_anti_features")),
-              "ZM3 没声明 anti-features 的服务器一律拒绝，报错点名那个字段");
         check(!AuthlibClient::parseServerMetadata(root, metadataWith(true, /*publicKey=*/false), &rejected,
                                                  &error),
-              "ZM4 没有签名公钥的元数据拒绝");
+              "ZM5 没有签名公钥的元数据拒绝");
         check(!AuthlibClient::parseServerMetadata(root, QByteArrayLiteral("not json"), &rejected, &error),
-              "ZM5 非 JSON 拒绝");
+              "ZM6 非 JSON 拒绝");
         check(!AuthlibClient::parseServerMetadata(root, QByteArray(), &rejected, &error),
-              "ZM6 空正文拒绝");
+              "ZM7 空正文拒绝");
         check(AuthlibClient::parseServerMetadata(root, metadataWith(true), nullptr, &error),
-              "ZM7 不接出参时也能只判通过与否");
+              "ZM8 不接出参时也能只判通过与否");
     }
 
     section("ZM. 第三方认证：同步响应限长");

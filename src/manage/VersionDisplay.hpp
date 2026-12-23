@@ -1,8 +1,14 @@
 /**
  * @file VersionDisplay.hpp
  * @brief 版本显示名的拼装规则：把一个版本的各个组成部分拼成界面上那一串。
+ *
+ * 两件事分开：`instanceTitle()` 是**实例叫什么**（列表、主页、下拉框、底栏、启动历史、
+ * 智能体共用这一份）；`formatVersionName()` 是**带版本号与加载器名的那一串**，只给搜索语料
+ * 与日志用。
+ *
  * @note 纯函数，不碰磁盘、不碰 widget。磁盘上的元数据由
- * VersionManager::displayParts() 读。拼法是固定的一份（UI 问题 #14 删掉了「版本名格式」开关）。
+ * VersionManager::displayParts() / resolvedDisplayParts() 读。拼法是固定的一份
+ * （UI 问题 #14 删掉了「版本名格式」开关）。
  */
 #pragma once
 
@@ -83,23 +89,45 @@ struct InstanceListRowText {
     QString subtitle;
 };
 
-/// 客户端实例列表的两行文字。调用方先解析真实版本与加载器。
+/**
+ * @brief 这个实例**叫什么** —— 界面上所有"实例名"的唯一出处。
+ * @param parts 版本的各个组成部分（调用方先按 `VersionManager::resolvedDisplayParts()`
+ * 把版本 json 里才有的那两格补齐，见那一处）。
+ * @return 实例名。判据按顺序：
+ * 1. 有自定义名（`wtfml.meta` 的 `name`）→ 就是它；
+ * 2. 目录名是安装页自动生成的默认名（`26.2` / `26.2-Fabric` / `26.2-Fabric 0.20.1` /
+ * `1.20.1-OptiFine_I6` 那种）→ 游戏版本号；
+ * 3. 其余（目录名是用户自己起的，`hyperlands`、`海波篮子`、`原版ATT2地图（无模组）`）→
+ * **目录名**。目录名才是这个实例的身份，不能因为 `wtfml.meta` 里补了 `realVersion` /
+ * `loaderName` 就把它换掉。
+ *
+ * 【为什么必须只有这一份】
+ * 主页大标题、最近与收藏、下拉框、启动按钮第二行、HUD、设置页页眉、底栏「启动中」、
+ * 启动历史与智能体里的实例名，说的都是"哪个实例"。它们以前各走各的拼法
+ * （`formatVersionName()` 一路、`formatInstanceListRow()` 一路、`launchStatusName()` 一路），
+ * 症状是同一个实例在主页写着 `26.2-Fabric`、在列表写着 `hyperlands` —— 用户报的那个
+ * 「主页和列表名字不一样」就是它：智能体 `loader.attach` 往 meta 里补上 `realVersion` /
+ * `loaderName` 之后，`formatVersionName()` 那一路从"目录名兜底"跳到了"版本号-加载器名"，
+ * 列表那一路没动。
+ *
+ * NOTE: `formatVersionName()` 留着给**搜索语料与日志**（那一串带版本号和加载器名，
+ * 搜「26.2-Fabric」要搜得到），不再当实例名用。
+ * NOTE: 输入按不可信数据清洗（同一份 `sanitizeComponent()`）。
+ */
+QString instanceTitle(const VersionDisplayParts &parts);
+
+/// 客户端实例列表的两行文字。标题就是 `instanceTitle()`，第二行是游戏版本号。
 InstanceListRowText formatInstanceListRow(const VersionDisplayParts &parts);
 
 /**
- * @brief 底栏左下角「启动中」那句里的实例名 —— **不受显示名拼法影响**的写法。
- * @param parts 版本的各个组成部分（和 formatVersionName() 同一份来源）。
- * @return 有自定义名就是**它本身**；没有就是 `实际版本-加载器名`（加载器名没有就只留版本号）。
+ * @brief 底栏左下角「启动中」那句里的实例名 —— 和界面上其它地方**同一个名字**。
+ * @param parts 版本的各个组成部分（调用方传 `VersionManager::resolvedDisplayParts()`）。
+ * @return `instanceTitle()` 那一份；只有目录名也是空的（理论上不会）才退回加载器名，
+ * 免得那一格空着。
  *
- * 要求：「启动的时候…文本为版本名（没有就版本号-加载器名称，**不受名字
- * 显示设置影响**）启动中...」。
- *
- * 为什么不能拿 formatVersionName() 凑出来（试过，凑不出这个语义）：
- * - 有自定义名时**只要名字**：formatVersionName() 会拼成
- * `我的整合包-1.20.1-Forge`，而这句话要说的是"哪个实例在启动"——名字就是它的名字，
- * 后面那两段是把同一件事再说两遍；
- * - 没有自定义名时**要"版本号-加载器名"**：这一档和 formatVersionName() 恰好重合，
- * 但上面那一档不同，所以它仍是一条独立的规则，单独立在这里。
+ * 以前这一句是"有自定义名就只用名字，没有就是 `版本号-加载器名`"，和列表、主页各说各的。
+ * 现在统一走 `instanceTitle()`：这一句要说的是"哪个实例在启动"，而实例叫什么只有一个
+ * 出处。
  *
  * NOTE: 输入照样过 sanitizeComponent()（同一份清洗：去首尾空白、内部换行折成空格、
  * 长度封顶）—— 这一串是要摆进底栏那一格里的，界面上那块地方的宽度是钉死的。

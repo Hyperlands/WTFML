@@ -56,6 +56,8 @@ public:
     bool modsDirectory(const QString &instanceId, QString *path, QString *problem) override;
     bool integrity(const QString &instanceId, VersionIntegrity::Report *report,
                    QString *problem) override;
+    bool classpathEntries(const QString &instanceId, QList<AgentHostClasspathEntry> *items,
+                          QString *problem) override;
     bool mods(const QString &instanceId, QList<AgentHostModEntry> *items, QString *problem) override;
     bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
                        QString *previous, QString *problem, bool *noopOut = nullptr) override;

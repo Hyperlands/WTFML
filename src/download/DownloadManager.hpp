@@ -710,6 +710,8 @@ public:
                               qint64 expectedSize, VerifyMode mode,
                               const std::atomic_bool *cancel = nullptr);
     void parseVersionManifest(const QJsonDocument &json);
+    bool loadVersionManifestCache();
+    void saveVersionManifestCache(const QJsonDocument &json) const;
     void parseVersionJson(const QJsonDocument &json);
     QList<Library> extractLibraries(const QJsonObject &versionJson);
     AssetIndex extractAssetIndex(const QJsonObject &versionJson);

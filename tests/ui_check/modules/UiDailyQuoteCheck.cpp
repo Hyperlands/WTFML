@@ -273,6 +273,22 @@ int UiDailyQuoteCheck(QApplication &app) {
             check(pill == nullptr || !titleRect.intersects(QRect(pill->mapTo(&window, QPoint(0, 0)), pill->size())),
                   QStringLiteral("HG-UI7 %1：长名字的标题不压右上账号胶囊").arg(where));
         }
+        // 名字带下伸字母（g/y/p/j/q）时，Dancing Script ×1.2 的 descent 比文楷大；控件底边要装得下。
+        for (const QSize size : {QSize(1280, 800), QSize(900, 620)}) {
+            window.resize(size);
+            for (const QString &name : {QStringLiteral("Mythpotato"), QStringLiteral("gypsy_jq")}) {
+                ui.setHomeHeroTitle(QStringLiteral("晚上好 ") + name, name);
+                for (int i = 0; i < 4; ++i) app.processEvents();
+                const QRect box = title->contentsRect();
+                const int baseline = box.top() + QFontMetrics(title->font()).ascent();
+                const int descent = QFontMetrics(ui.homeHeroTitleNameFont()).descent();
+                const QString where = QStringLiteral("%1x%2 %3").arg(size.width()).arg(size.height()).arg(name);
+                check(box.bottom() >= baseline + descent,
+                      QStringLiteral("HG-UI8 %1：大标题底边装得下名字的下伸字母").arg(where),
+                      QStringLiteral("box.bottom=%1 baseline=%2 descent=%3 need=%4")
+                          .arg(box.bottom()).arg(baseline).arg(descent).arg(baseline + descent));
+            }
+        }
         window.resize(1280, 800);
         app.processEvents();
     }

@@ -16,6 +16,7 @@
 #include "AgentSkill.hpp"
 #include "AgentTool.hpp"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QSet>
@@ -27,6 +28,9 @@ struct AgentPlanStep {
     QJsonObject arguments;
     QString reason;
     bool verify = false;   ///< 验证步：必须是只读工具，执行后检查关键项是否恢复
+    /// 这一步的回退方式（模型自己写的说明，如「repair.finish rollback」）。schema 收，解析时留着，
+    /// 计划卡与计划预览按它显示。带默认成员初始化：按位置初始化时不触发缺失字段警告。
+    QString rollback{};
     /// `arguments` 里带的执行期引用（`{"$from":"step:N.result.data.workspaceId"}`）。
     /// 提交时只记住路径、不校验取值：`repair.begin` 跑完才有 `workspaceId`，
     /// 让模型在提交计划时就猜一个值只会得到一条本可避免的失败。
@@ -93,6 +97,16 @@ public:
     bool planCovers(const QString &tool, const QJsonObject &resolvedArguments) const;
     /// 下一步在计划里的下标（== 已执行步数）。
     int nextStepIndex() const;
+    /**
+     * 这一发是不是「原地重发同一步」且还有重试次数：当前这一步的工具名与整份参数都对得上、
+     * 上一次失败属于可重试那一类（事务冲突 / 工作区登记失效 / 网络 / 超时）、重试次数没用完。
+     *
+     * 命中时计划批准仍然覆盖这一步：闸门不拦、不重新审批、不重开事务。
+     */
+    bool stepRetryAvailable(const QString &tool, const QJsonObject &arguments) const;
+    /// 被中止（用户拒绝 / 策略阻断）的步数与原因；与工具失败分开记。
+    int haltedSteps() const { return m_haltedSteps; }
+    QString haltedReason() const { return m_haltedReason; }
     void recordResult(const Agent::ToolCall &call, const AgentToolResult &result);
 
     /// 模型发来的这一发是不是**计划里的那一步**（解析 `$from` 之前判）。
@@ -143,6 +157,13 @@ private:
     QSet<QString> m_touchedTools;
     int m_executedSteps = 0;
     int m_failedSteps = 0;
+    /// 每一步已经原地重试过几次（键 = 步号）；同一步用完 `AgentToolError::kMaxStepRetries` 次才判死。
+    QHash<int, int> m_stepRetries;
+    /// 当前这一步上一次失败是否属于可重试那一类（`stepRetryAvailable()` 用）。
+    bool m_lastFailureRetryable = false;
+    /// 被用户拒绝 / 策略阻断的步数与原因（halted）：不推进步号，也不把计划判死。
+    int m_haltedSteps = 0;
+    QString m_haltedReason;
     QString m_failureReason;
     QString m_blockedReason;
     bool m_verified = false;

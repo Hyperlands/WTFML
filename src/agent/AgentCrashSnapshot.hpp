@@ -90,6 +90,10 @@ struct SnapshotInput {
     qint64 bytes = 0;
     /// 证据 id 从 E<n+1> 开始（同一工具里前面已经有证据时用）。
     int firstEvidenceIndex = 0;
+    /// 最新启动日志原文（报告陈旧时由调用方传入）：规则命中、Fabric 解析与 suspects 的版本
+    /// 按当前这一份重算，不把过期崩溃报告和当前失败混成一条依据。
+    QString currentLaunchText;
+    bool reportStale = false;
 };
 
 /// 组装后的快照：`json` 直接进工具输出，`evidence` 已带 id。

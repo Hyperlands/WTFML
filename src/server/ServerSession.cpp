@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -44,6 +45,16 @@ bool activeLease(const QString &directory) {
     return !lease.tryLock(0) && lease.error() == QLockFile::LockFailedError;
 }
 
+/// lease 文件第一行就是持有它的进程号（QLockFile 的格式）。重开启动器接回会话时
+/// 拿它当"连不上就按这棵进程树收"的兜底 —— 那一趟没有 startDetached 给的 PID。
+qint64 hostPidFromLease(const QString &directory) {
+    QFile file(leasePath(directory));
+    if (!file.open(QIODevice::ReadOnly)) return 0;
+    bool ok = false;
+    const qint64 pid = file.readLine(64).trimmed().toLongLong(&ok);
+    return ok && pid > 0 ? pid : 0;
+}
+
 bool sendFrame(QLocalSocket *socket, const QJsonObject &message) {
     if (!socket || socket->state() != QLocalSocket::ConnectedState) return false;
     const QByteArray frame = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
@@ -74,16 +85,18 @@ QJsonObject stateFrame(const ServerProcess &process) {
             {QStringLiteral("status"), static_cast<int>(process.status())},
             {QStringLiteral("startedAt"), process.startedAtMs()},
             {QStringLiteral("gracefulMs"), process.gracefulMs()},
-            {QStringLiteral("canKill"), process.forceKillAllowed()}};
+            {QStringLiteral("canKill"), process.forceKillAllowed()},
+            {QStringLiteral("nativeConsole"), process.usesNativeConsole()}};
 }
 
 int hostSession(QCoreApplication &app, const QStringList &args) {
-    if (args.size() < 6) return 2;
+    if (args.size() < 7) return 2;
     const QString id = args.at(2);
     const QString directory = QFileInfo(args.at(3)).canonicalFilePath();
     const QString program = args.at(4);
     bool validTimeout = false;
     const int gracefulMs = args.at(5).toInt(&validTimeout);
+    const bool nativeConsole = args.at(6) == QLatin1String("1");
     if (id.isEmpty() || directory.isEmpty() || !QFileInfo(directory).isDir() ||
         !QFileInfo(program).isAbsolute() || !validTimeout || gracefulMs < 0) return 2;
 
@@ -179,7 +192,7 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
         if (clients.isEmpty()) QTimer::singleShot(3000, &app, finish);
         else finish();
     });
-    process.start(id, directory, program, args.mid(6), gracefulMs);
+    process.start(id, directory, program, args.mid(7), gracefulMs, nativeConsole);
     const int result = app.exec();
     listener.disconnect();
     for (auto socket : std::as_const(clients)) {
@@ -196,9 +209,13 @@ std::optional<int> runServerSessionCommand(int argc, char *argv[]) {
 }
 
 bool ServerProcess::attachManaged(const QString &id, const QString &directory) {
-    if (isRunning() || !activeLease(directory)) return false;
+    // `m_hostSocket != nullptr` 也要挡住：会话刚报"已停止"、退出帧还没到的那一瞬，
+    // `isRunning()` 已经是 false 了，但那条通道还连着 —— 这时候再 `connectHost()`
+    // 会把旧 socket 直接覆盖掉（泄漏一条连接），也会把两趟会话搅在一起。
+    if (isRunning() || m_hostSocket != nullptr || !activeLease(directory)) return false;
     m_serverId = id;
     m_dir = directory;
+    m_hostPid = hostPidFromLease(directory);
     connectHost(false);
     return true;
 }
@@ -208,7 +225,7 @@ bool ServerProcess::managedSessionExists(const QString &directory) {
 }
 
 void ServerProcess::startManaged(const QString &id, const QString &directory, const QString &program,
-                                 const QStringList &arguments, int gracefulMs) {
+                                 const QStringList &arguments, int gracefulMs, bool nativeConsole) {
     if (isRunning()) return;
     if (attachManaged(id, directory)) return;
     m_serverId = id;
@@ -222,13 +239,38 @@ void ServerProcess::startManaged(const QString &id, const QString &directory, co
     m_gracefulMs = gracefulMs;
     const QString executable = QFileInfo(program).isAbsolute() ? program : QStandardPaths::findExecutable(program);
     const QStringList args = {QString::fromLatin1(kSessionFlag), id, directory,
-                              executable, QString::number(gracefulMs)};
-    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), args + arguments, directory)) {
+                              executable, QString::number(gracefulMs),
+                              nativeConsole ? QStringLiteral("1") : QStringLiteral("0")};
+    qint64 hostPid = 0;
+    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), args + arguments, directory,
+                                 &hostPid)) {
         emit message(tr("无法启动服务端后台进程。"));
         finishHosted(ServerModel::Status::Crashed, -1);
         return;
     }
+    m_hostPid = hostPid;
     connectHost(true);
+    // 在后台 host 的第一帧状态回来前，界面也要按用户选的控制台样式摆放按钮。
+    m_nativeConsole = nativeConsole;
+}
+
+void ServerProcess::createHostSocket() {
+    m_hostSocket = new QLocalSocket(this);
+    m_hostSocket->setReadBufferSize(kFrameMaxBytes);
+    connect(m_hostSocket, &QLocalSocket::readyRead, this, &ServerProcess::readHost);
+    connect(m_hostSocket, &QLocalSocket::connected, this, [this] { m_log.clear(); });
+    connect(m_hostSocket, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError) {
+        if (!m_hostSocket) return;
+        // 只记下来（连不上时由超时那一句带出去）：正常启动时头两次尝试本来就会失败
+        // （host 还没开始监听），每失败一次就报一条会把日志刷满。
+        m_lastHostError = m_hostSocket->errorString();
+    });
+    connect(m_hostSocket, &QLocalSocket::disconnected, this, [this] {
+        m_hostWait.restart();
+        m_hostConfirmed = false;
+        if (m_hostRetry) m_hostRetry->start();
+    });
+    m_hostSocket->connectToServer(endpoint(m_dir));
 }
 
 void ServerProcess::connectHost(bool starting) {
@@ -240,23 +282,16 @@ void ServerProcess::connectHost(bool starting) {
     m_killed = false;
     m_startedAtMs = 0;
     m_log.clear();
+    m_lastHostError.clear();
     m_hostWait.start();
-    m_hostSocket = new QLocalSocket(this);
-    m_hostSocket->setReadBufferSize(kFrameMaxBytes);
-    connect(m_hostSocket, &QLocalSocket::readyRead, this, &ServerProcess::readHost);
-    connect(m_hostSocket, &QLocalSocket::connected, this, [this] { m_log.clear(); });
-    connect(m_hostSocket, &QLocalSocket::disconnected, this, [this] {
-        m_hostWait.restart();
-        m_hostConfirmed = false;
-        m_hostRetry->start();
-    });
     if (!m_hostRetry) {
         m_hostRetry = new QTimer(this);
         connect(m_hostRetry, &QTimer::timeout, this, [this] {
             if (!m_hostSocket || m_hostConfirmed) return;
             if (m_hostWait.elapsed() >= kConnectTimeoutMs && !activeLease(m_dir)) {
                 if (m_hostStarting) {
-                    emit message(tr("无法连接服务端后台控制台。"));
+                    emit message(tr("无法连接服务端后台控制台（%1）。")
+                                     .arg(m_lastHostError.isEmpty() ? tr("会话进程不在") : m_lastHostError));
                     finishHosted(ServerModel::Status::Crashed, -1);
                 } else {
                     disconnectHost();
@@ -265,15 +300,30 @@ void ServerProcess::connectHost(bool starting) {
                 }
                 return;
             }
+            // 5 秒还连不上（lease 在，说明 host 活着）：把原因说实话，并且放开「强制结束」——
+            // 强杀那一路按记下的 host PID 收整棵进程树。重试照旧继续，连上之后以 host 的状态为准。
+            if (m_hostWait.elapsed() >= kConnectTimeoutMs && !m_forceKillAllowed) {
+                m_forceKillAllowed = true;
+                emit message(tr("无法连接服务端后台控制台（%1），仍在重试；必要时可强制结束服务端。")
+                                 .arg(m_lastHostError.isEmpty() ? tr("原因未知") : m_lastHostError));
+                emit forceKillAvailable(m_serverId);
+            }
             if (m_hostSocket->state() == QLocalSocket::UnconnectedState) {
-                m_hostSocket->connectToServer(endpoint(m_dir));
+                // 每趟重试**换一条新 socket**：旧那条可能卡在 Connecting/坏状态上，在原对象上
+                // 再 connectToServer 不一定恢复得过来。原来的写法正是这里没兜住的一环：
+                // 一次连不上就永远停在「启动中」，而且一句话都没有。
+                m_hostSocket->disconnect(this);
+                m_hostSocket->abort();
+                m_hostSocket->deleteLater();
+                m_hostSocket = nullptr;
+                createHostSocket();
             }
         });
     }
     m_hostRetry->start(150);
     if (starting) setStatus(ServerModel::Status::Starting);
     else m_status = ServerModel::Status::Starting;
-    m_hostSocket->connectToServer(endpoint(m_dir));
+    createHostSocket();
 }
 
 void ServerProcess::readHost() {
@@ -292,6 +342,7 @@ void ServerProcess::readHost() {
             m_hostConfirmed = true;
             m_hostStarting = false;
             m_hostRetry->stop();
+            m_nativeConsole = frame.value(QStringLiteral("nativeConsole")).toBool();
             m_startedAtMs = frame.value(QStringLiteral("startedAt")).toInteger();
             m_gracefulMs = frame.value(QStringLiteral("gracefulMs")).toInt();
             const bool canKill = frame.value(QStringLiteral("canKill")).toBool();
@@ -331,6 +382,8 @@ void ServerProcess::finishHosted(ServerModel::Status status, int code) {
 void ServerProcess::disconnectHost() {
     if (m_hostRetry) m_hostRetry->stop();
     m_pendingHostCommands.clear();
+    m_hostPid = 0;
+    m_lastHostError.clear();
     if (!m_hostSocket) return;
     auto *socket = std::exchange(m_hostSocket, nullptr);
     socket->disconnect(this);
@@ -343,7 +396,7 @@ bool ServerProcess::writeHost(const QString &action, const QString &command) {
 }
 
 bool ServerProcess::sendHostedCommand(const QString &command) {
-    if (command.size() > kMaxCommandChars ||
+    if (m_nativeConsole || command.size() > kMaxCommandChars ||
         m_pendingHostStop || m_status == ServerModel::Status::Stopping) return false;
     if (m_hostConfirmed) return writeHost(QStringLiteral("command"), command);
     if (!m_hostStarting || m_pendingHostCommands.size() >= 16) return false;
@@ -364,7 +417,7 @@ bool ServerProcess::stopHostedAndWait() {
     connect(&timeout, &QTimer::timeout, &wait, &QEventLoop::quit);
     timeout.start(qMax(0, m_gracefulMs) + kConnectTimeoutMs);
     wait.exec(QEventLoop::ExcludeUserInputEvents);
-    if (!finished && m_hostConfirmed && m_forceKillAllowed) {
+    if (!finished && (m_forceKillAllowed || !m_hostConfirmed)) {
         forceKill();
         timeout.start(kConnectTimeoutMs);
         wait.exec(QEventLoop::ExcludeUserInputEvents);

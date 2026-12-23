@@ -31,6 +31,8 @@ public:
 
 signals:
     void retryRequested(const QString &messageId);
+    /// 流中断后点「继续」：保留已收到的正文，要求模型从断点接着写。
+    void continueRequested(const QString &messageId);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -61,4 +63,5 @@ private:
     bool m_reasoningPressed = false;
     QLabel *m_status = nullptr;
     QPushButton *m_retry = nullptr;
+    QPushButton *m_continue = nullptr;
 };

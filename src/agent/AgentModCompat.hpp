@@ -107,6 +107,12 @@ QString matchText(const ModDeclarations::Declaration &declaration, const QJsonVa
 /// 文件里能用于依赖图的 mod id（空 = 读不到）。
 QString modIdOf(const InstalledFile &file);
 
+/// 这个文件按当前加载器该检查哪些必需前置（带声明区间）。
+/// 依赖图、兼容性分析与求解器共用这一份选法，三处不会各选各的。
+/// @param chosen 当前加载器命中的声明；没有时（读不出 / 加载器不匹配）传 `nullptr`。
+QList<ModDeclarations::RequiredDependency> requiredDependenciesOf(
+    const InstalledFile &file, const ModDeclarations::Declaration *chosen);
+
 QStringList issueTypes();
 
 }  // namespace AgentModCompat

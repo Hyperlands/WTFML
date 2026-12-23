@@ -170,7 +170,8 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    QImage sourceImage();
+    QImage sourceImage(const QSize &decodeSize = {});
+    void releaseImageCache();
     void scheduleRebuild();
     QRect heroRect() const;
     void rebuildHero();

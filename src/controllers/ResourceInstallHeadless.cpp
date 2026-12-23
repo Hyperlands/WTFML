@@ -636,7 +636,7 @@ void ResourceInstallController::startHeadlessDependencyCheck(quint64 id) {
         }
     }
     const QList<ResourceCatalog::Dependency> requiredDependencies =
-        ModDependencies::requiredDependenciesOf(job->version);
+        ModDependencies::requiredDependenciesOf(job->version, job->dependencyTarget.loader);
     if (!installedKnown) {
         // 反查失败/超时：先按本地 JAR 声明（mod id / provides）对能确认的前置；仍然认不出的
         // 项才报 dependency_unverified，并给出只装本体或去文件页核对的降级路径。

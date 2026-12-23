@@ -1624,6 +1624,8 @@ signals:
     /// 「Fabric API」那一行（#167）靠它让升级页目标栏那一格跟上。
     void upgradeModChoiceChanged(const QString &file);
     void resourcePackPageEntered();
+    /// 文件管理页重新扫描目录后通知控制器更新资源识别和图标。
+    void filePagesRefreshed();
     /// 左栏底部的固定入口；真正启动仍统一交给 MainWindow 的启动链。
     void launchInstanceRequested();
 

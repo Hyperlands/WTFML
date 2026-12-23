@@ -76,13 +76,14 @@ QList<Tasks::TaskStep> modpackOneClickSteps() {
 /**
  * @brief 把一批版本灌进下拉框，并尽量保住用户原来选中的那一项。
  * @param combo 目标下拉框。
- * @param parts 每个版本的显示名组成部分。
+ * @param parts 每个版本的显示名组成部分（调用方传 `VersionManager::resolvedDisplayParts()`，
+ * 和实例列表那一行同一份）。
  *
- * 条目文本是 formatVersionName() 拼出来的显示名，版本号存在 Qt::UserRole 里，
- * 两者由 selectedVersionId() / currentText() 分开取。同一个版本在两个下拉框里
- * 可能显示得不一样（比如一个 `我的整合包-1.20.1`、一个 `1.20.1`），这是两个数据源
- * 各自独立设计的必然结果：已安装那边能从磁盘读到自定义名，在线清单 800+ 条只填 id。
- * 别为了"看着一致"给在线清单加逐条文件 I/O。
+ * 条目文本是 `instanceTitle()` —— **和实例列表、主页、底栏「启动中」同一个名字**，版本号
+ * 存在 Qt::UserRole 里，两者由 selectedVersionId() / currentText() 分开取。
+ *
+ * NOTE: 在线清单那个下拉框不走这个函数（它 800+ 条只填 id），所以"两个下拉框文本不一样"
+ * 是两个数据源各自独立设计的必然结果，别为了"看着一致"给在线清单加逐条文件 I/O。
  *
  * clear() 会把用户选中的版本一起丢掉，所以刷新必须自己把选中项捡回来。
  *
@@ -98,10 +99,10 @@ void fillVersionCombo(QComboBox *combo, const QList<VersionDisplayParts> &parts)
     const QSignalBlocker blocker(combo);
     combo->clear();
     for (const VersionDisplayParts &part : parts) {
-        // NOTE: 必须逐条 addItem(显示名, id)。addItems(QStringList) 是**不设**
+        // NOTE: 必须逐条 addItem(实例名, id)。addItems(QStringList) 是**不设**
         // Qt::UserRole 的，用它就等于所有条目的 currentData() 都是无效 QVariant，
         // selectedVersionId() 会一路返回空串 —— 启动按钮就再也启不动任何版本了。
-        combo->addItem(formatVersionName(part), part.id);
+        combo->addItem(instanceTitle(part), part.id);
     }
 
     // NOTE: 别指望 QComboBox 自己选中第 0 项。只要下拉框设了非空 placeholderText，

@@ -673,13 +673,13 @@ QString GameSessionController::launchingInstanceName() const {
 
 QString GameSessionController::launchingStatusName() const {
     // 和上面 launchingInstanceName() 同一套判据（"只有一份时才报名字"，理由在那边），
-    // 只有名字的**写法**不同：走 VersionDisplay::launchStatusName()，也就是
-    // "有自定义名就只用它，没有就是 版本号-加载器名"，与显示名那一套无关。
+    // 名字的写法走 VersionDisplay::launchStatusName() —— 和实例列表、主页、下拉框同一个
+    // 出处（`instanceTitle()`），所以这一句里的名字和界面上那个实例的名字一字不差。
     if (m_launchingSessions.size() == 1) {
         const LauncherManager::GameSession game =
             m_launcherManager->session(*m_launchingSessions.constBegin());
         if (game.sessionId != 0) {
-            return launchStatusName(m_versionManager->displayParts(game.versionId));
+            return launchStatusName(m_versionManager->resolvedDisplayParts(game.versionId));
         }
     }
     return tr("%1 个实例").arg(m_launchingSessions.size());

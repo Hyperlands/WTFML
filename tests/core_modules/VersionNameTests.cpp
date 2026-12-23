@@ -388,9 +388,9 @@ int runVersionNameTests(const QString &sandbox) {
 
     // I7 launchStatusName()：底栏左下角「启动中...」那句里的实例名。
     //
-    // 要求：「启动的时候…文本为版本名（没有就版本号-加载器名称，**不受名字
-    // 显示设置影响**）启动中...」。这个函数的签名里**没有 options 参数**就是那句话的骨架
-    // （想传开关都没处传），下面再用真值表把两档的具体写法钉死。
+    // 这一句里的名字和列表、主页、下拉框**同一个出处**（`instanceTitle()`）—— 以前它是
+    // 「有自定义名就只用名字，没有就是 版本号-加载器名」，和别处各说各的，同一个实例在
+    // 屏幕上能出现两个名字。下面用真值表把每一档钉死。
     {
         VersionDisplayParts p;
         p.id = QStringLiteral("1.21.1-NeoForge_21.1.210");  // 真机上目录名的样子
@@ -398,10 +398,11 @@ int runVersionNameTests(const QString &sandbox) {
         p.loaderName = QStringLiteral("NeoForge");
         p.loaderVersion = QStringLiteral("21.1.210");
 
-        // ① 没有自定义名 → "版本号-加载器名"。**用的是 realVersion 不是目录名** ——
-        // 拿目录名会拼出 `1.21.1-NeoForge_21.1.210-NeoForge`（版本号和加载器各说两遍）。
-        check(launchStatusName(p) == QStringLiteral("1.21.1-NeoForge"),
-              "I7 没重命名过 -> 版本号-加载器名", launchStatusName(p));
+        // ① 没有自定义名、目录名是安装页自动生成的默认名 → 就是版本号。
+        // **用的是 realVersion 不是目录名** —— 拿目录名会拼出
+        // `1.21.1-NeoForge_21.1.210-NeoForge`（版本号和加载器各说两遍）。
+        check(launchStatusName(p) == QStringLiteral("1.21.1"),
+              "I7 默认目录名、没重命名过 -> 就是版本号", launchStatusName(p));
         check(!launchStatusName(p).contains(QStringLiteral("NeoForge_21.1.210")),
               "I7 不拿目录名当版本号（那会把加载器名也说两遍）", launchStatusName(p));
 
@@ -432,7 +433,7 @@ int runVersionNameTests(const QString &sandbox) {
         VersionDisplayParts noReal;
         noReal.id = QStringLiteral("26.2-Fabric 0.19.5");
         noReal.loaderName = QStringLiteral("Fabric");
-        check(launchStatusName(noReal) == QStringLiteral("26.2-Fabric 0.19.5-Fabric"),
+        check(launchStatusName(noReal) == QStringLiteral("26.2-Fabric 0.19.5"),
               "I7 realVersion 为空时用目录名兜底（和 formatVersionName 同一处退化）",
               launchStatusName(noReal));
         // ⑤b realVersion **非空、但清洗完为空**（只有空白 / 控制字符 —— wtfml.meta 是能手改
@@ -462,6 +463,57 @@ int runVersionNameTests(const QString &sandbox) {
         dirty.customName = QString(200, QLatin1Char('n'));
         check(launchStatusName(dirty).size() == 64, "I7 超长自定义名截到 64 字符",
               QString::number(launchStatusName(dirty).size()));
+    }
+
+    // I7b instanceTitle()：界面上“实例名”的唯一出处（列表、主页、下拉框、启动按钮第二行、
+    // HUD、设置页页眉、底栏「启动中」、启动历史、智能体）。这一节钉的是用户报的那件事：
+    // 目录名是用户自己起的、meta 里没有 `name` 时，**补上 realVersion / loaderName 之后
+    // 名字不能变**（主页一度写成 `26.2-Fabric`，列表写着 `hyperlands`）。
+    {
+        VersionDisplayParts hyperlands;  // 真机形状：智能体 loader.attach 之后的 wtfml.meta
+        hyperlands.id = QStringLiteral("hyperlands");
+        hyperlands.realVersion = QStringLiteral("26.2");
+        hyperlands.loaderName = QStringLiteral("Fabric");
+        hyperlands.loaderVersion = QStringLiteral("0.20.1");
+        check(instanceTitle(hyperlands) == QStringLiteral("hyperlands"),
+              "★★ I7b 用户自己起的目录名就是实例名（meta 里的 realVersion / loaderName 不换掉它）",
+              instanceTitle(hyperlands));
+        check(formatInstanceListRow(hyperlands).title == instanceTitle(hyperlands) &&
+                  launchStatusName(hyperlands) == instanceTitle(hyperlands),
+              "★★ I7b 列表行标题、底栏「启动中」与 instanceTitle() 逐字相同（一个实例只允许一个名字）",
+              formatInstanceListRow(hyperlands).title + QStringLiteral(" / ") +
+                  launchStatusName(hyperlands));
+        check(formatInstanceListRow(hyperlands).subtitle == QStringLiteral("26.2"),
+              "I7b 列表第二行照旧是游戏版本号",
+              formatInstanceListRow(hyperlands).subtitle);
+        // 搜索语料里那一串（带版本号与加载器名）留着，搜「26.2-Fabric」要搜得到。
+        check(formatVersionName(hyperlands) == QStringLiteral("26.2-Fabric"),
+              "I7b formatVersionName() 照旧拼 版本号-加载器名（只当搜索语料与日志用）",
+              formatVersionName(hyperlands));
+
+        // 补齐那两格之前（只有目录名的老实例）：名字与补齐后**一字不差**。
+        VersionDisplayParts bare;
+        bare.id = QStringLiteral("hyperlands");
+        check(instanceTitle(bare) == instanceTitle(hyperlands),
+              "★ I7b meta 里那两格补上前后是同一个名字（补齐不能改名）",
+              instanceTitle(bare));
+
+        // 安装页自动生成的默认目录名：名字是游戏版本号，列表第二行不重复写一遍。
+        VersionDisplayParts installed;
+        installed.id = QStringLiteral("26.2-Fabric 0.20.1");
+        installed.realVersion = QStringLiteral("26.2");
+        installed.loaderName = QStringLiteral("Fabric");
+        installed.loaderVersion = QStringLiteral("0.20.1");
+        check(instanceTitle(installed) == QStringLiteral("26.2") &&
+                  formatInstanceListRow(installed).subtitle.isEmpty(),
+              "I7b 默认目录名 -> 名字是版本号、第二行留空",
+              instanceTitle(installed));
+
+        // 自定义名压过一切。
+        hyperlands.customName = QStringLiteral("海波篮子");
+        check(instanceTitle(hyperlands) == QStringLiteral("海波篮子") &&
+                  launchStatusName(hyperlands) == QStringLiteral("海波篮子"),
+              "I7b 重命名过 -> 只有名字", instanceTitle(hyperlands));
     }
 
     section("I8. 当前实例（有实例必有当前实例）");

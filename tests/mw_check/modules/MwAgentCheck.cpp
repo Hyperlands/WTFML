@@ -1274,6 +1274,34 @@ int MwAgentChecks(QApplication &app) {
                   workspaces.load(workspace.id, &workspace, &problem) &&
                   workspace.status == QStringLiteral("rolled_back"),
               "#208 事务回滚：恢复备份、移除新增文件并保留工作区", problem);
+
+        // 旧启动器可能把未提交的工作区登记到了另一个游戏目录。
+        AgentWorkspaceStore oldRoot(workspaces.recordsRoot(),
+            AppPaths::launcherCacheDir() + QStringLiteral("/old-agent-workspaces"));
+        AgentWorkspaceRecord misplaced = workspace;
+        misplaced.id = AgentWorkspaceStore::newId();
+        misplaced.versionId = AgentWorkspaceStore::newVersionId(misplaced.id);
+        misplaced.rootPath = oldRoot.workspaceRoot(misplaced.id);
+        AgentRepairTransactionRecord draft;
+        draft.id = AgentRepairTransactionStore::newId();
+        draft.instanceId = workspace.sourceInstanceId;
+        draft.workspaceId = misplaced.id;
+        draft.state = QStringLiteral("ready");
+        draft.scopes = record.scopes;
+        draft.baseline = record.baseline;
+        check(oldRoot.create(misplaced, &problem) && transactions.create(draft, &problem)
+                  && !workspaces.load(misplaced.id, nullptr, &problem),
+              "旧工作区在别的游戏目录下，当前工具拒绝访问", problem);
+        const QString lateFile = source.filePath(QStringLiteral("config/player-added.toml"));
+        writeFileAt(lateFile, original);
+        completions.clear();
+        const bool discarded = host.finishTransaction(draft.id, false,
+            [&](const AgentRepairFinishResult &result) { completions.append(result); }, &problem);
+        check(discarded && waitFor([&] { return !completions.isEmpty(); }) && completions.first().ok
+                  && completions.first().changedFiles.isEmpty() && QFile::exists(lateFile)
+                  && transactions.load(draft.id, &draft, &problem) && !draft.active()
+                  && QFileInfo::exists(misplaced.rootPath),
+              "无提交或备份的旧草稿能结束，保留工作区和原实例文件", problem);
     }
 
     // 崩溃卡片「使用智能体询问」：另起一条会话、切崩溃急救、锁崩的那个实例、要求直接开工。

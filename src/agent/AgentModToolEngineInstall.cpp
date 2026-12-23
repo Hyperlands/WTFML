@@ -18,6 +18,7 @@
 #include "util/ZipUtil.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -83,6 +84,14 @@ bool declarationHasModId(const ModDeclarations::Mod &mod, const QString &modId) 
         if (provided.compare(modId, Qt::CaseInsensitive) == 0) return true;
     }
     return false;
+}
+
+QString sha256Of(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return QString();
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file)) return QString();
+    return QString::fromLatin1(hash.result().toHex());
 }
 
 }  // namespace
@@ -285,21 +294,72 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
         readJarDeclarations(stagedPaths);
 
     QStringList installedNames;
-    for (const auto &staged : run.staged) installedNames.append(staged.first.fileName);
-
     QStringList targetModIds;
-    for (const auto &staged : run.staged) {
-        QString modId = staged.first.modId.trimmed();
+    QList<QPair<AgentHostModTarget, QString>> activeStaged;
+    QJsonArray skippedDependencies;
+    // 本事务已经改过的文件（不在基线里，或与基线哈希不同）：计划里显式选定的版本，
+    // 自动补的前置不能拿平台最新版把它盖掉。基线读不到、或事务没把 mods 纳入范围时按老行为处理，不猜。
+    QJsonObject baseline;
+    if (!run.pending.transactionId.isEmpty()) {
+        AgentRepairTransactionStore store;
+        AgentRepairTransactionRecord record;
+        QString storeProblem;
+        if (store.load(run.pending.transactionId, &record, &storeProblem)) {
+            baseline = record.baseline;
+        }
+    }
+    bool baselineCoversMods = false;
+    for (auto it = baseline.constBegin(); it != baseline.constEnd(); ++it) {
+        if (it.key().startsWith(QStringLiteral("mods/"))) {
+            baselineCoversMods = true;
+            break;
+        }
+    }
+    const auto changedByTransaction = [&](const QString &name) {
+        if (!baselineCoversMods) return false;
+        const QString before = baseline.value(QStringLiteral("mods/") + name).toString();
+        if (before.isEmpty()) return true;   // 基线里没有：本次事务新增的
+        const QString current = sha256Of(modsDir + QLatin1Char('/') + name);
+        return current.isEmpty() || current != before;
+    };
+    for (int index = 0; index < run.staged.size(); ++index) {
+        const auto &staged = run.staged.at(index);
+        const AgentHostModTarget &target = staged.first;
+        QString modId = target.modId.trimmed();
         if (modId.isEmpty()) {
             modId = stagedDeclarations.value(staged.second).modId.trimmed();
         }
+        // 自动补的前置（targets[1..]）遇到本事务已经改过的同 mod id 文件：保留那个文件。
+        // 版本不够用时由 repair.verify 暴露，再显式装。模型点名要删的旧文件（replace）不在此列。
+        if (index > 0 && !modId.isEmpty()) {
+            QString kept;
+            for (const QString &name : existingNames) {
+                if (run.pending.replaceFiles.contains(name, Qt::CaseInsensitive)) continue;
+                // 先按内存里的声明筛同 mod id，再算哈希：只有真撞上的那几个文件才读盘。
+                if (!declarationHasModId(existingDeclarations.value(modsDir + QLatin1Char('/') + name),
+                                         modId)) {
+                    continue;
+                }
+                if (!changedByTransaction(name)) continue;
+                kept = name;
+                break;
+            }
+            if (!kept.isEmpty()) {
+                skippedDependencies.append(
+                    QJsonObject{{QStringLiteral("fileName"), target.fileName},
+                                {QStringLiteral("keptFileName"), kept}});
+                continue;
+            }
+        }
+        activeStaged.append(staged);
+        installedNames.append(target.fileName);
         if (!modId.isEmpty() && !targetModIds.contains(modId, Qt::CaseInsensitive)) {
             targetModIds.append(modId);
         }
     }
 
     QStringList skippedExisting;
-    for (const auto &staged : run.staged) {
+    for (const auto &staged : activeStaged) {
         const AgentHostModTarget &target = staged.first;
         const QString destination = modsDir + QLatin1Char('/') + target.fileName;
         if (!QFileInfo::exists(destination)) {
@@ -394,7 +454,7 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
         return;
     }
 
-    for (const auto &staged : run.staged) {
+    for (const auto &staged : activeStaged) {
         const AgentHostModTarget &target = staged.first;
         if (skippedExisting.contains(target.fileName, Qt::CaseInsensitive)) continue;
         const QString source = staged.second;
@@ -423,7 +483,7 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
     }
     cleanupStaging(run.stagingDir);
     QJsonArray installed;
-    for (const auto &staged : run.staged) {
+    for (const auto &staged : activeStaged) {
         const AgentHostModTarget &target = staged.first;
         installed.append(QJsonObject{{QStringLiteral("fileName"), target.fileName},
                                      {QStringLiteral("projectId"), target.projectId},
@@ -433,8 +493,8 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
                                      {QStringLiteral("sha1"), target.sha1},
                                      {QStringLiteral("bytes"), double(target.size)}});
     }
-    const bool alreadyInstalled = !run.staged.isEmpty() &&
-                                  skippedExisting.size() == run.staged.size();
+    const bool alreadyInstalled = !activeStaged.isEmpty() &&
+                                  skippedExisting.size() == activeStaged.size();
     const QString sourceEcho =
         run.pending.source.isEmpty() ? QStringLiteral("modrinth") : run.pending.source;
     const QJsonObject data{{QStringLiteral("transactionId"), run.pending.transactionId},
@@ -446,6 +506,7 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
                             QJsonArray::fromStringList(replaceSkipped)},
                            {QStringLiteral("skippedExisting"),
                             QJsonArray::fromStringList(skippedExisting)},
+                           {QStringLiteral("skippedDependencies"), skippedDependencies},
                            {QStringLiteral("alreadyInstalled"), alreadyInstalled},
                            {QStringLiteral("dependenciesFetched"), int(run.targets.size()) - 1},
                            {QStringLiteral("note"),
@@ -485,6 +546,12 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
                             .arg(skippedExisting.size())
                             .arg(replaced.size())
                             .arg(run.pending.transactionId);
+    }
+    if (!skippedDependencies.isEmpty()) {
+        summary += QCoreApplication::translate(
+                       "AgentModToolEngine",
+                       "；保留本事务已改过的 %1 个同 mod id 前置文件（skippedDependencies）")
+                       .arg(skippedDependencies.size());
     }
     finishWithData(run, data, summary);
 }

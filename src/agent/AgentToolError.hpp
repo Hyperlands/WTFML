@@ -51,6 +51,9 @@ enum class Code {
     Unknown,
 };
 
+/// 计划步原地重试的次数上限：同一步（同工具同参数）最多重发 2 次，第 3 次失败才把计划判死。
+inline constexpr int kMaxStepRetries = 2;
+
 struct Info {
     Code code = Code::None;
     QString key;            ///< 落盘/给模型看的稳定串（`invalid_arguments` 这类）
@@ -74,6 +77,15 @@ Code classify(const AgentToolResult &result);
 Info describe(const AgentToolResult &result);
 /// 这次失败是否属于"同一调用不必再试第二次"。
 bool isTerminal(const AgentToolResult &result);
+
+/**
+ * 这次失败是不是「原地重发同一步就能好」：事务冲突、工作区登记失效、网络错误、超时。
+ *
+ * 命中时计划不转失败、不重交计划也不重新审批（`AgentWorkflow::recordResult()`），执行控制器
+ * 也不封口（`AgentExecutionController::onResult()`），模型可以把同一步原样再发一次。
+ * 次数上限见 `kMaxStepRetries`。
+ */
+bool isRetryableStepFailure(const AgentToolResult &result);
 
 /// 把失败结果补上分类字段（就地改 `data`）。幂等。
 void annotate(AgentToolResult *result);

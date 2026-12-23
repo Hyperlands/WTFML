@@ -30,6 +30,13 @@ QJsonObject integerField(int maximum) {
                        {QStringLiteral("maximum"), maximum}};
 }
 
+/// 带上下限的整数字段（`logs.search` 的 `maxChars` 这类有意义的下限要发给模型）。
+QJsonObject boundedIntegerField(int minimum, int maximum) {
+    return QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                       {QStringLiteral("minimum"), minimum},
+                       {QStringLiteral("maximum"), maximum}};
+}
+
 /// 日志来源键：`source` 收的是键，不是文件路径 —— 返回值里的路径标签不能原样传回来。
 QJsonObject logSourceField() {
     return QJsonObject{
@@ -60,8 +67,11 @@ QJsonObject objectSchema(const QStringList &required, const QJsonObject &propert
 }
 
 AgentToolSpec spec(const QString &name, const QString &displayName, const QString &description,
-                   AgentRisk risk, const QJsonObject &schema) {
-    return AgentToolSpec{name, displayName, description, risk, schema};
+                   AgentRisk risk, const QJsonObject &schema,
+                   const QMap<QString, QString> &argAliases = {}) {
+    AgentToolSpec out{name, displayName, description, risk, schema};
+    out.argAliases = argAliases;
+    return out;
 }
 
 }  // namespace
@@ -91,7 +101,9 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("logs.tail"),
                      QCoreApplication::translate("AgentLauncherTools", "看日志结尾"),
                      QStringLiteral("读日志末尾若干行（最多 500）；source 选来源键（默认 auto），"  // i18n-ignore
-                                    "结果带 resolvedSource 与 availableSources；已脱敏，不含本机路径。"),  // i18n-ignore
+                                    "结果带 resolvedSource 与 availableSources；已脱敏，不含本机路径。"  // i18n-ignore
+                                    "另带 failureSummary / failureSignals（致命）与 nonFatalSignals"  // i18n-ignore
+                                    "（authlib 401、DNS、更新检查这类环境噪音，不算失败）。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("lines"),
                                         QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
@@ -107,13 +119,22 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("diagnostics.crashSnapshot"),
                      QCoreApplication::translate("AgentLauncherTools", "崩溃快照"),
                      QStringLiteral("解析最新一份崩溃报告（或日志尾）：环境、阶段、异常链、"  // i18n-ignore
-                                    "模组嫌疑与命中规则；报告头部提到的模组只算线索。"),  // i18n-ignore
+                                    "模组嫌疑与命中规则；报告头部提到的模组只算线索。"  // i18n-ignore
+                                    "结果带 reportInstanceId / matchesLockedInstance / reportAgeHours；"  // i18n-ignore
+                                    "报告不属于锁定实例时 suspects 与 recommendedTests 清空，"  // i18n-ignore
+                                    "直接改用 latestLaunch、logs.tail 与 instance.testLaunch。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("reportId"),
                                         stringField(QStringLiteral("string"), 128)}})));
     list.append(spec(QStringLiteral("logs.search"),
                      QCoreApplication::translate("AgentLauncherTools", "搜索日志"),
-                     QStringLiteral("按字面量（不分大小写）搜脱敏日志，带行号与上下文，最多 200 条。"),  // i18n-ignore
+                     QStringLiteral("按字面量（不分大小写）搜脱敏日志，带行号与上下文，最多 200 条。"  // i18n-ignore
+                                    "正文预算 maxChars 默认 %1（%2–%3），超出后剩下的命中只计数；"  // i18n-ignore
+                                    "countOnly=true 只回 totalMatches，不返回正文。"  // i18n-ignore
+                                    "上下文行数用 before/after，不是 contextLines。")  // i18n-ignore
+                         .arg(kLogSearchCharsMax)
+                         .arg(kLogSearchCharsMin)
+                         .arg(kLogSearchCharsMax),
                      AgentRisk::ReadOnly,
                      objectSchema({QStringLiteral("query")},
                                   {{QStringLiteral("query"), stringField(QStringLiteral("string"), 400)},
@@ -121,15 +142,24 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                    {QStringLiteral("before"), integerField(10)},
                                    {QStringLiteral("after"), integerField(10)},
                                    {QStringLiteral("maxMatches"),
-                                    integerField(AgentLogIndex::maxMatchesLimit())}})));
+                                    integerField(AgentLogIndex::maxMatchesLimit())},
+                                   {QStringLiteral("maxChars"),
+                                    boundedIntegerField(kLogSearchCharsMin, kLogSearchCharsMax)},
+                                   {QStringLiteral("countOnly"),
+                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}}),
+                     {{QStringLiteral("limit"), QStringLiteral("maxMatches")}}));
     list.append(spec(QStringLiteral("logs.readRange"),
                      QCoreApplication::translate("AgentLauncherTools", "按行读日志"),
                      QStringLiteral("从 startLine（从 1 起）读 lineCount 行脱敏日志，默认 %1 行、最多 %2 行，"  // i18n-ignore
-                                    "没有 endLine。续读把 nextStartLine 传给 startLine、resolvedSource 传给 "  // i18n-ignore
-                                    "source；nextStartLine 为 null 表示读完。maxChars 默认 4096，超长行截断并"  // i18n-ignore
-                                    "标 truncatedLine。")  // i18n-ignore
+                                    "没有 endLine。maxChars 是本次调用的总字符预算（默认 %3，最多 %4）："  // i18n-ignore
+                                    "放不下时提前结束并给 nextStartLine；续读把 nextStartLine 传回 startLine、"  // i18n-ignore
+                                    "resolvedSource 传给 source，nextStartLine 为 null 表示读完。"  // i18n-ignore
+                                    "结果带 truncatedBy（char_budget / line_count / eof）与 suggestedNext；"  // i18n-ignore
+                                    "超长行截断并标 truncatedLine。")  // i18n-ignore
                          .arg(kLogRangeLinesDefault)
-                         .arg(AgentLogIndex::maxLinesLimit()),
+                         .arg(AgentLogIndex::maxLinesLimit())
+                         .arg(kLogRangeCharsDefault)
+                         .arg(AgentLogIndex::maxCharsLimit()),
                      AgentRisk::ReadOnly,
                      objectSchema({QStringLiteral("startLine")},
                                   {{QStringLiteral("source"), logSourceField()},
@@ -138,7 +168,9 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                                 {QStringLiteral("minimum"), 1}}},
                                    {QStringLiteral("lineCount"),
                                     integerField(AgentLogIndex::maxLinesLimit())},
-                                   {QStringLiteral("maxChars"), integerField(kLogRangeCharsDefault)}})));
+                                   {QStringLiteral("maxChars"),
+                                    integerField(AgentLogIndex::maxCharsLimit())}}),
+                     {{QStringLiteral("lines"), QStringLiteral("lineCount")}}));
     list.append(spec(QStringLiteral("crash.readFull"),
                      QCoreApplication::translate("AgentLauncherTools", "读崩溃报告全文"),
                      QStringLiteral("把整份崩溃报告脱敏后存成 artifact，只返回分段目录与摘要；"  // i18n-ignore
@@ -150,6 +182,12 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("instance.integrity"),
                      QCoreApplication::translate("AgentLauncherTools", "完整性检查"),
                      QStringLiteral("按现有完整性判据扫一遍；只给分组计数，不给路径；可能耗时数秒。"),
+                     AgentRisk::ReadOnly, objectSchema({}, {})));
+    list.append(spec(QStringLiteral("instance.classpath"),
+                     QCoreApplication::translate("AgentLauncherTools", "类路径检查"),
+                     QStringLiteral("只读：列出这个实例启动时真正会放进 classpath 的每一条"
+                                    "（客户端 jar / 库 / 兄弟 jar，用的是与启动同一条判据），"
+                                    "以及每一条在不在盘上；missing 列出不在盘上的相对路径。"),
                      AgentRisk::ReadOnly, objectSchema({}, {})));
     list.append(spec(QStringLiteral("mods.list"),
                      QCoreApplication::translate("AgentLauncherTools", "列模组"),
@@ -195,7 +233,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     stringField(QStringLiteral("string"), 80)}})));
     list.append(spec(QStringLiteral("java.list"),
                      QCoreApplication::translate("AgentLauncherTools", "列本机 Java"),
-                     QStringLiteral("只返回主版本等非路径字段；details 给 major/available/autoSelected。"),  // i18n-ignore
+                     QStringLiteral("只返回主版本等非路径字段，不接收任何参数；"  // i18n-ignore
+                                    "结果 data.details 列出 major/available/autoSelected。"),  // i18n-ignore
                      AgentRisk::ReadOnly, objectSchema({}, {})));
     list.append(spec(QStringLiteral("java.select"),
                      QCoreApplication::translate("AgentLauncherTools", "选择本机 Java"),
@@ -233,8 +272,15 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     stringField(QStringLiteral("string"), 64)}})));
     list.append(spec(QStringLiteral("upgrade.inspect"),
                      QCoreApplication::translate("AgentLauncherTools", "升级检查"),
-                     QStringLiteral("只读：列出可升级到的目标与兼容性结论，不执行升级。"),
-                     AgentRisk::ReadOnly, objectSchema({}, {})));
+                     QStringLiteral("只读：列出可升级到的目标与兼容性结论，不执行升级。"  // i18n-ignore
+                                    "默认每个目标只回 id、游戏版本、加载器与兼容性代码；"  // i18n-ignore
+                                    "要兼容性说明传 detail=full，或用 targetId 只看一个目标。"),  // i18n-ignore
+                     AgentRisk::ReadOnly,
+                     objectSchema({}, {{QStringLiteral("targetId"),
+                                        stringField(QStringLiteral("string"), 64)},
+                                       {QStringLiteral("detail"),
+                                        enumField({QStringLiteral("summary"),
+                                                   QStringLiteral("full")})}})));
     list.append(spec(QStringLiteral("upgrade.preflight"),
                      QCoreApplication::translate("AgentLauncherTools", "升级预检"),
                      QStringLiteral("只读：按 upgrade.inspect 给出的 targetId，用与执行同一套计划算出"  // i18n-ignore
@@ -380,11 +426,14 @@ void AgentLauncherTools::deliver(const Agent::ToolCall &call, const AgentToolRes
 
 AgentToolResult AgentLauncherTools::resolveSessionApproval(const QString &approvalId) {
     const auto it = m_pending.constFind(approvalId);
-    if (it != m_pending.constEnd() &&
-        AgentToolRegistry::internalName(it->call.name) == QStringLiteral("resources.search") &&
-        !(it->context.strictEgress || m_strictEgress)) {
-        m_platformApproved.insert(it->context.sessionId + QLatin1Char('\n') +
-                                  it->context.instanceId);
+    if (it != m_pending.constEnd() && !(it->context.strictEgress || m_strictEgress)) {
+        // 平台查询档：用户点「本会话允许」之后，同一会话同一实例不再逐次确认。
+        const QString internal = AgentToolRegistry::internalName(it->call.name);
+        if (AgentApprovalPolicy::tierOf(internal, AgentToolRegistry::find(internal).risk) ==
+            AgentApprovalPolicy::Tier::PlatformQuery) {
+            m_platformApproved.insert(it->context.sessionId + QLatin1Char('\n') +
+                                      it->context.instanceId);
+        }
     }
     return resolveApproval(approvalId, true);
 }
@@ -482,7 +531,7 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
         egressObject);
     // 策略回退到逐次确认的原因贴到卡上：切了自动审批 / 完全访问仍弹卡时，用户能一眼看出原因。
     AgentApprovalPolicy::annotateApprovalReason(verdict, &result);
-    // 平台查询里只有 `resources.search` 做了会话级放行（`decide()` 已在 verdict 上标了）。
+    // 平台查询档的会话放行由 `decide()` 在 verdict 上标（`resources.search` 这类只发标识的请求）。
     if (verdict.sessionAllowAvailable) {
         result.approval.insert(QStringLiteral("sessionAllowAvailable"), true);
     }
@@ -503,7 +552,8 @@ AgentToolResult AgentLauncherTools::approvalRequired(const Pending &pending,
         pending.call.arguments.value(QStringLiteral("path")).toString().isEmpty()
             ? pending.context.instanceName
             : pending.call.arguments.value(QStringLiteral("path")).toString(),
-        summary, preview, diff, backupHint, egress);
+        summary, preview, diff, backupHint, egress,
+        pending.context.strictEgress || m_strictEgress);
     request.insert(QStringLiteral("approvalId"), approvalId);
     if (!pending.rows.isEmpty()) request.insert(QStringLiteral("rows"), pending.rows);
     if (!pending.approveText.isEmpty()) {
@@ -570,6 +620,7 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     }
     if (internal == QStringLiteral("crash.readFull")) return handleCrashReadFull(routed, context);
     if (internal == QStringLiteral("instance.integrity")) return handleIntegrity(routed, context);
+    if (internal == QStringLiteral("instance.classpath")) return handleClasspath(routed, context);
     if (internal == QStringLiteral("mods.list")) return handleModsList(routed, context);
     if (internal == QStringLiteral("mods.setEnabled")) return handleModsSetEnabled(routed, context);
     if (internal == QStringLiteral("mods.remove")) return handleModsRemove(routed, context);

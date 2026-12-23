@@ -30,6 +30,10 @@ public:
     QString modsPath;
     bool useIntegrityReport = false;
     VersionIntegrity::Report integrityReport;
+    /// `instance.classpath` 的夹具：默认支持、默认空清单；置 false 就是「宿主不支持」。
+    bool classpathSupported = true;
+    QString classpathProblem;
+    QList<AgentHostClasspathEntry> classpathItems;
     bool loaderVersionsStarts = true;
     QString loaderVersionsProblem;
     QString loaderVersionsErrorCode;
@@ -48,6 +52,8 @@ public:
     QString lastSettingKey;
     QJsonValue lastSettingValue;
     QString lastPage;
+    /// `upgrade.inspect` 的候选目标夹具（默认空）。
+    QJsonArray upgradeTargets;
 
     bool instanceList(QList<AgentDiagnosticProjection::InstanceFacts> *items,
                       QString *problem) override {
@@ -164,6 +170,16 @@ public:
         }
         *report = VersionIntegrity::Report{};
         report->checked = 100;
+        return true;
+    }
+    bool classpathEntries(const QString &instanceId, QList<AgentHostClasspathEntry> *items,
+                          QString *problem) override {
+        Q_UNUSED(instanceId);
+        if (!classpathSupported) {
+            if (problem != nullptr) *problem = classpathProblem;
+            return false;
+        }
+        *items = classpathItems;
         return true;
     }
     bool mods(const QString &instanceId, QList<AgentHostModEntry> *items,
@@ -432,7 +448,7 @@ public:
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
-        *data = QJsonObject{{QStringLiteral("targets"), QJsonArray{}}};
+        *data = QJsonObject{{QStringLiteral("targets"), upgradeTargets}};
         return true;
     }
 

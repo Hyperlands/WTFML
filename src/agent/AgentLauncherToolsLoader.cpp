@@ -135,6 +135,26 @@ QString loaderDisplayNameFor(const QString &kind) {
     return QString();
 }
 
+/// 任意游戏根下的路径 → 正斜杠相对路径；越出游戏根时退回文件名（脱敏口径）。
+QString relativeMinecraftPath(const QString &path) {
+    QString relative = QDir(AppPaths::minecraftDir()).relativeFilePath(path);
+    if (relative.isEmpty() || relative.startsWith(QStringLiteral("../")) ||
+        QDir::isAbsolutePath(relative)) {
+        relative = QFileInfo(path).fileName();
+    }
+    relative.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    return relative;
+}
+
+/// 像不像一份版本 json（版本档案的四个标志键之一）。模组留在实例目录里的
+/// `patchouli_data.json` 之类杂物没有这些键，不参与「另一份档案」的判断。
+bool looksLikeVersionProfile(const QJsonObject &object) {
+    return object.contains(QStringLiteral("inheritsFrom")) ||
+           object.contains(QStringLiteral("mainClass")) ||
+           object.contains(QStringLiteral("libraries")) ||
+           object.contains(QStringLiteral("clientVersion"));
+}
+
 }  // namespace
 
 AgentToolResult AgentLauncherTools::handleLoaderListVersions(const Agent::ToolCall &call,
@@ -396,8 +416,10 @@ AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &ca
                            QCoreApplication::translate("AgentLauncherTools", "缺少 loaderId。"),
                            QStringLiteral("invalid_arguments"));
     }
-    // 目标目录必须在：没有那份 json 的 id 切过去就是"实例点不动"。
-    if (!QFileInfo::exists(AppPaths::versionJsonPath(loaderId))) {
+    // 目标目录必须在：没有那份 json 的 id 切过去就是"实例点不动"。目标目录里的
+    // json 同样按 `InstanceFiles::jsonPath()` 解析，不按 `<loaderId>.json` 硬拼。
+    const QString targetJsonPath = InstanceFiles::jsonPath(loaderId);
+    if (!QFileInfo::exists(targetJsonPath)) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools",
                                                        "加载器目录 %1 里没有版本 json，"
@@ -405,13 +427,36 @@ AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &ca
                                .arg(loaderId),
                            QStringLiteral("not_found"));
     }
+    QJsonObject targetJson;
+    bool targetParsed = false;
+    QString targetKind;
+    QString targetVersion;
+    {
+        QFile targetFile(targetJsonPath);
+        if (targetFile.open(QIODevice::ReadOnly)) {
+            QJsonParseError parseError;
+            const QJsonDocument document =
+                QJsonDocument::fromJson(targetFile.readAll(), &parseError);
+            targetFile.close();
+            if (parseError.error == QJsonParseError::NoError && document.isObject()) {
+                targetJson = document.object();
+                targetParsed = true;
+                AgentLoaderInstall::detectLoader(targetJson, &targetKind, &targetVersion);
+            }
+        }
+    }
+    const bool targetAvailable = targetParsed && looksLikeVersionProfile(targetJson);
     QJsonObject status;
     QString problem;
     if (!m_host->loaderStatus(context.instanceId, &status, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     const QString current = status.value(QStringLiteral("loaderId")).toString();
-    if (current == loaderId) {
+    const bool jsonExists = status.value(QStringLiteral("jsonExists")).toBool();
+    // `changed=false` 的前提是实例侧版本 json 真在盘上、目标档案也解析得出来。
+    // 少了实例档案时不能因为 `wtfml.meta` 里版本号一样就报"无需切换"——那会把真正
+    // 需要重建的档案吞掉。
+    if (current == loaderId && jsonExists && targetAvailable) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
         result.summary = QCoreApplication::translate("AgentLauncherTools",
@@ -424,15 +469,8 @@ AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &ca
     // “当前加载器类型 + 版本”与目标目录里那个完全一致：一致就不重写整份核心。
     const QString currentType = status.value(QStringLiteral("loaderType")).toString().trimmed();
     const QString currentVersion = status.value(QStringLiteral("loaderVersion")).toString().trimmed();
-    if (current.isEmpty() && !currentType.isEmpty() && !currentVersion.isEmpty()) {
-        QFile targetFile(AppPaths::versionJsonPath(loaderId));
-        QString targetKind;
-        QString targetVersion;
-        if (targetFile.open(QIODevice::ReadOnly)) {
-            AgentLoaderInstall::detectLoader(QJsonDocument::fromJson(targetFile.readAll()).object(),
-                                             &targetKind, &targetVersion);
-            targetFile.close();
-        }
+    if (current.isEmpty() && !currentType.isEmpty() && !currentVersion.isEmpty() &&
+        jsonExists && targetAvailable) {
         if (!targetVersion.isEmpty() &&
             targetVersion.compare(currentVersion, Qt::CaseInsensitive) == 0 &&
             (targetKind.isEmpty() || currentType.contains(targetKind, Qt::CaseInsensitive))) {
@@ -499,24 +537,32 @@ AgentToolResult AgentLauncherTools::handleLoaderVerify(const Agent::ToolCall &ca
     const bool jsonExists = status.value(QStringLiteral("jsonExists")).toBool();
     // 宿主给 `layout` 就用它；老宿主（测试夹具）没这一格时按字段现推：
     // 挂了外部目录 = inherited；没有 `inheritsFrom` 但认得出加载器 = **flat**（扁平自包含目录）。
+    // 实例版本 json 不在时一律按 vanilla 处理，不凭 meta 里的型号假装档案还在。
     QString layout = status.value(QStringLiteral("layout")).toString();
     if (layout.isEmpty()) {
-        layout = !loaderId.isEmpty() ? QStringLiteral("inherited")
-                 : (!loaderType.isEmpty() && jsonExists) ? QStringLiteral("flat")
-                                                         : QStringLiteral("vanilla");
+        layout = !jsonExists ? QStringLiteral("vanilla")
+                 : !loaderId.isEmpty() ? QStringLiteral("inherited")
+                 : !loaderType.isEmpty() ? QStringLiteral("flat")
+                                         : QStringLiteral("vanilla");
         data.insert(QStringLiteral("layout"), layout);
     }
     const bool flat = layout == QStringLiteral("flat");
     // 扁平实例没有“外部加载器目录”可查：json 在、加载器认得出来就是可用。
-    // 以前只看 `loaderDirExists`，于是扁平实例一律被报成「没有可用的加载器目录」。
-    const bool reachable = flat ? (jsonExists && !loaderType.isEmpty())
-                                : status.value(QStringLiteral("loaderDirExists")).toBool();
+    // 继承型实例同样要求实例侧 json 在：档案缺失时目录还在也不算可核对。
+    const bool reachable =
+        jsonExists &&
+        (flat ? !loaderType.isEmpty()
+              : layout == QStringLiteral("inherited")
+                    ? status.value(QStringLiteral("loaderDirExists")).toBool()
+                    : false);
     data.insert(QStringLiteral("loaderAvailable"), reachable);
     if (!expect.isEmpty()) {
         const QString actual = status.value(QStringLiteral("loaderVersion")).toString();
         data.insert(QStringLiteral("expectLoaderVersion"), expect);
+        // `matches` 只在档案确实可用时才可能为真：否则读到的版本号只是 meta 里的旧值。
         data.insert(QStringLiteral("matches"),
-                    !actual.isEmpty() && actual.compare(expect, Qt::CaseInsensitive) == 0);
+                    reachable && !actual.isEmpty() &&
+                        actual.compare(expect, Qt::CaseInsensitive) == 0);
         if (actual.isEmpty()) {
             data.insert(QStringLiteral("note"),
                         QCoreApplication::translate("AgentLauncherTools",
@@ -537,14 +583,41 @@ AgentToolResult AgentLauncherTools::handleLoaderVerify(const Agent::ToolCall &ca
                 QStringLiteral("loaderId=%1 layout=%2")
                     .arg(loaderId, layout));
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
-    const QString summary =
-        reachable ? (flat ? QCoreApplication::translate("AgentLauncherTools",
-                                                        "实例自带加载器（扁平目录）：%1 %2")
-                                .arg(loaderType, status.value(QStringLiteral("loaderVersion")).toString())
-                          : QCoreApplication::translate("AgentLauncherTools", "加载器目录在：%1")
-                                .arg(loaderId))
-                  : QCoreApplication::translate("AgentLauncherTools",
-                                                "实例没有可用的加载器目录（原版或目录丢失）");
+    QString summary;
+    if (!jsonExists) {
+        summary = QCoreApplication::translate(
+            "AgentLauncherTools", "实例版本 json 缺失或打不开，无法核对加载器档案。");
+    } else if (layout == QStringLiteral("vanilla")) {
+        summary = QCoreApplication::translate("AgentLauncherTools",
+                                              "实例没有安装加载器（原版）。");
+    } else if (!reachable) {
+        summary =
+            flat ? QCoreApplication::translate(
+                       "AgentLauncherTools",
+                       "加载器档案不完整：实例是扁平目录，但版本 json 里认不出加载器。")
+                 : QCoreApplication::translate(
+                       "AgentLauncherTools",
+                       "加载器档案缺失：实例挂在 %1 上，但目标加载器目录或档案不在了。")
+                       .arg(loaderId);
+    } else if (!expect.isEmpty() && !data.value(QStringLiteral("matches")).toBool()) {
+        const QString actual = status.value(QStringLiteral("loaderVersion")).toString();
+        summary = actual.isEmpty()
+                      ? QCoreApplication::translate(
+                            "AgentLauncherTools",
+                            "加载器档案在，但读不到版本号，无法与期望版本 %1 核对。")
+                            .arg(expect)
+                      : QCoreApplication::translate(
+                            "AgentLauncherTools",
+                            "加载器档案在，但版本不符：当前 %1 %2，期望 %3。")
+                            .arg(loaderType, actual, expect);
+    } else {
+        summary =
+            flat ? QCoreApplication::translate("AgentLauncherTools",
+                                               "实例自带加载器（扁平目录）：%1 %2")
+                       .arg(loaderType, status.value(QStringLiteral("loaderVersion")).toString())
+                 : QCoreApplication::translate("AgentLauncherTools", "加载器目录在：%1")
+                       .arg(loaderId);
+    }
     return deliverRead(
         context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
         QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
@@ -597,8 +670,10 @@ AgentToolResult AgentLauncherTools::handleLoaderRollback(const Agent::ToolCall &
 bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
                                                 AgentToolResult *result, QString *problem) {
     const QString instanceId = pending.context.instanceId;
-    const QString relative = QStringLiteral("versions/%1/%1.json").arg(instanceId);
-    const QString path = AppPaths::minecraftDir() + QLatin1Char('/') + relative;
+    // 替换目标是**解析到的**那份版本 json：目录被外部改过名之后，目录里那份 json
+    // 还叫老名字，硬写 `versions/<id>/<id>.json` 会另起一份、留下两份档案。
+    const QString path = InstanceFiles::jsonPath(instanceId);
+    const QString relative = relativeMinecraftPath(path);
     const QString relativeMeta =
         QStringLiteral("versions/%1/%2").arg(instanceId, AppPaths::versionMetaFileName());
     const QString metaPath = AppPaths::versionMetaPath(instanceId);
@@ -610,8 +685,28 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
         existed ? QJsonDocument::fromJson(original).object() : QJsonObject{};
     const QString oldLoaderId = sourceJson.value(QStringLiteral("inheritsFrom")).toString();
 
+    // 改名遗留的另一份版本 json（不是这次要替换的那份）：保留不动，但在结果里列出。
+    // 它要么本来就不被 `InstanceFiles` 解析到，要么写入后仍留在实例目录里；点名之后
+    // 模型和用户都看得到目录里还有一份没在用，不会当成「怎么多了一份。」
+    QJsonArray preservedJsonPaths;
+    {
+        const QString resolvedName = QFileInfo(path).fileName();
+        const QFileInfoList entries =
+            QDir(AppPaths::versionDir(instanceId))
+                .entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+        for (const QFileInfo &entry : entries) {
+            if (entry.fileName().compare(resolvedName, Qt::CaseInsensitive) == 0) continue;
+            QFile sibling(entry.absoluteFilePath());
+            if (!sibling.open(QIODevice::ReadOnly)) continue;
+            const QJsonDocument document = QJsonDocument::fromJson(sibling.readAll());
+            sibling.close();
+            if (!document.isObject() || !looksLikeVersionProfile(document.object())) continue;
+            preservedJsonPaths.append(relativeMinecraftPath(entry.absoluteFilePath()));
+        }
+    }
+
     // 目标加载器目录那份 json 是新核心的来源：读不到就不动任何东西。
-    QFile targetFile(AppPaths::versionJsonPath(pending.loaderId));
+    QFile targetFile(InstanceFiles::jsonPath(pending.loaderId));
     if (!targetFile.open(QIODevice::ReadOnly)) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLauncherTools",
@@ -848,6 +943,8 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
             {QStringLiteral("changed"), true},
             {QStringLiteral("layout"), useFlatReplace ? QStringLiteral("flat")
                                                       : QStringLiteral("inherited")},
+            {QStringLiteral("jsonPath"), relative},
+            {QStringLiteral("preservedJsonPaths"), preservedJsonPaths},
             {QStringLiteral("clientJarReplaced"), needJarReplace},
             {QStringLiteral("metaUpdated"), useFlatReplace || sourceIsFlat}};
     }

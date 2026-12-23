@@ -115,17 +115,21 @@ QString versionsKeyFor(const QString &consumer, const QString &projectId,
 QString projectsKeyFor(const QString &consumer, const QStringList &projectIds,
                        ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth);
 
-/// 这一版声明的必装前置（**不看装没装**、也不问名字）——"要下谁"这一层。
+/// 按最终安装的加载器应用已核对的前置修正。目标未知时返回平台清单。
+QList<ResourceCatalog::Dependency> dependenciesForLoader(
+    const ResourceCatalog::VersionEntry &version, const QString &loader);
+
+/// 这一版在所选加载器下的必装前置（不看装没装，也不问名字）。
 ///
-/// 它是依赖解析和安装的真值来源：只过滤 optional / incompatible / embedded
-/// 和没有 projectId 的坏数据。不要在这里为了精简 UI 隐藏真实依赖，否则
+/// 在适用前置里过滤 optional / incompatible / embedded 和没有 projectId 的记录。
+/// 不在这里为了精简 UI 隐藏真实依赖，否则
 /// `missingRequiredDependencies()` 也会看不见它，用户选「全部下载」时反而不会装。
 ///
 /// 同一个项目在清单里出现两次时**只留第一条**（按项目号去重）：两发同钥匙的版本请求
 /// 在 `ResourceStore` 那边第二发会把第一发掐掉、而且不回调，按条数等回信的一方
 /// `pending` 永远归不了零。展示清单也读这一份，所以同一个名字不会列两遍。
 QList<ResourceCatalog::Dependency> requiredDependenciesOf(
-    const ResourceCatalog::VersionEntry &version);
+    const ResourceCatalog::VersionEntry &version, const QString &loader = {});
 
 /// 详情页「这一版要装的前置」那一行要展示的精简清单。
 /// 现在只隐藏 Fabric API；这是纯展示规则，不影响缺失判定和一键安装。
@@ -168,6 +172,16 @@ struct Lookup {
 QList<Lookup> missingRequiredDependencies(const ResourceCatalog::VersionEntry &version,
                                           const QSet<QString> &installedKeys,
                                           const Target &target);
+
+/// 「依赖与冲突」弹窗里的「补全依赖」要的那一批：从**已安装清单**算，不联网。
+///
+/// 只处理 @p target 那一家的条目（两家的项目号不是一套，混着拼钥匙会问错项目）；
+/// 同一项目只留一条（`requiredDependenciesOf()` 已经按项目去重，这里再按项目号收一道，
+/// 免得两个被选中的模组都声明同一个前置时发两把同钥匙的请求）。
+struct InstalledItem;
+QList<Lookup> missingRequiredDependenciesForSelected(const QList<InstalledItem> &selected,
+                                                     const QList<InstalledItem> &inventory,
+                                                     const Target &target);
 
 /// 一条已更新模组的旧版与新版信息，用于计算更新后新增的缺失必装前置。
 struct UpdatedVersionPair {
@@ -470,6 +484,8 @@ QString dependencyPromptNoteText();
 
 /// 「全部下载」（用户 要的那个"一键下载所有缺少的依赖"）。
 QString dependencyAllButtonText();
+/// 「补全依赖」（已取得全部可用前置时的主动作）。
+QString dependencyCompleteButtonText();
 
 /// 「仅下载此项」（一起下载的反面 —— 用户得能说"不"）。
 QString dependencyOnlyThisButtonText();

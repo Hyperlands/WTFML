@@ -7,6 +7,7 @@
 
 #include "AgentRedaction.hpp"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
@@ -437,6 +438,36 @@ QStringList extractMissingPaths(const QString &text, QString *lineOut, QString *
     return found;
 }
 
+/// 游戏自己报的「classpath 上有文件不存在」：`Class path entries reference missing files: a, b`。
+/// 这一句是**根因**（后面那句 `NoClassDefFoundError` 只是症状），所以单独立一条信号。
+/// 路径一律过 `normalizeMissingPath()`：只留 `libraries/...` 相对路径或纯文件名。
+QStringList extractClasspathMissingPaths(const QString &text, QString *lineOut) {
+    static const QString phrase = QStringLiteral("Class path entries reference missing files");
+    const int phraseAt = text.indexOf(phrase, 0, Qt::CaseInsensitive);
+    if (phraseAt < 0) return {};
+    int lineStart = text.lastIndexOf(QLatin1Char('\n'), phraseAt);
+    if (lineStart < 0) lineStart = 0;
+    else ++lineStart;
+    int lineEnd = text.indexOf(QLatin1Char('\n'), phraseAt);
+    if (lineEnd < 0) lineEnd = text.size();
+    const QString line = text.mid(lineStart, lineEnd - lineStart).trimmed();
+    if (lineOut != nullptr) *lineOut = line;
+    const int colon = line.indexOf(QLatin1Char(':'), phraseAt - lineStart + phrase.size());
+    if (colon < 0) return {};
+    const QString listText = line.mid(colon + 1).trimmed();
+    if (listText.isEmpty()) return {};
+    QStringList found;
+    const QStringList parts =
+        listText.split(QRegularExpression(QStringLiteral("[,;]")), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString normalized = normalizeMissingPath(part);
+        if (normalized.isEmpty() || found.contains(normalized)) continue;
+        found.append(normalized);
+        if (found.size() >= 20) break;
+    }
+    return found;
+}
+
 QJsonObject launchSignal(const QString &kind, const QString &headline,
                          const QString &exceptionType, const QStringList &missingPaths,
                          const QString &excerpt) {
@@ -451,11 +482,73 @@ QJsonObject launchSignal(const QString &kind, const QString &headline,
     };
 }
 
+/// 与「游戏能不能跑起来」无关的环境噪音：归非致命，不进 failureSummary，也不否决验证。
+/// 命中时回信号类别（`authlib_auth` / `network` / `mod_update_check` / `ping`），否则回空串。
+///
+/// @param authlibNoise 整份日志里出现过 authlib 认证失败（`Failed to fetch user properties`
+///                     或 authlib 的 401/403）。为真时 authlib 自己的异常行一并归非致命 ——
+///                     那一行常紧跟在认证失败后面，单看它就是一条 `ERROR`。
+QString nonFatalLaunchKind(const QString &line, bool authlibNoise) {
+    const QString lower = line.toLower();
+    if (lower.contains(QStringLiteral("failed to fetch user properties"))) {
+        return QStringLiteral("authlib_auth");
+    }
+    if (lower.contains(QStringLiteral("authlib"))) {
+        if (lower.contains(QStringLiteral("401")) || lower.contains(QStringLiteral("403")) ||
+            lower.contains(QStringLiteral("unauthorized")) || lower.contains(QStringLiteral("forbidden"))) {
+            return QStringLiteral("authlib_auth");
+        }
+        if (authlibNoise && lower.contains(QStringLiteral("com.mojang.authlib"))) {
+            return QStringLiteral("authlib_auth");
+        }
+    }
+    if (lower.contains(QStringLiteral("can't ping")) || lower.contains(QStringLiteral("cant ping"))) {
+        return QStringLiteral("ping");
+    }
+    static const QStringList networkMarkers{
+        QStringLiteral("unknownhostexception"), QStringLiteral("unknownhosterror"),
+        QStringLiteral("name resolution"), QStringLiteral("getaddrinfo failed"),
+        QStringLiteral("temporary failure in name resolution"),
+        QStringLiteral("sockettimeoutexception"), QStringLiteral("connecttimeoutexception"),
+        QStringLiteral("httptimeoutexception"), QStringLiteral("connect timed out"),
+        QStringLiteral("connection timed out"), QStringLiteral("read timed out"),
+        QStringLiteral("network is unreachable"), QStringLiteral("no route to host")};
+    for (const QString &marker : networkMarkers) {
+        if (lower.contains(marker)) return QStringLiteral("network");
+    }
+    static const QStringList updateMarkers{
+        QStringLiteral("failed to check for updates"), QStringLiteral("update check failed"),
+        QStringLiteral("could not check for updates"), QStringLiteral("error checking for updates"),
+        QStringLiteral("failed to fetch update"), QStringLiteral("mod update check")};
+    for (const QString &marker : updateMarkers) {
+        if (lower.contains(marker)) return QStringLiteral("mod_update_check");
+    }
+    return {};
+}
+
 }  // namespace
 
 LaunchFailureFindings launchFailureFindings(const QString &text) {
     LaunchFailureFindings result;
     if (text.trimmed().isEmpty()) return result;
+
+    // 先把环境噪音挑出去：它们既进 nonFatalSignals，也不参与下面的致命信号挑选。
+    const bool authlibNoise =
+        text.contains(QStringLiteral("Failed to fetch user properties"), Qt::CaseInsensitive) ||
+        (text.contains(QStringLiteral("authlib"), Qt::CaseInsensitive) &&
+         (text.contains(QStringLiteral("401")) || text.contains(QStringLiteral("403"))));
+    QStringList nonFatalSeen;
+    for (const QString &rawLine : text.split(QLatin1Char('\n'))) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty()) continue;
+        const QString kind = nonFatalLaunchKind(line, authlibNoise);
+        if (kind.isEmpty()) continue;
+        const QString key = kind + QLatin1Char('|') + line;
+        if (nonFatalSeen.contains(key)) continue;
+        nonFatalSeen.append(key);
+        result.nonFatalSignals.append(launchSignal(kind, line.left(240), QString(), {}, line));
+        if (result.nonFatalSignals.size() >= 4) break;
+    }
 
     QString missingLine;
     QString missingException;
@@ -474,6 +567,17 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
         result.failureSignals.append(launchSignal(QStringLiteral("missing_loader_libraries"),
                                            QStringLiteral("Invalid paths argument, contained no existing paths"),
                                            missingException, missingPaths, missingLine));
+    }
+
+    QString classpathLine;
+    const QStringList classpathMissing = extractClasspathMissingPaths(text, &classpathLine);
+    if (!classpathMissing.isEmpty()) {
+        result.failureSignals.append(launchSignal(QStringLiteral("classpath_missing"),
+                                           QStringLiteral("Class path entries reference missing files"),
+                                           QString(), classpathMissing, classpathLine));
+        if (result.summary.isEmpty()) {
+            result.summary = QStringLiteral("类路径条目缺失：%1").arg(classpathMissing.join(QStringLiteral(", ")));  // i18n-ignore
+        }
     }
 
     const ModResolutionFindings resolution = modResolutionFindings(text);
@@ -535,6 +639,8 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
         }
         if (isInfoLogLine(line)) continue;
         if (line.contains(QStringLiteral("caught an exception"), Qt::CaseInsensitive)) continue;
+        // 环境噪音不参与致命异常的挑选（已在上面归进 nonFatalSignals）。
+        if (!nonFatalLaunchKind(line, authlibNoise).isEmpty()) continue;
         QString foundType;
         const auto match = launchExceptionPattern().match(line);
         if (match.hasMatch()) {
@@ -679,6 +785,16 @@ QJsonObject integrity(const VersionIntegrity::Report &report, const InstanceFact
                        {QStringLiteral("groups"), groups}};
     if (!report.error.isEmpty()) {
         object.insert(QStringLiteral("error"), sanitizeEvidence(report.error));
+    }
+    if (report.profile.ok && report.profile.unknown) {
+        // `ok=true` 在这里只读成「没发现问题」，不是「核对过」：Fabric / Quilt 这一档
+        // `checkLoaderProfile()` 推不出坐标就记 unknown，整趟下来一个字节都没比。
+        // 模型侧不写这一句就会把「没核对」读成「档案没问题」。
+        object.insert(QStringLiteral("profileNote"),
+                      QCoreApplication::translate(
+                          "AgentDiagnosticProjection",
+                          "加载器 profile 这一趟没有核对（推不出可核对的坐标）；"
+                          "profile.ok=true 只表示没发现问题，不表示档案已核对。"));
     }
     if (evidence != nullptr) {
         Evidence item;

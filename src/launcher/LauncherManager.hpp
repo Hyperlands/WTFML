@@ -19,6 +19,7 @@
 
 #include "../settings/EffectiveJavaSettings.hpp"
 #include "../settings/GameWindowSettings.hpp"
+#include "AsciiPathAlias.hpp"
 #include "LaunchWrapper.hpp"
 #include "ProcessPriority.hpp"
 #include "QuickPlay.hpp"
@@ -55,6 +56,18 @@ struct LaunchRoots {
     QString nativesDir;
     QString jarPath;
     QString siblingJarDir;
+};
+
+/// classpath 上的一条（**只算不读盘**）。给只读诊断用：智能体的 `instance.classpath`
+/// 与任何"类路径齐不齐"的检查都读这一份，判据与真正发出去的那条命令行**同源**
+/// （`buildClasspath()`），不另写一份。
+struct ClasspathEntry {
+    /// 绝对路径（native 分隔符）—— 就是会出现在 `-cp` 上的那一个。
+    QString path;
+    /// `clientJar` / `library` / `siblingJar`：这一条是哪一类。
+    QString kind;
+    /// 给人看的名字：库的 maven 坐标，或 jar 的文件名。
+    QString label;
 };
 
 class LauncherManager : public QObject {
@@ -117,6 +130,24 @@ public:
      */
     bool checkPreLaunch(const QString &versionId, QStringList *errors = nullptr,
                         const QJsonObject &versionJson = QJsonObject()) const;
+
+    /**
+     * @brief 按当前平台规则列出这一份版本会放进 classpath 的条目（**只算不读盘**）。
+     * @param versionId 实例 id（= versions/ 下的目录名）。
+     * @param versionJson 继承链合并过的那份版本 json。
+     * @param roots 测试启动用的路径覆盖；nullptr = 普通启动（当前数据根）。
+     * @return 按 classpath 顺序、已按路径去重的条目。
+     *
+     * 判据与 `generateJvmArguments()` **是同一份**（`buildClasspath()`）：客户端 jar 走
+     * `InstanceFiles` 解析、库走 `LibraryRules::libraryAllowed` + `artifactFor().hasPath()`、
+     * 兄弟 jar 只加"真的装着主类"的那一个。诊断侧因此不会和启动侧各说各话。
+     *
+     * NOTE: 不做 Java 8 的 ASCII 别名 —— 别名里是联接/硬链接，指回同一批文件，问"在不在"
+     * 用真实路径才准。
+     */
+    QList<ClasspathEntry> classpathEntries(const QString &versionId,
+                                           const QJsonObject &versionJson,
+                                           const LaunchRoots *roots = nullptr) const;
 
     /**
      * @brief 按需把旧格式的 natives classifier 解压到该版本自己的目录。
@@ -309,6 +340,21 @@ signals:
     void gameFinished(int sessionId, int exitCode, QProcess::ExitStatus exitStatus);
 
 private:
+    /// `generateJvmArguments()` 与 `classpathEntries()` 共用的那一份拼装结果（**唯一出处**）。
+    struct ClasspathPlan {
+        QList<ClasspathEntry> entries;   ///< 按 classpath 顺序、已去重
+        QString mainClass;               ///< version.json 声明的主类（空 = 退回原版主类）
+        bool needsNativesDir = false;    ///< 有旧格式 natives classifier 要解压
+        bool useAsciiAlias = false;      ///< 这一趟走不走 Java 8 的 ASCII 别名
+        AsciiPathAlias::Paths asciiAlias;
+    };
+
+    /// 拼 classpath（客户端 jar / 库 / 兄弟 jar）并顺带算出 `needsNativesDir` 与主类。
+    /// 路径根的取法与 `generateJvmArguments()` 逐字相同。
+    ClasspathPlan buildClasspath(const QString &versionId, const QJsonObject &versionJson,
+                                 const LaunchRoots *roots, bool useAsciiAlias,
+                                 const AsciiPathAlias::Paths &asciiAlias) const;
+
     /// 一次游戏会话的内部记录（对外的快照是 GameSession）。
     struct Entry {
         GameSession info;

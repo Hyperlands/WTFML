@@ -4,6 +4,7 @@
  */
 
 #include "ServerSettingsPage.hpp"
+#include "InstanceFilesPage.hpp"
 #include "JavaRuntimeCombo.hpp"
 
 #include <QComboBox>
@@ -372,6 +373,32 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 [this](QTreeWidgetItem *, QTreeWidgetItem *) { refreshContentActions(); });
         Theme::applyViewportScrollGutter(m_contentTree);
         layout->addWidget(m_contentTree, 1);
+
+        // 模组那一类换成**和客户端文件管理同一套框架**的页（FilesOnly：一个 jar 就是一条）。
+        // 数据包仍然是上面那张表（它们按世界目录分，和这一套的行语义不同）。这一页不碰盘：
+        // 列目录 / 改名 / 删除都由 MainWindow 那一层做，页面只发路径。
+        m_contentFiles = new InstanceFilesPage();
+        m_contentFiles->setObjectName(QStringLiteral("serverContentFiles"));
+        m_contentFiles->setMode(InstanceFilesPage::Mode::FilesOnly);
+        m_contentFiles->setBatchMode(false);
+        m_contentFiles->setCanToggle(true);
+        m_contentFiles->setCanDelete(true);
+        m_contentFiles->setCanEdit(false);
+        m_contentFiles->setDetailAction(false);
+        m_contentFiles->setModMenu(false);
+        m_contentFiles->setCanFilterUpdates(false);
+        m_contentFiles->setRowIconsVisible(true);
+        m_contentFiles->setEmptyText(tr("这个文件夹里还没有文件。"));
+        m_contentFiles->hide();
+        layout->addWidget(m_contentFiles, 1);
+        connect(m_contentFiles, &InstanceFilesPage::toggleRequested, this,
+                &ServerSettingsPage::contentFileToggleRequested);
+        connect(m_contentFiles, &InstanceFilesPage::deleteRequested, this,
+                &ServerSettingsPage::contentFileDeleteRequested);
+        connect(m_contentFiles, &InstanceFilesPage::openFolderRequested, this,
+                [this](const QString &) { emit contentOpenFolderRequested(); });
+        connect(m_contentFiles, &InstanceFilesPage::activateRequested, this,
+                [this](const QString &path, bool) { emit contentFileActivateRequested(path); });
 
         {
             auto *row = new QWidget();
@@ -1323,6 +1350,12 @@ void ServerSettingsPage::setContentKind(int kindIndex) {
         item->parent()->setExpanded(true);
         m_sectionList->setCurrentItem(item);
     }
+    // 模组：客户端同款文件页；数据包：原来那张按世界分组的表。
+    const bool filesKind = kindIndex == 0;
+    if (m_contentFiles != nullptr) m_contentFiles->setVisible(filesKind);
+    if (m_contentTree != nullptr) m_contentTree->setVisible(!filesKind);
+    // 模组页的行自己带开关，底下那颗「启用 / 禁用」只对数据包那张表还有用。
+    if (m_contentToggleButton != nullptr) m_contentToggleButton->setVisible(!filesKind);
     refreshContentActions();
 }
 

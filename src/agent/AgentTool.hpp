@@ -13,6 +13,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -42,6 +43,22 @@ struct AgentToolContext {
     QString serverPath;
 };
 
+/**
+ * 工具在什么会话里能用。服务端会话（只锁了服务端）没有客户端实例，需要实例的工具在那里
+ * 永远只会回「会话尚未锁定实例」，所以不下发、硬调也当场说清。
+ */
+enum class AgentToolScope {
+    Session,          ///< 不依赖实例：artifact.*、workflow.*、启动器级查询、play.*
+    Instance,         ///< 必须有锁定的客户端实例：fs.*、mods.*、repair.*、loader.* 等
+    InstanceOrServer, ///< 客户端实例或服务端会话都能用：logs.*、crash.*、崩溃快照
+};
+
+/// 本会话的工具可用性事实。只读会话锁，**不触发自动锁定**（工具上下文那一条会锁实例）。
+struct AgentToolAvailability {
+    bool instanceLocked = false;  ///< 会话锁定了可用的客户端实例
+    bool serverSession = false;   ///< 服务端会话：只有 serverPath，没有客户端实例
+};
+
 struct AgentToolSpec {
     QString name;
     /// 用户可见的工具名（工具卡、审批卡、命令摘要）：必须按界面语言翻译，
@@ -52,6 +69,11 @@ struct AgentToolSpec {
     QString description;
     AgentRisk risk = AgentRisk::ExternalMcp;
     QJsonObject schema;
+    /// 模型常写错的参数别名 → 正名（`lines` → `lineCount`）。
+    /// 只读/联网读工具直接接受（改回正名并记进结果的 `data.argumentNotes`），写类工具照旧拒绝；
+    /// 见 `AgentToolRegistry::canonicalArguments()`。带默认成员初始化：`AgentToolSpec` 是聚合类型，
+    /// 几十处按位置初始化时不能因为多一个成员触发 `-Wmissing-field-initializers`。
+    QMap<QString, QString> argAliases{};
 };
 
 struct AgentToolResult {
@@ -120,9 +142,29 @@ public:
     static QString internalName(const QString &wire);
     static QString riskKey(AgentRisk risk);
 
+    /// 工具的作用域。登记表里没有的名字（MCP 工具）按 `Session`：拿不准就不隐藏。
+    static AgentToolScope scopeOf(const QString &internalName);
+    /// 登记表里没写作用域的内置工具名（新增工具忘了登记时给测试用），按名字排序。
+    static QStringList toolsWithoutScope();
+    /// 当前会话能不能用这个工具。只有「必须实例」的工具会在服务端会话里被隐藏：
+    /// 没锁实例的普通会话第一次调用就会自动锁定，所以那种会话什么都不隐藏。
+    static bool availableInSession(const QString &internalName,
+                                   const AgentToolAvailability &availability);
+    /// 当前会话用不了的工具，按前缀合并成 `fs.*` 这样的短名（整组都不可用才合并），按名字排序。
+    static QStringList unavailableGroups(const AgentToolAvailability &availability);
+
     /// JSON Schema 子集：type/required/properties/enum/maxLength/maximum/additionalProperties。
     static bool validateArguments(const QJsonObject &schema, const QJsonObject &arguments,
                                   QString *problem);
+    /// 同上，但知道是哪个工具：未知字段的报错额外点名「这个字段其实是哪个工具的」，
+    /// 以及本工具登记的别名（写类工具不接受别名，报错里直说正名）。
+    static bool validateArguments(const AgentToolSpec &spec, const QJsonObject &arguments,
+                                  QString *problem);
+    /// 把 `AgentToolSpec::argAliases` 里登记的别名改回正名。只有只读/联网读工具接受别名，
+    /// 写类工具原样返回（照旧由校验拒绝）。被改写的字段记进 @p notes（给模型的
+    /// `data.argumentNotes`），已经给了正名时别名丢弃并记一条。
+    static QJsonObject canonicalArguments(const AgentToolSpec &spec, const QJsonObject &arguments,
+                                          QJsonArray *notes);
 
     /// 发给模型的那一份 schema（#317 工具定义压缩）：去掉只用于本地校验的长度与下限约束
     /// （`maxLength` / `minLength`、值为 0 或 1 的 `minimum`、值为 1 的 `minItems`）。

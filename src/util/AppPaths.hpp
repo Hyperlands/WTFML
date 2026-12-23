@@ -185,6 +185,12 @@ inline QString launcherCacheDir() {
     return launcherCacheDirFor(minecraftDir());
 }
 
+/// Mojang 版本总清单的本地副本：`<当前游戏目录>/versions/.wtfml/cache/version-manifest.json`。
+/// 只缓存整份清单，不把它混进实例目录。启动时先读上一份可用清单，联网扫描成功后原子替换。
+inline QString versionManifestCachePath() {
+    return launcherCacheDir() + QStringLiteral("/version-manifest.json");
+}
+
 /// 启动器日志目录：`<exe>/WTFML/logs`（旧夹具 `<当前游戏目录>/logs`）。游戏自己的日志在
 /// 实例目录的 `logs/` 下（游戏以 `--gameDir versions/<id>` 启动），不写到这里。
 inline QString launcherLogDir() {
@@ -415,6 +421,25 @@ inline QString previewResourcesDir() {
 ///
 /// NOTE: 挂在当前游戏目录的启动器数据根下，不挂 %APPDATA%：整份游戏目录拷走时缓存
 /// 跟着走。设置页可清除这一目录；过期或损坏的条目由 ResourceStore 单独更新。
+/// 下载内容的**内容寻址缓存**：`<cache>/objects/<sha1>`。下载前命中就直接落盘，
+/// 装第二个实例时不重复下载；下载成功后写回（见 VersionManager 那一批的收尾）。
+inline QString downloadObjectCacheDir() {
+    return launcherCacheDir() + QStringLiteral("/objects");
+}
+
+/// `sha1` 小写 40 位时给出缓存文件路径；其它形式（空 / 不合法）回空串。
+inline QString downloadObjectCachePath(const QString &sha1) {
+    const QString key = sha1.trimmed().toLower();
+    if (key.size() != 40) return QString();
+    for (const QChar c : key) {
+        if (!((c >= QLatin1Char('0') && c <= QLatin1Char('9')) ||
+              (c >= QLatin1Char('a') && c <= QLatin1Char('f')))) {
+            return QString();
+        }
+    }
+    return downloadObjectCacheDir() + QLatin1Char('/') + key;
+}
+
 inline QString iconCacheDir() {
     return launcherCacheDir() + QStringLiteral("/icons");
 }

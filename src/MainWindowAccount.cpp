@@ -309,7 +309,8 @@ void MainWindow::onAccountAuthlibLoginRequested() {
                         }
                         m_authlibResolved = server;
                         m_authlibResolvedInput = serverInput;
-                        m_authlibPrompt->setConfirmation(server.serverName, server.apiRoot);
+                        m_authlibPrompt->setConfirmation(server.serverName, server.apiRoot,
+                                                         server.antiFeaturesEnabled);
                         return;
                     }
                     m_authlibPrompt->setBusy(true, tr("正在登录…"));

@@ -33,6 +33,7 @@
 #include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentSkillToolEngine.hpp"
+#include "agent/AgentOperationReportTools.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "agent/McpTypes.hpp"
 
@@ -155,6 +156,10 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_workflowEngine->setInstanceNameProvider([this] { return m_session.meta.instanceLock.name; });
     // #317 E1：按需加载的内置 skill（`skill.load`）。只读，不走审批。
     m_skillTools = new AgentSkillToolEngine;
+    // 操作报告（升级失败、导入、迁移的原因报告）在启动器数据目录里：不需要实例锁，
+    // 报告 id 是唯一入口，路径只由 `OperationReport::reportPath()` 拼。
+    m_operationReportTools = new AgentOperationReportTools(
+        &m_artifacts, [this] { return m_session.meta.id; });
     // Stage 2A：MCP。确认闸在 McpTrustStore，生命周期在 McpManager；这里的引擎只管
     // 逐次审批与异步交付。配置读不出来就当作没有服务器，不阻断其它功能。
     QString mcpProblem;
@@ -182,6 +187,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->addEngine(m_modTools);
     m_compositeEngine->addEngine(m_workflowEngine);
     m_compositeEngine->addEngine(m_skillTools);
+    m_compositeEngine->addEngine(m_operationReportTools);
     m_compositeEngine->addEngine(m_mcpTools);
     m_compositeEngine->addEngine(m_webTools);
     m_compositeEngine->addEngine(m_commandTools);
@@ -189,8 +195,15 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->setWorkflow(&m_workflow);
     m_compositeEngine->setStrictEgress(AgentSettings::strictEgress());
     m_compositeEngine->setPermissionMode(m_permissionMode);
+    m_compositeEngine->setAvailabilityProvider([this] { return toolAvailability(); });
     m_playTools->setStrictEgress(AgentSettings::strictEgress());
     m_playTools->setPermissionMode(m_permissionMode);
+    // 平台查询的会话放行按会话记：会话换了就得重新确认。
+    m_playTools->setSessionKeyProvider([this] { return m_session.meta.id; });
+    // `play.instances` 默认那档要点名会话锁定的实例：现查会话，不留副本。
+    m_playTools->setLockedInstanceIdProvider([this] {
+        return m_session.meta.instanceLock.clientId();
+    });
     // #317：Auto-safe 授权器由权限档驱动（auto / full 常开，继续负责事务绑定与 audit.json 审计）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
     // 事务工具读同一份授权：开关状态只有一个来源，验证失败自动回滚也看它。
@@ -206,6 +219,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_execution = new AgentExecutionController();
     m_execution->setEngine(m_compositeEngine);
     m_execution->setWorkflow(&m_workflow);
+    // 权限档（#B3）：只读工具的追加预算申请在「自动审批」/「完全访问」下自动放行。
+    m_execution->setPermissionMode(m_permissionMode);
     m_execution->onCrashDetected = [this](const QString &crashKey, bool isNew) {
         onCrashDetectedInSession(crashKey, isNew);
     };
@@ -285,6 +300,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
         // 失败收尾前先把手里的正文刷进会话，再走原来的失败处理。
         flushAssistantUpdate();
+        noteUnfinishedIncident();
         m_session.pendingApproval = {};
         if (m_page != nullptr) {
             setPageStreaming(false);
@@ -312,6 +328,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         m_streamPending = {};
         upsertAssistant(message);
         m_session.pendingApproval = {};
+        noteUnfinishedIncident();
         m_saveTimer->stop();
         flushSave(true);
         if (m_page != nullptr) {
@@ -443,6 +460,14 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 flushSave(true);
                 showPageApproval(m_session.pendingApproval);
             });
+    // 同一批里被上一张合并卡盖住的只读调用：审计逐条记下放行来源。
+    connect(m_loop, &AgentLoop::batchApprovalApplied, this,
+            [this](const Agent::ToolCall &call, const QString &approvalId) {
+                AgentSessionLog::append(
+                    m_session.meta.id, QStringLiteral("approval"),
+                    QStringLiteral("batch-auto id=%1 approvalId=%2 tool=%3 source=batch-card")
+                        .arg(call.id, approvalId, AgentToolRegistry::internalName(call.name)));
+            });
 
     loadInitialSession();
     syncAutoSafeForPermissionMode();
@@ -463,6 +488,7 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::stopRequested, this, &AgentController::onStop);
     connect(m_page, &AgentPage::settingsRequested, this, &AgentController::openSettings);
     connect(m_page, &AgentPage::retryRequested, this, &AgentController::onRetry);
+    connect(m_page, &AgentPage::continueRequested, this, &AgentController::onContinue);
     connect(m_page, &AgentPage::sessionRenameRequested, this, &AgentController::onRename);
     connect(m_page, &AgentPage::sessionPinRequested, this, &AgentController::onPin);
     connect(m_page, &AgentPage::sessionDeleteRequested, this, &AgentController::onDelete);
@@ -659,6 +685,8 @@ void AgentController::shutdown() {
         m_workflowEngine = nullptr;
         delete m_skillTools;
         m_skillTools = nullptr;
+        delete m_operationReportTools;
+        m_operationReportTools = nullptr;
         delete m_mcpTools;
         m_mcpTools = nullptr;
         delete m_webTools;

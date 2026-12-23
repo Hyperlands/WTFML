@@ -198,6 +198,15 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_backup->setForegroundRole(QPalette::PlaceholderText);
     m_backup->setFont(Theme::textFont(m_backup->font(), Theme::TextRole::Caption));
     layout->addWidget(m_backup);
+    // 平台查询发出去的是什么（只发标识）+ 本批合并卡的条数；没有就整行收起。
+    m_note = new QLabel(this);
+    m_note->setObjectName(QStringLiteral("agentApprovalNote"));
+    m_note->setWordWrap(true);
+    m_note->setTextFormat(Qt::PlainText);
+    m_note->setForegroundRole(QPalette::PlaceholderText);
+    m_note->setFont(Theme::textFont(m_note->font(), Theme::TextRole::Caption));
+    m_note->hide();
+    layout->addWidget(m_note);
     m_egress = new QLabel(this);
     m_egress->setObjectName(QStringLiteral("agentApprovalEgress"));
     m_egress->setWordWrap(true);
@@ -276,6 +285,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
         m_steps->hide();
         updatePreviewHeight();
         m_backup->hide();
+        m_note->hide();
         m_elevation->hide();
         m_sessionAllow->hide();
         return;
@@ -304,6 +314,17 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     const QString backup = request.value(QStringLiteral("backupHint")).toString();
     m_backup->setText(backup);
     m_backup->setVisible(!backup.isEmpty());
+    // 平台查询卡写清发出去的是什么；合并卡写清批准后本批还盖住几条。
+    QStringList notes;
+    const QString platformNote = request.value(QStringLiteral("platformNote")).toString();
+    if (!platformNote.isEmpty()) notes << platformNote;
+    const int batchCount = request.value(QStringLiteral("batch"))
+                               .toObject()
+                               .value(QStringLiteral("count"))
+                               .toInt(0);
+    if (batchCount > 1) notes << tr("本批共 %1 条只读调用，批准后一起放行。").arg(batchCount);
+    m_note->setText(notes.join(QLatin1Char('\n')));
+    m_note->setVisible(!notes.isEmpty());
     const QJsonObject egress = request.value(QStringLiteral("egress")).toObject();
     // 外发行只在这一步真有内容离开本机时显示；下面这些 kind 什么都不发出本机，整行不显示。
     static const QStringList localKinds{QStringLiteral("local"), QStringLiteral("workflow-plan")};
@@ -329,6 +350,10 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
         m_elevation->setStyleSheet(
             QStringLiteral("color: %1;").arg(Theme::textTone(tokens.warnInk, tokens.warn).name()));
     }
+    m_sessionAllow->setText(request.value(QStringLiteral("approvalTier")).toString() ==
+                                    QStringLiteral("platform_query")
+                                ? tr("本会话允许平台查询")
+                                : tr("本会话允许此来源"));
     m_sessionAllow->setVisible(
         request.value(QStringLiteral("sessionAllowAvailable")).toBool(false));
 }
@@ -367,6 +392,9 @@ void AgentApprovalCard::setPlanSteps(const QJsonArray &steps, const QJsonArray &
         QString reason = step.value(QStringLiteral("reason")).toString();
         if (step.value(QStringLiteral("verify")).toBool())
             reason += QCoreApplication::translate("AgentWorkflow", "（验证步）");
+        // 每步的回退方式（模型写的 `rollback`）：批准之前就能看到这一步怎么撤。
+        const QString rollback = step.value(QStringLiteral("rollback")).toString();
+        if (!rollback.isEmpty()) reason += tr("（回退：%1）").arg(rollback);
         auto *text = new QLabel(reason, row);
         text->setObjectName(QStringLiteral("agentApprovalStepReason"));
         text->setTextFormat(Qt::PlainText);

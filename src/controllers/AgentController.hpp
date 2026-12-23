@@ -58,6 +58,7 @@ class AgentModToolEngine;
 class AgentPlayHost;
 class AgentPlayToolEngine;
 class AgentSkillToolEngine;
+class AgentOperationReportTools;
 class AgentPage;
 class AgentSettingsPage;
 class AgentModelClient;
@@ -132,6 +133,9 @@ public:
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
     /// @param instanceId 出问题的实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
     bool askAboutMissingFiles(const QString &context, const QString &instanceId = QString());
+
+    /// 实例升级失败提示上的「询问智能体」：锁定实例，带上升级阶段和失败原因开工。
+    bool askAboutUpgradeFailure(const QString &context, const QString &instanceId = QString());
 
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
@@ -287,6 +291,10 @@ private:
     void showImageProbeBlocked(const QString &reason) const;
     void onStop();
     void onRetry(const QString &messageId);
+    /// 流中断后点「继续」：已收到的正文留在历史里当断点，再发一轮要模型接着写。
+    void onContinue(const QString &messageId);
+    /// 轮次收尾时把「还开着事务」落盘：恢复说明留给下一条消息，会话列表标「未收尾」。
+    void noteUnfinishedIncident();
     void onRename(const QString &sessionId, const QString &title);
     void onPin(const QString &sessionId, bool pinned);
     void onDelete(const QString &sessionId);
@@ -402,6 +410,9 @@ private:
     QString resumeBriefing() const;
     /// 已经在办的事务 id 与它登记的工作区，从 `AgentRepairTransactionStore` 现查（不用状态副本）。
     QPair<QString, QString> liveTransaction() const;
+    /// 孤儿事务给模型的一行提示（别的会话留下的活动事务，或工作区登记已失效的那一个）；
+    /// 固定英文，只进用户消息的 `modelContext`。没有就回空串。
+    QString orphanTransactionNotice() const;
     /// 本处置的事务 {transactionId, workspaceId}：任务状态里那个 id，active 且实例对得上才回值。
     QPair<QString, QString> incidentTransaction() const;
     /// 压缩时刻注入摘要前缀的程序状态块（#300）：实例、事务、计划、写入流水、证据与封口签名。
@@ -414,6 +425,8 @@ private:
     /// 「思考强度」那颗胶囊：当前模型支持推理时才给 low/medium/high 三档。
     void refreshReasoningUi();
     AgentToolContext toolContext(QString *problem);
+    /// 本会话的工具可用性：无副作用（不触发自动锁定），只读会话锁。工具表下发与派发前都现算。
+    AgentToolAvailability toolAvailability() const;
     void updateInstanceChip();
     void showToolCardsFromHistory();
     QList<AgentView::ToolCard> toolCardsFromHistory() const;
@@ -431,6 +444,8 @@ private:
     AgentWorkflowEngine *m_workflowEngine = nullptr;
     /// #317 E1：按需加载的内置 skill（`skill.load`）。
     AgentSkillToolEngine *m_skillTools = nullptr;
+    /// 操作报告只读工具（`operations.list` / `operations.report`）：不需要实例锁。
+    AgentOperationReportTools *m_operationReportTools = nullptr;
     AgentLauncherTools *m_launcherTools = nullptr;
     AgentTestLaunchToolEngine *m_testLaunchTools = nullptr;
     AgentRepairToolEngine *m_repairTools = nullptr;

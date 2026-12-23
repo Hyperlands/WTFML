@@ -66,7 +66,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
     list.append(make(
         QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "智能体"),
         QCoreApplication::translate("AgentSkill", "主入口：全部内置工具，写操作按权限档审批，多步修复可先提交计划一次批准。"),
-        QStringLiteral("core"), allTools(), false, false, 12));
+        QStringLiteral("core"), allTools(), false, false, 13));
     return list;
 }
 

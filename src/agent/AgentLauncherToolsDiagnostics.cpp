@@ -141,124 +141,99 @@ const AgentHostLogSource *pickLogSource(const QList<AgentHostLogSource> &sources
     return nullptr;
 }
 
-QStringList missingPathNames(const QStringList &paths) {
-    QStringList names;
-    for (const QString &path : paths) {
-        QString name = path;
-        if (name.contains(QLatin1Char('/'))) name = QFileInfo(name).fileName();
-        if (!name.isEmpty() && !names.contains(name)) names.append(name);
-    }
-    return names;
-}
-
-struct LaunchFailureFinding {
-    QString summary;
-    QJsonArray failureSignals;
+/// 报告里点到的实例 id：只认路径末两段 `versions/<id>`（`--gameDir` 后面那条）或正文里的
+/// `versions/<id>`，按出现顺序去重。盘符、用户名与上层目录都不回显。
+/// `authoritative` 为 false 表示这份报告属于哪个实例**认不出** —— 认不出不等于「属于别的实例」，
+/// 调用方照旧按锁定实例处理。三种认不出的情形：
+/// - `--gameDir` 后面不是 `…/versions/<id>`：Java 8 的 ASCII 别名指向
+///   `versions/.wtfml/cache/ascii/<哈希>/game`，不是实例目录；
+/// - 线索落在启动器自己的内部目录（`versions/.wtfml/…` 底下的别名与智能体工作区）；
+/// - 正文里的 id 被空格截断（实例名允许带空格，`My Pack` 只读到 `My`）。
+struct ReportInstanceEvidence {
+    QStringList ids;
+    bool authoritative = false;
 };
 
-/// 启动日志里的失败信号：缺失核心库优先，其次首条异常/错误行。只产出脱敏摘要。
-LaunchFailureFinding launchFailureFinding(const QString &logText) {
-    LaunchFailureFinding out;
-    if (logText.trimmed().isEmpty()) return out;
-    const AgentCrashSnapshot::Parsed parsed = AgentCrashSnapshot::parse(logText);
-    if (!parsed.missingPaths.isEmpty()) {
-        const QStringList names = missingPathNames(parsed.missingPaths);
-        out.summary = QCoreApplication::translate("AgentLauncherTools", "核心库缺失：%1")
-                          .arg(names.join(QStringLiteral(", ")));
-        QJsonArray missing;
-        for (const QString &path : parsed.missingPaths) missing.append(path);
-        out.failureSignals.append(QJsonObject{
-            {QStringLiteral("kind"), QStringLiteral("missing_loader_libraries")},
-            {QStringLiteral("headline"), out.summary},
-            {QStringLiteral("exceptionType"), QString()},
-            {QStringLiteral("missingPaths"), missing},
-            {QStringLiteral("excerpt"), out.summary}});
-        return out;
+/// 路径末两段是不是 `versions/<id>`；是就给出 id。`.` 开头的是启动器内部目录，不算实例。
+bool instanceIdFromPathTail(const QString &path, QString *id) {
+    QString trimmed = path.trimmed();
+    while (trimmed.endsWith(QLatin1Char('/')) && trimmed.size() > 1) trimmed.chop(1);
+    const QStringList parts = trimmed.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.size() < 2) return false;
+    if (parts.at(parts.size() - 2).compare(QStringLiteral("versions"), Qt::CaseInsensitive) != 0) {
+        return false;
     }
-    static const QRegularExpression exceptionPattern(
-        QStringLiteral(R"(\b([A-Za-z_$][\w$]*(?:\.[\w$]+)+(?:Exception|Error|Throwable|Failure))\b)"));
-    QString exceptionType;
-    QString excerpt;
-    const QStringList lines = logText.split(QLatin1Char('\n'));
-    for (const QString &raw : lines) {
-        const QString line = raw.trimmed();
-        if (line.isEmpty()) continue;
-        const bool infoLine = line.contains(QStringLiteral("[main/INFO]")) ||
-                              line.contains(QStringLiteral("/INFO]"));
-        const auto match = exceptionPattern.match(line);
-        if (match.hasMatch() && !infoLine) {
-            exceptionType = match.captured(1);
-            excerpt = line;
-            break;
-        }
-    }
-    if (excerpt.isEmpty()) {
-        for (const QString &raw : lines) {
-            const QString line = raw.trimmed();
-            if (line.contains(QStringLiteral("ERROR"), Qt::CaseInsensitive) ||
-                line.contains(QStringLiteral("FATAL"), Qt::CaseInsensitive)) {
-                excerpt = line;
-                break;
-            }
-        }
-    }
-    if (excerpt.isEmpty()) return out;
-    excerpt = AgentDiagnosticProjection::scrubLogText(excerpt).left(400);
-    out.summary = excerpt;
-    out.failureSignals.append(QJsonObject{
-        {QStringLiteral("kind"),
-         exceptionType.isEmpty() ? QStringLiteral("other") : QStringLiteral("exception")},
-        {QStringLiteral("headline"), out.summary},
-        {QStringLiteral("exceptionType"), exceptionType},
-        {QStringLiteral("missingPaths"), QJsonArray{}},
-        {QStringLiteral("excerpt"), excerpt}});
-    return out;
+    const QString last = parts.constLast();
+    if (last.startsWith(QLatin1Char('.'))) return false;
+    if (id != nullptr) *id = last;
+    return true;
 }
 
-bool reportInstanceMismatch(const QString &text, const QString &instanceId) {
-    if (instanceId.trimmed().isEmpty() || text.trimmed().isEmpty()) return false;
+ReportInstanceEvidence reportInstanceEvidence(const QString &text) {
+    ReportInstanceEvidence evidence;
+    if (text.trimmed().isEmpty()) return evidence;
     QString normalized = text;
     normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    QSet<QString> foundIds;
-    const auto addPathId = [&foundIds](QString path) {
-        path = path.trimmed();
-        while (path.endsWith(QLatin1Char('/')) && path.size() > 1) path.chop(1);
-        if (path.isEmpty()) return;
-        static const QRegularExpression versionsPattern(
-            QStringLiteral(R"(?:^|/)versions/([^/\s"']+))"));
-        const auto match = versionsPattern.match(path);
-        if (match.hasMatch()) {
-            foundIds.insert(match.captured(1));
-            return;
+    const auto addId = [&evidence](const QString &id) {
+        const QString trimmed = id.trimmed();
+        if (trimmed.isEmpty()) return;
+        for (const QString &existing : evidence.ids) {
+            if (existing.compare(trimmed, Qt::CaseInsensitive) == 0) return;
         }
-        const QStringList parts = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-        if (!parts.isEmpty()) foundIds.insert(parts.constLast());
+        evidence.ids.append(trimmed);
     };
+    // 1) `--gameDir` 后面那条路径：报告自己的现场，认得出就算数；认不出就整份存疑。
+    bool gameDirResolved = false;
+    bool gameDirUnresolved = false;
     static const QRegularExpression gameDirPattern(
         QStringLiteral("--gameDir\\s+(?:\"([^\"]+)\"|'([^']+)'|([^\\s]+))"),
         QRegularExpression::CaseInsensitiveOption);
     auto gameDirMatches = gameDirPattern.globalMatch(normalized);
     while (gameDirMatches.hasNext()) {
         const auto match = gameDirMatches.next();
+        QString path;
         for (int i = 1; i <= 3; ++i) {
             if (!match.captured(i).isEmpty()) {
-                addPathId(match.captured(i));
+                path = match.captured(i);
                 break;
             }
         }
+        QString id;
+        if (instanceIdFromPathTail(path, &id)) {
+            addId(id);
+            gameDirResolved = true;
+        } else {
+            gameDirUnresolved = true;
+        }
     }
+    // 2) 正文里的 `versions/<id>`：id 后面紧跟路径分隔符、引号或文本结束时才算读全；
+    //    被空格截断的（实例名带空格）记成认不出，不拿半个 id 去判「属于别的实例」。
+    bool textAmbiguous = false;
     static const QRegularExpression versionsInText(
         QStringLiteral(R"((?:^|/)versions/([^/\s"']+))"), QRegularExpression::CaseInsensitiveOption);
     auto versionMatches = versionsInText.globalMatch(normalized);
     while (versionMatches.hasNext()) {
         const auto match = versionMatches.next();
-        if (!match.captured(1).isEmpty()) foundIds.insert(match.captured(1));
+        const QString id = match.captured(1);
+        if (id.isEmpty() || id.startsWith(QLatin1Char('.'))) continue;
+        const int end = match.capturedEnd(1);
+        const bool readWhole = end >= normalized.size() ||
+                               QStringLiteral("/\"'").contains(normalized.at(end));
+        if (!readWhole) {
+            textAmbiguous = true;
+            continue;
+        }
+        addId(id);
     }
-    if (foundIds.isEmpty()) return false;
-    for (const QString &id : foundIds) {
-        if (id.compare(instanceId, Qt::CaseInsensitive) == 0) return false;
-    }
-    return true;
+    evidence.authoritative =
+        !evidence.ids.isEmpty() && !gameDirUnresolved && (gameDirResolved || !textAmbiguous);
+    return evidence;
+}
+
+/// 报告距今多少小时（一位小数）；修改时间拿不到时由调用方给 null。
+double reportAgeHours(const QDateTime &modifiedAt) {
+    const qint64 seconds = modifiedAt.toUTC().secsTo(QDateTime::currentDateTimeUtc());
+    return double(qMax<qint64>(0, seconds) * 10 / 3600) / 10.0;
 }
 
 /// @p reportId 为空 = 最新一份；非空时只认真实存在的文件名（不做路径拼接）。
@@ -494,6 +469,10 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
     }
     const QString scrubbed = AgentDiagnosticProjection::scrubLogText(text);
     const AgentRedaction::Result redacted = AgentRedaction::redact(scrubbed);
+    // 与崩溃快照、验证结果同一份 A6 分类：致命信号进 failureSignals，authlib 401 / DNS /
+    // 更新检查这类环境噪音只进 nonFatalSignals，不当本次失败。
+    const AgentDiagnosticProjection::LaunchFailureFindings findings =
+        AgentDiagnosticProjection::launchFailureFindings(redacted.text);
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("log"), sourceLabel,
                 QStringLiteral("Last %2 line(s) of %1").arg(sourceLabel).arg(bounded),
@@ -504,6 +483,9 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
                            {QStringLiteral("lines"), bounded},
                            {QStringLiteral("content"), redacted.text},
                            {QStringLiteral("redactionHits"), redacted.hits},
+                           {QStringLiteral("failureSummary"), findings.summary},
+                           {QStringLiteral("failureSignals"), findings.failureSignals},
+                           {QStringLiteral("nonFatalSignals"), findings.nonFatalSignals},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志结尾：%1（%2 行）").arg(sourceLabel).arg(bounded);
     return deliverRead(context, call, AgentEgressPolicy::Kind::Log, sourceLabel, redacted.text,
@@ -610,6 +592,11 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
     options.before = call.arguments.value(QStringLiteral("before")).toInt(0);
     options.after = call.arguments.value(QStringLiteral("after")).toInt(0);
     options.maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(50);
+    options.maxChars = qBound(kLogSearchCharsMin,
+                              call.arguments.value(QStringLiteral("maxChars"))
+                                  .toInt(kLogSearchCharsMax),
+                              kLogSearchCharsMax);
+    options.countOnly = call.arguments.value(QStringLiteral("countOnly")).toBool(false);
 
     AgentLogIndex::SearchResult found;
     const AgentHostLogSource *source = nullptr;
@@ -647,6 +634,7 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
     int redactionHits = 0;
     QJsonArray matches;
     QString preview;
+    // countOnly：只要命中总数，正文与上下文都不收（`found.matches` 本来就是空的）。
     for (const AgentLogIndex::Match &match : found.matches) {
         QJsonArray contextLines;
         for (const AgentLogIndex::Line &line : match.context) {
@@ -673,6 +661,8 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
         {QStringLiteral("totalMatches"), found.totalMatches},
         {QStringLiteral("returned"), int(found.matches.size())},
         {QStringLiteral("maxMatches"), options.maxMatches},
+        {QStringLiteral("maxChars"), options.maxChars},
+        {QStringLiteral("countOnly"), options.countOnly},
         {QStringLiteral("bytes"), double(found.bytes)},
         {QStringLiteral("scannedLines"), found.scannedLines},
         {QStringLiteral("truncated"), found.truncated},
@@ -680,9 +670,13 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
         {QStringLiteral("redactionHits"), redactionHits},
         {QStringLiteral("matches"), matches},
         {QStringLiteral("evidence"), evidenceJson(evidence)}};
-    const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志搜索：命中 %1 处（返回 %2 处）")
-                                .arg(found.totalMatches)
-                                .arg(found.matches.size());
+    const QString summary =
+        options.countOnly
+            ? QCoreApplication::translate("AgentLauncherTools", "日志搜索：命中 %1 处（只计数）")
+                  .arg(found.totalMatches)
+            : QCoreApplication::translate("AgentLauncherTools", "日志搜索：命中 %1 处（返回 %2 处）")
+                  .arg(found.totalMatches)
+                  .arg(found.matches.size());
     return deliverRead(context, call, AgentEgressPolicy::Kind::Log, source->label, preview,
                        QCoreApplication::translate("AgentLauncherTools", "搜索日志"), summary,
                        AgentRedaction::preview(preview, 4000), data);
@@ -726,10 +720,14 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
                            QCoreApplication::translate("AgentLauncherTools", "startLine 从 1 开始。"),
                            QStringLiteral("invalid_arguments"));
     }
-    const int lineCount =
-        call.arguments.value(QStringLiteral("lineCount")).toInt(kLogRangeLinesDefault);
+    const int lineCount = qBound(1, call.arguments.value(QStringLiteral("lineCount"))
+                                        .toInt(kLogRangeLinesDefault),
+                                 AgentLogIndex::maxLinesLimit());
+    // 字符预算的上限跟着索引走（256 KB）：schema 与 handler 两边都不再夹在默认值上，
+    // 默认值仍是 4096 —— 模型不写就一页 4 KB，写了就能一次读完。
     const int charBudget = qBound(1, call.arguments.value(QStringLiteral("maxChars"))
-                                         .toInt(kLogRangeCharsDefault), kLogRangeCharsDefault);
+                                         .toInt(kLogRangeCharsDefault),
+                                  AgentLogIndex::maxCharsLimit());
     AgentLogIndex::LineRange range;
     if (!AgentLogIndex::readRange(source->path, startLine, lineCount, charBudget, &range, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
@@ -758,6 +756,25 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
         range.nextStartLine > 0 && range.nextStartLine <= range.totalLines
             ? QJsonValue(range.nextStartLine)
             : QJsonValue(QJsonValue::Null);
+    // 这次为什么停：模型靠它分清「预算不够」与「已经读完」，不用再靠 truncated 猜。
+    QString truncatedBy = QStringLiteral("line_count");
+    if (range.stop == AgentLogIndex::LineRange::Stop::CharBudget) {
+        truncatedBy = QStringLiteral("char_budget");
+    } else if (range.stop == AgentLogIndex::LineRange::Stop::EndOfFile) {
+        truncatedBy = QStringLiteral("eof");
+    }
+    // 还有下一页时直接给出续读参数：字符预算卡住的那一页把预算翻四倍（不超索引上限）。
+    const QJsonValue suggestedNext =
+        range.nextStartLine > 0 && range.nextStartLine <= range.totalLines
+            ? QJsonValue(QJsonObject{
+                  {QStringLiteral("startLine"), range.nextStartLine},
+                  {QStringLiteral("lineCount"), lineCount},
+                  {QStringLiteral("maxChars"),
+                   range.stop == AgentLogIndex::LineRange::Stop::CharBudget
+                       ? qMin(AgentLogIndex::maxCharsLimit(),
+                              qMax(charBudget * 4, kLogRangeCharsDefault))
+                       : charBudget}})
+            : QJsonValue(QJsonValue::Null);
     const QJsonObject data{
         {QStringLiteral("source"), source->label},
         {QStringLiteral("resolvedSource"), source->key},
@@ -765,6 +782,8 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
         {QStringLiteral("firstLine"), range.firstLine},
         {QStringLiteral("lastLine"), range.lastLine},
         {QStringLiteral("nextStartLine"), nextStartLine},
+        {QStringLiteral("truncatedBy"), truncatedBy},
+        {QStringLiteral("suggestedNext"), suggestedNext},
         {QStringLiteral("indexComplete"), range.indexComplete},
         {QStringLiteral("totalLines"), range.totalLines},
         {QStringLiteral("truncated"), range.truncated},
@@ -848,6 +867,29 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     QStringList staleReasons;
     QJsonObject latestLaunch;
     QString analysisText = text;
+    QString currentLaunchText;
+    // 报告属于哪个实例：读得到 id 且没有一个等于锁定实例，这份报告就不是本次现场。
+    // 不看最近一次启动记录在不在 —— 记录丢了也照样认得出「报告是别的实例的」。
+    // 报告里顺带提到别的实例时，报的仍是它所属的那一个：命中锁定实例就报锁定实例的 id。
+    // 认不出（ASCII 别名、内部目录、id 被空格截断）时既不报 id 也不判成别的实例。
+    const ReportInstanceEvidence instanceEvidence = reportInstanceEvidence(text);
+    QString reportInstanceId;
+    bool matchesLockedInstance = true;
+    if (!instanceEvidence.ids.isEmpty()) {
+        bool matched = false;
+        for (const QString &id : instanceEvidence.ids) {
+            if (!context.instanceId.isEmpty() &&
+                id.compare(context.instanceId, Qt::CaseInsensitive) == 0) {
+                matched = true;
+                reportInstanceId = id;
+                break;
+            }
+        }
+        if (!matched && instanceEvidence.authoritative) {
+            reportInstanceId = instanceEvidence.ids.constFirst();
+            matchesLockedInstance = context.instanceId.isEmpty();
+        }
+    }
     if (context.serverPath.isEmpty()) {
         LaunchHistory::Record latestRecord;
         const QList<LaunchHistory::Record> records =
@@ -863,19 +905,25 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                 latestRecord.startedAt > sourceModifiedAt) {
                 staleReasons.append(QStringLiteral("latest_launch_newer_than_report"));
             }
-            if (reportInstanceMismatch(text, context.instanceId)) {
-                staleReasons.append(QStringLiteral("report_game_dir_mismatch"));
-            }
         }
-        if (!staleReasons.isEmpty() && latestRecord.isValid()) {
+        if (!matchesLockedInstance) {
+            staleReasons.append(QStringLiteral("report_game_dir_mismatch"));
+        }
+        if (!staleReasons.isEmpty()) {
+            // 启动记录丢了也照样给最新启动日志的结论（startedAt 为 null、退出码未知）：
+            // 报告不属于本实例时正是靠这份日志定位，光等启动记录会把路堵死。
             latestLaunch = QJsonObject{
                 {QStringLiteral("startedAt"),
-                 latestRecord.startedAt.toUTC().toString(Qt::ISODate)},
-                {QStringLiteral("exitCode"), latestRecord.exitCode},
-                {QStringLiteral("exitCodeKnown"), latestRecord.exitCode != -1},
+                 latestRecord.isValid()
+                     ? QJsonValue(latestRecord.startedAt.toUTC().toString(Qt::ISODate))
+                     : QJsonValue(QJsonValue::Null)},
+                {QStringLiteral("exitCode"), latestRecord.isValid() ? latestRecord.exitCode : -1},
+                {QStringLiteral("exitCodeKnown"),
+                 latestRecord.isValid() && latestRecord.exitCode != -1},
                 {QStringLiteral("logSource"), QString()},
                 {QStringLiteral("summary"), QString()},
-                {QStringLiteral("failureSignals"), QJsonArray{}}};
+                {QStringLiteral("failureSignals"), QJsonArray{}},
+                {QStringLiteral("nonFatalSignals"), QJsonArray{}}};
             QList<AgentHostLogSource> sources;
             if (m_host->logSources(context.instanceId, &sources, &problem)) {
                 const AgentHostLogSource *launcher = pickLogSource(sources, "launcher");
@@ -886,11 +934,17 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                     if (readTailCapped(launcher->path, kSnapshotLogTailBytes, &launcherText,
                                        &launcherBytes, &launcherTruncated)) {
                         latestLaunch.insert(QStringLiteral("logSource"), launcher->key);
-                        const LaunchFailureFinding finding = launchFailureFinding(launcherText);
+                        currentLaunchText = launcherText;
+                        // 与 logs.tail、repair.verify 同一份 A6 分类：authlib 401 / DNS /
+                        // 更新检查这类环境噪音只进 nonFatalSignals，不当本次失败。
+                        const AgentDiagnosticProjection::LaunchFailureFindings finding =
+                            AgentDiagnosticProjection::launchFailureFindings(launcherText);
+                        latestLaunch.insert(QStringLiteral("failureSignals"),
+                                             finding.failureSignals);
+                        latestLaunch.insert(QStringLiteral("nonFatalSignals"),
+                                             finding.nonFatalSignals);
                         if (!finding.summary.isEmpty()) {
                             latestLaunch.insert(QStringLiteral("summary"), finding.summary);
-                            latestLaunch.insert(QStringLiteral("failureSignals"),
-                                                 finding.failureSignals);
                             analysisText = text + QLatin1Char('\n') + launcherText;
                         }
                     }
@@ -922,6 +976,8 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     input.reportId = reportId;
     input.sourceModifiedAt = sourceModifiedAt;
     input.bytes = bytes;
+    input.reportStale = !staleReasons.isEmpty();
+    input.currentLaunchText = currentLaunchText;
     for (const AgentCrashSnapshot::ModEntry &entry : input.parsed.modList) {
         input.modVersions.insert(entry.modId.toLower(), entry.version);
     }
@@ -974,10 +1030,33 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                 sourceModifiedAt.isValid()
                     ? sourceModifiedAt.toUTC().toString(Qt::ISODate)
                     : QString());
+    data.insert(QStringLiteral("reportInstanceId"), reportInstanceId);
+    data.insert(QStringLiteral("matchesLockedInstance"), matchesLockedInstance);
+    if (sourceModifiedAt.isValid()) {
+        data.insert(QStringLiteral("reportAgeHours"), reportAgeHours(sourceModifiedAt));
+    } else {
+        data.insert(QStringLiteral("reportAgeHours"), QJsonValue(QJsonValue::Null));
+    }
     if (!staleReasons.isEmpty()) {
-        data.insert(QStringLiteral("latestLaunch"), latestLaunch);
-        data.insert(QStringLiteral("suggestedAction"),
-                    QStringLiteral("check_latest_launch_log"));
+        // 启动记录与最新日志一样都拿不到时不塞空对象：空壳会被读成「有结论」，实际什么都没有。
+        const bool hasLaunchFacts =
+            !latestLaunch.isEmpty() &&
+            (!latestLaunch.value(QStringLiteral("startedAt")).isNull() ||
+             !latestLaunch.value(QStringLiteral("logSource")).toString().isEmpty() ||
+             !latestLaunch.value(QStringLiteral("summary")).toString().isEmpty());
+        if (hasLaunchFacts) {
+            data.insert(QStringLiteral("latestLaunch"), latestLaunch);
+            data.insert(QStringLiteral("suggestedAction"),
+                        QStringLiteral("check_latest_launch_log"));
+        }
+    }
+    if (!matchesLockedInstance) {
+        // 报告属于别的实例：它的嫌疑与建议验证一律作废，直接给最新日志与复现两条路。
+        data.insert(QStringLiteral("suspects"), QJsonArray{});
+        data.insert(QStringLiteral("recommendedTests"), QJsonArray{});
+        data.insert(QStringLiteral("nextTools"),
+                    QJsonArray{QStringLiteral("logs.tail"),
+                               QStringLiteral("instance.testLaunch")});
     }
     QString baseSummary =
         QCoreApplication::translate("AgentLauncherTools", "崩溃快照：%1，阶段 %2，命中 %3 条规则，嫌疑 %4 个")
@@ -987,11 +1066,15 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                  phase)
             .arg(snapshot.matchedRuleIds.size())
             .arg(data.value(QStringLiteral("suspects")).toArray().size());
-    const QString summary = staleReasons.isEmpty()
-        ? baseSummary
-        : QCoreApplication::translate("AgentLauncherTools",
-                                      "崩溃快照（报告可能已过期，请以最新启动日志为准）：%1")
-              .arg(baseSummary);
+    const QString summary = !matchesLockedInstance
+        ? QCoreApplication::translate("AgentLauncherTools",
+                                      "崩溃快照（这份报告不属于锁定的实例，不要按它下结论）：%1")
+              .arg(baseSummary)
+        : staleReasons.isEmpty()
+              ? baseSummary
+              : QCoreApplication::translate("AgentLauncherTools",
+                                            "崩溃快照（报告可能已过期，请以最新启动日志为准）：%1")
+                    .arg(baseSummary);
     const QString content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
     return deliverRead(context, call, AgentEgressPolicy::Kind::CrashReport, label, content,
                        QCoreApplication::translate("AgentLauncherTools", "崩溃快照"), summary, summary, data);

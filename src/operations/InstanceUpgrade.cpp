@@ -441,7 +441,7 @@ bool copyReplacementIntoCandidate(const ModReplacement &one, const QString &mods
 /// 格式是 `wtfml-update-changes/1`，只追加最近 20 趟。嵌套 JAR 不单独成项 —— 它们随
 /// 父 JAR 一起替换，这里用一句 note 说清，避免让人误以为漏了。
 bool writeUpdateChangeLog(const Request &r, const Core &core, const QString &candidate,
-                          Result *result) {
+                          const QList<ModReplacement> &deployed, Result *result) {
     const QString path = candidate + QStringLiteral("/wtfml.update-changes.json");
     QJsonArray runs;
     QFile previous(path);
@@ -455,7 +455,7 @@ bool writeUpdateChangeLog(const Request &r, const Core &core, const QString &can
     }
     previous.close();
     QJsonArray changes;
-    for (const ModReplacement &one : core.replacements) {
+    for (const ModReplacement &one : deployed) {
         changes.append(QJsonObject{
             {QStringLiteral("action"),
              one.replaces.isEmpty() ? QStringLiteral("add") : QStringLiteral("replace")},
@@ -612,6 +612,7 @@ bool applyCoreToCandidate(const Request &r, const Core &core, const QString &can
     // ---------- 2.1.3 平台适配版替换 ----------
     // 全部落在**候选目录**里：任何一步失败都让整趟回滚，源实例/原目录不受影响。
     QSet<QString> replacementNames;
+    QList<ModReplacement> deployed;
     if (!core.replacements.isEmpty()) {
         const QString modsPath = candidate + QStringLiteral("/mods");
         if (redirected(modsPath) || (QFileInfo::exists(modsPath) && !QFileInfo(modsPath).isDir())) {
@@ -621,6 +622,19 @@ bool applyCoreToCandidate(const Request &r, const Core &core, const QString &can
         if (!QFileInfo::exists(modsPath) && !QDir().mkpath(modsPath)) {
             result->problem = QCoreApplication::translate("InstanceUpgrade", "无法创建候选模组目录，本次更新未发布。");
             return false;
+        }
+        const auto payloadKey = [](const ModReplacement &one) {
+            const QString sha1 = one.sha1.trimmed().toLower();
+            if (one.size < 0 || sha1.size() != 40) return QString();
+            return QString::number(one.size) + QLatin1Char(':') + sha1;
+        };
+        const auto automaticAddition = [](const ModReplacement &one) {
+            return one.fromDependency && one.replaces.isEmpty();
+        };
+        // 平台各有项目号和文件名。同一份 JAR 同时出现在替换项与前置清单时，优先保留用户选的文件。
+        QSet<QString> plannedPayloads;
+        for (const ModReplacement &one : core.replacements) {
+            if (!automaticAddition(one)) plannedPayloads.insert(payloadKey(one));
         }
         for (const ModReplacement &one : core.replacements) {
             if (one.fileName.isEmpty() || one.fileName != QFileInfo(one.fileName).fileName()
@@ -642,6 +656,8 @@ bool applyCoreToCandidate(const Request &r, const Core &core, const QString &can
                                       .arg(problem);
                 return false;
             }
+            const QString payload = payloadKey(one);
+            if (automaticAddition(one) && !payload.isEmpty() && plannedPayloads.contains(payload)) continue;
             if (!one.replaces.isEmpty()) {
                 const QString oldPath = QDir(modsPath).filePath(one.replaces);
                 if (redirected(oldPath)) {
@@ -661,6 +677,8 @@ bool applyCoreToCandidate(const Request &r, const Core &core, const QString &can
                 return false;
             }
             replacementNames.insert(one.fileName);
+            deployed.append(one);
+            plannedPayloads.insert(payload);
             if (one.replaces.isEmpty()) {
                 result->changes.append(QObject::tr("新增前置：%1（%2 %3）")
                                            .arg(one.fileName, one.title, one.toVersion));
@@ -688,7 +706,7 @@ bool applyCoreToCandidate(const Request &r, const Core &core, const QString &can
         result->changes.append(QObject::tr("禁用未验证兼容性的旧模组 %1 个（文件保留为 .disabled）")
                                    .arg(result->disabledMods));
     }
-    if (!writeUpdateChangeLog(r, core, candidate, result)) return false;
+    if (!writeUpdateChangeLog(r, core, candidate, deployed, result)) return false;
     return true;
 }
 

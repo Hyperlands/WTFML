@@ -211,6 +211,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentFileToolEngine.cpp
     ${REPO_ROOT}/src/agent/AgentFileToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentOperationReportTools.cpp
+    ${REPO_ROOT}/src/agent/AgentOperationReportTools.hpp
     ${REPO_ROOT}/src/agent/AgentDiagnosticProjection.cpp
     ${REPO_ROOT}/src/agent/AgentDiagnosticProjection.hpp
     ${REPO_ROOT}/src/agent/AgentLauncherHost.hpp

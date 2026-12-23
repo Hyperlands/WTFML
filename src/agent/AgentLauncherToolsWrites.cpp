@@ -852,6 +852,9 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             {QStringLiteral("minecraftVersion"), pending.minecraftVersion},
             {QStringLiteral("targetVersionId"), expectedId},
             {QStringLiteral("installedLoaderId"), finalLoaderId},
+            // 同一值的另一个字段名：计划里写 `step:N.result.data.loaderId` 或
+            // `installedLoaderId` 都取得到，不用猜是哪一个。
+            {QStringLiteral("loaderId"), finalLoaderId},
             // 装出来的目录是哪种形状：扁平自包含（flat）还是继承型薄壳（inherited）。
             // `loader.attach` 按这个分两条路走，模型看得到就知道下一步会发生什么。
             {QStringLiteral("layout"), flatJson ? QStringLiteral("flat")
@@ -860,7 +863,10 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             {QStringLiteral("installRecordId"), record.id},
             {QStringLiteral("verified"), verified},
             {QStringLiteral("attached"), false},
-            {QStringLiteral("nextStep"), QStringLiteral("loader.attach")},
+            {QStringLiteral("nextStep"),
+             QCoreApplication::translate(
+                 "AgentLauncherTools",
+                 "loader.attach（同版本 attach 是空操作；要重建档案得装不同版本再 attach）")},
             {QStringLiteral("currentLoaderId"), status.value(QStringLiteral("loaderId"))}};
         return out;
     }
@@ -954,8 +960,11 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                           : QCoreApplication::translate("AgentLauncherTools",
                                                         "已恢复原加载器配置；共享文件未删除。");
         // 回滚只恢复记录里那几份文件（json / meta / 客户端 jar）；加载器目录与 libraries
-        // 一律保留（可能被别人共享）。
-        QJsonArray restored{QStringLiteral("versions/%1/%1.json").arg(record.instanceId)};
+        // 一律保留（可能被别人共享）。版本 json 用记录里解析过的相对路径，改名实例
+        // 里那份 `<旧名>.json` 不能按 `<id>.json` 硬拼。
+        QJsonArray restored{record.relativeJsonPath.isEmpty()
+                                ? QStringLiteral("versions/%1/%1.json").arg(record.instanceId)
+                                : record.relativeJsonPath};
         for (const AgentLoaderTransaction::ExtraFile &file : record.extraFiles) {
             restored.append(file.relativePath);
         }

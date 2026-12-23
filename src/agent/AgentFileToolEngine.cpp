@@ -11,7 +11,10 @@
 #include "AgentWorkspaceStore.hpp"
 #include "AgentRedaction.hpp"
 
+#include "../util/ZipUtil.hpp"
+
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -134,6 +137,70 @@ bool resolveWorkspaceRoot(const AgentToolContext &context, const QString &worksp
     *rootPath = workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
     return true;
 }
+
+// ---------- 归档（zip/jar）只读检查的上限 ----------
+//
+// 模型看得见的数字写进工具说明与 schema；这里这一份是执行时的硬判据。
+constexpr int kArchiveListLimitMax = 500;                      ///< `fs.listArchive` 一页最多多少条
+constexpr int kArchiveMaxEntries = 20000;                      ///< 归档炸弹：条目数上限
+constexpr qint64 kArchiveEntryMaxBytes = 32LL * 1024 * 1024;   ///< 归档炸弹：单条目解压后上限
+constexpr int kArchiveEntryReadMaxBytes = 256 * 1024;           ///< `fs.readArchiveEntry` 一页上限
+constexpr qint64 kArchiveMaxRatio = 200;                       ///< 归档炸弹：压缩比上限
+constexpr int kArchiveInlineBytes = 16 * 1024;                 ///< 超过就落模型可读 artifact
+
+/// 条目名只收归档里那种形状：不是绝对路径、没有盘符、没有 `..` 段。
+/// 条目名来自第三方压缩包，按不可信数据处理（它还要拼进 PowerShell 脚本）。
+bool safeArchiveEntryName(const QString &entry) {
+    if (entry.isEmpty() || entry.size() > 1024) return false;
+    if (QDir::isAbsolutePath(entry) || entry.startsWith(QLatin1Char('/')) ||
+        entry.startsWith(QLatin1Char('\\')) || entry.contains(QLatin1Char(':')) ||
+        entry.contains(QLatin1Char('\n')) || entry.contains(QLatin1Char('\r'))) {
+        return false;
+    }
+    for (const QString &segment : entry.split(QLatin1Char('/'))) {
+        if (segment == QLatin1String("..")) return false;
+    }
+    return true;
+}
+
+/// 归档两个工具共用的路径解析：与 `fs.read` 同一套规则（实例内相对路径、拒绝 `..` 与绝对路径、
+/// 可带 `workspaceId`），外加凭据文件拒读。失败时把带码的错误写进 @p error。
+bool resolveArchiveFile(const AgentToolContext &context, const Agent::ToolCall &call,
+                        AgentWinPath::Info *info, QString *relative, AgentToolResult *error) {
+    const QString requested = call.arguments.value(QStringLiteral("path")).toString();
+    const QString stripped = AgentFileTools::relativeToInstanceRoot(context.rootPath, requested);
+    if (AgentEgressPolicy::kindForPath(stripped) == AgentEgressPolicy::Kind::CredentialFile) {
+        *error = errorResult(Agent::ErrorKind::EgressBlocked,
+                             QCoreApplication::translate("AgentFileToolEngine", "禁止读取凭据文件。"),
+                             QStringLiteral("permission_denied"));
+        return false;
+    }
+    QString readRoot = context.rootPath;
+    const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+    if (!workspaceId.isEmpty() &&
+        !resolveWorkspaceRoot(context, workspaceId, true, &readRoot, error)) {
+        return false;
+    }
+    QString problem;
+    QString errorCode;
+    QString resolved;
+    if (!AgentFileTools::resolveInstancePath(readRoot, requested, false, info, &resolved, &problem,
+                                             &errorCode)) {
+        *error = errorResult(Agent::ErrorKind::ToolError,
+                             pathProblem(problem, resolved, context.instanceName, errorCode),
+                             errorCode);
+        return false;
+    }
+    if (info->isDirectory) {
+        *error = errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine", "目标是目录，不是压缩包。"),
+            QStringLiteral("invalid_arguments"));
+        return false;
+    }
+    if (relative != nullptr) *relative = resolved;
+    return true;
+}
 }  // namespace
 
 AgentFileToolEngine::AgentFileToolEngine(AgentFileTools *files, AgentArtifactStore *artifacts,
@@ -181,6 +248,10 @@ AgentToolResult AgentFileToolEngine::invoke(const Agent::ToolCall &call) {
     if (internalName == QStringLiteral("fs.list")) return handleList(routed, context);
     if (internalName == QStringLiteral("fs.listNames")) return handleListNames(routed, context);
     if (internalName == QStringLiteral("fs.read")) return handleRead(routed, context);
+    if (internalName == QStringLiteral("fs.listArchive")) return handleListArchive(routed, context);
+    if (internalName == QStringLiteral("fs.readArchiveEntry")) {
+        return handleReadArchiveEntry(routed, context);
+    }
     if (internalName == QStringLiteral("fs.write")) return handleWrite(routed, context);
     if (internalName == QStringLiteral("artifact.read")) return handleArtifactRead(routed, context);
     if (internalName == QStringLiteral("artifact.search")) return handleArtifactSearch(routed, context);
@@ -526,6 +597,268 @@ AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
                             pending.egress);
 }
 
+AgentToolResult AgentFileToolEngine::handleListArchive(const Agent::ToolCall &call,
+                                                       const AgentToolContext &context) {
+    AgentWinPath::Info info;
+    QString relative;
+    AgentToolResult resolvedError;
+    if (!resolveArchiveFile(context, call, &info, &relative, &resolvedError)) return resolvedError;
+
+    const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(kArchiveListLimitMax),
+                             kArchiveListLimitMax);
+    const int offset = qMax(0, call.arguments.value(QStringLiteral("offset")).toInt(0));
+
+    QList<ZipUtil::EntryInfo> entries;
+    QString zipProblem;
+    const ZipUtil::EntryStatus status = ZipUtil::listEntryInfos(
+        info.finalPath, &entries, &zipProblem,
+        QCoreApplication::translate("AgentFileToolEngine", "读取压缩包条目列表"), kArchiveMaxEntries);
+    if (status == ZipUtil::EntryStatus::NotAnArchive) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine", "这不是一个能打开的 zip 归档。"),
+            QStringLiteral("unsupported_operation"));
+    }
+    if (status != ZipUtil::EntryStatus::Ok) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           zipProblem.isEmpty()
+                               ? QCoreApplication::translate("AgentFileToolEngine", "列不出压缩包条目。")
+                               : zipProblem,
+                           QStringLiteral("unknown"));
+    }
+
+    const int total = int(entries.size());
+    const int end = qMin(total, offset + limit);
+    QJsonArray array;
+    QStringList names;
+    for (int i = offset; i < end; ++i) {
+        const ZipUtil::EntryInfo &entry = entries.at(i);
+        const QString name = AgentRedaction::redact(entry.name).text;
+        array.append(QJsonObject{{QStringLiteral("name"), name},
+                                 {QStringLiteral("size"), entry.size},
+                                 {QStringLiteral("directory"), entry.directory}});
+        names.append(name);
+    }
+    const bool truncated = end < total;
+    const QJsonObject data{
+        {QStringLiteral("path"), relative},
+        {QStringLiteral("entries"), array},
+        {QStringLiteral("totalEntries"), total},
+        {QStringLiteral("offset"), offset},
+        {QStringLiteral("nextOffset"),
+         truncated ? QJsonValue(end) : QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("truncated"), truncated}};
+    const QString content = names.join(QLatin1Char('\n'));
+    const QString summary =
+        QCoreApplication::translate("AgentFileToolEngine", "压缩包条目：%1（共 %2 项）")
+            .arg(relative)
+            .arg(total);
+    return deliverArchive(call, context, Pending::Kind::ArchiveList,
+                          AgentEgressPolicy::Kind::FileNameList, relative, content, summary,
+                          AgentRedaction::preview(content, 4000), data);
+}
+
+AgentToolResult AgentFileToolEngine::handleReadArchiveEntry(const Agent::ToolCall &call,
+                                                            const AgentToolContext &context) {
+    AgentWinPath::Info info;
+    QString relative;
+    AgentToolResult resolvedError;
+    if (!resolveArchiveFile(context, call, &info, &relative, &resolvedError)) return resolvedError;
+
+    const QString entryName = call.arguments.value(QStringLiteral("entry")).toString().trimmed();
+    if (!safeArchiveEntryName(entryName)) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate(
+                "AgentFileToolEngine",
+                "entry 只能是归档里的相对条目名（不接受绝对路径、盘符与 ..）；用 fs.listArchive 取条目名。"),
+            QStringLiteral("invalid_arguments"));
+    }
+    const int maxBytes =
+        qBound(1, call.arguments.value(QStringLiteral("maxBytes")).toInt(kArchiveEntryReadMaxBytes),
+               kArchiveEntryReadMaxBytes);
+    const qint64 offset =
+        qMax<qint64>(0, call.arguments.value(QStringLiteral("offset")).toVariant().toLongLong());
+
+    const QString what = QCoreApplication::translate("AgentFileToolEngine", "读取压缩包条目");
+    QList<ZipUtil::EntryInfo> entries;
+    QString zipProblem;
+    const ZipUtil::EntryStatus listStatus =
+        ZipUtil::listEntryInfos(info.finalPath, &entries, &zipProblem, what, kArchiveMaxEntries);
+    if (listStatus == ZipUtil::EntryStatus::NotAnArchive) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine", "这不是一个能打开的 zip 归档。"),
+            QStringLiteral("unsupported_operation"));
+    }
+    if (listStatus != ZipUtil::EntryStatus::Ok) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           zipProblem.isEmpty()
+                               ? QCoreApplication::translate("AgentFileToolEngine", "列不出压缩包条目。")
+                               : zipProblem,
+                           QStringLiteral("unknown"));
+    }
+    // 与 `ZipUtil::readEntry` 同一套找法：先按原样，再不区分大小写。
+    const ZipUtil::EntryInfo *found = nullptr;
+    for (const ZipUtil::EntryInfo &item : entries) {
+        if (item.name == entryName) {
+            found = &item;
+            break;
+        }
+    }
+    if (found == nullptr) {
+        for (const ZipUtil::EntryInfo &item : entries) {
+            if (item.name.compare(entryName, Qt::CaseInsensitive) == 0) {
+                found = &item;
+                break;
+            }
+        }
+    }
+    if (found == nullptr) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine",
+                                        "归档里没有这个条目；用 fs.listArchive 看看有哪些。"),
+            QStringLiteral("not_found"));
+    }
+    // 归档炸弹：单条目大小与压缩比两头都卡。
+    if (found->size > kArchiveEntryMaxBytes) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine",
+                                        "条目解压后超过 32 MB 上限，不读取。"),
+            QStringLiteral("unsupported_operation"));
+    }
+    if (found->size > 0 &&
+        (found->compressedSize <= 0 || found->size / found->compressedSize > kArchiveMaxRatio)) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine",
+                                        "条目压缩比超过 200，疑似归档炸弹，不读取。"),
+            QStringLiteral("unsupported_operation"));
+    }
+    const AgentEgressPolicy::Kind kind = AgentEgressPolicy::kindForPath(found->name);
+    if (kind == AgentEgressPolicy::Kind::CredentialFile) {
+        return errorResult(Agent::ErrorKind::EgressBlocked,
+                           QCoreApplication::translate("AgentFileToolEngine", "禁止读取凭据文件。"),
+                           QStringLiteral("permission_denied"));
+    }
+
+    QByteArray bytes;
+    const ZipUtil::EntryStatus readStatus =
+        ZipUtil::readEntry(info.finalPath, found->name, &bytes, &zipProblem, what, kArchiveEntryMaxBytes);
+    if (readStatus == ZipUtil::EntryStatus::NotFound) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine",
+                                        "归档里没有这个条目；用 fs.listArchive 看看有哪些。"),
+            QStringLiteral("not_found"));
+    }
+    if (readStatus == ZipUtil::EntryStatus::NotAnArchive) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentFileToolEngine", "这不是一个能打开的 zip 归档。"),
+            QStringLiteral("unsupported_operation"));
+    }
+    if (readStatus != ZipUtil::EntryStatus::Ok) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           zipProblem.isEmpty()
+                               ? QCoreApplication::translate("AgentFileToolEngine", "读不了这个条目。")
+                               : zipProblem,
+                           QStringLiteral("unknown"));
+    }
+
+    const qint64 start = qMin<qint64>(offset, bytes.size());
+    const QByteArray slice = bytes.mid(start, maxBytes);
+    const bool truncated = start + slice.size() < bytes.size();
+    if (AgentWinPath::looksBinary(slice)) {
+        return errorResult(
+            Agent::ErrorKind::EgressBlocked,
+            QCoreApplication::translate("AgentFileToolEngine",
+                                        "条目是二进制内容，只能列出条目名与大小，不发送内容。"),
+            QStringLiteral("unsupported_operation"));
+    }
+    QString content = AgentRedaction::redact(QString::fromUtf8(slice)).text;
+    QString modelArtifact;
+    if (content.toUtf8().size() > kArchiveInlineBytes && m_artifacts != nullptr) {
+        QString artifactProblem;
+        if (m_artifacts->putModelReadable(context.sessionId, content, &modelArtifact,
+                                          &artifactProblem)) {
+            content = content.left(kArchiveInlineBytes) + QChar(10) +
+                      QStringLiteral("…(content from this read is stored in a model-readable artifact, also redacted)");
+        }
+    }
+
+    const QJsonObject data{
+        {QStringLiteral("path"), relative},
+        {QStringLiteral("entry"), found->name},
+        {QStringLiteral("content"), content},
+        {QStringLiteral("modelArtifact"), modelArtifact},
+        {QStringLiteral("size"), found->size},
+        {QStringLiteral("offset"), start},
+        {QStringLiteral("bytesRead"), qint64(slice.size())},
+        {QStringLiteral("nextOffset"),
+         truncated ? QJsonValue(start + slice.size()) : QJsonValue(QJsonValue::Null)},
+        {QStringLiteral("truncated"), truncated}};
+    const QString summary =
+        (truncated ? QCoreApplication::translate("AgentFileToolEngine", "读取归档条目：%1 › %2（%3 字节，已截断）")
+                   : QCoreApplication::translate("AgentFileToolEngine", "读取归档条目：%1 › %2（%3 字节）"))
+            .arg(relative, found->name)
+            .arg(slice.size());
+    return deliverArchive(call, context, Pending::Kind::ArchiveEntry, kind, relative, content,
+                          summary, AgentRedaction::preview(content, 4000), data);
+}
+
+AgentToolResult AgentFileToolEngine::deliverArchive(const Agent::ToolCall &call,
+                                                    const AgentToolContext &context,
+                                                    Pending::Kind kind,
+                                                    AgentEgressPolicy::Kind egressKind,
+                                                    const QString &relative, const QString &content,
+                                                    const QString &summary, const QString &preview,
+                                                    const QJsonObject &data) {
+    AgentEgressPolicy::Request request;
+    request.kind = egressKind;
+    request.relativePath = relative;
+    request.content = content;
+    request.strictMode = context.strictEgress || m_strictEgress;
+    request.autoApproveReads = autoApproveReads(context);
+    const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, egress, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason, QStringLiteral("permission_denied"));
+    }
+    Pending pending;
+    pending.kind = kind;
+    pending.call = call;
+    pending.context = context;
+    pending.egress = egressJson(egress, egressKind);
+    pending.summary = summary;
+    pending.content = content;
+    QJsonObject payload = data;
+    payload.insert(QStringLiteral("egress"), pending.egress);
+    payload.insert(QStringLiteral("autoReadNotice"), autoNotice(egress));
+    const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+    if (!workspaceId.isEmpty()) payload.insert(QStringLiteral("workspaceId"), workspaceId);
+    pending.archiveData = payload;
+    if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
+        AgentToolResult asked = approvalRequired(
+            pending, summary, preview, QString(),
+            QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),
+            pending.egress);
+        annotateApprovalReason(verdict, &asked);
+        return asked;
+    }
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Ok;
+    result.summary = summary;
+    result.data = payload;
+    return result;
+}
+
 AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &call,
                                                        const AgentToolContext &context) {
     const QString artifactId = call.arguments.value(QStringLiteral("artifactId")).toString();
@@ -598,13 +931,21 @@ AgentToolResult AgentFileToolEngine::handleArtifactSearch(const Agent::ToolCall 
     const int maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(20);
     const int contextLines = call.arguments.value(QStringLiteral("contextLines")).toInt(2);
     const bool caseSensitive = call.arguments.value(QStringLiteral("caseSensitive")).toBool(false);
+    // 单次结果的字符预算：默认 8 KB，放不下的命中段给 nextOffset 续读。
+    const int maxChars = qBound(
+        1000, call.arguments.value(QStringLiteral("maxChars")).toInt(
+                  AgentArtifactStore::defaultSearchMaxChars()),
+        32000);
     QJsonArray matches;
     int totalLines = 0;
     int totalChars = 0;
+    bool truncated = false;
+    int nextOffset = -1;
     QString problem;
     if (m_artifacts == nullptr ||
         !m_artifacts->searchModel(context.sessionId, artifactId, query, maxMatches, contextLines,
-                                  caseSensitive, &matches, &totalLines, &totalChars, &problem)) {
+                                  caseSensitive, &matches, &totalLines, &totalChars, &problem,
+                                  maxChars, &truncated, &nextOffset)) {
         const QString code =
             query.trimmed().isEmpty() ? QStringLiteral("invalid_arguments")
                                       : QStringLiteral("not_found");
@@ -619,6 +960,10 @@ AgentToolResult AgentFileToolEngine::handleArtifactSearch(const Agent::ToolCall 
                               {QStringLiteral("matchCount"), matches.size()},
                               {QStringLiteral("totalLines"), totalLines},
                               {QStringLiteral("totalChars"), totalChars},
+                              {QStringLiteral("maxChars"), maxChars},
+                              {QStringLiteral("truncated"), truncated},
+                              {QStringLiteral("nextOffset"),
+                               nextOffset < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(nextOffset)},
                               {QStringLiteral("matches"), matches}};
     const QString serialized = QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
     AgentEgressPolicy::Request request;
@@ -810,6 +1155,14 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
         result.status = AgentToolResult::Status::Ok;
         result.summary = pending.summary;
         result.data = pending.searchData;
+        return result;
+    }
+    case Pending::Kind::ArchiveList:
+    case Pending::Kind::ArchiveEntry: {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = pending.summary;
+        result.data = pending.archiveData;
         return result;
     }
     }

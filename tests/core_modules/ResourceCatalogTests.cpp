@@ -33,7 +33,8 @@ void runResourceCatalogTests() {
             {"mcmod_id":45,"name_en":"Unlinked"},
             {"mcmod_id":46,"name_zh":"机械动力","name_en":"Create"},
             {"mcmod_id":47,"name_zh":"机械动力扩展","name_en":"Create Add-on"},
-            {"mcmod_id":48,"name_zh":"进阶机械动力","name_en":"Advanced Create"}
+            {"mcmod_id":48,"name_zh":"进阶机械动力","name_en":"Advanced Create"},
+            {"mcmod_id":49,"name_zh":"JEI物品管理器","name_en":"Just Enough Items"}
         ]})"));
         index.reindex();
         using Source = ResourceCatalog::Source;
@@ -64,6 +65,9 @@ void runResourceCatalogTests() {
                   && !index.match(Source::Modrinth, {}, {}, QStringLiteral("Same")).entry
                   && !index.match(Source::Modrinth, QStringLiteral("aaa11111"), {}, QStringLiteral("Unlinked")).entry,
               "Name matches help navigation while ambiguous names and project IDs stay unresolved");
+        const auto jei = index.match(Source::Modrinth, {}, {}, QStringLiteral("Just Enough Items (JEI)"));
+        check(jei.entry && jei.entry->id == 49 && jei.entry->wikiUrl().endsWith(QStringLiteral("/49.html")),
+              "MC encyclopedia name matching accepts platform aliases in parentheses");
         check(ModNameIndex::projectUrl(Source::Modrinth,
                   QStringLiteral("https://modrinth.com@unrelated.invalid/mod/sodium")).isEmpty(),
               "Local mod table accepts only HTTPS project pages from the named platform");

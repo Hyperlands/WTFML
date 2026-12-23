@@ -8,6 +8,7 @@
 #include "AgentCommandTools.hpp"
 #include "AgentLauncherTools.hpp"
 #include "AgentModToolEngine.hpp"
+#include "AgentOperationReportTools.hpp"
 #include "AgentPlayToolEngine.hpp"
 #include "AgentSkillToolEngine.hpp"
 #include "AgentTestLaunchToolEngine.hpp"
@@ -16,8 +17,13 @@
 #include "AgentWorkflowEngine.hpp"
 
 #include <QCoreApplication>
+#include <QHash>
+#include <QJsonDocument>
 #include <QJsonValue>
+#include <QMap>
 #include <QStringList>
+
+#include <algorithm>
 
 namespace {
 QJsonObject objectSchema(const QStringList &required, const QJsonObject &properties) {
@@ -27,8 +33,121 @@ QJsonObject objectSchema(const QStringList &required, const QJsonObject &propert
                        {QStringLiteral("additionalProperties"), false}};
 }
 
+/// 未知字段报错要用的上下文：工具名（跨工具点名）、整份 schema（生成改对后的示例）与别名表。
+struct ValidationContext {
+    QString toolName;
+    QJsonObject schema;
+    QMap<QString, QString> argAliases;
+};
+
+/// 编辑距离（Levenshtein）：给未知字段找最接近的合法字段。
+int editDistance(const QString &left, const QString &right) {
+    QList<int> previous(right.size() + 1);
+    QList<int> current(right.size() + 1);
+    for (int j = 0; j <= right.size(); ++j) previous[j] = j;
+    for (int i = 1; i <= left.size(); ++i) {
+        current[0] = i;
+        for (int j = 1; j <= right.size(); ++j) {
+            const int cost = left.at(i - 1) == right.at(j - 1) ? 0 : 1;
+            current[j] = std::min({previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost});
+        }
+        previous = current;
+    }
+    return previous.constLast();
+}
+
+/// @p field 在 @p candidates 里最接近的一个；距离超过 3 就不给建议（宁可不说，也不乱指）。
+QString closestField(const QString &field, const QStringList &candidates) {
+    const QString wanted = field.toLower();
+    QString best;
+    int bestDistance = 4;
+    for (const QString &candidate : candidates) {
+        const int distance = editDistance(wanted, candidate.toLower());
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+/// 按字段 schema 给一个类型合法的占位值（枚举取第一个，数字取下限）。
+QJsonValue exampleValue(const QJsonObject &schema) {
+    const QJsonArray allowed = schema.value(QStringLiteral("enum")).toArray();
+    if (!allowed.isEmpty()) return allowed.first();
+    const QString type = schema.value(QStringLiteral("type")).toString();
+    if (type == QStringLiteral("string")) return QStringLiteral("<string>");
+    if (type == QStringLiteral("integer") || type == QStringLiteral("number")) {
+        return schema.value(QStringLiteral("minimum")).toDouble(0);
+    }
+    if (type == QStringLiteral("boolean")) return false;
+    if (type == QStringLiteral("array")) return QJsonArray{};
+    if (type == QStringLiteral("object")) {
+        QJsonObject object;
+        const QJsonObject properties = schema.value(QStringLiteral("properties")).toObject();
+        for (auto it = properties.begin(); it != properties.end(); ++it) {
+            object.insert(it.key(), exampleValue(it.value().toObject()));
+        }
+        return object;
+    }
+    return QJsonValue::Null;
+}
+
+/// 「改对后的完整参数」示例：每个字段一个占位值，模型照着改一次就能过。
+QString exampleArguments(const QJsonObject &schema) {
+    const QJsonObject properties = schema.value(QStringLiteral("properties")).toObject();
+    QJsonObject example;
+    for (auto it = properties.begin(); it != properties.end(); ++it) {
+        example.insert(it.key(), exampleValue(it.value().toObject()));
+    }
+    return QString::fromUtf8(QJsonDocument(example).toJson(QJsonDocument::Compact));
+}
+
+/// 别的内置工具用这个字段名（模型把 A 工具的字段写到 B 工具上）：最多列 3 个。
+QStringList toolsDeclaring(const QString &field, const QString &self) {
+    QStringList names;
+    for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+        if (spec.name == self) continue;
+        if (spec.schema.value(QStringLiteral("properties")).toObject().contains(field)) {
+            names.append(spec.name);
+        }
+    }
+    names.sort();
+    if (names.size() > 3) names = names.mid(0, 3);
+    return names;
+}
+
+/// 未知字段的纠错建议：最接近的合法字段、这个字段其实是哪个工具的、本工具的别名、
+/// 以及一份改对后的完整参数示例。只说「不认这个字段」模型只能换个写法再撞一次。
+/// 嵌套对象里的未知字段不给整份示例（示例是按顶层参数生成的，拿去套内层会误导）。
+QString unknownFieldAdvice(const QString &field, const QJsonObject &properties,
+                           const ValidationContext &context, bool topLevel) {
+    QString advice;
+    if (properties.isEmpty()) {
+        advice += QStringLiteral(" This tool takes no arguments.");
+    } else {
+        const QString closest = closestField(field, properties.keys());
+        if (!closest.isEmpty()) advice += QStringLiteral(" Did you mean %1?").arg(closest);
+    }
+    const QString alias = context.argAliases.value(field);
+    if (!alias.isEmpty()) {
+        advice += QStringLiteral(" %1 is an alias of %2 here, but aliases are only accepted for "
+                                 "read-only tools; call it %2.")
+                      .arg(field, alias);
+    }
+    const QStringList others = toolsDeclaring(field, context.toolName);
+    if (!others.isEmpty()) {
+        advice += QStringLiteral(" %1 is a field of %2, not of this tool.")
+                      .arg(field, others.join(QStringLiteral(" / ")));
+    }
+    if (topLevel && !context.schema.isEmpty()) {
+        advice += QStringLiteral(" Corrected example: %1").arg(exampleArguments(context.schema));
+    }
+    return advice;
+}
+
 bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const QString &path,
-                   QString *problem) {
+                   QString *problem, const ValidationContext &context) {
     const QJsonObject schema = schemaValue.toObject();
     const QString type = schema.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("string")) {
@@ -125,7 +244,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         if (!items.isEmpty()) {
             for (int i = 0; i < array.size(); ++i) {
                 if (!validateValue(items, array.at(i),
-                                   path + QStringLiteral("[%1]").arg(i), problem)) {
+                                   path + QStringLiteral("[%1]").arg(i), problem, context)) {
                     return false;
                 }
             }
@@ -155,14 +274,20 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
                         QStringList allowed = properties.keys();
                         allowed.sort();
                         *problem = QStringLiteral("%1 contains unknown field %2 (this tool does not accept it). Allowed fields: %3.")
-                                       .arg(path, it.key(), allowed.join(QStringLiteral(", ")));
+                                       .arg(path, it.key(),
+                                            allowed.isEmpty() ? QStringLiteral("(none)")
+                                                              : allowed.join(QStringLiteral(", ")));
+                        // 再加三句能直接照做的：最接近的合法字段、这个字段其实是哪个工具的、
+                        // 以及一份改对后的完整参数示例。
+                        *problem += unknownFieldAdvice(it.key(), properties, context,
+                                                       path == QStringLiteral("arguments"));
                     }
                     return false;
                 }
                 continue;
             }
             if (!validateValue(properties.value(it.key()), it.value(), path + QLatin1Char('.') + it.key(),
-                               problem)) {
+                               problem, context)) {
                 return false;
             }
         }
@@ -197,6 +322,142 @@ QString AgentToolRegistry::riskKey(AgentRisk risk) {
     case AgentRisk::ExternalMcp: return QStringLiteral("external-mcp");
     }
     return QStringLiteral("external-mcp");
+}
+
+namespace {
+
+/// 内置工具的作用域登记表：新增工具必须在这里写一行，`toolsWithoutScope()` 会把漏写的抓出来。
+const QHash<QString, AgentToolScope> &scopeTable() {
+    static const QHash<QString, AgentToolScope> table{
+        // 不依赖实例：会话级工具、启动器级查询、跨实例的 play.*
+        {QStringLiteral("artifact.read"), AgentToolScope::Session},
+        {QStringLiteral("artifact.search"), AgentToolScope::Session},
+        {QStringLiteral("instance.list"), AgentToolScope::Session},
+        {QStringLiteral("settings.get"), AgentToolScope::Session},
+        {QStringLiteral("settings.set"), AgentToolScope::Session},
+        {QStringLiteral("java.list"), AgentToolScope::Session},
+        {QStringLiteral("java.select"), AgentToolScope::Session},
+        {QStringLiteral("memory.suggest"), AgentToolScope::Session},
+        {QStringLiteral("backup.list"), AgentToolScope::Session},
+        {QStringLiteral("operations.list"), AgentToolScope::Session},
+        {QStringLiteral("operations.report"), AgentToolScope::Session},
+        {QStringLiteral("resources.search"), AgentToolScope::Session},
+        {QStringLiteral("workflow.submitPlan"), AgentToolScope::Session},
+        {QStringLiteral("workflow.amendPlan"), AgentToolScope::Session},
+        {QStringLiteral("workflow.finish"), AgentToolScope::Session},
+        {QStringLiteral("workflow.startNewIncident"), AgentToolScope::Session},
+        {QStringLiteral("skill.load"), AgentToolScope::Session},
+        {QStringLiteral("web.search"), AgentToolScope::Session},
+        {QStringLiteral("web.fetch"), AgentToolScope::Session},
+        {QStringLiteral("command.diagnose"), AgentToolScope::Session},
+        {QStringLiteral("play.instances"), AgentToolScope::Session},
+        {QStringLiteral("play.launch"), AgentToolScope::Session},
+        {QStringLiteral("play.gameVersions"), AgentToolScope::Session},
+        {QStringLiteral("play.loaderVersions"), AgentToolScope::Session},
+        {QStringLiteral("play.searchModpacks"), AgentToolScope::Session},
+        {QStringLiteral("play.modpackVersions"), AgentToolScope::Session},
+        {QStringLiteral("play.install"), AgentToolScope::Session},
+        // 客户端实例与服务端会话都能取证：日志、崩溃报告、崩溃快照
+        {QStringLiteral("logs.tail"), AgentToolScope::InstanceOrServer},
+        {QStringLiteral("logs.search"), AgentToolScope::InstanceOrServer},
+        {QStringLiteral("logs.readRange"), AgentToolScope::InstanceOrServer},
+        {QStringLiteral("crash.list"), AgentToolScope::InstanceOrServer},
+        {QStringLiteral("crash.readFull"), AgentToolScope::InstanceOrServer},
+        {QStringLiteral("diagnostics.crash"), AgentToolScope::InstanceOrServer},
+        {QStringLiteral("diagnostics.crashSnapshot"), AgentToolScope::InstanceOrServer},
+        // 必须有锁定的客户端实例
+        {QStringLiteral("fs.list"), AgentToolScope::Instance},
+        {QStringLiteral("fs.listNames"), AgentToolScope::Instance},
+        {QStringLiteral("fs.listArchive"), AgentToolScope::Instance},
+        {QStringLiteral("fs.read"), AgentToolScope::Instance},
+        {QStringLiteral("fs.readArchiveEntry"), AgentToolScope::Instance},
+        {QStringLiteral("fs.write"), AgentToolScope::Instance},
+        {QStringLiteral("instance.context"), AgentToolScope::Instance},
+        {QStringLiteral("instance.integrity"), AgentToolScope::Instance},
+        {QStringLiteral("instance.classpath"), AgentToolScope::Instance},
+        {QStringLiteral("instance.repairCore"), AgentToolScope::Instance},
+        {QStringLiteral("instance.testLaunch"), AgentToolScope::Instance},
+        {QStringLiteral("diagnostics.startup"), AgentToolScope::Instance},
+        {QStringLiteral("mods.list"), AgentToolScope::Instance},
+        {QStringLiteral("mods.setEnabled"), AgentToolScope::Instance},
+        {QStringLiteral("mods.remove"), AgentToolScope::Instance},
+        {QStringLiteral("mods.analyzeCompatibility"), AgentToolScope::Instance},
+        {QStringLiteral("mods.verifyFiles"), AgentToolScope::Instance},
+        {QStringLiteral("mods.dependencyGraph"), AgentToolScope::Instance},
+        {QStringLiteral("mods.listIssues"), AgentToolScope::Instance},
+        {QStringLiteral("mods.listVersions"), AgentToolScope::Instance},
+        {QStringLiteral("mods.resolveProject"), AgentToolScope::Instance},
+        {QStringLiteral("mods.resolveCompatibleSet"), AgentToolScope::Instance},
+        {QStringLiteral("mods.installFix"), AgentToolScope::Instance},
+        {QStringLiteral("mods.bisect"), AgentToolScope::Instance},
+        {QStringLiteral("backup.create"), AgentToolScope::Instance},
+        {QStringLiteral("backup.restore"), AgentToolScope::Instance},
+        {QStringLiteral("upgrade.inspect"), AgentToolScope::Instance},
+        {QStringLiteral("upgrade.openWizard"), AgentToolScope::Instance},
+        {QStringLiteral("loader.listVersions"), AgentToolScope::Instance},
+        {QStringLiteral("loader.install"), AgentToolScope::Instance},
+        {QStringLiteral("loader.attach"), AgentToolScope::Instance},
+        {QStringLiteral("loader.verify"), AgentToolScope::Instance},
+        {QStringLiteral("loader.rollback"), AgentToolScope::Instance},
+        {QStringLiteral("loader.inspect"), AgentToolScope::Instance},
+        {QStringLiteral("launcher.openPage"), AgentToolScope::Instance},
+        {QStringLiteral("resources.install"), AgentToolScope::Instance},
+        {QStringLiteral("repair.begin"), AgentToolScope::Instance},
+        {QStringLiteral("repair.diff"), AgentToolScope::Instance},
+        {QStringLiteral("repair.verify"), AgentToolScope::Instance},
+        {QStringLiteral("repair.finish"), AgentToolScope::Instance},
+        {QStringLiteral("repair.recover"), AgentToolScope::Instance},
+        {QStringLiteral("repair.status"), AgentToolScope::Instance},
+    };
+    return table;
+}
+
+}  // namespace
+
+AgentToolScope AgentToolRegistry::scopeOf(const QString &internalName) {
+    return scopeTable().value(internalName, AgentToolScope::Session);
+}
+
+QStringList AgentToolRegistry::toolsWithoutScope() {
+    QStringList missing;
+    for (const AgentToolSpec &spec : builtins()) {
+        if (!scopeTable().contains(spec.name)) missing.append(spec.name);
+    }
+    missing.sort();
+    return missing;
+}
+
+bool AgentToolRegistry::availableInSession(const QString &internalName,
+                                           const AgentToolAvailability &availability) {
+    if (scopeOf(internalName) != AgentToolScope::Instance) return true;
+    return !(availability.serverSession && !availability.instanceLocked);
+}
+
+QStringList AgentToolRegistry::unavailableGroups(const AgentToolAvailability &availability) {
+    QHash<QString, int> totalByPrefix;
+    QHash<QString, int> hiddenByPrefix;
+    QStringList hidden;
+    for (const AgentToolSpec &spec : builtins()) {
+        const QString prefix = spec.name.section(QLatin1Char('.'), 0, 0);
+        totalByPrefix[prefix] += 1;
+        if (availableInSession(spec.name, availability)) continue;
+        hiddenByPrefix[prefix] += 1;
+        hidden.append(spec.name);
+    }
+    QStringList groups;
+    for (auto it = hiddenByPrefix.constBegin(); it != hiddenByPrefix.constEnd(); ++it) {
+        // 整组都不可用才合并成 `fs.*`；只藏了一部分的前缀保留单名，免得把还能用的说成不能用。
+        if (it.value() == totalByPrefix.value(it.key())) {
+            groups.append(it.key() + QStringLiteral(".*"));
+        }
+    }
+    for (const QString &name : hidden) {
+        const QString prefix = name.section(QLatin1Char('.'), 0, 0);
+        if (hiddenByPrefix.value(prefix) == totalByPrefix.value(prefix)) continue;
+        groups.append(name);
+    }
+    groups.sort();
+    return groups;
 }
 
 QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
@@ -274,6 +535,51 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                    {QStringLiteral("maxLength"), 80}}}})});
     list.append(AgentToolSpec{
+        QStringLiteral("fs.listArchive"), QCoreApplication::translate("AgentToolRegistry", "列出压缩包条目"),
+        QStringLiteral("列出锁定实例内 zip/jar 归档的条目名、大小与是否目录，不解压任何内容；"  // i18n-ignore
+                       "path 与 fs.read 同一套相对路径规则；默认 500 条，用 offset 续读。"  // i18n-ignore
+                       "条目数超过 20000 的包拒绝。"  // i18n-ignore
+                       "只拿得到文件名与哈希时（数据包、整合包里的 zip）用它看结构。"),  // i18n-ignore
+        AgentRisk::ReadOnly,
+        objectSchema({QStringLiteral("path")},
+                     {{QStringLiteral("path"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 1024}}},
+                      {QStringLiteral("limit"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1},
+                                   {QStringLiteral("maximum"), 500}}},
+                      {QStringLiteral("offset"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0}}},
+                      {QStringLiteral("workspaceId"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 80}}}})});
+    list.append(AgentToolSpec{
+        QStringLiteral("fs.readArchiveEntry"), QCoreApplication::translate("AgentToolRegistry", "读取压缩包内条目"),
+        QStringLiteral("读锁定实例内 zip/jar 归档里的一个文本条目（默认 256 KB，上限 256 KB，"  // i18n-ignore
+                       "offset 续读）；entry 用 fs.listArchive 给出的条目名，绝对路径与 .. 拒绝。"  // i18n-ignore
+                       "二进制与凭据文件拒绝；单条目超过 32 MB、压缩比超过 200 的条目拒绝。"  // i18n-ignore
+                       "读别的条目要先 fs.listArchive 拿到名字。"),  // i18n-ignore
+        AgentRisk::ReadOnly,
+        objectSchema({QStringLiteral("path"), QStringLiteral("entry")},
+                     {{QStringLiteral("path"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 1024}}},
+                      {QStringLiteral("entry"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 1024}}},
+                      {QStringLiteral("maxBytes"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1},
+                                   {QStringLiteral("maximum"), 262144}}},
+                      {QStringLiteral("offset"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 0}}},
+                      {QStringLiteral("workspaceId"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 80}}}})});
+    list.append(AgentToolSpec{
         QStringLiteral("artifact.read"), QCoreApplication::translate("AgentToolRegistry", "读取模型 artifact"),
         QStringLiteral("只读本会话模型可读 artifact；每次重新脱敏；本地原始存档不可读。"),  // i18n-ignore
         AgentRisk::ReadOnly,
@@ -289,7 +595,10 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
     list.append(AgentToolSpec{
         QStringLiteral("artifact.search"), QCoreApplication::translate("AgentToolRegistry", "检索模型 artifact"),
         QStringLiteral("在本会话模型可读 artifact 内按关键词检索命中行、字符偏移与上下文；"  // i18n-ignore
-                       "比从头分页 artifact.read 快，定位后可用返回 offset 精确读取。"),  // i18n-ignore
+                       "相邻命中并成一段，单次结果受 maxChars（默认 8000）约束，"  // i18n-ignore
+                       "放不下时 truncated=true 并给 nextOffset（接着读用 artifact.read 按它定位，"  // i18n-ignore
+                       "本工具不收 offset，重搜一遍还是同一页）；比从头分页 artifact.read 快，"  // i18n-ignore
+                       "定位后可用返回 offset 精确读取。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("artifactId"), QStringLiteral("query")},
                      {{QStringLiteral("artifactId"),
@@ -307,6 +616,10 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("minimum"), 0},
                                    {QStringLiteral("maximum"), 10}}},
+                      {QStringLiteral("maxChars"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1000},
+                                   {QStringLiteral("maximum"), 32000}}},
                       {QStringLiteral("caseSensitive"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}})});
     return list;
@@ -315,6 +628,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
 QList<AgentToolSpec> AgentToolRegistry::builtins() {
     QList<AgentToolSpec> list = fileBuiltins();
     list.append(AgentLauncherTools::specs());
+    list.append(AgentOperationReportTools::specs());
     list.append(AgentTestLaunchToolEngine::specs());
     list.append(AgentRepairToolEngine::specs());
     list.append(AgentModToolEngine::specs());
@@ -357,7 +671,40 @@ AgentToolSpec AgentToolRegistry::find(const QString &name) {
 
 bool AgentToolRegistry::validateArguments(const QJsonObject &schema, const QJsonObject &arguments,
                                           QString *problem) {
-    return validateValue(schema, arguments, QStringLiteral("arguments"), problem);
+    ValidationContext context;
+    context.schema = schema;
+    return validateValue(schema, arguments, QStringLiteral("arguments"), problem, context);
+}
+
+bool AgentToolRegistry::validateArguments(const AgentToolSpec &spec, const QJsonObject &arguments,
+                                          QString *problem) {
+    ValidationContext context;
+    context.toolName = spec.name;
+    context.schema = spec.schema;
+    context.argAliases = spec.argAliases;
+    return validateValue(spec.schema, arguments, QStringLiteral("arguments"), problem, context);
+}
+
+QJsonObject AgentToolRegistry::canonicalArguments(const AgentToolSpec &spec,
+                                                 const QJsonObject &arguments, QJsonArray *notes) {
+    // 写类工具不收别名：照原样交回校验，由未知字段那条报错说清正名。
+    if (spec.argAliases.isEmpty() ||
+        (spec.risk != AgentRisk::ReadOnly && spec.risk != AgentRisk::NetworkRead)) {
+        return arguments;
+    }
+    QJsonObject canonical = arguments;
+    for (auto it = spec.argAliases.constBegin(); it != spec.argAliases.constEnd(); ++it) {
+        if (!canonical.contains(it.key())) continue;
+        const QJsonValue value = canonical.take(it.key());
+        const bool alreadyGiven = canonical.contains(it.value());
+        if (!alreadyGiven) canonical.insert(it.value(), value);
+        if (notes != nullptr) {
+            notes->append(alreadyGiven
+                              ? QStringLiteral("%1 ignored (%2 already given)").arg(it.key(), it.value())
+                              : QStringLiteral("%1 -> %2").arg(it.key(), it.value()));
+        }
+    }
+    return canonical;
 }
 
 namespace {

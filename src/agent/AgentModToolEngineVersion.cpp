@@ -12,6 +12,7 @@
 #include "AgentModToolEngineInternals.hpp"
 
 #include "../operations/ModDeclarations.hpp"
+#include "../operations/ModVersionDeclaration.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -26,6 +27,46 @@
 using namespace AgentModToolEngineInternals;
 
 namespace {
+
+/// `mods.listVersions` 的一行只留这几格游戏版本：平台记录里整张表常常有十几个。
+constexpr int kVersionRowGameLimit = 3;
+
+/// 平台那一条版本记录能到几 KB（文件清单、依赖清单都在里面）；给模型挑版本只要这几格。
+/// 地址从来不进结果（`mods.installFix` 本地解析），这里连文件名与依赖一并省掉。
+///
+/// 六格**恒定存在**：平台记录里缺哪一格就给空串 / 空数组（`QJsonObject` 不保留 undefined 值，
+/// 缺一格就会让「这行只有哪几格」变成随平台而变）。
+QJsonObject versionRow(const QJsonObject &object) {
+    const QJsonArray allGames = object.value(QStringLiteral("gameVersions")).toArray();
+    QJsonArray games;
+    for (int i = 0; i < allGames.size() && i < kVersionRowGameLimit; ++i) {
+        games.append(allGames.at(i));
+    }
+    QJsonArray loaders;
+    for (const QJsonValue &loader : object.value(QStringLiteral("loaders")).toArray()) {
+        loaders.append(loader);
+    }
+    const QJsonArray files = object.value(QStringLiteral("files")).toArray();
+    QString sha1;
+    for (const QJsonValue &value : files) {
+        const QJsonObject file = value.toObject();
+        if (!file.value(QStringLiteral("primary")).toBool()) continue;
+        sha1 = file.value(QStringLiteral("sha1")).toString();
+        break;
+    }
+    if (sha1.isEmpty() && !files.isEmpty()) {
+        sha1 = files.first().toObject().value(QStringLiteral("sha1")).toString();
+    }
+    // 宿主写的是 `publishedAt`；老夹具里也有直接写 `datePublished` 的，两个都认。
+    QString published = object.value(QStringLiteral("datePublished")).toString();
+    if (published.isEmpty()) published = object.value(QStringLiteral("publishedAt")).toString();
+    return QJsonObject{{QStringLiteral("versionId"), object.value(QStringLiteral("versionId")).toString()},
+                       {QStringLiteral("versionNumber"), object.value(QStringLiteral("versionNumber")).toString()},
+                       {QStringLiteral("gameVersions"), games},
+                       {QStringLiteral("loaders"), loaders},
+                       {QStringLiteral("datePublished"), published},
+                       {QStringLiteral("sha1"), sha1}};
+}
 
 /// 候选声明的 `depends` / `breaks` 是 Modrinth **项目号**，已装模组按 mod id 与 `provides`
 /// 登记；两边混在同一个表里比，正常数据下永远查不到（依赖 Fabric API 的模组被判"缺前置"）。
@@ -154,7 +195,7 @@ QJsonObject AgentModToolEngine::pageVersions(const QJsonArray &versions,
     const int bounded = qBound(1, limit, 100);
     QJsonArray page;
     for (int i = start; i < kept.size() && page.size() < bounded; ++i) {
-        page.append(kept.at(i));
+        page.append(versionRow(kept.at(i)));
     }
     const int next = start + page.size();
     if (totalOut != nullptr) *totalOut = kept.size();
@@ -748,8 +789,7 @@ void AgentModToolEngine::solveSet(const Run &run) {
         for (const QString &alias : candidate.provides) ids.knownModIds.insert(alias);
     }
     for (const AgentModCompat::InstalledFile &file : scan.files) {
-        if (file.declaration.modId.isEmpty()) continue;
-        ids.knownModIds.insert(file.declaration.modId);
+        if (!file.declaration.modId.isEmpty()) ids.knownModIds.insert(file.declaration.modId);
         for (const auto &declaration : file.declaration.declarations) {
             for (const QString &id : declaration.providedIds) {
                 if (!id.isEmpty()) ids.knownModIds.insert(id);
@@ -773,27 +813,45 @@ void AgentModToolEngine::solveSet(const Run &run) {
         request.candidates.append(normalized);
     }
     for (const AgentModCompat::InstalledFile &file : scan.files) {
-        if (file.declaration.modId.isEmpty()) continue;
+        // 读不出顶层 mod id 的文件（只靠嵌套 JAR / provides 提供的库 JAR）也要进清单：
+        // 它提供的 id 决定了已装模组声明的前置算不算缺。
         AgentModSolve::Installed installed;
         installed.modId = file.declaration.modId;
         installed.projectId = modIdToProject.value(installed.modId);
         installed.fileName = file.fileName;
         installed.version = file.declaration.version;
         installed.enabled = file.enabled;
+        const ModDeclarations::Declaration *chosen = nullptr;
+        for (const ModDeclarations::Declaration &declaration : file.declaration.declarations) {
+            if (!run.pending.target.loader.isEmpty() &&
+                ModDeclarations::loaderKey(declaration.loader) == run.pending.target.loader) {
+                chosen = &declaration;
+                break;
+            }
+        }
+        if (chosen == nullptr && !file.declaration.declarations.isEmpty()) {
+            chosen = &file.declaration.declarations.constFirst();
+        }
+        const ModVersionDeclaration::Syntax syntax = ModVersionDeclaration::declarationSyntax(
+            chosen != nullptr && chosen->mavenRanges,
+            chosen != nullptr && (chosen->loader == ModDeclarations::Loader::Fabric ||
+                                  chosen->loader == ModDeclarations::Loader::Quilt));
         for (const ModDeclarations::RequiredDependency &dependency :
              file.declaration.requiredDependencies) {
-            installed.depends.append({dependency.id, dependency.range});
+            installed.depends.append({dependency.id, dependency.range, syntax});
         }
-        for (const auto &declaration : file.declaration.declarations) {
-            for (const QString &id : declaration.providedIds) {
-                if (!id.isEmpty() && id != installed.modId) installed.provides.append(id);
+        for (const QString &id : file.declaration.providedIds) {
+            if (!id.isEmpty() && id.compare(installed.modId, Qt::CaseInsensitive) != 0) {
+                installed.provides.append(id);
             }
         }
         installed.provides.append(file.declaration.embeddedIds);
         installed.provides.removeDuplicates();
+        installed.providedVersions = file.declaration.providedVersions;
         request.installed.append(installed);
-        if (file.enabled) request.mayDisable.append(installed.modId);
+        if (file.enabled && !installed.modId.isEmpty()) request.mayDisable.append(installed.modId);
     }
+    request.ignoreInstalledViolations = run.pending.ignoreInstalledViolations;
     if (!run.pending.allowDisable) request.mayDisable.clear();
     for (const auto &target : run.pending.targets) {
         if (!target.modId.isEmpty()) request.mustEnable.append(target.modId);

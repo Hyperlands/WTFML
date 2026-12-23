@@ -137,8 +137,8 @@ void runAgentSkillLibraryTests() {
     check(writeFile(dir, QStringLiteral("broken.md"),
                     QByteArray("id: other\nwhen: Wrong id.\nversion: 1\n\nBody.\n")),
           "skill：坏文件头测试文件写入");
-    // 超过 8 KB 预算。
-    QByteArray hugeBody(9000, 'x');
+    // 超过预算：按当前上限造，不写死字节数。
+    QByteArray hugeBody(AgentSkillLibrary::maxSkillBytes() + 1024, 'x');
     check(writeFile(dir, QStringLiteral("huge.md"),
                     skillFile(QStringLiteral("huge"), QStringLiteral("Huge tasks."), 1, hugeBody)),
           "skill：超大测试文件写入");
@@ -174,14 +174,14 @@ void runAgentSkillLibraryTests() {
         QString problem;
         const AgentSkillDoc doc = AgentSkillLibrary::load(QStringLiteral("huge"), &problem);
         check(!doc.ok() && problem.contains(QStringLiteral("预算")),
-              "skill：超过 8 KB 被拒", problem);
+              "skill：超过预算被拒", problem);
     }
     {
         QString problem;
         const AgentSkillDoc doc = AgentSkillLibrary::load(QStringLiteral("missing"), &problem);
         check(!doc.ok() && !problem.isEmpty(), "skill：未注册的 id 明确报错", problem);
     }
-    check(AgentSkillLibrary::maxSkillBytes() == 8 * 1024, "skill：单个 skill 上限是 8 KB");
+    check(AgentSkillLibrary::maxSkillBytes() == 10 * 1024, "skill：单个 skill 上限是 10 KB");
 
     // ---------------------------------------------------------------- 索引
     {

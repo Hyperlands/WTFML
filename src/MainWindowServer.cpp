@@ -25,7 +25,11 @@
  * 这里只把"谁按了什么 → 调哪一个 / 界面上那颗按钮该写什么字"接起来。
  */
 
+#include "server/ServerContent.hpp"
+#include "manage/BackupFiles.hpp"
 #include "MainWindow.hpp"
+#include "InstanceFilesPage.hpp"
+#include "controllers/InstanceUpdateCheckController.hpp"
 
 #include "..\ui\InlineMessage.hpp"
 #include <QElapsedTimer>
@@ -1009,6 +1013,75 @@ void MainWindow::addServerContent() {
 
 void MainWindow::toggleServerContent(const QString &name, bool enable) {
     ServerManagementActions::toggleServerContent(this, name, enable);
+}
+
+void MainWindow::toggleServerContentFile(const QString &path) {
+    const QString name = QFileInfo(path).fileName();
+    if (name.isEmpty()) return;
+    // 现在是禁用着 ⇒ 这次是启用；否则是禁用（和那一页开关的方向一致）。
+    const bool enable = ServerContent::isDisabledName(name);
+    toggleServerContent(name, enable);
+}
+
+void MainWindow::deleteServerContentFile(const QString &path) {
+    const QString name = QFileInfo(path).fileName();
+    const QString folder = serverContentFolder();
+    if (name.isEmpty() || folder.isEmpty()) return;
+    if (!m_serverSettings->editable()) {
+        InlineMessage::warning(m_ui->overlay(), tr("当前无法修改"),
+                               MainWindowUI::serverSettingsRunningNote());
+        return;
+    }
+    if (!QFileInfo(QDir(folder).filePath(name)).isFile()) {
+        refreshServerContent();
+        return;
+    }
+    if (!InlineMessage::question(m_ui->overlay(), tr("删除文件"),
+                                 tr("要从服务端「%1」里删除这个文件吗？\n\n%2").arg(
+                                     m_serverSettings->serverId(), name),
+                                 tr("删除"), tr("取消"), false)) {
+        return;
+    }
+    if (!QFile::remove(QDir(folder).filePath(name))) {
+        InlineMessage::warning(m_ui->overlay(), tr("删除失败"),
+                               tr("无法删除「%1」。请检查文件是否被占用。").arg(name));
+        return;
+    }
+    appendLog(tr("已从服务端内容里删除「%1」。").arg(name));
+    refreshServerContent();
+}
+
+void MainWindow::checkServerModUpdates(const QString &serverId) {
+    if (m_instanceUpdateCheck != nullptr && !serverId.isEmpty()) {
+        m_instanceUpdateCheck->checkServerUpdates(serverId);
+    }
+}
+
+void MainWindow::pushServerModUpdates(const QString &serverId) {
+    if (m_serverSettings == nullptr || serverId.isEmpty()) return;
+    ServerSettingsPage *page = m_serverSettings->settingsPage();
+    if (page == nullptr || page->contentFilesPage() == nullptr) return;
+    const QString key = QStringLiteral("server:") + serverId;
+    const auto it = m_instanceOutdatedPaths.constFind(key);
+    const bool checked = it != m_instanceOutdatedPaths.constEnd();
+    page->contentFilesPage()->setUpdateResult(checked ? it.value() : QStringList(), checked);
+}
+
+void MainWindow::showServerContentFileInfo(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+        refreshServerContent();
+        return;
+    }
+    const QString name = info.fileName();
+    const bool disabled = ServerContent::isDisabledName(name);
+    QString text = tr("名称：%1\n大小：%2\n修改时间：%3\n状态：%4\n\n路径：%5")
+                       .arg(name, BackupFiles::sizeText(info.size()),
+                            info.lastModified().toLocalTime().toString(
+                                QStringLiteral("yyyy-MM-dd HH:mm")),
+                            disabled ? tr("已禁用") : tr("启用中"),
+                            QDir::toNativeSeparators(path));
+    InlineMessage::information(m_ui->overlay(), tr("文件信息"), text);
 }
 
 void MainWindow::openServerContentFolder() {

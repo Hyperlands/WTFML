@@ -22,6 +22,10 @@
 
 #include "MainWindow.hpp"
 
+#include "download/ModNameIndex.hpp"
+#include "download/ResourceStore.hpp"
+#include "../ui/Theme.hpp"
+
 #include "..\ui\GlassPopover.hpp"
 #include "..\ui\HudConversation.hpp"
 #include "..\ui\HudWindow.hpp"
@@ -156,6 +160,7 @@ void MainWindow::setupHud() {
         // 这一发在摆出来之前，提示开没开要等这一轮走完再看。
         QTimer::singleShot(0, this, &MainWindow::syncHudSwitchEnabled);
     });
+    connect(overlay, &OverlayHost::promptOpened, this, [this] { syncHudSwitchEnabled(); });
     connect(overlay, &OverlayHost::promptClosed, this, [this] {
         syncHudSwitchEnabled();
         // #4：被撑开过就回 HUD。排到下一轮 —— 排着的通知 / 页面可能紧接着再弹一条，那一发
@@ -241,6 +246,7 @@ void MainWindow::showHud() {
         m_hud->setAnchor(anchor);
     }
     hide();
+    releaseHiddenCaches();
     refreshHudInstances();
     m_hud->setWindowOpacity(1.0);  // 退出时淡出过、又没退成的那一趟
     if (wasVisible) {
@@ -285,6 +291,13 @@ void MainWindow::minimizeToTray() {
     QWidget *surface = activeSurface();
     if (surface == m_hud) m_hud->collapseList();
     surface->hide();
+    releaseHiddenCaches();
+}
+
+void MainWindow::releaseHiddenCaches() {
+    if (m_resourceStore != nullptr) m_resourceStore->releaseMemoryCache();
+    ModNameIndex::releaseLocal();
+    Theme::releaseCachedImages();
 }
 
 void MainWindow::restoreFromTray() {

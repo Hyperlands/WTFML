@@ -150,6 +150,8 @@ signals:
     void stopRequested();
     void settingsRequested();
     void retryRequested(const QString &messageId);
+    /// 流中断后点「继续」：控制器保留已收到的正文再发一轮，模型从断点接着写。
+    void continueRequested(const QString &messageId);
     void encryptToggled(bool encrypted);
     /// 点了「实例」胶囊：控制器回一句 showInstanceMenu()。
     void instanceChipRequested();

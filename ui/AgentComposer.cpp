@@ -17,11 +17,62 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPen>
+#include <QRegularExpression>
 #include <QUrl>
 
 namespace {
 
 constexpr int kPasteAttachmentChars = 2000;
+
+/// 剪贴板 HTML 里的图：`src` 引号内、裸写都认，大小写不敏感。
+QRegularExpression imgSrcPattern() {
+    static const QRegularExpression pattern(
+        QStringLiteral("<img\\b[^>]*?\\bsrc\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"),
+        QRegularExpression::CaseInsensitiveOption);
+    return pattern;
+}
+
+/// HTML 里那些图的去向：`data:` 解进内存，本地文件只收路径（输入框不读盘），其余（网页上的
+/// 远程图）读不到，计数交给调用方决定要不要提示。
+struct HtmlImages {
+    QList<QImage> images;
+    QStringList paths;
+    int unreadable = 0;
+};
+
+HtmlImages collectHtmlImages(const QString &html) {
+    HtmlImages result;
+    const QRegularExpression pattern = imgSrcPattern();
+    QRegularExpressionMatchIterator it = pattern.globalMatch(html);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        QString src = match.captured(1);
+        if (src.isEmpty()) src = match.captured(2);
+        if (src.isEmpty()) src = match.captured(3);
+        src = src.trimmed();
+        if (src.isEmpty()) continue;
+        if (src.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)) {
+            const int comma = src.indexOf(QLatin1Char(','));
+            const QImage image = comma < 0
+                ? QImage()
+                : QImage::fromData(QByteArray::fromBase64(src.mid(comma + 1).toLatin1()));
+            if (image.isNull()) {
+                ++result.unreadable;
+                continue;
+            }
+            result.images.append(image);
+            continue;
+        }
+        const QUrl url(src);
+        const QString path = url.isLocalFile() ? url.toLocalFile() : QString();
+        if (path.isEmpty()) {
+            ++result.unreadable;
+            continue;
+        }
+        result.paths.append(path);
+    }
+    return result;
+}
 
 }  // namespace
 
@@ -69,7 +120,7 @@ void AgentComposer::inputMethodEvent(QInputMethodEvent *event) {
 
 void AgentComposer::insertFromMimeData(const QMimeData *source) {
     if (source == nullptr) return;
-    // 判定顺序别抢掉正常粘贴：图片 → 本地文件 → 过长文本 → 其余照旧插进输入框。
+    // 判定顺序别抢掉正常粘贴：图片 → HTML 里的图 → 本地文件 → 过长文本 → 其余照旧插进输入框。
     if (source->hasImage()) {
         const QImage image = source->imageData().value<QImage>();
         if (!image.isNull()) {
@@ -80,6 +131,32 @@ void AgentComposer::insertFromMimeData(const QMimeData *source) {
             return;
         }
     }
+    // 多张图片的剪贴板（浏览器 / Office）给的是 HTML：一张都拿不到 `hasImage()`，图在 <img src> 里。
+    if (source->hasHtml()) {
+        const HtmlImages html = collectHtmlImages(source->html());
+        // 读不到的图（网页上的远程地址）说一声；读得到就只留附件，文本不插进输入框。
+        if (html.unreadable > 0) {
+            emit noticeRequested(
+                tr("剪贴板里有图片来自网页，读不到。请把图片存成文件后拖进来，或用截图工具复制。"));
+        }
+        if (!html.images.isEmpty() || !html.paths.isEmpty()) {
+            if (!html.images.isEmpty()) {
+                QList<AgentView::PendingAttachment> attachments;
+                for (int i = 0; i < html.images.size(); ++i) {
+                    AgentView::PendingAttachment attachment;
+                    attachment.name = html.images.size() > 1
+                                          ? QStringLiteral("%1 %2").arg(tr("粘贴的图片")).arg(i + 1)
+                                          : tr("粘贴的图片");
+                    attachment.image = html.images.at(i);
+                    attachments.append(attachment);
+                }
+                emit attachmentsProvided(attachments);
+            }
+            if (!html.paths.isEmpty()) emit filesProvided(html.paths);
+            return;
+        }
+        // 一张都读不到：文本照旧处理，别把人家一并复制的文字吞掉。
+    }
     const QStringList paths = localFilePaths(source);
     if (!paths.isEmpty()) {
         emit filesProvided(paths);
@@ -87,6 +164,8 @@ void AgentComposer::insertFromMimeData(const QMimeData *source) {
     }
     if (source->hasText()) {
         const QString text = source->text();
+        // 只带空白的粘贴不往输入框里塞空行（多张图片的剪贴板常带这种纯文本）。
+        if (text.trimmed().isEmpty()) return;
         if (text.size() >= kPasteAttachmentChars) {
             AgentView::PendingAttachment attachment;
             attachment.name = QStringLiteral("pasted-text-%1.txt").arg(++m_pastedTextCount);

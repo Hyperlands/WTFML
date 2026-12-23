@@ -184,15 +184,27 @@ QString inspectInstalledDependencies(const QList<InstalledItem> &selected,
     QHash<QString, QStringList> projectFiles;
     QSet<QString> seenPaths;
     int recognized = 0, unknown = 0;
+    QStringList unknownFiles;
     for (const auto &item : inventory) {
         if (disabled(item) || seenPaths.contains(item.path)) continue;
         seenPaths.insert(item.path);
-        if (item.projectId.isEmpty()) { ++unknown; continue; }
+        if (item.projectId.isEmpty()) { ++unknown; unknownFiles.append(fileName(item)); continue; }
         ++recognized;
         projectFiles[projectKey(item)].append(QString(item.path).replace(QLatin1Char('\\'), QLatin1Char('/')).section(QLatin1Char('/'), -1));
     }
     QStringList lines{QCoreApplication::translate("ModDependencies", "选中 %1 项 / 已识别启用文件 %2 项 / 未识别启用文件 %3 项")
         .arg(selected.size()).arg(recognized).arg(unknown)};
+    if (!unknownFiles.isEmpty()) {
+        // 没认出来的文件以前只剩一个数字，用户没法知道是哪几个；列出来才能自查。
+        unknownFiles.sort();
+        QStringList shown = unknownFiles;
+        while (shown.size() > 12) shown.removeLast();
+        QString text = shown.join(QStringLiteral(" / "));
+        if (unknownFiles.size() > shown.size())
+            text += QCoreApplication::translate("ModDependencies", " …（还有 %1 个）")
+                        .arg(unknownFiles.size() - shown.size());
+        lines.append(QCoreApplication::translate("ModDependencies", "未识别：%1").arg(text));
+    }
     QStringList duplicates;
     for (auto it = projectFiles.cbegin(); it != projectFiles.cend(); ++it)
         if (it.value().size() > 1) duplicates.append(QCoreApplication::translate("ModDependencies", "重复启用：%1（%2）。不自动选定版本或删除文件。")
@@ -202,7 +214,7 @@ QString inspectInstalledDependencies(const QList<InstalledItem> &selected,
         lines.append(QStringLiteral("\n%1%2").arg(fileName(item), disabled(item) ? QCoreApplication::translate("ModDependencies", "（已禁用）") : QString()));
         const auto &version = item.currentVersion;
         if (version.id.isEmpty() || !version.dependencyMetadataKnown) {
-            lines.append(QCoreApplication::translate("ModDependencies", "当前版本或依赖资料未知。可先检查更新，再回来查看；未知不代表没有依赖。"));
+            lines.append(QCoreApplication::translate("ModDependencies", "当前版本或依赖资料未知；未知不代表没有依赖。"));
             continue;
         }
         lines.append(QCoreApplication::translate("ModDependencies", "当前版本：%1").arg(!version.versionNumber.isEmpty() ? version.versionNumber : version.id));
@@ -223,7 +235,6 @@ QString inspectInstalledDependencies(const QList<InstalledItem> &selected,
             if (!disabled(item)) lines.append(dependencyWarnings(dep, versions, names, QCoreApplication::translate("ModDependencies", "当前已识别启用清单")));
         }
     }
-    lines.append(QCoreApplication::translate("ModDependencies", "\n仅根据有效缓存和已识别资料判断；未识别项目仍需自行确认。不是完整求解器，不保证可启动，也不会修改文件。"));
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -286,8 +297,29 @@ static bool isObviousPrerequisite(const QString &projectId) {
     return kIds.contains(projectId);
 }
 
+QList<ResourceCatalog::Dependency> dependenciesForLoader(
+    const ResourceCatalog::VersionEntry &version, const QString &loader) {
+    // Zoomify 2.17.2+mc26.4 的 Modrinth 清单合并了两套加载器前置。
+    // 依据 4zz5dAAC 实际发布的 universal JAR，只修正这份文件的未锁版前置。
+    if (loader.isEmpty() || version.id != QLatin1String("4zz5dAAC")) return version.dependencies;
+    const auto *file = version.primaryFile();
+    if (file == nullptr || file->sha1.compare(
+            QLatin1String("f95c2b71ab4c91137ab546c9e63f71c1c27d8e54"), Qt::CaseInsensitive) != 0)
+        return version.dependencies;
+
+    const QString target = loader.trimmed().toLower();
+    auto applicable = version.dependencies;
+    applicable.removeIf([&target](const ResourceCatalog::Dependency &dependency) {
+        if (!dependency.required() || !dependency.versionId.isEmpty()) return false;
+        if (target == QLatin1String("fabric")) return dependency.projectId == QLatin1String("1vrSzlao");
+        return target == QLatin1String("neoforge") &&
+            (dependency.projectId == QLatin1String("Ha28R6CL") || dependency.projectId == QLatin1String("P7dR8mSH"));
+    });
+    return applicable;
+}
+
 QList<ResourceCatalog::Dependency> requiredDependenciesOf(
-    const ResourceCatalog::VersionEntry &version) {
+    const ResourceCatalog::VersionEntry &version, const QString &loader) {
     QList<ResourceCatalog::Dependency> out;
     // 同一个项目**只留一条**（R7）。接口给的清单里作者把同一条 required 写重了是允许的；
     // 两份往下走会变成两发**同钥匙**的版本请求 —— `ResourceStore::fetchVersions()` 按钥匙
@@ -295,7 +327,7 @@ QList<ResourceCatalog::Dependency> requiredDependenciesOf(
     // `pending` 永远归不了零，这一趟安装静默不发生。去重放在这里：展示清单和缺失判定
     // 读的是同一份，两处都不会再列出同一个名字。
     QSet<QString> seen;
-    for (const ResourceCatalog::Dependency &dependency : version.dependencies) {
+    for (const ResourceCatalog::Dependency &dependency : dependenciesForLoader(version, loader)) {
         // 这两条都是"不算必装依赖"，但理由不一样：
         // · optional / incompatible / embedded → 用户没要，或压根不该单独下一份；
         // · projectId 空 → 接口给的烂数据（一版里出现过 `{"project_id":null}` 这种），
@@ -334,7 +366,7 @@ QList<Lookup> missingRequiredDependencies(const ResourceCatalog::VersionEntry &v
     QList<Lookup> out;
     // 「什么算必装前置」「同一项目只留一条」那几条判据在 requiredDependenciesOf() 里
     // （**唯一一处**），这里只往下接第三条 —— 已经装着了就不再下一份。
-    for (const ResourceCatalog::Dependency &dependency : requiredDependenciesOf(version)) {
+    for (const ResourceCatalog::Dependency &dependency : requiredDependenciesOf(version, target.loader)) {
         if (installedKeys.contains(target.installedKey(dependency.projectId))) {
             continue;
         }
@@ -361,11 +393,11 @@ QList<Lookup> missingNewRequiredDependencies(const QList<UpdatedVersionPair> &up
     for (const UpdatedVersionPair &pair : updates) {
         QSet<QString> previousRequired;
         if (pair.previous.dependencyMetadataKnown) {
-            for (const ResourceCatalog::Dependency &dep : requiredDependenciesOf(pair.previous)) {
+            for (const ResourceCatalog::Dependency &dep : requiredDependenciesOf(pair.previous, target.loader)) {
                 previousRequired.insert(dep.projectId);
             }
         }
-        for (const ResourceCatalog::Dependency &dep : requiredDependenciesOf(pair.target)) {
+        for (const ResourceCatalog::Dependency &dep : requiredDependenciesOf(pair.target, target.loader)) {
             if (!previousRequired.contains(dep.projectId)) {
                 combined.dependencies.append(dep);
             }
@@ -789,6 +821,28 @@ QString dependencyPromptHead(ResourceCatalog::Kind kind) {
                                                  : QCoreApplication::translate("ModDependencies", "此模组缺失必要的前置：");
 }
 
+QList<Lookup> missingRequiredDependenciesForSelected(const QList<InstalledItem> &selected,
+                                                     const QList<InstalledItem> &inventory,
+                                                     const Target &target) {
+    QSet<QString> installedKeys;
+    for (const InstalledItem &item : inventory) {
+        if (item.projectId.isEmpty() || item.source != target.source) continue;
+        installedKeys.insert(target.installedKey(item.projectId));
+    }
+    QList<Lookup> missing;
+    QSet<QString> seen;
+    for (const InstalledItem &item : selected) {
+        if (item.source != target.source || item.currentVersion.id.isEmpty()) continue;
+        for (const Lookup &lookup :
+             missingRequiredDependencies(item.currentVersion, installedKeys, target)) {
+            if (seen.contains(lookup.dependency.projectId)) continue;
+            seen.insert(lookup.dependency.projectId);
+            missing.append(lookup);
+        }
+    }
+    return missing;
+}
+
 QString dependencyPromptTitle() { return QCoreApplication::translate("ModDependencies", "部分前置未安装"); }
 
 QString dependencyPromptText(ResourceCatalog::Kind kind, const QStringList &names) {
@@ -813,6 +867,10 @@ QString dependencyPromptNoteText() {
 }
 
 QString dependencyAllButtonText() { return QCoreApplication::translate("ModDependencies", "全部下载"); }
+
+QString dependencyCompleteButtonText() {
+    return QCoreApplication::translate("ModDependencies", "补全依赖");
+}
 
 QString dependencyOnlyThisButtonText() {
     return QCoreApplication::translate("ModDependencies", "仅下载此项");

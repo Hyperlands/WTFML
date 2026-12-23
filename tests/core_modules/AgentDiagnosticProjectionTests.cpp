@@ -163,6 +163,22 @@ void runAgentDiagnosticProjectionTests() {
                   !jsonContains(projected, QStringLiteral("D:/mc")),
               "投影：integrity 带 profile 且不含绝对路径");
     }
+    {
+        // `profile.unknown=true` + `ok=true` = 这一趟**没核对**（Fabric / Quilt 推不出坐标）。
+        // 不写这一句，模型会把「没核对」读成「档案没问题」。
+        VersionIntegrity::Report unverified = integrity;
+        unverified.profile.unknown = true;
+        unverified.profile.ok = true;
+        const QJsonObject projected =
+            AgentDiagnosticProjection::integrity(unverified, sampleFacts(), nullptr);
+        check(projected.contains(QStringLiteral("profileNote")),
+              "投影：profile 未核对时给出 profileNote");
+        VersionIntegrity::Report verified = integrity;
+        const QJsonObject plain =
+            AgentDiagnosticProjection::integrity(verified, sampleFacts(), nullptr);
+        check(!plain.contains(QStringLiteral("profileNote")),
+              "投影：核对过的 profile 不带 profileNote");
+    }
 
     // ---------- 空结果 ----------
     StartupDiagnosis::Report empty;
@@ -370,5 +386,74 @@ void runAgentDiagnosticProjectionTests() {
                   !mixed.summary.contains(QStringLiteral("FillingBySpout")),
               "失败信号：致命 Mixin/Caused by 异常优先于前面的无害 WARN ClassNotFoundException",
               mixed.summary);
+
+        // 游戏自己报的「classpath 上有文件不存在」是**根因**（后面那句 NoClassDefFoundError
+        // 只是症状）：必须单独立一条信号，且路径只留 libraries/ 相对路径或文件名。
+        const QString classpathLog = QStringLiteral(
+            "[stdout] [16:04:34] [main/WARN]: Class path entries reference missing files: "
+            "D:\\WTFtest\\.minecraft\\libraries\\org\\lwjgl\\lwjgl-freetype\\3.4.1\\"
+            "lwjgl-freetype-3.4.1.jar, D:\\WTFtest\\.minecraft\\libraries\\org\\example\\local-only\\"
+            "1.0\\local-only-1.0.jar\n"
+            "[stdout] [16:04:36] [main/INFO]: Loading Minecraft 26.2 with Fabric Loader 0.19.5\n"
+            "java.lang.NoClassDefFoundError: org/lwjgl/util/freetype/FreeType\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings classpath =
+            AgentDiagnosticProjection::launchFailureFindings(classpathLog);
+        bool sawClasspath = false;
+        QStringList classpathPaths;
+        for (const QJsonValue &value : classpath.failureSignals) {
+            const QJsonObject signal = value.toObject();
+            if (signal.value(QStringLiteral("kind")).toString() !=
+                QStringLiteral("classpath_missing")) {
+                continue;
+            }
+            sawClasspath = true;
+            for (const QJsonValue &path : signal.value(QStringLiteral("missingPaths")).toArray()) {
+                classpathPaths.append(path.toString());
+            }
+        }
+        check(sawClasspath && classpathPaths.size() == 2,
+              "失败信号：classpath 缺文件单独立一条 classpath_missing",
+              classpathPaths.join(QStringLiteral(" | ")));
+        check(classpathPaths.value(0).startsWith(QStringLiteral("libraries/org/lwjgl/lwjgl-freetype/")) &&
+                  !classpathPaths.join(QStringLiteral("|")).contains(QStringLiteral("WTFtest")),
+              "失败信号：classpath 缺失路径归一成 libraries/ 相对路径",
+              classpathPaths.join(QStringLiteral(" | ")));
+        check(classpath.summary.contains(QStringLiteral("类路径")),
+              "失败信号：摘要优先说 classpath 缺失（根因），不是后面的异常",
+              classpath.summary);
+
+        // A6：authlib 401、DNS/连接超时、模组更新检查失败与 Can't ping 归非致命，
+        // 既不进 failureSummary，也不否决一次验证。
+        const QString noiseLog = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "com.mojang.authlib.exceptions.AuthenticationException: 401 Unauthorized\n"
+            "[12:00:02] [main/WARN]: java.net.UnknownHostException: sessionserver.mojang.com\n"
+            "[12:00:03] [main/WARN]: Failed to check for updates\n"
+            "[12:00:04] [main/INFO]: Sound engine started\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings noise =
+            AgentDiagnosticProjection::launchFailureFindings(noiseLog);
+        QStringList noiseKinds;
+        for (const QJsonValue &value : noise.nonFatalSignals) {
+            noiseKinds.append(value.toObject().value(QStringLiteral("kind")).toString());
+        }
+        check(noise.failureSignals.isEmpty() && noise.summary.isEmpty(),
+              "A6：只有环境噪音时没有致命信号与摘要", noise.summary);
+        check(noiseKinds.contains(QStringLiteral("authlib_auth")) &&
+                  noiseKinds.contains(QStringLiteral("network")) &&
+                  noiseKinds.contains(QStringLiteral("mod_update_check")),
+              "A6：authlib / DNS / 更新检查归入 nonFatalSignals", noiseKinds.join(QLatin1Char(',')));
+
+        // 非致命与致命混在一起：摘要只取致命项。
+        const QString mixedNoiseLog = QStringLiteral(
+            "[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+            "[12:00:02] [main/ERROR] [mixin/]: Mixin apply failed\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: "
+            "examplemod.mixins.json:ExampleMixin\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings mixedNoise =
+            AgentDiagnosticProjection::launchFailureFindings(mixedNoiseLog);
+        check(!mixedNoise.nonFatalSignals.isEmpty() &&
+                  mixedNoise.summary.contains(QStringLiteral("MixinApplyError")) &&
+                  !mixedNoise.summary.contains(QStringLiteral("user properties")),
+              "A6：混在一起时摘要只取致命项", mixedNoise.summary);
     }
 }

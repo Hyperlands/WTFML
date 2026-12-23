@@ -49,7 +49,7 @@ QByteArray headerValue(const HttpClient::Reply &reply, const QByteArray &name) {
     return {};
 }
 
-/// 元数据里那个开关的键名。**只有一处**写它：门槛、日志、报错都用这一个常量。
+/// 元数据里那个开关的键名。**只有一处**写它，避免标准字段与兼容字段拼错。
 constexpr char kAntiFeaturesKey[] = "feature.enable_mojang_anti_features";
 
 QString jsonDetail(const QByteArray &raw) {
@@ -127,31 +127,42 @@ bool AuthlibClient::parseServerMetadata(const QUrl &apiRoot, const QByteArray &r
 
     // 签名公钥：authlib-injector 拿它校验服务器签发的 profile 属性。没有它的服务器不是
     // 一台可用的认证服务器（后面换皮肤、立档案都会失败），当场拒掉比启动时再炸好。
-    const QString publicKey = object.value(QStringLiteral("signaturePublickey")).toString().trimmed();
+    QString publicKey = object.value(QStringLiteral("signaturePublickey")).toString().trimmed();
+    if (publicKey.isEmpty()) {
+        // MUA 的历史接口使用了 JavaScript 常见的 `PublicKey` 大写写法，SJMC / Blessing
+        // Skin 则使用 authlib-injector 文档里的 `Publickey`。两种字段含义相同。
+        publicKey = object.value(QStringLiteral("signaturePublicKey")).toString().trimmed();
+    }
     if (!publicKey.startsWith(QStringLiteral("-----BEGIN PUBLIC KEY-----"))) {
         return fail(tr("认证服务器没有提供签名公钥，无法使用。"));
     }
 
-    // 硬门槛。authlib-injector 在服务器**没**声明这个字段时会默认在本地代答
-    // Minecraft 的多人游戏 / Realms 权限并关掉 Mojang 的服务器黑名单 —— 那等于替 Mojang
-    // 回答"这个人有没有权限"。我们只支持声明了它的服务器：那种服务器上这些请求仍然走
-    // Mojang 自己的接口，本程序不参与判断。
-    if (object.value(QLatin1String(kAntiFeaturesKey)).toBool(false) != true) {
-        return fail(tr("该认证服务器未声明 %1，本启动器暂不支持。").arg(QLatin1String(kAntiFeaturesKey)));
-    }
-
+    // authlib-injector 的标准元数据把展示字段放在 meta 中，但 MUA 等较早的服务只返回
+    // 签名公钥，或者把字段放在根对象。两种写法都兼容，安全边界由调用方在未声明时提示。
+    const QJsonObject meta = object.value(QStringLiteral("meta")).toObject();
+    const auto stringField = [&meta, &object](const QString &key) {
+        const QString nested = meta.value(key).toString().trimmed();
+        return nested.isEmpty() ? object.value(key).toString().trimmed() : nested;
+    };
+    const auto arrayField = [&meta, &object](const QString &key) {
+        const QJsonArray nested = meta.value(key).toArray();
+        return nested.isEmpty() ? object.value(key).toArray() : nested;
+    };
     AuthlibServer server;
     server.apiRoot = apiRoot;
-    server.serverName = object.value(QStringLiteral("serverName")).toString().trimmed();
+    server.serverName = stringField(QStringLiteral("serverName"));
     if (server.serverName.isEmpty()) {
         server.serverName = apiRoot.host();
     }
-    for (const QJsonValue &value : object.value(QStringLiteral("skinDomains")).toArray()) {
+    for (const QJsonValue &value : arrayField(QStringLiteral("skinDomains"))) {
         const QString domain = value.toString().trimmed();
         if (!domain.isEmpty()) {
             server.skinDomains.append(domain);
         }
     }
+    server.antiFeaturesEnabled =
+        meta.value(QLatin1String(kAntiFeaturesKey)).toBool(false) ||
+        object.value(QLatin1String(kAntiFeaturesKey)).toBool(false);
     if (out != nullptr) {
         *out = server;
     }

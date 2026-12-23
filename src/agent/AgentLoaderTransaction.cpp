@@ -117,6 +117,8 @@ bool prepare(const QString &instanceId, const QString &relativeJsonPath,
              const QByteArray &originalBytes, bool existed,
              const QList<FilePreImage> &extraFiles, const QString &oldLoaderId,
              const QString &newLoaderId, Record *recordOut, QString *problem) {
+    // `relativeJsonPath` 是解析后的那份版本 json（改名实例目录里可能是 `<旧名>.json`），
+    // 快照、清单与 restore 都按它走，旧名字那份不会被当成替换目标。
     if (instanceId.isEmpty() || relativeJsonPath.isEmpty()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLoaderTransaction", "实例或路径为空。");

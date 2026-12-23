@@ -36,6 +36,19 @@ struct AgentHostModEntry {
     QString path;
 };
 
+/// classpath 上的一条（`instance.classpath` 用）。判据与真正发出去的命令行同源
+/// （`LauncherManager::classpathEntries()`），这里只把结果搬过来。
+struct AgentHostClasspathEntry {
+    /// 相对游戏根的路径（`/` 分隔），**不含盘符与用户名** —— 这一条要进模型输出。
+    QString relativePath;
+    /// `clientJar` / `library` / `siblingJar`。
+    QString kind;
+    /// 给人看的名字：库的 maven 坐标，或 jar 的文件名。
+    QString label;
+    /// 盘上到底在不在。
+    bool exists = false;
+};
+
 struct AgentHostCrashReport {
     QString fileName;      ///< `crash-reports/` 下的文件名
     /// 本机绝对路径，**只在本地读盘用**；不要进模型输出（给出的是 fileName 与 label）。
@@ -190,6 +203,17 @@ public:
     // ---------- 完整性 / 模组 ----------
     virtual bool integrity(const QString &instanceId, VersionIntegrity::Report *report,
                            QString *problem) = 0;
+    /// 这一份版本会放进 classpath 的条目，以及每一条在不在盘上（只读）。
+    /// 默认不实现：测试夹具与评测宿主不用为它改代码，工具那一侧会按"宿主不支持"报错。
+    virtual bool classpathEntries(const QString &instanceId,
+                                  QList<AgentHostClasspathEntry> *items, QString *problem) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(items);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "当前宿主不支持读取类路径。");
+        }
+        return false;
+    }
     virtual bool mods(const QString &instanceId, QList<AgentHostModEntry> *items,
                       QString *problem) = 0;
     /// 只改扩展名（`.jar` ↔ `.jar.disabled`），可原路改回；`previous` 回到原文件名。

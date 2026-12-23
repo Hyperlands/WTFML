@@ -11,6 +11,7 @@
 #include "AgentUpgradePreflight.hpp"
 
 #include "MainWindow.hpp"
+#include "InlineMessage.hpp"
 
 #include "BackupController.hpp"
 #include "DownloadQueueController.hpp"
@@ -1115,6 +1116,40 @@ bool AgentLauncherHostImpl::integrity(const QString &instanceId, VersionIntegrit
     return true;
 }
 
+bool AgentLauncherHostImpl::classpathEntries(const QString &instanceId,
+                                            QList<AgentHostClasspathEntry> *items,
+                                            QString *problem) {
+    if (items == nullptr) return false;
+    items->clear();
+    if (m_owner == nullptr || m_owner->m_versionManager == nullptr ||
+        m_owner->m_launcherManager == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");
+        }
+        return false;
+    }
+    const QJsonObject json = m_owner->m_versionManager->runtimeVersionJson(instanceId);
+    if (json.isEmpty()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                  "读不到实例的版本 json，无法列出类路径。");
+        }
+        return false;
+    }
+    // 判据与真正发出去的那条命令行**同源**（LauncherManager::classpathEntries），这里只搬结果。
+    const QList<ClasspathEntry> entries =
+        m_owner->m_launcherManager->classpathEntries(instanceId, json);
+    for (const ClasspathEntry &entry : entries) {
+        AgentHostClasspathEntry item;
+        item.relativePath = relativeToMinecraft(entry.path);
+        item.kind = entry.kind;
+        item.label = entry.label;
+        item.exists = QFileInfo::exists(entry.path);
+        items->append(item);
+    }
+    return true;
+}
+
 bool AgentLauncherHostImpl::mods(const QString &instanceId, QList<AgentHostModEntry> *items,
                                  QString *problem) {
     Q_UNUSED(problem);
@@ -1575,10 +1610,12 @@ bool AgentLauncherHostImpl::loaderStatus(const QString &instanceId, QJsonObject 
         return false;
     }
     // 实例 json 的 `inheritsFrom` 就是它挂在哪一个加载器目录上（自立的原版实例为空）。
-    const QString relative =
-        QStringLiteral("versions/%1/%1.json").arg(instanceId);
+    // 路径走 `InstanceFiles::jsonPath()`，与 `VersionManager::rawVersionJson()` 同一处解析：
+    // 目录被外部改名之后里面的 json 还叫老名字，不能按 `<instanceId>.json` 硬拼。
+    const QString jsonPath = InstanceFiles::jsonPath(instanceId);
+    const QString relative = relativeToMinecraft(jsonPath);
     QString loaderId;
-    QFile json(AppPaths::minecraftDir() + QLatin1Char('/') + relative);
+    QFile json(jsonPath);
     const bool jsonExists = json.open(QIODevice::ReadOnly);
     if (jsonExists) {
         const QJsonObject object = QJsonDocument::fromJson(json.readAll()).object();
@@ -1598,11 +1635,18 @@ bool AgentLauncherHostImpl::loaderStatus(const QString &instanceId, QJsonObject 
             ? facts.minecraftVersion
             : m_owner->m_versionManager->instanceMinecraftVersion(instanceId);
     // 三种形状：挂在外部加载器目录上（inherited）、自己就是扁平自包含目录（flat）、原版。
-    const QString layout = !loaderId.isEmpty()  ? QStringLiteral("inherited")
-                          : !loaderType.isEmpty() ? QStringLiteral("flat")
-                                                  : QStringLiteral("vanilla");
+    // json 不在时不能凭 `wtfml.meta` 里的加载器字段把它报成 flat/inherited：
+    // 档案本身缺失，型号与版本都无从核对。
+    const QString layout = !jsonExists              ? QStringLiteral("vanilla")
+                          : !loaderId.isEmpty()     ? QStringLiteral("inherited")
+                          : !loaderType.isEmpty()   ? QStringLiteral("flat")
+                                                    : QStringLiteral("vanilla");
     const bool loaderDirExists =
         !loaderId.isEmpty() && QFileInfo::exists(AppPaths::versionDir(loaderId));
+    const bool loaderAvailable =
+        jsonExists && (layout == QStringLiteral("flat")       ? !loaderType.isEmpty()
+                       : layout == QStringLiteral("inherited") ? loaderDirExists
+                                                              : false);
     *data = QJsonObject{{QStringLiteral("instanceId"), instanceId},
                         {QStringLiteral("loaderId"), loaderId},
                         {QStringLiteral("loaderType"), loaderType},
@@ -1613,9 +1657,7 @@ bool AgentLauncherHostImpl::loaderStatus(const QString &instanceId, QJsonObject 
                         {QStringLiteral("loaderDirExists"), loaderDirExists},
                         {QStringLiteral("layout"), layout},
                         // 扁平实例没有外部目录可查：json 在、加载器认得出来就是可用。
-                        {QStringLiteral("loaderAvailable"),
-                         layout == QStringLiteral("flat") ? (jsonExists && !loaderType.isEmpty())
-                                                          : loaderDirExists}};
+                        {QStringLiteral("loaderAvailable"), loaderAvailable}};
     return true;
 }
 
@@ -1919,6 +1961,23 @@ bool AgentLauncherHostImpl::openPage(const QString &page, const QString &instanc
         return false;
     }
     m_owner->openInstanceSettings(instanceId, pageKey);
+    if (page == QStringLiteral("upgrade")) {
+        m_owner->appendLog(QCoreApplication::translate(
+            "AgentLauncherHostImpl",
+            "智能体已打开实例升级页面；目标版本和加载器仍需由用户确认。"));
+        // 工具调用可能正处在智能体自己的事件循环里。把提示排到下一轮，
+        // 避免在工具回调中同步打开嵌套弹窗，阻塞页面切换和工具收尾。
+        const QPointer<MainWindow> ownerGuard(m_owner);
+        QTimer::singleShot(0, m_owner, [ownerGuard] {
+            if (ownerGuard == nullptr || ownerGuard->m_ui == nullptr) return;
+            InlineMessage::information(
+                ownerGuard->m_ui->overlay(),
+                QCoreApplication::translate("AgentLauncherHostImpl", "智能体已打开升级页面"),
+                QCoreApplication::translate(
+                    "AgentLauncherHostImpl",
+                    "智能体只能打开升级入口，不能替你确认目标版本。请在页面中选择对应的 Minecraft、加载器和版本后继续。"));
+        });
+    }
     return true;
 }
 

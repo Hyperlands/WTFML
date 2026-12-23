@@ -47,10 +47,12 @@ void MainWindow::applyLauncherBehaviourAfterLaunch() {
         // hide() 而不是 close()：close() 是"关窗口"，启动器是最后一个窗口时那等于
         // 退出进程，而游戏是它的子进程 —— 用户以为只是把启动器收起来，游戏跟着没了。
         surface->hide();
+        releaseHiddenCaches();
         break;
     case LauncherBehaviour::CloseAndRestore:
         m_gameSessionController->noteHiddenForGame();
         surface->hide();
+        releaseHiddenCaches();
         break;
     case LauncherBehaviour::Unchanged:
         break;
@@ -182,7 +184,11 @@ QList<MainWindowUI::HomePickerInstance> MainWindow::currentFolderInstancePickerR
         MainWindowUI::HomePickerInstance row;
         row.folderPath = folderPath;
         row.id = part.id;
-        row.title = formatVersionName(part);
+        // 标题与实例列表那一行**同一个出处**（列表已经按同一份 parts 算好了）；万一那一格
+        // 不在（实例刚被删），现算一份同口径的。
+        const auto listRow = m_instancePageRows.constFind(part.id);
+        row.title = listRow != m_instancePageRows.constEnd() ? listRow->text.title
+                                                             : instanceTitle(part);
         QString loaderVersion;
         const QString loader = instanceLoaderName(part, m_versionManager, &loaderVersion);
         row.loaderKey = loaderGroupKey(loader);

@@ -1,3 +1,4 @@
+#include "controllers/ResourceInstallController.hpp"
 #include "controllers/PresetController.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "presets/PresetModInstaller.hpp"
@@ -2143,6 +2144,13 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     connect(&dialog, &InstanceSettingsDialog::resourcePackPageEntered, m_owner,            [this, &dialog, &targetId] {
                 m_owner->m_instanceEditorController->refreshResourcePacks(&dialog, targetId);
             });
+    connect(&dialog, &InstanceSettingsDialog::filePagesRefreshed, m_owner,
+            [this, &dialog, &targetId] {
+                // 安装、删除或启停模组后，目录行会先刷新；随后只补查新增或内容变化的
+                // 文件。InstanceIconController 自己按路径、大小和修改时间复用缓存，
+                // 因此普通刷新不会重复请求平台接口。
+                m_owner->requestInstanceFileIcons(&dialog, targetId);
+            });
     connect(dialog.resourcePackPage(), &ResourcePackPage::selectionRequested, m_owner,
             [this, &dialog, &targetId](const QStringList &ids, const QByteArray &expected, bool exists) {
                 m_owner->m_instanceEditorController->saveResourcePacks(&dialog, targetId, ids, expected, exists);
@@ -2235,14 +2243,32 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                     InlineMessage::information(m_owner->m_ui->overlay(), tr("选择已变化"),
                         tr("选中的文件已不存在，请刷新列表后重试。")); return;
                 }
+                // 缺失的必装前置按**离线资料**算（清单 + 本地 jar 声明），只有用户按
+                // 「补全依赖」时才联网 —— 弹窗本身仍然是一眼看完的只读报告。
+                ResourceCatalog::Source depSource = ResourceCatalog::Source::Modrinth;
+                for (const auto &item : selected) {
+                    if (!item.projectId.isEmpty()) { depSource = item.source; break; }
+                }
+                const ModDependencies::Target depTarget =
+                    m_owner->dependencyTargetFor(targetId, depSource);
+                const QList<ModDependencies::Lookup> missingDeps =
+                    ModDependencies::missingRequiredDependenciesForSelected(selected, inventory, depTarget);
+                const bool canComplete = !missingDeps.isEmpty() && m_owner->m_resourceInstall != nullptr;
                 InlineMessageBox box(MessageKind::Information, tr("依赖与冲突"),
-                    tr("只读检查当前启用文件及有效缓存，不联网。资料未知时可先检查更新再查看。"),
-                    {tr("关闭")}, 0, -1);
+                    canComplete ? tr("只读检查当前启用文件及有效缓存；缺失的前置可在这里直接补装。")
+                                : tr("只读检查当前启用文件及有效缓存。"),
+                    canComplete ? QStringList{tr("关闭"), tr("补全依赖")}
+                                : QStringList{tr("关闭")},
+                    0, -1);
                 auto *report = new QPlainTextEdit;
                 report->setObjectName(QStringLiteral("modDependencyInspectionText")); report->setReadOnly(true);
                 report->setPlainText(ModDependencies::inspectInstalledDependencies(selected, inventory));
-                report->setMinimumHeight(180); report->setMaximumHeight(300); box.setContent(report);
+                report->setMinimumHeight(220); report->setMaximumHeight(420); box.setContent(report);
                 m_owner->m_ui->overlay()->execPrompt(&box);
+                if (canComplete && box.clickedIndex() == 1) {
+                    m_owner->m_resourceInstall->completeInstanceDependencies(targetId, missingDeps,
+                                                                            depSource);
+                }
             });
     // 「更新中心」：紧挨着「检查更新」的那一颗。
     //

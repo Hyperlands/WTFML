@@ -30,6 +30,7 @@
 #include "controllers/NavigationReturn.hpp"
 #include "controllers/ResourceSearchController.hpp"
 #include "download/ResourceCatalog.hpp"
+#include "download/ModNameIndex.hpp"
 #include "manage/VersionManager.hpp"
 
 #include <QComboBox>
@@ -209,6 +210,10 @@ void MainWindow::returnToInstanceSettingsFromDownload() {
 }
 
 void MainWindow::onNavigationApplied(int sourceIndex, int index, bool reselected) {
+    if (index != MainWindowUI::downloadTabIndex() &&
+        (m_ui->overlay() == nullptr || !m_ui->overlay()->isOpen())) {
+        ModNameIndex::releaseLocal();
+    }
     // 顶上那四颗导航，这一层只管**下载页那两件**（要求「在这个情况下点击
     // 顶部下载按钮就刷新页面回到主页」+「如果点击了下载新模组按钮后再点击实例按钮，功能
     // 就和返回一样，如果点两下那就是先返回再回到实例主页」）。翻页、以及"点的是当前这一

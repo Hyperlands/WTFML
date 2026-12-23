@@ -698,4 +698,83 @@ void runAgentCrashSnapshotTests() {
                   fmlExcerpt.contains(QStringLiteral("duplicationless")),
               "FML 快照：证据摘录直接带出失败约束", fmlExcerpt);
     }
+
+    // ---------------------------------------------------------------- Part C：loaderVersion 尾巴与陈旧报告嫌疑版本
+    {
+        const QString classpathLog =
+            QStringLiteral("[16:03:13] [main/INFO]: Classpath: "
+                           "\"C:\\game\\libraries\\net\\fabricmc\\fabric-loader\\0.19.5\\"
+                           "fabric-loader-0.19.5.jar\"");
+        const AgentCrashSnapshot::Parsed classpathParsed =
+            AgentCrashSnapshot::parse(classpathLog);
+        check(classpathParsed.environment.loaderVersion == QStringLiteral("0.19.5"),
+              "崩溃解析：fabric-loader-0.19.5.jar 的加载器版本不带尾巴的点",
+              classpathParsed.environment.loaderVersion);
+
+        const QString staleReport = QStringLiteral(
+            "---- Minecraft Crash Report ----\n"
+            "Time: 2026-11-27 14:55:21\n"
+            "Description: Exception in server tick loop\n\n"
+            "java.lang.OutOfMemoryError: Java heap space\n\n"
+            "Fabric Mods:\n"
+            "\tgca: gugle-carpet-addition 2.12.10-mc26.2+build.105\n"
+            "\tsodium: Sodium 0.9.4-beta.1+mc26.2\n"
+            "\tfabricloader: Fabric Loader 0.19.5\n");
+        const QString currentLog = QStringLiteral(
+            "[16:03:13] [main/INFO]: Loading Minecraft 26.2 with Fabric Loader 0.19.5\n"
+            "[16:03:13] [main/INFO]: Classpath: "
+            "\"C:\\game\\libraries\\net\\fabricmc\\fabric-loader\\0.19.5\\"
+            "fabric-loader-0.19.5.jar\"\n"
+            "[16:03:13] [main/ERROR]: Mod resolution failed\n"
+            "[16:03:13] [main/INFO]: Immediate reason: [HARD_DEP iris 1.11.4+mc26.2 "
+            "{depends sodium @ [0.9.x]}, NEG_HARD_DEP sodium 0.9.4+mc26.2 "
+            "{breaks iris @ [<=1.11.4]}, ROOT_FORCELOAD_SINGLE iris 1.11.4+mc26.2]\n"
+            "[16:03:13] [main/INFO]: Reason: [NEG_HARD_DEP sodium 0.9.4+mc26.2 "
+            "{breaks iris @ [<=1.11.4]}, HARD_DEP gca 2.12.7-mc26.3-snapshot-9+build.96 "
+            "{depends minecraft @ [>=26.3-]}]\n"
+            "net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible "
+            "with the game or each other!\n");
+        AgentCrashSnapshot::SnapshotInput input;
+        input.parsed = AgentCrashSnapshot::parse(staleReport + QLatin1Char('\n') + currentLog);
+        input.rules = AgentKnowledge::loadCrashRules();
+        input.sourceKind = QStringLiteral("crash-report");
+        input.sourceLabel = QStringLiteral("tests/meta/agent");
+        input.reportStale = true;
+        input.currentLaunchText = currentLog;
+        const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
+        const QJsonObject json = snapshot.json;
+        check(json.value(QStringLiteral("environment")).toObject()
+                      .value(QStringLiteral("loaderVersion")).toString() ==
+                  QStringLiteral("0.19.5"),
+              "崩溃快照：environment.loaderVersion 去掉尾巴的点",
+              json.value(QStringLiteral("environment")).toObject()
+                  .value(QStringLiteral("loaderVersion")).toString());
+        check(ruleIds(json).contains(QStringLiteral("FABRIC_MOD_RESOLUTION")) &&
+                  !ruleIds(json).contains(QStringLiteral("HEAP_OOM")),
+              "崩溃快照：陈旧 OOM 报告不把 HEAP_OOM 混进当前解析失败",
+              ruleIds(json).join(QStringLiteral(",")));
+        const QJsonObject irisSuspect = suspectFor(json, QStringLiteral("iris"));
+        const QJsonObject sodiumSuspect = suspectFor(json, QStringLiteral("sodium"));
+        const QJsonObject gcaSuspect = suspectFor(json, QStringLiteral("gca"));
+        check(irisSuspect.value(QStringLiteral("version")).toString() ==
+                  QStringLiteral("1.11.4+mc26.2") &&
+                  sodiumSuspect.value(QStringLiteral("version")).toString() ==
+                      QStringLiteral("0.9.4+mc26.2") &&
+                  gcaSuspect.value(QStringLiteral("version")).toString() ==
+                      QStringLiteral("2.12.7-mc26.3-snapshot-9+build.96"),
+              "崩溃快照：suspects 版本按当前启动日志的解析失败重算",
+              QStringLiteral("%1 / %2 / %3")
+                  .arg(irisSuspect.value(QStringLiteral("version")).toString(),
+                       sodiumSuspect.value(QStringLiteral("version")).toString(),
+                       gcaSuspect.value(QStringLiteral("version")).toString()));
+        const QString irisBasis = irisSuspect.value(QStringLiteral("confidenceBasis")).toString();
+        const QString sodiumBasis = sodiumSuspect.value(QStringLiteral("confidenceBasis")).toString();
+        const QString gcaBasis = gcaSuspect.value(QStringLiteral("confidenceBasis")).toString();
+        check(!irisBasis.isEmpty() && !irisBasis.contains(QStringLiteral("HEAP_OOM")) &&
+                  irisBasis.contains(QStringLiteral("FABRIC_MOD_RESOLUTION")) &&
+                  !sodiumBasis.contains(QStringLiteral("HEAP_OOM")) &&
+                  !gcaBasis.contains(QStringLiteral("HEAP_OOM")),
+              "崩溃快照：suspects 的 confidenceBasis 只写当前规则，不混陈旧 OOM",
+              QStringLiteral("%1 | %2 | %3").arg(irisBasis, sodiumBasis, gcaBasis));
+    }
 }

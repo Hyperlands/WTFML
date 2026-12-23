@@ -5,6 +5,7 @@
 
 #include "ModInstallPlan.hpp"
 #include "PresetCompatibility.hpp"
+#include "download/ModDependencies.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -88,7 +89,10 @@ bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
                    const QString &gameVersion, const QString &loader, const QString &lockedId,
                    ResourceCatalog::VersionEntry *out, QString *why) {
     if (versions.isEmpty()) {
-        *why = QCoreApplication::translate("Presets", "平台未提供可用版本。");
+        const QString context = contextText(gameVersion, loader);
+        *why = context.isEmpty()
+            ? QCoreApplication::translate("Presets", "平台未提供可用版本。")
+            : QCoreApplication::translate("Presets", "版本列表中无匹配「%1」的发行版。").arg(context);
         return false;
     }
     bool sawMatch = false;
@@ -251,6 +255,8 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
             row.status = ModInstallStatus::AlreadyInstalled;
             row.title = resolvedTitle(given ? *given : ModResolveInput(), reference);
             row.version = request.installedVersions.value(key);
+            row.version.dependencies = ModDependencies::dependenciesForLoader(
+                row.version, effectiveLoader(request, reference));
             if (!row.version.id.isEmpty() && !versionMatches(row.version,
                 effectiveGameVersion(request, reference), effectiveLoader(request, reference))) {
                 row.status = ModInstallStatus::Incompatible;
@@ -374,6 +380,7 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
             return;
         }
 
+        chosen.dependencies = ModDependencies::dependenciesForLoader(chosen, loader);
         row.version = chosen;
         const ResourceCatalog::FileEntry *file = chosen.primaryFile();
         row.file = *file;

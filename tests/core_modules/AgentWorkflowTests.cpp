@@ -6,6 +6,8 @@
 #include "Support.hpp"
 
 #include "agent/AgentCompositeToolEngine.hpp"
+#include "agent/AgentExecutionController.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentTool.hpp"
 #include "agent/AgentWorkflow.hpp"
@@ -13,6 +15,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QUuid>
 
 #include <memory>
 #include <utility>
@@ -133,6 +136,20 @@ void runAgentWorkflowTests() {
                                 stepFor(QStringLiteral("diagnostics.startup"), {}, QString(), true)},
                                &problem),
           "工作流：未知工具的计划被拒");
+    check(problem.contains(QStringLiteral("最接近的合法工具名")) &&
+              problem.contains(QStringLiteral("点号写法")),
+          "工作流：未知工具报错列出最近的合法工具并提示点号内部名", problem);
+    check(!workflow.submitPlan(
+              QStringLiteral("修一下"),
+              {stepFor(QStringLiteral("mods.setEnabeld"),
+                       QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                   {QStringLiteral("enabled"), false}}),
+               stepFor(QStringLiteral("diagnostics.startup"), {}, QString(), true)},
+              &problem),
+          "工作流：拼错的工具名被拒");
+    check(problem.contains(QStringLiteral("mods.setEnabled")) &&
+              problem.contains(QStringLiteral("最接近的合法工具名")),
+          "工作流：拼错的工具名给出最接近的 3 个合法工具名", problem);
     check(!workflow.submitPlan(
               QStringLiteral("修一下"),
               {stepFor(QStringLiteral("settings.set"),
@@ -238,8 +255,124 @@ void runAgentWorkflowTests() {
               "M7 amend：越界引用被拒");
         check(rangeProblem.contains(QStringLiteral("已完成 1 步")) &&
                   rangeProblem.contains(QStringLiteral("索引 1")) &&
-                  rangeProblem.contains(QStringLiteral("0–0")),
-              "M7 amend：越界报错附已完成步数与可用索引范围", rangeProblem);
+                  rangeProblem.contains(QStringLiteral("0–0")) &&
+                  rangeProblem.contains(QStringLiteral("合法引用范围")) &&
+                  rangeProblem.contains(QStringLiteral("step:0.result.data.transactionId")) &&
+                  rangeProblem.contains(QStringLiteral("{\"$from\":")),
+              "M7 amend：越界报错附已完成步数、可用索引范围与改写后的完整示例", rangeProblem);
+    }
+
+    // Part D：amendPlan 缺验证步时活动事务下自动补 repair.verify，否则报错带修正模板。
+    {
+        const QString instanceId =
+            QStringLiteral("d-amend-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        AgentRepairTransactionStore store;
+        AgentRepairTransactionRecord tx;
+        tx.id = AgentRepairTransactionStore::newId();
+        tx.instanceId = instanceId;
+        tx.workspaceId = QStringLiteral("ws-d-amend");
+        tx.state = QStringLiteral("ready");
+        tx.baseline = QJsonObject{{QStringLiteral("mods/a.jar"), QStringLiteral("hash")}};
+        QString txProblem;
+        check(store.create(tx, &txProblem), "D amend：活动事务夹具创建", txProblem);
+
+        const QJsonObject writeArgs{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                    {QStringLiteral("enabled"), false}};
+        const QJsonObject verifyArgs{{QStringLiteral("transactionId"), QStringLiteral("tx-d-amend")}};
+        const auto setupFailed = [&](AgentWorkflow *wf, const QString &id) {
+            wf->setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+            wf->setInstanceId(id);
+            QString p;
+            const bool submitted = wf->submitPlan(
+                QStringLiteral("改计划缺验证"),
+                {stepFor(QStringLiteral("repair.begin"),
+                         QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}),
+                 stepFor(QStringLiteral("mods.setEnabled"), writeArgs),
+                 stepFor(QStringLiteral("repair.verify"), verifyArgs, QStringLiteral("验证"), true)},
+                &p);
+            wf->approvePlan(true);
+            wf->recordResult(
+                callFor(QStringLiteral("repair.begin"),
+                        QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}),
+                okResultWithEvidence(QStringLiteral("E1")));
+            wf->recordResult(callFor(QStringLiteral("mods.setEnabled"), writeArgs), failedResult());
+            return submitted && wf->stage() == AgentWorkflowStage::Failed &&
+                   wf->nextStepIndex() == 1;
+        };
+
+        AgentWorkflow autoFill;
+        check(setupFailed(&autoFill, instanceId),
+              "D amend：夹具在工作流 Failed 且第 1 步已完成");
+        QString amendProblem;
+        check(autoFill.amendPlan({stepFor(QStringLiteral("mods.setEnabled"), writeArgs)},
+                                 &amendProblem),
+              "D amend：缺验证步且有活动事务时自动补一步", amendProblem);
+        const QList<AgentPlanStep> filled = autoFill.planSteps();
+        check(filled.size() == 3 && filled.constLast().tool == QStringLiteral("repair.verify") &&
+                  filled.constLast().verify &&
+                  filled.constLast().deferredArguments.value(QStringLiteral("transactionId"))
+                          .toObject()
+                          .value(QStringLiteral("$from"))
+                          .toString() == QStringLiteral("step:0.result.data.transactionId"),
+              "D amend：自动补的 repair.verify 用 step:0 的 transactionId 引用",
+              QString::number(filled.size()));
+
+        AgentWorkflow noTx;
+        const QString noTxId = QStringLiteral("d-amend-none-") +
+                               QUuid::createUuid().toString(QUuid::WithoutBraces);
+        check(setupFailed(&noTx, noTxId), "D amend 无事务夹具：工作流 Failed");
+        QString noTxProblem;
+        check(!noTx.amendPlan({stepFor(QStringLiteral("mods.setEnabled"), writeArgs)}, &noTxProblem),
+              "D amend：无活动事务时不擅自补验证步");
+        check(noTxProblem.contains(QStringLiteral("repair.verify")) &&
+                  noTxProblem.contains(QStringLiteral("\"$from\":\"step:0.result.data.transactionId\"")) &&
+                  noTxProblem.contains(QStringLiteral("\"verify\":true")),
+              "D amend：缺验证步的报错带可复制的修正模板", noTxProblem);
+    }
+
+    // Part D：直接调用带 $from 占位符被拒；workflow.finish 列出已完成与还差的步骤。
+    {
+        StubEngine writeStub;
+        writeStub.name = QStringLiteral("fs.write");
+        writeStub.last = okResultWithEvidence(QStringLiteral("E1"));
+        AgentExecutionController controller;
+        controller.setEngine(&writeStub);
+        controller.beginIncident();
+        const AgentToolResult direct = controller.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")},
+                        {QStringLiteral("workspaceId"),
+                         QJsonObject{{QStringLiteral("$from"),
+                                      QStringLiteral("step:0.result.data.workspaceId")}}}}));
+        check(direct.status == AgentToolResult::Status::Error &&
+                  direct.summary.contains(QStringLiteral("占位符只在计划步骤里由启动器解析")) &&
+                  direct.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("missing_required_context") &&
+                  writeStub.calls == 0,
+              "D：直接调用带 $from 占位符被拒，不当字面值派发", direct.summary);
+
+        AgentWorkflow finishFlow;
+        finishFlow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        const QJsonObject writeArgs{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                    {QStringLiteral("enabled"), false}};
+        QString finishProblem;
+        check(finishFlow.submitPlan(
+                  QStringLiteral("补全计划"),
+                  {stepFor(QStringLiteral("mods.setEnabled"), writeArgs),
+                   stepFor(QStringLiteral("diagnostics.startup"), {}, QStringLiteral("验证"), true)},
+                  &finishProblem),
+              "D finish 夹具：计划可提交", finishProblem);
+        finishFlow.approvePlan(true);
+        finishFlow.recordResult(callFor(QStringLiteral("mods.setEnabled"), writeArgs),
+                                okResultWithEvidence(QStringLiteral("E2")));
+        check(!finishFlow.canFinish(&finishProblem),
+              "D finish：计划未执行完被拒");
+        check(finishProblem.contains(QStringLiteral("已完成 1 步")) &&
+                  finishProblem.contains(QStringLiteral("第 1 步 mods.setEnabled")) &&
+                  finishProblem.contains(QStringLiteral("第 2 步 diagnostics.startup")) &&
+                  finishProblem.contains(QStringLiteral("还差")),
+              "D finish：拒绝理由列出已完成与还差的步骤", finishProblem);
     }
 
     check(!workflow.submitPlan(QStringLiteral("修一下"),
@@ -250,6 +383,10 @@ void runAgentWorkflowTests() {
                                &problem),
           "工作流：没有验证步的计划被拒");
     check(problem.contains(QStringLiteral("验证")), "工作流：缺验证步时说清");
+    check(problem.contains(QStringLiteral("repair.verify")) &&
+              problem.contains(QStringLiteral("\"$from\":\"step:0.result.data.transactionId\"")) &&
+              problem.contains(QStringLiteral("\"verify\":true")),
+          "工作流：缺验证步的报错给出可复制的修正模板", problem);
     check(!workflow.submitPlan(QStringLiteral("修一下"),
                                {stepFor(QStringLiteral("logs.tail")),
                                 stepFor(QStringLiteral("logs.tail"), {}, QString(), true)},
@@ -1204,5 +1341,85 @@ void runAgentWorkflowTests() {
               "#304 改计划：不能改时回 missing_required_context（补上就能再来）",
               refused.summary);
     }
+    }
+
+    // ---------- 挂起、中止与原地重试 ----------
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        const QJsonObject beginArgs{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        QString planProblem;
+        check(wf.submitPlan(QStringLiteral("挂起与重试"),
+                            {stepFor(QStringLiteral("repair.begin"), beginArgs),
+                             stepFor(QStringLiteral("diagnostics.startup"), {}, QStringLiteral("验证"), true)},
+                            &planProblem),
+              "原地重试夹具：计划可提交", planProblem);
+        wf.approvePlan(true);
+
+        AgentToolResult pending;
+        pending.status = AgentToolResult::Status::Pending;
+        pending.summary = QStringLiteral("正在复制工作区");
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), pending);
+        check(wf.nextStepIndex() == 0 && wf.stage() == AgentWorkflowStage::Execute,
+              "挂起：Pending 不动步号与阶段");
+
+        AgentToolResult cancelled;
+        cancelled.status = AgentToolResult::Status::Cancelled;
+        cancelled.summary = QStringLiteral("用户拒绝了这次操作");
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), cancelled);
+        check(wf.nextStepIndex() == 0 && wf.stage() == AgentWorkflowStage::Execute &&
+                  wf.haltedSteps() == 1 && !wf.haltedReason().isEmpty() &&
+                  wf.statusJson().value(QStringLiteral("haltedSteps")).toInt() == 1,
+              "中止：拒绝/阻断记成 halted，不推进步号也不把计划判死");
+
+        AgentToolResult conflict;
+        conflict.status = AgentToolResult::Status::Error;
+        conflict.summary = QStringLiteral("这个实例已有活动事务");
+        conflict.data =
+            QJsonObject{{QStringLiteral("errorCode"), QStringLiteral("transaction_conflict")}};
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), conflict);
+        check(wf.nextStepIndex() == 0 && wf.stage() == AgentWorkflowStage::Execute &&
+                  wf.planCovers(QStringLiteral("repair.begin"), beginArgs),
+              "原地重试：事务冲突不把计划判死，计划批准仍然覆盖这一步");
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), conflict);
+        check(wf.stage() == AgentWorkflowStage::Execute, "原地重试：第二次仍可原样重发");
+        wf.recordResult(callFor(QStringLiteral("repair.begin"), beginArgs), conflict);
+        check(wf.stage() == AgentWorkflowStage::Failed &&
+                  wf.failureReason().contains(QStringLiteral("原地重试")),
+              "原地重试：第三次失败才把计划判死", wf.failureReason());
+    }
+
+    // ---------- 每步的回退方式（rollback） ----------
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentWorkflowEngine engine(&wf);
+        const QJsonObject writeArgs{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                    {QStringLiteral("enabled"), false}};
+        const AgentToolResult card = engine.invoke(callFor(
+            QStringLiteral("workflow.submitPlan"),
+            QJsonObject{
+                {QStringLiteral("goal"), QStringLiteral("带回退的计划")},
+                {QStringLiteral("steps"),
+                 QJsonArray{
+                     QJsonObject{{QStringLiteral("tool"), QStringLiteral("mods.setEnabled")},
+                                 {QStringLiteral("arguments"), writeArgs},
+                                 {QStringLiteral("reason"), QStringLiteral("禁用冲突模组")},
+                                 {QStringLiteral("rollback"),
+                                  QStringLiteral("repair.finish rollback")}},
+                     QJsonObject{{QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
+                                 {QStringLiteral("arguments"), QJsonObject{}},
+                                 {QStringLiteral("reason"), QStringLiteral("验证")},
+                                 {QStringLiteral("verify"), true}}}}}));
+        const QJsonArray steps = card.approval.value(QStringLiteral("plan"))
+                                     .toObject()
+                                     .value(QStringLiteral("steps"))
+                                     .toArray();
+        check(card.status == AgentToolResult::Status::ApprovalRequired && steps.size() == 2 &&
+                  steps.at(0).toObject().value(QStringLiteral("rollback")).toString() ==
+                      QStringLiteral("repair.finish rollback"),
+              "回退方式：schema 收、解析时留着，计划卡上带 rollback", card.summary);
+        check(wf.planPreview().contains(QStringLiteral("repair.finish rollback")),
+              "回退方式：计划预览里显示每步的回退", wf.planPreview());
     }
 }

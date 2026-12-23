@@ -123,10 +123,13 @@ ModResolutionFindings modResolutionFindings(const QString &logText);
 /// `summary` 是一句可直接进结果摘要的原因；`signals` 每项固定形状：
 /// `{kind, headline, exceptionType, missingPaths[], excerpt}`，kind 取
 /// `missing_loader_libraries` / `mod_resolution` / `native_crash` / `exception` / `other`，
-/// 最多 4 条。纯函数：不读盘、不联网，路径已脱敏归一。
+/// 最多 4 条。`nonFatalSignals` 是同形状的环境噪音（authlib 401/403、DNS 与连接超时、
+/// 模组更新检查失败、`Can't ping`），它们不参与 `summary`，也不否决一次验证。
+/// 纯函数：不读盘、不联网，路径已脱敏归一。
 struct LaunchFailureFindings {
     QString summary;
     QJsonArray failureSignals;
+    QJsonArray nonFatalSignals;
 };
 
 LaunchFailureFindings launchFailureFindings(const QString &text);

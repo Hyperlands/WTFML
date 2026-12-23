@@ -51,7 +51,15 @@ ServerProcess::~ServerProcess() {
 }
 
 bool ServerProcess::isRunning() const {
-    if (m_hostSocket) return true;
+    if (m_hostSocket) {
+        // 托管会话里"通道还连着"不等于"进程还在跑"：后台 host 先发 `state` 帧（服务端
+        // 已经停了 / 崩了），退出帧紧跟在后。只认 socket 的话，那一下它还当"在跑" ——
+        // 底栏的进程数就停在了旧的那个数上（服务端停了还写着「2 个进程运行中」）。
+        // 判据按状态来，和下面非托管那一路（QProcess 状态）是同一句话：进程还在不在。
+        return m_status == ServerModel::Status::Starting ||
+               m_status == ServerModel::Status::Running ||
+               m_status == ServerModel::Status::Stopping;
+    }
     return m_process != nullptr && m_process->state() != QProcess::NotRunning;
 }
 
@@ -160,7 +168,13 @@ bool ServerProcess::requestStop() {
     if (m_hostSocket) {
         if (m_pendingHostStop || m_status == ServerModel::Status::Stopping) return true;
         m_pendingHostStop = true;
-        if (m_hostConfirmed && writeHost(QStringLiteral("stop"))) m_pendingHostStop = false;
+        if (m_hostConfirmed && writeHost(QStringLiteral("stop"))) {
+            m_pendingHostStop = false;
+            return true;
+        }
+        // 会话还没确认：`stop` 只能先排队。宽限计时起起来 —— 到点允许强杀，否则界面会
+        // 停在「启动中」不动且连「强制结束」都不亮（用户点停止等于没反应）。
+        if (m_gracefulTimer) m_gracefulTimer->start(qMax(0, m_gracefulMs));
         return true;
     }
     if (m_nativeConsole || !isRunning() || m_process == nullptr) {
@@ -183,7 +197,18 @@ bool ServerProcess::requestStop() {
 
 void ServerProcess::forceKill() {
     if (m_hostSocket) {
-        writeHost(QStringLiteral("kill"));
+        if (m_hostConfirmed && writeHost(QStringLiteral("kill"))) return;
+        // 会话连不上（或命令写不进去）：按记下的 host PID 收整棵进程树（java 是它的子进程）。
+        if (m_hostPid > 0) {
+            m_killed = true;
+            emit message(tr("%1：无法连接后台控制台，按进程树结束服务端（PID %2）。")
+                             .arg(m_serverId)
+                             .arg(m_hostPid));
+            QProcess::execute(QStringLiteral("taskkill"),
+                              {QStringLiteral("/PID"), QString::number(m_hostPid),
+                               QStringLiteral("/T"), QStringLiteral("/F")});
+            finishHosted(ServerModel::Status::Stopped, -1);
+        }
         return;
     }
     if (m_process == nullptr || m_process->state() == QProcess::NotRunning) {

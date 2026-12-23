@@ -22,9 +22,11 @@ QString rangeText(const QJsonValue &value) {
     return QString();
 }
 
-QString judge(const QJsonValue &rule, const QString &target) {
+QString judge(const QJsonValue &rule, const QString &target,
+              ModVersionDeclaration::Syntax syntax = ModVersionDeclaration::Syntax::Semver) {
     if (rule.isUndefined() || rule.isNull()) return QString();
-    const ModVersionDeclaration::Match match = ModVersionDeclaration::matches(rule, target);
+    const ModVersionDeclaration::Match match =
+        ModVersionDeclaration::matches(rule, target, syntax);
     switch (match) {
     case ModVersionDeclaration::Match::Yes: return QStringLiteral("yes");
     case ModVersionDeclaration::Match::No: return QStringLiteral("no");
@@ -32,6 +34,21 @@ QString judge(const QJsonValue &rule, const QString &target) {
     }
     return QStringLiteral("unknown");
 }
+
+/// 一条模组间 `depends` 边的判据来源：声明条目 + 点名的前置 id。
+/// （`basis` 里记的是游戏/加载器字段，直接拿来当依赖边的来源会说错。）
+QString dependencySource(const ModDeclarations::Declaration &declaration, const QString &id) {
+    const QString entry = declaration.entryName.isEmpty() ? declaration.basis
+                                                          : declaration.entryName;
+    return entry + QStringLiteral(" / dependency ") + id;
+}
+
+/// 谁提供这个 id：一份声明里的 mod id / `provides` / 嵌套 JAR 里的 id，带各自版本号。
+struct Provider {
+    QString fileName;
+    bool enabled = false;
+    QString version;
+};
 
 }  // namespace
 
@@ -136,8 +153,8 @@ Graph build(const QList<AgentModCompat::InstalledFile> &files,
     graph.hash = fingerprint(files);
 
     // 谁提供什么 id（自己的 + provides + 嵌套）：依赖是否满足按这一张表判。
-    QHash<QString, QString> providerFile;   // id → 文件名（第一份）
-    QHash<QString, bool> providerEnabled;   // id → 是否启用（任意一份启用即启用）
+    // 版本号取 `providedVersions`（与兼容性分析同一份），用来判声明里的版本区间。
+    QHash<QString, QList<Provider>> providers;
     for (const AgentModCompat::InstalledFile &file : files) {
         Node node;
         node.id = AgentModCompat::modIdOf(file).toLower();
@@ -159,8 +176,9 @@ Graph build(const QList<AgentModCompat::InstalledFile> &files,
         for (const QString &raw : std::as_const(ids)) {
             const QString id = raw.toLower().trimmed();
             if (id.isEmpty()) continue;
-            if (!providerFile.contains(id)) providerFile.insert(id, file.fileName);
-            providerEnabled[id] = providerEnabled.value(id, false) || file.enabled;
+            QString version = file.declaration.providedVersions.value(id);
+            if (version.isEmpty() && id == node.id) version = file.declaration.version;
+            providers[id].append({file.fileName, file.enabled, version.trimmed()});
         }
         // provides / nested 各记一条边：它们是"别名"，不是依赖。
         for (const QString &raw : std::as_const(node.provides)) {
@@ -187,18 +205,47 @@ Graph build(const QList<AgentModCompat::InstalledFile> &files,
         }
         if (chosen == nullptr) continue;
         const QString source = chosen->basis;
-        for (const QString &raw : file.declaration.requiredModIds) {
-            const QString id = raw.toLower().trimmed();
+        const ModVersionDeclaration::Syntax syntax = ModVersionDeclaration::declarationSyntax(
+            chosen->mavenRanges,
+            chosen->loader == ModDeclarations::Loader::Fabric ||
+                chosen->loader == ModDeclarations::Loader::Quilt);
+        // 模组间依赖：边带声明原文的区间与本地判定（存在 + 启用 + 版本区间）。
+        const QList<ModDeclarations::RequiredDependency> dependencies =
+            AgentModCompat::requiredDependenciesOf(file, chosen);
+        for (const ModDeclarations::RequiredDependency &dependency : dependencies) {
+            const QString id = dependency.id.toLower().trimmed();
             if (id.isEmpty()) continue;
-            const bool present = providerFile.contains(id);
+            const QString range = dependency.range.trimmed();
+            const auto found = providers.constFind(id);
+            const bool present = found != providers.constEnd();
             if (!present && !graph.missing.contains(id)) graph.missing.append(id);
-            QString satisfied = present
-                                    ? (providerEnabled.value(id, false) ? QStringLiteral("yes")
-                                                                        : QStringLiteral("no"))
-                                    : QStringLiteral("no");
-            if (!present) satisfied = QStringLiteral("no");
-            graph.edges.append(
-                Edge{from, id, QStringLiteral("depends"), QString(), satisfied, source});
+            QString satisfied = QStringLiteral("no");
+            if (present) {
+                bool anyYes = false;
+                bool anyUnknown = false;
+                for (const Provider &provider : *found) {
+                    if (!provider.enabled) continue;
+                    if (range.isEmpty() || range == QStringLiteral("*")) {
+                        anyYes = true;
+                        break;
+                    }
+                    if (provider.version.isEmpty()) {
+                        anyUnknown = true;   // 版本不知道：不冒充不满足
+                        continue;
+                    }
+                    const QString verdict = judge(QJsonValue(range), provider.version, syntax);
+                    if (verdict == QStringLiteral("yes")) {
+                        anyYes = true;
+                        break;
+                    }
+                    if (verdict == QStringLiteral("unknown")) anyUnknown = true;
+                }
+                satisfied = anyYes ? QStringLiteral("yes")
+                                   : (anyUnknown ? QStringLiteral("unknown")
+                                                 : QStringLiteral("no"));
+            }
+            graph.edges.append(Edge{from, id, QStringLiteral("depends"), range, satisfied,
+                                    dependencySource(*chosen, id)});
         }
         // breaks：声明里写"我破坏谁"。目标在盘上时才算一条真冲突。
         const QJsonValue breaks = chosen->breaks;
@@ -219,12 +266,14 @@ Graph build(const QList<AgentModCompat::InstalledFile> &files,
         const QString gameRange = rangeText(chosen->game);
         if (!gameRange.isEmpty()) {
             graph.edges.append(Edge{from, QStringLiteral("minecraft"), QStringLiteral("depends"),
-                                    gameRange, judge(chosen->game, target.gameVersion), source});
+                                    gameRange,
+                                    judge(chosen->game, target.gameVersion, syntax), source});
         }
         const QString loaderRange = rangeText(chosen->loaderRange);
         if (!loaderRange.isEmpty() && !target.loader.isEmpty()) {
             graph.edges.append(Edge{from, target.loader, QStringLiteral("depends"), loaderRange,
-                                    judge(chosen->loaderRange, target.loaderVersion), source});
+                                    judge(chosen->loaderRange, target.loaderVersion, syntax),
+                                    source});
         }
     }
     return graph;

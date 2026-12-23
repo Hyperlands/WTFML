@@ -41,7 +41,11 @@ struct RequiredDependency {
 /// （字符串、字符串数组或空），怎么比交给 `ModVersionDeclaration`。
 struct Declaration {
     Loader loader = Loader::Unknown;
+    QString entryName;    ///< 声明条目名（`META-INF/mods.toml` / `fabric.mod.json` / `mcmod.info`）
     QString basis;        ///< 来自哪个条目、哪个字段
+    /// 版本区间按 Maven 语法判（`mods.toml` / `neoforge.mods.toml`）：裸版本号是「推荐版本」，
+    /// 不限制版本。其余条目按 semver 习惯判。
+    bool mavenRanges = false;
     QJsonValue game;
     QString loaderBasis;  ///< `loaderRange` 是从哪个字段读的（报告里写依据）
     QJsonValue loaderRange;

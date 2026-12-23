@@ -1044,6 +1044,9 @@ PartImage partImage(Part part);
 /// 读不出来（删了、挪走了、根本不是图片）返回空图，不报错 —— 调用方按"只有底色"处理。
 QImage cachedImage(const QString &path);
 
+/// 主窗口收起或最小化时释放主题图片的全局运行期副本。下次绘制会按需重建。
+void releaseCachedImages();
+
 /// 提示框四周那一层。**就是 `partBackground(Part::Scrim)`** —— 单独留一个名字是因为
 /// `OverlayHost::scrimColor()` 用这个名字。
 QColor scrimColor();

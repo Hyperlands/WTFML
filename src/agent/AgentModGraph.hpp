@@ -17,6 +17,10 @@
  *
  * `depends` / `breaks` 的 `versionRange` 是声明里的原文；`satisfied` 是本地判定的三态
  * （yes / no / unknown）。`unknown` 不等于"不满足"，报告里要分开说。
+ *
+ * 模组间 `depends` 边的 `satisfied` 判三件事：盘上有没有这个 id、有没有启用、版本区间是否满足；
+ * `source` 写的是声明条目加点名的前置（`<条目> / dependency <id>`）。区间按声明条目的语法判：
+ * `mods.toml` 走 Maven（裸版本号是「推荐版本」，不限制版本），其余走 semver 习惯。
  */
 
 #pragma once
@@ -45,7 +49,7 @@ struct Edge {
     QString relation;        ///< depends / breaks / provides / nested
     QString versionRange;    ///< 声明原文（`[26.2,)` / `*` / 空）
     QString satisfied;       ///< yes / no / unknown（provides 与 nested 恒为 yes）
-    QString source;          ///< 判据来源（`fabric.mod.json` / `mods.toml` …）
+    QString source;          ///< 判据来源（`fabric.mod.json` / `META-INF/mods.toml / dependency x` …）
 };
 
 struct Graph {

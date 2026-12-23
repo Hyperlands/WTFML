@@ -251,20 +251,26 @@ QFont handPx(QFont font, Theme::HandFont which, int px, qreal spacing) {
 /// 问候和名字之间那一格，按标题字号的比例算（文楷那 3~4 px 字距另算在问候末字后面）。
 constexpr qreal kHeroGapEm = 0.4;
 
-/// 名字（或「WTFML」）那一段的字体，按整段判：全是正版名那套字符（ASCII 字母、数字、下划线）
-/// 用英文手写体 Dancing Script，放大 1.2 倍（它的 x 高只有文楷七成，同号显小）、字距 0（连笔字）；
-/// 含中文就整段文楷。Dancing Script 注册不上也退回文楷。
-QFont heroWordFont(const QFont &han, const QString &word) {
+/// 名字（或「WTFML」）那一段的英文手写体：Dancing Script 放大 1.2 倍（x 高只有文楷七成，同号显小）、
+/// 字距 0（连笔字）；注册不上或字号未定时退回 @p han。
+QFont heroScriptFont(const QFont &han) {
     const QString script = Theme::handFamily(Theme::HandFont::Script);
-    const bool latin = !word.isEmpty() && std::all_of(word.cbegin(), word.cend(), [](QChar c) {
-        return c == QLatin1Char('_') || (c.unicode() < 0x80 && c.isLetterOrNumber());
-    });
-    if (!latin || script.isEmpty()) return han;
+    if (script.isEmpty() || han.pixelSize() <= 0) return han;
     QFont font = han;
     font.setFamilies(QStringList{script} + han.families());
     font.setPixelSize(qRound(han.pixelSize() * 1.2));
     font.setLetterSpacing(QFont::AbsoluteSpacing, 0);
     return font;
+}
+
+/// 名字（或「WTFML」）那一段的字体，按整段判：全是正版名那套字符（ASCII 字母、数字、下划线）
+/// 用英文手写体 Dancing Script，放大 1.2 倍（它的 x 高只有文楷七成，同号显小）、字距 0（连笔字）；
+/// 含中文就整段文楷。Dancing Script 注册不上也退回文楷。
+QFont heroWordFont(const QFont &han, const QString &word) {
+    const bool latin = !word.isEmpty() && std::all_of(word.cbegin(), word.cend(), [](QChar c) {
+        return c == QLatin1Char('_') || (c.unicode() < 0x80 && c.isLetterOrNumber());
+    });
+    return latin ? heroScriptFont(han) : han;
 }
 
 /// 主页大标题：单行问候，不带标点。拆成「问候 + 一格空隙 + 名字」两段画，共用文楷的基线；
@@ -282,6 +288,8 @@ public:
     QString lead() const { return text().left(split()).trimmed(); }
     QString word() const { return text().mid(split()); }
     QFont wordFont() const { return heroWordFont(font(), word()); }
+    QSize sizeHint() const override { return withScriptRoom(ElidedLabel::sizeHint()); }
+    QSize minimumSizeHint() const override { return withScriptRoom(ElidedLabel::minimumSizeHint()); }
     QString shownWord() const {
         const int room = contentsRect().width() - QFontMetrics(font()).horizontalAdvance(lead()) - gap();
         const QString shown = QFontMetrics(wordFont()).elidedText(word(), Qt::ElideRight, room);
@@ -308,6 +316,18 @@ protected:
     }
 
 private:
+    QSize withScriptRoom(QSize size) const {
+        const QFont script = heroScriptFont(font());
+        if (script == font()) return size;
+        const QMargins m = contentsMargins();
+        const QFontMetrics hanFm(font());
+        const QFontMetrics scriptFm(script);
+        // 基线留在文楷 ascent（实测 Dancing Script 高字母顶部不超）；底部按两者较大的 descent 留足，
+        // 含最后一行像素（QRect::bottom() == height - 1）。不管当前名字是不是西文都留，换名不跳。
+        const int need = m.top() + hanFm.ascent() + qMax(hanFm.descent(), scriptFm.descent()) + 1 + m.bottom();
+        if (size.height() < need) size.setHeight(need);
+        return size;
+    }
     /// 名字从哪儿起：带名字时就是句尾那个名字；没名字时取最后一个空格之后（「欢迎来到 WTFML」
     /// 的 WTFML）；一个空格都没有就整句当一段（「夜深了」）。
     qsizetype split() const {

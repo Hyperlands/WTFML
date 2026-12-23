@@ -1132,6 +1132,27 @@ public:
     // 换个扩展名，这个撞名在结构上就不可能发生。
     VersionDisplayParts displayParts(const QString &versionId) const;
 
+    /**
+     * @brief displayParts() 的**补齐版**：把只有版本 json 才说得出口的那两格也补上。
+     * @param versionId 实例目录名。
+     * @return 补齐后的 parts：
+     * - `realVersion` 为空时回扣 `instanceDisplayGameVersion()`（读 json 的 `clientVersion` /
+     * 继承链）—— PCL / HMCL 那类合并实例只有它说得出自己基于哪个原版；
+     * - `loaderName` 为空时回扣 `instanceModLoader()`（读 json 的 `libraries` /
+     * `arguments.game`）—— meta 里那一格只有我们自己的安装器和智能体的 `loader.attach` 会写。
+     *
+     * 【为什么要有这一层】
+     * “实例叫什么”是一个**处处要一致**的答案（见 `VersionDisplay::instanceTitle()`），而判据里
+     * “目录名是不是安装页自动生成的默认名”那一档要拿游戏版本和加载器名去比。调用方各自只拿
+     * `displayParts()`（纯 meta）去算，就会和实例列表（它早就补齐了）报出两个名字。
+     *
+     * NOTE: 两格的取法与 `InstancePagesController::loaderName()` / 实例列表那一行逐字相同：
+     * meta 里写着的压过 json 里认出来的，认不出来就是空串。
+     * NOTE: 读盘（meta + json），两层缓存兜着（`readVersionMeta()` 按在不在 / 修改时刻 / 字节数
+     * 失效，json 那半跟着合并缓存那一格）。刷新实例列表时每个实例问一次，和原来那一行的开销相同。
+     */
+    VersionDisplayParts resolvedDisplayParts(const QString &versionId) const;
+
     // 读某个版本自定义的 JVM 参数（wtfml.meta 里可选的 "jvmArgs" 字符串数组）。
     // 读不到就是空列表，调用方不必区分"文件没有"和"字段没有"。
     //
@@ -2000,6 +2021,9 @@ private:
         /// 这一批**真正会写**的绝对路径（`dir/filename`）。实例文件页的启用/禁用
         /// 用它做路径级判断：只挡这几个文件，同实例的其它模组仍可切换。
         QSet<QString> targetPaths;
+        /// 这一批**真正下载**的文件：文件名 → (落点, sha1)。下载成功时用它写回
+        /// `<cache>/objects/<sha1>`（内容寻址缓存，见 AppPaths::downloadObjectCachePath）。
+        QHash<QString, QPair<QString, QString>> cacheSourceByFile;
         void reset() { *this = ResourceDownload(); }
     };
     ResourceDownload m_resourceDownload;

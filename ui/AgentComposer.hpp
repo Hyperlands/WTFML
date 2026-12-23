@@ -4,6 +4,9 @@
  *
  * #389：粘贴 / 拖入的图片与过长的文本不在输入框里堆字，而是发 `attachmentsProvided()` 交给页面
  * 摆进附件条；拖进来的本地文件只发 `filesProvided()`（路径），输入框自己不读盘。
+ *
+ * 多张图片的剪贴板在 Windows 上给的是 HTML（浏览器 / Office），`hasImage()` 一张都拿不到：
+ * `data:` 内嵌图直接解码成附件，本地临时文件只收路径，网页上的远程图读不到、发 `noticeRequested()`。
  */
 
 #pragma once
@@ -36,6 +39,8 @@ signals:
     void attachmentsProvided(const QList<AgentView::PendingAttachment> &attachments);
     /// 拖进来（或粘贴进来）的本地文件路径；输入框不读盘，由控制器走文件选择那一段。
     void filesProvided(const QStringList &paths);
+    /// 剪贴板里的图读不到（网页上的远程图）：页面把这句话摆到提示条上。
+    void noticeRequested(const QString &text);
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;

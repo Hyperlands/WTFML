@@ -228,7 +228,9 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
     if (declaration == nullptr) return false;
     *declaration = Declaration{};
     declaration->loader = loaderForEntry(entryName);
+    declaration->entryName = entryName;
     declaration->basis = entryName;
+    declaration->mavenRanges = entryName.endsWith(QStringLiteral(".toml"));
     const Loader loader = declaration->loader;
 
     if (loader == Loader::Fabric) {
@@ -383,6 +385,7 @@ void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
     const auto readProblem = [&](const QString &entry, Loader loader) {
         Declaration declaration;
         declaration.loader = loader;
+        declaration.entryName = entry;
         declaration.basis = entry;
         declaration.problem = entryProblems.value(entry);
         mod->declarations.append(declaration);

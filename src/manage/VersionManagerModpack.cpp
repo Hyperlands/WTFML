@@ -601,9 +601,10 @@ void VersionManager::commitModpackImport(const QList<ModpackImport::FileIssue> &
         extra += QStringLiteral("\n\n") + pack.supportNote;
     }
 
-    // 完成那一句用**玩家起的那个名字**：实例列表、确认卡上写的都是它。`formatVersionName()`
-    // 拼出来的是「名称-版本-加载器」（`ATM10-1.21.1-NeoForge`），和别处对不上（#8）。
-    const QString displayName = launchStatusName(displayParts(id));
+    // 完成那一句用**玩家起的那个名字**：实例列表、确认卡上写的都是它（`instanceTitle()`，
+    // 与列表、主页、下拉框同一个出处）。`formatVersionName()` 拼出来的是「名称-版本-加载器」
+    // （`ATM10-1.21.1-NeoForge`），和别处对不上（#8）。
+    const QString displayName = launchStatusName(resolvedDisplayParts(id));
     m_modpackInstall.reset();
     emit versionDownloadFinished(id, true,
                                  tr("整合包「%1」已安装为实例「%2」。%3")

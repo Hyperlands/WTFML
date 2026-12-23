@@ -359,6 +359,7 @@ void AgentExecutionController::beginIncident() {
     m_batchCache.clear();
     m_batchEpoch = -1;
     m_hardFailures.clear();
+    m_retryableFailures.clear();
     m_planRejects = 0;
     m_planSynced = false;
     m_pendingNewIncident = false;
@@ -369,6 +370,7 @@ void AgentExecutionController::beginIncident() {
     m_approvalCalls.clear();
     m_approvalPlanIndex.clear();
     m_pendingPlanIndex.clear();
+    m_argumentNotes.clear();
     m_lastStateChange.clear();
     m_lastStateChangeFingerprint.clear();
     m_evidence.clear();
@@ -415,6 +417,7 @@ void AgentExecutionController::noteStateChange(const QString &reason) {
     m_batchCache.clear();
     m_batchEpoch = -1;
     m_hardFailures.clear();
+    m_retryableFailures.clear();
     m_rewriteOrigin.clear();
     m_lastStateChange = reason;
     m_lastStateChangeFingerprint = m_fingerprint ? m_fingerprint() : QString();
@@ -470,6 +473,25 @@ void AgentExecutionController::countUse(const QString &internal) {
         return;
     }
     m_used[internal] = m_used.value(internal, 0) + 1;
+}
+
+void AgentExecutionController::attachBudget(const QString &internal, AgentToolResult *result) const {
+    if (result == nullptr) return;
+    const int limit = budgetFor(internal);
+    if (limit <= 0) return;  // 不限次的工具不带这一份
+    const int used = usedFor(internal);
+    result->data.insert(QStringLiteral("budget"),
+                        QJsonObject{{QStringLiteral("tool"), internal},
+                                    {QStringLiteral("used"), used},
+                                    {QStringLiteral("limit"), limit},
+                                    {QStringLiteral("remaining"), qMax(0, limit - used)}});
+}
+
+bool AgentExecutionController::autoGrantsBudget(const QString &tool) const {
+    if (m_permissionMode == AgentPermissionMode::Ask) return false;
+    const AgentToolSpec spec = AgentToolRegistry::find(tool);
+    if (spec.name.isEmpty()) return false;  // 注册表里没有的（含 MCP）不算只读
+    return spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead;
 }
 
 QStringList AgentExecutionController::knownEvidenceIds() const {

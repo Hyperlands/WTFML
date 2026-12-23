@@ -3,10 +3,9 @@
  * @brief 第三方认证（Yggdrasil / authlib-injector）的客户端：服务器校验、登录、续期、
  * 以及启动游戏时那个 `-javaagent:` 参数。
  * @note 这一层的边界：
- * - **只认**声明了 `feature.enable_mojang_anti_features: true` 的认证服务器。Mojang 的
- *   服务器黑名单、多人游戏与 Realms 权限检查在那种服务器上仍由 Mojang 自己的接口答复，
- *   我们不替它回答（authlib-injector 在服务器**没**声明这个字段时会默认在本地代答，
- *   那正是"绕过封禁"的实现 —— 所以这里把它当硬门槛，不提供实验性开关）。
+ * - 认证服务器必须提供签名公钥。声明 `feature.enable_mojang_anti_features: true` 时，
+ *   Mojang 的服务器黑名单、多人游戏与 Realms 权限检查仍由 Mojang 自己的接口答复；
+ *   没有声明的服务器会在登录确认页提示 authlib-injector 可能接管这部分查询。
  * - 第三方令牌只对这台认证服务器有效，**不能**拿去调 api.minecraftservices.com
  *   （皮肤、披风那几条路按账号类型分流，见 AuthManager::accountKind()）。
  * - 请求全是同步的（`net/HttpClient`），调用方是界面上的登录按钮或一次启动，本来就等结果。
@@ -30,6 +29,9 @@ struct AuthlibServer {
     QUrl apiRoot;
     QString serverName;
     QStringList skinDomains;
+    /// 认证服务器是否声明由 Mojang 自己处理反特性检查。老一些的皮肤站（例如 MUA）
+    /// 没有这项声明，登录时必须明确提示用户。
+    bool antiFeaturesEnabled = false;
 
     bool isValid() const { return apiRoot.isValid() && !serverName.isEmpty(); }
 };
@@ -85,7 +87,7 @@ public:
     /**
      * @brief 校验一份 `/api/yggdrasil` 元数据（纯函数，验证工程直接喂字节）。
      *
-     * 必须有 PEM 签名公钥；必须声明 `feature.enable_mojang_anti_features: true`。
+     * 必须有 PEM 签名公钥。标准字段在 `meta` 对象中，兼容早期根级字段。
      */
     static bool parseServerMetadata(const QUrl &apiRoot, const QByteArray &raw,
                                     AuthlibServer *out, QString *error = nullptr);

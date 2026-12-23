@@ -36,15 +36,24 @@
 
 MainWindow::JavaMismatchAnswer MainWindow::askAboutJavaMismatch(
     const QString &versionId, const JavaSettingsOverride &override, int expectedMajor) {
-    // ① 只有"实例钉了 Java"才有这个问题。全局档不匹配时 ensureJavaForVersion() 会
-    // 静默换一个匹配的 —— 那是有意的行为（用户没钉任何东西，替他挑一个正确的
-    // 运行时不叫"换掉他的选择"），不动它。
-    if (!override.javaPath.has_value()) {
+    // ① 谁在钉 Java：实例自己那一条（`override.javaPath`），或者"跟随全局"时全局那份被钉住
+    //    （`autoSelectJava()` 关着）。全局开着自动挑选时不拦 —— 那一档的本意就是"按版本要求
+    //    自己挑一个匹配的"，挑不到会落到「Java 运行时缺失」那条硬错误上。
+    //
+    //    这条守卫以前只认实例钉的那种：全局手动档对不上时，`ensureJavaForVersion()` 直接
+    //    失败，最后在 LaunchController 里只弹一句「Java 版本不匹配」的硬错误 —— 同一个问题
+    //    两条路（实例钉的弹三岔口框、全局钉的只报错），现在都走这一个框，只是正文说明
+    //    Java 来自哪一层。
+    const bool instanceOwnsPath = override.javaPath.has_value();
+    const QString pinnedPath = instanceOwnsPath ? *override.javaPath : m_javaSettings->javaPath();
+    if (!instanceOwnsPath && m_javaSettings->autoSelectJava()) {
+        return JavaMismatchAnswer::NotAsked;
+    }
+    if (pinnedPath.trimmed().isEmpty()) {
         return JavaMismatchAnswer::NotAsked;
     }
 
     // ② 全局总闸关着，③ 或者这个实例表过态"以后别再问了"。
-    //
     // 两条的语义**一样**，都是"别问了，照他钉的那个启动" —— 返回 KeepInstanceJava
     // 正是那个意思（它唯一的作用就是把 allowMismatchedPath 打开）。这里不能返回
     // NotAsked：那条路会落到手动档的硬错误上（路径不匹配就 fail()），也就是说，
@@ -58,8 +67,7 @@ MainWindow::JavaMismatchAnswer MainWindow::askAboutJavaMismatch(
     // 不存在/认不出来"，和"版本不符"是两件事，它继续落到现有的「Java 运行时缺失」
     // 硬错误那条路上。主版本相同当然更不用问。
     QString actualVersionText;
-    const int actualMajor =
-        GlobalJavaSettings::probeJavaMajorVersion(*override.javaPath, &actualVersionText);
+    const int actualMajor = GlobalJavaSettings::probeJavaMajorVersion(pinnedPath, &actualVersionText);
     if (actualMajor <= 0 || actualMajor == expectedMajor) {
         return JavaMismatchAnswer::NotAsked;
     }
@@ -68,15 +76,19 @@ MainWindow::JavaMismatchAnswer MainWindow::askAboutJavaMismatch(
     // 关掉 / 按 Esc / 点外面都**不动 `choice`**，它的初值就是 Abort
     // （见那个对话框的 .cpp 末尾）。
     JavaMismatchDialog dialog(instanceDisplayName(versionId), expectedMajor, actualMajor,
-                              actualVersionText, *override.javaPath);
+                              actualVersionText, pinnedPath, nullptr, /*global=*/!instanceOwnsPath);
     m_ui->overlay()->execPrompt(&dialog, false);
     const JavaMismatchDialog::Choice choice = dialog.choice();
 
     if (choice == JavaMismatchDialog::Choice::Abort) {
-        appendLog(tr("已取消启动：「%1」指定的是 Java %2，而此版本要求 Java %3。")
-                      .arg(instanceDisplayName(versionId))
-                      .arg(actualMajor)
-                      .arg(expectedMajor));
+        appendLog(instanceOwnsPath
+                      ? tr("已取消启动：「%1」指定的是 Java %2，而此版本要求 Java %3。")
+                            .arg(instanceDisplayName(versionId))
+                            .arg(actualMajor)
+                            .arg(expectedMajor)
+                      : tr("已取消启动：全局设置的 Java 是 %2，而此版本要求 Java %3。")
+                            .arg(actualMajor)
+                            .arg(expectedMajor));
         return JavaMismatchAnswer::AbortLaunch;
     }
 

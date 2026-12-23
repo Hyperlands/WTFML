@@ -612,7 +612,7 @@ QString AuthManager::loadSavedToken(QString *errorMessage) {
     // 先 reloadStoredAccount() 确保内存与盘上一致（即使后面刷新失败，本地档案与现有令牌仍保留）。
     reloadStoredAccount();
     // 第三方账号不按"离到期还剩多久"判：Yggdrasil 没有可信的本地到期时刻，而且每次启动都要
-    // 重验一遍服务器（anti-features 那一道门槛不能靠登录那一刻的记忆）。一次启动多两发小请求。
+    // 重验一遍服务器元数据，不能只相信登录那一刻的结果。一次启动多两发小请求。
     if (m_accountKind == AccountKind::Authlib) {
         QString failure;
         if (!refreshAuthlibSession(&failure)) {
@@ -1280,7 +1280,7 @@ bool AuthManager::applyMinecraftTokenData(const QJsonObject &tokenData) {
 //
 // 和微软那条链分开：第三方账号的凭据属于用户填的那台认证服务器（Yggdrasil），
 // 换令牌靠 payload 里的 `client_token` + `api_root`，跟微软 / Xbox / Minecraft 那几步无关。
-// 门槛（服务器必须声明开启 Mojang anti-features）在 AuthlibClient 里判，这里只按结果分流。
+    // 服务器元数据在 AuthlibClient 里判，这里只按结果分流。
 
 bool AuthManager::loginAuthlib(const QString &serverInput, const QString &username,
                                const QString &password, QString *errorMessage) {
@@ -1302,7 +1302,7 @@ bool AuthManager::loginAuthlib(const QString &serverInput, const QString &userna
                                        : RefreshFailureKind::Other;
         return fail(error);
     }
-    // 界面确认过的那一台就是密码要去的那一台。登录前重新解析是为了再过一遍元数据门槛，
+    // 界面确认过的那一台就是密码要去的那一台。登录前重新解析是为了再次核对元数据，
     // 可它照样会跟着 `X-Authlib-Injector-API-Location` 跳 —— 跳走的话密码会去到用户没
     // 确认过的地址，那一步确认就白摆了。跳了就停，不发密码。
     const QString confirmed = AuthlibClient::normalizeApiRoot(serverInput, nullptr);
@@ -1362,8 +1362,7 @@ bool AuthManager::refreshAuthlibSession(QString *errorMessage) {
         return fail(tr("第三方账号的登录信息不完整，请重新登录。"));
     }
 
-    // 1) 每次都重验一遍服务器。门槛（必须声明开启 Mojang anti-features）不能靠"登录那一刻
-    //    它声明过"：服务器改了元数据而本地还记着旧结论，等于我们自己把门槛放开了。
+    // 1) 每次都重验一遍服务器。元数据可能变化，不能只相信登录那一刻的结果。
     AuthlibServer server;
     AuthlibClient::Failure kind = AuthlibClient::Failure::None;
     QString error;

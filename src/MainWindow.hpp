@@ -209,6 +209,7 @@ public:
     bool startsInHud() const;
     /// 把当前界面收进托盘（HUD 的「–」、完整界面的最小化、启动后「最小化」）。
     void minimizeToTray();
+    void releaseHiddenCaches();
     /// 托盘左键：恢复收起前那个界面。
     void restoreFromTray();
     /// 账号就绪了（登录成功 / 选中离线账号）：收掉 HUD 那一行「登录后自动启动」，
@@ -1613,6 +1614,9 @@ private:
     /// 从两处喊：①开这一页的时候（拿下面那份会话缓存 —— 用户查过一次之后关掉再进来，
     /// 「可更新」还得筛得出东西）；②一趟检测收尾时（这时候才刚有结果）。
     void pushInstanceFileUpdates(InstanceSettingsDialog *dialog, const QString &instanceId);
+    /// 服务端模组页的更新检测与结果回填（键是 `server:<id>`，与客户端实例隔离）。
+    void checkServerModUpdates(const QString &serverId);
+    void pushServerModUpdates(const QString &serverId);
     /// 反查那一趟回来了（更新检测这条路上的收尾：逐个项目问版本列表）。
     void onUpdateCheckLookupFinished(const InstanceIconLookup::Result &result,
                                      const QString &instanceId);
@@ -1902,11 +1906,14 @@ private:
         AbortLaunch,
     };
 
-    /// 启动前问一句「实例指定的 Java 和这个版本要求对不上，你要怎么办」。
+    /// 启动前问一句「这次要用的 Java 和这个版本要求对不上，你要怎么办」。
+    ///
+    /// 两个"钉住 Java"的来源都走这一个框（实例覆盖、或跟随全局但全局是手动档）：
+    /// 全局开着自动挑选时不问 —— 那一档本来就会自己挑一个匹配的；
     ///
     /// 四个前置条件全满足才问：
-    /// ① 这个实例**覆盖了** javaPath（全局档不匹配时是静默换一个匹配的，那是有意的
-    /// 行为，不动）；
+    /// ① 这次要用的那条 Java 是**钉住**的（实例覆盖了 javaPath，或者跟随全局 + 全局
+    /// 手动档）；全局自动档不拦；
     /// ② 全局那个总闸开着（GlobalJavaSettings::warnVersionMismatch()）；
     /// ③ 这个实例没表过"以后别再问了"（wtfml.meta 的 skipJavaVersionWarning）；
     /// ④ 那条路径探得出主版本、**而且**和这个版本要求的不一样。探不出（-1：路径不存在
@@ -2498,6 +2505,11 @@ private:
     void addServerContent();
     /// 「启用」/「禁用」：把 `.disabled` 尾巴加上或摘掉（文件内容一个字节都不动）。
     void toggleServerContent(const QString &name, bool enable);
+    /// 服务端模组文件页发来的两条：按**绝对路径**改名（启用/禁用）或删除。
+    void toggleServerContentFile(const QString &path);
+    void deleteServerContentFile(const QString &path);
+    /// 服务端模组的一条只读信息（大小 / 修改时间 / 启用状态 / 完整路径）。
+    void showServerContentFileInfo(const QString &path);
     void openServerContentFolder();
     /// 现在这一页选中的那一类落在哪个文件夹（找不到 / `level-name` 认不出来回空串）。
     QString serverContentFolder() const;

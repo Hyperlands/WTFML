@@ -2285,7 +2285,9 @@ int main(int argc, char *argv[]) {
     std::printf("沙盒：%s\n", qPrintable(versionsDir.absolutePath()));
     std::printf("设置：%s\n", qPrintable(settingsDir));
 
-    const QString kDecorated = QStringLiteral("我的整合包-1.20.1-Forge");
+    // 1.20.1 那个实例在 wtfml.meta 里写了 name（下拉框、列表、主页、启动按钮第二行
+    // 用的都是它 —— 实例名只有一个出处，见 VersionDisplay::instanceTitle()）。
+    const QString kRenamed = QStringLiteral("我的整合包");
 
     // X 节要拿 Q_ARG(PlayerSkinProfile, …) 去打 onSkinProfileReady（"档案到了"那条路），
     // 而 QMetaObject::invokeMethod 是按**类型名**找这个参数的 —— 不注册就找不到。
@@ -2398,8 +2400,8 @@ int main(int argc, char *argv[]) {
         check(installed->itemText(plain) == QStringLiteral("26.3"),
               "没有 wtfml.meta 的版本，显示文本就是版本号", installed->itemText(plain));
         const int decorated = installed->findData(QStringLiteral("1.20.1"));
-        check(installed->itemText(decorated) == kDecorated,
-              "有 wtfml.meta 的版本，显示文本是 自定义名-版本号-加载器名",
+        check(installed->itemText(decorated) == kRenamed,
+              "有 wtfml.meta 的版本，显示文本就是自定义名（和实例列表那一行同一个名字）",
               installed->itemText(decorated));
     }
 
@@ -2417,9 +2419,9 @@ int main(int argc, char *argv[]) {
     header("B. id 和显示文本分家（这次重构最容易倒退的一条）");
     {
         const int decorated = installed->findData(QStringLiteral("1.20.1"));
-        check(installed->itemText(decorated) == kDecorated &&
+        check(installed->itemText(decorated) == kRenamed &&
                   installed->itemData(decorated).toString() == QStringLiteral("1.20.1"),
-              "带装饰的版本：itemText 是显示名、itemData 是裸 id",
+              "改过名的版本：itemText 是实例名、itemData 是裸 id",
               installed->itemText(decorated) + " / " +
                   installed->itemData(decorated).toString());
         // 这一对是整次重构的最小复现：按文本找不到，按 id 找得到。
@@ -2439,8 +2441,8 @@ int main(int argc, char *argv[]) {
 
         installed->setCurrentIndex(installed->findData(QStringLiteral("1.20.1")));
         QApplication::processEvents();
-        check(buttonVersionLine(startBtn) == kDecorated,
-              "选中带自定义名的版本后第二行是带装饰的显示名", buttonVersionLine(startBtn));
+        check(buttonVersionLine(startBtn) == kRenamed,
+              "选中带自定义名的版本后第二行是那个名字", buttonVersionLine(startBtn));
         check(selectedId(installed) == QStringLiteral("1.20.1"),
               "但 selectedVersionId 仍然是裸 id", selectedId(installed));
         check(installed->toolTip().contains(QStringLiteral("1.20.1")),
@@ -2508,7 +2510,7 @@ int main(int argc, char *argv[]) {
         // 当前实例被删 ⇒ 顺延到同一位置上的那一个（1.18.2 原来在第 0 位，现在第 0 位是 1.20.1）。
         check(selectedId(installed) == QStringLiteral("1.20.1"),
               "当前实例没了 ⇒ 顺延到同一位置上的 1.20.1（有实例必有当前实例）", selectedId(installed));
-        check(buttonVersionLine(startBtn) == kDecorated,
+        check(buttonVersionLine(startBtn) == kRenamed,
               "按钮第二行换成顺延到的那一个，没留着已经启动不了的 1.18.2",
               buttonVersionLine(startBtn));
         check(installed->placeholderText() == MainWindowUI::chooseVersionPlaceholder(),
@@ -2946,7 +2948,7 @@ int main(int argc, char *argv[]) {
     if (const int result = MwJavaPreferencesChecks(settingsWired, window, javaVersionCombo, javaWarn, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, maxSlider); result != 0) return result;
 
     header("M. 在设置页改东西：立刻落盘、立刻生效");
-    if (const int result = MwMemoryPreferencesChecks(settingsWired, kDecorated, window, installed, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, applyJvm, maxSlider); result != 0) return result;
+    if (const int result = MwMemoryPreferencesChecks(settingsWired, kRenamed, window, installed, memoryMode, memoryHint, maxSpin, behaviourCombo, sourceCombo, jvmEdit, applyJvm, maxSlider); result != 0) return result;
 
     header("N. 冷启动读盘：手动指定的 Java 和镜像源都读得回来");
     if (const int result = MwJavaSelectionChecks(root); result != 0) return result;

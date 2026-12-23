@@ -38,6 +38,10 @@ enum class Kind {
     ModReplacement,
 };
 
+/// 报告 id 是不是本模块认的形状（UUID 字符串，`QUuid::WithoutBraces`）。
+/// 暂存目录的自动清理、报告读取工具都靠这一条把「用户自己建的目录 / 别的模块的东西」挡在外面。
+bool validId(const QString &id);
+
 QString kindKey(Kind kind);
 Kind kindFromKey(const QString &key);
 

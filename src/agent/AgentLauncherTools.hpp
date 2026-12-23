@@ -128,6 +128,8 @@ private:
     AgentToolResult handleCrashReadFull(const Agent::ToolCall &call,
                                         const AgentToolContext &context);
     AgentToolResult handleIntegrity(const Agent::ToolCall &call, const AgentToolContext &context);
+    /// `instance.classpath`：这一份版本会放进 classpath 的条目，以及每一条在不在盘上。
+    AgentToolResult handleClasspath(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleModsList(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleModsSetEnabled(const Agent::ToolCall &call,
                                          const AgentToolContext &context);

@@ -135,13 +135,20 @@ void AuthlibLoginPrompt::setStatus(const QString &text) {
     m_status->show();
 }
 
-void AuthlibLoginPrompt::setConfirmation(const QString &serverName, const QUrl &apiRoot) {
+void AuthlibLoginPrompt::setConfirmation(const QString &serverName, const QUrl &apiRoot,
+                                         bool antiFeaturesEnabled) {
     if (!isOpen()) return;
     setBusy(false);
     if (QPushButton *button = m_box->buttonAt(Login)) button->setText(confirmText());
     // 把最终地址原样摆出来：中间隔了几次跳转、跳到了哪台机器，用户在这一步看清楚。
-    setStatus(tr("服务器：%1\n%2\n确认无误后再点一次「%3」。")
-                  .arg(serverName, apiRoot.toString(), confirmText()));
+    QString status = tr("服务器：%1\n%2\n确认无误后再点一次「%3」。")
+                         .arg(serverName, apiRoot.toString(), confirmText());
+    if (!antiFeaturesEnabled) {
+        status += QStringLiteral("\n") +
+                  tr("该服务器未声明 Mojang 反特性检查。继续登录会让 authlib-injector 接管部分 Mojang 权限查询，"
+                     "请只在你信任该服务器时继续。");
+    }
+    setStatus(status);
 }
 
 void AuthlibLoginPrompt::setError(const QString &reason) {

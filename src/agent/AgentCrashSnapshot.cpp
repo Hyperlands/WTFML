@@ -544,19 +544,22 @@ Parsed parse(const QString &text, bool truncated) {
     parsed.missingPaths = parseMissingPaths(text);
 
     // 加载器版本只在能确定归属时取；Forge 从 `forge-1.20.1-47.3.0-universal.jar` 里取第二段。
+    // 版本号只吃数字段（`0.19.5`），避免把 `fabric-loader-0.19.5.jar` 的点当成版本尾巴。
     static const QRegularExpression fabricVersion(
-        QStringLiteral(R"(fabric-loader-([\d.]+))"), QRegularExpression::CaseInsensitiveOption);
+        QStringLiteral(R"(fabric-loader-([0-9]+(?:\.[0-9]+)*))"),
+        QRegularExpression::CaseInsensitiveOption);
     const auto fabricMatch = fabricVersion.match(text);
     if (fabricMatch.hasMatch()) parsed.environment.loaderVersion = fabricMatch.captured(1);
     if (parsed.environment.loader == QStringLiteral("neoforge")) {
-        static const QRegularExpression neoVersion(QStringLiteral(R"(neoforge-([\d.]+))"),
-                                                  QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression neoVersion(
+            QStringLiteral(R"(neoforge-([0-9]+(?:\.[0-9]+)*))"),
+            QRegularExpression::CaseInsensitiveOption);
         const auto neoMatch = neoVersion.match(text);
         if (neoMatch.hasMatch()) parsed.environment.loaderVersion = neoMatch.captured(1);
     }
     if (parsed.environment.loader == QStringLiteral("forge")) {
         static const QRegularExpression forgeJar(
-            QStringLiteral(R"(forge-\d[\d.]*-([\d.]+)(?:-universal)?\.jar)"),
+            QStringLiteral(R"(forge-\d[\d.]*-([0-9]+(?:\.[0-9]+)*)(?:-universal)?\.jar)"),
             QRegularExpression::CaseInsensitiveOption);
         for (const ModEntry &entry : parsed.modList) {
             const auto match = forgeJar.match(entry.fileName);
@@ -579,15 +582,37 @@ Snapshot build(const SnapshotInput &input) {
     }
     if (environment.loader.isEmpty()) environment.loader = input.fallback.loader.toLower();
     if (environment.loaderVersion.isEmpty()) environment.loaderVersion = input.fallback.loaderVersion;
+    while (environment.loaderVersion.endsWith(QLatin1Char('.'))) environment.loaderVersion.chop(1);
     if (environment.javaMajor <= 0 && input.fallback.javaMajor > 0) {
         environment.javaMajor = input.fallback.javaMajor;
     }
 
+    // 报告陈旧时以当前启动日志为准：规则命中、Fabric 解析和嫌疑版本都从当前这份重算，
+    // 不把过期崩溃报告里的规则/版本和当前失败混成一条依据。
+    const bool useCurrent = input.reportStale && !input.currentLaunchText.trimmed().isEmpty();
+    const QString analysisText = useCurrent ? input.currentLaunchText : parsed.rawText;
+    const Parsed currentParsed = useCurrent ? parse(input.currentLaunchText, parsed.truncated) : Parsed{};
+    QHash<QString, QString> currentVersions;
+    if (useCurrent) {
+        for (const ModEntry &entry : currentParsed.modList) {
+            if (!entry.modId.isEmpty() && !entry.version.isEmpty()) {
+                currentVersions.insert(entry.modId.toLower(), entry.version);
+            }
+        }
+    }
+
     // Fabric 依赖求解失败是**高度结构化**的一段文本：先结构化解析，别让模型从一大段
     // 普通文本里读。命中时它就是这一份快照的主结论（phase / 规则 / 嫌疑 / 建议都按它定）。
-    const AgentFabricResolution::Result fabric = AgentFabricResolution::parse(parsed.rawText);
+    const AgentFabricResolution::Result fabric = AgentFabricResolution::parse(analysisText);
+    if (useCurrent) {
+        for (const AgentFabricResolution::Problem &problem : fabric.problems) {
+            if (!problem.modId.isEmpty() && !problem.version.isEmpty()) {
+                currentVersions.insert(problem.modId.toLower(), problem.version);
+            }
+        }
+    }
 
-    const QList<AgentKnowledge::CrashRule> hits = input.rules.match(parsed.rawText);
+    const QList<AgentKnowledge::CrashRule> hits = input.rules.match(analysisText);
     QString phase = QStringLiteral("unknown");
     QString suggestedAction;
     QString primaryRule;
@@ -616,6 +641,7 @@ Snapshot build(const SnapshotInput &input) {
             !containsRuleId(ruleIds, QStringLiteral("FABRIC_MOD_RESOLUTION"))) {
             ruleIds.prepend(QStringLiteral("FABRIC_MOD_RESOLUTION"));
         }
+        if (primaryRule.isEmpty()) primaryRule = QStringLiteral("FABRIC_MOD_RESOLUTION");
         if (phase == QLatin1String("unknown")) phase = QStringLiteral("mod_initialization");
         if (suggestedAction.isEmpty()) suggestedAction = QStringLiteral("install_compatible_version");
         if (recommendedTests.size() < kMaxRecommendations &&
@@ -727,12 +753,16 @@ Snapshot build(const SnapshotInput &input) {
         }
         Row row;
         row.modId = draft.modId;
-        row.version = input.modVersions.value(draft.modId.toLower());
-        if (row.version.isEmpty() && draft.modId != QStringLiteral("unknown")) {
-            for (const ModEntry &entry : parsed.modList) {
-                if (entry.modId.compare(draft.modId, Qt::CaseInsensitive) == 0) {
-                    row.version = entry.version;
-                    break;
+        if (useCurrent) {
+            row.version = currentVersions.value(draft.modId.toLower());
+        } else {
+            row.version = input.modVersions.value(draft.modId.toLower());
+            if (row.version.isEmpty() && draft.modId != QStringLiteral("unknown")) {
+                for (const ModEntry &entry : parsed.modList) {
+                    if (entry.modId.compare(draft.modId, Qt::CaseInsensitive) == 0) {
+                        row.version = entry.version;
+                        break;
+                    }
                 }
             }
         }

@@ -366,7 +366,7 @@ private:
 
     bool storeMicrosoftTokenData(const QJsonObject &tokenData);
 
-    /// 第三方账号的启动前检查：重验服务器（含 anti-features 门槛）→ validate → 必要时
+    /// 第三方账号的启动前检查：重验服务器元数据 → validate → 必要时
     /// refresh → 准备 agent。
     bool refreshAuthlibSession(QString *errorMessage);
 

@@ -56,6 +56,10 @@ public:
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
+    /// 用户点「本会话允许」：这一发照常执行，同一会话同一实例里的平台查询不再逐次确认
+    /// （严格外发下不记）。平台查询档（`mods.listVersions` / `mods.resolveProject` /
+    /// `mods.resolveCompatibleSet` / 走平台的兼容性分析与校验）由 `isPlatformJob()` 认。
+    AgentToolResult resolveSessionApproval(const QString &approvalId) override;
     void cancelPending() override;
     bool handles(const QString &internalName) const override;
     void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
@@ -147,7 +151,7 @@ private:
         QStringList projectIds;
         /// 平台来源：modrinth（默认）/ curseforge。
         QString source = QStringLiteral("modrinth");
-        int limit = 20;
+        int limit = 10;
         QJsonObject egress;
         QJsonObject readData;
         QString readSummary;
@@ -179,6 +183,8 @@ private:
         QList<SetTarget> targets;
         QStringList keep;         ///< 必须保留启用的 mod id
         bool allowDisable = true;
+        /// 放过已装模组之间原本就不满足、且候选里补不上的约束（仍如实列进 `ignoredConstraints`）。
+        bool ignoreInstalledViolations = false;
         // mods.bisect
         QStringList prioritizedCandidates;
         int maxLaunches = 8;
@@ -219,6 +225,9 @@ private:
         /// 列表就不会随调用方的栈帧一起析构（`listModVersions` 是异步投递的）。
         std::shared_ptr<QList<AgentModSolve::Candidate>> setCandidates;
     };
+
+    /// 这一发会不会把标识（SHA-1 / 项目号）发给平台：会话放行只记这几类。
+    static bool isPlatformJob(const Pending &pending);
 
     /// 把实例的模组清单填进 `pending`（保留文件路径、跳过上限以外的）。
     bool fillInstanceMods(const QString &instanceId, Pending *pending, QString *problem);
@@ -326,6 +335,8 @@ private:
     bool m_graphTruncated = false;
     QHash<QString, Pending> m_pending;
     QSet<QString> m_platformApproved;  ///< 非严格模式：已经确认过"把哈希发给 Modrinth"的（会话 + 实例）键
+    /// 非严格模式：用户点过「本会话允许」的（会话 + 实例）键，整个平台查询档都认。
+    QSet<QString> m_platformSessionApproved;
     bool m_active = false;
     Run m_run;
     int m_generation = 0;

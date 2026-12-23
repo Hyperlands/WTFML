@@ -61,6 +61,51 @@ AgentToolResult AgentLauncherTools::handleIntegrity(const Agent::ToolCall &call,
                        QCoreApplication::translate("AgentLauncherTools", "完整性检查"), summary, summary, data);
 }
 
+AgentToolResult AgentLauncherTools::handleClasspath(const Agent::ToolCall &call,
+                                                    const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
+    }
+    QList<AgentHostClasspathEntry> entries;
+    QString problem;
+    if (!m_host->classpathEntries(context.instanceId, &entries, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("unsupported_operation"));
+    }
+    QJsonArray array;
+    QStringList missing;
+    for (const AgentHostClasspathEntry &entry : entries) {
+        array.append(QJsonObject{{QStringLiteral("path"), entry.relativePath},
+                                 {QStringLiteral("kind"), entry.kind},
+                                 {QStringLiteral("label"), entry.label},
+                                 {QStringLiteral("exists"), entry.exists}});
+        if (!entry.exists && !missing.contains(entry.relativePath)) {
+            missing.append(entry.relativePath);
+        }
+    }
+    QJsonObject data{{QStringLiteral("kind"), QStringLiteral("classpath")},
+                     {QStringLiteral("checked"), entries.size()},
+                     {QStringLiteral("missingCount"), missing.size()},
+                     {QStringLiteral("missing"), QJsonArray::fromStringList(missing)},
+                     {QStringLiteral("entries"), array}};
+    QList<AgentDiagnosticProjection::Evidence> evidence;
+    addEvidence(&evidence, QStringLiteral("diagnostic"), QStringLiteral("instance.classpath"),
+                QStringLiteral("checked=%1 missing=%2").arg(entries.size()).arg(missing.size()));
+    data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
+    const QString summary =
+        missing.isEmpty()
+            ? QCoreApplication::translate("AgentLauncherTools", "类路径 %1 个条目都在盘上")
+                  .arg(entries.size())
+            : QCoreApplication::translate("AgentLauncherTools", "类路径 %1 个条目里 %2 个不在盘上")
+                  .arg(entries.size())
+                  .arg(missing.size());
+    return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
+                       QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
+                       QCoreApplication::translate("AgentLauncherTools", "类路径检查"), summary,
+                       summary, data);
+}
+
 AgentToolResult AgentLauncherTools::handleModsList(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
@@ -315,13 +360,45 @@ AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("not_found"));
     }
+    // 默认每个目标只回 id / 游戏版本 / 加载器 / 兼容性代码；说明文字只在 detail=full 或
+    // 点名 targetId 时给（兼容性说明是整张表里最长的一段，多数与当次任务无关）。
+    const QString targetId = call.arguments.value(QStringLiteral("targetId")).toString().trimmed();
+    const bool full = wantsFull(call) || !targetId.isEmpty();
+    const QJsonArray all = data.value(QStringLiteral("targets")).toArray();
+    QJsonArray targets;
+    bool found = false;
+    for (const QJsonValue &value : all) {
+        const QJsonObject target = value.toObject();
+        if (!targetId.isEmpty() && target.value(QStringLiteral("id")).toString() != targetId) {
+            continue;
+        }
+        found = true;
+        if (full) {
+            targets.append(target);
+            continue;
+        }
+        targets.append(QJsonObject{
+            {QStringLiteral("id"), target.value(QStringLiteral("id")).toString()},
+            {QStringLiteral("gameVersion"), target.value(QStringLiteral("gameVersion")).toString()},
+            {QStringLiteral("loaderName"), target.value(QStringLiteral("loaderName")).toString()},
+            {QStringLiteral("compatibility"), target.value(QStringLiteral("compatibility")).toString()}});
+    }
+    if (!targetId.isEmpty() && !found) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate(
+                               "AgentLauncherTools",
+                               "升级目标「%1」不在候选里；去掉 targetId 看全部候选。")
+                               .arg(targetId),
+                           QStringLiteral("not_found"));
+    }
+    data.insert(QStringLiteral("targets"), targets);
+    data.insert(QStringLiteral("detail"), full ? QStringLiteral("full") : QStringLiteral("summary"));
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("upgrade.inspect"),
-                QStringLiteral("%1 upgrade candidate target(s)")
-                    .arg(data.value(QStringLiteral("targets")).toArray().size()));
+                QStringLiteral("%1 upgrade candidate target(s)").arg(targets.size()));
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "升级检查：%1 个候选目标")
-                                .arg(data.value(QStringLiteral("targets")).toArray().size());
+                                .arg(targets.size());
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
                        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
                        QCoreApplication::translate("AgentLauncherTools", "升级检查"), summary, summary, data);

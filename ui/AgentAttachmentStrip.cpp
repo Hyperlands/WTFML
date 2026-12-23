@@ -39,7 +39,8 @@ QPixmap roundedThumb(const QImage &image) {
     return pixmap;
 }
 
-/// 文本附件没有缩略图：画一张同尺寸的文件图标卡。
+/// 文本附件没有缩略图：画一张同尺寸的文件图标卡。图标名要在 `VersionIcons::line()` 的
+/// 路径表里（不认识的名字什么都不画，卡片就只剩一块底色）。
 QPixmap documentCard(const QColor &fill, const QColor &ink) {
     QPixmap pixmap(kTile, kTile);
     pixmap.fill(Qt::transparent);
@@ -49,7 +50,7 @@ QPixmap documentCard(const QColor &fill, const QColor &ink) {
     path.addRoundedRect(QRectF(0, 0, kTile, kTile), 10, 10);
     painter.fillPath(path, fill);
     painter.drawPixmap(QPoint((kTile - 26) / 2, (kTile - 26) / 2),
-                       VersionIcons::line(QStringLiteral("document"), 26, ink, 1.6));
+                       VersionIcons::line(QStringLiteral("process-log"), 26, ink, 1.6));
     return pixmap;
 }
 

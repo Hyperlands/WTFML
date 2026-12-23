@@ -582,6 +582,9 @@ void AgentPage::wire() {
     connect(m_composer, &AgentComposer::attachmentsProvided, this,
             &AgentPage::addPendingAttachments);
     connect(m_composer, &AgentComposer::filesProvided, this, &AgentPage::attachmentFilesProvided);
+    // 剪贴板里的图读不到（网页上的远程图）：输入框只管说原因，提示条由页面摆。
+    connect(m_composer, &AgentComposer::noticeRequested, this,
+            [this](const QString &text) { showNotice(text); });
     connect(m_attach, &QPushButton::clicked, this, &AgentPage::attachmentsPickRequested);
     connect(m_strip, &AgentAttachmentStrip::removeRequested, this, [this](int index) {
         if (index < 0 || index >= m_pending.size()) return;
