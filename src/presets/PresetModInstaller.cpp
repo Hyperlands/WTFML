@@ -224,6 +224,27 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
             m_waiting.clear();
             QTimer::singleShot(0, this, [this] { resolveNext(); });
         });
+    // 前置**项目自己声明的加载器**（universal 发行版把两套加载器的前置合进一份清单，
+    // 只有项目自己声明的加载器分得清哪一条属于另一侧）。问不回来就是"不知道" ⇒ 一条都不筛。
+    connect(m_store, &ResourceStore::projectsFinished, this,
+        [this](const QString &key, const QList<ResourceCatalog::Hit> &hits, const QString &problem) {
+            if (m_done || key != m_waiting) return;
+            const QString platform = key.mid(QStringLiteral("preset-projects:").size());
+            m_waiting.clear();
+            if (!problem.isEmpty()) {
+                m_result.lines.append(tr("部分前置项目的加载器声明未确认：%1").arg(problem));
+            }
+            for (const ResourceCatalog::Hit &hit : hits) {
+                if (hit.projectId.isEmpty()) continue;
+                const QString projectKey = platform + QLatin1Char(':') + hit.projectId;
+                m_projectLoaders.insert(projectKey, hit.loaders());
+                const QString title = hit.title.trimmed();
+                if (!title.isEmpty() && !m_request.dependencyTitles.contains(projectKey)) {
+                    m_request.dependencyTitles.insert(projectKey, title);
+                }
+            }
+            QTimer::singleShot(0, this, [this] { resolveNext(); });
+        });
     m_deadline = new QTimer(this); m_deadline->setSingleShot(true);
     connect(m_deadline, &QTimer::timeout, this, [this] { if (!m_done) cancel(); });
     m_deadline->start(m_remainingMs);
@@ -389,6 +410,7 @@ void PresetModInstaller::resolveNext() {
     for (auto it = m_answers.cbegin(); it != m_answers.cend(); ++it) {
         if (it->queried && !it->queryFailed) m_request.dependencyAnswers[it.key()] = it->versions;
     }
+    m_request.dependencyProjectLoaders = m_projectLoaders;
     updateInstalledIdentities();
     m_plan = planModInstall(m_request);
     // Version-only dependencies are valid Modrinth metadata. Resolve the identity
@@ -429,6 +451,9 @@ void PresetModInstaller::resolveNext() {
         return;
     }
     if (queryUnidentifiedFiles()) return;
+    // 所有答复都到手之后、终态计划之前：多加载器（universal）发行版声明的必要前置，
+    // 还不知道项目自己声明的加载器的先问一次（问过一次就不再问）。
+    if (queryProjectLoaders()) return;
     // 身份反查结束后再将未确认的项目交给计划器，预览和实际下载使用同一份计划。
     auto finalRequest = m_request;
     finalRequest.ambiguousInstalledKeys = m_ambiguousInstalledProjects | m_duplicateInstalled;
@@ -527,6 +552,46 @@ void PresetModInstaller::prepareDownloads() {
     for (int i = 0; i < selected.size(); ++i) visit(i);
     m_downloadRows = ordered;
     download();
+}
+
+bool PresetModInstaller::queryProjectLoaders() {
+    // 「不知道」和「不含目标加载器」是两件事：问不回来（项目被删、限流、网络没通）时
+    // 记成"已问过"，按不知道处理（一条都不筛），不能把这一趟卡在这里。
+    QHash<QString, QStringList> wanted;   // 平台 → 项目号
+    const auto collect = [&](const QString &key, const QList<ResourceCatalog::VersionEntry> &versions) {
+        const QString platform = key.section(QLatin1Char(':'), 0, 0);
+        if (platform.isEmpty()) return;
+        for (const auto &version : versions) {
+            if (version.loaders.size() < 2) continue;   // 只有 universal 发行版才分两套
+            for (const auto &dependency : version.dependencies) {
+                const QString projectId = dependency.projectId.trimmed();
+                // 锁了 versionId 的那一条不筛（判据在 ModDependencies 里），不必为它问。
+                if (!dependency.required() || projectId.isEmpty() ||
+                    !dependency.versionId.trimmed().isEmpty()) continue;
+                const QString projectKey = platform + QLatin1Char(':') + projectId;
+                if (m_projectLoaders.contains(projectKey) || m_projectLoaderLookups.contains(projectKey)) continue;
+                wanted[platform].append(projectId);
+            }
+        }
+    };
+    for (auto it = m_answers.cbegin(); it != m_answers.cend(); ++it) collect(it.key(), it->versions);
+    for (auto it = m_request.installedVersions.cbegin(); it != m_request.installedVersions.cend(); ++it)
+        collect(it.key(), {it.value()});
+    for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
+        QStringList ids = it.value();
+        ids.removeDuplicates();
+        ResourceCatalog::Source source;
+        if (!ResourceCatalog::sourceFromKey(it.key(), &source)) continue;
+        if (m_projectLoaderLookups.size() + ids.size() > 256) {
+            finish(tr("前置项目超过本次安全检查上限（256 项）。"));
+            return true;
+        }
+        for (const QString &id : ids) m_projectLoaderLookups.insert(it.key() + QLatin1Char(':') + id);
+        m_waiting = QStringLiteral("preset-projects:") + it.key();
+        m_store->fetchProjects(m_waiting, ids, source);
+        return true;
+    }
+    return false;
 }
 
 bool PresetModInstaller::queryUnidentifiedFiles() {
@@ -648,7 +713,9 @@ bool PresetModInstaller::saveExecutionRecord() {
     // Local audit record only: no launch-time enforcement or automatic reapplication.
     if (QDir::isAbsolutePath(m_root) && QDir(m_root).exists() && !redirected(m_root)) {
         const QString path = QDir(m_root).filePath(QStringLiteral("wtfml.preset-mod-install.json"));
-        QJsonArray references, files, lines, execution;
+        QJsonArray references, files, lines, execution, filtered;
+        for (const ModInstallFilteredDependency &entry : m_plan.filteredDependencies) filtered.append(QJsonObject{
+            {"parent", entry.parentKey}, {"project", entry.key}, {"title", entry.title}, {"reason", entry.reason}});
         for (const auto &row : m_plan.rows) execution.append(QJsonObject{
             {"project", row.key}, {"versionId", row.version.id}, {"filename", row.file.filename},
             {"state", row.status == ModInstallStatus::AlreadyInstalled ? QStringLiteral("enabled")
@@ -684,7 +751,7 @@ bool PresetModInstaller::saveExecutionRecord() {
             {"updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
             {"finishedAt", m_done ? QDateTime::currentDateTimeUtc().toString(Qt::ISODate) : QString()}, {"gameVersion", m_request.gameVersion},
             {"loader", m_request.loader}, {"selection", m_selectionSnapshot}, {"references", references},
-            {"plannedFiles", files}, {"execution", execution},
+            {"plannedFiles", files}, {"execution", execution}, {"filteredDependencies", filtered},
             {"phase", m_result.ok ? QStringLiteral("complete") : m_phase},
             {"success", m_done && m_result.ok}, {"cancelled", m_result.cancelled},
             {"installed", m_result.installed}, {"optionalFailures", m_result.optionalFailures}, {"lines", lines}}).toJson();
@@ -709,6 +776,13 @@ void PresetModInstaller::finish(const QString &problem) {
     }
     if (m_deadline) m_deadline->stop();
     m_scanCancel->store(true, std::memory_order_relaxed);
+    // 被按目标加载器筛掉的前置**不许静默消失**：哪一条、为什么筛，原样进报告。
+    for (const ModInstallFilteredDependency &filtered : m_plan.filteredDependencies) {
+        const QString line = tr("%1：已按目标加载器筛掉必要前置「%2」（%3）")
+                                 .arg(filtered.parentTitle.isEmpty() ? filtered.parentKey : filtered.parentTitle,
+                                      filtered.title, filtered.reason);
+        if (!m_result.lines.contains(line)) m_result.lines.append(line);
+    }
     if (!problem.isEmpty()) { m_result.ok = false; m_result.lines.prepend(problem); }
     if (!problem.isEmpty() && m_result.installed > 0)
         m_result.lines.append(tr("失败前已写入 %1 个模组；基础实例和已写入文件保留。").arg(m_result.installed));
