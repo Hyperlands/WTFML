@@ -79,6 +79,11 @@ public:
     void setLimits(const Limits &limits) { m_limits = limits; }
     Limits limits() const { return m_limits; }
 
+    /// 当前权限档（#B3）：控制器从 `AgentSettings::permissionMode()` 同步。缺省 Ask（最保守档），
+    /// 只有「自动审批」/「完全访问」才自动放行只读工具的追加预算申请。
+    void setPermissionMode(AgentPermissionMode mode) { m_permissionMode = mode; }
+    AgentPermissionMode permissionMode() const { return m_permissionMode; }
+
     /// 新的一次故障处置开始（换会话/换处置/首次发送时调）：清计数、epoch+1、回到 Collecting。
     void beginIncident();
     void setSessionId(const QString &id) {
@@ -170,6 +175,13 @@ public:
 private:
     /// 规范化签名：工具名 + 键排序后的参数。
     static QString signatureOf(const Agent::ToolCall &call);
+    /// `invoke()` 的原逻辑；外层 `invoke()` 只多一步预算可见化（#B3）。
+    AgentToolResult invokeRouted(const Agent::ToolCall &call);
+    /// 预算可见化（#B3）：把 `{tool, used, limit, remaining}` 写进结果的 `data.budget`；
+    /// `Limits` 里没有预算的工具不写。
+    void attachBudget(const QString &internal, AgentToolResult *result) const;
+    /// 只读工具在「自动审批」/「完全访问」档的追加申请自动放行（#B3）。
+    bool autoGrantsBudget(const QString &tool) const;
     /// 这次调用会不会改变实例状态（成功了就要让 epoch 前进）。
     static bool changesState(const QString &internal, AgentRisk risk,
                              const AgentToolResult &result);
@@ -216,6 +228,8 @@ private:
     AgentToolEngine *m_inner = nullptr;
     AgentWorkflow *m_workflow = nullptr;
     Limits m_limits;
+    /// 权限档（#B3）：只影响 `workflow.requestBudget` 的自动放行。
+    AgentPermissionMode m_permissionMode = AgentPermissionMode::Ask;
     /// 按故障事件计的预算（不随状态变化回额度）。
     QSet<QString> m_perIncident;
 
