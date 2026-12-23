@@ -129,6 +129,26 @@ void splitCitedEvidence(const QJsonArray &requested, const QStringList &known,
     }
 }
 
+/// 只读工具在「自动审批」/「完全访问」档一次给几次追加额度（#B3）。
+constexpr int kAutoBudgetGrantCalls = 2;
+
+/// 预算用尽时的替代路径（#B3）：给模型一条不申请额度也能继续走的路，没有就回空串。
+QString budgetAlternativePath(const QString &internal) {
+    if (internal == QStringLiteral("logs.search")) {
+        return QCoreApplication::translate(
+            "AgentExecutionController",
+            "上一次测试启动或验证的日志已经存成模型可读 artifact（结果里的 logArtifactId）："
+            "改用 artifact.search 在那份日志里搜同一个关键词。");
+    }
+    if (internal == QStringLiteral("mods.analyzeCompatibility")) {
+        return QCoreApplication::translate(
+            "AgentExecutionController",
+            "改用 mods.listIssues（按 graphRef 分页取上一次分析出的问题）"
+            "或 mods.dependencyGraph（取依赖图）。");
+    }
+    return QString();
+}
+
 /// 写入流水与认领记录各留多少条：一轮长修复会写上百次，封顶免得状态文件无限长大。
 constexpr int kMaxWriteRecords = 200;
 constexpr int kMaxResolvedProjects = 200;
@@ -276,7 +296,10 @@ QJsonArray AgentExecutionController::schemas() const {
     };
     append(budgetToolName(),
            QStringLiteral("Request extra calls for a tool's call budget and state the reason. "
-                          "Use it only when you really need to look up the same thing again."),
+                          "Use it only when you really need to look up the same thing again. "
+                          "Every result of a budgeted tool carries data.budget "
+                          "{tool, used, limit, remaining}: check it before spending the last "
+                          "calls on a read that will not decide anything."),
            budgetSchema());
     append(blockedToolName(),
            QStringLiteral("Mark the current subtask blocked (missing tool, permission or "
@@ -408,7 +431,7 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
         const QString tool = AgentToolRegistry::internalName(
             call.arguments.value(QStringLiteral("tool")).toString());
         const QString reason = call.arguments.value(QStringLiteral("reason")).toString().trimmed();
-        const int extra = qBound(1, call.arguments.value(QStringLiteral("extraCalls")).toInt(1), 20);
+        const int requested = qBound(1, call.arguments.value(QStringLiteral("extraCalls")).toInt(1), 20);
         const auto it = m_limits.perTool.constFind(tool);
         if (it == m_limits.perTool.cend() || it.value() <= 0) {
             result.status = AgentToolResult::Status::Ok;
@@ -418,16 +441,29 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
             result.data = QJsonObject{{QStringLiteral("granted"), false}};
             return result;
         }
+        // 只读工具在「自动审批」/「完全访问」档自动放行，一次固定给 2 次（#B3）：
+        // 追加额度是省钱不是禁用，不该让模型为一次只读查询多走一轮。
+        const bool autoApproved = autoGrantsBudget(tool);
+        const int extra = autoApproved ? kAutoBudgetGrantCalls : requested;
         m_bonus[tool] = m_bonus.value(tool, 0) + extra;
         result.status = AgentToolResult::Status::Ok;
-        result.summary = QCoreApplication::translate(
-                             "AgentExecutionController", "已为 %1 追加 %2 次（理由：%3）。")
-                             .arg(tool)
-                             .arg(extra)
-                             .arg(reason);
+        result.summary = autoApproved
+                             ? QCoreApplication::translate(
+                                   "AgentExecutionController",
+                                   "已按当前权限档自动放行：%1 追加 %2 次（理由：%3）。")
+                                   .arg(tool)
+                                   .arg(extra)
+                                   .arg(reason)
+                             : QCoreApplication::translate(
+                                   "AgentExecutionController", "已为 %1 追加 %2 次（理由：%3）。")
+                                   .arg(tool)
+                                   .arg(extra)
+                                   .arg(reason);
         result.data = QJsonObject{{QStringLiteral("granted"), true},
                                   {QStringLiteral("tool"), tool},
                                   {QStringLiteral("extraCalls"), extra},
+                                  {QStringLiteral("requestedCalls"), requested},
+                                  {QStringLiteral("autoApproved"), autoApproved},
                                   {QStringLiteral("reason"), reason}};
         return result;
     }
@@ -487,6 +523,13 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
 }
 
 AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
+    AgentToolResult result = invokeRouted(call);
+    // 预算可见化（#B3）：每条结果都带回这个工具还剩多少额度，模型不必等撞顶才知道。
+    attachBudget(AgentToolRegistry::internalName(call.name), &result);
+    return result;
+}
+
+AgentToolResult AgentExecutionController::invokeRouted(const Agent::ToolCall &call) {
     if (m_pendingNewIncident) applyPendingNewIncident();
     ensureIncident();
     const QString internal = AgentToolRegistry::internalName(call.name);
@@ -964,17 +1007,27 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
     const int limit = budgetFor(internal);
     if (limit > 0 && usedFor(internal) >= limit) {
+        QString hint = QCoreApplication::translate("AgentExecutionController",
+                                                   "确实还需要再查，就用 %1 申请追加并写明理由；"
+                                                   "否则请换一条诊断路径。")
+                           .arg(budgetToolName());
+        // 替代路径（#B3）：申请额度之外再给一条不用额度就能走的路。
+        const QString alternative = budgetAlternativePath(internal);
+        if (!alternative.isEmpty()) hint += QLatin1Char(' ') + alternative;
+        if (autoGrantsBudget(internal)) {
+            hint += QLatin1Char(' ') +
+                    QCoreApplication::translate(
+                        "AgentExecutionController",
+                        "当前权限档下只读工具的申请会自动放行，一次给 %1 次。")
+                        .arg(kAutoBudgetGrantCalls);
+        }
         return fail(QCoreApplication::translate(
                         "AgentExecutionController",
                         "%1 在当前状态下已经调用 %2 次（预算 %3）。")
                         .arg(internal)
                         .arg(usedFor(internal))
                         .arg(limit),
-                    QCoreApplication::translate("AgentExecutionController",
-                                                "确实还需要再查，就用 %1 申请追加并写明理由；"
-                                                "否则请换一条诊断路径。")
-                        .arg(budgetToolName()),
-                    false, QStringLiteral("unsupported_operation"));
+                    hint, false, QStringLiteral("unsupported_operation"));
     }
 
     // 7. 写操作必须落到一个明确的工作区（事务开着的时候尤其如此）。
@@ -1379,6 +1432,8 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     else advancePhase(internal, result);
     // 阶段同步到跨重启的那一份：重启后"继续"要看到上次停在哪。
     setStage(phaseName());
+    // 预算可见化（#B3）：审批放行与异步完成的结果也带回剩余额度。
+    attachBudget(internal, &result);
     // 流水在最后记：审批与异步两个出口也要留下这一条。
     recordOperation(routed, result);
     // 计划快照同理放在最后：提交、批准、拒绝、执行一步都经过这里。

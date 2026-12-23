@@ -345,6 +345,122 @@ void runAgentExecutionControllerTests() {
               "执行控制器：状态变了之后兼容分析重新跑", compatAfter.summary);
     }
 
+    // ---------------------------------------------------------------- B3 预算可见化与自动追加
+    {
+        // 每条结果都带回这个工具的额度；不限次的工具不带这一份。
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+
+        const AgentToolResult search = controller.invoke(callFor(
+            QStringLiteral("logs.search"), {{QStringLiteral("query"), QStringLiteral("ERROR")}}));
+        const QJsonObject budget = search.data.value(QStringLiteral("budget")).toObject();
+        check(search.status == AgentToolResult::Status::Ok &&
+                  budget.value(QStringLiteral("tool")).toString() == QStringLiteral("logs.search") &&
+                  budget.value(QStringLiteral("used")).toInt() == 1 &&
+                  budget.value(QStringLiteral("limit")).toInt() == 6 &&
+                  budget.value(QStringLiteral("remaining")).toInt() == 5,
+              "B3：结果带 data.budget（used/limit/remaining）",
+              QString::fromUtf8(QJsonDocument(budget).toJson(QJsonDocument::Compact)));
+
+        const AgentToolResult unlimited = controller.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            {{QStringLiteral("projectId"), QStringLiteral("AANobbMI")}}));
+        check(unlimited.status == AgentToolResult::Status::Ok &&
+                  !unlimited.data.contains(QStringLiteral("budget")),
+              "B3：不限次的工具不带 data.budget", unlimited.summary);
+    }
+    {
+        // 用尽：报错里给一条不用申请额度就能走的路，剩余额度也写在结果里。
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        AgentExecutionController::Limits limits = AgentExecutionController::Limits::defaults();
+        limits.perTool.insert(QStringLiteral("logs.search"), 1);
+        limits.perTool.insert(QStringLiteral("mods.analyzeCompatibility"), 1);
+        controller.setLimits(limits);
+        controller.beginIncident();
+
+        controller.invoke(callFor(QStringLiteral("logs.search"),
+                                  {{QStringLiteral("query"), QStringLiteral("ERROR")}}));
+        const AgentToolResult searchExhausted = controller.invoke(callFor(
+            QStringLiteral("logs.search"), {{QStringLiteral("query"), QStringLiteral("OutOfMemory")}}));
+        const QString searchHint = searchExhausted.data.value(QStringLiteral("hint")).toString();
+        check(searchExhausted.status == AgentToolResult::Status::Error &&
+                  searchHint.contains(QStringLiteral("artifact.search")) &&
+                  searchHint.contains(QStringLiteral("logArtifactId")) &&
+                  searchExhausted.data.value(QStringLiteral("budget")).toObject()
+                          .value(QStringLiteral("remaining")).toInt() == 0,
+              "B3：logs.search 用尽时给替代路径，剩余额度为 0", searchHint);
+
+        controller.invoke(callFor(QStringLiteral("mods.analyzeCompatibility"),
+                                  {{QStringLiteral("offline"), true}}));
+        const AgentToolResult compatExhausted = controller.invoke(callFor(
+            QStringLiteral("mods.analyzeCompatibility"), {{QStringLiteral("offline"), false}}));
+        const QString compatHint = compatExhausted.data.value(QStringLiteral("hint")).toString();
+        check(compatExhausted.status == AgentToolResult::Status::Error &&
+                  compatHint.contains(QStringLiteral("mods.listIssues")) &&
+                  compatHint.contains(QStringLiteral("mods.dependencyGraph")),
+              "B3：兼容分析用尽时指向 mods.listIssues / mods.dependencyGraph", compatHint);
+    }
+    {
+        // 自动追加：只读工具在自动审批/完全访问档一次给 2 次；逐项确认与写类工具按请求的次数批。
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        AgentExecutionController::Limits limits = AgentExecutionController::Limits::defaults();
+        limits.perTool.insert(QStringLiteral("logs.search"), 1);
+        limits.perTool.insert(QStringLiteral("instance.testLaunch"), 1);
+        controller.setLimits(limits);
+        controller.beginIncident();
+        controller.invoke(callFor(QStringLiteral("logs.search"),
+                                  {{QStringLiteral("query"), QStringLiteral("ERROR")}}));
+
+        const AgentToolResult askGrant = controller.invoke(callFor(
+            QStringLiteral("workflow.requestBudget"),
+            {{QStringLiteral("tool"), QStringLiteral("logs.search")},
+             {QStringLiteral("reason"), QStringLiteral("同一条日志要换关键词再搜一遍")},
+             {QStringLiteral("extraCalls"), 3}}));
+        check(askGrant.status == AgentToolResult::Status::Ok &&
+                  !askGrant.data.value(QStringLiteral("autoApproved")).toBool() &&
+                  askGrant.data.value(QStringLiteral("extraCalls")).toInt() == 3,
+              "B3：逐项确认档按请求的次数批", askGrant.summary);
+
+        controller.setPermissionMode(AgentPermissionMode::Auto);
+        const AgentToolResult autoGrant = controller.invoke(callFor(
+            QStringLiteral("workflow.requestBudget"),
+            {{QStringLiteral("tool"), QStringLiteral("logs.search")},
+             {QStringLiteral("reason"), QStringLiteral("还差一段没搜到")},
+             {QStringLiteral("extraCalls"), 5}}));
+        check(autoGrant.status == AgentToolResult::Status::Ok &&
+                  autoGrant.data.value(QStringLiteral("autoApproved")).toBool() &&
+                  autoGrant.data.value(QStringLiteral("extraCalls")).toInt() == 2 &&
+                  autoGrant.data.value(QStringLiteral("requestedCalls")).toInt() == 5,
+              "B3：自动审批档只读工具自动放行，一次给 2 次", autoGrant.summary);
+
+        // 批到的额度当场生效：limit 1 + 3 + 2 = 6，已经用掉 1 次。
+        const AgentToolResult afterGrant = controller.invoke(callFor(
+            QStringLiteral("logs.search"), {{QStringLiteral("query"), QStringLiteral("OutOfMemory")}}));
+        const QJsonObject budget = afterGrant.data.value(QStringLiteral("budget")).toObject();
+        check(afterGrant.status == AgentToolResult::Status::Ok &&
+                  budget.value(QStringLiteral("limit")).toInt() == 6 &&
+                  budget.value(QStringLiteral("used")).toInt() == 2 &&
+                  budget.value(QStringLiteral("remaining")).toInt() == 4,
+              "B3：追加的额度写进 data.budget", afterGrant.summary);
+
+        controller.setPermissionMode(AgentPermissionMode::Full);
+        const AgentToolResult writeGrant = controller.invoke(callFor(
+            QStringLiteral("workflow.requestBudget"),
+            {{QStringLiteral("tool"), QStringLiteral("instance.testLaunch")},
+             {QStringLiteral("reason"), QStringLiteral("改完再验一次")},
+             {QStringLiteral("extraCalls"), 1}}));
+        check(writeGrant.status == AgentToolResult::Status::Ok &&
+                  !writeGrant.data.value(QStringLiteral("autoApproved")).toBool() &&
+                  writeGrant.data.value(QStringLiteral("extraCalls")).toInt() == 1,
+              "B3：写类工具不自动放行", writeGrant.summary);
+    }
+
     // ---------------------------------------------------------------- 参数校验与计划纠错
     {
         FakeInnerEngine inner;
