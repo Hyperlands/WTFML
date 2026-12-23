@@ -1868,7 +1868,6 @@ void runAgentLauncherToolsTests() {
               "启动器工具：upgrade.preflight 宿主没接时回 unsupported_operation",
               notWired.summary);
         host.preflightStarts = true;
-        tools.setCompletionSink(nullptr);
 
         // 平台那一趟失败：结果经 sink 回来，带宿主给的错误码。
         host.preflightProblem = QStringLiteral("平台查询失败。");
@@ -1887,6 +1886,7 @@ void runAgentLauncherToolsTests() {
               "启动器工具：upgrade.preflight 失败也经 sink 回来",
               delivered.isEmpty() ? QString() : delivered.constLast().summary);
         host.preflightProblem.clear();
+        tools.setCompletionSink(nullptr);
     }
 
     // ---------- S5.3: 崩溃快照 / 日志检索 ----------

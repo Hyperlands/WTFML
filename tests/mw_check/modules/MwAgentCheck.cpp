@@ -1553,6 +1553,14 @@ int MwAgentChecks(QApplication &app) {
 
     {
         // #317 E6：HUD 跟随智能体页当前会话，不再另起独立 HUD 会话；离页也不停正在跑的回合。
+        //
+        // 这一段会话里已经附上过文件缺失转发的三份 skill 与崩溃手册；默认 32k 窗口下第二条 HUD
+        // 消息会先触发一次压缩，压缩投影会把被摘要掉的那段里的 `play` 正文捡回窗口的第一条消息，
+        // 下面「play 只附一次」那条断言就测不到控制器自己的去重了。这一段换成大窗口；压缩本身
+        // 由后面 #211 那条（端点回 ContextOverflow）钉。
+        AgentProviderProfile roomy = profile;
+        roomy.contextWindow = 1048576;
+        controller->applyProfileForTest(roomy, secret);
         const QString previousSession = controller->currentSessionId();
         controller->sendFromHud(QStringLiteral("我想玩机械动力"));
         check(controller->workflow()->skill().id == QStringLiteral("general"),
@@ -1599,6 +1607,7 @@ int MwAgentChecks(QApplication &app) {
               "离开智能体页不停正在进行的回合", QString::number(fake.cancelled.size()));
         controller->cancelForTest();
         check(!controller->loop()->busy(), "显式停止可以取消进行中的回合");
+        controller->applyProfileForTest(profile, secret);
     }
 
     // ---- #446 返工②：启动失败的原因只认「这次启动」建出来的任务 ----
