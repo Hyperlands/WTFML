@@ -80,7 +80,10 @@ struct Entry {
     /// 这个前置支持哪些加载器」，`path` / `reason` 两格说不清，所以另起一格放字段
     /// （`project` / `title` / `versionId` / `dependencies` …）。读写都按
     /// `Report::kMaxEntryDetailBytes` 限长，超限当坏报告。
-    QJsonObject detail;
+    ///
+    /// 写 `= {}`：现有那几处按四格聚合初始化的调用点（`-Wmissing-field-initializers`）
+    /// 不必跟着改。
+    QJsonObject detail = {};
 };
 
 struct Report {
