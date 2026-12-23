@@ -312,6 +312,36 @@ void discardUnpublishedStaging(const Request &r) {
     if (QFileInfo(root + "/original").isDir() || QFileInfo(root + "/replaced").isDir()) return;
     removeTreeWithoutFollowingLinks(root);
 }
+/// 本趟刚打出来的快照：写进事务记录之前它只是中间产物（原实例一个字节都没动），
+/// 校验没过 / 用户取消 / 暂存变了都直接删掉，不在 `backups/instances` 里留孤儿（#468）。
+/// 删不掉时把体积和位置写进 `problem`，让用户能自己处理。
+struct UnpublishedSnapshot {
+    Result *result = nullptr;
+    bool keep = false;
+    ~UnpublishedSnapshot() {
+        if (keep || result == nullptr || result->snapshotZip.isEmpty()) return;
+        const QString path = result->snapshotZip;
+        const qint64 size = QFileInfo(path).size();
+        if (QFile::remove(path)) {
+            result->snapshotZip.clear();
+            return;
+        }
+        result->problem += QCoreApplication::translate("InstanceUpgrade", " 未能删除本次快照（%1，%2），可手动删除。")
+            .arg(BackupFiles::sizeText(size), QDir::toNativeSeparators(path));
+    }
+};
+/// 事务目录里没有回滚材料时，这份事务自己打的快照也没有回滚价值：删掉，别让重试一次多一份。
+/// 只认**名字里带这个事务编号**的那一份（`writeBackup()` 撞名时会换一个名字，后缀照旧）。
+void removeOrphanSnapshot(const QString &gameDir, const QString &transactionId) {
+    if (!QRegularExpression("^[A-Za-z0-9-]{1,80}$").match(transactionId).hasMatch()) return;
+    const QDir dir(AppPaths::launcherCacheDirFor(gameDir) + QStringLiteral("/backups/instances"));
+    const QRegularExpression name(QRegularExpression::anchoredPattern(
+        QStringLiteral(".*-") + QRegularExpression::escape(transactionId) + QStringLiteral("(-\\d+)?\\.zip")));
+    for (const QString &entry : dir.entryList({QStringLiteral("*.zip")}, QDir::Files)) {
+        const QString path = dir.filePath(entry);
+        if (name.match(entry).hasMatch() && !redirected(path)) QFile::remove(path);
+    }
+}
 } // namespace
 
 QString transactionDir(const Request &r) {
@@ -348,6 +378,32 @@ QString dependentInstanceProblem(const QString &gameDir, const QString &instance
         }
     }
     return {};
+}
+
+SpaceEstimate estimateInPlaceSpace(const QString &gameDir, const QString &instanceId) {
+    SpaceEstimate estimate;
+    if (!QDir::isAbsolutePath(gameDir) || !InstanceFiles::validateDirName(instanceId).isEmpty())
+        return estimate;
+    const QString root = QDir(gameDir).filePath("versions/" + instanceId);
+    if (redirected(root) || !QFileInfo(root).isDir()) return estimate;
+    const qint64 margin = 32 * 1024 * 1024;
+    const qint64 ceiling = (std::numeric_limits<qint64>::max() - margin) / 2;
+    qint64 total = 0;
+    QDirIterator it(root, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QFileInfo info(it.next());
+        // 含链接 / 读不动的目录引擎自己会拒；这里只管“算不出一个可信的数”时不乱报。
+        if (info.isSymLink() || info.isJunction() || !info.isReadable()) return estimate;
+        const qint64 size = info.size();
+        if (size < 0 || size > ceiling - total) return estimate;
+        total += size;
+    }
+    estimate.instanceBytes = total;
+    estimate.neededBytes = total * 2 + margin;
+    const QStorageInfo storage(gameDir);
+    estimate.availableBytes = storage.isReady() ? storage.bytesAvailable() : -1;
+    estimate.known = true;
+    return estimate;
 }
 
 /// 把新核心、元数据与逐文件模组决定落到**候选目录**上（原地升级与副本模式共用）。
@@ -1251,10 +1307,25 @@ static Result commitPreparedImpl(const Request &r, const std::function<void(Stag
     const qint64 available = r.spaceBudgetBytes >= 0
         ? qMin(storage.bytesAvailable(), r.spaceBudgetBytes) : storage.bytesAvailable();
     const qint64 margin = 32 * 1024 * 1024;
-    if (!problem.isEmpty() || oldFiles.isEmpty() || !storage.isReady()
-        || available < 0 || oldBytes > (std::numeric_limits<qint64>::max() - margin) / 2
-        || available < oldBytes * 2 + margin) {
+    if (!problem.isEmpty() || oldFiles.isEmpty()) {
         result.problem = problem.isEmpty() ? QCoreApplication::translate("InstanceUpgrade", "无法确认有足够空间制作并校验完整快照，未替换实例。") : problem;
+        return result;
+    }
+    if (!storage.isReady() || available < 0) {
+        result.problem = QCoreApplication::translate("InstanceUpgrade", "无法确认磁盘可用空间，未替换实例。");
+        return result;
+    }
+    if (oldBytes > (std::numeric_limits<qint64>::max() - margin) / 2) {
+        result.problem = QCoreApplication::translate("InstanceUpgrade", "实例大小超出可安全计算的范围。");
+        return result;
+    }
+    // 快照（压缩后最多一份实例体积）+ 校验时解开的副本（一份实例体积）。
+    const qint64 neededBytes = oldBytes * 2 + margin;
+    if (available < neededBytes) {
+        result.problem = QCoreApplication::translate("InstanceUpgrade",
+            "磁盘空间不足：完整快照加校验副本约需 %1（实例 %2 的两倍），当前可用 %3，未替换实例。")
+            .arg(BackupFiles::sizeText(neededBytes), BackupFiles::sizeText(oldBytes),
+                 BackupFiles::sizeText(available));
         return result;
     }
     if (stopped()) { result.cancelled = true; result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，原实例未改变。"); return result; }
@@ -1284,42 +1355,73 @@ static Result commitPreparedImpl(const Request &r, const std::function<void(Stag
     // 回滚读的是**记进事务文件的那条路径**，记错名字等于那一份快照永远找不回来。
     zip = snapshot.zipPath;
     result.snapshotZip = zip;
+    // 写进事务记录之前，这份快照只是本趟的中间产物：原实例一个字节都没动，校验没过 /
+    // 用户取消 / 暂存变了都直接删掉，不在 backups/instances 里留孤儿（#468）。
+    UnpublishedSnapshot unpublished{&result};
     report(Stage::VerifySnapshot);
     {
         QTemporaryDir verify(transactionDir(r) + "/verify-XXXXXX");
-        if (!verify.isValid() || !ZipUtil::extractArchives({zip}, verify.path(), {}, &problem)) {
-            result.problem = QCoreApplication::translate("InstanceUpgrade", "完整快照校验失败，或原实例在备份期间发生变化，未替换。%1").arg(problem);
+        if (!verify.isValid()) {
+            result.problem = QCoreApplication::translate("InstanceUpgrade", "无法创建快照校验目录，未替换实例。");
+            return result;
+        }
+        // 自家快照不吃外部输入那三条防炸弹上限：实例里只要有一个 > 2 GiB 的文件（或实例
+        // 超过 16 GiB），套外部上限就永远过不了校验。时长交给取消位，不设死限。
+        ZipUtil::ExtractOptions extract;
+        extract.trustedSource = true;
+        extract.cancelled = cancelled;
+        extract.timeoutMs = 0;
+        QString extractProblem;
+        ZipUtil::ExtractFailure extractFailure = ZipUtil::ExtractFailure::None;
+        if (!ZipUtil::extractArchivesWithOptions({zip}, verify.path(), extract, &extractProblem,
+                                                     &extractFailure)) {
+            if (stopped()) {
+                result.cancelled = true;
+                result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，原实例未改变。");
+                return result;
+            }
+            result.problem = extractFailure == ZipUtil::ExtractFailure::NoSpace
+                ? QCoreApplication::translate("InstanceUpgrade", "磁盘空间不足，无法解压校验完整快照，未替换实例。%1").arg(extractProblem)
+                : extractFailure == ZipUtil::ExtractFailure::Limit
+                    ? QCoreApplication::translate("InstanceUpgrade", "完整快照校验被解压上限拦下，未替换实例。%1").arg(extractProblem)
+                    : QCoreApplication::translate("InstanceUpgrade", "完整快照解压失败，未替换实例。%1").arg(extractProblem);
             return result;
         }
         if (stopped()) {
             result.cancelled = true;
-            result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，快照保留，原实例未改变。");
+            result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，原实例未改变。");
             return result;
         }
-        QString snapshotProblem;
-        const auto sameAsSnapshot = [&](const QString &root,
-                                        const QList<BackupFiles::FileRecord> &expected,
-                                        const QString &label) {
+        // 三趟对账各说各的原因：快照自己坏了、原实例在备份期间变了，是两件事。
+        const auto mismatch = [&](const QString &root, const QList<BackupFiles::FileRecord> &expected) {
             QString reason;
-            if (sameFiles(root, expected, cancelled, &reason)) return true;
-            snapshotProblem = QCoreApplication::translate("InstanceUpgrade", "（%1：%2）").arg(label, reason);
-            return false;
+            return sameFiles(root, expected, cancelled, &reason) ? QString() : reason;
         };
-        if (!sameAsSnapshot(verify.path() + '/' + r.instanceId, snapshot.manifest.files,
-                            QCoreApplication::translate("InstanceUpgrade", "快照解压"))
-            || !sameAsSnapshot(original, snapshot.manifest.files, QCoreApplication::translate("InstanceUpgrade", "原实例与快照"))
-            || !sameAsSnapshot(original, oldFiles, QCoreApplication::translate("InstanceUpgrade", "原实例与准备清单"))) {
+        const QString extractedProblem = mismatch(verify.path() + '/' + r.instanceId, snapshot.manifest.files);
+        if (!extractedProblem.isEmpty()) {
             if (stopped()) {
                 result.cancelled = true;
-                result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，快照保留，原实例未改变。");
+                result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，原实例未改变。");
                 return result;
             }
-            result.problem = QCoreApplication::translate("InstanceUpgrade", "完整快照校验失败，或原实例在备份期间发生变化，未替换。%1")
-                                 .arg(snapshotProblem);
+            result.problem = QCoreApplication::translate("InstanceUpgrade", "完整快照内容与清单不符（快照已损坏），未替换实例。%1")
+                                 .arg(extractedProblem);
+            return result;
+        }
+        const QString originalProblem = mismatch(original, snapshot.manifest.files);
+        const QString preparedProblem = originalProblem.isEmpty() ? mismatch(original, oldFiles) : QString();
+        if (!originalProblem.isEmpty() || !preparedProblem.isEmpty()) {
+            if (stopped()) {
+                result.cancelled = true;
+                result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，原实例未改变。");
+                return result;
+            }
+            result.problem = QCoreApplication::translate("InstanceUpgrade", "原实例在备份期间发生变化，未替换实例。%1")
+                                 .arg(originalProblem.isEmpty() ? preparedProblem : originalProblem);
             return result;
         }
     }
-    if (stopped()) { result.cancelled = true; result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，快照保留，原实例未改变。"); return result; }
+    if (stopped()) { result.cancelled = true; result.problem = QCoreApplication::translate("InstanceUpgrade", "已取消，原实例未改变。"); return result; }
     result.problem = checkTree(original);
     if (result.problem.isEmpty()) result.problem = checkTree(candidate);
     QString stagedProblem;
@@ -1337,6 +1439,14 @@ static Result commitPreparedImpl(const Request &r, const std::function<void(Stag
     if (!writeJournal(r, "prepared", zip)) {
         result.problem = QCoreApplication::translate("InstanceUpgrade", "无法写入升级事务记录，未替换实例。"); return result;
     }
+    // 从这一刻起快照就是回滚材料（事务记录里记着它），失败也不能删。
+    unpublished.keep = true;
+    const auto keptSnapshotNote = [&] {
+        if (result.snapshotZip.isEmpty()) return;
+        result.problem += QCoreApplication::translate("InstanceUpgrade", " 完整快照保留在 %1（%2），可手动删除。")
+            .arg(QDir::toNativeSeparators(result.snapshotZip),
+                 BackupFiles::sizeText(QFileInfo(result.snapshotZip).size()));
+    };
     const auto failAndRestore = [&](const QString &reason) {
         result.requiresReload = true;
         const auto recovery = rollbackImpl(r, false);
@@ -1350,8 +1460,8 @@ static Result commitPreparedImpl(const Request &r, const std::function<void(Stag
     };
     report(Stage::RetainOriginal);
     result.problem = dependentInstanceProblem(r.gameDir, r.instanceId);
-    if (!result.problem.isEmpty()) return result;
-    if (!retainDirectory(original, transactionDir(r) + "/original", &result.problem)) return result;
+    if (!result.problem.isEmpty()) { keptSnapshotNote(); return result; }
+    if (!retainDirectory(original, transactionDir(r) + "/original", &result.problem)) { keptSnapshotNote(); return result; }
     if (!writeJournal(r, "original_retained", zip))
         return failAndRestore(QCoreApplication::translate("InstanceUpgrade", "无法记录原目录位置。"));
     report(Stage::Publish);
@@ -1429,8 +1539,10 @@ QStringList recoverInterrupted(const QString &gameDir) {
             const bool shaped = QRegularExpression("^[A-Za-z0-9-]{1,80}$").match(id).hasMatch();
             if (shaped && !QFileInfo(txn + "/original").isDir()
                 && !QFileInfo(txn + "/replaced").isDir() && workDirIsStale(txn)
-                && removeTreeWithoutFollowingLinks(txn))
+                && removeTreeWithoutFollowingLinks(txn)) {
+                removeOrphanSnapshot(gameDir, id);
                 messages.append(QCoreApplication::translate("InstanceUpgrade", "已清理未登记的升级暂存：%1").arg(id));
+            }
             continue;
         }
         if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) continue;
@@ -1486,8 +1598,10 @@ QStringList recoverInterrupted(const QString &gameDir) {
             // touched, so the staged copy has no recovery value. Do not leak it.
             // (`prepared` with an original/ directory can only mean the crash hit
             // between the rename and the journal update — that one must roll back.)
-            if (removeTreeWithoutFollowingLinks(transactionDir(r)))
+            if (removeTreeWithoutFollowingLinks(transactionDir(r))) {
+                removeOrphanSnapshot(gameDir, id);
                 messages.append(QCoreApplication::translate("InstanceUpgrade", "已清理未发布的升级暂存：%1").arg(r.instanceId));
+            }
             continue;
         }
         if (!QFileInfo(transactionDir(r) + "/original").isDir()) continue;

@@ -24,6 +24,7 @@
 #include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QSet>
+#include <limits>
 
 namespace {
 
@@ -157,6 +158,19 @@ QString readProcessError(const QString &raw) {
     return QString();
 }
 
+/// 上限那几句话里的字节数怎么写（ZipUtil 不依赖 `BackupFiles::sizeText()`）。
+QString limitLabel(qint64 bytes) {
+    if (bytes >= 1024LL * 1024 * 1024) {
+        return QCoreApplication::translate("ZipUtil", "%1 GiB")
+            .arg(QString::number(double(bytes) / (1024.0 * 1024 * 1024), 'f', 2));
+    }
+    if (bytes >= 1024LL * 1024) {
+        return QCoreApplication::translate("ZipUtil", "%1 MiB")
+            .arg(QString::number(double(bytes) / (1024.0 * 1024), 'f', 1));
+    }
+    return QCoreApplication::translate("ZipUtil", "%1 字节").arg(bytes);
+}
+
 /// 起一次 PowerShell 跑这段脚本。返回 false 时 errorOut 里是原因。
 ///
 /// NOTE: 三个 - 号开头的开关一个都不能少（-NoProfile
@@ -165,10 +179,13 @@ QString readProcessError(const QString &raw) {
 /// NOTE: `what` 是**这次动作的名字**，由调用方给 —— 这几句是要弹给用户看的，主语写错就是
 /// 一句说不通的话：打包那一条若写成「**解压**没跑起来」，用户拿着这句话往解压上找，
 /// 而全程根本没解压。
+/// NOTE: `timeoutMs <= 0` = 不限时（解自家几 GB 的快照不能被 3 分钟砍掉）；`exitCode`
+/// 非空时回填进程退出码（脚本用不同的退出码区分「撞上限」「盘满」，见 extractArchives）。
 bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
                    QString *errorOut, const QString &what,
                    const std::function<bool()> &cancelled = {},
-                   const std::function<void(const QByteArray &)> &onStdoutLine = {}) {
+                   const std::function<void(const QByteArray &)> &onStdoutLine = {},
+                   int *exitCode = nullptr) {
     if (cancelled && cancelled()) {
         if (errorOut) *errorOut = QCoreApplication::translate("ZipUtil", "%1已取消或超时。").arg(what);
         return false;
@@ -198,11 +215,13 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
                   {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                    QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
                    QStringLiteral("-EncodedCommand"), encoded});
+    // 不限时给一个极大的数（而不是 0）：waitForFinished(0) 是"立刻返回 false"。
+    const int limitMs = timeoutMs > 0 ? timeoutMs : std::numeric_limits<int>::max();
     bool finished = false;
     bool interrupted = false;
     QByteArray stdoutBuf;
     if (!cancelled && !onStdoutLine) {
-        finished = process.waitForFinished(timeoutMs);
+        finished = process.waitForFinished(limitMs);
     } else {
         const auto drainStdout = [&]() {
             if (!onStdoutLine) {
@@ -223,7 +242,7 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
         };
         QElapsedTimer elapsed;
         elapsed.start();
-        while (elapsed.elapsed() < timeoutMs) {
+        while (elapsed.elapsed() < limitMs) {
             if (cancelled && cancelled()) { interrupted = true; break; }
             if (process.waitForFinished(50)) {
                 finished = true;
@@ -244,6 +263,7 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
         const QString detail = process.errorString();
         process.kill();
         process.waitForFinished(5000);
+        if (exitCode != nullptr) *exitCode = -1;
         if (errorOut != nullptr) {
             *errorOut = interrupted ? QCoreApplication::translate("ZipUtil", "%1已取消或超时。").arg(what)
                                     : describeProcessFailure(failure, detail, what);
@@ -251,6 +271,7 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
         return false;
     }
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        if (exitCode != nullptr) *exitCode = process.exitCode();
         if (errorOut != nullptr) {
             // NOTE: fromLocal8Bit 是对的，**不要**跟着游戏进程改成 fromUtf8 —— 这里的
             // 输出来自 PowerShell，不是 JVM，-Dstdout.encoding 管不到它（见
@@ -279,10 +300,21 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
 bool ZipUtil::extractArchives(const QStringList &archives, const QString &targetDir,
                               const QStringList &excludePrefixes, QString *errorOut,
                               const std::function<void(int done, int total)> &progress) {
+    ExtractOptions options;
+    options.excludePrefixes = excludePrefixes;
+    options.progress = progress;
+    return extractArchivesWithOptions(archives, targetDir, options, errorOut, nullptr);
+}
+
+bool ZipUtil::extractArchivesWithOptions(const QStringList &archives, const QString &targetDir,
+                                         const ExtractOptions &options, QString *errorOut,
+                                         ExtractFailure *failure) {
+    if (failure != nullptr) *failure = ExtractFailure::None;
     if (archives.isEmpty()) {
         if (errorOut) {
             *errorOut = QCoreApplication::translate("ZipUtil", "没有需要解压的压缩包");
         }
+        if (failure != nullptr) *failure = ExtractFailure::Other;
         return false;
     }
 
@@ -290,6 +322,7 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
         if (errorOut) {
             *errorOut = QCoreApplication::translate("ZipUtil", "无法创建目录：%1").arg(targetDir);
         }
+        if (failure != nullptr) *failure = ExtractFailure::Other;
         return false;
     }
 
@@ -322,7 +355,7 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
     // 规范拼法：放宽只会多丢几个本来也无害的条目，收紧反而可能漏掉签名的目录。
     // 上面那句"和 extractSubtrees() 里那组一样严"说的是**三条防穿越的判据**，
     // 前缀比对这一条两边口径不同，这里写明白，别让读的人以为它们逐字一样。
-    for (const QString &prefix : excludePrefixes) {
+    for (const QString &prefix : options.excludePrefixes) {
         const QString normalized = prefix.endsWith(QLatin1Char('/')) ? prefix : prefix + QLatin1Char('/');
         skipConditions << QStringLiteral("%1.StartsWith(%2)").arg(fullName, psQuote(normalized));
     }
@@ -332,17 +365,34 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
     //
     // ★ 解压后的大小 / 压缩比上限（R10）：这一条收的是**外部来的** zip（整合包、恢复备份），
     // 而条目声明的大小是压缩包里写着的、不可信的数。没有上限时一个几百 KB 的 zip bomb
-    // 就能把盘写满（超时之后还留下半成品）。三条判据：
+    // 就能把盘写满（超时之后还留下半成品）。三条判据（默认值见 `ExtractLimits`）：
     // · 单条解压后 ≤ 2 GiB —— 正常模组 / 资源包 / 光影里最大的单个文件也就几百 MB；
-    // · 压缩比 ≤ 1000（只判 > 1 MiB 的条目）—— 已经压缩过的游戏资源通常在 1–20 之间，
-    //   1000 是以文本为主的包都给不到的倍数，而 zip bomb 动辄几万、几十万；
+    // · 压缩比 ≤ 10000（只判 > 1 MiB 的条目）—— 已经压缩过的游戏资源通常在 1–20 之间，
+    //   10000 是以文本为主的包都给不到的倍数，而 zip bomb 动辄几万、几十万；
     // · 一批累计 ≤ 16 GiB —— 几百个模组的整合包也就几个 GB。
+    //
+    // `trustedSource` 为真时**这三条整段不生成**：自家快照的每一条都是刚逐文件核过才打进去的，
+    // 实例里有一个 > 2 GiB 的文件就被拦下的话，原地升级永远过不了校验（#468）。
+    QString limitChecks;
+    if (!options.trustedSource) {
+        limitChecks = QStringLiteral(
+                           "      if($e.Length -gt %1){$limitHit=$true; throw ('「' + $full + '」解压后超过 %2 上限，按压缩炸弹拦下了')}\n"
+                           "      if($e.Length -gt 1048576 -and ($e.Length / [Math]::Max($e.CompressedLength,1)) -gt %3){$limitHit=$true; throw ('「' + $full + '」的压缩比超过 %4，按压缩炸弹拦下了')}\n"
+                           "      if(($total + $e.Length) -gt %5){$limitHit=$true; throw '整包解压后累计超过 %6 上限，按压缩炸弹拦下了'}\n")
+                           .arg(options.limits.maxEntryBytes)
+                           .arg(psQuote(limitLabel(options.limits.maxEntryBytes)))
+                           .arg(QString::number(options.limits.maxRatio, 'f', 0))
+                           .arg(psQuote(QString::number(options.limits.maxRatio, 'f', 0)))
+                           .arg(options.limits.maxTotalBytes)
+                           .arg(psQuote(limitLabel(options.limits.maxTotalBytes)));
+    }
     const QString script =
         QStringLiteral("$ErrorActionPreference='Stop'\n"
                        "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
                        "$out=%1\n"
                        "[void][System.IO.Directory]::CreateDirectory($out)\n"
                        "$total=[long]0\n"
+                       "$limitHit=$false\n"
                        "foreach($z in %2){\n"
                        "  $zip=$null\n"
                        "  try{\n"
@@ -351,9 +401,7 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
                        "      if([string]::IsNullOrEmpty($e.Name)){continue}\n"
                        "      $full=$e.FullName.Replace('\\','/')\n"
                        "      if(%3){continue}\n"
-                       "      if($e.Length -gt 2147483648){throw ('「' + $full + '」解压后超过 2 GiB 上限，按压缩炸弹拦下了')}\n"
-                       "      if($e.Length -gt 1048576 -and ($e.Length / [Math]::Max($e.CompressedLength,1)) -gt 10000){throw ('「' + $full + '」的压缩比超过 10000，按压缩炸弹拦下了')}\n"
-                       "      if(($total + $e.Length) -gt 17179869184){throw '整包解压后累计超过 16 GiB 上限，按压缩炸弹拦下了'}\n"
+                       "%4"
                        "      $dest=[System.IO.Path]::Combine($out,$full).Replace('/','\\')\n"
                        "      [void][System.IO.Directory]::CreateDirectory"
                        "([System.IO.Path]::GetDirectoryName($dest))\n"
@@ -370,19 +418,28 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
                        // 过滤时连同机器话一起跳过 ⇒ 用户拿到的是「解压失败：PowerShell 退出码 1」，
                        // 一个字都说不出是哪个包怎么了 —— 而这一条是要弹给他看的。
                        // GetBaseException() 取最里面那一层（真因在包装里，和那两段同一个理由）。
-                       // 退出码 3 和 gunzipTo / createZip 保持一致（"脚本跑到了、里面出错了"，
-                       // 和"进程没起来/超时"分开）。
-                       "    $msg=$_.Exception.GetBaseException().Message\n"
+                       // 退出码：3 = 脚本跑到了、里面出错了（和 gunzipTo / createZip 一致，
+                       // 和"进程没起来/超时"分开）；4 = 目标卷写不下；5 = 撞上防炸弹上限。
+                       "    $ex=$_.Exception\n"
+                       "    if($ex){ $ex=$ex.GetBaseException() }\n"
+                       "    $msg=''\n"
+                       "    if($ex){ $msg=$ex.Message }\n"
                        "    if([string]::IsNullOrEmpty($msg)){ $msg=$_.Exception.Message }\n"
+                       "    $code=3\n"
+                       "    if($limitHit){ $code=5 }\n"
+                       "    elseif($ex -and ($ex.HResult -eq 0x80070070 -or $ex.HResult -eq 0x8007006F)){ $code=4 }\n"
+                       "    elseif($msg -match 'not enough space'){ $code=4 }\n"
                        "    [Console]::Error.WriteLine(('解压「' + $z + '」时出错：' + $msg))\n"
-                       "    exit 3\n"
+                       "    exit $code\n"
                        "  } finally { if($zip){ $zip.Dispose() } }\n"
                        "}\n")
             .arg(psFilePath(QDir(targetDir).absolutePath()), psArray(processIoPaths(archives)),
-                 QStringLiteral("(") + skipConditions.join(QStringLiteral(" -or ")) + QLatin1Char(')'));
+                 QStringLiteral("(") + skipConditions.join(QStringLiteral(" -or ")) + QLatin1Char(')'),
+                 limitChecks);
 
     const int totalArchives = int(archives.size());
     int doneArchives = 0;
+    const auto &progress = options.progress;
     if (progress) {
         progress(0, totalArchives);
     }
@@ -396,12 +453,20 @@ bool ZipUtil::extractArchives(const QStringList &archives, const QString &target
                        })
                  : std::function<void(const QByteArray &)>{};
 
-    QString failure;
-    if (!runPowershell(script, 180000, nullptr, &failure, QCoreApplication::translate("ZipUtil", "解压压缩包"), {}, onLine)) {
+    QString failureText;
+    int exitCode = 0;
+    if (!runPowershell(script, options.timeoutMs, nullptr, &failureText,
+                       QCoreApplication::translate("ZipUtil", "解压压缩包"), options.cancelled, onLine,
+                       &exitCode)) {
+        if (failure != nullptr) {
+            *failure = exitCode == 5 ? ExtractFailure::Limit
+                       : exitCode == 4 ? ExtractFailure::NoSpace
+                                       : ExtractFailure::Other;
+        }
         if (errorOut) {
-            *errorOut = failure.isEmpty()
+            *errorOut = failureText.isEmpty()
                             ? QCoreApplication::translate("ZipUtil", "解压失败（%1 个压缩包）").arg(archives.size())
-                            : failure;
+                            : failureText;
         }
         return false;
     }

@@ -107,11 +107,60 @@ enum class EntryStatus {
  * @param excludePrefixes 需要跳过的条目前缀，例如 {"META-INF/"}。
  * @param errorOut 失败时的错误描述。
  * @return 若全部解压成功则返回 true.
+ *
+ * 这一条收的是**外部来的**包（整合包、恢复备份），所以套着防炸弹上限（见 `ExtractLimits`）。
+ * 解本程序自己刚打出来的快照请走下面带 `ExtractOptions` 的那个重载。
  */
 bool extractArchives(const QStringList &archives, const QString &targetDir,
                      const QStringList &excludePrefixes = QStringList(),
                      QString *errorOut = nullptr,
                      const std::function<void(int done, int total)> &progress = {});
+
+/// 解压失败的原因分类：调用方要按它说不同的话（撞上限 / 盘满 / 其它）。
+enum class ExtractFailure {
+    None,     ///< 没失败
+    Limit,    ///< 撞上防炸弹上限（只可能出现在外部输入那一路）
+    NoSpace,  ///< 目标卷写不下
+    Other,    ///< 其它失败（包坏了、路径太长、进程没起来、超时、被取消）
+};
+
+/// 外部输入那一路套的三条防炸弹上限。条目声明的大小是压缩包里写着的、不可信的数。
+struct ExtractLimits {
+    qint64 maxEntryBytes = 2LL * 1024 * 1024 * 1024;    ///< 单条解压后上限（默认 2 GiB）
+    qint64 maxTotalBytes = 16LL * 1024 * 1024 * 1024;   ///< 一批累计上限（默认 16 GiB）
+    double maxRatio = 10000.0;                          ///< 压缩比上限（只判 > 1 MiB 的条目）
+};
+
+struct ExtractOptions {
+    QStringList excludePrefixes;
+    std::function<void(int done, int total)> progress;
+    /**
+     * @brief 这些包是**本程序自己刚打出来的**（原地升级的完整快照）：不吃上面那三条上限。
+     *
+     * 外部上限拦的是"条目声明的大小不可信"的包；自家快照的每一条都是刚刚逐文件核过
+     * SHA-1 才打进去的，实例里只要有一个 > 2 GiB 的文件（或实例超过 16 GiB）就被拦，
+     * 原地升级就永远过不了校验。防穿越（zip slip）那几条**照旧**，与来源可信无关。
+     */
+    bool trustedSource = false;
+    /// `trustedSource` 为假时套用的上限；测试用小上限钉判据。
+    ExtractLimits limits;
+    /// 协作式取消（解大包时每 50 ms 问一次）；空 = 不可取消。
+    std::function<bool()> cancelled;
+    /// 整个 PowerShell 进程的上限（毫秒）；`<= 0` = 不限时。默认 3 分钟。
+    int timeoutMs = 180000;
+};
+
+/**
+ * @brief `extractArchives()` 的完整形态：可信来源开关、失败分类、取消与时限都在这里。
+ * @param failure 非空时回填失败分类（成功时是 `None`）。
+ * @return 若全部解压成功则返回 true。
+ *
+ * NOTE: 故意**不叫** `extractArchives` 的重载：现有调用点有 `extractArchives({zip}, dir, {}, &err)`
+ * 这种写法，`{}` 同时能转成 `QStringList` 和 `ExtractOptions`，同名重载会直接编译不过。
+ */
+bool extractArchivesWithOptions(const QStringList &archives, const QString &targetDir,
+                                const ExtractOptions &options, QString *errorOut = nullptr,
+                                ExtractFailure *failure = nullptr);
 
 /**
  * @brief 读压缩包里**一个条目**的原始字节（不解压其它任何东西）。
