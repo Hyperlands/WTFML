@@ -369,6 +369,10 @@ void AgentPage::showNotice(const QString &text, const QString &actionText) {
     if (!text.isEmpty()) scrollToLatestIfSticky();
 }
 
+QString AgentPage::noticeText() const {
+    return m_noticeText != nullptr ? m_noticeText->text() : QString();
+}
+
 void AgentPage::setLongConversationHint(bool visible) {
     if (m_longHint == nullptr) return;
     m_longHint->setVisible(visible);
