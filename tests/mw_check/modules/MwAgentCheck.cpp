@@ -3,6 +3,7 @@
  * @brief 真 MainWindow + 假模型客户端：智能体页存在、发消息→流式→完成→落盘、停止、无明文 key。
  */
 
+// 诊断分支：只加一行注释，让 CI 选中 agent-window 分区；代码零改动。
 #include "Support.hpp"
 
 #include "AgentApprovalCard.hpp"
