@@ -375,16 +375,19 @@ bool ZipUtil::extractArchivesWithOptions(const QStringList &archives, const QStr
     // 实例里有一个 > 2 GiB 的文件就被拦下的话，原地升级永远过不了校验（#468）。
     QString limitChecks;
     if (!options.trustedSource) {
+        // %2 / %4 / %6 插在 PowerShell 的**单引号字符串里面**（那几句话是拼给用户看的），
+        // 所以只能插裸文本：再套一层 psQuote 会把字符串从中间截断，脚本直接语法错。
+        // 这三个值只含数字、空格和单位，不带单引号。
         limitChecks = QStringLiteral(
                            "      if($e.Length -gt %1){$limitHit=$true; throw ('「' + $full + '」解压后超过 %2 上限，按压缩炸弹拦下了')}\n"
                            "      if($e.Length -gt 1048576 -and ($e.Length / [Math]::Max($e.CompressedLength,1)) -gt %3){$limitHit=$true; throw ('「' + $full + '」的压缩比超过 %4，按压缩炸弹拦下了')}\n"
                            "      if(($total + $e.Length) -gt %5){$limitHit=$true; throw '整包解压后累计超过 %6 上限，按压缩炸弹拦下了'}\n")
                            .arg(options.limits.maxEntryBytes)
-                           .arg(psQuote(limitLabel(options.limits.maxEntryBytes)))
+                           .arg(limitLabel(options.limits.maxEntryBytes))
                            .arg(QString::number(options.limits.maxRatio, 'f', 0))
-                           .arg(psQuote(QString::number(options.limits.maxRatio, 'f', 0)))
+                           .arg(QString::number(options.limits.maxRatio, 'f', 0))
                            .arg(options.limits.maxTotalBytes)
-                           .arg(psQuote(limitLabel(options.limits.maxTotalBytes)));
+                           .arg(limitLabel(options.limits.maxTotalBytes));
     }
     const QString script =
         QStringLiteral("$ErrorActionPreference='Stop'\n"
