@@ -440,6 +440,44 @@ public:
     Agent::ToolCall lastCall;
 };
 
+/// 按调用回一份现成结果的引擎（结果体量远超单次上限，`data` 里带指针要取的关键字段）。
+class ScriptedResultEngine : public AgentToolEngine {
+public:
+    QJsonArray schemas() const override {
+        QJsonArray tools;
+        for (const QString &wire : {QStringLiteral("repair_verify"),
+                                    QStringLiteral("mods_listVersions"),
+                                    QStringLiteral("logs_readRange"),
+                                    QStringLiteral("fs_list")}) {
+            tools.append(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function")},
+                {QStringLiteral("function"), QJsonObject{{QStringLiteral("name"), wire}}}});
+        }
+        // 指针只在模型本批能读回 artifact 时才落盘（#292-2）。
+        tools.append(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("function")},
+            {QStringLiteral("function"),
+             QJsonObject{{QStringLiteral("name"), QStringLiteral("artifact_read")}}}});
+        return tools;
+    }
+    AgentToolResult invoke(const Agent::ToolCall &call) override {
+        ++invokeCount;
+        lastCall = call;
+        return result;
+    }
+    AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
+    void cancelPending() override {}
+    bool handles(const QString &internalName) const override {
+        return internalName == QStringLiteral("repair.verify") ||
+               internalName == QStringLiteral("mods.listVersions") ||
+               internalName == QStringLiteral("logs.readRange") ||
+               internalName == QStringLiteral("fs.list");
+    }
+    int invokeCount = 0;
+    Agent::ToolCall lastCall;
+    AgentToolResult result;
+};
+
 /// 批准前 @p approvals 张卡，然后等这一轮收尾（Completed / Failed）。
 void settleApprovals(AgentLoop &loop, int approvals, int timeoutMs = 2000) {
     QElapsedTimer clock;
@@ -478,6 +516,51 @@ Agent::Message user(const QString &text) {
     message.status = Agent::MessageStatus::Complete;
     message.createdAt = QDateTime::currentDateTimeUtc();
     return message;
+}
+
+/// 一轮「模型发一条工具调用 → 引擎回一份超限结果」的收尾事实。
+struct OversizeRun {
+    bool done = false;
+    QString toolContent;
+    QStringList sunk;
+};
+
+/// 跑一轮超限结果：返回那一条 tool 消息的正文与落盘次数（供 B2 指针断言用）。
+OversizeRun runOversizeTool(const QString &wireToolName, const AgentToolResult &result) {
+    FakeModelClient client;
+    client.scriptedRounds.append(QList<Agent::ToolCall>{
+        {QStringLiteral("call-1"), wireToolName, {}}});
+    ScriptedResultEngine engine;
+    engine.result = result;
+    AgentLoop loop(&client);
+    loop.setToolEngine(&engine);
+    AgentLoop::Config config;
+    config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+    config.profile.model = QStringLiteral("m");
+    config.profile.contextWindow = 8192;
+    config.profile.maxOutput = 512;
+    config.apiKey = QStringLiteral("k");
+    config.sessionId = QStringLiteral("key-fields");
+    loop.setConfig(config);
+    loop.setRetryDelaysForTest({0, 0});
+    OversizeRun run;
+    loop.setResultArtifactSink([&run](const QString &, const QString &) {
+        run.sunk.append(QStringLiteral("artifact-1"));
+        return QStringLiteral("artifact-1");
+    });
+    loop.setHistory({user(QStringLiteral("看这份大结果"))});
+    loop.start();
+    run.done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+    for (const Agent::Message &message : loop.history()) {
+        if (message.role == Agent::Role::Tool) run.toolContent = message.content;
+    }
+    return run;
+}
+
+/// 那一条 tool 消息里的指针（`data`）。
+QJsonObject pointerOf(const OversizeRun &run) {
+    return QJsonDocument::fromJson(run.toolContent.toUtf8()).object()
+        .value(QStringLiteral("data")).toObject();
 }
 
 }  // namespace
@@ -2544,6 +2627,137 @@ void runAgentLoopTests() {
         check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
                   engine.resolvedCount == 2,
               "A10 不并卡：两条各自批准后跑完");
+    }
+    {
+        // B2 指针带关键字段：验证失败的结果落成 artifact 后，指针里直接摆出这次验证的结论，
+        // 模型不必再 artifact_search 往返一趟；长字符串截到上限，artifactId 照旧留着深挖。
+        AgentToolResult failed;
+        failed.status = AgentToolResult::Status::Error;
+        failed.summary = QStringLiteral("事务验证没有达到目标：核心库缺失");
+        failed.error.kind = Agent::ErrorKind::ToolError;
+        failed.error.message = failed.summary;
+        failed.data = QJsonObject{
+            {QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+            {QStringLiteral("success"), false},
+            {QStringLiteral("exitCode"), 1},
+            {QStringLiteral("failureSummary"), QString(600, QLatin1Char('f'))},
+            {QStringLiteral("targetSymptomResolved"), false},
+            {QStringLiteral("verificationOverridable"), false},
+            {QStringLiteral("logTail"), QString(60000, QLatin1Char('x'))},
+            {QStringLiteral("verification"),
+             QJsonObject{{QStringLiteral("milestoneReached"), false},
+                         {QStringLiteral("exitCode"), 1}}}};
+        const OversizeRun run = runOversizeTool(QStringLiteral("repair_verify"), failed);
+        const QJsonObject pointer = pointerOf(run);
+        const QJsonObject keyFields = pointer.value(QStringLiteral("keyFields")).toObject();
+        const QString failureSummary = keyFields.value(QStringLiteral("failureSummary")).toString();
+        check(run.done && run.sunk.size() == 1 &&
+                  pointer.value(QStringLiteral("artifactId")).toString() ==
+                      QStringLiteral("artifact-1") &&
+                  keyFields.size() == 5 &&
+                  keyFields.contains(QStringLiteral("verification.milestoneReached")) &&
+                  !keyFields.value(QStringLiteral("verification.milestoneReached")).toBool() &&
+                  keyFields.value(QStringLiteral("exitCode")).toInt() == 1 &&
+                  keyFields.contains(QStringLiteral("targetSymptomResolved")) &&
+                  !keyFields.value(QStringLiteral("targetSymptomResolved")).toBool() &&
+                  keyFields.contains(QStringLiteral("verificationOverridable")) &&
+                  !keyFields.value(QStringLiteral("verificationOverridable")).toBool() &&
+                  failureSummary.size() == 241 && failureSummary.endsWith(QStringLiteral("…")) &&
+                  pointer.value(QStringLiteral("hint")).toString().contains(
+                      QStringLiteral("keyFields")),
+              "B2 验证失败的指针带关键字段（长字符串截断，artifactId 留着深挖）",
+              QStringLiteral("落盘 %1 次 / keyFields %2 格 / failureSummary %3 字符")
+                  .arg(run.sunk.size())
+                  .arg(keyFields.size())
+                  .arg(failureSummary.size()));
+    }
+    {
+        // B2 数组字段只带前 3 项：版本列表整页落 artifact，指针里留总数、翻页游标与前 3 个 versionId。
+        QJsonArray versions;
+        for (int i = 0; i < 5; ++i) {
+            versions.append(QJsonObject{{QStringLiteral("versionId"), QStringLiteral("v%1").arg(i)},
+                                        {QStringLiteral("versionNumber"),
+                                         QStringLiteral("1.%1").arg(i)}});
+        }
+        AgentToolResult page;
+        page.status = AgentToolResult::Status::Ok;
+        page.summary = QStringLiteral("可用版本 42 个（本页 5 条）");
+        page.data = QJsonObject{{QStringLiteral("total"), 42},
+                                {QStringLiteral("count"), 5},
+                                {QStringLiteral("nextCursor"), QStringLiteral("5")},
+                                {QStringLiteral("versions"), versions},
+                                {QStringLiteral("source"), QStringLiteral("modrinth")},
+                                {QStringLiteral("blob"), QString(60000, QLatin1Char('y'))}};
+        const OversizeRun run = runOversizeTool(QStringLiteral("mods_listVersions"), page);
+        const QJsonObject keyFields =
+            pointerOf(run).value(QStringLiteral("keyFields")).toObject();
+        const QJsonArray ids = keyFields.value(QStringLiteral("versions[].versionId")).toArray();
+        check(run.done && run.sunk.size() == 1 && keyFields.size() == 4 &&
+                  keyFields.value(QStringLiteral("total")).toInt() == 42 &&
+                  keyFields.value(QStringLiteral("count")).toInt() == 5 &&
+                  keyFields.value(QStringLiteral("nextCursor")).toString() ==
+                      QStringLiteral("5") &&
+                  ids.size() == 3 && ids.at(0).toString() == QStringLiteral("v0") &&
+                  ids.at(1).toString() == QStringLiteral("v1") &&
+                  ids.at(2).toString() == QStringLiteral("v2"),
+              "B2 版本列表的指针带总数、翻页游标与前 3 个 versionId",
+              QStringLiteral("落盘 %1 次 / keyFields %2 格 / versionId %3 个")
+                  .arg(run.sunk.size())
+                  .arg(keyFields.size())
+                  .arg(ids.size()));
+    }
+    {
+        // B2 边界：没登记关键字段的工具不带 keyFields；超限的对象整格丢掉，null 照留（没有下一页）。
+        AgentToolResult plain;
+        plain.status = AgentToolResult::Status::Ok;
+        plain.summary = QStringLiteral("目录元数据");
+        plain.data = QJsonObject{{QStringLiteral("nodes"), QString(60000, QLatin1Char('z'))}};
+        const OversizeRun plainRun = runOversizeTool(QStringLiteral("fs_list"), plain);
+        const QJsonObject plainPointer = pointerOf(plainRun);
+        check(plainRun.done && plainRun.sunk.size() == 1 &&
+                  !plainPointer.contains(QStringLiteral("keyFields")) &&
+                  !plainPointer.value(QStringLiteral("hint")).toString().contains(
+                      QStringLiteral("keyFields")),
+              "B2 没登记关键字段的工具指针不带 keyFields");
+
+        AgentToolResult range;
+        range.status = AgentToolResult::Status::Ok;
+        range.summary = QStringLiteral("日志第 1–2000 行");
+        range.data = QJsonObject{
+            {QStringLiteral("resolvedSource"), QStringLiteral("instance")},
+            {QStringLiteral("firstLine"), 1},
+            {QStringLiteral("lastLine"), 2000},
+            {QStringLiteral("truncatedBy"), QStringLiteral("char_budget")},
+            {QStringLiteral("suggestedNext"),
+             QJsonObject{{QStringLiteral("startLine"), 2001},
+                         {QStringLiteral("lineCount"), 500},
+                         {QStringLiteral("maxChars"), QString(60000, QLatin1Char('w'))}}},
+            {QStringLiteral("lines"), QString(60000, QLatin1Char('v'))}};
+        const OversizeRun rangeRun = runOversizeTool(QStringLiteral("logs_readRange"), range);
+        const QJsonObject rangeFields =
+            pointerOf(rangeRun).value(QStringLiteral("keyFields")).toObject();
+        check(rangeRun.done && rangeRun.sunk.size() == 1 && rangeFields.size() == 4 &&
+                  rangeFields.value(QStringLiteral("resolvedSource")).toString() ==
+                      QStringLiteral("instance") &&
+                  rangeFields.value(QStringLiteral("firstLine")).toInt() == 1 &&
+                  rangeFields.value(QStringLiteral("lastLine")).toInt() == 2000 &&
+                  rangeFields.value(QStringLiteral("truncatedBy")).toString() ==
+                      QStringLiteral("char_budget") &&
+                  !rangeFields.contains(QStringLiteral("suggestedNext")),
+              "B2 超限的对象整格丢掉，其余关键字段照带",
+              QStringLiteral("keyFields %1 格").arg(rangeFields.size()));
+
+        AgentToolResult lastPage = range;
+        lastPage.data.insert(QStringLiteral("suggestedNext"), QJsonValue(QJsonValue::Null));
+        const OversizeRun lastPageRun = runOversizeTool(QStringLiteral("logs_readRange"), lastPage);
+        const QJsonObject lastPageFields =
+            pointerOf(lastPageRun).value(QStringLiteral("keyFields")).toObject();
+        check(lastPageRun.done && lastPageRun.sunk.size() == 1 &&
+                  lastPageFields.size() == 5 &&
+                  lastPageFields.contains(QStringLiteral("suggestedNext")) &&
+                  lastPageFields.value(QStringLiteral("suggestedNext")).isNull(),
+              "B2 null 的关键字段照留（没有下一页）",
+              QStringLiteral("keyFields %1 格").arg(lastPageFields.size()));
     }
 }
 
