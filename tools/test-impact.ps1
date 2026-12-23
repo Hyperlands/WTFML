@@ -128,6 +128,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '^src/controllers/InstallPageController\.(cpp|hpp)$' { @('window','network','install'); break }
             '^src/manage/VersionManager\.(cpp|hpp)$' { @('core','window','network','presets'); break }
             '(?i)(InstanceUpdate|InstanceUpgrade|UpgradeAssessment|InstanceTransfer)' { @('upgrade','ui'); break }
+            # 只读依赖预检与失败结论记忆（#469）：核心用例在 core-instances，安装器只读模式在 presets。
+            '^src/operations/Upgrade(ModPreflight|AttemptMemory)\.(cpp|hpp)$' { @('core-instances','upgrade','presets'); break }
             '(?i)(Preset|Modpack)' { @('core','presets','network','mods','ui'); break }
             '(?i)(Theme|ToggleSwitch|MemorySlider|JavaSettings|JavaManage|GlobalJava|EffectiveJava)' { @('core','java','theme','ui','window'); break }
             '(?i)(ArmorTrim|Toolbox|ToolFeature|Banner|Beacon|Enchantment)' { @('core','toolbox','ui'); break }

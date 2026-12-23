@@ -378,6 +378,9 @@ set(HEADER_FILES
     src/operations/UpgradeReport.hpp
     src/operations/UpgradeHistory.hpp
     src/operations/UpgradeOptions.hpp
+    # 实例更新的只读依赖预检与失败结论记忆（#469，纯逻辑）。
+    src/operations/UpgradeModPreflight.hpp
+    src/operations/UpgradeAttemptMemory.hpp
     src/operations/TransferApply.hpp
     # 一次文件操作的统一报告（逐项结果 / 冲突策略 / 可续暂存 / 失败原因）。
     src/operations/OperationReport.hpp
@@ -784,6 +787,8 @@ set(SOURCE_FILES
     src/operations/UpgradeReport.cpp
     src/operations/UpgradeHistory.cpp
     src/operations/UpgradeOptions.cpp
+    src/operations/UpgradeModPreflight.cpp
+    src/operations/UpgradeAttemptMemory.cpp
     src/operations/TransferApply.cpp
     src/operations/InstanceUpgrade.cpp
     src/operations/OperationReport.cpp
