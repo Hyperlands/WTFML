@@ -70,6 +70,11 @@ using namespace AgentControllerInternals;
 
 namespace {
 
+/// 「正在压缩上下文…」那一句的**唯一出处**：盖上去与收回去都要认得是同一句。
+QString compactionNoticeText() {
+    return QCoreApplication::translate("AgentController", "正在压缩上下文…");
+}
+
 QString latestVisibleMessageId(const QList<Agent::Message> &messages) {
     for (qsizetype i = messages.size() - 1; i >= 0; --i) {
         if (messages.at(i).role != Agent::Role::Tool && !messages.at(i).id.isEmpty()) {
@@ -287,7 +292,13 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             refreshApiState();
         }
         if (state == AgentLoop::State::Compacting && m_page != nullptr) {
-            m_page->showNotice(QCoreApplication::translate("AgentController", "正在压缩上下文…"));
+            // 压缩提示是**临时盖上去**的：先记下原来那句，压缩完原样放回去。
+            // 一律清空的话，同一轮里更早弹出的通知（比如「已按新问题处理；之前的对话保留。」）
+            // 会在回合结束前被抹掉，用户看不到。
+            const QString current = m_page->noticeText();
+            m_noticeBeforeCompaction = current == compactionNoticeText() ? QString() : current;
+            m_compactionNoticeShown = true;
+            m_page->showNotice(compactionNoticeText());
         }
     });
     connect(m_loop, &AgentLoop::assistantUpdated, this,
@@ -561,7 +572,12 @@ void AgentController::wirePage() {
                 m_session.messages.append(note);
                 if (m_page != nullptr) {
                     upsertPageMessage(viewMessageOf(note));
-                    m_page->showNotice(QString());
+                    // 只收自己盖上去的那一句：压缩期间又弹了别的通知就原样留着。
+                    if (m_compactionNoticeShown && m_page->noticeText() == compactionNoticeText()) {
+                        m_page->showNotice(m_noticeBeforeCompaction);
+                    }
+                    m_compactionNoticeShown = false;
+                    m_noticeBeforeCompaction.clear();
                 }
                 AgentSessionLog::append(
                     m_session.meta.id, QStringLiteral("compaction"),
