@@ -141,86 +141,22 @@ const AgentHostLogSource *pickLogSource(const QList<AgentHostLogSource> &sources
     return nullptr;
 }
 
-QStringList missingPathNames(const QStringList &paths) {
-    QStringList names;
-    for (const QString &path : paths) {
-        QString name = path;
-        if (name.contains(QLatin1Char('/'))) name = QFileInfo(name).fileName();
-        if (!name.isEmpty() && !names.contains(name)) names.append(name);
-    }
-    return names;
-}
-
-struct LaunchFailureFinding {
-    QString summary;
-    QJsonArray failureSignals;
-};
-
-/// 启动日志里的失败信号：缺失核心库优先，其次首条异常/错误行。只产出脱敏摘要。
-LaunchFailureFinding launchFailureFinding(const QString &logText) {
-    LaunchFailureFinding out;
-    if (logText.trimmed().isEmpty()) return out;
-    const AgentCrashSnapshot::Parsed parsed = AgentCrashSnapshot::parse(logText);
-    if (!parsed.missingPaths.isEmpty()) {
-        const QStringList names = missingPathNames(parsed.missingPaths);
-        out.summary = QCoreApplication::translate("AgentLauncherTools", "核心库缺失：%1")
-                          .arg(names.join(QStringLiteral(", ")));
-        QJsonArray missing;
-        for (const QString &path : parsed.missingPaths) missing.append(path);
-        out.failureSignals.append(QJsonObject{
-            {QStringLiteral("kind"), QStringLiteral("missing_loader_libraries")},
-            {QStringLiteral("headline"), out.summary},
-            {QStringLiteral("exceptionType"), QString()},
-            {QStringLiteral("missingPaths"), missing},
-            {QStringLiteral("excerpt"), out.summary}});
-        return out;
-    }
-    static const QRegularExpression exceptionPattern(
-        QStringLiteral(R"(\b([A-Za-z_$][\w$]*(?:\.[\w$]+)+(?:Exception|Error|Throwable|Failure))\b)"));
-    QString exceptionType;
-    QString excerpt;
-    const QStringList lines = logText.split(QLatin1Char('\n'));
-    for (const QString &raw : lines) {
-        const QString line = raw.trimmed();
-        if (line.isEmpty()) continue;
-        const bool infoLine = line.contains(QStringLiteral("[main/INFO]")) ||
-                              line.contains(QStringLiteral("/INFO]"));
-        const auto match = exceptionPattern.match(line);
-        if (match.hasMatch() && !infoLine) {
-            exceptionType = match.captured(1);
-            excerpt = line;
-            break;
-        }
-    }
-    if (excerpt.isEmpty()) {
-        for (const QString &raw : lines) {
-            const QString line = raw.trimmed();
-            if (line.contains(QStringLiteral("ERROR"), Qt::CaseInsensitive) ||
-                line.contains(QStringLiteral("FATAL"), Qt::CaseInsensitive)) {
-                excerpt = line;
-                break;
-            }
-        }
-    }
-    if (excerpt.isEmpty()) return out;
-    excerpt = AgentDiagnosticProjection::scrubLogText(excerpt).left(400);
-    out.summary = excerpt;
-    out.failureSignals.append(QJsonObject{
-        {QStringLiteral("kind"),
-         exceptionType.isEmpty() ? QStringLiteral("other") : QStringLiteral("exception")},
-        {QStringLiteral("headline"), out.summary},
-        {QStringLiteral("exceptionType"), exceptionType},
-        {QStringLiteral("missingPaths"), QJsonArray{}},
-        {QStringLiteral("excerpt"), excerpt}});
-    return out;
-}
-
-bool reportInstanceMismatch(const QString &text, const QString &instanceId) {
-    if (instanceId.trimmed().isEmpty() || text.trimmed().isEmpty()) return false;
+/// 报告里点到的实例 id（`--gameDir` 后面那段，或正文里的 `versions/<id>`），按出现顺序去重。
+/// 只取 `versions/` 下一段或路径末段：盘符、用户名与上层目录都不回显。
+QStringList reportInstanceIds(const QString &text) {
+    QStringList foundIds;
+    if (text.trimmed().isEmpty()) return foundIds;
     QString normalized = text;
     normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    QSet<QString> foundIds;
-    const auto addPathId = [&foundIds](QString path) {
+    const auto addId = [&foundIds](const QString &id) {
+        const QString trimmed = id.trimmed();
+        if (trimmed.isEmpty()) return;
+        for (const QString &existing : foundIds) {
+            if (existing.compare(trimmed, Qt::CaseInsensitive) == 0) return;
+        }
+        foundIds.append(trimmed);
+    };
+    const auto addPathId = [&addId](QString path) {
         path = path.trimmed();
         while (path.endsWith(QLatin1Char('/')) && path.size() > 1) path.chop(1);
         if (path.isEmpty()) return;
@@ -228,11 +164,11 @@ bool reportInstanceMismatch(const QString &text, const QString &instanceId) {
             QStringLiteral(R"(?:^|/)versions/([^/\s"']+))"));
         const auto match = versionsPattern.match(path);
         if (match.hasMatch()) {
-            foundIds.insert(match.captured(1));
+            addId(match.captured(1));
             return;
         }
         const QStringList parts = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-        if (!parts.isEmpty()) foundIds.insert(parts.constLast());
+        if (!parts.isEmpty()) addId(parts.constLast());
     };
     static const QRegularExpression gameDirPattern(
         QStringLiteral("--gameDir\\s+(?:\"([^\"]+)\"|'([^']+)'|([^\\s]+))"),
@@ -252,13 +188,15 @@ bool reportInstanceMismatch(const QString &text, const QString &instanceId) {
     auto versionMatches = versionsInText.globalMatch(normalized);
     while (versionMatches.hasNext()) {
         const auto match = versionMatches.next();
-        if (!match.captured(1).isEmpty()) foundIds.insert(match.captured(1));
+        if (!match.captured(1).isEmpty()) addId(match.captured(1));
     }
-    if (foundIds.isEmpty()) return false;
-    for (const QString &id : foundIds) {
-        if (id.compare(instanceId, Qt::CaseInsensitive) == 0) return false;
-    }
-    return true;
+    return foundIds;
+}
+
+/// 报告距今多少小时（一位小数）；修改时间拿不到时由调用方给 null。
+double reportAgeHours(const QDateTime &modifiedAt) {
+    const qint64 seconds = modifiedAt.toUTC().secsTo(QDateTime::currentDateTimeUtc());
+    return double(qMax<qint64>(0, seconds) * 10 / 3600) / 10.0;
 }
 
 /// @p reportId 为空 = 最新一份；非空时只认真实存在的文件名（不做路径拼接）。
@@ -494,6 +432,10 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
     }
     const QString scrubbed = AgentDiagnosticProjection::scrubLogText(text);
     const AgentRedaction::Result redacted = AgentRedaction::redact(scrubbed);
+    // 与崩溃快照、验证结果同一份 A6 分类：致命信号进 failureSignals，authlib 401 / DNS /
+    // 更新检查这类环境噪音只进 nonFatalSignals，不当本次失败。
+    const AgentDiagnosticProjection::LaunchFailureFindings findings =
+        AgentDiagnosticProjection::launchFailureFindings(redacted.text);
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("log"), sourceLabel,
                 QStringLiteral("Last %2 line(s) of %1").arg(sourceLabel).arg(bounded),
@@ -504,6 +446,9 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
                            {QStringLiteral("lines"), bounded},
                            {QStringLiteral("content"), redacted.text},
                            {QStringLiteral("redactionHits"), redacted.hits},
+                           {QStringLiteral("failureSummary"), findings.summary},
+                           {QStringLiteral("failureSignals"), findings.failureSignals},
+                           {QStringLiteral("nonFatalSignals"), findings.nonFatalSignals},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志结尾：%1（%2 行）").arg(sourceLabel).arg(bounded);
     return deliverRead(context, call, AgentEgressPolicy::Kind::Log, sourceLabel, redacted.text,
@@ -886,6 +831,20 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     QJsonObject latestLaunch;
     QString analysisText = text;
     QString currentLaunchText;
+    // 报告属于哪个实例：读得到 id 且没有一个等于锁定实例，这份报告就不是本次现场。
+    // 不看最近一次启动记录在不在 —— 记录丢了也照样认得出「报告是别的实例的」。
+    const QStringList reportIds = reportInstanceIds(text);
+    const QString reportInstanceId = reportIds.isEmpty() ? QString() : reportIds.constFirst();
+    bool matchesLockedInstance = true;
+    if (!context.instanceId.isEmpty() && !reportIds.isEmpty()) {
+        matchesLockedInstance = false;
+        for (const QString &id : reportIds) {
+            if (id.compare(context.instanceId, Qt::CaseInsensitive) == 0) {
+                matchesLockedInstance = true;
+                break;
+            }
+        }
+    }
     if (context.serverPath.isEmpty()) {
         LaunchHistory::Record latestRecord;
         const QList<LaunchHistory::Record> records =
@@ -901,9 +860,9 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                 latestRecord.startedAt > sourceModifiedAt) {
                 staleReasons.append(QStringLiteral("latest_launch_newer_than_report"));
             }
-            if (reportInstanceMismatch(text, context.instanceId)) {
-                staleReasons.append(QStringLiteral("report_game_dir_mismatch"));
-            }
+        }
+        if (!matchesLockedInstance) {
+            staleReasons.append(QStringLiteral("report_game_dir_mismatch"));
         }
         if (!staleReasons.isEmpty() && latestRecord.isValid()) {
             latestLaunch = QJsonObject{
@@ -913,7 +872,8 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                 {QStringLiteral("exitCodeKnown"), latestRecord.exitCode != -1},
                 {QStringLiteral("logSource"), QString()},
                 {QStringLiteral("summary"), QString()},
-                {QStringLiteral("failureSignals"), QJsonArray{}}};
+                {QStringLiteral("failureSignals"), QJsonArray{}},
+                {QStringLiteral("nonFatalSignals"), QJsonArray{}}};
             QList<AgentHostLogSource> sources;
             if (m_host->logSources(context.instanceId, &sources, &problem)) {
                 const AgentHostLogSource *launcher = pickLogSource(sources, "launcher");
@@ -925,11 +885,16 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                                        &launcherBytes, &launcherTruncated)) {
                         latestLaunch.insert(QStringLiteral("logSource"), launcher->key);
                         currentLaunchText = launcherText;
-                        const LaunchFailureFinding finding = launchFailureFinding(launcherText);
+                        // 与 logs.tail、repair.verify 同一份 A6 分类：authlib 401 / DNS /
+                        // 更新检查这类环境噪音只进 nonFatalSignals，不当本次失败。
+                        const AgentDiagnosticProjection::LaunchFailureFindings finding =
+                            AgentDiagnosticProjection::launchFailureFindings(launcherText);
+                        latestLaunch.insert(QStringLiteral("failureSignals"),
+                                             finding.failureSignals);
+                        latestLaunch.insert(QStringLiteral("nonFatalSignals"),
+                                             finding.nonFatalSignals);
                         if (!finding.summary.isEmpty()) {
                             latestLaunch.insert(QStringLiteral("summary"), finding.summary);
-                            latestLaunch.insert(QStringLiteral("failureSignals"),
-                                                 finding.failureSignals);
                             analysisText = text + QLatin1Char('\n') + launcherText;
                         }
                     }
@@ -1015,10 +980,25 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                 sourceModifiedAt.isValid()
                     ? sourceModifiedAt.toUTC().toString(Qt::ISODate)
                     : QString());
+    data.insert(QStringLiteral("reportInstanceId"), reportInstanceId);
+    data.insert(QStringLiteral("matchesLockedInstance"), matchesLockedInstance);
+    if (sourceModifiedAt.isValid()) {
+        data.insert(QStringLiteral("reportAgeHours"), reportAgeHours(sourceModifiedAt));
+    } else {
+        data.insert(QStringLiteral("reportAgeHours"), QJsonValue(QJsonValue::Null));
+    }
     if (!staleReasons.isEmpty()) {
         data.insert(QStringLiteral("latestLaunch"), latestLaunch);
         data.insert(QStringLiteral("suggestedAction"),
                     QStringLiteral("check_latest_launch_log"));
+    }
+    if (!matchesLockedInstance) {
+        // 报告属于别的实例：它的嫌疑与建议验证一律作废，直接给最新日志与复现两条路。
+        data.insert(QStringLiteral("suspects"), QJsonArray{});
+        data.insert(QStringLiteral("recommendedTests"), QJsonArray{});
+        data.insert(QStringLiteral("nextTools"),
+                    QJsonArray{QStringLiteral("logs.tail"),
+                               QStringLiteral("instance.testLaunch")});
     }
     QString baseSummary =
         QCoreApplication::translate("AgentLauncherTools", "崩溃快照：%1，阶段 %2，命中 %3 条规则，嫌疑 %4 个")
@@ -1028,11 +1008,15 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                  phase)
             .arg(snapshot.matchedRuleIds.size())
             .arg(data.value(QStringLiteral("suspects")).toArray().size());
-    const QString summary = staleReasons.isEmpty()
-        ? baseSummary
-        : QCoreApplication::translate("AgentLauncherTools",
-                                      "崩溃快照（报告可能已过期，请以最新启动日志为准）：%1")
-              .arg(baseSummary);
+    const QString summary = !matchesLockedInstance
+        ? QCoreApplication::translate("AgentLauncherTools",
+                                      "崩溃快照（这份报告不属于锁定的实例，不要按它下结论）：%1")
+              .arg(baseSummary)
+        : staleReasons.isEmpty()
+              ? baseSummary
+              : QCoreApplication::translate("AgentLauncherTools",
+                                            "崩溃快照（报告可能已过期，请以最新启动日志为准）：%1")
+                    .arg(baseSummary);
     const QString content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
     return deliverRead(context, call, AgentEgressPolicy::Kind::CrashReport, label, content,
                        QCoreApplication::translate("AgentLauncherTools", "崩溃快照"), summary, summary, data);

@@ -847,13 +847,54 @@ void runAgentLauncherToolsTests() {
         for (const QJsonValue &value : mismatch.data.value(QStringLiteral("staleReasons")).toArray()) {
             mismatchReasons.append(value.toString());
         }
+        const QString mismatchText =
+            QString::fromUtf8(QJsonDocument(mismatch.data).toJson(QJsonDocument::Compact));
         check(mismatch.status == AgentToolResult::Status::Ok &&
                   mismatch.data.value(QStringLiteral("staleCrashReport")).toBool() &&
-                  mismatchReasons.contains(QStringLiteral("report_game_dir_mismatch")) &&
-                  !QString::fromUtf8(QJsonDocument(mismatch.data).toJson(QJsonDocument::Compact))
-                       .contains(QStringLiteral("other-instance")),
-              "旧报告的 --gameDir 指向别的实例时标陈旧且不回显实例名",
+                  mismatchReasons.contains(QStringLiteral("report_game_dir_mismatch")),
+              "旧报告的 --gameDir 指向别的实例时标陈旧",
               mismatchReasons.join(QStringLiteral(",")));
+        // B1：报告属于哪个实例直接报出来（只给实例 id，不给盘上路径）。
+        QStringList mismatchNextTools;
+        for (const QJsonValue &value : mismatch.data.value(QStringLiteral("nextTools")).toArray()) {
+            mismatchNextTools.append(value.toString());
+        }
+        check(mismatch.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("other-instance") &&
+                  !mismatch.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  mismatch.data.value(QStringLiteral("reportAgeHours")).isDouble() &&
+                  mismatch.data.value(QStringLiteral("reportAgeHours")).toDouble() >= 0.0 &&
+                  !mismatchText.contains(QStringLiteral("--gameDir")),
+              "B1：快照报出报告所属实例、是否属于锁定实例与报告年龄，不回显盘上路径",
+              mismatchText);
+        check(mismatch.data.value(QStringLiteral("suspects")).toArray().isEmpty() &&
+                  mismatch.data.value(QStringLiteral("recommendedTests")).toArray().isEmpty() &&
+                  mismatchNextTools == QStringList{QStringLiteral("logs.tail"),
+                                                   QStringLiteral("instance.testLaunch")},
+              "B1：报告不属于锁定实例时清空嫌疑与建议验证，直接给 logs.tail + instance.testLaunch",
+              mismatchNextTools.join(QStringLiteral(",")));
+
+        // B1：快照的 latestLaunch 与 logs.tail 共用 A6 的致命/非致命分类 —— authlib 401 不算失败。
+        writeFile(launcherPath,
+                  QByteArrayLiteral("[12:00:01] [Render thread/ERROR]: Failed to fetch user properties\n"
+                                    "com.mojang.authlib.exceptions.AuthenticationException: 401 Unauthorized\n"));
+        staleHost.crashEntries = {oldReport};
+        const AgentToolResult noise =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const QJsonObject noiseLaunch = noise.data.value(QStringLiteral("latestLaunch")).toObject();
+        check(noise.status == AgentToolResult::Status::Ok &&
+                  noiseLaunch.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  !noiseLaunch.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty(),
+              "B1：最新启动只有 authlib 401 噪音时不进 failureSignals",
+              QString::fromUtf8(QJsonDocument(noiseLaunch).toJson(QJsonDocument::Compact)));
+        const AgentToolResult noiseTail = staleTools.invoke(callFor(
+            QStringLiteral("logs.tail"),
+            QJsonObject{{QStringLiteral("source"), QStringLiteral("launcher")}}));
+        check(noiseTail.status == AgentToolResult::Status::Ok &&
+                  noiseTail.data.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  !noiseTail.data.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty(),
+              "B1：logs.tail 与快照共用同一份致命/非致命分类",
+              QString::fromUtf8(QJsonDocument(noiseTail.data).toJson(QJsonDocument::Compact)));
         AppPaths::setMinecraftDir(previousDir);
     }
 

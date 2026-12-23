@@ -101,7 +101,9 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("logs.tail"),
                      QCoreApplication::translate("AgentLauncherTools", "看日志结尾"),
                      QStringLiteral("读日志末尾若干行（最多 500）；source 选来源键（默认 auto），"  // i18n-ignore
-                                    "结果带 resolvedSource 与 availableSources；已脱敏，不含本机路径。"),  // i18n-ignore
+                                    "结果带 resolvedSource 与 availableSources；已脱敏，不含本机路径。"  // i18n-ignore
+                                    "另带 failureSummary / failureSignals（致命）与 nonFatalSignals"  // i18n-ignore
+                                    "（authlib 401、DNS、更新检查这类环境噪音，不算失败）。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("lines"),
                                         QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
@@ -117,7 +119,10 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("diagnostics.crashSnapshot"),
                      QCoreApplication::translate("AgentLauncherTools", "崩溃快照"),
                      QStringLiteral("解析最新一份崩溃报告（或日志尾）：环境、阶段、异常链、"  // i18n-ignore
-                                    "模组嫌疑与命中规则；报告头部提到的模组只算线索。"),  // i18n-ignore
+                                    "模组嫌疑与命中规则；报告头部提到的模组只算线索。"  // i18n-ignore
+                                    "结果带 reportInstanceId / matchesLockedInstance / reportAgeHours；"  // i18n-ignore
+                                    "报告不属于锁定实例时 suspects 与 recommendedTests 清空，"  // i18n-ignore
+                                    "直接改用 latestLaunch、logs.tail 与 instance.testLaunch。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("reportId"),
                                         stringField(QStringLiteral("string"), 128)}})));
