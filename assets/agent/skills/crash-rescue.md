@@ -50,7 +50,7 @@ Before reporting blocked for core or loader files, finish that ladder and pass `
 
 Target the failure with `repair.verify`: `milestone: "main_menu"`, `"process_started"`, or `"world_loaded"` with `quickPlay: {world}` when a world save exists. Unreproducible world/gameplay crashes are `fixed_unverified`; `main_menu` alone does not prove stability.
 
-Read the result before deciding: `targetSymptomResolved` tells whether the transaction's `symptomKey` is still among this run's `failureSignals`, and `nonFatalSignals` lists environment noise (authlib 401/403, DNS or connect timeouts, mod update check failures, `Can't ping`) that is not a failed repair. `verificationOverridable: true` means the milestone was reached, the symptom is gone and only that noise is left; the run still failed, so report it as failed and commit only with `repair.finish` `allowNonFatal: true`, which the player confirms each time.
+Read the result before deciding: `targetSymptomResolved: true` means the transaction's `symptomKey` is no longer among this run's `failureSignals`, and `nonFatalSignals` lists environment noise (authlib 401/403, DNS or connect timeouts, mod update check failures, `Can't ping`) that is not a failed repair. `verificationOverridable: true` means the milestone was reached, the symptom is gone and only that noise is left; the run still failed, so report it as failed and commit only with `repair.finish` `allowNonFatal: true`, which the player confirms each time.
 
 ## 6. Report
 
