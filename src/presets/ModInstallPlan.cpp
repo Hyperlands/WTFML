@@ -84,7 +84,35 @@ bool versionMatches(const ResourceCatalog::VersionEntry &version, const QString 
     return true;
 }
 
+/// 列表里这些发行版实际支持哪些加载器 / 游戏版本（去重、按出现顺序，各最多 @p limit 条）。
+///
+/// 「有版本但没有一条对得上」时把这张清单摆出来，用户才看得出是项目根本不支持这个加载器，
+/// 还是作者还没发到这一版。
+QStringList distinctSupport(const QList<ResourceCatalog::VersionEntry> &versions, bool loaders,
+                            int limit) {
+    QStringList out;
+    for (const ResourceCatalog::VersionEntry &version : versions) {
+        for (const QString &value : loaders ? version.loaders : version.gameVersions) {
+            const QString trimmed = value.trimmed();
+            if (trimmed.isEmpty() || out.contains(trimmed, Qt::CaseInsensitive)) {
+                continue;
+            }
+            out.append(trimmed);
+            if (out.size() >= limit) {
+                return out;
+            }
+        }
+    }
+    return out;
+}
+
 /// 从列表里挑第一版「上下文对得上、而且真有文件可下」的。@p lockedId 非空时只认那一版。
+///
+/// 没挑到时三件事分开说（问平台失败那一件在进这里之前就分开了：`ModResolveInput::queryFailed`
+/// ⇒ 那一行是「暂无法确认」而不是「缺失」）：
+/// · **列表为空** —— 平台在这次的游戏版本 / 加载器下没返回任何发行版；
+/// · **有版本但无匹配** —— 列出这些发行版实际支持的加载器与游戏版本；
+/// · **匹配上了但文件下不了** —— 照实说文件那一格的问题。
 bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
                    const QString &gameVersion, const QString &loader, const QString &lockedId,
                    ResourceCatalog::VersionEntry *out, QString *why) {
@@ -92,7 +120,7 @@ bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
         const QString context = contextText(gameVersion, loader);
         *why = context.isEmpty()
             ? QCoreApplication::translate("Presets", "平台未提供可用版本。")
-            : QCoreApplication::translate("Presets", "版本列表中无匹配「%1」的发行版。").arg(context);
+            : QCoreApplication::translate("Presets", "平台在「%1」下没有返回任何发行版：该项目可能不支持这个加载器，或尚未发布对应游戏版本。").arg(context);
         return false;
     }
     bool sawMatch = false;
@@ -129,9 +157,23 @@ bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
         *why = fileWhy;
     } else {
         const QString context = contextText(gameVersion, loader);
-        *why = context.isEmpty()
-                   ? QCoreApplication::translate("Presets", "版本列表中无兼容此实例的发行版。")
-                   : QCoreApplication::translate("Presets", "版本列表中无匹配「%1」的发行版。").arg(context);
+        if (context.isEmpty()) {
+            *why = QCoreApplication::translate("Presets", "版本列表中无兼容此实例的发行版。");
+        } else {
+            *why = QCoreApplication::translate("Presets", "版本列表中有 %1 个发行版，但都不匹配「%2」。")
+                       .arg(versions.size())
+                       .arg(context);
+            const QStringList loaders = distinctSupport(versions, true, 8);
+            const QStringList games = distinctSupport(versions, false, 8);
+            if (!loaders.isEmpty()) {
+                *why += QCoreApplication::translate("Presets", "它们支持的加载器：%1。")
+                            .arg(loaders.join(QCoreApplication::translate("Presets", "、")));
+            }
+            if (!games.isEmpty()) {
+                *why += QCoreApplication::translate("Presets", "它们支持的游戏版本：%1。")
+                            .arg(games.join(QCoreApplication::translate("Presets", "、")));
+            }
+        }
     }
     return false;
 }

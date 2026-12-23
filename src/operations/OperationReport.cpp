@@ -45,7 +45,13 @@ QJsonObject entryToJson(const Entry &entry) {
     return QJsonObject{{QStringLiteral("path"), entry.path},
                        {QStringLiteral("bytes"), QString::number(entry.bytes)},
                        {QStringLiteral("state"), entryStateKey(entry.state)},
-                       {QStringLiteral("reason"), entry.reason}};
+                       {QStringLiteral("reason"), entry.reason},
+                       {QStringLiteral("detail"), entry.detail}};
+}
+
+/// 条目的结构化补充有没有超过上限（超限的报告不写、也不读）。
+bool detailTooLarge(const QJsonObject &detail) {
+    return QJsonDocument(detail).toJson(QJsonDocument::Compact).size() > Report::kMaxEntryDetailBytes;
 }
 
 }  // namespace
@@ -300,6 +306,13 @@ Report Report::fromJson(const QByteArray &bytes, bool *ok) {
         entry.bytes = object.value(QStringLiteral("bytes")).toString().toLongLong();
         entry.state = entryStateFromKey(object.value(QStringLiteral("state")).toString());
         entry.reason = object.value(QStringLiteral("reason")).toString();
+        const QJsonValue detailValue = object.value(QStringLiteral("detail"));
+        if (!detailValue.isUndefined() && !detailValue.isNull()) {
+            if (!detailValue.isObject() || detailTooLarge(detailValue.toObject())) {
+                return report;  // `ok` 保持 false
+            }
+            entry.detail = detailValue.toObject();
+        }
         report.entries.append(entry);
     }
     if (ok != nullptr) {
@@ -331,6 +344,15 @@ bool saveReport(const QString &path, const Report &report, QString *problem) {
     if (!validId(report.id) || report.entries.size() > Report::kMaxEntries) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("OperationReport", "报告编号或条目数不合法，未写入报告。");
+        }
+        return false;
+    }
+    for (const Entry &entry : report.entries) {
+        if (!detailTooLarge(entry.detail)) {
+            continue;
+        }
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("OperationReport", "报告条目的补充信息超过上限，未写入报告。");
         }
         return false;
     }
