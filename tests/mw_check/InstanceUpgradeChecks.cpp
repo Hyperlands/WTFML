@@ -1871,8 +1871,13 @@ int runInstanceUpgradeChecks() {
         ZipUtil::ExtractFailure limitFailure = ZipUtil::ExtractFailure::None;
         const bool blocked = ZipUtil::extractArchivesWithOptions(
             {archive}, scratch.path() + "/extract-limits-blocked", limited, &limitProblem, &limitFailure);
-        check(!blocked && limitFailure == ZipUtil::ExtractFailure::Limit
-                  && limitProblem.contains(QStringLiteral("压缩炸弹")),
+        // 只钉**分类**（进程退出码），不钉 PowerShell 那句中文：stderr 跟着控制台代码页走，
+        // 在英文机器上会变乱码。
+        if (blocked || limitFailure != ZipUtil::ExtractFailure::Limit) {
+            std::printf("  untrusted extraction: blocked=%d failure=%d problem=%s\n", int(blocked),
+                        int(limitFailure), limitProblem.toUtf8().constData());
+        }
+        check(!blocked && limitFailure == ZipUtil::ExtractFailure::Limit,
               "★★ untrusted extraction still refuses an entry above the bomb limit");
         ZipUtil::ExtractOptions trusted;
         trusted.trustedSource = true;
@@ -1896,6 +1901,13 @@ int runInstanceUpgradeChecks() {
             }
         });
         const QDir backups(r.gameDir + "/cache/backups/instances");
+        if (result.ok || !result.problem.contains(QStringLiteral("解压失败")) || !result.snapshotZip.isEmpty()
+            || !backups.entryList({"*.zip"}, QDir::Files).isEmpty()) {
+            std::printf("  unreadable snapshot: ok=%d zip=%s left=%d problem=%s\n", int(result.ok),
+                        result.snapshotZip.toUtf8().constData(),
+                        int(backups.entryList({"*.zip"}, QDir::Files).size()),
+                        result.problem.toUtf8().constData());
+        }
         check(!result.ok && result.problem.contains(QStringLiteral("解压失败"))
                   && !result.problem.contains(QStringLiteral("原实例在备份期间发生变化"))
                   && result.snapshotZip.isEmpty()
@@ -1911,6 +1923,13 @@ int runInstanceUpgradeChecks() {
                       "change the original instance during the backup window");
         });
         const QDir backups(r.gameDir + "/cache/backups/instances");
+        if (result.ok || !result.problem.contains(QStringLiteral("原实例在备份期间发生变化"))
+            || !result.snapshotZip.isEmpty() || !backups.entryList({"*.zip"}, QDir::Files).isEmpty()) {
+            std::printf("  changed original: ok=%d zip=%s left=%d problem=%s\n", int(result.ok),
+                        result.snapshotZip.toUtf8().constData(),
+                        int(backups.entryList({"*.zip"}, QDir::Files).size()),
+                        result.problem.toUtf8().constData());
+        }
         check(!result.ok && result.problem.contains(QStringLiteral("原实例在备份期间发生变化"))
                   && result.snapshotZip.isEmpty()
                   && backups.entryList({"*.zip"}, QDir::Files).isEmpty()
@@ -1925,6 +1944,13 @@ int runInstanceUpgradeChecks() {
             if (stage == InstanceUpgrade::Stage::VerifySnapshot) cancelled = true;
         }, [&] { return cancelled; });
         const QDir backups(r.gameDir + "/cache/backups/instances");
+        if (result.ok || !result.cancelled || !result.snapshotZip.isEmpty()
+            || !backups.entryList({"*.zip"}, QDir::Files).isEmpty()) {
+            std::printf("  cancel during verify: ok=%d cancelled=%d zip=%s left=%d problem=%s\n",
+                        int(result.ok), int(result.cancelled), result.snapshotZip.toUtf8().constData(),
+                        int(backups.entryList({"*.zip"}, QDir::Files).size()),
+                        result.problem.toUtf8().constData());
+        }
         check(!result.ok && result.cancelled && result.snapshotZip.isEmpty()
                   && backups.entryList({"*.zip"}, QDir::Files).isEmpty()
                   && read(r.gameDir + "/versions/Instance/Instance.jar") == "old-core",
