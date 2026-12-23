@@ -219,6 +219,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_execution = new AgentExecutionController();
     m_execution->setEngine(m_compositeEngine);
     m_execution->setWorkflow(&m_workflow);
+    // 权限档（#B3）：只读工具的追加预算申请在「自动审批」/「完全访问」下自动放行。
+    m_execution->setPermissionMode(m_permissionMode);
     m_execution->onCrashDetected = [this](const QString &crashKey, bool isNew) {
         onCrashDetectedInSession(crashKey, isNew);
     };
