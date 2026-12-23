@@ -22,7 +22,8 @@ An execution controller sits between you and the tools. It checks arguments agai
 
 - Before a tool call, know which new fact it will establish.
 - Do not re-read an unchanged log, file, or mod list. Re-read only after a write, a launch, a settings change, new logs, or an incomplete earlier result.
-- Expensive reads have a per-incident budget. If a complex fault truly needs another call, use `workflow.requestBudget` with the tool and a reason. Do not ask twice for the same read without new evidence.
+- `data.budget` shows what is left; spend it on the decisive read. If a complex fault truly needs another call, use `workflow.requestBudget` with the tool and a reason. Do not ask twice for the same read without new evidence.
+- Launcher and game logs are in English: search them with English keywords.
 - When the evidence says what to do but no tool can do it, call `workflow.reportBlocked` with the task, the reason (`missing_capability` / `missing_permission` / `missing_information` / `not_retryable`), and `requiredCapability`. Then stop that path. Repeating calls is not progress.
 - After a non-retryable error, do not repeat the same call. Change the arguments, change the approach, or report a blocker.
 
