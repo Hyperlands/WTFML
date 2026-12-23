@@ -2750,6 +2750,31 @@ int MwAgentChecks(QApplication &app) {
         AgentRepairState::State afterNewProb;
         AgentSession afterSess;
         controller->sessionStore()->load(backfillSession, &afterSess);
+        {
+            // 临时诊断（#476）：逐项打出来，看到底哪一格不成立。
+            QString loadProblem;
+            const bool loaded = states.load(backfillSession, &afterNewProb, &loadProblem);
+            const AgentRepairState::State live = controller->repairStateForTest();
+            const QString diag = QStringLiteral(
+                "approvals=%1 loaded=%2 loadProblem=[%3] storedId=%4 storedReason=%5 beforeId=%6 "
+                "liveId=%7 liveReason=%8 session=%9 backfill=%10 planSteps=%11 planApproved=%12 "
+                "autoSafe=%13 tx=[%14] msgs=%15/%16 notice=[%17] starts=%18 toolRounds=%19 "
+                "scriptLeft=%20 loopState=%21")
+                .arg(approvalsDuringNewProb).arg(loaded).arg(loadProblem)
+                .arg(afterNewProb.incidentId, afterNewProb.incidentReason, beforeNewProbId)
+                .arg(live.incidentId, live.incidentReason)
+                .arg(controller->currentSessionId(), backfillSession)
+                .arg(controller->workflow()->planSteps().size())
+                .arg(controller->workflow()->planApproved())
+                .arg(controller->autoSafeEnabledForTest())
+                .arg(controller->autoSafeTransactionForTest().first)
+                .arg(afterSess.messages.size()).arg(msgCountBefore)
+                .arg(noticeText())
+                .arg(fake.starts).arg(fake.toolRounds).arg(fake.script.size())
+                .arg(int(controller->loop()->state()));
+            std::printf("  C1-3E diag %s\n", diag.toUtf8().constData());
+            std::fflush(stdout);
+        }
         check(approvalsDuringNewProb == 0 &&
                   states.load(backfillSession, &afterNewProb) &&
                   afterNewProb.incidentId != beforeNewProbId &&
