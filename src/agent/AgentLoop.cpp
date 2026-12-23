@@ -31,6 +31,99 @@ bool canSendHistory(const QList<Agent::Message> &history, bool resumingToolRound
     return false;
 }
 
+/// 超限结果指针里的关键字段：每个工具 3–5 个，值从结果 `data` 里按路径取。模型拿到指针就能
+/// 判断下一步（验证要不要继续修、列表要不要翻页），不必先 `artifact_search` 往返一趟。
+/// 路径写法：`a.b` 走嵌套对象；`a[].b` 取数组前 `kKeyFieldArrayLimit` 项的 `b`。
+constexpr int kKeyFieldArrayLimit = 3;
+/// 单格上限（字符）：关键字段只要一眼结论，超长的截断，细节仍在 artifact 里。
+constexpr int kKeyFieldMaxChars = 240;
+
+/// 标量原样收（字符串截到 `kKeyFieldMaxChars`）；对象与数组只在紧凑 JSON 不超上限时收，
+/// 超了整格丢掉 —— 指针不能自己长成第二份结果。
+QJsonValue fitKeyField(const QJsonValue &value) {
+    if (value.isString()) {
+        const QString text = value.toString();
+        if (text.size() <= kKeyFieldMaxChars) return value;
+        return QJsonValue(text.left(kKeyFieldMaxChars) + QStringLiteral("…"));
+    }
+    if (value.isObject() || value.isArray()) {
+        const QJsonDocument document = value.isObject() ? QJsonDocument(value.toObject())
+                                                        : QJsonDocument(value.toArray());
+        if (document.toJson(QJsonDocument::Compact).size() > kKeyFieldMaxChars) {
+            return QJsonValue(QJsonValue::Undefined);
+        }
+    }
+    return value;
+}
+
+QJsonValue resolveKeyFieldFrom(const QJsonValue &value, const QStringList &segments, int index) {
+    if (index >= segments.size()) return fitKeyField(value);
+    if (!value.isObject()) return QJsonValue(QJsonValue::Undefined);
+    const QString segment = segments.at(index);
+    const bool fromArray = segment.endsWith(QStringLiteral("[]"));
+    const QString key = fromArray ? segment.left(segment.size() - 2) : segment;
+    const QJsonValue next = value.toObject().value(key);
+    if (next.isUndefined()) return QJsonValue(QJsonValue::Undefined);
+    if (!fromArray) return resolveKeyFieldFrom(next, segments, index + 1);
+    if (!next.isArray()) return QJsonValue(QJsonValue::Undefined);
+    // 数组只带前几项：整份列表留在 artifact 里。
+    QJsonArray picked;
+    const QJsonArray items = next.toArray();
+    for (int i = 0; i < items.size() && picked.size() < kKeyFieldArrayLimit; ++i) {
+        const QJsonValue item = resolveKeyFieldFrom(items.at(i), segments, index + 1);
+        if (!item.isUndefined()) picked.append(item);
+    }
+    return QJsonValue(picked);
+}
+
+QJsonValue resolveKeyField(const QJsonObject &data, const QString &path) {
+    return resolveKeyFieldFrom(QJsonValue(data),
+                               path.split(QLatin1Char('.'), Qt::SkipEmptyParts), 0);
+}
+
+/// 这个工具声明了哪些关键字段（内部工具名 → 字段路径）。没登记的工具指针里不带 `keyFields`。
+QStringList keyFieldPaths(const QString &internalToolName) {
+    if (internalToolName == QStringLiteral("repair.verify")) {
+        return {QStringLiteral("verification.milestoneReached"), QStringLiteral("exitCode"),
+                QStringLiteral("failureSummary"), QStringLiteral("targetSymptomResolved"),
+                QStringLiteral("verificationOverridable")};
+    }
+    if (internalToolName == QStringLiteral("instance.testLaunch")) {
+        return {QStringLiteral("milestoneReached"), QStringLiteral("exitCode"),
+                QStringLiteral("failureSummary"), QStringLiteral("targetSymptomResolved"),
+                QStringLiteral("logArtifactId")};
+    }
+    if (internalToolName == QStringLiteral("mods.listVersions")) {
+        return {QStringLiteral("total"), QStringLiteral("count"), QStringLiteral("nextCursor"),
+                QStringLiteral("versions[].versionId")};
+    }
+    if (internalToolName == QStringLiteral("mods.analyzeCompatibility")) {
+        return {QStringLiteral("issueTotal"), QStringLiteral("counts"), QStringLiteral("graphRef"),
+                QStringLiteral("nextOffset"), QStringLiteral("truncated")};
+    }
+    if (internalToolName == QStringLiteral("logs.readRange")) {
+        return {QStringLiteral("resolvedSource"), QStringLiteral("firstLine"),
+                QStringLiteral("lastLine"), QStringLiteral("truncatedBy"),
+                QStringLiteral("suggestedNext")};
+    }
+    if (internalToolName == QStringLiteral("logs.search")) {
+        return {QStringLiteral("resolvedSource"), QStringLiteral("totalMatches"),
+                QStringLiteral("returned"), QStringLiteral("truncated"),
+                QStringLiteral("budgetExceeded")};
+    }
+    return {};
+}
+
+/// 结果 `data` 里这个工具声明的关键字段；取不到（字段不存在）的格子直接不写。
+QJsonObject keyFieldsFor(const QString &internalToolName, const QJsonObject &data) {
+    QJsonObject fields;
+    for (const QString &path : keyFieldPaths(internalToolName)) {
+        const QJsonValue value = resolveKeyField(data, path);
+        if (!value.isUndefined()) fields.insert(path, value);
+    }
+    return fields;
+}
+
 }  // namespace
 
 AgentLoop::AgentLoop(AgentModelClient *client, QObject *parent)
@@ -1184,8 +1277,14 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
         if (!pointer.isEmpty()) {
             pointer.insert(QStringLiteral("tool"), QStringLiteral("artifact_read"));
             pointer.insert(QStringLiteral("suggestedLength"), cap);
-            pointer.insert(QStringLiteral("hint"),  // i18n-ignore
-                           QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：可用 artifact_search 按关键词定位，或用 artifact_read 按 offset / length 分页读，每页 length 建议不超过 %1。").arg(cap));  // i18n-ignore
+            QString hint = QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：可用 artifact_search 按关键词定位，或用 artifact_read 按 offset / length 分页读，每页 length 建议不超过 %1。").arg(cap);  // i18n-ignore
+            // 关键字段摆进指针：验证失败这类结果不用再 artifact_search 一趟就能判断下一步。
+            const QJsonObject keyFields = keyFieldsFor(internalToolName, result.data);
+            if (!keyFields.isEmpty()) {
+                pointer.insert(QStringLiteral("keyFields"), keyFields);
+                hint += QStringLiteral("keyFields 是这份结果的关键字段，先按它判断下一步，需要细节再回读。");  // i18n-ignore
+            }
+            pointer.insert(QStringLiteral("hint"), hint);
             body = QJsonObject{{QStringLiteral("ok"), result.status == AgentToolResult::Status::Ok},
                                {QStringLiteral("summary"), result.summary},
                                {QStringLiteral("data"), pointer},
