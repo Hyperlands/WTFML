@@ -895,6 +895,86 @@ void runAgentLauncherToolsTests() {
                   !noiseTail.data.value(QStringLiteral("nonFatalSignals")).toArray().isEmpty(),
               "B1：logs.tail 与快照共用同一份致命/非致命分类",
               QString::fromUtf8(QJsonDocument(noiseTail.data).toJson(QJsonDocument::Compact)));
+
+        // B1 修补一：报告点到多个实例、其中一个就是锁定实例时，报锁定实例的 id。
+        const QString multiPath = staleDir.filePath(QStringLiteral("crash-reports/crash-multi.txt"));
+        writeFile(multiPath,
+                  QByteArrayLiteral("--gameDir C:\\game\\versions\\other-instance\n"
+                                    "--gameDir C:\\game\\versions\\1.20.1-Fabric\n"));
+        AgentHostCrashReport multiReport = oldReport;
+        multiReport.fileName = QStringLiteral("crash-multi.txt");
+        multiReport.path = multiPath;
+        multiReport.label = QStringLiteral("crash-reports/crash-multi.txt");
+        multiReport.modifiedAt =
+            QDateTime::fromString(QStringLiteral("2026-12-16T12:00:00Z"), Qt::ISODate);
+        staleHost.crashEntries = {multiReport};
+        const AgentToolResult multi =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(multi.status == AgentToolResult::Status::Ok &&
+                  multi.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  multi.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("1.20.1-Fabric"),
+              "B1：报告点到多个实例且其中一个是锁定实例时，报锁定实例的 id",
+              QString::fromUtf8(QJsonDocument(multi.data).toJson(QJsonDocument::Compact)));
+
+        // B1 修补二：启动记录丢了也照样给最新启动日志的结论，不再塞空对象。
+        writeFile(launcherPath,
+                  QByteArrayLiteral(
+                      "[12:00:00] [main/ERROR]: Invalid paths argument, contained no existing paths: "
+                      "[C:\\game\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\"
+                      "forge-1.20.1-47.3.22-client.jar]\n"));
+        check(LaunchHistory::save(LaunchHistory::historyPath(), {}),
+              "B1 夹具：清空启动记录");
+        staleHost.crashEntries = {mismatchReport};
+        const AgentToolResult noRecord =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const QJsonObject noRecordLaunch =
+            noRecord.data.value(QStringLiteral("latestLaunch")).toObject();
+        check(noRecord.status == AgentToolResult::Status::Ok &&
+                  !noRecord.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  !noRecordLaunch.isEmpty() &&
+                  noRecordLaunch.value(QStringLiteral("startedAt")).isNull() &&
+                  !noRecordLaunch.value(QStringLiteral("exitCodeKnown")).toBool() &&
+                  noRecordLaunch.value(QStringLiteral("logSource")).toString() ==
+                      QStringLiteral("launcher") &&
+                  !noRecordLaunch.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  noRecord.data.value(QStringLiteral("suggestedAction")).toString() ==
+                      QStringLiteral("check_latest_launch_log"),
+              "B1：没有启动记录时照样给最新启动日志的结论，startedAt 为 null",
+              QString::fromUtf8(QJsonDocument(noRecordLaunch).toJson(QJsonDocument::Compact)));
+
+        // 启动记录、最新日志与退出事实都拿不到：不塞空壳 latestLaunch，也不给那条 suggestedAction。
+        class NoLaunchFactsHost : public AgentLauncherTestHost {
+        public:
+            bool logSources(const QString &instanceId, QList<AgentHostLogSource> *items,
+                            QString *problem) override {
+                Q_UNUSED(instanceId);
+                Q_UNUSED(items);
+                if (problem != nullptr) *problem = QStringLiteral("没有日志来源。");
+                return false;
+            }
+            bool crashFacts(const QString &instanceId, GameExitDiagnosis::Facts *facts,
+                            QStringList *hints, QString *problem) override {
+                Q_UNUSED(instanceId);
+                Q_UNUSED(facts);
+                if (hints != nullptr) hints->clear();
+                if (problem != nullptr) *problem = QStringLiteral("没有退出事实。");
+                return false;
+            }
+        };
+        NoLaunchFactsHost noFactsHost;
+        noFactsHost.instances = staleHost.instances;
+        noFactsHost.crashEntries = {mismatchReport};
+        AgentLauncherTools noFactsTools(&noFactsHost, [](QString *) { return contextFor(); });
+        const AgentToolResult noFacts =
+            noFactsTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(noFacts.status == AgentToolResult::Status::Ok &&
+                  noFacts.data.value(QStringLiteral("staleCrashReport")).toBool() &&
+                  !noFacts.data.contains(QStringLiteral("latestLaunch")) &&
+                  noFacts.data.value(QStringLiteral("suggestedAction")).toString() !=
+                      QStringLiteral("check_latest_launch_log"),
+              "B1：启动记录、最新日志与退出事实都拿不到时不给空壳 latestLaunch",
+              QString::fromUtf8(QJsonDocument(noFacts.data).toJson(QJsonDocument::Compact)));
         AppPaths::setMinecraftDir(previousDir);
     }
 

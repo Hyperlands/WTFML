@@ -833,14 +833,16 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     QString currentLaunchText;
     // 报告属于哪个实例：读得到 id 且没有一个等于锁定实例，这份报告就不是本次现场。
     // 不看最近一次启动记录在不在 —— 记录丢了也照样认得出「报告是别的实例的」。
+    // 报告里顺带提到别的实例时，报的仍是它所属的那一个：命中锁定实例就报锁定实例的 id。
     const QStringList reportIds = reportInstanceIds(text);
-    const QString reportInstanceId = reportIds.isEmpty() ? QString() : reportIds.constFirst();
+    QString reportInstanceId = reportIds.isEmpty() ? QString() : reportIds.constFirst();
     bool matchesLockedInstance = true;
     if (!context.instanceId.isEmpty() && !reportIds.isEmpty()) {
         matchesLockedInstance = false;
         for (const QString &id : reportIds) {
             if (id.compare(context.instanceId, Qt::CaseInsensitive) == 0) {
                 matchesLockedInstance = true;
+                reportInstanceId = id;
                 break;
             }
         }
@@ -864,12 +866,17 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
         if (!matchesLockedInstance) {
             staleReasons.append(QStringLiteral("report_game_dir_mismatch"));
         }
-        if (!staleReasons.isEmpty() && latestRecord.isValid()) {
+        if (!staleReasons.isEmpty()) {
+            // 启动记录丢了也照样给最新启动日志的结论（startedAt 为 null、退出码未知）：
+            // 报告不属于本实例时正是靠这份日志定位，光等启动记录会把路堵死。
             latestLaunch = QJsonObject{
                 {QStringLiteral("startedAt"),
-                 latestRecord.startedAt.toUTC().toString(Qt::ISODate)},
-                {QStringLiteral("exitCode"), latestRecord.exitCode},
-                {QStringLiteral("exitCodeKnown"), latestRecord.exitCode != -1},
+                 latestRecord.isValid()
+                     ? QJsonValue(latestRecord.startedAt.toUTC().toString(Qt::ISODate))
+                     : QJsonValue(QJsonValue::Null)},
+                {QStringLiteral("exitCode"), latestRecord.isValid() ? latestRecord.exitCode : -1},
+                {QStringLiteral("exitCodeKnown"),
+                 latestRecord.isValid() && latestRecord.exitCode != -1},
                 {QStringLiteral("logSource"), QString()},
                 {QStringLiteral("summary"), QString()},
                 {QStringLiteral("failureSignals"), QJsonArray{}},
@@ -988,9 +995,17 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
         data.insert(QStringLiteral("reportAgeHours"), QJsonValue(QJsonValue::Null));
     }
     if (!staleReasons.isEmpty()) {
-        data.insert(QStringLiteral("latestLaunch"), latestLaunch);
-        data.insert(QStringLiteral("suggestedAction"),
-                    QStringLiteral("check_latest_launch_log"));
+        // 启动记录与最新日志一样都拿不到时不塞空对象：空壳会被读成「有结论」，实际什么都没有。
+        const bool hasLaunchFacts =
+            !latestLaunch.isEmpty() &&
+            (!latestLaunch.value(QStringLiteral("startedAt")).isNull() ||
+             !latestLaunch.value(QStringLiteral("logSource")).toString().isEmpty() ||
+             !latestLaunch.value(QStringLiteral("summary")).toString().isEmpty());
+        if (hasLaunchFacts) {
+            data.insert(QStringLiteral("latestLaunch"), latestLaunch);
+            data.insert(QStringLiteral("suggestedAction"),
+                        QStringLiteral("check_latest_launch_log"));
+        }
     }
     if (!matchesLockedInstance) {
         // 报告属于别的实例：它的嫌疑与建议验证一律作废，直接给最新日志与复现两条路。
