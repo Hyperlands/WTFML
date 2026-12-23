@@ -975,6 +975,77 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("check_latest_launch_log"),
               "B1：启动记录、最新日志与退出事实都拿不到时不给空壳 latestLaunch",
               QString::fromUtf8(QJsonDocument(noFacts.data).toJson(QJsonDocument::Compact)));
+
+        // B1 复核：认不出这份报告属于哪个实例时不能判成「属于别的实例」—— 清空嫌疑、把模型
+        // 引向 logs.tail 的代价，比多花一步确认大得多。认不出的三种形状各来一条。
+        const auto snapshotOf = [&](const QString &fileName, const QByteArray &body) {
+            const QString path = staleDir.filePath(QStringLiteral("crash-reports/") + fileName);
+            writeFile(path, body);
+            AgentHostCrashReport report;
+            report.fileName = fileName;
+            report.path = path;
+            report.label = QStringLiteral("crash-reports/") + fileName;
+            report.modifiedAt =
+                QDateTime::fromString(QStringLiteral("2026-12-17T12:00:00Z"), Qt::ISODate);
+            report.bytes = QFileInfo(path).size();
+            staleHost.crashEntries = {report};
+            return staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        };
+
+        const AgentToolResult alias = snapshotOf(
+            QStringLiteral("crash-alias.txt"),
+            QByteArrayLiteral("--gameDir C:\\MC\\.minecraft\\versions\\.wtfml\\cache\\ascii\\"
+                              "ab12cd\\game\n"));
+        check(alias.status == AgentToolResult::Status::Ok &&
+                  alias.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  alias.data.value(QStringLiteral("reportInstanceId")).toString().isEmpty() &&
+                  !alias.data.contains(QStringLiteral("nextTools")) &&
+                  !alias.summary.contains(QStringLiteral("不属于锁定的实例")),
+              "B1：--gameDir 指向 Java 8 的 ASCII 别名时认不出实例，不判成别的实例",
+              alias.summary);
+
+        const AgentToolResult workspace = snapshotOf(
+            QStringLiteral("crash-workspace.txt"),
+            QByteArrayLiteral("--gameDir C:\\MC\\.minecraft\\versions\\.wtfml\\cache\\"
+                              "agent-workspaces\\tx1\\versions\\1.20.1-Fabric\n"));
+        check(workspace.status == AgentToolResult::Status::Ok &&
+                  workspace.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  workspace.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("1.20.1-Fabric"),
+              "B1：智能体工作区的 --gameDir 认得出锁定实例", workspace.summary);
+
+        const AgentToolResult spaced = snapshotOf(
+            QStringLiteral("crash-spaced.txt"),
+            QByteArrayLiteral("--gameDir \"C:\\game\\versions\\Other Pack\"\n"));
+        check(spaced.status == AgentToolResult::Status::Ok &&
+                  !spaced.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  spaced.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("Other Pack") &&
+                  spaced.data.value(QStringLiteral("suspects")).toArray().isEmpty() &&
+                  spaced.data.value(QStringLiteral("recommendedTests")).toArray().isEmpty(),
+              "B1：带空格的实例名整段读全，报告属于别的实例照样判出来", spaced.summary);
+
+        const AgentToolResult textOnly = snapshotOf(
+            QStringLiteral("crash-text.txt"),
+            QByteArrayLiteral("---- Minecraft Crash Report ----\n"
+                              "Description: see E:\\MC\\.minecraft\\versions\\other-instance\\"
+                              "crash-reports\\crash-old.txt\n"));
+        check(textOnly.status == AgentToolResult::Status::Ok &&
+                  !textOnly.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  textOnly.data.value(QStringLiteral("reportInstanceId")).toString() ==
+                      QStringLiteral("other-instance"),
+              "B1：正文里读得全的 versions/<id> 照样判出别的实例", textOnly.summary);
+
+        const AgentToolResult cut = snapshotOf(
+            QStringLiteral("crash-cut.txt"),
+            QByteArrayLiteral("---- Minecraft Crash Report ----\n"
+                              "Description: stale copy in E:\\MC\\.minecraft\\versions\\"
+                              "other-instance was left behind\n"));
+        check(cut.status == AgentToolResult::Status::Ok &&
+                  cut.data.value(QStringLiteral("matchesLockedInstance")).toBool() &&
+                  cut.data.value(QStringLiteral("reportInstanceId")).toString().isEmpty() &&
+                  !cut.data.contains(QStringLiteral("nextTools")),
+              "B1：正文里的 id 被空格截断时认不出，不拿半个 id 判成别的实例", cut.summary);
         AppPaths::setMinecraftDir(previousDir);
     }
 

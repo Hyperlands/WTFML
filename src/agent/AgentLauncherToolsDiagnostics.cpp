@@ -141,56 +141,93 @@ const AgentHostLogSource *pickLogSource(const QList<AgentHostLogSource> &sources
     return nullptr;
 }
 
-/// 报告里点到的实例 id（`--gameDir` 后面那段，或正文里的 `versions/<id>`），按出现顺序去重。
-/// 只取 `versions/` 下一段或路径末段：盘符、用户名与上层目录都不回显。
-QStringList reportInstanceIds(const QString &text) {
-    QStringList foundIds;
-    if (text.trimmed().isEmpty()) return foundIds;
+/// 报告里点到的实例 id：只认路径末两段 `versions/<id>`（`--gameDir` 后面那条）或正文里的
+/// `versions/<id>`，按出现顺序去重。盘符、用户名与上层目录都不回显。
+/// `authoritative` 为 false 表示这份报告属于哪个实例**认不出** —— 认不出不等于「属于别的实例」，
+/// 调用方照旧按锁定实例处理。三种认不出的情形：
+/// - `--gameDir` 后面不是 `…/versions/<id>`：Java 8 的 ASCII 别名指向
+///   `versions/.wtfml/cache/ascii/<哈希>/game`，不是实例目录；
+/// - 线索落在启动器自己的内部目录（`versions/.wtfml/…` 底下的别名与智能体工作区）；
+/// - 正文里的 id 被空格截断（实例名允许带空格，`My Pack` 只读到 `My`）。
+struct ReportInstanceEvidence {
+    QStringList ids;
+    bool authoritative = false;
+};
+
+/// 路径末两段是不是 `versions/<id>`；是就给出 id。`.` 开头的是启动器内部目录，不算实例。
+bool instanceIdFromPathTail(const QString &path, QString *id) {
+    QString trimmed = path.trimmed();
+    while (trimmed.endsWith(QLatin1Char('/')) && trimmed.size() > 1) trimmed.chop(1);
+    const QStringList parts = trimmed.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.size() < 2) return false;
+    if (parts.at(parts.size() - 2).compare(QStringLiteral("versions"), Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    const QString last = parts.constLast();
+    if (last.startsWith(QLatin1Char('.'))) return false;
+    if (id != nullptr) *id = last;
+    return true;
+}
+
+ReportInstanceEvidence reportInstanceEvidence(const QString &text) {
+    ReportInstanceEvidence evidence;
+    if (text.trimmed().isEmpty()) return evidence;
     QString normalized = text;
     normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    const auto addId = [&foundIds](const QString &id) {
+    const auto addId = [&evidence](const QString &id) {
         const QString trimmed = id.trimmed();
         if (trimmed.isEmpty()) return;
-        for (const QString &existing : foundIds) {
+        for (const QString &existing : evidence.ids) {
             if (existing.compare(trimmed, Qt::CaseInsensitive) == 0) return;
         }
-        foundIds.append(trimmed);
+        evidence.ids.append(trimmed);
     };
-    const auto addPathId = [&addId](QString path) {
-        path = path.trimmed();
-        while (path.endsWith(QLatin1Char('/')) && path.size() > 1) path.chop(1);
-        if (path.isEmpty()) return;
-        static const QRegularExpression versionsPattern(
-            QStringLiteral(R"(?:^|/)versions/([^/\s"']+))"));
-        const auto match = versionsPattern.match(path);
-        if (match.hasMatch()) {
-            addId(match.captured(1));
-            return;
-        }
-        const QStringList parts = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-        if (!parts.isEmpty()) addId(parts.constLast());
-    };
+    // 1) `--gameDir` 后面那条路径：报告自己的现场，认得出就算数；认不出就整份存疑。
+    bool gameDirResolved = false;
+    bool gameDirUnresolved = false;
     static const QRegularExpression gameDirPattern(
         QStringLiteral("--gameDir\\s+(?:\"([^\"]+)\"|'([^']+)'|([^\\s]+))"),
         QRegularExpression::CaseInsensitiveOption);
     auto gameDirMatches = gameDirPattern.globalMatch(normalized);
     while (gameDirMatches.hasNext()) {
         const auto match = gameDirMatches.next();
+        QString path;
         for (int i = 1; i <= 3; ++i) {
             if (!match.captured(i).isEmpty()) {
-                addPathId(match.captured(i));
+                path = match.captured(i);
                 break;
             }
         }
+        QString id;
+        if (instanceIdFromPathTail(path, &id)) {
+            addId(id);
+            gameDirResolved = true;
+        } else {
+            gameDirUnresolved = true;
+        }
     }
+    // 2) 正文里的 `versions/<id>`：id 后面紧跟路径分隔符、引号或文本结束时才算读全；
+    //    被空格截断的（实例名带空格）记成认不出，不拿半个 id 去判「属于别的实例」。
+    bool textAmbiguous = false;
     static const QRegularExpression versionsInText(
         QStringLiteral(R"((?:^|/)versions/([^/\s"']+))"), QRegularExpression::CaseInsensitiveOption);
     auto versionMatches = versionsInText.globalMatch(normalized);
     while (versionMatches.hasNext()) {
         const auto match = versionMatches.next();
-        if (!match.captured(1).isEmpty()) addId(match.captured(1));
+        const QString id = match.captured(1);
+        if (id.isEmpty() || id.startsWith(QLatin1Char('.'))) continue;
+        const int end = match.capturedEnd(1);
+        const bool readWhole = end >= normalized.size() ||
+                               QStringLiteral("/\"'").contains(normalized.at(end));
+        if (!readWhole) {
+            textAmbiguous = true;
+            continue;
+        }
+        addId(id);
     }
-    return foundIds;
+    evidence.authoritative =
+        !evidence.ids.isEmpty() && !gameDirUnresolved && (gameDirResolved || !textAmbiguous);
+    return evidence;
 }
 
 /// 报告距今多少小时（一位小数）；修改时间拿不到时由调用方给 null。
@@ -834,17 +871,23 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     // 报告属于哪个实例：读得到 id 且没有一个等于锁定实例，这份报告就不是本次现场。
     // 不看最近一次启动记录在不在 —— 记录丢了也照样认得出「报告是别的实例的」。
     // 报告里顺带提到别的实例时，报的仍是它所属的那一个：命中锁定实例就报锁定实例的 id。
-    const QStringList reportIds = reportInstanceIds(text);
-    QString reportInstanceId = reportIds.isEmpty() ? QString() : reportIds.constFirst();
+    // 认不出（ASCII 别名、内部目录、id 被空格截断）时既不报 id 也不判成别的实例。
+    const ReportInstanceEvidence instanceEvidence = reportInstanceEvidence(text);
+    QString reportInstanceId;
     bool matchesLockedInstance = true;
-    if (!context.instanceId.isEmpty() && !reportIds.isEmpty()) {
-        matchesLockedInstance = false;
-        for (const QString &id : reportIds) {
-            if (id.compare(context.instanceId, Qt::CaseInsensitive) == 0) {
-                matchesLockedInstance = true;
+    if (!instanceEvidence.ids.isEmpty()) {
+        bool matched = false;
+        for (const QString &id : instanceEvidence.ids) {
+            if (!context.instanceId.isEmpty() &&
+                id.compare(context.instanceId, Qt::CaseInsensitive) == 0) {
+                matched = true;
                 reportInstanceId = id;
                 break;
             }
+        }
+        if (!matched && instanceEvidence.authoritative) {
+            reportInstanceId = instanceEvidence.ids.constFirst();
+            matchesLockedInstance = context.instanceId.isEmpty();
         }
     }
     if (context.serverPath.isEmpty()) {
