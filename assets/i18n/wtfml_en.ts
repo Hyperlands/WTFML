@@ -21823,6 +21823,10 @@ The game can still launch and will download missing assets on first run.</transl
             <translation>Started installing server "%1". Check progress in Task center.</translation>
         </message>
         <message>
+            <source>读不到 Minecraft %1 的版本信息，按官方对照表使用 Java %2。</source>
+            <translation>Cannot read version info for Minecraft %1; using Java %2 from the official table.</translation>
+        </message>
+        <message>
             <source>无法获取安装此服务端所需的 Java：%1</source>
             <translation>Required Java for this server isn't available: %1</translation>
         </message>
