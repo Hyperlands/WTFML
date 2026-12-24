@@ -522,10 +522,6 @@ private:
     static constexpr int kStreamFlushMs = 50;
     /// 本回合内检测到的更晚新崩溃的 crashKey；回合结束且无活动事务时自动开始新处置。
     QString m_pendingNewCrashKey;
-    /// 「正在压缩上下文…」盖上去之前提示条上摆的是哪一句；压缩完只把这句放回去。
-    /// 同一轮里更早弹出的通知（「已按新问题处理…」这类）不能被压缩提示顺手抹掉。
-    QString m_noticeBeforeCompaction;
-    bool m_compactionNoticeShown = false;
     /// 正在等管理员授权的那一次操作（空 = 没有）。字段只在主线程读写。
     struct PendingElevation {
         QString root;       ///< 要授权的目录

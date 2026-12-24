@@ -780,7 +780,17 @@ int MainWindow::serverJavaMajor(const QString &gameVersion) {
         if (!completed) loop.exec();
         leaveSyncWait();
     }
-    if (version.isEmpty()) return 0;
+    if (version.isEmpty()) {
+        // 没网 / 本地没有这份版本 json：退回 Mojang 官方对照表（唯一出处见
+        // GlobalJavaSettings::javaMajorForGameVersion）。表里查不到才返回 0。
+        const int fallback = GlobalJavaSettings::javaMajorForGameVersion(gameVersion);
+        if (fallback > 0) {
+            appendLog(tr("读不到 Minecraft %1 的版本信息，按官方对照表使用 Java %2。")
+                          .arg(gameVersion)
+                          .arg(fallback));
+        }
+        return fallback;
+    }
     const int major = version.value(QStringLiteral("javaVersion")).toObject()
         .value(QStringLiteral("majorVersion")).toInt(8);
     return major >= 8 && major <= 100 ? major : 0;

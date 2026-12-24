@@ -70,8 +70,9 @@ using namespace AgentControllerInternals;
 
 namespace {
 
-/// 「正在压缩上下文…」那一句的**唯一出处**：盖上去与收回去都要认得是同一句。
-QString compactionNoticeText() {
+/// 压缩开始时摆在提示条上的那句话。压缩收尾只收掉**这一句**：期间别的提示（换处置、
+/// 新崩溃、工具失败）不该被顺手清掉，提示条上已有的要紧话也不该被它盖掉。
+QString compactingNoticeText() {
     return QCoreApplication::translate("AgentController", "正在压缩上下文…");
 }
 
@@ -291,14 +292,9 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             state == AgentLoop::State::Requesting) {
             refreshApiState();
         }
-        if (state == AgentLoop::State::Compacting && m_page != nullptr) {
-            // 压缩提示是**临时盖上去**的：先记下原来那句，压缩完原样放回去。
-            // 一律清空的话，同一轮里更早弹出的通知（比如「已按新问题处理；之前的对话保留。」）
-            // 会在回合结束前被抹掉，用户看不到。
-            const QString current = m_page->noticeText();
-            m_noticeBeforeCompaction = current == compactionNoticeText() ? QString() : current;
-            m_compactionNoticeShown = true;
-            m_page->showNotice(compactionNoticeText());
+        if (state == AgentLoop::State::Compacting && m_page != nullptr &&
+            m_page->noticeText().isEmpty()) {
+            m_page->showNotice(compactingNoticeText());
         }
     });
     connect(m_loop, &AgentLoop::assistantUpdated, this,
@@ -572,12 +568,7 @@ void AgentController::wirePage() {
                 m_session.messages.append(note);
                 if (m_page != nullptr) {
                     upsertPageMessage(viewMessageOf(note));
-                    // 只收自己盖上去的那一句：压缩期间又弹了别的通知就原样留着。
-                    if (m_compactionNoticeShown && m_page->noticeText() == compactionNoticeText()) {
-                        m_page->showNotice(m_noticeBeforeCompaction);
-                    }
-                    m_compactionNoticeShown = false;
-                    m_noticeBeforeCompaction.clear();
+                    if (m_page->noticeText() == compactingNoticeText()) m_page->showNotice(QString());
                 }
                 AgentSessionLog::append(
                     m_session.meta.id, QStringLiteral("compaction"),

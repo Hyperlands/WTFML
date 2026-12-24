@@ -25,6 +25,8 @@
   "UpgradeReportTests.cpp": "instances",
   "UpgradeHistoryTests.cpp": "instances",
   "UpgradeOptionsTests.cpp": "instances",
+  "UpgradeModPreflightTests.cpp": "instances",
+  "UpgradeAttemptMemoryTests.cpp": "instances",
   "ResourceStoreBudgetTests.cpp": "resources",
   "RenameInstanceTests.cpp": "instances",
   "InstanceGroupTests.cpp": "instances",

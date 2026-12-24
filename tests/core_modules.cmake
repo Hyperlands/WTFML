@@ -63,6 +63,8 @@ core_modules/UpgradeSelectionTests.cpp
 core_modules/UpgradeReportTests.cpp
 core_modules/UpgradeHistoryTests.cpp
 core_modules/UpgradeOptionsTests.cpp
+ core_modules/UpgradeModPreflightTests.cpp
+ core_modules/UpgradeAttemptMemoryTests.cpp
  core_modules/RenameInstanceTests.cpp
  core_modules/InstanceGroupTests.cpp
  core_modules/InstalledScanTests.cpp
