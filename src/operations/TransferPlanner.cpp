@@ -118,6 +118,38 @@ QString compatibilityText(Compatibility compatibility, const QString &sourceGame
     return QString();
 }
 
+QString upgradeWizardText(Compatibility compatibility, const QString &sourceGameVersion,
+                          const QString &sourceLoaderName, const QString &targetGameVersion,
+                          const QString &targetLoaderName) {
+    const auto loaderWord = [](const QString &name) {
+        return name.isEmpty() ? QCoreApplication::translate("TransferPlanner", "原版") : name;
+    };
+    const QString defaults =
+        QCoreApplication::translate("TransferPlanner",
+                                    "向导对每个在平台上有目标发行版的模组默认替换为平台适配版；"
+                                    "平台没有目标发行版的按逐项选择保留或禁用；声明未知或需确认的必须逐项选择。");
+    switch (compatibility) {
+    case Compatibility::Same:
+        return QCoreApplication::translate("TransferPlanner", "目标版本（%1 / %2）与源一致：模组与配置可以原样迁移。")
+            .arg(sourceGameVersion, loaderWord(sourceLoaderName));
+    case Compatibility::GameVersionDiffers:
+        return QCoreApplication::translate("TransferPlanner", "目标游戏版本为 %1，源版本为 %2。%3")
+            .arg(targetGameVersion, sourceGameVersion, defaults);
+    case Compatibility::LoaderDiffers:
+        return QCoreApplication::translate("TransferPlanner", "源加载器为 %2，目标加载器为 %1，游戏版本均为 %3。%4")
+            .arg(loaderWord(targetLoaderName), loaderWord(sourceLoaderName), sourceGameVersion,
+                 defaults);
+    case Compatibility::BothDiffer:
+        return QCoreApplication::translate("TransferPlanner", "目标版本和加载器为 %1 / %2，源配置为 %3 / %4。%5")
+            .arg(targetGameVersion, loaderWord(targetLoaderName), sourceGameVersion,
+                 loaderWord(sourceLoaderName), defaults);
+    case Compatibility::Unknown:
+        return QCoreApplication::translate("TransferPlanner", "无法识别源或目标的游戏版本或加载器。%1")
+            .arg(defaults);
+    }
+    return QString();
+}
+
 bool neverDefaultSelected(const QString &key) {
     return key == QStringLiteral("screenshots") || key == QStringLiteral("logs")
            || key == QStringLiteral("crashreports");

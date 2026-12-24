@@ -57,6 +57,13 @@ QJsonObject sourceField() {
     return enumField({QStringLiteral("modrinth"), QStringLiteral("curseforge")});
 }
 
+/// 目标加载器（`mods.listVersions` / `mods.resolveCompatibleSet` 的可选 `loader`）：
+/// 只收启动器认得的那四个键，缺省才用实例当前值。
+QJsonObject loaderField() {
+    return enumField({QStringLiteral("fabric"), QStringLiteral("forge"),
+                      QStringLiteral("neoforge"), QStringLiteral("quilt")});
+}
+
 QString normalizedSource(const QJsonValue &value) {
     const QString source = value.toString().trimmed().toLower();
     return source.isEmpty() ? QStringLiteral("modrinth") : source;
@@ -139,14 +146,17 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
     list.append(spec(
         QStringLiteral("mods.listVersions"),
         QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
-        QStringLiteral("列出项目在当前游戏版本与加载器下的可用版本（新到旧，默认 10 条、最多 100 条）："  // i18n-ignore
+        QStringLiteral("列出项目在指定游戏版本与加载器下的可用版本（新到旧，默认 10 条、最多 100 条）："  // i18n-ignore
                        "每条只回 versionId、版本号、支持版本（前 3 个）、加载器、发布日期与主文件 sha1。"  // i18n-ignore
+                       "gameVersion / loader 省略时用实例当前值；升级或预检时传目标版本。"  // i18n-ignore
                        "翻页传 offset（或上一页的 nextCursor）；source 选 modrinth 或 curseforge；"  // i18n-ignore
                        "不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("projectId")},
                      {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
                       {QStringLiteral("source"), sourceField()},
+                      {QStringLiteral("gameVersion"), stringField(QStringLiteral("string"), 32)},
+                      {QStringLiteral("loader"), loaderField()},
                       {QStringLiteral("limit"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("minimum"), 1},
@@ -170,10 +180,27 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                       {QStringLiteral("fileName"), stringField(QStringLiteral("string"), 260)},
                       {QStringLiteral("source"), sourceField()}})));
     list.append(spec(
+        QStringLiteral("mods.projectInfo"),
+        QCoreApplication::translate("AgentModToolEngine", "查询项目信息"),
+        QStringLiteral("按项目号查平台项目：标题、slug、支持的加载器与游戏版本。"  // i18n-ignore
+                       "报告里只出现项目号（如 1vrSzlao）时用它认出那是哪个模组；"  // i18n-ignore
+                       "projectIds 一次最多 20 个，source 选 modrinth 或 curseforge。"  // i18n-ignore
+                       "只发项目号，不读实例盘、不下载。"),  // i18n-ignore
+        AgentRisk::NetworkRead,
+        objectSchema({QStringLiteral("projectIds")},
+                     {{QStringLiteral("projectIds"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
+                                   {QStringLiteral("minItems"), 1},
+                                   {QStringLiteral("maxItems"), 20},
+                                   {QStringLiteral("items"),
+                                    stringField(QStringLiteral("string"), 64)}}},
+                      {QStringLiteral("source"), sourceField()}})));
+    list.append(spec(
         QStringLiteral("mods.resolveCompatibleSet"),
         QCoreApplication::translate("AgentModToolEngine", "求解兼容版本集"),
         QStringLiteral("给定要装的模组（projectId，可带 modId），拉候选版本后在本地按 "  // i18n-ignore
                        "depends/breaks/provides/游戏版本/加载器求解，尽量少禁用、少改动。"  // i18n-ignore
+                       "gameVersion / loader 省略时用实例当前值；升级或预检时传目标版本。"  // i18n-ignore
                        "无解回 errorCode=no_solution 并列出未满足的约束；对不上 mod id 的项目"  // i18n-ignore
                        "记进 unknownMapping，不算缺前置。source 可选 modrinth/curseforge，默认 modrinth。"  // i18n-ignore
                        "已装模组之间原本就不满足、且候选补不上的旧声明会把整次求解顶成无解；"  // i18n-ignore
@@ -182,6 +209,8 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("targets")},
                      {{QStringLiteral("source"), sourceField()},
+                      {QStringLiteral("gameVersion"), stringField(QStringLiteral("string"), 32)},
+                      {QStringLiteral("loader"), loaderField()},
                       {QStringLiteral("targets"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
                                    {QStringLiteral("minItems"), 1},
@@ -489,6 +518,13 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             pending.cursor = QString::number(qMax(0, offsetValue.toInt()));
         }
         pending.egress = egress;
+        // 目标游戏版本 / 加载器：给了就按给的值问平台并在本地再筛一遍；缺省才用实例当前值。
+        const QString wantGame =
+            call.arguments.value(QStringLiteral("gameVersion")).toString().trimmed();
+        const QString wantLoader =
+            call.arguments.value(QStringLiteral("loader")).toString().trimmed().toLower();
+        pending.target.gameVersion = wantGame;
+        pending.target.loader = wantLoader;
         const QString summary =
             QCoreApplication::translate("AgentModToolEngine", "列出项目 %1 的可用版本（最多 %2 条）")
                 .arg(projectId)
@@ -503,11 +539,19 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         }
         AgentDiagnosticProjection::InstanceFacts facts;
         QString factsProblem;
-        if (m_launcherHost->instanceFacts(context.instanceId, &facts, &factsProblem) &&
-            !facts.minecraftVersion.isEmpty() && !facts.versionConflicted()) {
+        const bool factsUsable =
+            m_launcherHost->instanceFacts(context.instanceId, &facts, &factsProblem) &&
+            !facts.minecraftVersion.isEmpty() && !facts.versionConflicted();
+        const QString cacheGame = wantGame.isEmpty()
+                                      ? (factsUsable ? facts.minecraftVersion : QString())
+                                      : wantGame;
+        const QString cacheLoader = wantLoader.isEmpty()
+                                        ? (factsUsable ? facts.loaderName : QString())
+                                        : wantLoader;
+        if (!cacheGame.isEmpty()) {
             pending.versionCacheKey = QString::fromUtf8(QJsonDocument(QJsonArray{
-                context.instanceId, projectId, source, facts.minecraftVersion,
-                facts.loaderName}).toJson(QJsonDocument::Compact));
+                context.instanceId, projectId, source, cacheGame, cacheLoader})
+                                                           .toJson(QJsonDocument::Compact));
             if (const auto *versions = m_versions.object(pending.versionCacheKey)) {
                 return versionPage(pending, *versions);
             }
@@ -518,6 +562,65 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         AgentToolResult asked = approvalRequired(
             pending, QCoreApplication::translate("AgentModToolEngine", "查询模组版本"), summary, summary,
             QString(), egress);
+        AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+        return asked;
+    }
+
+    if (internal == QStringLiteral("mods.projectInfo")) {
+        // 按项目号问平台：这个项目叫什么、slug 是什么、支持哪些加载器与游戏版本。
+        // 只发项目号，不发文件名与哈希；不读实例盘。
+        QStringList projectIds;
+        for (const QJsonValue &value : call.arguments.value(QStringLiteral("projectIds")).toArray()) {
+            const QString id = value.toString().trimmed();
+            if (!id.isEmpty() && !projectIds.contains(id)) projectIds.append(id);
+        }
+        if (projectIds.isEmpty()) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine",
+                                                           "projectIds 里至少要有一个项目号。"),
+                               QStringLiteral("invalid_arguments"));
+        }
+        if (m_modHost == nullptr) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"),
+                               QStringLiteral("missing_required_context"));
+        }
+        const QString source = normalizedSource(call.arguments.value(QStringLiteral("source")));
+        if (!validSource(source)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine",
+                                                           "source 只收 modrinth 或 curseforge。"),
+                               QStringLiteral("invalid_arguments"));
+        }
+        const QString platformName = source == QStringLiteral("curseforge")
+                                         ? QStringLiteral("CurseForge")
+                                         : QStringLiteral("Modrinth");
+        pending.job = Job::ProjectInfo;
+        pending.source = source;
+        pending.projectIds = projectIds;
+        pending.egress = externalSendEgress(
+            QCoreApplication::translate("AgentModToolEngine",
+                                        "向 %1 查 %2 个项目号的名称与支持范围（只发项目号，不发文件名与哈希）")
+                .arg(platformName)
+                .arg(projectIds.size()),
+            projectIds.size());
+        const QString summary =
+            QCoreApplication::translate("AgentModToolEngine", "查询 %1 个项目号的项目信息")
+                .arg(projectIds.size());
+        const AgentApprovalPolicy::Verdict verdict =
+            AgentApprovalPolicy::decide(call, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                               verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                                   ? QStringLiteral("permission_denied")
+                                   : QStringLiteral("unsupported_operation"));
+        }
+        if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+            return startProjectInfo(pending);
+        }
+        AgentToolResult asked = approvalRequired(
+            pending, QCoreApplication::translate("AgentModToolEngine", "查询项目信息"), summary,
+            summary, QString(), pending.egress);
         AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
         return asked;
     }
@@ -703,23 +806,32 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"),
                                QStringLiteral("missing_required_context"));
         }
+        // 目标游戏版本 / 加载器：给了就按给的值求解（升级、预检）；缺省才用实例当前值。
+        const QString wantGame =
+            call.arguments.value(QStringLiteral("gameVersion")).toString().trimmed();
+        const QString wantLoader =
+            call.arguments.value(QStringLiteral("loader")).toString().trimmed().toLower();
         AgentDiagnosticProjection::InstanceFacts facts;
         if (!m_launcherHost->instanceFacts(context.instanceId, &facts, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("missing_required_context"));
         }
-        if (facts.minecraftVersion.isEmpty() || facts.versionConflicted()) {
+        if (wantGame.isEmpty() &&
+            (facts.minecraftVersion.isEmpty() || facts.versionConflicted())) {
             return errorResult(
                 Agent::ErrorKind::ToolError,
                 QCoreApplication::translate(
                     "AgentModToolEngine",
-                    "实例的 Minecraft 版本不可用（缺失或来源冲突），不能求解兼容版本集。"),
+                    "实例的 Minecraft 版本不可用（缺失或来源冲突），不能求解兼容版本集；"
+                    "要按别的版本求解请传 gameVersion。"),
                 QStringLiteral("missing_required_context"));
         }
         if (!fillInstanceMods(context.instanceId, &pending, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("missing_required_context"));
         }
+        if (!wantGame.isEmpty()) pending.target.gameVersion = wantGame;
+        if (!wantLoader.isEmpty()) pending.target.loader = wantLoader;
         const QString defaultSource =
             normalizedSource(call.arguments.value(QStringLiteral("source")));
         if (!validSource(defaultSource)) {
@@ -1131,6 +1243,9 @@ AgentToolResult AgentModToolEngine::resolveApproval(const QString &approvalId, b
     }
     if (pending.job == Job::VersionList) {
         return startVersionList(pending);
+    }
+    if (pending.job == Job::ProjectInfo) {
+        return startProjectInfo(pending);
     }
     if (pending.job == Job::ResolveProject) return startResolveProject(pending);
     if (pending.job == Job::ResolveSet) return startResolveSet(pending);

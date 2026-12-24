@@ -291,6 +291,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentCrashRescueCases.cpp
  core_modules/AgentLogIndexTests.cpp
  core_modules/AgentModTests.cpp
+ core_modules/AgentUpgradePreflightTests.cpp
  core_modules/AgentModBisectTests.cpp
  core_modules/AgentAutoSafeTests.cpp
  core_modules/AgentExecutionControllerTests.cpp

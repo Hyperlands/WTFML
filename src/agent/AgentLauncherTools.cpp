@@ -281,6 +281,15 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                        {QStringLiteral("detail"),
                                         enumField({QStringLiteral("summary"),
                                                    QStringLiteral("full")})}})));
+    list.append(spec(QStringLiteral("upgrade.preflight"),
+                     QCoreApplication::translate("AgentLauncherTools", "升级预检"),
+                     QStringLiteral("只读：按 upgrade.inspect 给出的 targetId，用与执行同一套计划算出"  // i18n-ignore
+                                    "目标版本下每个模组的替换发行版与依赖闭包，返回可解 / 不可解与原因；"  // i18n-ignore
+                                    "不下载、不写盘。平台查询只发模组文件的 SHA-1，不发文件名。"),  // i18n-ignore
+                     AgentRisk::NetworkRead,
+                     objectSchema({QStringLiteral("targetId")},
+                                  {{QStringLiteral("targetId"),
+                                    stringField(QStringLiteral("string"), 64)}})));
     list.append(spec(QStringLiteral("loader.listVersions"),
                      QCoreApplication::translate("AgentLauncherTools", "列出加载器版本"),
                      QStringLiteral("只读：列出这个 Minecraft 版本可装的加载器版本（新到旧），"
@@ -632,6 +641,9 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     if (internal == QStringLiteral("loader.verify")) return handleLoaderVerify(routed, context);
     if (internal == QStringLiteral("loader.rollback")) return handleLoaderRollback(routed, context);
     if (internal == QStringLiteral("upgrade.inspect")) return handleUpgradeInspect(routed, context);
+    if (internal == QStringLiteral("upgrade.preflight")) {
+        return handleUpgradePreflight(routed, context);
+    }
     if (internal == QStringLiteral("upgrade.openWizard")) return handleOpenPage(routed, context);
     if (internal == QStringLiteral("launcher.openPage")) return handleOpenPage(routed, context);
     return errorResult(Agent::ErrorKind::ToolError,

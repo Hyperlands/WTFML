@@ -404,6 +404,104 @@ AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &
                        QCoreApplication::translate("AgentLauncherTools", "升级检查"), summary, summary, data);
 }
 
+AgentToolResult AgentLauncherTools::handleUpgradePreflight(const Agent::ToolCall &call,
+                                                           const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
+    }
+    const QString targetId = call.arguments.value(QStringLiteral("targetId")).toString().trimmed();
+    if (targetId.isEmpty()) {
+        return errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentLauncherTools",
+                                        "需要 targetId（取 upgrade.inspect 的 targets[].id）。"),
+            QStringLiteral("invalid_arguments"));
+    }
+    AgentApprovalPolicy::Context policy;
+    policy.sessionId = context.sessionId;
+    policy.instanceId = context.instanceId;
+    policy.strictEgress = context.strictEgress || m_strictEgress;
+    policy.permissionMode = context.permissionMode;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? QStringLiteral("permission_denied")
+                               : QStringLiteral("unsupported_operation"));
+    }
+    Pending pending;
+    pending.kind = Pending::Kind::UpgradePreflight;
+    pending.call = call;
+    pending.context = context;
+    pending.targetId = targetId;
+    pending.egress = QJsonObject{
+        {QStringLiteral("kind"), QStringLiteral("platform-query")},
+        {QStringLiteral("decision"), QStringLiteral("confirm")},
+        {QStringLiteral("reason"),
+         QCoreApplication::translate("AgentLauncherTools",
+                                     "向 Modrinth / CurseForge 发送模组文件的 SHA-1 与目标版本，"
+                                     "不发文件名；不下载、不写盘。")},
+        {QStringLiteral("redactionHits"), 0}};
+    if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+        return startUpgradePreflight(pending);
+    }
+    const QString summary =
+        QCoreApplication::translate("AgentLauncherTools",
+                                    "预检升级到 %1：算出每个模组的替换发行版与依赖闭包")
+            .arg(targetId);
+    AgentToolResult asked = approvalRequired(
+        pending, QCoreApplication::translate("AgentLauncherTools", "升级预检"), summary, summary,
+        QString(),
+        QCoreApplication::translate("AgentLauncherTools", "只读：只算计划，不下载、不改任何文件。"),
+        pending.egress);
+    AgentApprovalPolicy::annotateApprovalReason(verdict, &asked);
+    return asked;
+}
+
+AgentToolResult AgentLauncherTools::startUpgradePreflight(const Pending &pending) {
+    m_async.insert(pending.call.id, pending.call);
+    const QString targetId = pending.targetId;
+    const QJsonObject egress = pending.egress;
+    const auto done = [this, call = pending.call, targetId, egress](const QJsonObject &data,
+                                                                    const QString &problem) {
+        if (!m_async.contains(call.id)) return;
+        if (!problem.isEmpty()) {
+            AgentToolResult failure = errorResult(
+                Agent::ErrorKind::ToolError, problem,
+                data.value(QStringLiteral("errorCode")).toString(QStringLiteral("network_error")));
+            deliver(call, failure);
+            return;
+        }
+        AgentToolResult out;
+        out.status = AgentToolResult::Status::Ok;
+        out.data = data;
+        out.data.insert(QStringLiteral("targetId"), targetId);
+        out.data.insert(QStringLiteral("egress"), egress);
+        out.summary = data.value(QStringLiteral("summary")).toString(
+            QCoreApplication::translate("AgentLauncherTools", "升级预检完成。"));
+        deliver(call, out);
+    };
+    QString problem;
+    QString errorCode;
+    if (!m_host->upgradePreflight(pending.context.instanceId, targetId, done, &problem,
+                                  &errorCode)) {
+        m_async.remove(pending.call.id);
+        return errorResult(Agent::ErrorKind::ToolError,
+                           problem.isEmpty()
+                               ? QCoreApplication::translate("AgentLauncherTools",
+                                                             "升级预检没有开始。")
+                               : problem,
+                           errorCode.isEmpty() ? QStringLiteral("unsupported_operation")
+                                               : errorCode);
+    }
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Pending;
+    result.summary = QCoreApplication::translate("AgentLauncherTools", "正在预检升级…");
+    return result;
+}
+
 AgentToolResult AgentLauncherTools::handleOpenPage(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
     const QString page = call.name == QStringLiteral("upgrade.openWizard")

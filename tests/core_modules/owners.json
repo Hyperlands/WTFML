@@ -165,6 +165,7 @@
   "AgentCrashRescueCases.cpp": "agent",
   "AgentLogIndexTests.cpp": "agent",
   "AgentModTests.cpp": "agent",
+  "AgentUpgradePreflightTests.cpp": "agent",
   "AgentModBisectTests.cpp": "agent",
   "AgentAutoSafeTests.cpp": "agent",
   "AgentExecutionControllerTests.cpp": "agent",
