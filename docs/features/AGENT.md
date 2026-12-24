@@ -717,7 +717,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | 工具 | 参数 | 审批 | 返回 |
 | --- | --- | --- | --- |
 | `operations.list` | `{kind?, instanceId?, limit?}`（`limit` 1–20，默认 5） | 只读；外发按「其他文本」判（逐项确认档逐次，自动审批 / 完全访问档自动，严格外发逐次） | 按文件时间新到旧列报告：`{reportId, kind, title, instanceId, startedAt, complete, failedFiles, failureReason（200 字）}`；一次最多扫 200 份 |
-| `operations.report` | `{reportId}` | 同上 | `kind`、`instanceId`、`failureReason`、`summary`（`Report::summaryText()`）、`unfinished`（未完成项前 50 条：`path` / `state` / `reason`）与 `unfinishedTotal`、`<报告>.failure.txt` 全文（读盘 ≤256 KB，内联 ≤16 KB，超出落模型可读 artifact） |
+| `operations.report` | `{reportId}` | 同上 | `kind`、`instanceId`、`failureReason`、`summary`（`Report::summaryText()`）、`unfinished`（未完成项前 50 条：`path` / `state` / `reason`；条目带结构化补充时多一格 `detail`，模组适配那类是项目键、标题、选中发行版、前置及其支持的加载器）与 `unfinishedTotal`、`<报告>.failure.txt` 全文（读盘 ≤256 KB，内联 ≤16 KB，超出落模型可读 artifact） |
 
 - **路径只由 `OperationReport::reportPath()` 拼**：`reportId` 必须过 `OperationReport::validId()`（UUID 形状），不接受任何路径参数；非 UUID 回 `invalid_arguments`，合法但盘上没有回 `not_found`。
 - **正文先过 `AgentRedaction`（凭据）再过 `AgentDiagnosticProjection::scrubLogText()`**（本机路径、账户与硬件痕迹）：原因报告里的 `报告：` / `目标：` / `暂存：` 几行绝对路径进模型前换成 `<path>`。

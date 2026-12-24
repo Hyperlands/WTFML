@@ -944,6 +944,111 @@ int runPresetInstallChecks() {
         }
     }
     {
+        // #470：前置只有项目号时问名字；失败项结构化（哪个模组、哪一版、缺哪个前置、
+        // 这个前置支持哪些加载器），总括句只留在 `problem` 里、不占失败项那几格。
+        QTcpServer titleServer;
+        check(titleServer.listen(QHostAddress::LocalHost, 0), "structured failure fixture listens");
+        if (titleServer.isListening()) {
+            int projectQueries = 0;
+            const auto release = [](const QString &id, const QString &project, const QString &number,
+                                    const QStringList &games, const QStringList &loaders,
+                                    const QJsonArray &dependencies, const QString &filename) {
+                return QJsonObject{{"id", id}, {"project_id", project}, {"version_number", number},
+                    {"game_versions", QJsonArray::fromStringList(games)},
+                    {"loaders", QJsonArray::fromStringList(loaders)}, {"dependencies", dependencies},
+                    {"files", QJsonArray{QJsonObject{{"url", "http://127.0.0.1:1/" + filename},
+                        {"filename", filename}, {"size", 1}, {"primary", true},
+                        {"hashes", QJsonObject{{"sha1", QString(40, QLatin1Char('a'))}}}}}}};
+            };
+            QObject::connect(&titleServer, &QTcpServer::newConnection, &titleServer, [&] {
+                while (auto *socket = titleServer.nextPendingConnection()) {
+                    QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                        const QByteArray request = socket->property("request").toByteArray() + socket->readAll();
+                        socket->setProperty("request", request);
+                        if (!request.contains("\r\n\r\n") || socket->property("served").toBool()) return;
+                        socket->setProperty("served", true);
+                        const QByteArray line = request.left(request.indexOf("\r\n"));
+                        QByteArray body = "[]";
+                        if (line.startsWith("GET /projects?")) {
+                            ++projectQueries;
+                            body = R"([{"id":"main","title":"主模组"},{"id":"dep","title":"前置乙"}])";
+                        } else if (line.contains("/project/main/version")) {
+                            body = QJsonDocument(QJsonArray{release(
+                                QStringLiteral("main-version"), QStringLiteral("main"), QStringLiteral("2.0"),
+                                {QStringLiteral("1.20.1")}, {QStringLiteral("fabric")},
+                                QJsonArray{QJsonObject{{"project_id", "dep"},
+                                                       {"dependency_type", "required"}}},
+                                QStringLiteral("main.jar"))}).toJson(QJsonDocument::Compact);
+                        } else if (line.contains("/project/dep/version")) {
+                            body = QJsonDocument(QJsonArray{release(
+                                QStringLiteral("dep-version"), QStringLiteral("dep"), QStringLiteral("1.0"),
+                                {QStringLiteral("1.19.4")}, {QStringLiteral("forge"), QStringLiteral("neoforge")},
+                                QJsonArray{}, QStringLiteral("dep.jar"))}).toJson(QJsonDocument::Compact);
+                        }
+                        socket->write("HTTP/1.1 200 Fixture\r\nContent-Length: " + QByteArray::number(body.size())
+                                      + "\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + body);
+                        socket->disconnectFromHost();
+                    });
+                    QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                }
+            });
+            const QString root = scratch.filePath(QStringLiteral("structured-failure"));
+            QDir().mkpath(root);
+            ResourceStore store;
+            store.setModrinthApiBaseOverride(QStringLiteral("http://127.0.0.1:%1").arg(titleServer.serverPort()));
+            auto *task = new Presets::PresetModInstaller(&store, &store);
+            Presets::ModReference main;
+            main.platform = QStringLiteral("modrinth");
+            main.projectId = QStringLiteral("main");
+            Presets::PresetModInstaller::Result result;
+            bool completed = false;
+            QEventLoop loop;
+            QTimer deadline;
+            deadline.setSingleShot(true);
+            QPointer<Presets::PresetModInstaller> guard(task);
+            QObject::connect(&deadline, &QTimer::timeout, &loop, [guard] { if (guard) guard->cancel(); });
+            deadline.start(8000);
+            task->start({main}, root, QStringLiteral("1.20.1"), QStringLiteral("fabric"), {},
+                        [] { return false; },
+                        [&](const Presets::PresetModInstaller::Result &value) {
+                            result = value; completed = true; loop.quit();
+                        });
+            if (!completed) loop.exec();
+            deadline.stop();
+            check(completed && !result.ok, "structured failure fixture reports an explicit failure",
+                  result.problem);
+            check(projectQueries == 1, "root and dependency titles are asked in one batched request",
+                  QString::number(projectQueries));
+            const auto summaryInEntries = std::any_of(
+                result.failures.cbegin(), result.failures.cend(),
+                [&](const Presets::PresetModInstaller::FailureItem &item) {
+                    return !result.problem.isEmpty() && item.problem == result.problem;
+                });
+            check(!result.problem.isEmpty() && !summaryInEntries,
+                  "the summary sentence stays out of the failure entries");
+            const auto find = [&](const QString &key) {
+                for (const auto &item : result.failures)
+                    if (item.projectKey == key) return item;
+                return Presets::PresetModInstaller::FailureItem{};
+            };
+            const auto dependency = find(QStringLiteral("modrinth:dep"));
+            check(dependency.title == QStringLiteral("前置乙")
+                      && dependency.loaders.contains(QStringLiteral("forge"))
+                      && dependency.loaders.contains(QStringLiteral("neoforge"))
+                      && dependency.problem.contains(QStringLiteral("1.19.4")),
+                  "★ failed dependency names the mod and lists the loaders it supports",
+                  dependency.title + QStringLiteral(" / ") + dependency.problem);
+            const auto parent = find(QStringLiteral("modrinth:main"));
+            check(parent.versionId == QStringLiteral("main-version")
+                      && parent.versionNumber == QStringLiteral("2.0")
+                      && parent.dependencies.size() == 1
+                      && parent.dependencies.first().title == QStringLiteral("前置乙")
+                      && !parent.dependencies.first().resolved,
+                  "★★ parent entry carries the chosen release and its unresolved dependency",
+                  parent.versionId + QStringLiteral(" / ") + QString::number(parent.dependencies.size()));
+        }
+    }
+    {
         QImage image(16, 16, QImage::Format_RGB32);
         image.fill(Qt::green);
         QByteArray png;

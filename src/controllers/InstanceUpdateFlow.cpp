@@ -55,6 +55,9 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -86,6 +89,92 @@ QString handoffFailureText(const OperationReport::Report &report) {
     return AgentDiagnosticProjection::scrubLogText(
                AgentRedaction::redact(report.failureText()).text)
         .left(2000);
+}
+
+/// 报告条目的路径只接受「相对、`/` 分隔、没有 `..`」的形状（`OperationReport::fromJson` 的判据）。
+/// 平台给的文件名 / 项目键先过这一遍，认不出来的字符换成 `_`，整段认不出就回空串。
+QString modEntrySegment(QString text) {
+    text = QFileInfo(text).fileName();
+    QString out;
+    out.reserve(text.size());
+    for (const QChar ch : text) {
+        // 空格是合法路径字符，照留；换行 / 制表符这类控制字符会打乱原因报告的排版，换掉。
+        out.append(ch == u'\\' || ch == u'/' || ch == u':'
+                           || ch.category() == QChar::Other_Control
+                       ? QChar(QLatin1Char('_'))
+                       : ch);
+    }
+    while (out.startsWith(QLatin1Char('.'))) out.remove(0, 1);
+    return out.size() > 200 ? out.left(200) : out;
+}
+
+/// 条目路径：有文件名就 `mods/<文件名>`，没有（没选中发行版）就用项目键。
+QString modEntryPath(const QString &filename, const QString &projectKey) {
+    const QString file = modEntrySegment(filename);
+    if (!file.isEmpty()) return QStringLiteral("mods/") + file;
+    QString key = projectKey;
+    key.replace(QLatin1Char(':'), QLatin1Char('-'));
+    const QString segment = modEntrySegment(key);
+    return segment.isEmpty() ? QStringLiteral("unknown") : segment;
+}
+
+/// 一条失败项 → 报告条目：哪个模组、哪一版、缺哪个前置、这个前置支持哪些加载器。
+/// 人读的那几行在 `reason`，机器读的那几格在 `detail`（`operations.report` 原样带给智能体）。
+OperationReport::Entry modFailureEntry(const Presets::PresetModInstaller::FailureItem &item) {
+    OperationReport::Entry entry;
+    entry.path = modEntryPath(item.filename, item.projectKey);
+    entry.state = OperationReport::EntryState::Failed;
+    QStringList lines;
+    lines.append(item.projectKey.isEmpty()
+                     ? QObject::tr("%1：%2").arg(item.title, item.problem)
+                     : QObject::tr("%1（%2）：%3").arg(item.title, item.projectKey, item.problem));
+    QStringList facts;
+    if (!item.versionId.isEmpty()) {
+        facts.append(item.versionNumber.isEmpty()
+                         ? QObject::tr("发行版 %1").arg(item.versionId)
+                         : QObject::tr("发行版 %1（版本号 %2）").arg(item.versionId, item.versionNumber));
+    }
+    if (!item.filename.isEmpty()) facts.append(QObject::tr("文件 %1").arg(item.filename));
+    if (!item.loaders.isEmpty()) {
+        facts.append(QObject::tr("支持加载器 %1").arg(item.loaders.join(QObject::tr("、"))));
+    }
+    if (!facts.isEmpty()) lines.append(facts.join(QObject::tr("；")));
+    QJsonArray dependencies;
+    for (const auto &dependency : item.dependencies) {
+        lines.append(QObject::tr("前置 %1（%2）：%3；支持加载器：%4")
+                         .arg(dependency.title, dependency.projectKey,
+                              dependency.resolved ? QObject::tr("已解决") : QObject::tr("未解决"),
+                              dependency.loaders.isEmpty()
+                                  ? QObject::tr("平台未返回发行版")
+                                  : dependency.loaders.join(QObject::tr("、"))));
+        dependencies.append(QJsonObject{{QStringLiteral("project"), dependency.projectKey},
+                                        {QStringLiteral("title"), dependency.title},
+                                        {QStringLiteral("loaders"),
+                                         QJsonArray::fromStringList(dependency.loaders)},
+                                        {QStringLiteral("resolved"), dependency.resolved}});
+    }
+    lines.append(item.details);
+    entry.reason = lines.join(QLatin1Char('\n'));
+    entry.detail = QJsonObject{{QStringLiteral("project"), item.projectKey},
+                               {QStringLiteral("title"), item.title},
+                               {QStringLiteral("filename"), item.filename},
+                               {QStringLiteral("versionId"), item.versionId},
+                               {QStringLiteral("versionNumber"), item.versionNumber},
+                               {QStringLiteral("status"), item.statusText},
+                               {QStringLiteral("fromDependency"), item.fromDependency},
+                               {QStringLiteral("loaders"), QJsonArray::fromStringList(item.loaders)},
+                               {QStringLiteral("dependencies"), dependencies}};
+    return entry;
+}
+
+/// 只知道项目键的那两条路（预览与下载不一致、平台上没拿到文件）。
+OperationReport::Entry modProjectEntry(const QString &projectKey, const QString &problem) {
+    OperationReport::Entry entry;
+    entry.path = modEntryPath(QString(), projectKey);
+    entry.state = OperationReport::EntryState::Failed;
+    entry.reason = projectKey.isEmpty() ? problem : QObject::tr("%1：%2").arg(projectKey, problem);
+    entry.detail = QJsonObject{{QStringLiteral("project"), projectKey}};
+    return entry;
 }
 
 class ExecutionStepDelegate final : public QStyledItemDelegate {
@@ -1349,8 +1438,13 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                              if (state->parent != 0) owner->clearUpdateFlowCancel(state->parent);
                              // 失败（含取消、必要前置失败、下载/校验失败）：写统一报告 +
                              // 原因报告，整趟回滚（此时盘上还没有任何实例改动）。
+                             //
+                             // 条目只放**真正的失败项**（`entries`），总括句与备注留在
+                             // `failureReason`；三个计数按同一条口径（实际失败行）写，
+                             // 不再出现「失败 3、未完成 31」这种对不上的两句。
                              const auto failReplacement = [&](const QString &why,
-                                                              const QStringList &details,
+                                                              const QList<OperationReport::Entry> &entries,
+                                                              const QStringList &notes,
                                                               bool cancelled = false) {
                                  if (!state->modStageDir.isEmpty()) {
                                      removeTreeWithoutFollowingLinks(state->modStageDir);
@@ -1366,21 +1460,18 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                  report.sourceRoot = AppPaths::versionDir(state->source);
                                  report.stagingDir.clear();
                                  report.conflictPolicy = OperationReport::ConflictPolicy::SkipExisting;
-                                 report.totalFiles = qMax(1, references.size());
-                                 report.failedFiles = qMax(1, details.size());
+                                 report.totalFiles = static_cast<int>(entries.size());
+                                 report.failedFiles = static_cast<int>(entries.size());
                                  report.complete = false;
-                                 report.failureReason = why;
+                                 report.failureReason = notes.isEmpty()
+                                     ? why
+                                     : (QStringList{why} + notes).join(QLatin1Char('\n'));
                                  report.startedAt = QDateTime::currentDateTime();
                                  report.updatedAt = report.startedAt;
                                  report.context = QJsonObject{
                                      {QStringLiteral("dataRoot"), AppPaths::launcherGameDataDir()},
                                      {QStringLiteral("instanceId"), state->source}};
-                                 int index = 0;
-                                 for (const QString &line : details.isEmpty() ? QStringList{why} : details) {
-                                     report.entries.append(OperationReport::Entry{
-                                         QObject::tr("适配替换 %1").arg(++index), 0,
-                                         OperationReport::EntryState::Failed, line});
-                                 }
+                                 report.entries = entries;
                                  // 下一步点名到模组（#469）：计划里哪几行解不开，就写那几行。
                                  const QString nextStep = UpgradeModPreflight::nextStepText(
                                      UpgradeModPreflight::judge(result.plan, replaceFiles, replaceInfo).blocked);
@@ -1392,15 +1483,19 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                  if (OperationReport::saveReport(path, report, &saveProblem)) {
                                      failurePath = OperationReport::writeFailureText(path, report);
                                  }
-                                 QString text = why;
-                                 if (!details.isEmpty()) {
+                                 QString text = report.failureReason;
+                                 if (!entries.isEmpty()) {
                                      text += QObject::tr("\n\n目标：Minecraft %1 / %2 %3")
                                                  .arg(state->game, state->loader, state->loaderVersion);
                                      constexpr qsizetype detailLimit = 8;
-                                     text += QStringLiteral("\n• ") + details.mid(0, detailLimit).join(QStringLiteral("\n• "));
-                                     if (details.size() > detailLimit)
+                                     QStringList bullets;
+                                     for (const OperationReport::Entry &entry : entries) {
+                                         bullets.append(entry.reason.section(QLatin1Char('\n'), 0, 0));
+                                     }
+                                     text += QStringLiteral("\n• ") + bullets.mid(0, detailLimit).join(QStringLiteral("\n• "));
+                                     if (bullets.size() > detailLimit)
                                          text += QObject::tr("\n…（还有 %1 项）")
-                                                     .arg(details.size() - detailLimit);
+                                                     .arg(bullets.size() - detailLimit);
                                  }
                                  if (!nextStep.isEmpty()) text += QLatin1Char('\n') + nextStep;
                                  if (!failurePath.isEmpty()) {
@@ -1436,13 +1531,24 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                              if (result.cancelled) {
                                  failReplacement(QObject::tr("已取消下载适配模组；整个更新流程未执行，"
                                                              "源实例未作任何改动。"),
-                                                 {}, true);
+                                                 {}, {}, true);
                                  return;
                              }
                              if (!result.ok) {
+                                 QList<OperationReport::Entry> entries;
+                                 for (const auto &item : result.failures) {
+                                     entries.append(modFailureEntry(item));
+                                 }
+                                 QStringList notes;
+                                 if (!entries.isEmpty()) {
+                                     notes.append(QObject::tr("本次计划替换 %1 个模组；未解决 %2 项（逐条见下），其余未执行。")
+                                                      .arg(references.size())
+                                                      .arg(entries.size()));
+                                 }
+                                 notes += result.notes;
                                  failReplacement(QObject::tr("模组适配下载或必要前置失败；"
                                                              "整个更新流程已回滚，源实例未作任何改动。"),
-                                                 result.lines);
+                                                 entries, notes);
                                  return;
                              }
                              // 成功路径也留痕：被按目标加载器筛掉的前置（哪一条、为什么筛）
@@ -1454,7 +1560,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                              if (!audit.open(QIODevice::ReadOnly) || audit.size() > 8 * 1024 * 1024) {
                                  failReplacement(QObject::tr("无法读取适配模组的下载清单，"
                                                              "整个更新流程未执行。"),
-                                                 {});
+                                                 {}, {});
                                  return;
                              }
                              const auto auditObject = QJsonDocument::fromJson(audit.readAll()).object();
@@ -1496,7 +1602,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                                          "更新已完整回滚，请重新检查配置后重试。")
                                                  .arg(info.value(QStringLiteral("versionId")).toString(),
                                                       versionId),
-                                             {QObject::tr("项目 %1：预览与下载结果不一致").arg(project)});
+                                             {modProjectEntry(project, QObject::tr("预览与下载结果不一致"))}, {});
                                          return;
                                      }
                                      seenProjects.insert(project);
@@ -1551,14 +1657,14 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                      failReplacement(
                                          QObject::tr("未从平台获取到「%1」的适配文件；整个更新流程已回滚。")
                                              .arg(it.value().value(QStringLiteral("title")).toString()),
-                                         {QObject::tr("项目 %1 无可下载的适配文件").arg(it.key())});
+                                         {modProjectEntry(it.key(), QObject::tr("无可下载的适配文件"))}, {});
                                      return;
                                  }
                              }
                              if (replacements.isEmpty()) {
                                  failReplacement(QObject::tr("适配下载已完成，但无可用文件；"
                                                              "整个更新流程未执行。"),
-                                                 {});
+                                                 {}, {});
                                  return;
                              }
                              state->replacementReportId = reportId;
