@@ -8,6 +8,7 @@
 #include "PresetWriteLock.hpp"
 #include "PresetCompatibility.hpp"
 #include "download/DownloadManager.hpp"
+#include "download/ModDependencies.hpp"
 #include "download/ResourceStore.hpp"
 #include <QDir>
 #include <QFile>
@@ -147,12 +148,26 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
     }
     if (!m_store) m_store = new ResourceStore(this);
     m_store->setCurseForgeApiKey(apiKey);
+    connect(m_store, &ResourceStore::projectsFinished, this,
+        [this](const QString &key, const QList<ResourceCatalog::Hit> &hits, const QString &) {
+            if (m_done || key != m_waiting) return;
+            m_waiting.clear();
+            // 名字取不到**不算失败**（作者删了项目、号本来就不对、接口没回这一条）：
+            // 那一行退成项目号，安装照旧往前走。
+            for (const auto &hit : hits) {
+                const QString title = hit.title.trimmed();
+                const QString id = hit.projectId.trimmed();
+                if (id.isEmpty() || title.isEmpty()) continue;
+                m_titles.insert(m_titlePlatform + QLatin1Char(':') + id, title);
+            }
+            QTimer::singleShot(0, this, [this] { resolveNext(); });
+        });
     connect(m_store, &ResourceStore::modrinthFilesFinished, this,
         [this](const QString &key, const QHash<QString, QString> &projects,
                const QHash<QString, ResourceCatalog::VersionEntry> &versions, const QString &problem) {
             if (m_done || key != m_waiting) return;
             m_waiting.clear();
-            if (!problem.isEmpty()) m_result.lines.append(tr("部分已安装模组身份未确认：%1").arg(problem));
+            if (!problem.isEmpty()) note(tr("部分已安装模组身份未确认：%1").arg(problem));
             for (auto &file : m_inventory.files) {
                 const QString sha = file.sha1.toLower();
                 if (!projects.contains(sha) || !versions.contains(sha)) continue;
@@ -163,7 +178,7 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
                     || (!file.versionId.isEmpty() && file.versionId != version.id))) {
                     m_hashIdentityConflicts.insert(file.projectKey);
                     m_hashIdentityConflicts.insert(projectKey);
-                    m_result.lines.append(tr("文件身份反查与已有记录不一致，未自动改写：%1").arg(QFileInfo(file.path).fileName()));
+                    note(tr("文件身份反查与已有记录不一致，未自动改写：%1").arg(QFileInfo(file.path).fileName()));
                     continue;
                 }
                 file.projectKey = projectKey;
@@ -179,7 +194,7 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
             const QString releaseId = key.section(QLatin1Char(':'), 2);
             m_waiting.clear();
             if (!problem.isEmpty()) {
-                m_result.lines.append(tr("无法确认前置发行版 %1：%2").arg(releaseId, problem));
+                note(tr("无法确认前置发行版 %1：%2").arg(releaseId, problem));
             } else {
                 const QString projectKey = platform + QLatin1Char(':') + project;
                 if (!m_answers.contains(projectKey) && m_answers.size() >= 256) {
@@ -234,16 +249,17 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
             const QString platform = key.mid(QStringLiteral("preset-projects:").size());
             m_waiting.clear();
             if (!problem.isEmpty()) {
-                m_result.lines.append(tr("部分前置项目的加载器声明未确认：%1").arg(problem));
+                // 与 480 那条名字问询同一口径：备注既进 `lines` 也进 `notes`（写报告时进 failureReason）。
+                note(tr("部分前置项目的加载器声明未确认：%1").arg(problem));
             }
             for (const ResourceCatalog::Hit &hit : hits) {
                 if (hit.projectId.isEmpty()) continue;
                 const QString projectKey = platform + QLatin1Char(':') + hit.projectId;
                 m_projectLoaders.insert(projectKey, hit.loaders());
                 const QString title = hit.title.trimmed();
-                if (!title.isEmpty() && !m_request.dependencyTitles.contains(projectKey)) {
-                    m_request.dependencyTitles.insert(projectKey, title);
-                }
+                // 名字写进 `m_titles`（#470 那张表）：`resolveNext()` 每趟都会重填
+                // `m_request.dependencyTitles`，直接写请求里会被下一次重填抹掉。
+                if (!title.isEmpty() && !m_titles.contains(projectKey)) m_titles.insert(projectKey, title);
             }
             QTimer::singleShot(0, this, [this] { resolveNext(); });
         });
@@ -402,6 +418,9 @@ void PresetModInstaller::resolveNext() {
     if (m_done || m_reviewPending) return;
     if (m_planCurrent && !m_planCurrent()) { finish(tr("所选预设内容已变化，请重新预览和确认；未继续应用。")); return; }
     if (m_running && m_running()) { finish(tr("游戏正在运行，已停止应用模组预设。")); return; }
+    // 平台给的名字先落进答复里：根引用和展开出来的前置都靠它显示标题（取不到才退项目号）。
+    for (auto it = m_answers.begin(); it != m_answers.end(); ++it)
+        if (it->title.trimmed().isEmpty() && m_titles.contains(it.key())) it->title = m_titles.value(it.key());
     // Recalculate dependency closure after each answer. Only one platform request is in flight.
     for (auto &input : m_request.references) {
         const auto reference = input.reference;
@@ -411,6 +430,11 @@ void PresetModInstaller::resolveNext() {
     m_request.dependencyAnswers.clear();
     for (auto it = m_answers.cbegin(); it != m_answers.cend(); ++it) {
         if (it->queried && !it->queryFailed) m_request.dependencyAnswers[it.key()] = it->versions;
+    }
+    // 前置的名字（`ModInstallRequest::dependencyTitles`）—— 计划器展开依赖时拿它给前置行起名。
+    m_request.dependencyTitles.clear();
+    for (auto it = m_answers.cbegin(); it != m_answers.cend(); ++it) {
+        if (!it->title.trimmed().isEmpty()) m_request.dependencyTitles.insert(it.key(), it->title.trimmed());
     }
     m_request.dependencyProjectLoaders = m_projectLoaders;
     updateInstalledIdentities();
@@ -456,6 +480,7 @@ void PresetModInstaller::resolveNext() {
     // 所有答复都到手之后、终态计划之前：多加载器（universal）发行版声明的必要前置，
     // 还不知道项目自己声明的加载器的先问一次（问过一次就不再问）。
     if (queryProjectLoaders()) return;
+    if (queryProjectTitles()) return;
     // 身份反查结束后再将未确认的项目交给计划器，预览和实际下载使用同一份计划。
     auto finalRequest = m_request;
     finalRequest.ambiguousInstalledKeys = m_ambiguousInstalledProjects | m_duplicateInstalled;
@@ -535,7 +560,7 @@ void PresetModInstaller::prepareDownloads() {
     for (const auto &row : m_plan.rows)
         if (row.isFailure()) m_result.lines.append(row.title + QCoreApplication::translate("PresetModInstaller", "：") + row.problem);
     const int unidentified = static_cast<int>(m_inventory.files.size() - m_identifiedFiles.size());
-    if (unidentified > 0) m_result.lines.append(tr("%1 个启用模组的项目身份尚未确认，未将其视为前置已满足。") .arg(unidentified));
+    if (unidentified > 0) note(tr("%1 个启用模组的项目身份尚未确认，未将其视为前置已满足。") .arg(unidentified));
     m_result.optionalFailures = m_plan.optionalFailures();
     if (!m_plan.ok) { finish(tr("必要模组或前置缺失、未知或冲突；未写入模组文件。")); return; }
     const auto selected = m_plan.downloads();
@@ -549,6 +574,7 @@ void PresetModInstaller::prepareDownloads() {
                 const bool pinnedMatch = m_request.installedVersionIds.value(dependencyKey) == dependency.versionId ||
                     (index >= 0 && selected.at(index).version.id == dependency.versionId);
                 if (!pinnedMatch) {
+                    addStageFailure(row, tr("要求精确前置版本，当前解析结果不满足，未写入模组。"));
                     finish(tr("模组「%1」要求精确前置版本，当前解析结果不满足，未写入模组。") .arg(row.title)); return;
                 }
             }
@@ -571,6 +597,41 @@ void PresetModInstaller::prepareDownloads() {
     for (int i = 0; i < selected.size(); ++i) visit(i);
     m_downloadRows = ordered;
     download();
+}
+
+void PresetModInstaller::note(const QString &text) {
+    m_result.lines.append(text);
+    m_result.notes.append(text);
+}
+
+bool PresetModInstaller::queryProjectTitles() {
+    if (!m_store) return false;
+    // 只问「现在只拿得到项目号」的那些：已经有名字（平台给过、预设里带过）的行不必再发一发。
+    QHash<QString, QStringList> idsBySource;
+    for (const auto &row : m_plan.rows) {
+        if (row.key.isEmpty() || m_titleAsked.contains(row.key) || m_titles.contains(row.key)) continue;
+        const QString projectId = row.key.section(QLatin1Char(':'), 1);
+        if (projectId.isEmpty() || (!row.title.trimmed().isEmpty() && row.title != projectId)) continue;
+        ResourceCatalog::Source source;
+        if (!ResourceCatalog::sourceFromKey(row.key.section(QLatin1Char(':'), 0, 0), &source)) continue;
+        idsBySource[ResourceCatalog::sourceKey(source)].append(projectId);
+    }
+    for (auto it = idsBySource.cbegin(); it != idsBySource.cend(); ++it) {
+        QStringList ids = it.value();
+        ids.removeDuplicates();
+        ResourceCatalog::Source source;
+        // 名字只是报告与预览里的显示层：超上限就少问几条，不因此把这一趟拦下来。
+        if (ids.isEmpty() || m_titleAsked.size() + ids.size() > 256
+            || !ResourceCatalog::sourceFromKey(it.key(), &source)) {
+            continue;
+        }
+        for (const QString &id : ids) m_titleAsked.insert(it.key() + QLatin1Char(':') + id);
+        m_titlePlatform = it.key();
+        m_waiting = ModDependencies::projectsKeyFor(QStringLiteral("preset-mods"), ids, source);
+        m_store->fetchProjects(m_waiting, ids, source);
+        return true;
+    }
+    return false;
 }
 
 bool PresetModInstaller::queryProjectLoaders() {
@@ -611,6 +672,77 @@ bool PresetModInstaller::queryProjectLoaders() {
         return true;
     }
     return false;
+}
+
+QStringList PresetModInstaller::supportedLoaders(const QString &key) const {
+    QStringList out;
+    const auto answer = m_answers.constFind(key);
+    if (answer == m_answers.cend()) return out;
+    for (const auto &version : answer->versions)
+        for (const QString &loader : version.loaders) {
+            const QString trimmed = loader.trimmed();
+            if (trimmed.isEmpty() || out.contains(trimmed, Qt::CaseInsensitive)) continue;
+            out.append(trimmed);
+        }
+    return out;
+}
+
+QString PresetModInstaller::knownTitle(const QString &key, const QString &fallback) const {
+    const auto answer = m_answers.constFind(key);
+    if (answer != m_answers.cend() && !answer->title.trimmed().isEmpty()) return answer->title.trimmed();
+    const auto title = m_titles.constFind(key);
+    if (title != m_titles.cend() && !title->isEmpty()) return *title;
+    return fallback;
+}
+
+PresetModInstaller::FailureItem PresetModInstaller::describeFailure(
+    const ModInstallRow &row, const QSet<QString> &resolved) const {
+    FailureItem item;
+    item.projectKey = row.key;
+    const QString projectId = row.key.section(QLatin1Char(':'), 1);
+    item.title = row.title.trimmed().isEmpty() ? projectId : row.title.trimmed();
+    item.filename = row.file.filename;
+    item.versionId = row.version.id;
+    item.versionNumber = row.version.versionNumber;
+    item.statusText = modInstallStatusText(row.status);
+    item.problem = row.problem;
+    item.details = row.details;
+    item.fromDependency = row.fromDependency;
+    item.loaders = supportedLoaders(row.key);
+    const QString platform = row.key.section(QLatin1Char(':'), 0, 0);
+    int omitted = 0;
+    for (const auto &dependency : row.version.dependencies) {
+        if (!dependency.required() || dependency.projectId.trimmed().isEmpty()) continue;
+        if (item.dependencies.size() >= 32) { ++omitted; continue; }
+        DependencyNote one;
+        one.projectKey = platform + QLatin1Char(':') + dependency.projectId.trimmed();
+        one.title = knownTitle(one.projectKey, dependency.projectId.trimmed());
+        one.loaders = supportedLoaders(one.projectKey);
+        one.resolved = resolved.contains(one.projectKey);
+        item.dependencies.append(one);
+    }
+    if (omitted > 0) item.details.append(tr("…（还有 %1 个必要前置未列出）").arg(omitted));
+    return item;
+}
+
+void PresetModInstaller::addStageFailure(const ModInstallRow &row, const QString &problem) {
+    QSet<QString> resolved;
+    for (const auto &one : m_plan.rows)
+        if (!one.isFailure() && !one.key.isEmpty()) resolved.insert(one.key);
+    FailureItem item = describeFailure(row, resolved);
+    item.statusText = tr("下载或部署失败");
+    item.problem = problem;
+    m_stageFailures.append(item);
+}
+
+void PresetModInstaller::collectFailures() {
+    QSet<QString> resolved;
+    for (const auto &row : m_plan.rows)
+        if (!row.isFailure() && !row.key.isEmpty()) resolved.insert(row.key);
+    m_result.failures.clear();
+    for (const auto &row : m_plan.rows)
+        if (row.isFailure()) m_result.failures.append(describeFailure(row, resolved));
+    m_result.failures.append(m_stageFailures);
 }
 
 bool PresetModInstaller::queryUnidentifiedFiles() {
@@ -681,6 +813,9 @@ void PresetModInstaller::commit() {
         if (verified.ok && !verified.unverified) {
             m_fileStates[row.key] = QStringLiteral("downloaded");
         } else if (row.required) {
+            addStageFailure(row, verified.problem.isEmpty()
+                ? tr("未通过下载校验（大小或 SHA-1 对不上），未写入模组文件。")
+                : tr("未通过下载校验：%1").arg(verified.problem));
             finish(tr("必要模组「%1」未通过下载校验，未写入模组文件。保存文件名或校验信息也可能无效。").arg(row.title)); return;
         } else {
             skipOptional.insert(row.key);
@@ -689,7 +824,7 @@ void PresetModInstaller::commit() {
     skipOptional = failingParents(rows, skipOptional);
     if (!skipOptional.isEmpty()) {
         m_result.optionalFailures += skipOptional.size();
-        m_result.lines.append(tr("可选文件下载失败，跳过对应模组及依赖它的父项：%1；其他独立项继续。")
+        note(tr("可选文件下载失败，跳过对应模组及依赖它的父项：%1；其他独立项继续。")
             .arg(QStringList(skipOptional.values()).join(QCoreApplication::translate("PresetModInstaller", "、"))));
     }
     if ((m_running && m_running()) || redirected(m_root) ||
@@ -708,12 +843,14 @@ void PresetModInstaller::commit() {
         if (skipOptional.contains(row.key)) continue;
         const QString name = row.file.filename.toCaseFolded();
         if (names.contains(name) && names.value(name) != row.file.sha1.toLower()) {
+            addStageFailure(row, tr("多个模组使用相同文件名但内容不同，未写入。"));
             finish(tr("多个模组使用相同文件名但内容不同，未写入：%1").arg(row.file.filename)); return;
         }
         names.insert(name, row.file.sha1.toLower());
         const auto target = mods.filePath(row.file.filename);
         if (QFileInfo(target).isSymLink() ||
             (QFileInfo::exists(target) && !verifyDownloadedFile(target, row.file.size, row.file.sha1).ok)) {
+            addStageFailure(row, tr("目标里已有同名模组且内容不同，未覆盖。"));
             finish(tr("同名模组已存在且内容不同，未覆盖：%1").arg(row.file.filename)); return;
         }
     }
@@ -780,7 +917,7 @@ bool PresetModInstaller::saveExecutionRecord() {
         if (bytes.size() > 8 * 1024 * 1024 || QFileInfo(path).isSymLink() || !record.open(QIODevice::WriteOnly) ||
             record.write(bytes) != bytes.size() || !record.commit()) {
             m_result.ok = false;
-            m_result.lines.append(tr("预设执行记录保存失败；请保留本次任务报告。"));
+            note(tr("预设执行记录保存失败；请保留本次任务报告。"));
             return false;
         }
     }
@@ -807,9 +944,11 @@ void PresetModInstaller::finish(const QString &problem) {
                                       filtered.title, filtered.reason);
         if (!m_result.lines.contains(line)) m_result.lines.append(line);
     }
-    if (!problem.isEmpty()) { m_result.ok = false; m_result.lines.prepend(problem); }
+    if (!problem.isEmpty()) { m_result.ok = false; m_result.lines.prepend(problem); m_result.problem = problem; }
     if (!problem.isEmpty() && m_result.installed > 0)
-        m_result.lines.append(tr("失败前已写入 %1 个模组；基础实例和已写入文件保留。").arg(m_result.installed));
+        note(tr("失败前已写入 %1 个模组；基础实例和已写入文件保留。").arg(m_result.installed));
+    // 总括句留在 `problem` 里，不占失败项那几格；逐条失败项在这里按计划行与阶段点名收齐。
+    collectFailures();
     if (m_download && (m_result.cancelled || m_download->isBusy())) m_download->cancelBatch();
     saveExecutionRecord();
     m_writeLock.reset();

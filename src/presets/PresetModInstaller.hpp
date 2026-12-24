@@ -23,12 +23,40 @@ namespace Presets {
 // One installation operation owns its requests and staging files. No nested event loop.
 class PresetModInstaller : public QObject {
 public:
+    /// 一条失败项的「前置」那一格：报告要能直接回答「缺哪个前置、这个前置支持哪些加载器」。
+    struct DependencyNote {
+        QString projectKey;   ///< `平台:项目号`
+        QString title;        ///< 前置标题；平台没给名字时退成项目号
+        QStringList loaders;  ///< 这个前置在平台上支持哪些加载器（答复里所有发行版的并集）
+        bool resolved = false; ///< 这一趟里是否已经解决
+    };
+    /// 一条失败项（给调用方写报告条目用）：哪个模组、哪一版、缺哪个前置。
+    struct FailureItem {
+        QString projectKey;     ///< `平台:项目号`
+        QString title;          ///< 模组标题
+        QString filename;       ///< 计划里的文件名（没选中发行版时为空）
+        QString versionId;      ///< 选中的发行版 ID
+        QString versionNumber;  ///< 选中的发行版版本号
+        QString statusText;     ///< 状态一句（缺失 / 暂无法确认 / 不兼容 …）
+        QString problem;        ///< 一句人话（原样能显示）
+        QStringList details;    ///< 逐条补充
+        QStringList loaders;    ///< 这一项自己在平台上支持哪些加载器
+        QList<DependencyNote> dependencies; ///< 这一版声明的必要前置
+        bool fromDependency = false;         ///< 这一行是不是从别处的前置展开出来的
+    };
     struct Result {
         bool ok = false;
         bool cancelled = false;
         int installed = 0;
         int optionalFailures = 0;
         QStringList lines;
+        /// 这一趟为什么没成（**总括句**）。调用方写报告时放 `failureReason`；它不对应任何一条
+        /// 模组，不占失败项那几格。
+        QString problem;
+        /// 逐条失败项（结构化）。`lines` 里那几行文字照旧给界面看，这一份给报告。
+        QList<FailureItem> failures;
+        /// 不属于某一条模组的备注（身份反查、记录保存之类），同总括句一起进 `failureReason`。
+        QStringList notes;
         /// 这一趟真正落进目标 `mods/` 的模组：项目键（`平台:项目号`）→ 文件名。
         ///
         /// 只记**下载并提交成功**（含目标里已有内容相同的那一份）的行，不记
@@ -65,6 +93,14 @@ private:
     void readInventory(bool beforeCommit = false);
     void updateInstalledIdentities();
     bool queryUnidentifiedFiles();
+    /// 计划里还有哪些项目只有项目号、没有名字；发一发 `fetchProjects` 问名字。发出去回 true。
+    bool queryProjectTitles();
+    void note(const QString &text);
+    void collectFailures();
+    void addStageFailure(const ModInstallRow &row, const QString &problem);
+    FailureItem describeFailure(const ModInstallRow &row, const QSet<QString> &unresolved) const;
+    QStringList supportedLoaders(const QString &key) const;
+    QString knownTitle(const QString &key, const QString &fallback) const;
     bool queryProjectLoaders();
     void resolveNext();
     void reviewPlan();
@@ -82,6 +118,14 @@ private:
     ModInstallPlan m_plan;
     QList<ModInstallRow> m_downloadRows;
     QHash<QString, ModResolveInput> m_answers;
+    /// 平台给的项目名（键 = `平台:项目号`）。`ModInstallRequest::dependencyTitles` 从这里填。
+    QHash<QString, QString> m_titles;
+    /// 已经问过名字的项目键（问不到就不再问，免得同一趟里来回转）。
+    QSet<QString> m_titleAsked;
+    /// 正在等的那一发名字问的是哪个平台（回包按它拼项目键）。
+    QString m_titlePlatform;
+    /// 下载 / 部署阶段单独点名的失败（计划里那些行当时还没失败）。
+    QList<FailureItem> m_stageFailures;
     /// 前置项目自己声明的加载器（键 = `平台:项目号`）与已经问过的那批。
     QHash<QString, QStringList> m_projectLoaders;
     QSet<QString> m_projectLoaderLookups;
