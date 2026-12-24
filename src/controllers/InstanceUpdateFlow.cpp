@@ -41,12 +41,14 @@
 #include "controllers/UpgradeAssessment.hpp"
 #include "manage/FolderManager.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/BackupFiles.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
 #include <QComboBox>
 #include <QCompleter>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -277,6 +279,23 @@ public:
     }
 };
 
+/// 原地升级的磁盘需求（完整快照 + 校验时解开的副本）。确认页那个标签每 300 ms 刷新一次，
+/// 不能每趟都走整棵实例目录：结果缓存 30 秒，换实例就重算。
+struct InPlaceSpaceCache {
+    QString instanceId;
+    qint64 computedAt = -1;
+    InstanceUpgrade::SpaceEstimate estimate;
+    const InstanceUpgrade::SpaceEstimate &get(const QString &gameDir, const QString &id) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (instanceId != id || computedAt < 0 || now - computedAt > 30000) {
+            estimate = InstanceUpgrade::estimateInPlaceSpace(gameDir, id);
+            instanceId = id;
+            computedAt = now;
+        }
+        return estimate;
+    }
+};
+
 struct Selection {
     QString root, source, game, loader, loaderVersion, core, coreDir, coreBaseRoot, coreLockPath, problem;
     std::unique_ptr<QLockFile> coreLock;
@@ -389,6 +408,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     plan->setFixedHeight(74);
 
     auto state = std::make_shared<Selection>();
+    const auto spaceCache = std::make_shared<InPlaceSpaceCache>();
     state->root = AppPaths::minecraftDir(); state->source = sourceId;
     // 目标 Java 主版本只问一次：模组的 Java 要求要和**真正会跑游戏的这份 Java** 比，
     // 而不是和"这个版本最低要哪一版"比。拿不到时记 0，评估层会把它写成"未确认"。
@@ -879,7 +899,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                              then(state->preflight.ok);
                          });
     };
-    const auto refreshEnabled = [owner, dialog, state, wizard, start, game, copyName, mode, status, summary, steps, stopQuery, bulkButtons, retryFlow, askAgent, tree, changes, upgradePage, pageState, planFingerprint, runPreflight, preflightBox, preflightNote, preflightRows] {
+    const auto refreshEnabled = [owner, dialog, state, wizard, start, game, copyName, mode, status, summary, steps, stopQuery, bulkButtons, retryFlow, askAgent, tree, changes, upgradePage, pageState, planFingerprint, runPreflight, preflightBox, preflightNote, preflightRows, spaceCache] {
         const bool selectedGame = game->currentIndex() > 0 && game->currentText() == game->itemText(game->currentIndex());
         const bool ready = selectedGame && !pageState->targetOlder &&
                            (state->loader.isEmpty() || !state->loaderVersion.isEmpty());
@@ -996,6 +1016,20 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         if (replaced > 0) {
             summaryText += QObject::tr("\n\n将下载并替换 %1 个模组，失败时自动回滚。")
                                .arg(replaced);
+        }
+        if (mode->currentData().toBool()) {
+            // 原地升级的磁盘需求（完整快照 + 校验时解开的副本）在开始前就说清楚（#468）。
+            const auto &space = spaceCache->get(AppPaths::minecraftDir(), state->source);
+            if (space.known) {
+                summaryText += space.availableBytes >= 0
+                    ? QObject::tr("\n\n磁盘需求：完整快照加校验副本约需 %1（实例 %2 的两倍），当前可用 %3。")
+                          .arg(BackupFiles::sizeText(space.neededBytes),
+                               BackupFiles::sizeText(space.instanceBytes),
+                               BackupFiles::sizeText(space.availableBytes))
+                    : QObject::tr("\n\n磁盘需求：完整快照加校验副本约需 %1（实例 %2 的两倍）。")
+                          .arg(BackupFiles::sizeText(space.neededBytes),
+                               BackupFiles::sizeText(space.instanceBytes));
+            }
         }
         if (summary->text() != summaryText) summary->setText(summaryText);
         const QString changeText = dialog->property("upgradeFileChanges").toStringList().join(QLatin1Char('\n'));
@@ -1684,7 +1718,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     };
     QObject::connect(start, &QPushButton::clicked, dialog,
         [owner, dialog, state, mode, copyName, status, selectors, start, refreshEnabled, execute,
-         beginParentTask, pageState, planFingerprint, runPreflight] {
+         beginParentTask, pageState, planFingerprint, runPreflight, spaceCache] {
             if (pageState->targetOlder) return;
             if (state->preparing || state->executing || UpgradeAssessment::checkPending(dialog)
                 || dialog->upgradePendingModCount() != 0) return;
@@ -1755,6 +1789,18 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                 && state->source.compare(owner->m_versionManager->instanceGameVersion(state->source), Qt::CaseInsensitive) == 0) {
                 InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("请创建更新副本"),
                     QObject::tr("当前实例是共享的原版核心，不能直接替换。选择创建更新副本即可保留原版和用户文件。")); return;
+            }
+            if (mode->currentData().toBool()) {
+                // 空间不够就现在说，别等核心准备完、事务跑到一半才被拦下（#468）。
+                const auto &space = spaceCache->get(AppPaths::minecraftDir(), state->source);
+                if (space.known && space.availableBytes >= 0 && space.availableBytes < space.neededBytes) {
+                    InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("磁盘空间不足"),
+                        QObject::tr("原地升级需要约 %1（完整快照加校验副本，实例 %2 的两倍），当前可用 %3。请先释放空间再试。")
+                            .arg(BackupFiles::sizeText(space.neededBytes),
+                                 BackupFiles::sizeText(space.instanceBytes),
+                                 BackupFiles::sizeText(space.availableBytes)));
+                    return;
+                }
             }
             if (!state->core.isEmpty() && !state->coreDir.isEmpty() &&
                 QFileInfo::exists(state->coreDir + QLatin1Char('/') + state->core + QStringLiteral(".json"))) {

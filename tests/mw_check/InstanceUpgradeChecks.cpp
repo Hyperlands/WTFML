@@ -1859,6 +1859,135 @@ int runInstanceUpgradeChecks() {
               "snapshot corruption stops replacement");
     }
     {
+        // #468：外部输入那三条防炸弹上限只拦外部包；自家快照不吃这一套。
+        const QString archive = scratch.path() + "/extract-limits.zip";
+        const QString payload = scratch.path() + "/extract-limits-payload/big.bin";
+        check(write(payload, QByteArray(4096, 'x')) && ZipUtil::createZip(archive, {
+                  {QStringLiteral("root/big.bin"), payload}}),
+              "prepare an archive for the extraction-limit checks");
+        ZipUtil::ExtractOptions limited;
+        limited.limits.maxEntryBytes = 1024;
+        QString limitProblem;
+        ZipUtil::ExtractFailure limitFailure = ZipUtil::ExtractFailure::None;
+        const bool blocked = ZipUtil::extractArchivesWithOptions(
+            {archive}, scratch.path() + "/extract-limits-blocked", limited, &limitProblem, &limitFailure);
+        // 只钉**分类**（进程退出码），不钉 PowerShell 那句中文：stderr 跟着控制台代码页走，
+        // 在英文机器上会变乱码。
+        if (blocked || limitFailure != ZipUtil::ExtractFailure::Limit) {
+            std::printf("  untrusted extraction: blocked=%d failure=%d problem=%s\n", int(blocked),
+                        int(limitFailure), limitProblem.toUtf8().constData());
+        }
+        check(!blocked && limitFailure == ZipUtil::ExtractFailure::Limit,
+              "★★ untrusted extraction still refuses an entry above the bomb limit");
+        ZipUtil::ExtractOptions trusted;
+        trusted.trustedSource = true;
+        trusted.limits.maxEntryBytes = 1024;
+        QString trustedProblem;
+        ZipUtil::ExtractFailure trustedFailure = ZipUtil::ExtractFailure::None;
+        const bool extracted = ZipUtil::extractArchivesWithOptions(
+            {archive}, scratch.path() + "/extract-limits-trusted", trusted, &trustedProblem, &trustedFailure);
+        check(extracted && trustedFailure == ZipUtil::ExtractFailure::None
+                  && read(scratch.path() + "/extract-limits-trusted/root/big.bin").size() == 4096,
+              "★★ trusted extraction ignores the external bomb limits");
+    }
+    {
+        // #468：校验没过时按真实原因说话，盘上不留孤儿快照。
+        const auto r = fixture("verify-reason");
+        const auto result = InstanceUpgrade::commitPrepared(r, [&](InstanceUpgrade::Stage stage) {
+            if (stage == InstanceUpgrade::Stage::VerifySnapshot) {
+                const QDir dir(r.gameDir + "/cache/backups/instances");
+                const auto zips = dir.entryList({"*.zip"}, QDir::Files);
+                if (!zips.isEmpty()) check(write(dir.filePath(zips.first()), "broken"), "inject unreadable snapshot");
+            }
+        });
+        const QDir backups(r.gameDir + "/cache/backups/instances");
+        if (result.ok || !result.problem.contains(QStringLiteral("解压失败")) || !result.snapshotZip.isEmpty()
+            || !backups.entryList({"*.zip"}, QDir::Files).isEmpty()) {
+            std::printf("  unreadable snapshot: ok=%d zip=%s left=%d problem=%s\n", int(result.ok),
+                        result.snapshotZip.toUtf8().constData(),
+                        int(backups.entryList({"*.zip"}, QDir::Files).size()),
+                        result.problem.toUtf8().constData());
+        }
+        check(!result.ok && result.problem.contains(QStringLiteral("解压失败"))
+                  && !result.problem.contains(QStringLiteral("原实例在备份期间发生变化"))
+                  && result.snapshotZip.isEmpty()
+                  && backups.entryList({"*.zip"}, QDir::Files).isEmpty(),
+              "★★ an unreadable snapshot says so and leaves no orphan zip behind");
+    }
+    {
+        // #468：原实例真的在备份期间变了，说的是这一句，快照同样不留。
+        const auto r = fixture("original-changed");
+        const auto result = InstanceUpgrade::commitPrepared(r, [&](InstanceUpgrade::Stage stage) {
+            if (stage == InstanceUpgrade::Stage::VerifySnapshot)
+                check(write(r.gameDir + "/versions/Instance/saves/World/level.dat", "changed-bytes"),
+                      "change the original instance during the backup window");
+        });
+        const QDir backups(r.gameDir + "/cache/backups/instances");
+        if (result.ok || !result.problem.contains(QStringLiteral("原实例在备份期间发生变化"))
+            || !result.snapshotZip.isEmpty() || !backups.entryList({"*.zip"}, QDir::Files).isEmpty()) {
+            std::printf("  changed original: ok=%d zip=%s left=%d problem=%s\n", int(result.ok),
+                        result.snapshotZip.toUtf8().constData(),
+                        int(backups.entryList({"*.zip"}, QDir::Files).size()),
+                        result.problem.toUtf8().constData());
+        }
+        check(!result.ok && result.problem.contains(QStringLiteral("原实例在备份期间发生变化"))
+                  && result.snapshotZip.isEmpty()
+                  && backups.entryList({"*.zip"}, QDir::Files).isEmpty()
+                  && read(r.gameDir + "/versions/Instance/Instance.jar") == "old-core",
+              "★★ a changed original is reported as such and leaves no orphan zip behind");
+    }
+    {
+        // #468：校验阶段取消也不留快照。
+        const auto r = fixture("cancel-verify");
+        bool cancelled = false;
+        const auto result = InstanceUpgrade::commitPrepared(r, [&](InstanceUpgrade::Stage stage) {
+            if (stage == InstanceUpgrade::Stage::VerifySnapshot) cancelled = true;
+        }, [&] { return cancelled; });
+        const QDir backups(r.gameDir + "/cache/backups/instances");
+        if (result.ok || !result.cancelled || !result.snapshotZip.isEmpty()
+            || !backups.entryList({"*.zip"}, QDir::Files).isEmpty()) {
+            std::printf("  cancel during verify: ok=%d cancelled=%d zip=%s left=%d problem=%s\n",
+                        int(result.ok), int(result.cancelled), result.snapshotZip.toUtf8().constData(),
+                        int(backups.entryList({"*.zip"}, QDir::Files).size()),
+                        result.problem.toUtf8().constData());
+        }
+        check(!result.ok && result.cancelled && result.snapshotZip.isEmpty()
+                  && backups.entryList({"*.zip"}, QDir::Files).isEmpty()
+                  && read(r.gameDir + "/versions/Instance/Instance.jar") == "old-core",
+              "★★ cancelling during snapshot verification leaves no orphan zip behind");
+    }
+    {
+        // #468：开始前就能把磁盘需求算出来（快照 + 校验副本）。
+        const auto r = fixture("space-estimate");
+        const auto estimate = InstanceUpgrade::estimateInPlaceSpace(r.gameDir, r.instanceId);
+        check(estimate.known && estimate.instanceBytes > 0
+                  && estimate.neededBytes >= estimate.instanceBytes * 2,
+              "★★ in-place disk requirement is computed before the transaction starts");
+        check(!InstanceUpgrade::estimateInPlaceSpace(r.gameDir, QStringLiteral("../escape")).known,
+              "disk estimate refuses an unsafe instance name");
+    }
+    {
+        // #468：事务停在“原目录还没收起来”时，自己打的快照没有回滚价值，回收时一并删掉。
+        const auto r = fixture("orphan-snapshot");
+        const QString txn = InstanceUpgrade::transactionDir(r);
+        const QString snapshot = r.gameDir + "/cache/backups/instances/"
+            + BackupFiles::backupFileName(r.instanceId, QDateTime::fromString(
+                  QStringLiteral("2026-01-02T03:04:05"), Qt::ISODate), true)
+                  .chopped(4) + '-' + r.transactionId + ".zip";
+        const QByteArray journal = QJsonDocument(QJsonObject{
+            {QStringLiteral("schema"), 1}, {QStringLiteral("instanceId"), r.instanceId},
+            {QStringLiteral("transactionId"), r.transactionId},
+            {QStringLiteral("gameDir"), QDir::cleanPath(r.gameDir)},
+            {QStringLiteral("state"), QStringLiteral("prepared")},
+            {QStringLiteral("snapshotZip"), snapshot}}).toJson(QJsonDocument::Compact);
+        check(write(snapshot, "orphan-zip") && write(txn + "/journal.json", journal),
+              "prepare an unpublished transaction with its own snapshot");
+        const auto messages = InstanceUpgrade::recoverInterrupted(r.gameDir);
+        check(!messages.isEmpty() && !QFileInfo::exists(snapshot)
+                  && read(r.gameDir + "/versions/Instance/Instance.jar") == "old-core",
+              "★★ recovery removes the orphan snapshot of an unpublished transaction");
+    }
+    {
         const auto r = fixture("cancel-before-publish");
         bool cancelled = false;
         const auto result = InstanceUpgrade::commitPrepared(r, [&](InstanceUpgrade::Stage stage) {
