@@ -499,6 +499,11 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/operations/UpgradeReport.hpp
     ${REPO_ROOT}/src/operations/UpgradeHistory.hpp
     ${REPO_ROOT}/src/operations/UpgradeOptions.hpp
+    # 实例更新的只读依赖预检与失败结论记忆（#469，纯逻辑）。
+    ${REPO_ROOT}/src/operations/UpgradeModPreflight.cpp
+    ${REPO_ROOT}/src/operations/UpgradeModPreflight.hpp
+    ${REPO_ROOT}/src/operations/UpgradeAttemptMemory.cpp
+    ${REPO_ROOT}/src/operations/UpgradeAttemptMemory.hpp
     ${REPO_ROOT}/src/operations/TransferApply.cpp
     ${REPO_ROOT}/src/operations/TransferApply.hpp
     # 原地升级事务：`verify_instances` 里那几条人工大实例探针直接调用

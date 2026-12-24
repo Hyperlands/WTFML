@@ -104,6 +104,9 @@ struct Report {
     bool complete = false;
     bool cancelled = false;
     QString failureReason;
+    /// 失败之后**具体能做的下一步**（点名到文件 / 模组）。空 = 用 `failureText()` 里那一类通用句。
+    /// 实例更新的模组适配失败写的是「把哪几个模组改成保留 / 禁用」（#469）。
+    QString nextStep;
     QJsonObject context;        ///< 续做参数（见上）
     QDateTime startedAt;
     QDateTime updatedAt;
