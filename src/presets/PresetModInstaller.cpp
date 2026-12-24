@@ -118,11 +118,13 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
     if (!QDir::isAbsolutePath(root) || !QFileInfo(root).isDir() || redirected(root)) {
         finish(tr("目标实例目录不可用，未开始应用。")); return;
     }
-    QString writeProblem;
-    m_writeLock = acquirePresetWrite(root, &writeProblem);
-    if (!m_writeLock) {
-        // The owning run's report must not be overwritten by a rejected contender.
-        m_root.clear(); finish(writeProblem); return;
+    if (!m_planOnly) {
+        QString writeProblem;
+        m_writeLock = acquirePresetWrite(root, &writeProblem);
+        if (!m_writeLock) {
+            // The owning run's report must not be overwritten by a rejected contender.
+            m_root.clear(); finish(writeProblem); return;
+        }
     }
     m_request.gameVersion = gameVersion;
     m_request.loader = normalizeCompatibilityLoader(loader);
@@ -434,11 +436,28 @@ void PresetModInstaller::resolveNext() {
     finalRequest.ambiguousInstalledKeys = m_ambiguousInstalledProjects | m_duplicateInstalled;
     finalRequest.requireInstalledDependencyMetadata = true;
     m_plan = planModInstall(finalRequest);
+    if (m_planOnly) {
+        // 只读预检到此为止：不问用户、不下载、不落盘。
+        finishPlanOnly();
+        return;
+    }
     if (m_review && !m_reviewApproved) {
         reviewPlan();
     } else {
         prepareDownloads();
     }
+}
+
+void PresetModInstaller::finishPlanOnly() {
+    m_result.ok = m_plan.ok;
+    m_result.optionalFailures = m_plan.optionalFailures();
+    for (const ModInstallRow &row : m_plan.rows) {
+        if (row.isFailure()) {
+            m_result.lines.append(row.title + QCoreApplication::translate("PresetModInstaller", "：") + row.problem);
+        }
+    }
+    finish(m_plan.ok ? QString()
+                     : tr("必要模组或前置缺失、未知或冲突；未下载任何文件。"));
 }
 
 void PresetModInstaller::reviewPlan() {
@@ -645,6 +664,8 @@ void PresetModInstaller::cancel() {
     finish(tr("模组预设应用已取消或超时；基础实例保留。"));
 }
 bool PresetModInstaller::saveExecutionRecord() {
+    // 只读预检不写任何东西（连执行记录也不写）。
+    if (m_planOnly) return true;
     // Local audit record only: no launch-time enforcement or automatic reapplication.
     if (QDir::isAbsolutePath(m_root) && QDir(m_root).exists() && !redirected(m_root)) {
         const QString path = QDir(m_root).filePath(QStringLiteral("wtfml.preset-mod-install.json"));
@@ -702,6 +723,9 @@ bool PresetModInstaller::saveExecutionRecord() {
 void PresetModInstaller::finish(const QString &problem) {
     if (m_done) return;
     m_done = true;
+    // 失败诊断与只读预检都读这一份终态计划（调用方据此点名"哪个模组要改选"）。
+    m_result.plan = m_plan;
+    m_result.planOnly = m_planOnly;
     for (const ModInstallRow &row : m_plan.rows) {
         if (row.status == ModInstallStatus::AlreadyInstalled) {
             m_result.alreadyInstalledKeys.insert(row.key);

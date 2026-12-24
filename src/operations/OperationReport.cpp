@@ -192,8 +192,11 @@ QString Report::failureText(const QString &path) const {
         lines.append(unfinished.join(QLatin1Char('\n')));
     }
     if (kind == Kind::ModReplacement) {
-        lines.append(QCoreApplication::translate(
-            "OperationReport", "按上面的原因调整升级方案，再从实例更新向导重新执行。"));
+        // 有点名到模组的下一步就写那一句；没有才退回通用句。
+        lines.append(nextStep.isEmpty()
+            ? QCoreApplication::translate(
+                  "OperationReport", "按上面的原因调整升级方案，再从实例更新向导重新执行。")
+            : nextStep);
     } else {
         lines.append(QCoreApplication::translate("OperationReport", "关闭占用相关文件的程序后，在任务中心选择「继续未完成操作」。已完成项目会跳过。若仍失败，可提供此报告及启动器日志。"));
     }
@@ -225,6 +228,7 @@ QJsonObject Report::toJson() const {
         {QStringLiteral("complete"), complete},
         {QStringLiteral("cancelled"), cancelled},
         {QStringLiteral("failureReason"), failureReason},
+        {QStringLiteral("nextStep"), nextStep},
         {QStringLiteral("context"), context},
         {QStringLiteral("startedAt"), startedAt.toUTC().toString(Qt::ISODateWithMs)},
         {QStringLiteral("updatedAt"), updatedAt.toUTC().toString(Qt::ISODateWithMs)},
@@ -269,6 +273,7 @@ Report Report::fromJson(const QByteArray &bytes, bool *ok) {
     report.complete = json.value(QStringLiteral("complete")).toBool(false);
     report.cancelled = json.value(QStringLiteral("cancelled")).toBool(false);
     report.failureReason = json.value(QStringLiteral("failureReason")).toString();
+    report.nextStep = json.value(QStringLiteral("nextStep")).toString();
     report.startedAt = QDateTime::fromString(
         json.value(QStringLiteral("startedAt")).toString(), Qt::ISODateWithMs);
     report.updatedAt = QDateTime::fromString(

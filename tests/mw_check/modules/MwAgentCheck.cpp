@@ -2749,6 +2749,18 @@ int MwAgentChecks(QApplication &app) {
         afterNewRead.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("Starting")}};
         fake.script = {startNew, afterNewRead};
         int approvalsDuringNewProb = 0;
+        // 这一发的结局要留痕：失败时只知道「没换处置」不够，得知道工具到底回了什么。
+        QString startNewStatus;
+        const QMetaObject::Connection probToolConn = QObject::connect(
+            controller->loop(), &AgentLoop::toolCallFinished, controller,
+            [&](const Agent::ToolCall &call, const AgentToolResult &result) {
+                if (call.id != startNew.id) return;
+                startNewStatus =
+                    (result.status == AgentToolResult::Status::Ok ? QStringLiteral("ok")
+                                                                 : QStringLiteral("not-ok")) +
+                    QLatin1Char('|') + result.summary.left(200) +
+                    QLatin1Char('|') + result.error.message.left(200);
+            });
         const QMetaObject::Connection probApprovalConn = QObject::connect(
             controller->loop(), &AgentLoop::approvalRequested, controller,
             [&] { ++approvalsDuringNewProb; });
@@ -2756,12 +2768,28 @@ int MwAgentChecks(QApplication &app) {
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "C1-3 新问题：startNewIncident + 下一次工具调用跑完");
         QObject::disconnect(probApprovalConn);
+        QObject::disconnect(probToolConn);
 
         AgentRepairState::State afterNewProb;
         AgentSession afterSess;
         controller->sessionStore()->load(backfillSession, &afterSess);
+        const bool newProbLoaded = states.load(backfillSession, &afterNewProb);
+        // 失败时逐格给出每一条判据的实测值：这一条断言里有九个子条件，只印两个值定位不到。
+        const QString newProbDetail = QStringList{
+            QStringLiteral("load=%1").arg(newProbLoaded ? 1 : 0),
+            QStringLiteral("incident=%1→%2").arg(beforeNewProbId, afterNewProb.incidentId),
+            QStringLiteral("reason=%1").arg(afterNewProb.incidentReason),
+            QStringLiteral("planSteps=%1").arg(int(controller->workflow()->planSteps().size())),
+            QStringLiteral("approved=%1").arg(controller->workflow()->planApproved() ? 1 : 0),
+            QStringLiteral("autoSafe=%1").arg(controller->autoSafeEnabledForTest() ? 1 : 0),
+            QStringLiteral("tx=%1").arg(controller->autoSafeTransactionForTest().first),
+            QStringLiteral("msgs=%1→%2").arg(msgCountBefore).arg(afterSess.messages.size()),
+            QStringLiteral("approvals=%1").arg(approvalsDuringNewProb),
+            QStringLiteral("startNew=%1").arg(startNewStatus),
+            QStringLiteral("notice=%1").arg(noticeText()),
+        }.join(QStringLiteral(" | "));
         check(approvalsDuringNewProb == 0 &&
-                  states.load(backfillSession, &afterNewProb) &&
+                  newProbLoaded &&
                   afterNewProb.incidentId != beforeNewProbId &&
                   afterNewProb.incidentReason == QStringLiteral("user_new_problem") &&
                   controller->workflow()->planSteps().isEmpty() &&
@@ -2771,7 +2799,7 @@ int MwAgentChecks(QApplication &app) {
                   afterSess.messages.size() > msgCountBefore &&
                   noticeText() == QStringLiteral("已按新问题处理；之前的对话保留。"),
               "C1-3 新问题：无审批卡、新 incidentId、计划清空、Auto-safe 保留并清事务绑定、对话保留、出定稿通知",
-              afterNewProb.incidentReason + QLatin1Char('/') + noticeText());
+              newProbDetail);
 
         // (F) 会话内首次发现崩溃：并入当前处置、不换 incidentId、系统提示不变、出定稿通知（#317 E3）。
         emit page->newSessionRequested();
