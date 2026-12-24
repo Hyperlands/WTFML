@@ -213,6 +213,17 @@ public:
     static int majorVersionFromReleaseFile(const QString &releaseText);
 
     /**
+     * @brief 离线兜底：按 Mojang 官方对照表，从游戏版本号推它要的 Java 主版本。
+     * @param gameVersion 例如 "26.4"、"1.21.1"、"1.20.5"。
+     * @return 主版本（8/16/17/21/25）；认不出返回 0。
+     *
+     * 只在读不到 version.json（没网、本地没这份版本）时用。表来自官方清单：
+     * 1.6–1.16.5 → 8、1.17.x → 16、1.18–1.20.4 → 17、1.20.5–1.21.x → 21、26.1+ → 25。
+     * 快照号（如 "25w14a"）不在表里，返回 0 —— 仍然要求手动指定 Java，不猜。
+     */
+    static int javaMajorForGameVersion(const QString &gameVersion);
+
+    /**
      * @brief 这份文件是不是一个**能交给 Windows 去跑的** PE 映像。
      * @param path 待检查的文件。
      * @return 文件头是 MZ、偏移 0x3C 那个 `e_lfanew` 指到 `PE\0\0`、机器类型是 i386 / x64 /

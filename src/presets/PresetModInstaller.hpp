@@ -38,6 +38,10 @@ public:
         /// 计划里判为「目标实例已经装着」的项目键。它们没有新文件落盘，但也不算"没找到"：
         /// 调用方要能区分「已有」和「没有兼容版本」。
         QSet<QString> alreadyInstalledKeys;
+        /// 终态计划：只读预检（`planOnly`）与失败诊断都读它。
+        ModInstallPlan plan;
+        /// 这一趟只算了计划，没有下载、没有落盘（见 `setPlanOnly()`）。
+        bool planOnly = false;
     };
     explicit PresetModInstaller(QObject *parent = nullptr, ResourceStore *store = nullptr);
     ~PresetModInstaller() override;
@@ -50,6 +54,9 @@ public:
     bool resumeDownload();
     void setSelectionSnapshot(const QJsonArray &snapshot) { m_selectionSnapshot = snapshot; }
     void setInstanceIdentityKey(const QString &key) { m_identityKey = key; }
+    /// 只读预检：只把依赖闭包算出来（`Result::plan`），不下载、不落盘、不写执行记录、
+    /// 不拿目标目录的写锁。实例更新在准备目标核心**之前**用它确认方案解得开（#469）。
+    void setPlanOnly(bool on) { m_planOnly = on; }
     struct ReviewDecision { bool accepted = false; QHash<QString, ModReference> alternatives; };
     using Review = std::function<void(const ModInstallPlan &, std::function<void(ReviewDecision)>)>;
     void setReviewHandler(Review review) { m_review = std::move(review); }
@@ -61,6 +68,7 @@ private:
     bool queryProjectLoaders();
     void resolveNext();
     void reviewPlan();
+    void finishPlanOnly();
     void prepareDownloads();
     void download();
     void commit();
@@ -94,6 +102,7 @@ private:
     bool m_done = false;
     bool m_resumeScanActive = false;
     bool m_reviewApproved = false, m_reviewPending = false;
+    bool m_planOnly = false;
     Review m_review;
     std::function<bool()> m_planCurrent;
     QString m_phase = QStringLiteral("plan");

@@ -108,6 +108,29 @@ void runJavaReleaseParseTests() {
               "移除后保留实际文件和其它登记");
     }
 
+    section("M2. 离线兜底：游戏版本 → Java 主版本对照表");
+    {
+        const QList<QPair<QString, int>> versionCases = {
+            {QStringLiteral("1.12.2"), 8},  {QStringLiteral("1.16.5"), 8},
+            {QStringLiteral("1.17"), 16},   {QStringLiteral("1.17.1"), 16},
+            {QStringLiteral("1.18"), 17},   {QStringLiteral("1.19.4"), 17},
+            {QStringLiteral("1.20.4"), 17}, {QStringLiteral("1.20.5"), 21},
+            {QStringLiteral("1.20.6"), 21}, {QStringLiteral("1.21.1"), 21},
+            {QStringLiteral("1.21.11"), 21},{QStringLiteral("26.1"), 25},
+            {QStringLiteral("26.4"), 25},   {QStringLiteral("26.4.1"), 25},
+            {QStringLiteral("1.21.4-pre1"), 21},
+            // 快照号与乱写的版本不在表里，不猜
+            {QStringLiteral("25w14a"), 0},  {QStringLiteral(""), 0},
+            {QStringLiteral("not-a-version"), 0},
+        };
+        for (const auto &c : versionCases) {
+            const int got = GlobalJavaSettings::javaMajorForGameVersion(c.first);
+            check(got == c.second,
+                  QStringLiteral("对照表 %1 -> Java %2").arg(c.first).arg(c.second),
+                  QStringLiteral("实际 %1").arg(got));
+        }
+    }
+
     // 真机对账：本机扫出来的每个运行时，两个来源必须说同一个版本。
     GlobalJavaSettings settings;
     const QMap<int, QString> found = settings.scanLocalJavaVersions();
