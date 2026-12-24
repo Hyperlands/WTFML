@@ -503,6 +503,43 @@ void runModInstallPlanTests() {
               waitPlan.rows.isEmpty() ? QString() : waitPlan.rows.first().problem);
     }
 
+    // ---------- PM15 挑不到发行版时三种情况分开说（#470） ----------
+    {
+        Presets::ModInstallRequest empty = base;
+        empty.references.append(makeInput(makeReference(QStringLiteral("P-EMPTY"), QStringLiteral("空的")), {}));
+        const Presets::ModInstallPlan emptyPlan = Presets::planModInstall(empty);
+        const QString emptyProblem = emptyPlan.rows.isEmpty() ? QString() : emptyPlan.rows.first().problem;
+        check(!emptyPlan.ok && emptyPlan.missing == 1
+                  && emptyProblem.contains(QStringLiteral("没有返回任何发行版")),
+              "★★ PM15 列表为空 ⇒ 说「平台没返回任何发行版」",
+              emptyProblem);
+
+        Presets::ModInstallRequest noMatch = base;
+        noMatch.references.append(makeInput(
+            makeReference(QStringLiteral("P-NOMATCH"), QStringLiteral("对不上")),
+            {makeVersion(QStringLiteral("v-neo"), {QStringLiteral("1.21.1")},
+                         {QStringLiteral("neoforge")})}));
+        const Presets::ModInstallPlan noMatchPlan = Presets::planModInstall(noMatch);
+        const QString noMatchProblem =
+            noMatchPlan.rows.isEmpty() ? QString() : noMatchPlan.rows.first().problem;
+        check(!noMatchPlan.ok && noMatchProblem.contains(QStringLiteral("1.21.1"))
+                  && noMatchProblem.contains(QStringLiteral("neoforge")),
+              "★★★ PM15 有版本但无匹配 ⇒ 列出它们实际支持的加载器与游戏版本",
+              noMatchProblem);
+        check(!noMatchProblem.contains(QStringLiteral("没有返回任何发行版")),
+              "PM15 空列表与无匹配不共用同一句话", noMatchProblem);
+
+        // 问平台失败仍是第三种（PM9）：那一行是「暂无法确认」，不是这两种。
+        Presets::ModInstallRequest failed = base;
+        failed.references.append(makeInput(makeReference(QStringLiteral("P-QUERY"), QStringLiteral("问挂了")),
+                                           {}, true, true));
+        const Presets::ModInstallPlan failedPlan = Presets::planModInstall(failed);
+        check(failedPlan.unknown == 1 && !failedPlan.rows.isEmpty()
+                  && failedPlan.rows.first().status == Presets::ModInstallStatus::Unknown,
+              "PM15 查询失败 ⇒ 仍归「暂无法确认」，不混进前两种",
+              failedPlan.rows.isEmpty() ? QString() : failedPlan.rows.first().problem);
+    }
+
     // ---------- PM10 替代项目：不确认就不换 ----------
     {
         const Presets::ModReference original =
