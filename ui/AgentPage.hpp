@@ -112,6 +112,8 @@ public:
     /// 系统提示：对话流末尾居中一行淡字 + 两侧细线；空串收起。
     /// @param actionText 非空时右侧多一颗按钮（「新建会话」），点了发 newSessionRequested。
     void showNotice(const QString &text, const QString &actionText = QString());
+    /// 现在提示条上那句话（空 = 没露出来）。调用方据此判断「该不该盖掉 / 收掉」。
+    QString noticeText() const;
     /// 输入框上方「对话已较长」的提示条（本会话压缩过或上一次请求达到预算的 70%）。
     void setLongConversationHint(bool visible);
     void showEmptyState(bool empty);
