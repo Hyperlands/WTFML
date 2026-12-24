@@ -96,50 +96,132 @@ void runModInstallPlanTests() {
     base.gameVersion = QStringLiteral("1.20.1");
     base.loader = QStringLiteral("fabric");
     {
-        // Modrinth reports the union of Fabric and NeoForge dependencies for this universal file.
+        // Modrinth 把两套加载器的前置合进一份 universal 清单；筛掉哪一条由**前置项目自己
+        // 声明的加载器**决定（数据驱动，不再写死发行版 ID / 主文件哈希）。
         const QString zoomify = QStringLiteral("w7ThoJFB");
         const QString fabricKotlin = QStringLiteral("Ha28R6CL");
-        const QString forgeKotlin = QStringLiteral("1vrSzlao");
+        const QString forgeKotlin = QStringLiteral("1vrSzlao");   // KotlinLangForge
         const QString fabricApi = QStringLiteral("P7dR8mSH");
         const QString yacl = QStringLiteral("1eAoo2KR");
         const QString fabric = QStringLiteral("fabric");
         const QString neoForge = QStringLiteral("neoforge");
-        const QStringList games{QStringLiteral("26.4")};
-        auto universal = makeVersion(QStringLiteral("4zz5dAAC"), games, {fabric, neoForge},
-            {makeDependency(fabricKotlin, QStringLiteral("required")),
-             makeDependency(forgeKotlin, QStringLiteral("required")),
-             makeDependency(fabricApi, QStringLiteral("required")),
-             makeDependency(yacl, QStringLiteral("required"))});
-        universal.files[0].sha1 = QStringLiteral("f95c2b71ab4c91137ab546c9e63f71c1c27d8e54");
         const auto key = [](const QString &id) { return QStringLiteral("modrinth:") + id; };
-        Presets::ModInstallRequest request;
-        request.gameVersion = games.first();
-        request.loader = fabric;
-        request.references = {makeInput(makeReference(zoomify, QStringLiteral("Zoomify")), {universal})};
-        request.dependencyAnswers[key(fabricKotlin)] = {makeVersion(QStringLiteral("flk"), games, {fabric})};
-        request.dependencyAnswers[key(fabricApi)] = {makeVersion(QStringLiteral("fapi"), games, {fabric})};
-        request.dependencyAnswers[key(yacl)] = {makeVersion(QStringLiteral("yacl"), games, {fabric, neoForge})};
-        request.dependencyAnswers[key(forgeKotlin)] = {};
-        auto plan = Presets::planModInstall(request);
-        check(plan.ok && plan.download == 4 && !findRow(plan, key(forgeKotlin)),
-              "PM Zoomify 26.4 Fabric download plan excludes KotlinLangForge");
+        const auto universalDependencies = [&] {
+            return QList<ResourceCatalog::Dependency>{
+                makeDependency(fabricKotlin, QStringLiteral("required")),
+                makeDependency(forgeKotlin, QStringLiteral("required")),
+                makeDependency(fabricApi, QStringLiteral("required")),
+                makeDependency(yacl, QStringLiteral("required"))};
+        };
+        // 一个发行版 + 四条前置的答复（KotlinLangForge 在 Fabric 目标下永远没有发行版）。
+        const auto universalRequest = [&](const QString &releaseId, const QString &game,
+                                          const QStringList &parentLoaders) {
+            const QStringList games{game};
+            Presets::ModInstallRequest request;
+            request.gameVersion = game;
+            request.loader = fabric;
+            request.references = {makeInput(makeReference(zoomify, QStringLiteral("Zoomify")),
+                {makeVersion(releaseId, games, parentLoaders, universalDependencies())})};
+            request.dependencyAnswers[key(fabricKotlin)] = {makeVersion(QStringLiteral("flk"), games, {fabric})};
+            request.dependencyAnswers[key(fabricApi)] = {makeVersion(QStringLiteral("fapi"), games, {fabric})};
+            request.dependencyAnswers[key(yacl)] = {makeVersion(QStringLiteral("yacl"), games, {fabric, neoForge})};
+            request.dependencyAnswers[key(forgeKotlin)] = {};
+            request.dependencyProjectLoaders[key(fabricKotlin)] = {fabric};
+            request.dependencyProjectLoaders[key(forgeKotlin)] = {QStringLiteral("forge"), neoForge};
+            request.dependencyProjectLoaders[key(fabricApi)] = {fabric};
+            request.dependencyProjectLoaders[key(yacl)] = {fabric, neoForge};
+            return request;
+        };
+        const auto filteredReason = [&](const Presets::ModInstallPlan &plan, const QString &projectKey) {
+            for (const auto &entry : plan.filteredDependencies) {
+                if (entry.key == projectKey) return entry.reason;
+            }
+            return QString();
+        };
 
-        request.dependencyAnswers[key(yacl)] = {};
-        check(!Presets::planModInstall(request).ok,
-              "PM Zoomify still requires its shared config library");
-        request.dependencyAnswers[key(yacl)] = {makeVersion(QStringLiteral("yacl"), games, {fabric, neoForge})};
+        // #466：26.2 的 universal 发行版（2G1MPaaj 这类）在 Fabric 目标下计划可继续、
+        // 且不含 KotlinLangForge；NeoForge 目标下保留它。
+        {
+            auto request = universalRequest(QStringLiteral("2G1MPaaj"), QStringLiteral("26.2"),
+                                            {fabric, neoForge});
+            auto plan = Presets::planModInstall(request);
+            check(plan.ok && plan.download == 4 && !findRow(plan, key(forgeKotlin)),
+                  "PM Zoomify 26.2 universal Fabric plan is ok and excludes KotlinLangForge");
+            const Presets::ModInstallRow *parent = findRow(plan, key(zoomify));
+            check(!filteredReason(plan, key(forgeKotlin)).isEmpty() && parent != nullptr
+                      && parent->details.join(QLatin1Char(' ')).contains(forgeKotlin),
+                  "PM filtered prerequisite stays in the plan with its reason");
 
-        request.loader = neoForge;
-        request.dependencyAnswers[key(forgeKotlin)] = {makeVersion(QStringLiteral("klf"), games, {neoForge})};
-        plan = Presets::planModInstall(request);
-        check(plan.ok && plan.download == 3 && findRow(plan, key(forgeKotlin))
-                  && !findRow(plan, key(fabricKotlin)) && !findRow(plan, key(fabricApi)),
-              "PM Zoomify 26.4 NeoForge download plan keeps KotlinLangForge");
+            request.dependencyAnswers[key(yacl)] = {};
+            check(!Presets::planModInstall(request).ok,
+                  "PM Zoomify still requires its shared config library");
+            request.dependencyAnswers[key(yacl)] = {
+                makeVersion(QStringLiteral("yacl"), {QStringLiteral("26.2")}, {fabric, neoForge})};
 
-        request.loader = fabric;
-        request.references[0].versions[0].files[0].sha1 = QString(40, QLatin1Char('a'));
-        check(!Presets::planModInstall(request).ok,
-              "PM loader correction does not remove unresolved requirements from other files");
+            request.loader = neoForge;
+            request.dependencyAnswers[key(forgeKotlin)] = {
+                makeVersion(QStringLiteral("klf"), {QStringLiteral("26.2")}, {neoForge})};
+            plan = Presets::planModInstall(request);
+            check(plan.ok && plan.download == 3 && findRow(plan, key(forgeKotlin))
+                      && !findRow(plan, key(fabricKotlin)) && !findRow(plan, key(fabricApi)),
+                  "PM Zoomify 26.2 universal NeoForge plan keeps KotlinLangForge");
+
+            const auto other = Presets::planModInstall(universalRequest(
+                QStringLiteral("4zz5dAAC"), QStringLiteral("26.4"), {fabric, neoForge}));
+            check(other.ok && !findRow(other, key(forgeKotlin)),
+                  "PM loader filtering follows project loaders, not a pinned release id");
+        }
+
+        // 四条判据的边界：单加载器父发行版、项目加载器未知、锁了 versionId 的前置 —— 一律不筛。
+        {
+            const auto single = Presets::planModInstall(universalRequest(
+                QStringLiteral("fabric-only"), QStringLiteral("26.2"), {fabric}));
+            check(!single.ok && findRow(single, key(forgeKotlin)) != nullptr,
+                  "PM single-loader parent keeps every required prerequisite");
+
+            auto unknown = universalRequest(QStringLiteral("2G1MPaaj"), QStringLiteral("26.2"),
+                                            {fabric, neoForge});
+            unknown.dependencyProjectLoaders.clear();
+            const auto unknownPlan = Presets::planModInstall(unknown);
+            check(!unknownPlan.ok && findRow(unknownPlan, key(forgeKotlin)) != nullptr
+                      && unknownPlan.filteredDependencies.isEmpty(),
+                  "PM unknown project loaders filter nothing");
+
+            auto locked = universalRequest(QStringLiteral("2G1MPaaj"), QStringLiteral("26.2"),
+                                           {fabric, neoForge});
+            auto pinned = makeDependency(forgeKotlin, QStringLiteral("required"));
+            pinned.versionId = QStringLiteral("klf-locked");
+            locked.references[0].versions[0].dependencies = {
+                pinned, makeDependency(yacl, QStringLiteral("required"))};
+            const auto lockedPlan = Presets::planModInstall(locked);
+            check(!lockedPlan.ok && findRow(lockedPlan, key(forgeKotlin)) != nullptr
+                      && lockedPlan.filteredDependencies.isEmpty(),
+                  "PM pinned prerequisite is never filtered out");
+        }
+
+        // 目标加载器有专用发行版时优先选专用版（universal 版把两套加载器的前置合在一份里）。
+        {
+            const auto universal = makeVersion(QStringLiteral("universal"), {base.gameVersion},
+                                               {base.loader, neoForge});
+            const auto dedicated = makeVersion(QStringLiteral("dedicated"), {base.gameVersion},
+                                               {base.loader});
+            Presets::ModInstallRequest request = base;
+            request.references.append(makeInput(
+                makeReference(QStringLiteral("P-PREF"), QStringLiteral("优先")), {universal, dedicated}));
+            const auto plan = Presets::planModInstall(request);
+            const Presets::ModInstallRow *row = findRow(plan, QStringLiteral("modrinth:P-PREF"));
+            check(plan.ok && row != nullptr && row->version.id == QStringLiteral("dedicated"),
+                  "PM dedicated release is preferred over a universal one for the target loader");
+
+            Presets::ModInstallRequest onlyUniversal = base;
+            onlyUniversal.references.append(makeInput(
+                makeReference(QStringLiteral("P-PREF"), QStringLiteral("优先")), {universal}));
+            const auto fallback = Presets::planModInstall(onlyUniversal);
+            const Presets::ModInstallRow *fallbackRow = findRow(fallback, QStringLiteral("modrinth:P-PREF"));
+            check(fallback.ok && fallbackRow != nullptr
+                      && fallbackRow->version.id == QStringLiteral("universal"),
+                  "PM universal release is still used when the target loader has no dedicated one");
+        }
     }
 
     {

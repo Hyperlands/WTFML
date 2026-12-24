@@ -1092,6 +1092,28 @@ bool downloadJavaRuntime(const QString &destinationDir, const QString &component
  * Windows 上是能跑的（WOW64），把机器类型对不上的那份交给系统去拒绝也来得及 ——
  * 这里要挡的只是"根本不是映像"的那种文件。
  */
+int GlobalJavaSettings::javaMajorForGameVersion(const QString &gameVersion) {
+    // NOTE: 这是 version.json 读不到时的离线兜底，表本身来自 Mojang 版本清单里的
+    // javaVersion.majorVersion（实测 1.16.5→8、1.17/1.17.1→16、1.18–1.20.4→17、
+    // 1.20.5–1.21.11→21、26.1–26.4→25）。有 version.json 时永远以它为准。
+    static const QRegularExpression releasePattern(
+        QStringLiteral("^([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?(?:[-._].*)?$"));
+    const QRegularExpressionMatch match = releasePattern.match(gameVersion.trimmed());
+    if (!match.hasMatch()) return 0;
+    bool ok = false;
+    const int major = match.captured(1).toInt(&ok);
+    const int minor = match.captured(2).toInt(&ok);
+    const int patch = match.captured(3).isEmpty() ? 0 : match.captured(3).toInt(&ok);
+    if (!ok) return 0;
+    if (major >= 26) return 25;               // 26.x 及以后（26.1 起是 Java 25）
+    if (major != 1) return 0;                 // 别的命名不在这张表里
+    if (minor <= 16) return 8;                // 1.6–1.16.5
+    if (minor == 17) return 16;               // 1.17 / 1.17.1
+    if (minor <= 19) return 17;               // 1.18–1.19.x
+    if (minor == 20) return patch <= 4 ? 17 : 21;  // 1.20–1.20.4 → 17，1.20.5+ → 21
+    return 21;                                // 1.21.x
+}
+
 bool GlobalJavaSettings::looksLikeWindowsExecutableImage(const QString &path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
