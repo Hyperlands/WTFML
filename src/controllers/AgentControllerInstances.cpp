@@ -144,8 +144,11 @@ bool AgentController::askAboutMissingFiles(const QString &context, const QString
     // 提示是哪个实例弹的，就锁哪个：用户点的是这一条，算他认了这个实例。
     lockInstanceForHandoff(findInstance(instanceId, false));
     startIncident(AgentRepairState::Reason::kUserNewProblem);
-    // 首条用户消息附上模组维护与修复计划两份手册：系统提示不变，正文随这条消息进 modelContext。
-    m_pendingAttachSkills << QStringLiteral("mod-maintenance") << QStringLiteral("repair-plan");
+    // 首条用户消息附上模组维护、升级与修复计划三份手册：系统提示不变，正文随这条消息进
+    // modelContext。升级失败（回滚后缺文件、启动校验不过）也走这一条，没有 upgrade 那一份
+    // 模型只会把用户推回向导（#467）。
+    m_pendingAttachSkills << QStringLiteral("mod-maintenance") << QStringLiteral("upgrade")
+                          << QStringLiteral("repair-plan");
     flushSave(true);
     refreshSessions();
     refreshChipBar();

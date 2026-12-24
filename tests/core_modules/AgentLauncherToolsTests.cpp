@@ -24,13 +24,17 @@
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QThread>
 
 namespace {
 
@@ -1766,6 +1770,124 @@ void runAgentLauncherToolsTests() {
           "启动器工具：upgrade.openWizard 打开升级向导", result.summary);
     check(host.lastPage == QStringLiteral("upgrade"),
           "启动器工具：upgrade.openWizard 传给宿主 upgrade");
+
+    // ---------- 升级预检（#467）----------
+    {
+        result = tools.invoke(callFor(QStringLiteral("upgrade.preflight")));
+        check(result.status == AgentToolResult::Status::Error &&
+                  result.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "启动器工具：upgrade.preflight 缺 targetId 被 schema 拒绝", result.summary);
+        result = tools.invoke(callFor(QStringLiteral("upgrade.preflight"),
+                                      QJsonObject{{QStringLiteral("targetId"), QStringLiteral("x")},
+                                                  {QStringLiteral("extra"), 1}}));
+        check(result.status == AgentToolResult::Status::Error &&
+                  result.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "启动器工具：upgrade.preflight 不收多余参数", result.summary);
+
+        QList<AgentToolResult> delivered;
+        tools.setCompletionSink(
+            [&delivered](const Agent::ToolCall &, const AgentToolResult &result) {
+                delivered.append(result);
+            });
+        const int callsBefore = host.preflightCalls;
+        result = tools.invoke(callFor(
+            QStringLiteral("upgrade.preflight"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("26.2-fabric")}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "启动器工具：upgrade.preflight 逐项确认档先出卡", result.summary);
+        check(host.preflightCalls == callsBefore,
+              "启动器工具：upgrade.preflight 出卡时还没发平台查询");
+        const AgentToolResult started = tools.resolveApproval(approvalIdOf(result), true);
+        check(started.status == AgentToolResult::Status::Pending,
+              "启动器工具：upgrade.preflight 批准后开始预检", started.summary);
+        QElapsedTimer clock;
+        clock.start();
+        while (delivered.isEmpty() && clock.elapsed() < 5000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(5);
+        }
+        check(delivered.size() == 1 &&
+                  delivered.constLast().status == AgentToolResult::Status::Ok &&
+                  delivered.constLast().data.value(QStringLiteral("solvable")).toBool(),
+              "启动器工具：upgrade.preflight 结果经 sink 回来",
+              delivered.isEmpty() ? QString() : delivered.constLast().summary);
+        check(host.preflightCalls == callsBefore + 1 &&
+                  host.lastPreflightInstance == QStringLiteral("1.20.1-Fabric") &&
+                  host.lastPreflightTarget == QStringLiteral("26.2-fabric"),
+              "启动器工具：upgrade.preflight 锁定实例与 targetId 传到宿主",
+              host.lastPreflightTarget);
+        const QString preflightText =
+            QString::fromUtf8(QJsonDocument(delivered.constLast().data).toJson(QJsonDocument::Compact));
+        check(preflightText.contains(QStringLiteral("platform-query")),
+              "启动器工具：upgrade.preflight 结果带平台查询的外发说明");
+
+        // 拒绝：一次平台查询都不发。
+        delivered.clear();
+        result = tools.invoke(callFor(
+            QStringLiteral("upgrade.preflight"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("26.2-fabric")}}));
+        const AgentToolResult denied = tools.resolveApproval(approvalIdOf(result), false);
+        check(denied.error.kind == Agent::ErrorKind::ApprovalDenied &&
+                  host.preflightCalls == callsBefore + 1 && delivered.isEmpty(),
+              "启动器工具：upgrade.preflight 拒绝后不发平台查询");
+
+        // 自动审批档：不出卡，直接跑。
+        AgentLauncherTools autoTools(&host, [](QString *) {
+            AgentToolContext context = contextFor();
+            context.permissionMode = AgentPermissionMode::Auto;
+            return context;
+        });
+        QList<AgentToolResult> autoDelivered;
+        autoTools.setCompletionSink(
+            [&autoDelivered](const Agent::ToolCall &, const AgentToolResult &result) {
+                autoDelivered.append(result);
+            });
+        host.preflightSynchronous = true;
+        const AgentToolResult autoResult = autoTools.invoke(callFor(
+            QStringLiteral("upgrade.preflight"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("26.2-fabric")}}));
+        host.preflightSynchronous = false;
+        check(autoResult.status == AgentToolResult::Status::Pending &&
+                  autoDelivered.size() == 1 &&
+                  autoDelivered.constLast().status == AgentToolResult::Status::Ok,
+              "启动器工具：upgrade.preflight 自动审批档不出卡",
+              autoDelivered.isEmpty() ? QString() : autoDelivered.constLast().summary);
+
+        // 宿主没接：如实回 unsupported_operation，不假装算过。
+        host.preflightStarts = false;
+        host.preflightStartProblem = QStringLiteral("升级预检还没接好。");
+        result = tools.invoke(callFor(
+            QStringLiteral("upgrade.preflight"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("26.2-fabric")}}));
+        const AgentToolResult notWired = tools.resolveApproval(approvalIdOf(result), true);
+        check(notWired.status == AgentToolResult::Status::Error &&
+                  notWired.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation"),
+              "启动器工具：upgrade.preflight 宿主没接时回 unsupported_operation",
+              notWired.summary);
+        host.preflightStarts = true;
+
+        // 平台那一趟失败：结果经 sink 回来，带宿主给的错误码。
+        host.preflightProblem = QStringLiteral("平台查询失败。");
+        delivered.clear();
+        result = tools.invoke(callFor(
+            QStringLiteral("upgrade.preflight"),
+            QJsonObject{{QStringLiteral("targetId"), QStringLiteral("26.2-fabric")}}));
+        tools.resolveApproval(approvalIdOf(result), true);
+        clock.restart();
+        while (delivered.isEmpty() && clock.elapsed() < 5000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(5);
+        }
+        check(delivered.size() == 1 &&
+                  delivered.constLast().status == AgentToolResult::Status::Error,
+              "启动器工具：upgrade.preflight 失败也经 sink 回来",
+              delivered.isEmpty() ? QString() : delivered.constLast().summary);
+        host.preflightProblem.clear();
+        tools.setCompletionSink(nullptr);
+    }
 
     // ---------- S5.3: 崩溃快照 / 日志检索 ----------
     QTemporaryDir snapshotDir;

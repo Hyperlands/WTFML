@@ -524,8 +524,10 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return ask(strictReason);
     }
     if (name == QStringLiteral("mods.listVersions") ||
+        name == QStringLiteral("mods.projectInfo") ||
         name == QStringLiteral("mods.resolveProject") ||
         name == QStringLiteral("mods.resolveCompatibleSet") ||
+        name == QStringLiteral("upgrade.preflight") ||
         name == QStringLiteral("play.searchModpacks") ||
         name == QStringLiteral("play.modpackVersions")) {
         if (!context.strictEgress && (platformAuto || context.modPlatformSessionApproved)) {

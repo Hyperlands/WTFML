@@ -95,6 +95,36 @@ QStringList issueTypes() {
             QStringLiteral("corrupt_file"), QStringLiteral("unknown")};
 }
 
+QStringList projectIdentityCandidates(const QString &slug, const QString &title) {
+    QStringList out;
+    const auto add = [&out](const QString &value) {
+        const QString trimmed = value.trimmed().toLower();
+        if (!trimmed.isEmpty() && !out.contains(trimmed)) out.append(trimmed);
+    };
+    add(slug);
+    // 标题归一化两档：「Placeholder API」→ `placeholder-api`（连字符）与 `placeholderapi`（只留字母数字）。
+    // mod id 两种写法都有，只留一档会漏。
+    const QString raw = title.trimmed().toLower();
+    if (!raw.isEmpty()) {
+        QString dashed;
+        QString compact;
+        bool pendingDash = false;
+        for (const QChar ch : raw) {
+            if (ch.isLetterOrNumber()) {
+                if (pendingDash && !dashed.isEmpty()) dashed.append(QLatin1Char('-'));
+                pendingDash = false;
+                dashed.append(ch);
+                compact.append(ch);
+            } else {
+                pendingDash = true;
+            }
+        }
+        add(dashed);
+        add(compact);
+    }
+    return out;
+}
+
 QString modIdOf(const InstalledFile &file) {
     return file.declaration.modId.trimmed();
 }
@@ -350,6 +380,21 @@ void applyPlatform(Analysis *analysis, const QList<InstalledFile> &files,
     if (analysis == nullptr) return;
     QHash<QString, PlatformEntry> bySha1;
     QSet<QString> installedProjects;
+    // 已启用文件提供的 mod id（小写）：自己的 + `provides` + 嵌套 JAR。停用文件不加载，不算。
+    QSet<QString> providedIds;
+    for (const InstalledFile &file : files) {
+        if (!file.enabled) continue;
+        const QString own = modIdOf(file).toLower();
+        if (!own.isEmpty()) providedIds.insert(own);
+        for (const QString &raw : file.declaration.providedIds) {
+            const QString id = raw.toLower().trimmed();
+            if (!id.isEmpty()) providedIds.insert(id);
+        }
+        for (const QString &raw : file.declaration.embeddedIds) {
+            const QString id = raw.toLower().trimmed();
+            if (!id.isEmpty()) providedIds.insert(id);
+        }
+    }
     for (const PlatformEntry &entry : platform) {
         const QString sha1 = entry.sha1.trimmed().toLower();
         if (!sha1.isEmpty()) bySha1.insert(sha1, entry);
@@ -392,8 +437,18 @@ void applyPlatform(Analysis *analysis, const QList<InstalledFile> &files,
                               target.loader));
         }
         // 平台版本元数据里的必需前置：按项目号对已装清单，补上"声明没写但平台要求"的那一类。
+        // 项目号对不上时再按那个项目可能对应的 mod id 对一遍已启用文件提供的 id：
+        // 嵌套在别的模组里的前置（modmenu 里的 placeholder-api）盘上就有，不该报缺。
         for (const QString &project : entry.requiredProjectIds) {
             if (installedProjects.contains(project)) continue;
+            bool satisfied = false;
+            for (const QString &identity : entry.requiredProjectIdentities.value(project)) {
+                if (providedIds.contains(identity.toLower())) {
+                    satisfied = true;
+                    break;
+                }
+            }
+            if (satisfied) continue;
             addIssue(analysis, QStringLiteral("missing_dependency"), QStringLiteral("warning"),
                      modIdOf(file), file.fileName,
                      tr("平台要求的前置项目 %1 不在已装清单里").arg(project), {project});
