@@ -1445,6 +1445,9 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                                  result.lines);
                                  return;
                              }
+                             // 成功路径也留痕：被按目标加载器筛掉的前置（哪一条、为什么筛）
+                             // 和其它提示原样进启动器日志，不随成功静默消失。
+                             for (const QString &line : result.lines) owner->appendLog(line);
                              // 读回安装器留下的审计表：里面是**真正下好并校验过**的文件。
                              QFile audit(QDir(stageDir).filePath(
                                  QStringLiteral("wtfml.preset-mod-install.json")));

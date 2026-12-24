@@ -298,28 +298,49 @@ static bool isObviousPrerequisite(const QString &projectId) {
 }
 
 QList<ResourceCatalog::Dependency> dependenciesForLoader(
-    const ResourceCatalog::VersionEntry &version, const QString &loader) {
-    // Zoomify 2.17.2+mc26.4 的 Modrinth 清单合并了两套加载器前置。
-    // 依据 4zz5dAAC 实际发布的 universal JAR，只修正这份文件的未锁版前置。
-    if (loader.isEmpty() || version.id != QLatin1String("4zz5dAAC")) return version.dependencies;
-    const auto *file = version.primaryFile();
-    if (file == nullptr || file->sha1.compare(
-            QLatin1String("f95c2b71ab4c91137ab546c9e63f71c1c27d8e54"), Qt::CaseInsensitive) != 0)
-        return version.dependencies;
+    const ResourceCatalog::VersionEntry &version, const QString &loader,
+    ResourceCatalog::Source source, const ProjectLoaderLookup &projectLoaders) {
+    return scopeDependenciesForLoader(version, loader, source, projectLoaders).applicable;
+}
 
-    const QString target = loader.trimmed().toLower();
-    auto applicable = version.dependencies;
-    applicable.removeIf([&target](const ResourceCatalog::Dependency &dependency) {
-        if (!dependency.required() || !dependency.versionId.isEmpty()) return false;
-        if (target == QLatin1String("fabric")) return dependency.projectId == QLatin1String("1vrSzlao");
-        return target == QLatin1String("neoforge") &&
-            (dependency.projectId == QLatin1String("Ha28R6CL") || dependency.projectId == QLatin1String("P7dR8mSH"));
-    });
-    return applicable;
+LoaderScopedDependencies scopeDependenciesForLoader(
+    const ResourceCatalog::VersionEntry &version, const QString &loader,
+    ResourceCatalog::Source source, const ProjectLoaderLookup &projectLoaders) {
+    LoaderScopedDependencies scope;
+    // 目标加载器认不出来（`OptiFine` 这种不在白名单里的、空串）= 不知道这一趟装的是哪一侧，
+    // 一条都不筛。
+    const QString wanted = ResourceCatalog::loaderRequestValue(loader, source);
+    // 只有**多加载器（universal）**发行版才筛：单加载器的那份清单本来就只服务一个加载器，
+    // 作者写错了也该由下载那一关报出来，而不是在这里悄悄丢掉。
+    if (wanted.isEmpty() || !projectLoaders || version.loaders.size() < 2) {
+        scope.applicable = version.dependencies;
+        return scope;
+    }
+    const auto supports = [&wanted, source](const QString &declared) {
+        return ResourceCatalog::loaderRequestValue(declared, source) == wanted;
+    };
+    for (const ResourceCatalog::Dependency &dependency : version.dependencies) {
+        const QStringList declared = dependency.projectId.isEmpty()
+            ? QStringList() : projectLoaders(dependency.projectId);
+        // 锁了 versionId 的不动（作者钉版本是显式表态）；项目没声明加载器（不知道）不动。
+        if (!dependency.required() || !dependency.versionId.isEmpty() || declared.isEmpty() ||
+            std::any_of(declared.cbegin(), declared.cend(), supports)) {
+            scope.applicable.append(dependency);
+            continue;
+        }
+        FilteredDependency filtered;
+        filtered.dependency = dependency;
+        filtered.reason = QCoreApplication::translate(
+                              "ModDependencies", "该项目声明的加载器为 %1，不含目标加载器 %2。")
+                              .arg(declared.join(QStringLiteral(" / ")), loader.trimmed());
+        scope.filtered.append(filtered);
+    }
+    return scope;
 }
 
 QList<ResourceCatalog::Dependency> requiredDependenciesOf(
-    const ResourceCatalog::VersionEntry &version, const QString &loader) {
+    const ResourceCatalog::VersionEntry &version, const QString &loader,
+    ResourceCatalog::Source source, const ProjectLoaderLookup &projectLoaders) {
     QList<ResourceCatalog::Dependency> out;
     // 同一个项目**只留一条**（R7）。接口给的清单里作者把同一条 required 写重了是允许的；
     // 两份往下走会变成两发**同钥匙**的版本请求 —— `ResourceStore::fetchVersions()` 按钥匙
@@ -327,7 +348,8 @@ QList<ResourceCatalog::Dependency> requiredDependenciesOf(
     // `pending` 永远归不了零，这一趟安装静默不发生。去重放在这里：展示清单和缺失判定
     // 读的是同一份，两处都不会再列出同一个名字。
     QSet<QString> seen;
-    for (const ResourceCatalog::Dependency &dependency : dependenciesForLoader(version, loader)) {
+    for (const ResourceCatalog::Dependency &dependency :
+         dependenciesForLoader(version, loader, source, projectLoaders)) {
         // 这两条都是"不算必装依赖"，但理由不一样：
         // · optional / incompatible / embedded → 用户没要，或压根不该单独下一份；
         // · projectId 空 → 接口给的烂数据（一版里出现过 `{"project_id":null}` 这种），
@@ -366,7 +388,8 @@ QList<Lookup> missingRequiredDependencies(const ResourceCatalog::VersionEntry &v
     QList<Lookup> out;
     // 「什么算必装前置」「同一项目只留一条」那几条判据在 requiredDependenciesOf() 里
     // （**唯一一处**），这里只往下接第三条 —— 已经装着了就不再下一份。
-    for (const ResourceCatalog::Dependency &dependency : requiredDependenciesOf(version, target.loader)) {
+    for (const ResourceCatalog::Dependency &dependency :
+         requiredDependenciesOf(version, target.loader, target.source, target.projectLoaders)) {
         if (installedKeys.contains(target.installedKey(dependency.projectId))) {
             continue;
         }
@@ -393,11 +416,13 @@ QList<Lookup> missingNewRequiredDependencies(const QList<UpdatedVersionPair> &up
     for (const UpdatedVersionPair &pair : updates) {
         QSet<QString> previousRequired;
         if (pair.previous.dependencyMetadataKnown) {
-            for (const ResourceCatalog::Dependency &dep : requiredDependenciesOf(pair.previous, target.loader)) {
+            for (const ResourceCatalog::Dependency &dep :
+                 requiredDependenciesOf(pair.previous, target.loader, target.source, target.projectLoaders)) {
                 previousRequired.insert(dep.projectId);
             }
         }
-        for (const ResourceCatalog::Dependency &dep : requiredDependenciesOf(pair.target, target.loader)) {
+        for (const ResourceCatalog::Dependency &dep :
+             requiredDependenciesOf(pair.target, target.loader, target.source, target.projectLoaders)) {
             if (!previousRequired.contains(dep.projectId)) {
                 combined.dependencies.append(dep);
             }
