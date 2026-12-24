@@ -4,6 +4,7 @@
 #include "InstalledModInventory.hpp"
 #include <QHash>
 #include <QSet>
+#include <QStringList>
 #include <QObject>
 #include <QJsonArray>
 #include <QDir>
@@ -64,6 +65,7 @@ private:
     void readInventory(bool beforeCommit = false);
     void updateInstalledIdentities();
     bool queryUnidentifiedFiles();
+    bool queryProjectLoaders();
     void resolveNext();
     void reviewPlan();
     void finishPlanOnly();
@@ -80,6 +82,9 @@ private:
     ModInstallPlan m_plan;
     QList<ModInstallRow> m_downloadRows;
     QHash<QString, ModResolveInput> m_answers;
+    /// 前置项目自己声明的加载器（键 = `平台:项目号`）与已经问过的那批。
+    QHash<QString, QStringList> m_projectLoaders;
+    QSet<QString> m_projectLoaderLookups;
     QSet<QString> m_versionLookups;
     QString m_root, m_waiting;
     std::unique_ptr<QDir> m_stage;
