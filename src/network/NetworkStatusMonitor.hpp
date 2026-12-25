@@ -30,7 +30,7 @@ public:
     RoomState state() const { return m_state; }
     QString reason() const { return m_reason; }
 
-    /// 按观测推一个状态并尝试落库；返回落库后的状态（推出来的状态非法时保持原状）。
+    /// 按观测推一个状态并尝试落库；返回落库后的状态。推出来的状态沿表里的边走不到时保持原状。
     RoomState apply(const NetworkObservation &observation);
 
     /// 显式迁移。不允许的边返回 false，状态不变。
@@ -48,7 +48,7 @@ public:
     static QString explain(const NetworkObservation &observation);
 
 private:
-    bool reachableWithinTwoSteps(RoomState from, RoomState to) const;
+    static bool reachable(RoomState from, RoomState to);
 
     RoomState m_state = RoomState::Stopped;
     QString m_reason;

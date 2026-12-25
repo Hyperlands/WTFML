@@ -55,9 +55,19 @@ bool NetworkStatusMonitor::isTransitionAllowed(RoomState from, RoomState to) {
     return from == to || allowedTargets(from).contains(to);
 }
 
-bool NetworkStatusMonitor::reachableWithinTwoSteps(RoomState from, RoomState to) const {
-    for (const RoomState middle : allowedTargets(from)) {
-        if (middle != to && isTransitionAllowed(middle, to)) return true;
+bool NetworkStatusMonitor::reachable(RoomState from, RoomState to) {
+    // 两次采样之间可能跨过好几步（房客第一次查通时往往已经直连），沿表里的边搜一遍。
+    QList<RoomState> frontier{from};
+    QList<RoomState> seen{from};
+    while (!frontier.isEmpty()) {
+        const RoomState current = frontier.takeFirst();
+        for (const RoomState next : allowedTargets(current)) {
+            if (next == to) return true;
+            if (!seen.contains(next)) {
+                seen.append(next);
+                frontier.append(next);
+            }
+        }
     }
     return false;
 }
@@ -115,7 +125,7 @@ RoomState NetworkStatusMonitor::apply(const NetworkObservation &observation) {
         m_reason = why;
         return m_state;
     }
-    if (isTransitionAllowed(m_state, target) || reachableWithinTwoSteps(m_state, target)) {
+    if (isTransitionAllowed(m_state, target) || reachable(m_state, target)) {
         m_state = target;
         m_reason = why;
         return m_state;
