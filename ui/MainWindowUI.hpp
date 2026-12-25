@@ -154,6 +154,7 @@ protected:
 
 class ThemeAdvancedEditor;
 class AgentPage;
+class MultiplayerPage;
 class MainWindowUI {
 public:
     explicit MainWindowUI(QMainWindow *parent);
@@ -3459,12 +3460,14 @@ public:
     /// 把它翻到前面 —— 隐藏着的控件不排布局，那种状态下量出来的
     /// visualItemRect() 一律是空矩形，"子条目排没排进布局"就量不出来了。
     static int downloadTabIndex() { return 2; }
+    /// 「联机」页的下标。
+    static int multiplayerTabIndex() { return 3; }
     /// 「设置」页的下标。用来做"第一次切到设置页才扫 Java"这条懒加载。
-    static int settingsTabIndex() { return 3; }
-    /// 「智能体」页的下标（第五颗，放最后；启动仍默认主页）。
-    static int agentTabIndex() { return 4; }
-    /// 「工具箱」页的下标（第六个选项卡，**不在顶上那条导航里**，入口是导航轨底部那颗按钮）。
-    static int toolboxTabIndex() { return 5; }
+    static int settingsTabIndex() { return 4; }
+    /// 「智能体」页的下标（第六颗，放最后；启动仍默认主页）。
+    static int agentTabIndex() { return 5; }
+    /// 「工具箱」页的下标（第七个选项卡，**不在顶上那条导航里**，入口是导航轨底部那颗按钮）。
+    static int toolboxTabIndex() { return 6; }
     /// 当前显示的选项卡是不是主页（即"启动界面"）。
     bool isHomeTabCurrent() const;
 
@@ -3882,8 +3885,10 @@ public:
     void toggleAccountsPanel();
 
     QTabWidget *getTabWidget() const { return tabWidget; }
-    /// 智能体页（第五个选项卡）；没有就是 nullptr。
+    /// 智能体页；没有就是 nullptr。
     AgentPage *getAgentPage() const { return agentPage; }
+    /// 联机页；没有就是 nullptr。
+    MultiplayerPage *getMultiplayerPage() const { return multiplayerPage; }
 
     /// 内容区上面那一层。**设置界面和各种提示的唯一去处** —— 业务层要开一个"整页"或者
     /// 问一句，一律走它，别再 `new` 一个对话框出来（见 OverlayHost.hpp 开头那段）。
@@ -4221,6 +4226,7 @@ private:
     QPushButton *accountSkinButton = nullptr;
     QTabWidget *tabWidget = nullptr;
     AgentPage *agentPage = nullptr;
+    MultiplayerPage *multiplayerPage = nullptr;
     OverlayHost *overlayHost = nullptr;
     // 顶上那条自己画的标题栏 + 外框那一份（见各自的文件头）。两个都是 setupUi 里建的。
     TitleBar *bar = nullptr;

@@ -89,10 +89,10 @@ int UiTitleBarChecks(QMainWindow &window, MainWindowUI &ui) {
     check(TitleBar::defaultBrandText() == QStringLiteral("WTFML"),
           "★ Z11 品牌固定写那五个字母（UI 问题 #3：不给自定义）",
           TitleBar::defaultBrandText());
-    // 五个功能 = 五颗导航；第六个选项卡「工具箱」不上导航（入口是导航轨底部那颗）。
+    // 六个功能 = 六颗导航；第七个选项卡「工具箱」不上导航（入口是导航轨底部那颗）。
     const int tabCount = tabs != nullptr ? tabs->count() - 1 : -1;
-    check(tabCount == 5 && tabs->count() == MainWindowUI::toolboxTabIndex() + 1 && rail->navCount() == tabCount,
-          "★ Z11 五个功能 = 五颗导航，工具箱是第六个选项卡不上导航",
+    check(tabCount == 6 && tabs->count() == MainWindowUI::toolboxTabIndex() + 1 && rail->navCount() == tabCount,
+          "★ Z11 六个功能 = 六颗导航，工具箱是第七个选项卡不上导航",
           QStringLiteral("%1 / %2").arg(tabCount).arg(rail->navCount()));
     if (tabs != nullptr && tabCount == rail->navCount() && tabCount > 0) {
         bool labelsOk = true, fontOk = true, sizeOk = true, orderOk = true;

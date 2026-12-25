@@ -288,6 +288,10 @@ set(HEADER_FILES
     ui/AgentMessageView.hpp
     ui/AgentComposer.hpp
     ui/AgentPage.hpp
+    ui/MultiplayerPage.hpp
+    ui/MultiplayerParts.hpp
+    ui/MultiplayerSettingsPage.hpp
+    ui/MultiplayerNetworkDetail.hpp
     ui/AgentPageParts.hpp
     ui/AgentSecretEdit.hpp
     ui/InputSizing.hpp
@@ -708,6 +712,7 @@ set(SOURCE_FILES
     src/agent/AgentWebTools.cpp
     src/agent/AgentCommandTools.cpp
     src/controllers/AgentController.cpp
+    src/controllers/MultiplayerController.cpp
     # AgentController 的七份实现：接线与审批、会话、实例与崩溃、发送、技能、MCP、模型设置。
     src/controllers/AgentControllerSessions.cpp
     src/controllers/AgentControllerInstances.cpp

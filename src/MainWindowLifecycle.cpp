@@ -40,6 +40,7 @@
 #include "controllers/IntegrityController.hpp"
 #include "manage/VersionManager.hpp"
 #include "controllers/LaunchController.hpp"
+#include "controllers/MultiplayerController.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/ServerRunController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
@@ -147,6 +148,16 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         m_serverConsole->closeAll();
     };
 
+    // 排在下面「取消本次启动」之前：在这里选了取消，正在进行的启动不受影响。
+    if (m_multiplayer->roomOpen()) {
+        const int choice = m_multiplayer->askQuit();
+        if (choice < 0) appendLog(tr("已暂缓关闭：仍有提示未处理，请处理后重新关闭。"));
+        if (choice != 0) {
+            event->ignore();
+            return;
+        }
+    }
+
     if (m_launchController->isStarting()) {
         const int choice = InlineMessage::ask(
             m_ui->overlay(), MessageKind::Question, tr("正在启动"),
@@ -247,6 +258,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         appendLog(tr("已关闭启动器，运行中的游戏和服务端继续运行。"));
     }
     if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
+    m_multiplayer->shutdown();
     if (m_gameSessionController->isKeepingLiveLogs()) {
         m_expandedForPrompt = false;
         if (m_tray != nullptr) m_tray->hide();

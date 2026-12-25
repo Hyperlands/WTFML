@@ -18,6 +18,8 @@ instances | MainWindowUI | 实例管理
 download-* | MainWindowUI | 下载·游戏 / 模组 / 整合包三档
 download-install | MainWindowUI | 下载·安装页
 settings-* | MainWindowUI | 设置各分类
+multiplayer-* | MultiplayerPage | 联机·空闲 / 房间 / 报错
+multiplayer-settings | MultiplayerSettingsPage | 联机设置
 agent | AgentPage | 智能体
 toolbox-catalog | ToolboxPage | 工具箱·目录
 toolbox-* | ToolboxPage | 工具箱·各工具

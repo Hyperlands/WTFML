@@ -178,7 +178,8 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 - 更新控制器：构建应用，跑更新专项和基础 UI 专项，不跑无关的核心/主窗口大用例。
 - 模组、网络、预设、Java、工具箱等按关联选专项；"只改一个文件"不是漏掉关联测试的理由。
 - 共用主窗口、设置/网络/工具基础层、构建配置、未知路径：退回全部非 visual 测试。
-- 模块到分片：`app` → `ci-app`；`core` / `core-*` / `runner` → `ci-core`；`ui`、`ui-history`、`theme`、`popups`、`resources`、`toolbox`、`ui-agent`、`ui-hud` → `ci-ui`；`window`、`agent-window`、`hud-window`、`workspace`、`java`、`mods`、`upgrade`、`network`、`presets`、`toolbox`、`install` → `ci-integration`。
+- 模块到分片：`app` → `ci-app`；`core` / `core-*` / `runner` → `ci-core`；`ui`、`ui-history`、`theme`、`popups`、`resources`、`toolbox`、`ui-agent`、`ui-hud`、`ui-multiplayer` → `ci-ui`；`window`、`agent-window`、`hud-window`、`multiplayer-window`、`workspace`、`java`、`mods`、`upgrade`、`network`、`presets`、`toolbox`、`install` → `ci-integration`。
+- 联机两套：`ui-multiplayer` 测「联机」页自己（各状态显示什么、按钮发什么命令、成员就地刷新），`multiplayer-window` 测真主窗口上的接线（假网络引擎：建房、确认框、剪贴板、服务端停止、关窗确认）。
 - HUD 两套：`ui-hud` 测 `HudWindow` 自己（胶囊、列表弹层、浮层、未配置输入框），`hud-window` 测真主窗口上的接线（`StartupView=hud`、展开收起、自动展开、托盘、「启动后」落在哪个界面）。
 - 浮层实现或用例改动选中 `wtfml.popups` 和 `wtfml.popups-scale`；两档均检查靠屏幕右缘、有滚动条的下拉弹层是否留足最长选项的宽度。
 

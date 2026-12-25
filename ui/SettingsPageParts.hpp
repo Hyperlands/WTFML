@@ -92,6 +92,8 @@ public:
     QWidget *rowsHost() const { return m_rows; }
     /// 在 `host` 里，@p row 是第几个可见行 / 一共几个可见行；给行定圆角用。
     static void position(const QWidget *row, int *index, int *count);
+    /// 挂在组内折叠体上：值为 true 表示折叠体是组里最后一块，false 表示后面还有行。
+    static constexpr const char *nestedRowsProperty() { return "settingsNestedRows"; }
 
 private:
     QString m_title;

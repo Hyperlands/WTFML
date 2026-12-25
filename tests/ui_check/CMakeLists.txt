@@ -93,6 +93,8 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/AgentComposer.cpp
                                 ${REPO_ROOT}/ui/AgentAttachmentStrip.cpp
                                 ${REPO_ROOT}/ui/AgentPage.cpp
+                                # 联机页只用其中的值类型与错误码键名，不带后端。
+                                ${REPO_ROOT}/src/network/MultiplayerSession.cpp
                                 # 智能体页的另外四份：少了任一份，链接期报的是
                                 # `undefined reference to AgentPage::buildHeader/…`。
                                 ${REPO_ROOT}/ui/AgentPageParts.cpp
@@ -313,6 +315,7 @@ if(COMMAND wtfml_embed_translations)
  endif()
 endif()
 add_ui_module(ui_check_hud modules/UiHudChecks.cpp UiHudChecks)
+add_ui_module(ui_check_multiplayer modules/UiMultiplayerCheck.cpp UiMultiplayerCheck)
 # 兼容性报告弹窗专项（#253）：组头整行单次翻转、快速点击、过滤刷新与销毁回归，独立非 visual 入口。
 add_ui_module(ui_check_upgrade_report modules/UiUpgradeReportChecks.cpp UiUpgradeReportChecks)
 add_ui_module(ui_check_toolbox_polish modules/UiToolboxPolishCheck.cpp UiToolboxPolishCheck)
@@ -363,6 +366,13 @@ endif()
 wtfml_add_test(NAME wtfml.ui-agent COMMAND ui_check_agent)
 set_tests_properties(wtfml.ui-agent PROPERTIES
     LABELS "ui;agent"
+    TIMEOUT 60
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+# 联机页本身：各状态显示什么、按钮发什么命令，不立主窗口、不带后端。
+wtfml_add_test(NAME wtfml.ui-multiplayer COMMAND ui_check_multiplayer)
+set_tests_properties(wtfml.ui-multiplayer PROPERTIES
+    LABELS "ui"
     TIMEOUT 60
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )

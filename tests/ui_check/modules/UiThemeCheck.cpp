@@ -710,7 +710,7 @@ int UiThemeCheck(QApplication &app) {
                 app.processEvents();
                 expect(preview.grab().save(directory + QLatin1Char('/') + id + QStringLiteral("-home.png")),
                        "save home preview");
-                previewUi.getTabWidget()->setCurrentIndex(3);
+                previewUi.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
                 app.processEvents();
                 expect(preview.grab().save(directory + QLatin1Char('/') + id + QStringLiteral("-settings.png")),
                        "save settings preview");

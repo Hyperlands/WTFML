@@ -24,6 +24,7 @@
 #include "controllers/GameSessionController.hpp"
 #include "controllers/HomeQuickController.hpp"
 #include "controllers/LaunchController.hpp"
+#include "controllers/MultiplayerController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "launcher/QuickPlay.hpp"
@@ -111,6 +112,7 @@ void MainWindow::syncLaunchAvailability() {
         return;
     }
     m_ui->setHomeLaunchBlocked(m_launchController->launchInProgress());
+    if (m_multiplayer != nullptr) m_multiplayer->syncLaunching();
 }
 
 void MainWindow::appendLaunchRecord(const QString &versionId, const QuickPlay::Target &quickPlay,

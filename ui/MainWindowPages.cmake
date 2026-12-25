@@ -19,4 +19,8 @@ set(WTFML_UI_PAGE_SOURCES
     # HUD 小窗（#432）：纯视图，产品和两层验证工程都要。
     ${CMAKE_CURRENT_LIST_DIR}/HudWindow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/HudConversation.cpp
+    # 联机页、联机设置、网络详情：同样是纯视图。
+    ${CMAKE_CURRENT_LIST_DIR}/MultiplayerPage.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/MultiplayerSettingsPage.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/MultiplayerNetworkDetail.cpp
 )
