@@ -482,8 +482,8 @@ void runUpdateCheckSourceFallbackTests() {
                 };
 
                 // ① 停在模组页发起 ⇒ 只查 `mods/`（盘上两个模组）。
-                // 开实例设置时后台还有一趟按 sha1 查文件图标（资源包也在内），等它发完再记起点。
-                settle();
+                // 图标反查也按 sha1 问（资源包在内）。
+                check(waitForIconLookup(w), "T32.4 开页那一趟图标反查收尾");
                 int from = api.requests.size();
                 QStringList lines = runCheck([&] { page->showPage(QStringLiteral("mod")); });
                 check(lines.join(QLatin1Char('\n')).contains(QStringLiteral("（2 个文件）")),
@@ -721,6 +721,7 @@ void runUpdateCheckSourceFallbackTests() {
                       lines.join(QStringLiteral(" / ")));
 
                 // 第二趟：同一个实例、同一批文件 —— 反查那一趟这一次**全是盘上缓存命中**。
+                check(waitForIconLookup(w), "T32.6 开页那一趟图标反查收尾");
                 const int lookupsBefore = api.count(QStringLiteral("modrinth-version-files"));
                 const int fingerprintsBefore = api.count(QStringLiteral("curseforge-fingerprints"));
                 const int batchesBefore = api.count(QStringLiteral("modrinth-version-files-update"));
@@ -764,9 +765,6 @@ void runUpdateCheckSourceFallbackTests() {
     }
     // ---------- ⑦ 目标认不出来：一条更新检查请求都不发，整批判「说不清」（#349） ----------
     {
-        const int lookupsBefore = api.count(QStringLiteral("modrinth-version-files"));
-        const int batchesBefore = api.count(QStringLiteral("modrinth-version-files-update"));
-        const int curseForgeBefore = api.count(QStringLiteral("curseforge-fingerprints"));
         MainWindow w;
         w.show();
         QApplication::processEvents();
@@ -781,6 +779,10 @@ void runUpdateCheckSourceFallbackTests() {
             if (!page || !controller) return;
             const int checksBefore =
                 countOccurrences(messagesSnapshot(), QStringLiteral("更新检测（"));
+            check(waitForIconLookup(w), "T32.7 开页那一趟图标反查收尾");
+            const int lookupsBefore = api.count(QStringLiteral("modrinth-version-files"));
+            const int batchesBefore = api.count(QStringLiteral("modrinth-version-files-update"));
+            const int curseForgeBefore = api.count(QStringLiteral("curseforge-fingerprints"));
             page->showPage(QStringLiteral("mod"));
             auto *mods = page->filesPage(QStringLiteral("mod"));
             const bool finishedNow =
