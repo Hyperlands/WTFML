@@ -26313,6 +26313,10 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>该服务端已开启正版验证，仅微软账号可加入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>暂无本地服务端</source>
             <translation type="unfinished"></translation>
         </message>
@@ -26877,7 +26881,11 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>房主已关闭世界，重新打开后自动恢复</source>
+            <source>房主的世界未在运行，恢复后可继续进入</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在游戏「多人游戏」的局域网列表中进入</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -26995,7 +27003,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>双方使用相同的节点才能互相发现。留空时使用内置公共节点，与陶瓦联机相同。</source>
+            <source>双方节点须一致。留空使用内置公共节点，与陶瓦联机互通。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -27288,19 +27296,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联机引擎已在运行</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>找不到 EasyTier 程序：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>联机运行时目录不可用：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在启动联机引擎</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -27308,19 +27304,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联机引擎启动超时：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>引擎已启动，等本机 RPC 就绪</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>已启动 EasyTier（PID %1，RPC 127.0.0.1:%2）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在停止联机引擎</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -27336,10 +27320,6 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联机引擎没有运行</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>easytier-cli 返回的节点表不是 JSON 数组</source>
             <translation type="unfinished"></translation>
         </message>
@@ -27348,27 +27328,55 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>联机组件已在运行</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>联机组件目录不可用：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在启动联机组件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>联机组件启动超时：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>联机组件已启动，等待本机 RPC 就绪</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在停止联机组件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>读取联机节点状态失败：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联机引擎的本机 RPC 未就绪：%1</source>
+            <source>联机组件的本机 RPC 未就绪：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联机引擎异常退出（退出码 %1）</source>
+            <source>联机组件未运行</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联机引擎退出（退出码 %1）</source>
+            <source>联机组件异常退出（退出码 %1）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联机引擎程序无法启动：%1</source>
+            <source>联机组件已退出（退出码 %1）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联机引擎出错：%1</source>
+            <source>联机组件无法启动：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>联机组件出错：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -27488,43 +27496,39 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>下载的运行时包不存在：%1</source>
+            <source>下载的联机组件包不存在：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>运行时包校验失败，已丢弃</source>
+            <source>联机组件包校验失败，已丢弃</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>运行时目录不可用：%1</source>
+            <source>联机组件包解压失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>联机组件包内缺少 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法设置联机组件的执行权限</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法写入联机组件校验记录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法替换已有的联机组件版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>联机组件安装失败</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法创建暂存目录</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>运行时包解压失败：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>运行时包里没有 %1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法设置联机运行时的执行权限</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法写入运行时校验记录</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法替换已有的运行时版本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>运行时发布失败</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -27560,11 +27564,11 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>引擎报告失败</source>
+            <source>联机组件报告失败</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>引擎进程不在</source>
+            <source>联机组件进程未运行</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

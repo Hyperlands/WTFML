@@ -86,10 +86,10 @@ RoomState NetworkStatusMonitor::derive(const NetworkObservation &observation) {
 
 QString NetworkStatusMonitor::explain(const NetworkObservation &observation) {
     if (observation.failure) {
-        return observation.failureReason.isEmpty() ? QCoreApplication::translate("Network", "引擎报告失败")
+        return observation.failureReason.isEmpty() ? QCoreApplication::translate("Network", "联机组件报告失败")
                                                    : observation.failureReason;
     }
-    if (!observation.processRunning) return QCoreApplication::translate("Network", "引擎进程不在");
+    if (!observation.processRunning) return QCoreApplication::translate("Network", "联机组件进程未运行");
     if (!observation.rpcReady) return QCoreApplication::translate("Network", "等本机 RPC 就绪");
     if (!observation.networkReady) return QCoreApplication::translate("Network", "等虚拟网络就绪");
     if (observation.dataRelay) {

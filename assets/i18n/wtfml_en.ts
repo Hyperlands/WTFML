@@ -26843,6 +26843,10 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Shared source</translation>
         </message>
         <message>
+            <source>该服务端已开启正版验证，仅微软账号可加入。</source>
+            <translation>Online mode is on for this server. Only Microsoft accounts can join.</translation>
+        </message>
+        <message>
             <source>暂无本地服务端</source>
             <translation>No local servers</translation>
         </message>
@@ -27407,8 +27411,12 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Available again once reconnected</translation>
         </message>
         <message>
-            <source>房主已关闭世界，重新打开后自动恢复</source>
-            <translation>The host closed the world. Access resumes when it reopens.</translation>
+            <source>房主的世界未在运行，恢复后可继续进入</source>
+            <translation>The host's world isn't running. Access resumes when it's back.</translation>
+        </message>
+        <message>
+            <source>在游戏「多人游戏」的局域网列表中进入</source>
+            <translation>Join from LAN worlds in the game's Multiplayer screen</translation>
         </message>
         <message>
             <source>已出现在游戏「多人游戏」的局域网列表中</source>
@@ -27525,8 +27533,8 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Discovery node</translation>
         </message>
         <message>
-            <source>双方使用相同的节点才能互相发现。留空时使用内置公共节点，与陶瓦联机相同。</source>
-            <translation>Players find each other only through the same node. Leave empty to use the built-in public nodes, the same ones Terracotta uses.</translation>
+            <source>双方节点须一致。留空使用内置公共节点，与陶瓦联机互通。</source>
+            <translation>Everyone must use the same node. Leave empty to use the built-in public nodes, which work with Terracotta.</translation>
         </message>
         <message>
             <source>本地端口范围</source>
@@ -27818,40 +27826,16 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Not started</translation>
         </message>
         <message>
-            <source>联机引擎已在运行</source>
-            <translation>The multiplayer component is already running</translation>
-        </message>
-        <message>
             <source>找不到 EasyTier 程序：%1</source>
             <translation>EasyTier program not found: %1</translation>
-        </message>
-        <message>
-            <source>联机运行时目录不可用：%1</source>
-            <translation>The multiplayer component folder is unavailable: %1</translation>
-        </message>
-        <message>
-            <source>正在启动联机引擎</source>
-            <translation>Starting the multiplayer component</translation>
         </message>
         <message>
             <source>房间配置写入失败</source>
             <translation>Could not write the room configuration</translation>
         </message>
         <message>
-            <source>联机引擎启动超时：%1</source>
-            <translation>The multiplayer component took too long to start: %1</translation>
-        </message>
-        <message>
-            <source>引擎已启动，等本机 RPC 就绪</source>
-            <translation>Engine started; waiting for the local RPC</translation>
-        </message>
-        <message>
             <source>已启动 EasyTier（PID %1，RPC 127.0.0.1:%2）</source>
             <translation>EasyTier started (PID %1, RPC 127.0.0.1:%2)</translation>
-        </message>
-        <message>
-            <source>正在停止联机引擎</source>
-            <translation>Stopping the multiplayer component</translation>
         </message>
         <message>
             <source>已停止</source>
@@ -27866,10 +27850,6 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Could not write the room configuration: %1</translation>
         </message>
         <message>
-            <source>联机引擎没有运行</source>
-            <translation>The multiplayer component isn't running</translation>
-        </message>
-        <message>
             <source>easytier-cli 返回的节点表不是 JSON 数组</source>
             <translation>The peer table returned by easytier-cli isn't a JSON array</translation>
         </message>
@@ -27878,27 +27858,55 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>easytier-cli query timed out</translation>
         </message>
         <message>
+            <source>联机组件已在运行</source>
+            <translation>The multiplayer component is already running</translation>
+        </message>
+        <message>
+            <source>联机组件目录不可用：%1</source>
+            <translation>The multiplayer component folder is unavailable: %1</translation>
+        </message>
+        <message>
+            <source>正在启动联机组件</source>
+            <translation>Starting the multiplayer component</translation>
+        </message>
+        <message>
+            <source>联机组件启动超时：%1</source>
+            <translation>The multiplayer component took too long to start: %1</translation>
+        </message>
+        <message>
+            <source>联机组件已启动，等待本机 RPC 就绪</source>
+            <translation>Multiplayer component started; waiting for the local RPC</translation>
+        </message>
+        <message>
+            <source>正在停止联机组件</source>
+            <translation>Stopping the multiplayer component</translation>
+        </message>
+        <message>
             <source>读取联机节点状态失败：%1</source>
             <translation>Couldn't read the multiplayer peer status: %1</translation>
         </message>
         <message>
-            <source>联机引擎的本机 RPC 未就绪：%1</source>
+            <source>联机组件的本机 RPC 未就绪：%1</source>
             <translation>The multiplayer component's local RPC isn't ready: %1</translation>
         </message>
         <message>
-            <source>联机引擎异常退出（退出码 %1）</source>
+            <source>联机组件未运行</source>
+            <translation>The multiplayer component isn't running</translation>
+        </message>
+        <message>
+            <source>联机组件异常退出（退出码 %1）</source>
             <translation>The multiplayer component crashed (exit code %1)</translation>
         </message>
         <message>
-            <source>联机引擎退出（退出码 %1）</source>
+            <source>联机组件已退出（退出码 %1）</source>
             <translation>The multiplayer component exited (exit code %1)</translation>
         </message>
         <message>
-            <source>联机引擎程序无法启动：%1</source>
-            <translation>Couldn't start the multiplayer component program: %1</translation>
+            <source>联机组件无法启动：%1</source>
+            <translation>Couldn't start the multiplayer component: %1</translation>
         </message>
         <message>
-            <source>联机引擎出错：%1</source>
+            <source>联机组件出错：%1</source>
             <translation>Multiplayer component error: %1</translation>
         </message>
         <message>
@@ -28018,44 +28026,40 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Download address is not on the trusted host list</translation>
         </message>
         <message>
-            <source>下载的运行时包不存在：%1</source>
-            <translation>The runtime package does not exist: %1</translation>
+            <source>下载的联机组件包不存在：%1</source>
+            <translation>The downloaded multiplayer component package is missing: %1</translation>
         </message>
         <message>
-            <source>运行时包校验失败，已丢弃</source>
-            <translation>Runtime package checksum failed; it was discarded</translation>
+            <source>联机组件包校验失败，已丢弃</source>
+            <translation>Couldn't verify the multiplayer component package; it was discarded</translation>
         </message>
         <message>
-            <source>运行时目录不可用：%1</source>
-            <translation>Runtime directory is unavailable: %1</translation>
+            <source>联机组件包解压失败：%1</source>
+            <translation>Couldn't extract the multiplayer component package: %1</translation>
+        </message>
+        <message>
+            <source>联机组件包内缺少 %1</source>
+            <translation>The multiplayer component package doesn't contain %1</translation>
+        </message>
+        <message>
+            <source>无法设置联机组件的执行权限</source>
+            <translation>Can't make the multiplayer component executable</translation>
+        </message>
+        <message>
+            <source>无法写入联机组件校验记录</source>
+            <translation>Can't write the multiplayer component verification record</translation>
+        </message>
+        <message>
+            <source>无法替换已有的联机组件版本</source>
+            <translation>Can't replace the existing multiplayer component version</translation>
+        </message>
+        <message>
+            <source>联机组件安装失败</source>
+            <translation>Couldn't install the multiplayer component</translation>
         </message>
         <message>
             <source>无法创建暂存目录</source>
             <translation>Could not create the staging directory</translation>
-        </message>
-        <message>
-            <source>运行时包解压失败：%1</source>
-            <translation>Could not extract the runtime package: %1</translation>
-        </message>
-        <message>
-            <source>运行时包里没有 %1</source>
-            <translation>The runtime package does not contain %1</translation>
-        </message>
-        <message>
-            <source>无法设置联机运行时的执行权限</source>
-            <translation>Can't make the multiplayer component executable</translation>
-        </message>
-        <message>
-            <source>无法写入运行时校验记录</source>
-            <translation>Could not write the runtime verification record</translation>
-        </message>
-        <message>
-            <source>无法替换已有的运行时版本</source>
-            <translation>Could not replace the existing runtime version</translation>
-        </message>
-        <message>
-            <source>运行时发布失败</source>
-            <translation>Could not publish the runtime</translation>
         </message>
         <message>
             <source>无法写入当前版本指针</source>
@@ -28090,12 +28094,12 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>The server configuration has no valid server-port</translation>
         </message>
         <message>
-            <source>引擎报告失败</source>
-            <translation>Engine reported a failure</translation>
+            <source>联机组件报告失败</source>
+            <translation>The multiplayer component reported a failure</translation>
         </message>
         <message>
-            <source>引擎进程不在</source>
-            <translation>Engine process is not running</translation>
+            <source>联机组件进程未运行</source>
+            <translation>The multiplayer component process isn't running</translation>
         </message>
         <message>
             <source>等本机 RPC 就绪</source>

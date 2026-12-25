@@ -182,7 +182,7 @@ int UiMultiplayerCheck(QApplication &) {
         check(!shown(page, "multiplayerOnlineModeNote"), "建房：服务端关着正版验证时不提示");
         page.setServers({{QStringLiteral("c"), QStringLiteral("丙服"), QStringLiteral("Paper 1.21.1"), 25565, false, true}});
         pump();
-        check(textOf(page, "multiplayerOnlineModeNote") == QStringLiteral("该服务端已开启正版验证，离线账号无法加入。") &&
+        check(textOf(page, "multiplayerOnlineModeNote") == QStringLiteral("该服务端已开启正版验证，仅微软账号可加入。") &&
                   shown(page, "multiplayerOnlineModeNote"),
               "建房：服务端开着正版验证时写明离线账号进不来");
         sources.at(0)->click();

@@ -476,7 +476,7 @@ void MultiplayerPage::buildIdle() {
     sources->setObjectName(QStringLiteral("multiplayerSources"));
     m_sources.first()->setChecked(true);
     auto *sourceRow = host->addRow(
-        {tr("联机来源"), tr("该服务端已开启正版验证，离线账号无法加入。"), {}, Placement::Natural, {}}, sources);
+        {tr("联机来源"), tr("该服务端已开启正版验证，仅微软账号可加入。"), {}, Placement::Natural, {}}, sources);
     for (QLabel *l : sourceRow->findChildren<QLabel *>())
         if (l->property("settingsHelp").toBool()) m_onlineModeNote = l;
     m_onlineModeNote->setObjectName(QStringLiteral("multiplayerOnlineModeNote"));

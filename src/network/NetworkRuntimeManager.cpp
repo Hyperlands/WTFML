@@ -242,15 +242,15 @@ bool NetworkRuntimeManager::installFromArchive(const QString &archivePath, const
     if (problem) problem->clear();
     if (!packageLooksTrusted(package, problem)) return false;
     if (!QFileInfo(archivePath).isFile()) {
-        if (problem) *problem = QCoreApplication::translate("Network", "下载的运行时包不存在：%1").arg(archivePath);
+        if (problem) *problem = QCoreApplication::translate("Network", "下载的联机组件包不存在：%1").arg(archivePath);
         return false;
     }
     if (!verifySha256(archivePath, package.sha256)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "运行时包校验失败，已丢弃");
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件包校验失败，已丢弃");
         return false;
     }
     if (!QDir().mkpath(m_root)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "运行时目录不可用：%1").arg(m_root);
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件目录不可用：%1").arg(m_root);
         return false;
     }
 
@@ -265,7 +265,7 @@ bool NetworkRuntimeManager::installFromArchive(const QString &archivePath, const
     QString extractError;
     if (!ZipUtil::extractArchives({archivePath}, staging, {}, &extractError)) {
         cleanup();
-        if (problem) *problem = QCoreApplication::translate("Network", "运行时包解压失败：%1").arg(extractError);
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件包解压失败：%1").arg(extractError);
         return false;
     }
 
@@ -278,7 +278,7 @@ bool NetworkRuntimeManager::installFromArchive(const QString &archivePath, const
     const QString core = QDir(content).filePath(coreBinaryName());
     if (!QFileInfo(core).isFile()) {
         cleanup();
-        if (problem) *problem = QCoreApplication::translate("Network", "运行时包里没有 %1").arg(coreBinaryName());
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件包内缺少 %1").arg(coreBinaryName());
         return false;
     }
     const QString cli = QDir(content).filePath(cliBinaryName());
@@ -289,7 +289,7 @@ bool NetworkRuntimeManager::installFromArchive(const QString &archivePath, const
     if (!QFile::setPermissions(core, executablePermissions) ||
         (QFileInfo(cli).isFile() && !QFile::setPermissions(cli, executablePermissions))) {
         cleanup();
-        if (problem) *problem = QCoreApplication::translate("Network", "无法设置联机运行时的执行权限");
+        if (problem) *problem = QCoreApplication::translate("Network", "无法设置联机组件的执行权限");
         return false;
     }
 
@@ -302,7 +302,7 @@ bool NetworkRuntimeManager::installFromArchive(const QString &archivePath, const
     QFile manifest(QDir(content).filePath(QStringLiteral("runtime.json")));
     if (!manifest.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         cleanup();
-        if (problem) *problem = QCoreApplication::translate("Network", "无法写入运行时校验记录");
+        if (problem) *problem = QCoreApplication::translate("Network", "无法写入联机组件校验记录");
         return false;
     }
     manifest.write(QJsonDocument(record).toJson(QJsonDocument::Indented));
@@ -320,12 +320,12 @@ bool NetworkRuntimeManager::publish(const QString &stagingDir, const RuntimePack
                            QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
     const bool hadExisting = QFileInfo::exists(target);
     if (hadExisting && !QDir().rename(target, backup)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "无法替换已有的运行时版本");
+        if (problem) *problem = QCoreApplication::translate("Network", "无法替换已有的联机组件版本");
         return false;
     }
     if (!QDir().rename(stagingDir, target)) {
         if (hadExisting) QDir().rename(backup, target);
-        if (problem) *problem = QCoreApplication::translate("Network", "运行时发布失败");
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件安装失败");
         return false;
     }
     if (!writeCurrent(package.version, problem)) {

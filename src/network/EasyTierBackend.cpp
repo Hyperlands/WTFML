@@ -111,7 +111,7 @@ bool EasyTierBackend::processRunning() const {
 
 bool EasyTierBackend::start(const RoomConfig &room, QString *problem) {
     if (processRunning()) {
-        if (problem) *problem = QCoreApplication::translate("Network", "联机引擎已在运行");
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件已在运行");
         return false;
     }
     if (m_paths.coreBinary.isEmpty() || !QFileInfo(m_paths.coreBinary).isFile()) {
@@ -123,7 +123,7 @@ bool EasyTierBackend::start(const RoomConfig &room, QString *problem) {
         return false;
     }
     if (m_workDir.isEmpty() || !QDir().mkpath(m_workDir)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "联机运行时目录不可用：%1").arg(m_workDir);
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件目录不可用：%1").arg(m_workDir);
         return false;
     }
     const quint16 rpcPort = NetworkSecurityPolicy::pickLoopbackPort(problem);
@@ -146,7 +146,7 @@ bool EasyTierBackend::start(const RoomConfig &room, QString *problem) {
     m_snapshot = NetworkSnapshot{};
     m_snapshot.engine = EngineKind::EasyTier;
     m_snapshot.processRunning = false;
-    m_monitor.reset(RoomState::Starting, QCoreApplication::translate("Network", "正在启动联机引擎"));
+    m_monitor.reset(RoomState::Starting, QCoreApplication::translate("Network", "正在启动联机组件"));
 
     if (!writeConfigFile(room, listenPort, problem)) {
         publish(RoomState::Failed, problem ? *problem : QCoreApplication::translate("Network", "房间配置写入失败"));
@@ -162,7 +162,7 @@ bool EasyTierBackend::start(const RoomConfig &room, QString *problem) {
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
     m_process.start();
     if (!m_process.waitForStarted(m_options.startTimeoutMs)) {
-        const QString reason = QCoreApplication::translate("Network", "联机引擎启动超时：%1").arg(m_process.errorString());
+        const QString reason = QCoreApplication::translate("Network", "联机组件启动超时：%1").arg(m_process.errorString());
         publish(RoomState::Failed, reason);
         if (problem) *problem = reason;
         teardownProcess(m_options.stopTimeoutMs);
@@ -173,7 +173,7 @@ bool EasyTierBackend::start(const RoomConfig &room, QString *problem) {
     m_binding.pid = m_process.processId();
     tieToLauncher(m_binding.pid);
     m_snapshot.processRunning = true;
-    publish(RoomState::Starting, QCoreApplication::translate("Network", "引擎已启动，等本机 RPC 就绪"));
+    publish(RoomState::Starting, QCoreApplication::translate("Network", "联机组件已启动，等待本机 RPC 就绪"));
     emitLog(QCoreApplication::translate("Network", "已启动 EasyTier（PID %1，RPC 127.0.0.1:%2）").arg(m_binding.pid).arg(rpcPort));
     m_pollTimer.start();
     poll();
@@ -186,7 +186,7 @@ void EasyTierBackend::stop() {
     m_pollTimer.stop();
     killCliProcesses();
     m_probeInFlight = false;
-    if (m_snapshot.state != RoomState::Stopped) publish(RoomState::Stopping, QCoreApplication::translate("Network", "正在停止联机引擎"));
+    if (m_snapshot.state != RoomState::Stopped) publish(RoomState::Stopping, QCoreApplication::translate("Network", "正在停止联机组件"));
     teardownProcess(m_options.stopTimeoutMs);
     removeConfigFile();
     m_binding.rpcPort = 0;
@@ -346,7 +346,7 @@ void EasyTierBackend::onPeerProbe(bool ok, const QByteArray &output, const QStri
 }
 
 void EasyTierBackend::failStartup(const QString &problem) {
-    const QString reason = QCoreApplication::translate("Network", "联机引擎的本机 RPC 未就绪：%1").arg(problem);
+    const QString reason = QCoreApplication::translate("Network", "联机组件的本机 RPC 未就绪：%1").arg(problem);
     NetworkObservation observation;
     observation.failure = true;
     observation.failureReason = reason;
@@ -364,7 +364,7 @@ void EasyTierBackend::failStartup(const QString &problem) {
 void EasyTierBackend::addPortForward(const PortForwardRule &rule,
                                      std::function<void(bool ok, const QString &problem)> done) {
     if (!processRunning() || m_binding.rpcPort == 0) {
-        if (done) done(false, QCoreApplication::translate("Network", "联机引擎没有运行"));
+        if (done) done(false, QCoreApplication::translate("Network", "联机组件未运行"));
         return;
     }
     const QStringList target{rule.proto == QStringLiteral("udp") ? QStringLiteral("udp") : QStringLiteral("tcp"),
@@ -430,8 +430,8 @@ void EasyTierBackend::onProcessFinished(int exitCode, QProcess::ExitStatus statu
     if (m_stopping) return;
     m_pollTimer.stop();
     killCliProcesses();
-    const QString reason = status == QProcess::CrashExit ? QCoreApplication::translate("Network", "联机引擎异常退出（退出码 %1）").arg(exitCode)
-                                                         : QCoreApplication::translate("Network", "联机引擎退出（退出码 %1）").arg(exitCode);
+    const QString reason = status == QProcess::CrashExit ? QCoreApplication::translate("Network", "联机组件异常退出（退出码 %1）").arg(exitCode)
+                                                         : QCoreApplication::translate("Network", "联机组件已退出（退出码 %1）").arg(exitCode);
     NetworkObservation observation;
     observation.failure = true;
     observation.failureReason = reason;
@@ -446,12 +446,12 @@ void EasyTierBackend::onProcessError(QProcess::ProcessError error) {
     QString reason;
     switch (error) {
     case QProcess::FailedToStart:
-        reason = QCoreApplication::translate("Network", "联机引擎程序无法启动：%1").arg(m_process.errorString());
+        reason = QCoreApplication::translate("Network", "联机组件无法启动：%1").arg(m_process.errorString());
         break;
     case QProcess::Crashed:
         return;  // finished 里统一处理
     default:
-        reason = QCoreApplication::translate("Network", "联机引擎出错：%1").arg(m_process.errorString());
+        reason = QCoreApplication::translate("Network", "联机组件出错：%1").arg(m_process.errorString());
         break;
     }
     NetworkObservation observation;

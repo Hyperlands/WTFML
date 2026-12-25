@@ -105,7 +105,7 @@ MultiplayerSettingsPage::MultiplayerSettingsPage(QWidget *parent) : QDialog(pare
     m_node->setObjectName(QStringLiteral("multiplayerDiscoveryNode"));
     m_node->setPlaceholderText(tr("自动选择内置节点"));
     InputSizing::longValue(m_node, QStringLiteral("网址：长度不定"));  // i18n-ignore
-    group->addRow({tr("发现节点"), {}, tr("双方使用相同的节点才能互相发现。留空时使用内置公共节点，与陶瓦联机相同。"),
+    group->addRow({tr("发现节点"), {}, tr("双方节点须一致。留空使用内置公共节点，与陶瓦联机互通。"),
                    Placement::Wide, {}},
                   withProblem(group, m_node, &m_nodeProblem));
     m_ports = new QLineEdit(group);
