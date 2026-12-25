@@ -409,6 +409,18 @@ pwsh -NoProfile -File tools/acceptance_download_recovery.ps1 ...
 - UI 压力入口：`./tools/stress-ui-offscreen.ps1 -Runs 50 -StopOnFailure` 逐趟保存日志，首失败保留在 `build/ui-stress/<时间>/` 并返回非零。
 - 单独定位更新中心：构建 `mw_check` 后运行 `mw_check.exe update-center-check`（约 2 秒，须设独立进程截止）。
 
+### 联机双端实测（真引擎）
+
+两个进程各开一个离屏主窗口，从联机页上点按钮，各自下载组件、起真的 EasyTier，走完建房、批准、停服务、换来源、杀引擎重连、踢出、拉黑、重置邀请码、关房和找不到房主，约 2 分钟。要联网，不进 CTest。先单独编 `wtfml_desktop_acceptance`，让 Qt 与 MinGW 的 `bin` 在 `PATH` 里，再运行：
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'; $run = "$PWD/build/multiplayer-live"; mkdir "$run/sync" | Out-Null
+'host','guest' | % { Start-Process build/verification-mingw13/tests/mw_check/wtfml_desktop_acceptance.exe -NoNewWindow -PassThru -ArgumentList "--root $run/$_ --multiplayer-live $_ --peer-dir $run/sync" } | Wait-Process
+Select-String -Path "$run/*/live.log" -Pattern 'FAIL|failures='
+```
+
+截图和 `live.log`（逐步结果、状态与成员变化）在 `host/`、`guest/` 下。`--multiplayer-shots` 是假数据的全状态样张，不起引擎。
+
 ## 已知问题与经验
 
 ### 2026-10-20 CI 失败核对
