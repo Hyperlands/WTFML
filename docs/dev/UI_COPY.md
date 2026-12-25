@@ -277,6 +277,16 @@
 | 严格外发模式 / 严格外发已开 | Strict egress mode / Strict egress on | 智能体页胶囊与审批提示；设置页开关名沿用「严格模式」Strict mode |
 | 扁平目录 / 扁平版本目录 / 扁平实例 / 继承型实例 | flat folder / flat version folder / flat instance / inherited instance | 智能体加载器安装与切换 |
 | 嵌套模组声明 | nested mod metadata | ZipUtil 嵌套 JAR 声明批量读取（短称「嵌套声明」写 nested metadata） |
+| 联机 / 陶瓦联机 | Multiplayer / Terracotta | 陶瓦是项目名（burningtnt/Terracotta），不写拼音 |
+| 房间 / 房主 / 房客 | Room / Host / Guest | 联机 |
+| 邀请码 / 加入申请 | Invite code / Join request | 联机；申请的两个按钮写 Allow / Deny |
+| 拉黑 / 踢出 | Block / Kick | 房主对房客；拉黑与服务端的封禁 Banned players 分开 |
+| 直连 / 中继 | Direct / Relay | 联机连接方式 |
+| 发现节点 / 虚拟 IP | Discovery node / Virtual IP | 联机设置与网络详情 |
+| 联机组件（联机运行时、联机引擎） | Multiplayer component | 界面可见处统一这一种，不写 runtime / engine |
+| 局域网世界 / 本地服务端 / 指定端口 | LAN world / Local server / Specific port | 联机来源三选一；「联机来源」「共享来源」写 Shared source |
+| 凭邀请码 / 需房主批准 | Invite code / Host approval | 联机房间访问方式 |
+| 本机 | This device；作定语写 Local（Local address） | 联机界面；句中写 on this PC |
 
 ### 英文写法
 
