@@ -14,6 +14,7 @@
 #include <QObject>
 #include <QString>
 
+class QHostAddress;
 class QUdpSocket;
 class QTimer;
 
@@ -30,6 +31,8 @@ class LanDiscovery {
 public:
     static QString multicastAddress();
     static quint16 multicastPort();
+    /// 是回环地址或本机某张网卡的地址，即这台电脑自己发来的。
+    static bool isFromThisMachine(const QHostAddress &address);
 
     /// 组包：`[MOTD]<motd>[/MOTD][AD]<port>[/AD]`。
     /// fromBeacon：末尾加一段游戏会忽略的标记，表示这是房客侧广播的联机房间。

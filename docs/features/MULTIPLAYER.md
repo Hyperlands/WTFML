@@ -15,7 +15,7 @@
 | `src/network/NetworkRoomStore.hpp` | 房间表、邀请码与历史记录；凭据只落 0600 的 JSON |
 | `src/network/ScaffoldingCode.hpp` | Scaffolding 房间码 `U/NNNN-NNNN-SSSS-SSSS`：生成、校验与网络名/密钥派生 |
 | `src/network/ScaffoldingProtocol.hpp` | 联机信息协议：帧格式、`wtfml:room` 扩展、房主端（认人、准入、推送）与房客客户端 |
-| `src/network/GameRelay.hpp` | 房主端的游戏中转：独立线程里把已放行的连接接到本机游戏端口 |
+| `src/network/GameRelay.hpp` | 游戏连接的中转（独立线程）：房主端把已放行的连接接到本机游戏端口；房客端 `LocalGamePort` 监听游戏要连的本机端口，只放行本机来源，接到引擎的回环转发口 |
 | `src/network/MultiplayerSession.hpp` | 会话状态机（11 态）、错误码，以及命令与信号用到的数据结构 |
 | `src/network/MultiplayerSessionController.hpp` | 会话控制器，界面的唯一入口：建房、加入、重连、组件安装、诊断与日志导出 |
 | `src/network/MultiplayerConfig.hpp` | `Multiplayer/*` 设置：访问方式、人数、自动关房、发现节点、本地端口范围 |
@@ -81,7 +81,7 @@
 | 出口节点 | 关 |
 | 数据中继 | 不自动切；`--p2p-only` 下穿透失败即失败 |
 | 日志 | 凭据在写出前按实际值遮盖 |
-| 本机服务 | 信息服务、中转口只监听 `127.0.0.1` |
+| 本机服务 | 信息服务、房主的中转口、引擎的端口转发都只监听 `127.0.0.1`；房客给游戏的端口监听全部 IPv4 地址，只放行回环与本机网卡地址，其余来源连进来就断开、到不了引擎 |
 
 配置文件写在房间运行目录，进程用 `QProcess::setProgram()` / `setArguments()` 启动，不经 `cmd.exe` 或 PowerShell。停止时直接 `kill`（控制台程序收不到 `terminate` 发的窗口消息），没结束再按 PID 收子树，然后删除含凭据的配置。引擎进程放进启动器的 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），启动器崩溃或被结束时系统一并结束它。
 
@@ -214,7 +214,10 @@
 - `LanWorldListener` 加入多播组，收到本机发出的合法报文就发 `worldDetected`；别的电脑开的世界绑到本机端口连不上，不报；本机另一个启动器广播的联机房间末尾带 `[WTFML]room[/WTFML]`，也不报。世界名从「玩家名 - 世界名」里拆。
 - `LanWorldBeacon` 每 1.5 秒把（motd, 本机映射端口）广播出去，房客用它把房间摆进游戏列表。
 - 编解码是纯函数，测试用单播到监听端口的方式验收，不依赖真实多播环境。
-- 房客拿到房主地址后，控制器把 `127.0.0.1:<本机端口>` → `<房主虚拟 IP>:<服务端口>` 用 `easytier-cli port-forward add` 热加，异步执行，不重启引擎，随后用 `LanWorldBeacon` 广播这个本机端口；游戏的多人游戏列表里会直接出现房间。本机端口被占时在设置的范围内往后找。房主没有世界时暂停广播。
+- 房客拿到房主地址后，启动器在设置的本地端口范围里挑端口 P，监听 `0.0.0.0:P`（`LocalGamePort`）；引擎用 `easytier-cli port-forward add` 把一个随机回环端口 Q → `<房主虚拟 IP>:<服务端口>` 热加上，不重启引擎。进到 P 的连接经 `GameRelay` 转到 `127.0.0.1:Q`。随后 `LanWorldBeacon` 广播 P，游戏的多人游戏列表里直接出现房间。房主换端口、断线重连、引擎重启时 P 不变；P 被占用（回环或全部地址上任一有人在听）时往后找；离开房间立即释放 P。房主没有世界时暂停广播。
+- 为什么不能只听回环：原版用广播包的**源地址**加 `AD` 端口去连，而多播从默认网卡发出，源地址是网卡地址。也不把引擎的转发口直接绑到全部地址：同一局域网的别人连进来，房主看到的是这位房客，绕过批准和拉黑。
+- Windows 防火墙开着时，第一次监听非回环地址会弹「允许访问」。点「取消」只挡别的电脑（本来就不放行）；本机连自己的网卡地址走回环，不受影响（依据见 [Project Zero 的分析](https://projectzero.google/2021/08/understanding-network-access-windows-app.html)，未在加了阻止规则的机器上实测）。
+- 原版只对**从局域网列表进入**的离线账号放行，按地址直连报「无效会话」。所以离线账号的房客在房间进了局域网列表后，页面不显示地址和「复制地址」（网络详情里照留）。专用服务端 `online-mode=true` 时任何进法都拒绝离线账号，建房页选它时会写明。
 - 无网卡模式下联机信息端口同样先转发到本机回环，再从 `127.0.0.1` 连。
 
 ## 设置与目录

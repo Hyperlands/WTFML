@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "GameRelay.hpp"
 #include "NetworkBackend.hpp"
 #include "NetworkRoomStore.hpp"
 #include "NetworkRuntimeManager.hpp"
@@ -53,13 +54,14 @@ public:
     /// 房客：心跳里报给房主的玩家名；加入前设。
     void setPlayerName(const QString &name) { m_playerName = name; }
 
-    /// 房客：打算给游戏用的本机端口。连接房主之前会先把它转到房主的中转口（信息口 + 1）；那时发现端口
-    /// 被占就变回 0，由调用方另挑。
+    /// 房客：打算给游戏用的本机端口 P。连接房主之前启动器先监听它，并让引擎把一个回环端口转到房主的
+    /// 中转口（信息口 + 1）；那时发现 P 被占就变回 0，由调用方另挑。
     void setGameLocalPort(quint16 port) { m_gameLocalPort = port; }
     quint16 gameLocalPort() const { return m_gameLocalPort; }
-    /// 房客：让本机 localPort 通到房主的 hostPort，不重启引擎。规则已经在就回调成功；要新加时会断开
-    /// 信息连接，所以加好后不回调，而是马上重连，等重新握手发出 guestHostResolved 再调一次。
-    /// 加不上时回调失败。原有的游戏转发会先撤掉。
+    /// 房客：让本机 localPort 通到房主的 hostPort，不重启引擎。localPort 由启动器监听（只放行本机），
+    /// 引擎转的是另一个回环端口。到 hostPort 的规则已经在就回调成功；要新加时会断开信息连接，所以加好后
+    /// 不回调，而是马上重连，等重新握手发出 guestHostResolved 再调一次。
+    /// 端口监听不了或规则加不上时回调失败。原有的游戏转发会先撤掉。离开房间时监听和中转一起收掉。
     void mapGamePort(const QString &hostIp, quint16 hostPort, quint16 localPort,
                      std::function<void(bool ok, const QString &problem)> done);
     /// 房客：马上重连一次房主的联机信息服务。
@@ -162,6 +164,7 @@ private:
     void stopInfoClient();
     void maybeConnectGuestInfo();
     void addGuestInfoForward(const QString &hostIp, quint16 centerPort);
+    bool openGamePort(quint16 port, QString *problem = nullptr);
     void connectGuestInfo(const QString &hostIp, quint16 localPort);
 
     NetworkRoomStore m_store;
@@ -178,6 +181,7 @@ private:
     struct Retired {
         std::unique_ptr<NetworkBackend> backend;
         std::unique_ptr<ScaffoldingInfoServer> server;
+        std::unique_ptr<LocalGamePort> gamePort;
     };
     std::list<std::shared_ptr<Retired>> m_retired;
     SharedRoom m_sharedRoom;
@@ -193,6 +197,7 @@ private:
     bool m_guestInfoPending = false;
     QString m_guestLocalIp;
     PortForwardRule m_gameRule;  ///< 房客：引擎里现有的游戏端口转发，没有时 bindAddr 为空
+    std::unique_ptr<LocalGamePort> m_gamePort;  ///< 房客：监听 m_gameLocalPort，中转到上面那条规则
     quint16 m_gameLocalPort = 0;
     QString m_playerName;
     QDateTime m_startedAt;

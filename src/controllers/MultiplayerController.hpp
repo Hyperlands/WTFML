@@ -63,6 +63,7 @@ private:
     void refreshIdle();
     void syncInstance();
     void syncServers();
+    void syncOfflineAccount();
     void syncNavDot();
     void syncVersionNotice();
     void syncSettingsCore(const QString &progress = QString());

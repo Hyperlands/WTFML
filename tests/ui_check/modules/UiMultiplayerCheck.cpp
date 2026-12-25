@@ -179,9 +179,20 @@ int UiMultiplayerCheck(QApplication &) {
         check(shown(page, "multiplayerServerCombo") && created.source == Page::Source::Server &&
                   created.serverId == QLatin1String("b") && created.port == 25570,
               "建房：本地服务端先选正在运行的那台，带上它的端口", created.serverId);
+        check(!shown(page, "multiplayerOnlineModeNote"), "建房：服务端关着正版验证时不提示");
+        page.setServers({{QStringLiteral("c"), QStringLiteral("丙服"), QStringLiteral("Paper 1.21.1"), 25565, false, true}});
+        pump();
+        check(textOf(page, "multiplayerOnlineModeNote") == QStringLiteral("该服务端已开启正版验证，离线账号无法加入。") &&
+                  shown(page, "multiplayerOnlineModeNote"),
+              "建房：服务端开着正版验证时写明离线账号进不来");
+        sources.at(0)->click();
+        pump();
+        check(!shown(page, "multiplayerOnlineModeNote"), "建房：换成别的来源后提示收起");
+        sources.at(1)->click();
         page.setServers({});
         pump();
-        check(!part(page, "multiplayerCreate")->isEnabled(), "建房：没有服务端时不能创建");
+        check(!part(page, "multiplayerCreate")->isEnabled() && !shown(page, "multiplayerOnlineModeNote"),
+              "建房：没有服务端时不能创建");
         sources.at(2)->click();
         part<QSpinBox>(page, "multiplayerPort")->setValue(30000);
         part(page, "multiplayerCreate")->click();
@@ -376,7 +387,7 @@ int UiMultiplayerCheck(QApplication &) {
         check(textOf(page, "multiplayerGuestTitle") == room.roomName && shown(page, "multiplayerVersionNotice"),
               "房客：有房间名和版本提醒时显示");
 
-        check(textOf(page, "multiplayerAddressText").contains(QStringLiteral("房主已关闭世界")),
+        check(textOf(page, "multiplayerAddressText") == QStringLiteral("房主的世界未在运行，恢复后可继续进入"),
               "房客：房主关了世界、房间还在时写明", textOf(page, "multiplayerAddressText"));
         room.hostReady = true;
         page.setRoom(room);
@@ -384,8 +395,21 @@ int UiMultiplayerCheck(QApplication &) {
               "房客：广播失败时给出办法", textOf(page, "multiplayerAddressText"));
         room.lanAnnounced = true;
         page.setRoom(room);
-        check(textOf(page, "multiplayerAddressText").contains(QStringLiteral("已出现在")), "房客：已进局域网列表",
-              textOf(page, "multiplayerAddressText"));
+        check(textOf(page, "multiplayerAddressText").contains(QStringLiteral("已出现在")) &&
+                  shown(page, "multiplayerAddress") && shown(page, "multiplayerCopyAddress"),
+              "房客：已进局域网列表，微软账号仍给直连地址", textOf(page, "multiplayerAddressText"));
+        page.setOfflineAccount(true);
+        pump();
+        check(textOf(page, "multiplayerAddressText") == QStringLiteral("在游戏「多人游戏」的局域网列表中进入") &&
+                  !shown(page, "multiplayerAddress") && !shown(page, "multiplayerCopyAddress"),
+              "房客：离线账号只指向局域网列表，不给直连地址", textOf(page, "multiplayerAddressText"));
+        room.lanAnnounced = false;
+        page.setRoom(room);
+        check(shown(page, "multiplayerAddress") && shown(page, "multiplayerCopyAddress"),
+              "房客：没进局域网列表时离线账号也照常给地址");
+        room.lanAnnounced = true;
+        page.setRoom(room);
+        page.setOfflineAccount(false);
         enter(page, SessionState::Reconnecting, ConnectStep::GuestFetchWorld, room);
         check(textOf(page, "multiplayerAddressText") == QStringLiteral("连接恢复后可继续使用"),
               "房客：重连期间不再写已出现在列表中", textOf(page, "multiplayerAddressText"));
