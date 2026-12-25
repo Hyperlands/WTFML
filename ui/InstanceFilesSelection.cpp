@@ -177,6 +177,10 @@ int labeledButtonWidth(const QPushButton *button, const QString &text) {
     option.iconSize = button->iconSize();
     QSize content = button->fontMetrics().size(Qt::TextShowMnemonic, text);
     if (!option.icon.isNull()) content.rwidth() += option.iconSize.width() + 4;
+    // 此刻收成图标的钮内边距是 6，带上字是 16（见 fitSelectionLabels）。
+    if (button->text().isEmpty() && !button->property("wtfmlRoomy").toBool() &&
+        button->property("wtfmlButtonKind").toString() != QLatin1String("primary"))
+        content.rwidth() += 2 * (16 - 6);
     return button->style()->sizeFromContents(QStyle::CT_PushButton, &option, content, button).width();
 }
 
@@ -220,7 +224,12 @@ bool InstanceFilesPage::fitSelectionLabels(QWidget *bar, int available, int rese
         const QVariant label = button->property("actionLabel");
         if (!label.isValid()) continue;
         const QString text = compact ? QString() : label.toString();
-        if (button->text() != text) button->setText(text);
+        if (button->text() == text) continue;
+        button->setText(text);
+        // 只剩图标就不吃文字按钮那档左右内边距；属性变了要重挑样式规则。
+        button->setProperty("wtfmlRoomy", !compact);
+        button->style()->unpolish(button);
+        button->style()->polish(button);
     }
     return compact;
 }
@@ -637,14 +646,41 @@ void InstanceFilesPage::repositionSelectionBar() {
         // 批量操作带字排得下就带字，排不下收成图标。按「带字时」的宽度判，和此刻是哪一档无关，
         // 改字之后再排一轮也得出同一个结论，不会来回翻。
         const int available = m_contentHost->width() - Theme::scrollBarGutterInset();
+        QWidget *idle = m_actionStack->widget(0);
+        // 这一条在英文窄窗口放不下全局那档左右 16 的内边距（常用行裁字、批量行叠在一起），
+        // 按实际宽度退档：16 → 11（字到边 12）→ 6。每次都从 16 试起，结果只由宽度决定。
+        // 直接累加各控件的 sizeHint：藏着的那一页，整行的 sizeHint 是改字前的旧缓存。
+        const auto rowNeed = [this](QWidget *row) {
+            int need = 0;
+            for (int i = 0; i < row->layout()->count(); ++i) {
+                QWidget *widget = row->layout()->itemAt(i)->widget();
+                if (widget == nullptr || widget->isHidden() || widget == m_selectionSummary) continue;  // 「共 N 个」放不下本来就收起
+                const int width = widget == m_selectionCount ? m_selectionCountWidth : widget->sizeHint().width();
+                need += width + (need > 0 ? row->layout()->spacing() : 0);
+            }
+            return need;
+        };
+        for (const int pad : {16, 11, 6}) {
+            // 只调常用行和右侧两颗；批量行自己收成图标，不吃这条。
+            const QString sheet = QStringLiteral("QWidget#modIdleActions QPushButton, QPushButton#%1, QPushButton#%2"
+                                                 " { padding-left: %3px; padding-right: %3px; }")
+                                      .arg(selectionButtonAt(static_cast<int>(SelectionAction::SelectAll))->objectName(),
+                                           selectionButtonAt(static_cast<int>(SelectionAction::InvertAll))->objectName())
+                                      .arg(pad);
+            if (m_selectionTools->styleSheet() != sheet) m_selectionTools->setStyleSheet(sheet);
+            int trailing = 0;
+            for (auto action : {SelectionAction::SelectAll, SelectionAction::InvertAll})
+                if (!selectionButtonAt(static_cast<int>(action))->isHidden())
+                    trailing += m_selectionTools->layout()->spacing() + selectionButtonAt(static_cast<int>(action))->sizeHint().width();
+            // 计数那句按预留宽度算：`sizeHint()` 只按此刻的文字量，选中数一变它就窄了。
+            fitSelectionLabels(m_selectionBar, available - trailing,
+                               qMax(0, m_selectionCountWidth - m_selectionCount->sizeHint().width()));
+            if (qMax(rowNeed(idle), rowNeed(m_selectionBar)) + trailing <= available) break;
+        }
         int trailing = 0;
         for (auto action : {SelectionAction::SelectAll, SelectionAction::InvertAll})
             trailing += m_selectionTools->layout()->spacing() + selectionButtonAt(static_cast<int>(action))->sizeHint().width();
-        // 计数那句按预留宽度算：`sizeHint()` 只按此刻的文字量，选中数一变它就窄了。
-        fitSelectionLabels(m_selectionBar, available - trailing,
-                           qMax(0, m_selectionCountWidth - m_selectionCount->sizeHint().width()));
         // 常用操作那一页窄了先收起「共 N 个模组」（筛选胶囊上已有同一个数）。
-        QWidget *idle = m_actionStack->widget(0);
         int idleNeed = idle->sizeHint().width();
         if (m_selectionSummary->isHidden())
             idleNeed += m_selectionSummary->sizeHint().width() + idle->layout()->spacing();

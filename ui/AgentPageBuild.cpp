@@ -228,6 +228,7 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
     m_loadEarlier = new QPushButton(QCoreApplication::translate("AgentPage", "显示更早的消息"), m_messageHost);
     m_loadEarlier->setObjectName(QStringLiteral("agentLoadEarlier"));
     m_loadEarlier->hide();
+    Theme::markButton(m_loadEarlier, Theme::ButtonKind::Accent);
     connect(m_loadEarlier, &QPushButton::clicked, this, &AgentPage::loadEarlier);
     m_messageLayout->addWidget(m_loadEarlier, 0, Qt::AlignHCenter);
 

@@ -393,6 +393,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     buttons->addWidget(m_test);
     m_mcp = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "MCP 服务器…"), this);
     m_mcp->setObjectName(QStringLiteral("agentSettingsMcpButton"));
+    Theme::markButton(m_mcp, Theme::ButtonKind::Accent);
     buttons->addWidget(m_mcp);
     buttons->addStretch(1);
     buttons->addWidget(m_save);

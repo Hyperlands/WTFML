@@ -62,7 +62,7 @@ PresetInstancePicker::PresetInstancePicker(QList<Instance> instances, Loader loa
     layout->addWidget(m_empty);
 
     auto *buttons = new QDialogButtonBox(this);
-    buttons->addButton(tr("取消"), QDialogButtonBox::RejectRole);
+    Theme::markButton(buttons->addButton(tr("取消"), QDialogButtonBox::RejectRole), Theme::ButtonKind::Accent);
     m_add = buttons->addButton(tr("添加选中"), QDialogButtonBox::AcceptRole);
     Theme::markButton(m_add, Theme::ButtonKind::Primary);
     layout->addWidget(buttons);

@@ -61,7 +61,6 @@ QPushButton *button(QWidget *parent, const char *name, const QString &text, Butt
     auto *b = new QPushButton(text, parent);
     b->setObjectName(QString::fromLatin1(name));
     b->setAutoDefault(false);
-    b->setProperty("wtfmlRoomy", true);
     Theme::markButton(b, kind);
     return b;
 }

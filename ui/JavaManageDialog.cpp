@@ -159,6 +159,7 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
 
     m_autoUse = new QPushButton(useButtonText(), this);
     m_autoUse->setObjectName(autoUseButtonName());
+    Theme::markButton(m_autoUse, Theme::ButtonKind::Accent);
     m_autoUse->setAutoDefault(false);
     m_autoUse->setToolTip(QCoreApplication::translate("JavaManageDialog", "不固定 Java，启动时按版本要求自动选择。"));
     grid->addWidget(m_autoUse, 0, 1, Qt::AlignTop);
@@ -208,6 +209,7 @@ JavaManageDialog::JavaManageDialog(QWidget *parent) : QDialog(parent) {
     actions->setContentsMargins(0, 0, 0, 0);
     m_downloadAll = new QPushButton(downloadAllText(), this);
     m_downloadAll->setObjectName(downloadAllButtonName());
+    Theme::markButton(m_downloadAll, Theme::ButtonKind::Accent);
     m_downloadAll->setAutoDefault(false);
     m_downloadAll->setToolTip(
         QCoreApplication::translate("JavaManageDialog", "一次下载上方标记为「缺失」的全部 Java，"
@@ -284,6 +286,7 @@ JavaManageDialog::Row JavaManageDialog::createRow(int major, bool primary) {
     }
     entry.use = new QPushButton(useButtonText(), this);
     entry.use->setAutoDefault(false);
+    Theme::markButton(entry.use, Theme::ButtonKind::Accent);
     entry.remove = new QPushButton(tr("移除"), this);
     entry.remove->setAutoDefault(false);
     entry.remove->setObjectName(QStringLiteral("javaRemoveButton"));
@@ -299,6 +302,7 @@ JavaManageDialog::Row JavaManageDialog::createRow(int major, bool primary) {
         connect(entry.use, &QPushButton::clicked, this, [this, major] { emit useRuntimeRequested(major); });
         entry.button = new QPushButton(this);
         entry.button->setObjectName(rowButtonName(major));
+        Theme::markButton(entry.button, Theme::ButtonKind::Accent);
         entry.button->setAutoDefault(false);
         connect(entry.button, &QPushButton::clicked, this, [this, major] { emit downloadRequested(major); });
     } else {

@@ -962,7 +962,7 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
             //
             // Ghost 和 `Neutral` 的分别**不在颜色，在形状**：它没底、没边，于是能贴在
             // 卡片角上不抢眼（"复制到剪贴板"那种一年按不了几次的动作）。这一段量三样：
-            // ① 它是不是真的一档（属性值不和别档撞）；② 它的**几何和普通那档一模一样**
+            // ① 它是不是真的一档（属性值不和别档撞）；② 它的**几何和普通那档只差左右内边距**
             // （最容易写坏的地方）；③ 屏幕上真的**透出底下的东西**。
             {
                 const QString ghostKey = Theme::buttonKindKey(Theme::ButtonKind::Ghost);
@@ -974,10 +974,11 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                       "★ 「Ghost」（低频辅助动作）是**独立的一档**：属性和另外三档都不同",
                       ghostKey);
 
-                // ① 几何：换一档 kind，**整颗按钮一寸都不动**。
+                // ① 几何：换一档 kind，高度不动，宽度只差那一档左右内边距（普通档 16、Ghost 6）。
                 // 这一条钉的是这一档最容易写坏的那一处：把 Ghost 写成 `border: none`
                 // （看着"更干净"）会让控件**矮 2px、窄 2px** —— 于是同一个布局里换一档
                 // kind，行里所有东西都跟着挪一格。边是**留成透明的**，不是删掉。
+                // Ghost 没有底色，不加那 16：字要对着版面的对齐线。
                 QWidget kindHost;
                 auto *kindLayout = new QHBoxLayout(&kindHost);
                 kindLayout->setContentsMargins(0, 0, 0, 0);
@@ -991,11 +992,11 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                 kindLayout->addWidget(kindPeer);
                 kindHost.show();
                 QApplication::processEvents();
-                check(ghostButton->sizeHint() == kindPeer->sizeHint() &&
+                check(kindPeer->sizeHint().width() - ghostButton->sizeHint().width() == 2 * (16 - 6) &&
+                          ghostButton->sizeHint().height() == kindPeer->sizeHint().height() &&
                           ghostButton->height() == kindPeer->height() &&
                           ghostButton->height() == Theme::actionHeight(),
-                      "★★ Ghost 的**几何和普通那档一模一样**（同一行字、同一个高度和宽度）："
-                      "差别只在画出来的底和边 —— 边是留成透明的，不是删掉",
+                      "★★ Ghost 和普通那档**同高、宽度只差左右内边距**：边是留成透明的，不是删掉",
                       QStringLiteral("Ghost %1×%2 / 普通 %3×%4（要 %5 高）")
                           .arg(ghostButton->sizeHint().width()).arg(ghostButton->height())
                           .arg(kindPeer->sizeHint().width()).arg(kindPeer->height())
@@ -2069,6 +2070,21 @@ int UiThemePaletteChecks(QApplication &app, QTabWidget * &tabs, QFrame * &bar) {
                   "★★ W13 没有危险动作时（`destructiveIndex = -1`）：默认那颗是主动作，"
                   "另一颗是黑的",
                   QStringLiteral("0=%1 / 1=%2").arg(plainKindOf(0), plainKindOf(1)));
+
+            // 对话框底下那排的次要 / 危险按钮：按自然宽度摆时字到按钮边不小于 12px（英文长句最容易贴边）。
+            InlineMessageBox padBox(
+                MessageKind::Question, QStringLiteral("Java"), QStringLiteral("Java"),
+                QStringList{QStringLiteral("Delete everything in this instance"),
+                            QStringLiteral("Launch with this Java anyway"), QStringLiteral("Cancel")},
+                2, 0);
+            for (int index : {0, 1}) {
+                auto *button = padBox.findChild<QPushButton *>(InlineMessageBox::buttonName(index));
+                button->ensurePolished();
+                const int gap = (button->sizeHint().width() -
+                                 button->fontMetrics().horizontalAdvance(button->text())) / 2;
+                check(gap >= 12, "对话框底部的次要 / 危险按钮左右内边距",
+                      QStringLiteral("%1：字到边 %2px").arg(button->text()).arg(gap));
+            }
         }
 
         // ---------- W14 颜色入口 / 无障碍 ----------

@@ -263,7 +263,6 @@ MultiplayerNetworkDetail::MultiplayerNetworkDetail(QWidget *parent) : QWidget(pa
     exportLogs->setObjectName(QStringLiteral("multiplayerDetailExport"));
     for (QPushButton *b : {m_copy, exportLogs}) {
         b->setAutoDefault(false);
-        b->setProperty("wtfmlRoomy", true);
         Theme::markButton(b, Theme::ButtonKind::Neutral);
         row->addWidget(b);
     }

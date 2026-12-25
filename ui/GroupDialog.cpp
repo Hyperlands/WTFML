@@ -92,6 +92,7 @@ GroupDialog::GroupDialog(const QList<Group> &groups, const QHash<QString, int> &
         QFrame *groupBox = MainWindowPageLayout::makeSectionCard(tr("分组"), this, &layout);
         m_addButton = new QPushButton(tr("新建分组…"), groupBox);
         m_addButton->setObjectName(addGroupButtonName());
+        Theme::markButton(m_addButton, Theme::ButtonKind::Accent);
         headingRow(layout, m_addButton);  // 「新建」= 创建 ⇒ 默认那一档（Accent）
 
         m_groupList = new QListWidget(groupBox);
@@ -250,6 +251,7 @@ GroupDialog::GroupDialog(const QList<Group> &groups, const QHash<QString, int> &
     Theme::markButton(cancelButton, Theme::ButtonKind::Neutral);
     auto *confirmButton = new QPushButton(tr("确定"), this);
     confirmButton->setObjectName(confirmButtonName());
+    Theme::markButton(confirmButton, Theme::ButtonKind::Accent);
     confirmButton->setDefault(true);
     buttons->addWidget(cancelButton);
     buttons->addWidget(confirmButton);

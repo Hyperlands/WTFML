@@ -2095,6 +2095,12 @@ void markButton(QWidget *button, ButtonKind kind) {
         }
     }
     button->setProperty("wtfmlTextAction", textAction);
+    // 有底色的次要 / 危险文字钮左右各留 16（样式表认 `wtfmlRoomy`）。纯图标 / 符号钮不留；
+    // 先挂档、后设字的（键位钮、状态链接）空字又没图标，按文字钮算。
+    auto *roomy = qobject_cast<QPushButton *>(button);
+    button->setProperty("wtfmlRoomy",
+                        (kind == ButtonKind::Accent || kind == ButtonKind::Neutral || kind == ButtonKind::Danger) &&
+                            (textAction || (roomy && roomy->text().isEmpty() && roomy->icon().isNull())));
     const QString key = buttonKindKey(kind);
     if (key.isEmpty()) {
         button->setProperty(kButtonKindProperty, QVariant());
@@ -2438,7 +2444,7 @@ QString swatchStyleSheet(const QColor &color) {
     // 这几条 `:hover` / `:pressed` 是**必须写的**：应用级那份样式表里有同名的伪类规则，
     // 不写的话鼠标一划过去，块里的色会被换成"按钮悬停"那一层淡主题色。
     return QStringLiteral("QPushButton { background-color: %1; border: 1px solid %2;"
-                          " border-radius: %3px; padding: 0px; }"
+                          " border-radius: %3px; padding: 0px 16px; }"  // 带字的色块（「选择颜色…」）字不贴边
                           "QPushButton:hover { background-color: %1; border-color: %4; }"
                           "QPushButton:pressed { background-color: %1; border-color: %5; }")
         .arg(color.name(QColor::HexArgb), edge.name(QColor::HexArgb))
@@ -2762,10 +2768,9 @@ QString widgetStyleSheet() {
     // 整页覆盖层顶上的面包屑「‹ 返回」：次要字色、贴字的小内边距（设计稿 .crumb）。
     qss += QStringLiteral("QPushButton[wtfmlCrumb=\"true\"] { color: %1; padding: 0px 8px; min-height: 0px; }")
                .arg(paletteRef("placeholder-text"));
-    // 有底色的次级按钮单独摆在页面上时左右各留 16（联机页）；没有底色的不加，免得文字离开对齐线。
-    qss += QStringLiteral("QPushButton[wtfmlRoomy=\"true\"][%1=\"neutral\"], QPushButton[wtfmlRoomy=\"true\"][%1=\"danger\"]"
-                          " { padding-left: 16px; padding-right: 16px; }")
-               .arg(QString::fromLatin1(kButtonKindProperty));
+    // 有底色的次要 / 危险文字按钮左右各留 16，字不贴底边（谁该留由 `markButton()` 定）。
+    // 没有底色的档不加，免得文字离开对齐线。
+    qss += QStringLiteral("QPushButton[wtfmlRoomy=\"true\"] { padding-left: 16px; padding-right: 16px; }");
     // 对话框底下那排按钮一样高：主动作那颗是 36，其余跟它齐（设计稿 .dlg .acts）。
     qss += QStringLiteral("QWidget[wtfmlDialogActions=\"true\"] QPushButton { min-height: %1px; }")
                .arg(primaryActionHeight() - kButtonChrome);
@@ -2791,7 +2796,8 @@ QString widgetStyleSheet() {
     // 主按钮那条的左右内边距 / 最小宽也在这里按回去（图标档是方块，不吃留白）。
     qss += QStringLiteral("QPushButton[%1=\"%2\"] { min-height: 0px; }"
                           "QPushButton[%3=\"primary\"][%1=\"%2\"] { min-width: 0px;"
-                          " padding-left: 6px; padding-right: 6px; }")
+                          " padding-left: 6px; padding-right: 6px; }"
+                          "QPushButton[%1=\"%2\"][wtfmlRoomy=\"true\"] { padding-left: 6px; padding-right: 6px; }")
                .arg(QString::fromLatin1(kButtonSizeProperty), QString::fromLatin1(kIconButtonValue),
                     QString::fromLatin1(kButtonKindProperty));
 

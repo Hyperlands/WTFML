@@ -1,4 +1,5 @@
 #include "PresetEditorPage.hpp"
+#include "FlowLayout.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
 #include "InlineMessage.hpp"
@@ -496,7 +497,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
             appendPackRow(table, item);
         }
         requestPackIcons(table);
-        auto *actions = new QHBoxLayout;
+        auto *actions = new FlowLayout;  // 英文一排在最小窗口宽放不下，折行，不撑出横向滚动条
         auto add = [&](const QString &label, auto action) {
             auto *b = new QPushButton(label, page);
             Theme::markButton(b, Theme::ButtonKind::Neutral);

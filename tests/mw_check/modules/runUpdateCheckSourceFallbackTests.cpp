@@ -482,6 +482,8 @@ void runUpdateCheckSourceFallbackTests() {
                 };
 
                 // ① 停在模组页发起 ⇒ 只查 `mods/`（盘上两个模组）。
+                // 开实例设置时后台还有一趟按 sha1 查文件图标（资源包也在内），等它发完再记起点。
+                settle();
                 int from = api.requests.size();
                 QStringList lines = runCheck([&] { page->showPage(QStringLiteral("mod")); });
                 check(lines.join(QLatin1Char('\n')).contains(QStringLiteral("（2 个文件）")),

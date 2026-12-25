@@ -91,6 +91,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     // → 更多」，「加入世界」在批量行（只对单选有意义）。没接文字的那几颗藏着。
     m_download = new QPushButton(this);
     m_download->setObjectName(downloadButtonName());
+    Theme::markButton(m_download, Theme::ButtonKind::Accent);
     markPageAction(m_download);
     m_download->setVisible(false);
     connect(m_download, &QPushButton::clicked, this, &InstanceFilesPage::downloadRequested);

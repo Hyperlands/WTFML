@@ -155,6 +155,8 @@ void showSchematicDetails(OverlayHost *overlay, QWidget *parent, const QString &
     auto *buttons = new QDialogButtonBox(&detail);
     auto *copy = buttons->addButton(QObject::tr("复制清单"), QDialogButtonBox::ActionRole);
     auto *close = buttons->addButton(QObject::tr("关闭"), QDialogButtonBox::RejectRole);
+    Theme::markButton(copy, Theme::ButtonKind::Accent);
+    Theme::markButton(close, Theme::ButtonKind::Accent);
     copy->setEnabled(false);
     QObject::connect(close, &QPushButton::clicked, &detail, &QDialog::reject);
     QObject::connect(copy, &QPushButton::clicked, &detail, [table] {

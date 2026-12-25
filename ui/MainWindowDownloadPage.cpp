@@ -1126,6 +1126,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         // 都接在 MainWindow 那一侧（同一个槽）。
         auto *searchButton = new QPushButton(downloadFilterSearchText(), filterRow);
         searchButton->setObjectName(downloadFilterSearchButtonName(categoryKey));
+        Theme::markButton(searchButton, Theme::ButtonKind::Accent);
         // NOTE: 这里**不设** setAutoDefault —— 那个开关只在 QDialog 里有意义（它管的是
         // "对话框里按回车走哪颗键"），而这一页住在 QMainWindow 里，设了也是张白纸。
         // "名字/版本框里按回车 = 按搜索键"是 MainWindow 显式接的
@@ -1142,6 +1143,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         if (i == downloadCategoryModpackIndex()) {
             downloadImportModpackButton = new QPushButton(importModpackText(), filterRow);
             downloadImportModpackButton->setObjectName(downloadFilterImportModpackButtonName());
+            Theme::markButton(downloadImportModpackButton, Theme::ButtonKind::Accent);
             filterTop->addWidget(downloadImportModpackButton);
         }
 

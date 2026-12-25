@@ -457,6 +457,8 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_addOfflineButton->setToolTip(addOfflineButtonText());
     m_addOfflineButton->setAccessibleName(addOfflineButtonText());
     Theme::markButton(m_addOfflineButton, Theme::ButtonKind::Neutral);
+    // 账号栏窄：左右 16 会把名字框挤到装不下 16 个字，这一颗只留 11（字到边 12）。
+    m_addOfflineButton->setStyleSheet(QStringLiteral("QPushButton { padding-left: 11px; padding-right: 11px; }"));
     offlineRow->addWidget(m_offlineNameEdit, 100);  // 拉伸比 100:1，框先长到上限，余宽才落到行尾
     offlineRow->addWidget(m_addOfflineButton);
     offlineRow->addStretch(1);

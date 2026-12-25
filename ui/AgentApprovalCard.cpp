@@ -232,6 +232,7 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     // 只有联网工具会让这个按钮出现，所以文案说“来源”而不是“目录”。
     m_sessionAllow = new QPushButton(tr("本会话允许此来源"), this);
     m_sessionAllow->setObjectName(QStringLiteral("agentApprovalSessionAllow"));
+    Theme::markButton(m_sessionAllow, Theme::ButtonKind::Accent);
     m_sessionAllow->hide();
     m_allow = new QPushButton(tr("允许本次"), this);
     m_allow->setObjectName(QStringLiteral("agentApprovalAllow"));
@@ -239,6 +240,7 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     Theme::markButton(m_allow, Theme::ButtonKind::Primary);
     m_deny = new QPushButton(tr("拒绝"), this);
     m_deny->setObjectName(QStringLiteral("agentApprovalDeny"));
+    Theme::markButton(m_deny, Theme::ButtonKind::Accent);
     m_deny->setDefault(true);
     buttons->addWidget(m_sessionAllow);
     buttons->addStretch(1);

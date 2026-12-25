@@ -101,6 +101,9 @@ AgentMcpPage::AgentMcpPage(QWidget *parent) : QDialog(parent) {
     refresh->setObjectName(QStringLiteral("agentMcpRefresh"));
     auto *close = new QPushButton(tr("关闭"), this);
     close->setObjectName(QStringLiteral("agentMcpClose"));
+    Theme::markButton(add, Theme::ButtonKind::Accent);
+    Theme::markButton(refresh, Theme::ButtonKind::Accent);
+    Theme::markButton(close, Theme::ButtonKind::Accent);
     buttons->addWidget(add);
     buttons->addWidget(refresh);
     buttons->addStretch(1);
@@ -190,6 +193,8 @@ void AgentMcpPage::rebuild() {
         editButton->setObjectName(QStringLiteral("agentMcpEdit_") + row.id);
         auto *removeButton = new QPushButton(tr("删除"), frame);
         removeButton->setObjectName(QStringLiteral("agentMcpRemove_") + row.id);
+        for (QPushButton *b : {connectButton, disconnectButton, editButton, removeButton})
+            Theme::markButton(b, Theme::ButtonKind::Accent);
         rowButtons->addStretch(1);
         rowButtons->addWidget(connectButton);
         rowButtons->addWidget(disconnectButton);
@@ -249,6 +254,7 @@ bool AgentMcpPage::editDraft(QWidget *parent, const QString &title,
     note->setText(QCoreApplication::translate("AgentMcpPage", "保存配置后须重新确认；不会自动下载或安装 MCP 服务器。"));
     layout->addWidget(note);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    for (QAbstractButton *b : buttons->buttons()) Theme::markButton(b, Theme::ButtonKind::Accent);
     layout->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);

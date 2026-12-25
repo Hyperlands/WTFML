@@ -58,6 +58,7 @@
 #include "ServerConsolePage.hpp"
 #include "ServerSettingsPage.hpp"
 #include "TaskDetailPage.hpp"
+#include "Theme.hpp"
 #include "ThemeAdvancedEditor.hpp"
 #include "ToolboxPage.hpp"
 #include "UpdateCenterPage.hpp"
@@ -875,6 +876,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
         layout->addWidget(note);
         auto *buttons =
             new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &page);
+        for (QAbstractButton *b : buttons->buttons()) Theme::markButton(b, Theme::ButtonKind::Accent);
         layout->addWidget(buttons);
         overlayDialog(QStringLiteral("agent-mcp-edit"), QStringLiteral("MCP 服务器·编辑"),
                       QStringLiteral("主窗口 → 智能体 → 右上「设置」→ 「MCP 服务器…」→ 某一行「编辑…」"),
@@ -1202,6 +1204,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
         auto *buttons = new QDialogButtonBox(&page);
         buttons->addButton(QStringLiteral("复制清单"), QDialogButtonBox::ActionRole);
         buttons->addButton(QStringLiteral("关闭"), QDialogButtonBox::RejectRole);
+        for (QAbstractButton *b : buttons->buttons()) Theme::markButton(b, Theme::ButtonKind::Accent);
         layout->addWidget(buttons);
         overlayDialog(QStringLiteral("schematic-block-counts"), QStringLiteral("原理图·方块统计"),
                       QStringLiteral("实例管理 → 结构/原理图 → 点某一行 → 「方块统计」"),
@@ -1221,6 +1224,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
         layout->addWidget(text, 1);
         auto *buttons = new QDialogButtonBox(&page);
         buttons->addButton(QStringLiteral("关闭"), QDialogButtonBox::RejectRole);
+        for (QAbstractButton *b : buttons->buttons()) Theme::markButton(b, Theme::ButtonKind::Accent);
         layout->addWidget(buttons);
         overlayDialog(QStringLiteral("preset-reasons"), QStringLiteral("实例预设·兼容性详情"),
                       QStringLiteral("下载 → 安装页 → 「选择预设」→ 「兼容性详情」"),

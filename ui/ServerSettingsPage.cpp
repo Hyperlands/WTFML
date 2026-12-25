@@ -459,9 +459,11 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         tools->addWidget(m_worldSelector);
         m_activateWorld = new QPushButton(tr("设为启动世界"));
         m_activateWorld->setObjectName(QStringLiteral("serverSettingsActivateWorld"));
+        Theme::markButton(m_activateWorld, Theme::ButtonKind::Accent);
         tools->addWidget(m_activateWorld);
         m_addWorld = new QPushButton(tr("添加世界"));
         m_addWorld->setObjectName(QStringLiteral("serverSettingsAddWorld"));
+        Theme::markButton(m_addWorld, Theme::ButtonKind::Accent);
         tools->addWidget(m_addWorld);
         connect(m_addWorld, &QPushButton::clicked, this, &ServerSettingsPage::addWorldRequested);
         connect(m_worldSelector, &QComboBox::currentIndexChanged, this, [this] {
@@ -755,6 +757,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchJava->setAccessibleName(tr("Java 路径"));
         m_launchJava->setPlaceholderText(tr("跟随全局 Java 设置"));
         m_launchBrowse = new QPushButton(tr("浏览…"));
+        Theme::markButton(m_launchBrowse, Theme::ButtonKind::Accent);
         java->addWidget(new QLabel(tr("Java 路径")));
         java->addWidget(m_launchJavaCombo, 1);
         java->addWidget(m_launchBrowse);
@@ -794,6 +797,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         connect(m_launchNativeConsole, &QCheckBox::toggled, this, &ServerSettingsPage::refreshSectionActions);
         m_launchSave = new QPushButton(tr("保存启动设置"));
         m_launchSave->setObjectName(QStringLiteral("serverSettingsSaveLaunch"));
+        Theme::markButton(m_launchSave, Theme::ButtonKind::Accent);
         layout->addWidget(m_launchSave, 0, Qt::AlignRight);
         layout->addStretch();
         connect(m_launchSave, &QPushButton::clicked, this, &ServerSettingsPage::launchSaveRequested);
@@ -813,6 +817,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addViewportSectionPage(m_stack, QStringLiteral("serverSettingsLogs"));
         auto *refresh = new QPushButton(tr("刷新日志"));
+        Theme::markButton(refresh, Theme::ButtonKind::Accent);
         Theme::addScrollGutterAligned(layout, refresh, Qt::AlignRight);
         connect(refresh, &QPushButton::clicked, this, &ServerSettingsPage::refreshLogRequested);
         m_log = new QPlainTextEdit;
@@ -826,6 +831,8 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         layout->addWidget(makeNoteLabel(nullptr, tr("将服务端目录打包，包括世界、名单和配置。请先停止服务端。")));
         m_migration = new QPushButton(tr("导出迁移包…"));
         m_migrationImport = new QPushButton(tr("导入迁移包…"));
+        Theme::markButton(m_migration, Theme::ButtonKind::Accent);
+        Theme::markButton(m_migrationImport, Theme::ButtonKind::Accent);
         auto *actions = new QHBoxLayout;
         actions->addWidget(m_migration);
         actions->addWidget(m_migrationImport);
@@ -872,10 +879,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         statusRow->addWidget(m_upgradeChoiceStatus, 1);
         auto *retry = new QPushButton(tr("刷新版本列表"));
         retry->setAutoDefault(false);
+        Theme::markButton(retry, Theme::ButtonKind::Accent);
         statusRow->addWidget(retry);
         layout->addLayout(statusRow);
         connect(retry, &QPushButton::clicked, this, &ServerSettingsPage::upgradeChoicesRetryRequested);
         m_upgrade = new QPushButton(tr("创建升级副本"));
+        Theme::markButton(m_upgrade, Theme::ButtonKind::Accent);
         layout->addWidget(m_upgrade, 0, Qt::AlignLeft);
         connect(m_upgrade, &QPushButton::clicked, this, &ServerSettingsPage::upgradeRequested);
         connect(m_upgradeVersion, &QComboBox::currentTextChanged, this, [this] {
@@ -1710,6 +1719,7 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     if (field.zipPick) {
         auto *pick = new QPushButton(MainWindowUI::serverSettingsPickZipText(), row);
         pick->setObjectName(MainWindowUI::serverSettingsPickZipButtonName());
+        Theme::markButton(pick, Theme::ButtonKind::Accent);
         pick->setEnabled(m_editable);
         connect(pick, &QPushButton::clicked, this,
                 [this] { emit resourcePackPickRequested(); });

@@ -598,7 +598,8 @@ void PresetInstallPicker::openDetails(int index) {
     auto *text = new QPlainTextEdit(dialog); text->setReadOnly(true);
     layout->addWidget(text);
     auto *buttons = new QDialogButtonBox(dialog);
-    buttons->addButton(tr("关闭"), QDialogButtonBox::RejectRole);  // 不用标准 Close：理由见 SchematicInfoDialog
+    // 不用标准 Close：理由见 SchematicInfoDialog
+    Theme::markButton(buttons->addButton(tr("关闭"), QDialogButtonBox::RejectRole), Theme::ButtonKind::Accent);
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
     m_details = dialog; m_detailsText = text; m_detailsIndex = index; updateDetails(); dialog->show();

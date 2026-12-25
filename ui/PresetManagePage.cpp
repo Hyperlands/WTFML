@@ -9,6 +9,7 @@
  */
 
 #include "PresetManagePage.hpp"
+#include "FlowLayout.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
 #include "GlassPopover.hpp"
@@ -849,6 +850,7 @@ QWidget *PresetManagePage::buildPresetContentSection(QWidget *parent) {
     // 五颗平分这一行：实例设置页那几排按钮是平铺开的，不是挤在左边。
     for (QPushButton *button : {m_duplicateButton, m_defaultButton, m_moveUpButton,
                                 m_moveDownButton, m_deleteButton}) {
+        if (button != m_deleteButton) Theme::markButton(button, Theme::ButtonKind::Accent);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         actions->addWidget(button);
     }
@@ -1063,31 +1065,33 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     m_applyInstanceCombo->setObjectName(applyInstanceComboName());
     m_applyInstanceCombo->setMinimumWidth(220);
     applyRow->addWidget(m_applyInstanceCombo, 1);
+    // 按钮另起一行：和目标实例同排时，英文在常用窗口宽就超出右边界。折行布局让更窄时也不裁。
+    auto *actionRow = new FlowLayout(8, 8);
     m_previewButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "预览计划"), section);
     m_previewButton->setObjectName(previewButtonName());
     m_previewButton->setAutoDefault(false);
     m_previewButton->setToolTip(
         QCoreApplication::translate("PresetManagePage", "查看更改和冲突，不写入实例。"));
     Theme::markButton(m_previewButton, Theme::ButtonKind::Neutral);
-    applyRow->addWidget(m_previewButton);
+    actionRow->addWidget(m_previewButton);
     auto *reportButton = new QPushButton(tr("执行报告"), section);
     reportButton->setObjectName(QStringLiteral("presetExecutionReportButton"));
     Theme::markButton(reportButton, Theme::ButtonKind::Neutral);
-    applyRow->addWidget(reportButton);
+    actionRow->addWidget(reportButton);
     m_resumeButton = new QPushButton(tr("继续未完成"), section);
     m_resumeButton->setObjectName(QStringLiteral("presetResumeButton"));
     Theme::markButton(m_resumeButton, Theme::ButtonKind::Neutral);
     m_resumeButton->setAutoDefault(false);
-    applyRow->addWidget(m_resumeButton);
-    applyRow->addStretch(1);
+    actionRow->addWidget(m_resumeButton);
     m_applyButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "应用"), section);
     m_applyButton->setObjectName(applyButtonName());
     m_applyButton->setAutoDefault(false);
     Theme::markButton(m_applyButton, Theme::ButtonKind::Primary);
     m_applyButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_applyButton->hide();
-    applyRow->addWidget(m_applyButton);
+    actionRow->addWidget(m_applyButton);
     card->addLayout(applyRow);
+    card->addLayout(actionRow);
     m_applySections = new QWidget(section);
     m_applySections->setObjectName(QStringLiteral("presetApplySections"));
     auto *scopeLayout = new QVBoxLayout(m_applySections);

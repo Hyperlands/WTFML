@@ -136,11 +136,13 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     footer->addStretch(1);
     m_retry = new QPushButton(tr("重试"), this);
     m_retry->setObjectName(QStringLiteral("agentRetryButton"));
+    Theme::markButton(m_retry, Theme::ButtonKind::Accent);
     m_retry->hide();
     footer->addWidget(m_retry);
     // 流中断后接着写：不丢已收到的正文，也不重放已经跑完的工具调用。
     m_continue = new QPushButton(tr("继续"), this);
     m_continue->setObjectName(QStringLiteral("agentContinueButton"));
+    Theme::markButton(m_continue, Theme::ButtonKind::Accent);
     m_continue->hide();
     footer->addWidget(m_continue);
     layout->addLayout(footer);
