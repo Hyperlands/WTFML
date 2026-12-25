@@ -130,7 +130,16 @@ public:
                           QString *problem) override;
     bool listModVersions(const QString &instanceId, const QString &projectId,
                          const QString &source, int limit,
-                         const VersionListCompletion &done, QString *problem) override;
+                         const VersionListCompletion &done, QString *problem,
+                         const QString &gameVersion = QString(),
+                         const QString &loader = QString()) override;
+    bool lookupModProjects(const QString &instanceId, const QString &source,
+                           const QStringList &projectIds, const ProjectCompletion &done,
+                           QString *problem) override;
+    /// `upgrade.preflight`：只读预检（`AgentUpgradePreflight`，工作线程里跑）。
+    bool upgradePreflight(const QString &instanceId, const QString &targetId,
+                          const UpgradePreflightCompletion &done, QString *problem,
+                          QString *errorCode = nullptr) override;
     bool downloadModFile(const AgentHostModTarget &target, const QString &stagingDir,
                          const DownloadCompletion &done, QString *problem) override;
     void cancelModDownload(const QString &stagingDir) override;

@@ -84,7 +84,53 @@ bool versionMatches(const ResourceCatalog::VersionEntry &version, const QString 
     return true;
 }
 
+/// 列表里这些发行版实际支持哪些加载器 / 游戏版本（去重、按出现顺序，各最多 @p limit 条）。
+///
+/// 「有版本但没有一条对得上」时把这张清单摆出来，用户才看得出是项目根本不支持这个加载器，
+/// 还是作者还没发到这一版。
+QStringList distinctSupport(const QList<ResourceCatalog::VersionEntry> &versions, bool loaders,
+                            int limit) {
+    QStringList out;
+    for (const ResourceCatalog::VersionEntry &version : versions) {
+        for (const QString &value : loaders ? version.loaders : version.gameVersions) {
+            const QString trimmed = value.trimmed();
+            if (trimmed.isEmpty() || out.contains(trimmed, Qt::CaseInsensitive)) {
+                continue;
+            }
+            out.append(trimmed);
+            if (out.size() >= limit) {
+                return out;
+            }
+        }
+    }
+    return out;
+}
+
+/// 这一版是不是**只**发给目标加载器的（专用版）。
+///
+/// universal 发行版把两套加载器的前置合进一份清单（Zoomify ≥ 2.17.0 的 26.2 / 26.4）：
+/// 目标加载器自己有专用版时优先用专用版，前置清单才是这一侧真正要装的那一份。
+/// 目标加载器认不出来（空串）时回 false —— 那时候没有"这一侧"可言，照旧按列表顺序挑。
+bool dedicatedToLoader(const ResourceCatalog::VersionEntry &version, const QString &loader) {
+    const QString wanted = normalizeCompatibilityLoader(loader);
+    if (wanted.isEmpty() || version.loaders.isEmpty()) return false;
+    for (const QString &name : version.loaders) {
+        if (normalizeCompatibilityLoader(name) != wanted) return false;
+    }
+    return true;
+}
+
 /// 从列表里挑第一版「上下文对得上、而且真有文件可下」的。@p lockedId 非空时只认那一版。
+///
+/// 没锁发行版时先挑目标加载器的**专用版**，一条都没有才退回列表里第一条对得上的
+/// （含 universal）。升级预览那一层用的是同一条判据（`UpgradeAssessment`），两边挑的
+/// 才是同一版。
+///
+/// 没挑到时三件事分开说（问平台失败那一件在进这里之前就分开了：`ModResolveInput::queryFailed`
+/// ⇒ 那一行是「暂无法确认」而不是「缺失」）：
+/// · **列表为空** —— 平台在这次的游戏版本 / 加载器下没返回任何发行版；
+/// · **有版本但无匹配** —— 列出这些发行版实际支持的加载器与游戏版本；
+/// · **匹配上了但文件下不了** —— 照实说文件那一格的问题。
 bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
                    const QString &gameVersion, const QString &loader, const QString &lockedId,
                    ResourceCatalog::VersionEntry *out, QString *why) {
@@ -92,36 +138,41 @@ bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
         const QString context = contextText(gameVersion, loader);
         *why = context.isEmpty()
             ? QCoreApplication::translate("Presets", "平台未提供可用版本。")
-            : QCoreApplication::translate("Presets", "版本列表中无匹配「%1」的发行版。").arg(context);
+            : QCoreApplication::translate("Presets", "平台在「%1」下没有返回任何发行版：该项目可能不支持这个加载器，或尚未发布对应游戏版本。").arg(context);
         return false;
     }
     bool sawMatch = false;
     bool sawLocked = false;
     QString fileWhy;
-    for (const ResourceCatalog::VersionEntry &version : versions) {
-        if (!lockedId.isEmpty()) {
-            if (version.id != lockedId) continue;
-            sawLocked = true;
+    const int passes = lockedId.isEmpty() ? 2 : 1;
+    for (int pass = 0; pass < passes; ++pass) {
+        for (const ResourceCatalog::VersionEntry &version : versions) {
+            if (!lockedId.isEmpty()) {
+                if (version.id != lockedId) continue;
+                sawLocked = true;
+            } else if (pass == 0 && !dedicatedToLoader(version, loader)) {
+                continue;
+            }
+            if (!versionMatches(version, gameVersion, loader)) {
+                continue;
+            }
+            sawMatch = true;
+            const ResourceCatalog::FileEntry *file = version.primaryFile();
+            if (file == nullptr) {
+                fileWhy = QCoreApplication::translate("Presets", "此版本无可下载的文件。");
+                continue;
+            }
+            if (!file->unavailableNote.trimmed().isEmpty()) {
+                fileWhy = file->unavailableNote;
+                continue;
+            }
+            if (file->url.trimmed().isEmpty()) {
+                fileWhy = QCoreApplication::translate("Presets", "此版本的文件无下载地址。");
+                continue;
+            }
+            *out = version;
+            return true;
         }
-        if (!versionMatches(version, gameVersion, loader)) {
-            continue;
-        }
-        sawMatch = true;
-        const ResourceCatalog::FileEntry *file = version.primaryFile();
-        if (file == nullptr) {
-            fileWhy = QCoreApplication::translate("Presets", "此版本无可下载的文件。");
-            continue;
-        }
-        if (!file->unavailableNote.trimmed().isEmpty()) {
-            fileWhy = file->unavailableNote;
-            continue;
-        }
-        if (file->url.trimmed().isEmpty()) {
-            fileWhy = QCoreApplication::translate("Presets", "此版本的文件无下载地址。");
-            continue;
-        }
-        *out = version;
-        return true;
     }
     if (!lockedId.isEmpty() && !sawLocked) {
         *why = QCoreApplication::translate("Presets", "版本列表中没有指定的发行版（%1）。").arg(lockedId);
@@ -129,9 +180,23 @@ bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
         *why = fileWhy;
     } else {
         const QString context = contextText(gameVersion, loader);
-        *why = context.isEmpty()
-                   ? QCoreApplication::translate("Presets", "版本列表中无兼容此实例的发行版。")
-                   : QCoreApplication::translate("Presets", "版本列表中无匹配「%1」的发行版。").arg(context);
+        if (context.isEmpty()) {
+            *why = QCoreApplication::translate("Presets", "版本列表中无兼容此实例的发行版。");
+        } else {
+            *why = QCoreApplication::translate("Presets", "版本列表中有 %1 个发行版，但都不匹配「%2」。")
+                       .arg(versions.size())
+                       .arg(context);
+            const QStringList loaders = distinctSupport(versions, true, 8);
+            const QStringList games = distinctSupport(versions, false, 8);
+            if (!loaders.isEmpty()) {
+                *why += QCoreApplication::translate("Presets", "它们支持的加载器：%1。")
+                            .arg(loaders.join(QCoreApplication::translate("Presets", "、")));
+            }
+            if (!games.isEmpty()) {
+                *why += QCoreApplication::translate("Presets", "它们支持的游戏版本：%1。")
+                            .arg(games.join(QCoreApplication::translate("Presets", "、")));
+            }
+        }
     }
     return false;
 }
@@ -191,6 +256,38 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
     }
 
     std::function<void(const ModReference &, bool, const ModResolveInput *, int)> visit;
+    // 多加载器（universal）发行版把两套加载器的前置合进一份清单：按目标加载器划一遍，
+    // 被筛掉的那几条**原样留在计划里**（哪一条、为什么筛），不许静默消失。判据在
+    // `ModDependencies::scopeDependenciesForLoader()`，平台认不出来时一条都不筛。
+    const auto scopeDependencies = [&](ModInstallRow &parent,
+                                       const ResourceCatalog::VersionEntry &version,
+                                       const QString &loader) {
+        const QString platform = platformOfKey(parent.key);
+        ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
+        if (platform.isEmpty() || !ResourceCatalog::sourceFromKey(platform, &source)) {
+            return version.dependencies;
+        }
+        const ModDependencies::LoaderScopedDependencies scoped =
+            ModDependencies::scopeDependenciesForLoader(
+                version, loader, source,
+                [&request, platform](const QString &projectId) {
+                    return request.dependencyProjectLoaders.value(platform + QLatin1Char(':') + projectId);
+                });
+        for (const ModDependencies::FilteredDependency &filtered : scoped.filtered) {
+            ModInstallFilteredDependency entry;
+            entry.parentKey = parent.key;
+            entry.parentTitle = parent.title;
+            entry.projectId = filtered.dependency.projectId;
+            entry.key = platform + QLatin1Char(':') + filtered.dependency.projectId;
+            entry.title = request.dependencyTitles.value(entry.key, entry.projectId);
+            entry.reason = filtered.reason;
+            plan.filteredDependencies.append(entry);
+            parent.details.append(QCoreApplication::translate(
+                                      "Presets", "已按目标加载器 %1 筛掉必要前置「%2」：%3")
+                                      .arg(loader, entry.title, entry.reason));
+        }
+        return scoped.applicable;
+    };
     const auto expandDependencies = [&](const ModReference &reference,
                                         const ResourceCatalog::VersionEntry &chosen,
                                         const QString &key, int depth) {
@@ -255,8 +352,9 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
             row.status = ModInstallStatus::AlreadyInstalled;
             row.title = resolvedTitle(given ? *given : ModResolveInput(), reference);
             row.version = request.installedVersions.value(key);
-            row.version.dependencies = ModDependencies::dependenciesForLoader(
-                row.version, effectiveLoader(request, reference));
+            const QList<ResourceCatalog::Dependency> installedApplicable =
+                scopeDependencies(row, row.version, effectiveLoader(request, reference));
+            row.version.dependencies = installedApplicable;
             if (!row.version.id.isEmpty() && !versionMatches(row.version,
                 effectiveGameVersion(request, reference), effectiveLoader(request, reference))) {
                 row.status = ModInstallStatus::Incompatible;
@@ -380,7 +478,8 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
             return;
         }
 
-        chosen.dependencies = ModDependencies::dependenciesForLoader(chosen, loader);
+        const QList<ResourceCatalog::Dependency> applicable = scopeDependencies(row, chosen, loader);
+        chosen.dependencies = applicable;
         row.version = chosen;
         const ResourceCatalog::FileEntry *file = chosen.primaryFile();
         row.file = *file;

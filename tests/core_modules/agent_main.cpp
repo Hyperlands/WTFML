@@ -64,6 +64,7 @@ void runAgentCrashSnapshotTests();
 void runAgentCrashRescueCasesTests();
 void runAgentLogIndexTests();
 void runAgentModTests();
+void runAgentUpgradePreflightTests();
 void runAgentModBisectTests();
 void runAgentAutoSafeTests();
 void runAgentExecutionControllerTests();
@@ -273,6 +274,7 @@ int main(int argc, char **argv) {
     runAgentCrashRescueCasesTests();
     runAgentLogIndexTests();
     runAgentModTests();
+    runAgentUpgradePreflightTests();
     runAgentModBisectTests();
     runAgentAutoSafeTests();
     runAgentExecutionControllerTests();

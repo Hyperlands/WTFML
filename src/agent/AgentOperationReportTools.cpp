@@ -90,7 +90,8 @@ QList<AgentToolSpec> AgentOperationReportTools::specs() {
         QStringLiteral("operations.report"),
         QCoreApplication::translate("AgentOperationReportTools", "读操作报告明细"),
         QStringLiteral("按 reportId 读一份文件操作报告的失败明细：kind、instanceId、failureReason、"  // i18n-ignore
-                       "汇总、未完成项前 50 条（path / state / reason）与原因报告全文（已脱敏，"  // i18n-ignore
+                       "汇总、未完成项前 50 条（path / state / reason；模组适配那类还带 detail："  // i18n-ignore
+                       "项目键、标题、选中发行版、前置及其支持的加载器）与原因报告全文（已脱敏，"  // i18n-ignore
                        "超过 16 KB 的部分落 artifact）。reportId 用 operations.list 给的 id，"  // i18n-ignore
                        "不接受路径参数；不要用 fs.read 读实例外路径。"  // i18n-ignore
                        "报告在启动器数据目录里，不需要锁定实例。"),  // i18n-ignore
@@ -242,10 +243,18 @@ AgentToolResult AgentOperationReportTools::handleReport(const Agent::ToolCall &c
         }
         ++unfinishedTotal;
         if (unfinished.size() >= kMaxUnfinishedEntries) continue;
-        unfinished.append(QJsonObject{{QStringLiteral("path"), scrub(entry.path)},
-                                     {QStringLiteral("state"),
-                                      OperationReport::entryStateKey(entry.state)},
-                                     {QStringLiteral("reason"), scrub(entry.reason)}});
+        QJsonObject item{{QStringLiteral("path"), scrub(entry.path)},
+                         {QStringLiteral("state"), OperationReport::entryStateKey(entry.state)},
+                         {QStringLiteral("reason"), scrub(entry.reason)}};
+        // 条目的结构化补充（模组适配那类：项目键、标题、发行版、前置及其支持的加载器）：
+        // 整体过一遍脱敏再原样交给模型，字段形状不变。
+        if (!entry.detail.isEmpty()) {
+            const QByteArray compact =
+                QJsonDocument(entry.detail).toJson(QJsonDocument::Compact);
+            const QJsonDocument scrubbed = QJsonDocument::fromJson(scrub(QString::fromUtf8(compact)).toUtf8());
+            if (scrubbed.isObject()) item.insert(QStringLiteral("detail"), scrubbed.object());
+        }
+        unfinished.append(item);
     }
 
     // 原因报告（`<报告>.failure.txt`）：读盘有上限，正文照脱敏流程走一遍。

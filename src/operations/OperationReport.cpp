@@ -45,7 +45,13 @@ QJsonObject entryToJson(const Entry &entry) {
     return QJsonObject{{QStringLiteral("path"), entry.path},
                        {QStringLiteral("bytes"), QString::number(entry.bytes)},
                        {QStringLiteral("state"), entryStateKey(entry.state)},
-                       {QStringLiteral("reason"), entry.reason}};
+                       {QStringLiteral("reason"), entry.reason},
+                       {QStringLiteral("detail"), entry.detail}};
+}
+
+/// 条目的结构化补充有没有超过上限（超限的报告不写、也不读）。
+bool detailTooLarge(const QJsonObject &detail) {
+    return QJsonDocument(detail).toJson(QJsonDocument::Compact).size() > Report::kMaxEntryDetailBytes;
 }
 
 }  // namespace
@@ -192,8 +198,11 @@ QString Report::failureText(const QString &path) const {
         lines.append(unfinished.join(QLatin1Char('\n')));
     }
     if (kind == Kind::ModReplacement) {
-        lines.append(QCoreApplication::translate(
-            "OperationReport", "按上面的原因调整升级方案，再从实例更新向导重新执行。"));
+        // 有点名到模组的下一步就写那一句；没有才退回通用句。
+        lines.append(nextStep.isEmpty()
+            ? QCoreApplication::translate(
+                  "OperationReport", "按上面的原因调整升级方案，再从实例更新向导重新执行。")
+            : nextStep);
     } else {
         lines.append(QCoreApplication::translate("OperationReport", "关闭占用相关文件的程序后，在任务中心选择「继续未完成操作」。已完成项目会跳过。若仍失败，可提供此报告及启动器日志。"));
     }
@@ -225,6 +234,7 @@ QJsonObject Report::toJson() const {
         {QStringLiteral("complete"), complete},
         {QStringLiteral("cancelled"), cancelled},
         {QStringLiteral("failureReason"), failureReason},
+        {QStringLiteral("nextStep"), nextStep},
         {QStringLiteral("context"), context},
         {QStringLiteral("startedAt"), startedAt.toUTC().toString(Qt::ISODateWithMs)},
         {QStringLiteral("updatedAt"), updatedAt.toUTC().toString(Qt::ISODateWithMs)},
@@ -269,6 +279,7 @@ Report Report::fromJson(const QByteArray &bytes, bool *ok) {
     report.complete = json.value(QStringLiteral("complete")).toBool(false);
     report.cancelled = json.value(QStringLiteral("cancelled")).toBool(false);
     report.failureReason = json.value(QStringLiteral("failureReason")).toString();
+    report.nextStep = json.value(QStringLiteral("nextStep")).toString();
     report.startedAt = QDateTime::fromString(
         json.value(QStringLiteral("startedAt")).toString(), Qt::ISODateWithMs);
     report.updatedAt = QDateTime::fromString(
@@ -300,6 +311,13 @@ Report Report::fromJson(const QByteArray &bytes, bool *ok) {
         entry.bytes = object.value(QStringLiteral("bytes")).toString().toLongLong();
         entry.state = entryStateFromKey(object.value(QStringLiteral("state")).toString());
         entry.reason = object.value(QStringLiteral("reason")).toString();
+        const QJsonValue detailValue = object.value(QStringLiteral("detail"));
+        if (!detailValue.isUndefined() && !detailValue.isNull()) {
+            if (!detailValue.isObject() || detailTooLarge(detailValue.toObject())) {
+                return report;  // `ok` 保持 false
+            }
+            entry.detail = detailValue.toObject();
+        }
         report.entries.append(entry);
     }
     if (ok != nullptr) {
@@ -331,6 +349,15 @@ bool saveReport(const QString &path, const Report &report, QString *problem) {
     if (!validId(report.id) || report.entries.size() > Report::kMaxEntries) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("OperationReport", "报告编号或条目数不合法，未写入报告。");
+        }
+        return false;
+    }
+    for (const Entry &entry : report.entries) {
+        if (!detailTooLarge(entry.detail)) {
+            continue;
+        }
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("OperationReport", "报告条目的补充信息超过上限，未写入报告。");
         }
         return false;
     }

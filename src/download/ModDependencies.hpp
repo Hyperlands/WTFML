@@ -39,7 +39,15 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 namespace ModDependencies {
+
+/// 项目号 → 这个项目**自己声明**的加载器（`Hit::loaders()` 那一串）。空表 = 不知道。
+///
+/// 「不知道」和「不含目标加载器」是两件事：前者一律**不筛**（把一条真需要的前置悄悄
+/// 丢掉，症状是装好的实例缺前置，而那一刻没人会想到是这里筛掉的）。
+using ProjectLoaderLookup = std::function<QStringList(const QString &projectId)>;
 
 /**
  * @brief "这些前置要装进哪个实例"—— 筛版本列表要的那两样，加上来源。
@@ -77,6 +85,9 @@ struct Target {
     /// 前置：`ResourceStore` 按钥匙去重，同一把钥匙的第二发会把第一发掐掉且不回调 ——
     /// 所以无界面这一路必须带自己的名字。
     QString requestConsumer;
+    /// 前置项目自己声明的加载器（可选）。空 = 不知道 ⇒ 一条都不筛，见
+    /// `scopeDependenciesForLoader()` 那四条判据。
+    ProjectLoaderLookup projectLoaders;
 
     /**
      * @brief "这个项目号"在**已经装了什么**那张表里叫什么。
@@ -115,9 +126,42 @@ QString versionsKeyFor(const QString &consumer, const QString &projectId,
 QString projectsKeyFor(const QString &consumer, const QStringList &projectIds,
                        ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth);
 
-/// 按最终安装的加载器应用已核对的前置修正。目标未知时返回平台清单。
+/// 一条被按目标加载器筛掉的前置，连原因一起留着（计划与报告里要看得见）。
+struct FilteredDependency {
+    ResourceCatalog::Dependency dependency;
+    /// 一句中文（**直接能给用户看**）：为什么这一条不算这一趟的必要前置。
+    QString reason;
+};
+
+/// 一个发行版在目标加载器下的前置：还算数的 + 被筛掉的。
+struct LoaderScopedDependencies {
+    QList<ResourceCatalog::Dependency> applicable;
+    QList<FilteredDependency> filtered;
+};
+
+/**
+ * @brief 按最终安装的加载器划一遍这一版声明的前置（**数据驱动**，不认发行版 ID / 文件哈希）。
+ *
+ * 平台把多套加载器的前置合进同一份 universal 清单时（Zoomify ≥ 2.17.0 的 26.2 / 26.4
+ * 就是这样），另一侧加载器的前置在这一趟里**装不上也不该装**。判据只有四条：
+ *
+ * · 目标加载器认得出来（`loaderRequestValue()` 翻不出词 = 不筛）；
+ * · 父发行版自己声明了**多个**加载器（universal）。单加载器发行版不筛 —— 那一份清单
+ *   本来就只服务一个加载器，作者写错了也该由下载那一关报出来；
+ * · 前置**没有锁 `versionId`**（作者钉了版本的那一条不动：钉版本是作者显式表态）；
+ * · 前置项目**自己声明的加载器非空、且不含目标加载器**。
+ *
+ * 被筛掉的那几条原样放进 `filtered`（带原因），调用方要把它留在计划与报告里。
+ */
+LoaderScopedDependencies scopeDependenciesForLoader(
+    const ResourceCatalog::VersionEntry &version, const QString &loader,
+    ResourceCatalog::Source source, const ProjectLoaderLookup &projectLoaders);
+
+/// 同上，只要还算数的那一份。目标未知、项目加载器未知时返回平台清单。
 QList<ResourceCatalog::Dependency> dependenciesForLoader(
-    const ResourceCatalog::VersionEntry &version, const QString &loader);
+    const ResourceCatalog::VersionEntry &version, const QString &loader = {},
+    ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth,
+    const ProjectLoaderLookup &projectLoaders = {});
 
 /// 这一版在所选加载器下的必装前置（不看装没装，也不问名字）。
 ///
@@ -129,7 +173,9 @@ QList<ResourceCatalog::Dependency> dependenciesForLoader(
 /// 在 `ResourceStore` 那边第二发会把第一发掐掉、而且不回调，按条数等回信的一方
 /// `pending` 永远归不了零。展示清单也读这一份，所以同一个名字不会列两遍。
 QList<ResourceCatalog::Dependency> requiredDependenciesOf(
-    const ResourceCatalog::VersionEntry &version, const QString &loader = {});
+    const ResourceCatalog::VersionEntry &version, const QString &loader = {},
+    ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth,
+    const ProjectLoaderLookup &projectLoaders = {});
 
 /// 详情页「这一版要装的前置」那一行要展示的精简清单。
 /// 现在只隐藏 Fabric API；这是纯展示规则，不影响缺失判定和一键安装。

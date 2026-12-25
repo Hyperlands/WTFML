@@ -63,6 +63,8 @@ core_modules/UpgradeSelectionTests.cpp
 core_modules/UpgradeReportTests.cpp
 core_modules/UpgradeHistoryTests.cpp
 core_modules/UpgradeOptionsTests.cpp
+ core_modules/UpgradeModPreflightTests.cpp
+ core_modules/UpgradeAttemptMemoryTests.cpp
  core_modules/RenameInstanceTests.cpp
  core_modules/InstanceGroupTests.cpp
  core_modules/InstalledScanTests.cpp
@@ -289,6 +291,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentCrashRescueCases.cpp
  core_modules/AgentLogIndexTests.cpp
  core_modules/AgentModTests.cpp
+ core_modules/AgentUpgradePreflightTests.cpp
  core_modules/AgentModBisectTests.cpp
  core_modules/AgentAutoSafeTests.cpp
  core_modules/AgentExecutionControllerTests.cpp

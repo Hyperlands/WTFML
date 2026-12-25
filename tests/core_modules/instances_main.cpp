@@ -554,6 +554,8 @@ int main(int argc, char **argv) {
     moduleStatus |= runUpgradeReportTests(sandbox);
     moduleStatus |= runUpgradeHistoryTests(sandbox);
     moduleStatus |= runUpgradeOptionsTests(sandbox);
+    moduleStatus |= runUpgradeAttemptMemoryTests(sandbox);
+    runUpgradeModPreflightTests();
     moduleStatus |= runRenameInstanceTests(sandbox);
     moduleStatus |= runInstanceGroupTests(sandbox);
     moduleStatus |= runInstalledScanTests(sandbox);

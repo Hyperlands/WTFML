@@ -21573,6 +21573,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>读不到 Minecraft %1 的版本信息，按官方对照表使用 Java %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法获取安装此服务端所需的 Java：%1</source>
             <translation type="unfinished"></translation>
         </message>

@@ -17,6 +17,7 @@
 #include "AgentModCompat.hpp"
 #include "../manage/VersionIntegrity.hpp"
 
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QList>
 #include <QString>
@@ -74,11 +75,33 @@ public:
 
     /// 列出一个项目在给定 Minecraft/加载器下的可用版本（**不含下载地址**）。
     /// 给 `mods.listVersions` 用：让模型挑版本，而不是自己猜 versionId。
+    /// @param gameVersion / @param loader 为空 = 用实例当前的那一套；非空 = 按给的值问平台
+    ///        （升级预检、目标版本查询用）。
     using VersionListCompletion =
         std::function<void(const QJsonArray &versions, const QString &problem, int httpStatus)>;
     virtual bool listModVersions(const QString &instanceId, const QString &projectId,
                                  const QString &source, int limit,
-                                 const VersionListCompletion &done, QString *problem) = 0;
+                                 const VersionListCompletion &done, QString *problem,
+                                 const QString &gameVersion = QString(),
+                                 const QString &loader = QString()) = 0;
+
+    /// 按项目号问平台：这个项目叫什么、slug 是什么、支持哪些加载器与游戏版本。
+    /// 给 `mods.projectInfo` 用；项目号只出现在报告里时，模型靠它认出那是哪个模组。
+    using ProjectCompletion =
+        std::function<void(const QList<AgentModCompat::ProjectInfo> &projects,
+                           const QString &problem)>;
+    virtual bool lookupModProjects(const QString &instanceId, const QString &source,
+                                   const QStringList &projectIds, const ProjectCompletion &done,
+                                   QString *problem) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(source);
+        Q_UNUSED(projectIds);
+        Q_UNUSED(done);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentModHost", "项目查询还没接好。");
+        }
+        return false;
+    }
 
     /// 按项目号/版本号找下载目标（本地解析出地址、大小、哈希与必需前置）。
     using ResolveCompletion =

@@ -442,14 +442,29 @@ public:
     QStringList versionListProjects;
     QString lastVersionSource;
     QStringList versionSources;
+    /// `mods.listVersions` / `mods.resolveCompatibleSet` 递下来的目标游戏版本与加载器
+    /// （空 = 宿主用实例当前值）。
+    QStringList versionListGames;
+    QStringList versionListLoaders;
     QHash<QString, QJsonArray> versionListsByProjectSource;
+    /// `mods.projectInfo` 的答复（按项目号）。
+    QHash<QString, AgentModCompat::ProjectInfo> projectInfos;
+    QStringList projectInfoRequests;
+    QStringList projectInfoSources;
+    int projectInfoCalls = 0;
+    bool projectInfoStarts = true;
+    QString projectInfoStartProblem = QStringLiteral("平台未接入。");
     bool listModVersions(const QString &instanceId, const QString &projectId,
                          const QString &source, int limit,
-                         const VersionListCompletion &done, QString *problem) override {
+                         const VersionListCompletion &done, QString *problem,
+                         const QString &gameVersion = QString(),
+                         const QString &loader = QString()) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(limit);
         ++versionListCalls;
         versionListProjects.append(projectId);
+        versionListGames.append(gameVersion);
+        versionListLoaders.append(loader);
         lastVersionSource = source;
         versionSources.append(source);
         if (!versionListStarts) {
@@ -466,6 +481,30 @@ public:
         const QString failure = versionListProblem;
         const int status = versionListStatus;
         queueHops([done, list, failure, status] { done(list, failure, status); }, versionListHops);
+        return true;
+    }
+    bool lookupModProjects(const QString &instanceId, const QString &source,
+                           const QStringList &projectIds, const ProjectCompletion &done,
+                           QString *problem) override {
+        Q_UNUSED(instanceId);
+        ++projectInfoCalls;
+        projectInfoRequests = projectIds;
+        projectInfoSources.append(source);
+        if (!projectInfoStarts) {
+            if (problem != nullptr) *problem = projectInfoStartProblem;
+            return false;
+        }
+        QList<AgentModCompat::ProjectInfo> infos;
+        for (const QString &id : projectIds) {
+            AgentModCompat::ProjectInfo info = projectInfos.value(id);
+            info.projectId = id;
+            if (info.source.isEmpty()) info.source = source;
+            if (info.problem.isEmpty() && info.title.isEmpty() && info.slug.isEmpty()) {
+                info.problem = QStringLiteral("平台没有这个项目号");
+            }
+            infos.append(info);
+        }
+        queue([done, infos] { done(infos, QString()); });
         return true;
     }
     AgentHostModTarget resolvedTarget;
@@ -3820,6 +3859,233 @@ version="1.0.0"
                   "CF 指纹回退：Modrinth 未命中时自动按 CurseForge 指纹精确认领项目号",
                   cfCollector.result.summary);
         }
+    }
+
+    // ---------------------------------------------------------------- #467：目标版本查询与项目号查询
+    {
+        // 1) 纯函数：平台要求的前置项目号对不上时，按那个项目可能对应的 mod id 再对一遍
+        //    已启用文件提供的 id（含嵌套 JAR）。
+        {
+            AgentModCompat::InstalledFile modmenu;
+            modmenu.fileName = QStringLiteral("modmenu.jar");
+            modmenu.enabled = true;
+            modmenu.sha1 = QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            modmenu.declaration.modId = QStringLiteral("modmenu");
+            AgentModCompat::InstalledFile wrapper;
+            wrapper.fileName = QStringLiteral("gca_wrapper.jar");
+            wrapper.enabled = true;
+            wrapper.sha1 = QStringLiteral("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+            wrapper.declaration.modId = QStringLiteral("gca_wrapper");
+            wrapper.declaration.embeddedIds = QStringList{QStringLiteral("placeholder-api")};
+            wrapper.declaration.providedIds =
+                QStringList{QStringLiteral("gca_wrapper"), QStringLiteral("placeholder-api")};
+            AgentModCompat::PlatformEntry entry;
+            entry.sha1 = modmenu.sha1;
+            entry.projectId = QStringLiteral("modmenu-proj");
+            entry.requiredProjectIds = QStringList{QStringLiteral("eXts2L7r")};
+            AgentModCompat::Target target;
+            target.gameVersion = QStringLiteral("1.21.11");
+            target.loader = QStringLiteral("fabric");
+            const QList<AgentModCompat::InstalledFile> files{modmenu, wrapper};
+
+            AgentModCompat::Analysis withoutIdentities;
+            AgentModCompat::applyPlatform(&withoutIdentities, files, {entry}, target, true);
+            check(hasIssue(withoutIdentities, QStringLiteral("missing_dependency"),
+                           QStringLiteral("modmenu.jar")),
+                  "平台前置：项目号对不上且没有身份时照旧报缺前置");
+
+            const QStringList candidates =
+                AgentModCompat::projectIdentityCandidates(QStringLiteral("placeholder-api"),
+                                                          QStringLiteral("Placeholder API"));
+            check(candidates.contains(QStringLiteral("placeholder-api")) &&
+                      candidates.contains(QStringLiteral("placeholderapi")),
+                  "平台前置：项目身份候选含 slug 与标题的两种归一化",
+                  candidates.join(QLatin1Char(',')));
+
+            entry.requiredProjectIdentities.insert(QStringLiteral("eXts2L7r"), candidates);
+            AgentModCompat::Analysis withIdentities;
+            AgentModCompat::applyPlatform(&withIdentities, files, {entry}, target, true);
+            check(!hasIssue(withIdentities, QStringLiteral("missing_dependency"),
+                            QStringLiteral("modmenu.jar")),
+                  "★★★★ 平台前置：嵌套 JAR 提供的 mod id 算已满足（#467 第 6 条）");
+
+            // 停用文件不加载：它提供的 id 不算已满足。
+            AgentModCompat::InstalledFile disabledWrapper = wrapper;
+            disabledWrapper.enabled = false;
+            AgentModCompat::Analysis disabledAnalysis;
+            AgentModCompat::applyPlatform(&disabledAnalysis, {modmenu, disabledWrapper}, {entry},
+                                          target, true);
+            check(hasIssue(disabledAnalysis, QStringLiteral("missing_dependency"),
+                           QStringLiteral("modmenu.jar")),
+                  "平台前置：停用文件提供的 id 不算已满足");
+        }
+
+        // 2) 工具：目标版本与加载器递给宿主，本地再按目标筛一遍。
+        FakeLauncherHost targetLauncher;
+        FakeModHost targetHost;
+        AgentModToolEngine targetEngine(&targetLauncher, &targetHost,
+                                        [](QString *) { return testContext(); },
+                                        QCoreApplication::instance());
+        Collector targetCollector;
+        targetCollector.attach(&targetEngine);
+
+        targetHost.versionList = QJsonArray{
+            QJsonObject{{QStringLiteral("versionId"), QStringLiteral("old-1")},
+                        {QStringLiteral("versionNumber"), QStringLiteral("1.0.0")},
+                        {QStringLiteral("versionType"), QStringLiteral("release")},
+                        {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.21.11")}},
+                        {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                        {QStringLiteral("dependencies"), QJsonArray{}}},
+            QJsonObject{{QStringLiteral("versionId"), QStringLiteral("new-1")},
+                        {QStringLiteral("versionNumber"), QStringLiteral("2.0.0")},
+                        {QStringLiteral("versionType"), QStringLiteral("release")},
+                        {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("26.2")}},
+                        {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                        {QStringLiteral("dependencies"), QJsonArray{}}}};
+        targetHost.versionListGames.clear();
+        targetHost.versionListLoaders.clear();
+        const AgentToolResult listAsked = targetEngine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("1vrSzlao")},
+                        {QStringLiteral("gameVersion"), QStringLiteral("26.2")},
+                        {QStringLiteral("loader"), QStringLiteral("fabric")}}));
+        check(listAsked.status == AgentToolResult::Status::ApprovalRequired,
+              "目标版本查询：listVersions 带 gameVersion/loader 仍先要确认", listAsked.summary);
+        const AgentToolResult listStarted =
+            targetEngine.resolveApproval(approvalIdOf(listAsked), true);
+        check(listStarted.status == AgentToolResult::Status::Pending && waitFor(targetCollector),
+              "目标版本查询：批准后在时限内交付", listStarted.summary);
+        const QJsonArray listedVersions =
+            targetCollector.result.data.value(QStringLiteral("versions")).toArray();
+        check(targetHost.versionListGames == QStringList{QStringLiteral("26.2")} &&
+                  targetHost.versionListLoaders == QStringList{QStringLiteral("fabric")},
+              "★★★★ 目标版本查询：gameVersion / loader 递到宿主（#467 第 2 条）",
+              targetHost.versionListGames.join(QLatin1Char(',')));
+        check(listedVersions.size() == 1 &&
+                  listedVersions.at(0).toObject().value(QStringLiteral("versionId")).toString() ==
+                      QStringLiteral("new-1"),
+              "目标版本查询：结果只留目标版本下的发行版",
+              QString::number(listedVersions.size()));
+
+        // 缺省：不传就交给宿主按实例当前值问。
+        targetCollector.done = false;
+        targetCollector.result = {};
+        targetHost.versionListGames.clear();
+        targetHost.versionListLoaders.clear();
+        const AgentToolResult defaultAsked = targetEngine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("default-project")}}));
+        targetEngine.resolveApproval(approvalIdOf(defaultAsked), true);
+        check(waitFor(targetCollector) &&
+                  targetHost.versionListGames == QStringList{QString()} &&
+                  targetHost.versionListLoaders == QStringList{QString()},
+              "目标版本查询：缺省时宿主用实例当前值",
+              targetHost.versionListGames.join(QLatin1Char('|')));
+
+        // 未知加载器被 schema 拒。
+        const AgentToolResult badLoader = targetEngine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("p")},
+                        {QStringLiteral("loader"), QStringLiteral("optifine")}}));
+        check(badLoader.status == AgentToolResult::Status::Error &&
+                  badLoader.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "目标版本查询：loader 只收 fabric / forge / neoforge / quilt", badLoader.summary);
+
+        // 3) 兼容集求解同样按目标版本问平台、并在结果里回显。
+        targetCollector.done = false;
+        targetCollector.result = {};
+        targetHost.versionListGames.clear();
+        targetHost.versionListLoaders.clear();
+        targetHost.versionList = QJsonArray{QJsonObject{
+            {QStringLiteral("versionId"), QStringLiteral("set-262")},
+            {QStringLiteral("versionNumber"), QStringLiteral("2.0.0")},
+            {QStringLiteral("versionType"), QStringLiteral("release")},
+            {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("26.2")}},
+            {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+            {QStringLiteral("dependencies"), QJsonArray{}}}};
+        const AgentToolResult setAsked = targetEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-a")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("moda")}}}},
+                        {QStringLiteral("gameVersion"), QStringLiteral("26.2")},
+                        {QStringLiteral("loader"), QStringLiteral("fabric")}}));
+        check(setAsked.status == AgentToolResult::Status::ApprovalRequired,
+              "目标版本查询：resolveCompatibleSet 带目标版本仍先要确认", setAsked.summary);
+        const AgentToolResult setStarted =
+            targetEngine.resolveApproval(approvalIdOf(setAsked), true);
+        check(setStarted.status == AgentToolResult::Status::Pending && waitFor(targetCollector),
+              "目标版本查询：求解在时限内交付", setStarted.summary);
+        check(targetHost.versionListGames == QStringList{QStringLiteral("26.2")} &&
+                  targetHost.versionListLoaders == QStringList{QStringLiteral("fabric")} &&
+                  targetCollector.result.data.value(QStringLiteral("gameVersion")).toString() ==
+                      QStringLiteral("26.2") &&
+                  targetCollector.result.data.value(QStringLiteral("loader")).toString() ==
+                      QStringLiteral("fabric"),
+              "★★★★ 目标版本查询：resolveCompatibleSet 按目标版本求解并回显（#467 第 2 条）",
+              targetCollector.result.summary);
+
+        // 4) 项目号查询：报告里只出现项目号时用它认出是哪个模组。
+        AgentModCompat::ProjectInfo placeholder;
+        placeholder.title = QStringLiteral("Placeholder API");
+        placeholder.slug = QStringLiteral("placeholder-api");
+        placeholder.description = QStringLiteral("A tiny API");
+        placeholder.loaders = QStringList{QStringLiteral("fabric")};
+        placeholder.gameVersions = QStringList{QStringLiteral("1.21.11"), QStringLiteral("26.2")};
+        targetHost.projectInfos.insert(QStringLiteral("eXts2L7r"), placeholder);
+        targetHost.projectInfoCalls = 0;
+        targetCollector.done = false;
+        targetCollector.result = {};
+        const AgentToolResult infoAsked = targetEngine.invoke(callFor(
+            QStringLiteral("mods.projectInfo"),
+            QJsonObject{{QStringLiteral("projectIds"),
+                         QJsonArray{QStringLiteral("eXts2L7r"), QStringLiteral("1vrSzlao")}}}));
+        check(infoAsked.status == AgentToolResult::Status::ApprovalRequired,
+              "项目号查询：先要确认（只发项目号）", infoAsked.summary);
+        check(targetHost.projectInfoCalls == 0, "项目号查询：出卡时还没发请求");
+        const AgentToolResult infoStarted =
+            targetEngine.resolveApproval(approvalIdOf(infoAsked), true);
+        check(infoStarted.status == AgentToolResult::Status::Pending && waitFor(targetCollector),
+              "项目号查询：在时限内交付", infoStarted.summary);
+        const QJsonArray projects = targetCollector.result.data.value(QStringLiteral("projects")).toArray();
+        const QJsonArray notFound = targetCollector.result.data.value(QStringLiteral("notFound")).toArray();
+        check(targetCollector.result.status == AgentToolResult::Status::Ok && projects.size() == 1 &&
+                  projects.at(0).toObject().value(QStringLiteral("title")).toString() ==
+                      QStringLiteral("Placeholder API") &&
+                  projects.at(0).toObject().value(QStringLiteral("slug")).toString() ==
+                      QStringLiteral("placeholder-api") &&
+                  projects.at(0).toObject().value(QStringLiteral("loaders")).toArray() ==
+                      QJsonArray{QStringLiteral("fabric")} &&
+                  projects.at(0).toObject().value(QStringLiteral("gameVersions")).toArray().size() == 2 &&
+                  notFound.size() == 1 &&
+                  notFound.at(0).toObject().value(QStringLiteral("projectId")).toString() ==
+                      QStringLiteral("1vrSzlao") &&
+                  targetHost.projectInfoRequests ==
+                      QStringList{QStringLiteral("eXts2L7r"), QStringLiteral("1vrSzlao")},
+              "★★★★ 项目号查询：回标题、slug、支持的加载器与游戏版本（#467 第 3 条）",
+              targetCollector.result.summary);
+        const AgentToolResult emptyIds = targetEngine.invoke(callFor(
+            QStringLiteral("mods.projectInfo"),
+            QJsonObject{{QStringLiteral("projectIds"), QJsonArray{}}}));
+        check(emptyIds.status == AgentToolResult::Status::Error &&
+                  emptyIds.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "项目号查询：空 projectIds 被拒", emptyIds.summary);
+        targetHost.projectInfoStarts = false;
+        const AgentToolResult notWiredAsked = targetEngine.invoke(callFor(
+            QStringLiteral("mods.projectInfo"),
+            QJsonObject{{QStringLiteral("projectIds"), QJsonArray{QStringLiteral("eXts2L7r")}}}));
+        const AgentToolResult notWired =
+            targetEngine.resolveApproval(approvalIdOf(notWiredAsked), true);
+        check(notWired.status == AgentToolResult::Status::Error &&
+                  notWired.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("missing_required_context") &&
+                  notWired.summary == targetHost.projectInfoStartProblem,
+              "项目号查询：平台没接上时照实回宿主的原因", notWired.summary);
+        targetHost.projectInfoStarts = true;
     }
 
     // ---------------------------------------------------------------- Maven 推荐版本、依赖图区间与判据来源

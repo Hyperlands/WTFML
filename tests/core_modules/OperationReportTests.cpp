@@ -258,6 +258,51 @@ void runOperationReportTests() {
                                  == QByteArray(512 * 1024, 'b'),
               "RO7 续做之后发布的世界内容正确");
     }
+    {
+        // 条目的结构化补充（模组适配那类：项目键、标题、发行版、前置及其支持的加载器）：
+        // 原样写回读出；超过上限的当坏报告。
+        auto report = sampleReport(id);
+        report.entries[2].detail =
+            QJsonObject{{QStringLiteral("project"), QStringLiteral("modrinth:abc")},
+                        {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}}};
+        bool ok = false;
+        const auto loaded = OperationReport::Report::fromJson(QJsonDocument(report.toJson()).toJson(), &ok);
+        check(ok && loaded.entries.size() == 3
+                  && loaded.entries.at(2).detail.value(QStringLiteral("project")).toString()
+                         == QStringLiteral("modrinth:abc")
+                  && loaded.entries.at(0).detail.isEmpty(),
+              "RO8 条目的结构化补充能原样写回并读出（没写的那几条保持空）");
+
+        report.entries[2].detail = QJsonObject{
+            {QStringLiteral("blob"),
+             QString(OperationReport::Report::kMaxEntryDetailBytes + 1, QLatin1Char('x'))}};
+        ok = true;
+        OperationReport::Report::fromJson(QJsonDocument(report.toJson()).toJson(), &ok);
+        check(!ok, "RO8 补充信息超过上限 ⇒ 报告作废（不悄悄截断）");
+        report.id = QStringLiteral("22222222-3333-4444-5555-666666666666");
+        QString problem;
+        check(!OperationReport::saveReport(
+                  OperationReport::reportPath(temp.path(), report.id), report, &problem)
+                  && !problem.isEmpty(),
+              "RO8 补充信息超过上限 ⇒ 拒绝写入并说明原因", problem);
+
+        // 整趟回滚的报告：条目数 = 总数 = 失败数，`unfinishedFiles()` 不会出现
+        // 「失败 3、未完成 31」那种对不上的两句。
+        OperationReport::Report rolled;
+        rolled.id = id;
+        rolled.kind = OperationReport::Kind::ModReplacement;
+        rolled.entries = {
+            OperationReport::Entry{QStringLiteral("mods/a.jar"), 0,
+                                   OperationReport::EntryState::Failed, QStringLiteral("缺前置")},
+            OperationReport::Entry{QStringLiteral("modrinth-b"), 0,
+                                   OperationReport::EntryState::Failed, QStringLiteral("无匹配发行版")}};
+        rolled.totalFiles = 2;
+        rolled.failedFiles = 2;
+        const QString summary = rolled.summaryText();
+        check(rolled.unfinishedFiles() == 2 && summary.contains(QStringLiteral("失败 2"))
+                  && summary.contains(QStringLiteral("未完成 2")),
+              "RO8 回滚报告的三个计数同一条口径", summary);
+    }
     AppPaths::setMinecraftDir(originalDir);
     check(AppPaths::minecraftDir() == originalDir, "RO9 数据根换回来了");
 }

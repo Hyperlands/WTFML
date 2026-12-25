@@ -70,12 +70,20 @@ QString entryStateKey(EntryState state);
 EntryState entryStateFromKey(const QString &key);
 
 /// 报告里的一项。对世界导入 = 一个文件（失败项必列，成功项可只报总数）；
-/// 对迁移 = 迁移计划里的一块（存档 / 模组 / …）。
+/// 对迁移 = 迁移计划里的一块（存档 / 模组 / …）；对模组适配 = 一个没解决的模组。
 struct Entry {
     QString path;      ///< 目标相对路径（用 `/` 分隔；不允许绝对路径或 `..`）
     qint64 bytes = 0;
     EntryState state = EntryState::Pending;
     QString reason;    ///< 失败 / 跳过的原因（可空）
+    /// 这一项的结构化补充（可空）：模组适配那类要回答「哪个模组、哪一版、缺哪个前置、
+    /// 这个前置支持哪些加载器」，`path` / `reason` 两格说不清，所以另起一格放字段
+    /// （`project` / `title` / `versionId` / `dependencies` …）。读写都按
+    /// `Report::kMaxEntryDetailBytes` 限长，超限当坏报告。
+    ///
+    /// 写 `= {}`：现有那几处按四格聚合初始化的调用点（`-Wmissing-field-initializers`）
+    /// 不必跟着改。
+    QJsonObject detail = {};
 };
 
 struct Report {
@@ -83,6 +91,9 @@ struct Report {
     /// 读盘上限：4 MiB 正文、两万条条目。超限一律当坏报告，不静默截断。
     static constexpr qint64 kMaxFileBytes = 4 * 1024 * 1024;
     static constexpr int kMaxEntries = 20000;
+    /// 单条 `Entry::detail` 的上限（紧凑 JSON 字节数）。字段是给人和智能体读的摘要，
+    /// 不是日志正文；超限一律当坏报告，不悄悄截断。
+    static constexpr int kMaxEntryDetailBytes = 16 * 1024;
     /// `context` 只放续做要用的参数（路径 / 键 / 冲突选择），不放日志正文。
     static constexpr int kMaxContextBytes = 64 * 1024;
 
@@ -104,6 +115,9 @@ struct Report {
     bool complete = false;
     bool cancelled = false;
     QString failureReason;
+    /// 失败之后**具体能做的下一步**（点名到文件 / 模组）。空 = 用 `failureText()` 里那一类通用句。
+    /// 实例更新的模组适配失败写的是「把哪几个模组改成保留 / 禁用」（#469）。
+    QString nextStep;
     QJsonObject context;        ///< 续做参数（见上）
     QDateTime startedAt;
     QDateTime updatedAt;

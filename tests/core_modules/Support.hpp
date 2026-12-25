@@ -585,6 +585,11 @@ int runUpgradeReportTests(const QString &sandbox);
 int runUpgradeHistoryTests(const QString &sandbox);
 int runUpgradeOptionsTests(const QString &sandbox);
 
+// 只读依赖预检（#469）：方案指纹、哪些模组要改选、下一步怎么写。纯值进、结论出。
+void runUpgradeModPreflightTests();
+// 升级失败结论的记忆（#469）：按指纹记住、限量、读不懂不覆盖。
+int runUpgradeAttemptMemoryTests(const QString &sandbox);
+
 // 重命名：名字校验的真值表 + 真改磁盘目录名（含失败路径）。
 int runRenameInstanceTests(const QString &sandbox);
 

@@ -625,6 +625,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }
+    case Pending::Kind::UpgradePreflight:
+        return startUpgradePreflight(pending);
     case Pending::Kind::ModRemove: {
         AgentWorkspaceStore workspaces;
         AgentWorkspaceRecord workspace;

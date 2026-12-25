@@ -86,6 +86,18 @@ bool safeDownloadFile(const ResourceCatalog::FileEntry &file) {
         && QRegularExpression(QStringLiteral("^[0-9a-fA-F]{40}$")).match(file.sha1).hasMatch();
 }
 
+/// 这一版是不是**只**发给目标加载器的（专用版）。
+///
+/// universal 发行版把两套加载器的前置合进一份清单（Zoomify ≥ 2.17.0 的 26.2 / 26.4 就是
+/// 这样）：目标加载器自己有专用版时优先用专用版，前置清单才是这一侧真正要装的那一份。
+bool dedicatedToLoader(const ResourceCatalog::VersionEntry &entry, const QString &loader) {
+    if (loader.isEmpty() || entry.loaders.isEmpty()) return false;
+    for (const QString &name : entry.loaders) {
+        if (name.trimmed().compare(loader, Qt::CaseInsensitive) != 0) return false;
+    }
+    return true;
+}
+
 /// 把一份 JAR 的声明搬进升级评估用的 `Mod`（解析在 `ModDeclarations`）。
 void readModDeclarations(Mod &mod, const ZipUtil::ArchiveMetadata &record) {
     ModDeclarations::Mod parsed;
@@ -877,10 +889,17 @@ UpgradeAssessment::ServerModSelection UpgradeAssessment::reviewServerMods(
                     entry.gameVersions.contains(game) && entry.loaders.contains(loader, Qt::CaseInsensitive))
                     usable.append(entry);
             }
-            const int index = FabricApi::defaultVersionIndex(usable);
+            QList<ResourceCatalog::VersionEntry> dedicated;
+            for (const auto &entry : usable) {
+                if (dedicatedToLoader(entry, loader)) dedicated.append(entry);
+            }
+            // 目标加载器有专用版时优先用专用版；一条都没有才用全部可用的（含 universal）。
+            const QList<ResourceCatalog::VersionEntry> &candidates =
+                dedicated.isEmpty() ? usable : dedicated;
+            const int index = FabricApi::defaultVersionIndex(candidates);
             if (index >= 0) {
                 mod.replacementAvailable = true;
-                mod.replacement = usable.at(index);
+                mod.replacement = candidates.at(index);
                 notes.insert(row, QObject::tr("平台有目标发行版 %1").arg(
                     mod.replacement.versionNumber.isEmpty() ? mod.replacement.id : mod.replacement.versionNumber));
             } else {
@@ -1229,32 +1248,41 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             const auto &mod = state->scan.mods.at(index);
             bool incomplete = false;
             ResourceCatalog::VersionEntry selected;
-            for (const auto &entry : entries) {
-                if (entry.gameVersions.isEmpty() || entry.loaders.isEmpty()) { incomplete = true; continue; }
-                if (!entry.gameVersions.contains(state->game)
-                    || !entry.loaders.contains(state->loader, Qt::CaseInsensitive)) continue;
-                // 只接受**能安全下载并校验**的那一条：地址、文件名、大小、SHA-1 齐了才算
-                // “有目标发行版”。否则界面只能说“元数据不完整”，不能假装可以替换。
-                const ResourceCatalog::FileEntry *file = entry.primaryFile();
-                if (file == nullptr) continue;
-                if (!safeDownloadFile(*file)) {
-                    incomplete = true;
-                    continue;
+            // 第一遍只认目标加载器的**专用版**；一条都没有才退回第一条可用的（含 universal）。
+            for (int pass = 0; pass < 2 && selected.id.isEmpty(); ++pass) {
+                for (const auto &entry : entries) {
+                    if (entry.gameVersions.isEmpty() || entry.loaders.isEmpty()) { incomplete = true; continue; }
+                    if (!entry.gameVersions.contains(state->game)
+                        || !entry.loaders.contains(state->loader, Qt::CaseInsensitive)) continue;
+                    if (pass == 0 && !dedicatedToLoader(entry, state->loader)) continue;
+                    // 只接受**能安全下载并校验**的那一条：地址、文件名、大小、SHA-1 齐了才算
+                    // “有目标发行版”。否则界面只能说“元数据不完整”，不能假装可以替换。
+                    const ResourceCatalog::FileEntry *file = entry.primaryFile();
+                    if (file == nullptr) continue;
+                    if (!safeDownloadFile(*file)) {
+                        incomplete = true;
+                        continue;
+                    }
+                    selected = entry;
+                    break;
                 }
-                selected = entry;
-                break;
             }
             auto &mutableMod = state->scan.mods[index];
-            mutableMod.replacementAvailable = !selected.id.isEmpty();
-            if (mutableMod.replacementAvailable) {
-                mutableMod.replacement = selected;
+            const bool found = !selected.id.isEmpty();
+            // 批量那一发已经给过一条可用发行版时，逐项这一趟问不到也不把它抹掉（目标没变，
+            // 那一条仍然成立）；问到了就以这一趟为准 —— 它优先挑目标加载器的专用版。
+            const bool keepExisting = !found && mutableMod.replacementAvailable;
+            if (!keepExisting) {
+                mutableMod.replacementAvailable = found;
+                if (found) mutableMod.replacement = selected;
             }
-            state->platform[mod.path] = !problem.isEmpty() ? QObject::tr("平台查询失败：%1").arg(problem)
-                : selected.id.isEmpty() ? (incomplete ? QObject::tr("平台发行元数据不完整，无法确定")
-                                                      : QObject::tr("平台未找到目标发行版"))
-                                        : QObject::tr("平台有目标发行版 %1")
-                                              .arg(selected.versionNumber.isEmpty() ? selected.id
-                                                                                    : selected.versionNumber);
+            state->platform[mod.path] = found ? QObject::tr("平台有目标发行版 %1")
+                                                    .arg(selected.versionNumber.isEmpty() ? selected.id
+                                                                                          : selected.versionNumber)
+                : keepExisting ? QObject::tr("沿用批量查询到的目标发行版")
+                : !problem.isEmpty() ? QObject::tr("平台查询失败：%1").arg(problem)
+                : (incomplete ? QObject::tr("平台发行元数据不完整，无法确定")
+                              : QObject::tr("平台未找到目标发行版"));
             if (problem.isEmpty() && state->fallbackProjects.contains(index)) state->platform[mod.path] += QObject::tr("（Modrinth 后备）");
             // Retry one transient failure; permanent authentication/permission errors are not retried.
             if (!problem.isEmpty()) {
@@ -1334,6 +1362,14 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 mod.replacement = entry;
                 mod.replacementSource = ResourceCatalog::Source::Modrinth;
                 mod.replacementProjectId = mod.identity.projectId;
+                if (!dedicatedToLoader(entry, state->loader)) {
+                    // 批量接口只回“最新那一版”，universal 版把另一侧加载器的前置也合了进来：
+                    // 逐项再问一次，目标加载器有专用版时优先用专用版；问不到就沿用这一条
+                    // （逐项那一趟的处理器不会把已有的发行版抹掉）。
+                    state->pending.append(index);
+                    state->platform[mod.path] = QObject::tr("正在核对目标加载器的专用发行版");
+                    continue;
+                }
                 state->platform[mod.path] = QObject::tr("平台有目标发行版 %1")
                     .arg(entry.versionNumber.isEmpty() ? entry.id : entry.versionNumber);
             }

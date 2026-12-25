@@ -45,7 +45,17 @@ Compatibility compatibility(const QString &sourceGameVersion, const QString &sou
                             const QString &targetGameVersion, const QString &targetLoaderName);
 
 /// 一句话说清"为什么是这个结论"（完整句子，界面直接用）。
+///
+/// 这一句说的是**迁移**那一侧的默认：版本或加载器不一致时模组默认不迁移。升级向导的默认
+/// 不是这样（见 `upgradeWizardText()`），两句话别混用。
 QString compatibilityText(Compatibility compatibility, const QString &sourceGameVersion,
+                          const QString &sourceLoaderName, const QString &targetGameVersion,
+                          const QString &targetLoaderName);
+
+/// 升级向导那一侧的说明（`upgrade.inspect` 用）：向导对每个在平台上有目标发行版的模组
+/// 默认替换为平台适配版；平台没有目标发行版的按逐项选择保留或禁用；声明未知或需确认的
+/// 必须逐项选择。智能体照着这一句说，才不会把用户引到「默认不迁移模组」上去。
+QString upgradeWizardText(Compatibility compatibility, const QString &sourceGameVersion,
                           const QString &sourceLoaderName, const QString &targetGameVersion,
                           const QString &targetLoaderName);
 
