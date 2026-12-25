@@ -388,13 +388,14 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
 
 | 页签 | 分组 |
 | --- | --- |
-| 游戏 | 运行时（Java 版本）· 内存（分配方式、最大内存）· 游戏窗口（窗口模式、窗口大小）· 运行与日志（启动后、游戏日志窗口、进程优先级）· 服务端控制台（控制台样式、控制台行为）· 启动前（Java 版本不符时提醒、重复启动时确认、同一实例已运行时提醒）·「高级」→ JVM 参数（垃圾回收器、额外参数）、启动包装器 · 启动器数据（清除缓存、首次使用测试） |
+| 游戏 | 运行时（Java 版本）· 内存（分配方式、最大内存）· 游戏窗口（窗口模式、窗口大小）· 运行与日志（启动后、游戏日志窗口、进程优先级）· 服务端控制台（控制台样式、控制台行为）· 启动前（Java 版本不符时提醒、重复启动时确认、同一实例已运行时提醒）·「高级」→ JVM 参数（垃圾回收器、额外参数）、启动包装器 · 启动器数据（清除缓存、清理缓存、首次使用测试） |
 | 个性化 | 主题（配色、磨砂效果、材质、着色强度、模糊强度、主题色、文字不透明度）· 背景图 · 外观（语言、启动器窗口大小「恢复默认」、启动时打开、日志颜色、隐藏服务器地址）· 主页快速启动（收藏、上次游玩，0–4 个，默认 0 即隐藏）·「高级」→ 语义色、高级配色、完整主题 |
 | 下载 | 下载源（来源、并发数、速度上限、代理、CurseForge API key）· 下载的文件（内置目标实例选择器）· 下载时（检查前置模组） |
 
 - **游戏窗口**（设置 → 游戏 → 游戏窗口）：只影响游戏的启动参数和游戏窗口，不改启动器窗口本身；改完立刻落盘（`Launcher/WindowMode`、`Launcher/WindowWidth`、`Launcher/WindowHeight`），下次启动游戏时生效，重开设置页或启动器读回。窗口模式三档：窗口按窗口大小发 `--width`/`--height`；最大化按当前主屏可用区扣除窗口边框后发 `--width`/`--height`，并把大小框置灰且保留原值；全屏发 `--fullscreen` 并保留大小供退出全屏后使用，大小框仍可编辑。窗口大小默认 854×480，宽 320–7680、高 240–4320 像素，可直接在数字框里填数值，最右「恢复默认」回到 854×480。实例设置「启动」页可单独覆盖这三项，写入 `wtfml.meta` 的 `windowMode`、`windowWidth`、`windowHeight`。启动器不写游戏的 `options.txt`，游戏可能沿用自身保存的尺寸。
 - 下载和拖入资源共用可搜索的目标选择器，可直接选择其他文件夹。关闭「内置目标实例选择器」后这两个入口都直接打开系统文件夹选择框。拖入模组时，加载器或 Minecraft 版本与模组声明不符的实例带提示，仍可选择。
 - 「清除缓存」在确认后清除当前游戏目录的外观、图标和服务器状态缓存。首次使用测试打开具有独立设置、账号和游戏目录的新窗口，测试日志留在系统临时目录。见 [启动器数据维护](features/DIRECTORY_SESSION_LOCK.md#启动器数据维护)。
+- 「清理缓存」盘点 `versions/.wtfml/cache` 里可回收的智能体工作区副本、过期暂存和旧报告，确认后删除并报出释放量；升级回滚材料单独再问一次，删除后那几趟原地升级无法回滚。启动时另有一趟保守回收：事务已结束且超过 7 天的工作区副本与过期暂存自动删除，只写日志。
 
 ### Java 管理与内存
 
@@ -606,7 +607,7 @@ HUD 是启动器的第二种窗口形态：一条全圆角半透明胶囊输入�
 - 依赖感知二分（Stage 5.5）：`mods.bisect` 在事务工作区里用依赖感知 delta debugging 反复启停并启动游戏；加载器/API 前置始终启用，嫌疑模组先试，每轮重置 `config/` 与 `options.txt`、清日志；结果按 `single`/`pair`/`set`/`not_found`/`not_reproducible`/`inconclusive` 报，默认 8 次、最多 20 次启动、45 分钟内；结束后恢复工作区基线。只定位不修复，不下载、不改世界、不写原实例。
 - 事务工作区自动授权（Stage 5.7，D12）：权限档在「自动审批」或「完全访问」时自动生效，放行同一事务工作区的写入、工作区内的测试启动、`repair.begin` 与 `backup.create`。工作区根据操作时的游戏目录创建和校验，未提交且无需恢复文件或设置的旧草稿可直接结束。验证失败自动回滚，事务结束清除事务绑定并写审计到 `agent/transactions/<id>/audit.json`，授权在切会话、换实例或关窗时失效。
 - 提示词与知识分层：常驻提示词 `assets/agent/prompts/core.md`（≤ 4 KB）+ skill 索引合计 ≤ 6 KB；7 个按需 skill 放在 `assets/agent/skills/<id>.md`（各 ≤ 8 KB）；崩溃签名与里程碑在 `assets/agent/knowledge/`；提示词不背崩溃类型清单。
-- 隔离测试启动：`instance.testLaunch` 将工作区复制到 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/`，用启动器自己的参数生成与资产/库路径；离线测试身份，不刷新令牌、不连服务器、不下载 Java。等待 `process_started` / `main_menu` / `world_loaded` 里程碑，同时看进程退出码、新崩溃报告和 `hs_err_pid`；超时 1–600 秒、观察窗口 0–60 秒、重复 1–3 次，进程树用 Job Object 清理。测试结果在游戏进程退出后返回，取消后可以立即发起新的测试启动。原实例在启动期间不被写，世界验证只进工作区副本；工作区默认保留，自动清理尚未实现；日志留在本地。
+- 隔离测试启动：`instance.testLaunch` 将工作区复制到 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/`，用启动器自己的参数生成与资产/库路径；离线测试身份，不刷新令牌、不连服务器、不下载 Java。等待 `process_started` / `main_menu` / `world_loaded` 里程碑，同时看进程退出码、新崩溃报告和 `hs_err_pid`；超时 1–600 秒、观察窗口 0–60 秒、重复 1–3 次，进程树用 Job Object 清理。测试结果在游戏进程退出后返回，取消后可以立即发起新的测试启动。原实例在启动期间不被写，世界验证只进工作区副本；工作区默认保留，事务结束 7 天后由启动时那趟保守回收删掉物理副本（登记与运行日志留着），也可在设置的「清理缓存」里手动删；日志留在本地。
 - 修复事务：`repair.begin` 复制隔离工作区并记录 `mods/config/defaultconfigs/options` 基线，`settings.set` 在事务内只记增量；`fs.write`/`mods.setEnabled`/`settings.set` 带 `workspaceId` 只改工作区。事务的磁盘预算按实测范围大小自动批（不写死 512 MB），预算超过 8 GB 自动上限时要用户确认，超过 32 GB 硬上限不批；准备工作区失败的事务不占实例，下一次可以直接重开。事务写工具与 `repair.verify` / `repair.finish` 省略的 `workspaceId` / `transactionId` 按锁定实例的活动事务自动注入，显式值不覆盖。`repair.diff` 列改动，`repair.verify` 在工作区跑测试启动（可选 `keepWorkspaceOnFailure: true` 在失败时保留工作区、跳过自动回滚，之后仍可回滚收尾），`repair.finish(commit)` 先核对源文件哈希、备份、原子重放差异，失败回滚；`repair.finish(rollback)` 不动原实例。事务活动期间不带 `workspaceId` 的直接写和 `backup.restore` 被拒绝；一个实例同时只允许一个活动事务。回滚成功后工作流回到收集阶段：失败的那份计划作废，写工具不再被「计划已停在这一步」拦着。
 - 大结果瘦身：`play.instances` 默认只回锁定实例、最近 5 个与收藏（按名称或版本找传 `query`，整份清单传 `detail=full`）；`upgrade.inspect` 默认每个目标只回 id、游戏版本、加载器与兼容性代码（`detail=full` 或 `targetId` 才给说明文字）；`mods.listVersions` 默认一页 10 条、每条只留 versionId、版本号、支持版本（前 3 个）、加载器、发布日期与主文件 sha1，用 `offset` 翻页；`artifact.search` 把相邻命中并成一段，单次结果默认 8000 字符，放不下时标 `truncated` 并给 `nextOffset`。
 - 调用预算可见化与自动追加：有预算的工具每条结果都带 `data.budget {tool, used, limit, remaining}`，不限次的工具不带。预算用尽的报错在申请额度之外再给一条不用额度就能走的路：`logs.search` 指向 `artifact.search`（上一次测试启动或验证的日志已存成模型可读 artifact，id 在结果里的 `logArtifactId`），`mods.analyzeCompatibility` 指向 `mods.listIssues` / `mods.dependencyGraph`。只读工具的 `workflow.requestBudget` 在「自动审批」与「完全访问」档自动放行，一次给 2 次额度；「逐项确认」档与写类工具按请求的次数批。

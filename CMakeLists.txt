@@ -385,6 +385,8 @@ set(HEADER_FILES
     src/operations/TransferApply.hpp
     # 一次文件操作的统一报告（逐项结果 / 冲突策略 / 可续暂存 / 失败原因）。
     src/operations/OperationReport.hpp
+    # `versions/.wtfml/cache` 里只增不减的那几类目录的盘点与回收（#471）。
+    src/operations/LauncherCacheJanitor.hpp
     src/settings/GlobalJavaSettings.hpp
     src/settings/GameWindowSettings.hpp
     src/settings/LauncherSettings.hpp
@@ -795,6 +797,7 @@ set(SOURCE_FILES
     src/operations/TransferApply.cpp
     src/operations/InstanceUpgrade.cpp
     src/operations/OperationReport.cpp
+    src/operations/LauncherCacheJanitor.cpp
     src/controllers/FileOperationRecoveryController.cpp
     src/settings/EffectiveJavaSettings.cpp
     src/settings/GlobalJavaSettings.cpp

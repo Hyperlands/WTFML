@@ -30,8 +30,10 @@
 #include "controllers/PresetController.hpp"
 #include "controllers/ThemeSettingsController.hpp"
 #include "manage/FolderManager.hpp"
+#include "manage/BackupFiles.hpp"
 #include "manage/PlayerSkinStore.hpp"
 #include "manage/VersionManager.hpp"
+#include "operations/LauncherCacheJanitor.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
@@ -39,6 +41,7 @@
 #include "util/IsolatedProfile.hpp"
 
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -50,6 +53,8 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QtConcurrent/QtConcurrentRun>
+
+#include <functional>
 
 using namespace MainWindowViewData;
 
@@ -550,6 +555,127 @@ void MainWindow::onClearLauncherCache() {
         if (!skinsCleared) failed.append(QDir::toNativeSeparators(skinsDir));
         return failed;
     }));
+}
+
+namespace {
+
+/// 一份清单合计多少字节。
+qint64 sumCacheBytes(const QList<LauncherCacheJanitor::Item> &items) {
+    qint64 total = 0;
+    for (const LauncherCacheJanitor::Item &item : items) total += item.bytes;
+    return total;
+}
+
+/// 清单按类别折成几行「类别：N 项，大小」。
+QString cacheCategorySummary(const QList<LauncherCacheJanitor::Item> &items) {
+    static const LauncherCacheJanitor::Category order[] = {
+        LauncherCacheJanitor::Category::AgentWorkspace,
+        LauncherCacheJanitor::Category::StaleStaging,
+        LauncherCacheJanitor::Category::OldReport,
+        LauncherCacheJanitor::Category::UpgradeRollback};
+    QStringList lines;
+    for (const LauncherCacheJanitor::Category category : order) {
+        int count = 0;
+        qint64 bytes = 0;
+        for (const LauncherCacheJanitor::Item &item : items) {
+            if (item.category != category) continue;
+            ++count;
+            bytes += item.bytes;
+        }
+        if (count == 0) continue;
+        lines.append(QCoreApplication::translate("MainWindow", "%1：%2 项，%3")
+                         .arg(LauncherCacheJanitor::categoryLabel(category))
+                         .arg(count)
+                         .arg(BackupFiles::sizeText(bytes)));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+}  // namespace
+
+void MainWindow::onClearGameDirCache() {
+    const QString gameDir = AppPaths::minecraftDir();
+    auto *button = m_ui->getClearGameDirCacheButton();
+    if (button != nullptr) button->setEnabled(false);
+
+    // 后台删一份清单，删完把结果说清楚，再接着问下一句（回滚材料那一句）。
+    const auto cleanThen = [this, button, gameDir](const QList<LauncherCacheJanitor::Item> &chosen,
+                                                   const std::function<void()> &next) {
+        if (button != nullptr) button->setEnabled(false);
+        auto *watcher = new QFutureWatcher<LauncherCacheJanitor::CleanResult>(this);
+        connect(watcher, &QFutureWatcher<LauncherCacheJanitor::CleanResult>::finished, this,
+                [this, button, watcher, next] {
+                    const LauncherCacheJanitor::CleanResult result = watcher->result();
+                    watcher->deleteLater();
+                    if (button != nullptr) button->setEnabled(true);
+                    if (result.failed.isEmpty()) {
+                        InlineMessage::information(
+                            m_ui->overlay(), tr("缓存已清理"),
+                            tr("已清理 %1 项，释放 %2。")
+                                .arg(result.removed.size())
+                                .arg(BackupFiles::sizeText(result.freedBytes)));
+                    } else {
+                        InlineMessage::warning(
+                            m_ui->overlay(), tr("部分缓存未清理"),
+                            tr("以下目录无法清理。检查目录权限和占用后重试。\n\n%1")
+                                .arg(result.failed.join(QLatin1Char('\n'))));
+                    }
+                    if (next) next();
+                });
+        watcher->setFuture(QtConcurrent::run(
+            [gameDir, chosen] { return LauncherCacheJanitor::clean(gameDir, chosen); }));
+    };
+
+    // 升级回滚材料单独问：删掉之后那几趟原地升级就回滚不了了。
+    const auto askRollback = [this, cleanThen](const QList<LauncherCacheJanitor::Item> &rollback) {
+        const int choice = InlineMessage::ask(
+            m_ui->overlay(), MessageKind::Question, tr("删除回滚材料"),
+            tr("另有 %1 项升级回滚材料，占 %2。删除后无法回滚这些原地升级。")
+                .arg(rollback.size())
+                .arg(BackupFiles::sizeText(sumCacheBytes(rollback))),
+            {tr("删除回滚材料"), tr("保留")}, -1, 0);
+        if (choice != 0) return;
+        cleanThen(rollback, {});
+    };
+
+    auto *scanWatcher = new QFutureWatcher<QList<LauncherCacheJanitor::Item>>(this);
+    connect(scanWatcher, &QFutureWatcher<QList<LauncherCacheJanitor::Item>>::finished, this,
+            [this, button, scanWatcher, cleanThen, askRollback] {
+                const QList<LauncherCacheJanitor::Item> items = scanWatcher->result();
+                scanWatcher->deleteLater();
+                if (button != nullptr) button->setEnabled(true);
+
+                QList<LauncherCacheJanitor::Item> safe;
+                QList<LauncherCacheJanitor::Item> rollback;
+                for (const LauncherCacheJanitor::Item &item : items) {
+                    if (!item.reclaimable) continue;
+                    if (item.category == LauncherCacheJanitor::Category::UpgradeRollback) {
+                        rollback.append(item);
+                    } else {
+                        safe.append(item);
+                    }
+                }
+                if (safe.isEmpty() && rollback.isEmpty()) {
+                    InlineMessage::information(m_ui->overlay(), tr("没有可清理的缓存"),
+                                               tr("游戏目录里没有可回收的缓存。"));
+                    return;
+                }
+                if (safe.isEmpty()) {
+                    askRollback(rollback);
+                    return;
+                }
+                const int choice = InlineMessage::ask(
+                    m_ui->overlay(), MessageKind::Question, tr("清理缓存"),
+                    tr("将清理 %1 项缓存，释放 %2。\n\n%3")
+                        .arg(safe.size())
+                        .arg(BackupFiles::sizeText(sumCacheBytes(safe)),
+                             cacheCategorySummary(safe)),
+                    {tr("清理缓存"), tr("取消")}, -1, 0);
+                if (choice != 0) return;
+                cleanThen(safe, [askRollback, rollback] { askRollback(rollback); });
+            });
+    scanWatcher->setFuture(
+        QtConcurrent::run([gameDir] { return LauncherCacheJanitor::scan(gameDir); }));
 }
 
 void MainWindow::onOpenFirstRunTest() {
