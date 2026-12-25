@@ -17,8 +17,7 @@ namespace Network {
 namespace {
 
 constexpr int kBeaconIntervalMs = 1500;
-
-
+constexpr char kBeaconMark[] = "[WTFML]room[/WTFML]";
 
 }  // namespace
 
@@ -26,9 +25,15 @@ QString LanDiscovery::multicastAddress() { return QStringLiteral("224.0.2.60"); 
 
 quint16 LanDiscovery::multicastPort() { return 4445; }
 
-QByteArray LanDiscovery::encode(const QString &motd, quint16 port) {
-    const QString safe = motd.isEmpty() ? QStringLiteral("WTFML") : motd;
-    return QStringLiteral("[MOTD]%1[/MOTD][AD]%2[/AD]").arg(safe).arg(port).toUtf8();
+bool LanDiscovery::isFromBeacon(const QByteArray &packet) { return packet.endsWith(kBeaconMark); }
+
+QByteArray LanDiscovery::encode(const QString &motd, quint16 port, bool fromBeacon) {
+    // 房客广播的世界名来自房主，去掉方括号，免得它自带一段 [AD] 把端口改掉。
+    QString safe = motd;
+    if (fromBeacon) safe.remove(QLatin1Char('[')).remove(QLatin1Char(']'));
+    if (safe.isEmpty()) safe = QStringLiteral("WTFML");
+    const QByteArray packet = QStringLiteral("[MOTD]%1[/MOTD][AD]%2[/AD]").arg(safe, QString::number(port)).toUtf8();
+    return fromBeacon ? packet + kBeaconMark : packet;
 }
 
 bool LanDiscovery::decode(const QByteArray &packet, LanWorld *world, QString *problem) {
@@ -97,6 +102,7 @@ void LanWorldListener::onReadyRead() {
         const QNetworkDatagram datagram = m_socket->receiveDatagram();
         const QHostAddress sender = datagram.senderAddress();
         if (!sender.isLoopback() && !QNetworkInterface::allAddresses().contains(sender)) continue;
+        if (LanDiscovery::isFromBeacon(datagram.data())) continue;
         LanWorld world;
         if (LanDiscovery::decode(datagram.data(), &world, nullptr)) emit worldDetected(world);
     }
@@ -138,7 +144,7 @@ bool LanWorldBeacon::isActive() const { return m_socket != nullptr && m_timer->i
 
 void LanWorldBeacon::announce() {
     if (m_socket == nullptr) return;
-    const QByteArray packet = LanDiscovery::encode(m_motd, m_port);
+    const QByteArray packet = LanDiscovery::encode(m_motd, m_port, true);
     m_socket->writeDatagram(packet, QHostAddress(LanDiscovery::multicastAddress()),
                             LanDiscovery::multicastPort());
 }

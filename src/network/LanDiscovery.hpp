@@ -32,12 +32,15 @@ public:
     static quint16 multicastPort();
 
     /// 组包：`[MOTD]<motd>[/MOTD][AD]<port>[/AD]`。
-    static QByteArray encode(const QString &motd, quint16 port);
+    /// fromBeacon：末尾加一段游戏会忽略的标记，表示这是房客侧广播的联机房间。
+    static QByteArray encode(const QString &motd, quint16 port, bool fromBeacon = false);
+    static bool isFromBeacon(const QByteArray &packet);
     /// 解包：忽略前后多余字段，只认 AD 端口；没有合法端口时返回 false。
     static bool decode(const QByteArray &packet, LanWorld *world, QString *problem = nullptr);
 };
 
-/// 房主侧监听器：把本机游戏开放的局域网世界报到 worldDetected；别的电脑发来的不报（绑到本机端口连不上）。
+/// 房主侧监听器：把本机游戏开放的局域网世界报到 worldDetected；别的电脑发来的不报（绑到本机端口连不上），
+/// 本机另一个启动器广播的联机房间也不报。
 class LanWorldListener : public QObject {
     Q_OBJECT
 
@@ -73,6 +76,7 @@ public:
     void stop();
     bool isActive() const;
     quint16 port() const { return m_port; }
+    QString motd() const { return m_motd; }
 
 private:
     void announce();
