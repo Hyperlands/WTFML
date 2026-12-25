@@ -92,6 +92,8 @@
 
 旧版本留在 `.minecraft` 根目录下的启动器文件（`logs/wtfml.log`、`cache/`、`java/`、`skins/`、`presets/`、`wtfml.folders` 等）和旧版按游戏目录保存的 `versions/.wtfml/wtfml.folders`、`wtfml.history`、`wtfml.updates` 不再读写，也不会自动搬走。
 
+`cache/agent-workspaces`、`cache/instance-upgrades/<事务号>/original|replaced`、`core-staging` / `loader-work` / `operation-staging` 与 `cache/operation-reports` 由 `src/operations/LauncherCacheJanitor` 盘点：设置「启动器数据 → 游戏目录缓存」手动清；启动时那趟保守回收只清事务已结束且超过 7 天的工作区副本和过期暂存。
+
 ## 5. `%LOCALAPPDATA%\WTFML`
 
 | 路径 | 内容 |

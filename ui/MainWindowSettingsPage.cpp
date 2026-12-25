@@ -503,6 +503,11 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     clearLauncherCacheButton->setObjectName(QStringLiteral("clearLauncherCacheButton"));
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "本地缓存"), clearLauncherCacheButton,
            Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "清除外观、图标和服务器状态的缓存。"));
+    clearGameDirCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清理缓存…"), form);
+    clearGameDirCacheButton->setObjectName(QStringLiteral("clearGameDirCacheButton"));
+    addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "游戏目录缓存"), clearGameDirCacheButton,
+           Placement::Natural,
+           QCoreApplication::translate("MainWindowSettingsPage", "清理智能体工作区副本、过期暂存和旧报告。"));
     firstRunTestButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "打开测试窗口"), form);
     firstRunTestButton->setObjectName(QStringLiteral("firstRunTestButton"));
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "首次使用测试"), firstRunTestButton,

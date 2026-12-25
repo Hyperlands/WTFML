@@ -35,6 +35,7 @@
 #include "util/LaunchScriptCredentials.hpp"
 #include "manage/BackupFiles.hpp"
 #include "operations/InstanceUpgrade.hpp"
+#include "operations/LauncherCacheJanitor.hpp"
 
 #include "..\ui\Animations.hpp"  // 换游戏文件夹时那一栏淡一下
 #include "..\ui\ConfigFileEditorPage.hpp"
@@ -417,6 +418,27 @@ MainWindow::MainWindow(QWidget *parent)
                         m_agentController->onPageShown();
                     }
                 });
+    }
+    // #471：启动时保守回收当前游戏目录里「确定没人要」的缓存 —— 已结束事务留下的智能体
+    // 工作区副本（默认留 7 天）和过期的 UUID 暂存。后台跑，只写一行日志，不弹窗。
+    // 升级回滚材料不在这一档：那是原地升级的回滚依据，只由用户在设置里点名删。
+    {
+        auto *janitor = new QFutureWatcher<LauncherCacheJanitor::CleanResult>(this);
+        connect(janitor, &QFutureWatcher<LauncherCacheJanitor::CleanResult>::finished, this,
+                [this, janitor] {
+                    const LauncherCacheJanitor::CleanResult result = janitor->result();
+                    janitor->deleteLater();
+                    if (result.removed.isEmpty() && result.failed.isEmpty()) return;
+                    if (!result.removed.isEmpty()) {
+                        appendLog(tr("已自动清理 %1 项缓存。").arg(result.removed.size()));
+                    }
+                    for (const QString &path : result.failed) {
+                        appendLog(tr("缓存未能清理：%1").arg(QDir::toNativeSeparators(path)));
+                    }
+                });
+        janitor->setFuture(QtConcurrent::run([] {
+            return LauncherCacheJanitor::autoClean(AppPaths::minecraftDir());
+        }));
     }
     m_installPage = new InstallPageController(this);
     // 服务端**起 / 停 / 退出之后怎么办**那一套（见 `controllers/ServerRunController.hpp`）。

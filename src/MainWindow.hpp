@@ -1940,6 +1940,9 @@ private:
     /// 「语言」那一格（界面语言）：落盘 + 提示重启 + 可选「立即重启」。
     void onLanguageChanged();
     void onClearLauncherCache();
+    /// 「游戏目录缓存 → 清理缓存…」（#471）：盘点 `versions/.wtfml/cache` 里可回收的那几类，
+    /// 问一次再删；升级回滚材料另问一次。见 `operations/LauncherCacheJanitor.hpp`。
+    void onClearGameDirCache();
     void onOpenFirstRunTest();
     void onDownloadSourceChanged();
     /// 「下载源」那一组里那颗「并发数」下拉框。
