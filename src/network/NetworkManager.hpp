@@ -5,7 +5,7 @@
  * 它不碰界面：状态用信号发出去，房间码与加入地址是纯数据。界面控制器只调这里的方法、
  * 收这里的信号。后端可以换（工厂注入），测试用假后端就能把整条流程跑完。
  *
- * NOTE: 房间凭据只经 RoomCode 编进邀请码，或留在 rooms.json；不写日志、不进信号参数。
+ * NOTE: 房间密钥只在房间码与 rooms.json 里；不写日志、不进信号参数。
  */
 #pragma once
 
@@ -14,14 +14,16 @@
 #include "NetworkRuntimeManager.hpp"
 #include "NetworkSecurityPolicy.hpp"
 #include "NetworkTypes.hpp"
+#include "ScaffoldingProtocol.hpp"
 
 #include <QDateTime>
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QStringList>
-#include <QSet>
 
 #include <functional>
+#include <list>
 #include <memory>
 
 namespace Network {
@@ -51,16 +53,20 @@ public:
     /// 房客：心跳里报给房主的玩家名；加入前设。
     void setPlayerName(const QString &name) { m_playerName = name; }
 
-    /// 房客：追加一条「房主虚拟端口 → 本机回环」转发规则（已处理过同一端口的返回 true）。
-    bool ensureGuestForward(quint16 virtualPort, quint16 localPort, const QString &hostIp);
-    /// 把刚加的一条转发规则热应用到正在运行的引擎（支持的后端不重启；不支持时留给下次启动）。
-    bool applyPortForwardNow();
+    /// 房客：打算给游戏用的本机端口。连接房主之前会先把它转到房主的中转口（信息口 + 1）；那时发现端口
+    /// 被占就变回 0，由调用方另挑。
+    void setGameLocalPort(quint16 port) { m_gameLocalPort = port; }
+    quint16 gameLocalPort() const { return m_gameLocalPort; }
+    /// 房客：让本机 localPort 通到房主的 hostPort，不重启引擎。规则已经在就回调成功；要新加时会断开
+    /// 信息连接，所以加好后不回调，而是马上重连，等重新握手发出 guestHostResolved 再调一次。
+    /// 加不上时回调失败。原有的游戏转发会先撤掉。
+    void mapGamePort(const QString &hostIp, quint16 hostPort, quint16 localPort,
+                     std::function<void(bool ok, const QString &problem)> done);
+    /// 房客：马上重连一次房主的联机信息服务。
+    void retryGuestInfo();
 
-    /// 用当前房间与原配置重启引擎（房客拿到房主地址后加转发规则用）。
+    /// 用当前房间与原配置重启引擎（断线重连用）。房主的信息服务、批准与拉黑名单保留。
     bool restart(QString *problem = nullptr);
-    /// 是否正在重启引擎：这段时间里发出的 Stopped 不算会话结束。
-    bool restarting() const { return m_restarting; }
-
     /// 读房间表。失败时房间表按空处理，problem 带原因。
     bool load(QString *problem = nullptr);
 
@@ -80,7 +86,10 @@ public:
     QList<RoomHistoryEntry> history(int limit = 50) const;
 
     bool start(const QString &roomId, QString *problem = nullptr);
+    /// 结束房间，立即返回。房主会通知房客「房间已关闭」；引擎在后台多留 1 秒，把告别送出去再结束。
     void stop();
+    /// 立刻结束还在后台告别的引擎（要替换组件文件时用）。
+    void finishRetiring() { m_retired.clear(); }
 
     bool running() const;
     NetworkSnapshot snapshot() const { return m_snapshot; }
@@ -111,13 +120,15 @@ public:
     QString accessMode() const { return m_accessMode; }
 
     /// 房主：批准 / 拒绝一条入房申请（requestId 来自 joinRequestReceived）。
-    /// 拒绝后这个虚拟 IP 离开网络之前不再重复申请。
+    /// 拒绝后对方离开虚拟网之前不再重复申请。
     void respondJoinRequest(const QString &requestId, bool approve);
-    /// 房主：这个虚拟 IP 是否算成员。等待批准、被拒绝和被拉黑的不算；非审批模式恒为 true。
-    bool isAdmitted(const QString &virtualIp) const;
-    /// 房主：断开 / 拒绝某个虚拟地址；ban 在本次房间生命周期内生效。
+    /// 房主：断开某个虚拟地址的所有连接；ban 在本次房间生命周期内拒绝再连。都不重启引擎。
     void kickPeer(const QString &virtualIp);
     void banPeer(const QString &virtualIp);
+    /// 房主：当前房客，虚拟 IP → 玩家名（可空）。
+    QHash<QString, QString> guests() const;
+    /// 房主：带给房客的房间内容，运行中随时可改。
+    void setSharedRoom(const SharedRoom &room);
 
 signals:
     void stateChanged(Network::RoomState state);
@@ -127,23 +138,30 @@ signals:
     void roomsChanged();
     void historyChanged();
     void joinAddressChanged(const QString &address);
-    /// 房客：联机信息协议解析出房主地址与服务端口。
+    /// 房客：拿到房主的游戏端口；每次重新握手或端口变化都发。
     void guestHostResolved(const QString &hostAddress, quint16 serverPort);
-    /// 房客：房主的联机信息服务第一次有应答，接下来等它给出游戏端口。
-    void guestHostConnected();
-    /// 房主：有人申请加入（需房主批准模式）。displayName 可能为空，协议里 ping 不带玩家名。
-    void joinRequestReceived(const QString &requestId, const QString &virtualIp);
-    /// 房主：申请还没处理，对方就离开了虚拟网。
+    /// 房客：房主的态度，时机见 ScaffoldingInfoClient::accessChanged。
+    void guestAccessChanged(Network::GuestAccess access);
+    void guestRoomReceived(const Network::SharedRoom &room);
+    /// 房客：联系不上房主了（引擎还在运行）。
+    void guestHostLost();
+    /// 房主：有人申请加入（需房主批准模式）。displayName 可能为空：陶瓦房客此时还没报名字。
+    void joinRequestReceived(const QString &requestId, const QString &displayName);
+    /// 房主：申请还没处理，对方就走了。
     void joinRequestExpired(const QString &requestId);
+    /// 房主：房客增减或改名。
+    void guestsChanged();
 
 private:
     std::unique_ptr<NetworkBackend> makeBackend(const InstalledRuntime &runtime, const QString &roomId,
                                                 QString *problem);
     void bindBackend();
     void publishSnapshot();
-    void startHostInfoServer(quint16 centerPort);
-    void stopInfoServer();
+    bool startHostInfoServer(const RoomRecord &room, QString *problem);
+    void stopInfoClient();
     void maybeConnectGuestInfo();
+    void addGuestInfoForward(const QString &hostIp, quint16 centerPort);
+    void connectGuestInfo(const QString &hostIp, quint16 localPort);
 
     NetworkRoomStore m_store;
     NetworkRuntimeManager m_runtime;
@@ -153,28 +171,28 @@ private:
     QStringList m_defaultPeers;
 
     std::unique_ptr<NetworkBackend> m_backend;
-    class ScaffoldingInfoServer *m_infoServer = nullptr;
-    class ScaffoldingInfoClient *m_infoClient = nullptr;
+    std::unique_ptr<ScaffoldingInfoServer> m_infoServer;
+    ScaffoldingInfoClient *m_infoClient = nullptr;
+    /// 已经结束、还在把告别送出去的房间。成员顺序有意义：引擎后于信息服务析构。
+    struct Retired {
+        std::unique_ptr<NetworkBackend> backend;
+        std::unique_ptr<ScaffoldingInfoServer> server;
+    };
+    std::list<std::shared_ptr<Retired>> m_retired;
+    SharedRoom m_sharedRoom;
     NetworkSnapshot m_snapshot;
     QString m_activeRoomId;
     QString m_runtimeVersion;
     QString m_hostVirtualAddress;
     quint16 m_serverPort = 0;
-    quint16 m_centerPort = 0;
     QString m_accessMode = QStringLiteral("code");
     bool m_guest = false;
     bool m_noTun = false;
-    bool m_restarting = false;
-    QList<PortForwardRule> m_portForwards;
-    /// 需房主批准（无网卡模式）：已批准 / 已拉黑 / 已提过申请的房客虚拟 IP。
-    QStringList m_approvedPeerIps;
-    QStringList m_bannedPeerIps;
-    QSet<QString> m_requestedPeerIps;
-    /// 房客侧已排过的「房主虚拟端口 → 本机回环端口」映射：中心端口与游戏端口各一条。
-    QSet<quint16> m_guestForwardedPorts;
-    quint16 m_guestLocalCenterPort = 0;
-    quint16 m_guestLocalGamePort = 0;
-    QString m_guestRoomId;
+    /// 房客：信息口的转发正在加；用的虚拟 IP 变了要重连，否则房主会认错人。
+    bool m_guestInfoPending = false;
+    QString m_guestLocalIp;
+    PortForwardRule m_gameRule;  ///< 房客：引擎里现有的游戏端口转发，没有时 bindAddr 为空
+    quint16 m_gameLocalPort = 0;
     QString m_playerName;
     QDateTime m_startedAt;
     bool m_loaded = false;

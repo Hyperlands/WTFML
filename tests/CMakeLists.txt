@@ -311,6 +311,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/network/NetworkManager.hpp
     ${REPO_ROOT}/src/network/ScaffoldingCode.cpp
     ${REPO_ROOT}/src/network/ScaffoldingCode.hpp
+    ${REPO_ROOT}/src/network/GameRelay.cpp
+    ${REPO_ROOT}/src/network/GameRelay.hpp
     ${REPO_ROOT}/src/network/ScaffoldingProtocol.cpp
     ${REPO_ROOT}/src/network/ScaffoldingProtocol.hpp
     ${REPO_ROOT}/src/network/MultiplayerSession.cpp

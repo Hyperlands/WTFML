@@ -6,7 +6,7 @@
  * 不转发子网、不做 LAN 路由、不开放退出节点、公共节点只用于发现。要放宽必须显式
  * 改 PolicyOptions，界面侧还要让用户确认。
  *
- * NOTE: 房间凭据和 RPC 令牌只进配置文件与内存，不进命令行、不进普通日志。
+ * NOTE: 房间凭据只进配置文件与内存，不进命令行、不进普通日志。
  */
 #pragma once
 
@@ -28,9 +28,6 @@ struct PolicyOptions {
 
 class NetworkSecurityPolicy {
 public:
-    /// 每次启动生成的 RPC 令牌，32 字节随机。
-    static QString newRpcToken();
-
     /// 房间凭据：32 字节随机，十六进制。高熵，可撤销，不入分享链接的长效凭据。
     static QString newRoomSecret();
 
@@ -47,13 +44,13 @@ public:
     static quint16 pickUdpPort(QString *problem = nullptr);
 
     /// 生成 EasyTier 的 TOML 配置。凭据只出现在返回值里，调用方负责写进 0600 的文件。
-    static QString easyTierConfig(const RoomConfig &room, const PolicyOptions &options, quint16 rpcPort,
-                                  quint16 listenPort);
+    static QString easyTierConfig(const RoomConfig &room, const PolicyOptions &options, quint16 listenPort);
 
-    /// 启动参数：只放非敏感项。测试会断言这里面不含网络名、房间凭据和令牌。
-    static QStringList easyTierArguments(const RoomConfig &room, const PolicyOptions &options);
+    /// 启动参数：只放非敏感项。测试会断言这里面不含网络名和房间凭据。
+    /// RPC 门户也在这里：2.6.4 不认配置文件里的 rpc_portal，会自己去听 0.0.0.0:15888。
+    static QStringList easyTierArguments(const RoomConfig &room, const PolicyOptions &options, quint16 rpcPort);
 
-    /// 日志遮盖：把凭据、令牌从一行里抹掉，其余原样保留。
+    /// 日志遮盖：把凭据从一行里抹掉，其余原样保留。
     static QString maskLine(const QString &line, const QStringList &secrets);
 
     /// 这一行里是否还留着明文凭据（写日志前的最后一道检查）。

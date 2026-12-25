@@ -74,13 +74,10 @@ struct RoomConfig {
     bool p2pOnly = true;    ///< 只允许 P2P 直连，不自动切公共数据中继
     bool noTun = false;     ///< 无网卡模式：不需要管理员权限，靠端口转发接入
     QString staticIpv4;     ///< 房主固定虚拟地址（空 = 用 DHCP）：房主独自在线时 DHCP 不分配 IP
-    quint16 listenPort = 0; ///< 固定 UDP 监听端口（0 = 自动选；同机测试/调试用）
-    /// 「需房主批准」在无网卡模式下按来源地址判断不可行（转发进来的连接源地址都是 127.0.0.1），
-    /// 所以改由 EasyTier 的 ACL 在虚拟网层拦：只放行这里列出的来源虚拟 IP。
-    bool enforceAllowedSources = false;
-    QStringList allowedSourceIps;  ///< 已批准的房客虚拟 IP（配合 enforceAllowedSources）
     quint16 centerPort = 0; ///< 房主联机信息接口端口（Scaffolding hostname 里的 port）
-    QList<PortForwardRule> portForwards;  ///< 无网卡模式下的转发规则
+    /// 房间成员能连到本机的 TCP 端口；空表示一个都不放。无网卡模式下引擎会把本机回环端口暴露给
+    /// 房间，所以默认全关。UDP 一律不放。
+    QList<quint16> allowedTcpPorts;
 };
 
 /// 一个节点的可展示信息。latencyMs 为 -1 表示未知。
@@ -103,10 +100,11 @@ struct NetworkSnapshot {
     bool networkReady = false;
     bool relayActive = false;
     RelayUsage relay = RelayUsage::None;
-    int peerCount = 0;
-    int onlinePeers = 0;
+    int peerCount = 0;    ///< 同 onlinePeers
+    int onlinePeers = 0;  ///< 有虚拟 IP 的其他节点数，不含公共发现节点
     int p2pPeers = 0;
     QString localVirtualIp;
+    QString localNatType;  ///< 本机 NAT 类型，还没测出时为空
     QString problem;
     QList<PeerInfo> peers;
 };
@@ -118,11 +116,10 @@ struct BackendCapabilities {
     bool p2pOnlyMode = false;
 };
 
-/// 一次运行的绑定信息：本机管理接口地址、令牌、配置与进程身份。
+/// 一次运行的绑定信息：本机管理接口地址、配置与进程身份。
 struct RuntimeBinding {
     QString rpcHost;
     quint16 rpcPort = 0;
-    QString rpcToken;
     QString configPath;
     QString workDir;
     qint64 pid = 0;

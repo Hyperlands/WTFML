@@ -16,7 +16,6 @@
 namespace Network {
 namespace {
 
-constexpr int kRpcTokenBytes = 32;
 constexpr int kRoomSecretBytes = 32;
 
 /// 十六进制随机串。QRandomGenerator::system() 在 Linux 走 getrandom，Windows 走
@@ -61,8 +60,6 @@ bool peerUriLooksSafe(const QString &uri) {
 }
 
 }  // namespace
-
-QString NetworkSecurityPolicy::newRpcToken() { return randomHex(kRpcTokenBytes); }
 
 QString NetworkSecurityPolicy::newRoomSecret() { return randomHex(kRoomSecretBytes); }
 
@@ -111,7 +108,7 @@ quint16 NetworkSecurityPolicy::pickUdpPort(QString *problem) {
 }
 
 QString NetworkSecurityPolicy::easyTierConfig(const RoomConfig &room, const PolicyOptions &options,
-                                              quint16 rpcPort, quint16 listenPort) {
+                                              quint16 listenPort) {
     const QString instance = QStringLiteral("wtfml-") + sanitizedRoomId(room.roomId).left(24);
     QString config;
     config += QStringLiteral("# 由 WTFML 生成，仅用于当前房间；停止时删除。\n");  // i18n-ignore
@@ -130,9 +127,17 @@ QString NetworkSecurityPolicy::easyTierConfig(const RoomConfig &room, const Poli
         // 虚拟地址交给引擎分配：房间内自定地址会撞，DHCP 由引擎按网络名协调。
         config += QStringLiteral("dhcp = true\n");
     }
-    config += QStringLiteral("rpc_portal = %1\n").arg(tomlString(QStringLiteral("127.0.0.1:%1").arg(rpcPort)));
     // 入站只开虚拟网络自身的 UDP 监听；Minecraft 的 TCP 由游戏进程监听，不由这里转发。
     config += QStringLiteral("listeners = [\"udp://0.0.0.0:%1\"]\n").arg(listenPort);
+    // 入站端口白名单：无网卡模式下引擎把发往本机虚拟地址的连接转成本机回环连接，不设白名单
+    // 等于把本机所有回环服务开给房间。只放房主的联机信息口和游戏中转口，其余一律拦（"0"）。
+    QStringList tcpPorts;
+    for (const quint16 port : room.allowedTcpPorts) {
+        if (port != 0) tcpPorts << QStringLiteral("\"%1\"").arg(port);
+    }
+    if (tcpPorts.isEmpty()) tcpPorts << QStringLiteral("\"0\"");
+    config += QStringLiteral("tcp_whitelist = [%1]\n").arg(tcpPorts.join(QStringLiteral(", ")));
+    config += QStringLiteral("udp_whitelist = [\"0\"]\n");
     config += QStringLiteral("\n[network_identity]\n");
     config += QStringLiteral("network_name = %1\n").arg(tomlString(room.networkName));
     config += QStringLiteral("network_secret = %1\n").arg(tomlString(room.networkSecret));
@@ -164,35 +169,14 @@ QString NetworkSecurityPolicy::easyTierConfig(const RoomConfig &room, const Poli
     if (!options.allowLanRouting) {
         config += QStringLiteral("# 不配置 LAN 路由：其他节点只能访问本房间分配到的虚拟地址。\n");  // i18n-ignore
     }
-    if (room.enforceAllowedSources) {
-        // 一个都没批准时也要生成这条链（默认拒绝、没有放行规则）：否则等于谁都能进。
-        // 需房主批准：在虚拟网层只放行已批准的来源 IP。无网卡模式下转发的连接源地址都是
-        // 127.0.0.1，按来源地址审批会「批一个等于批所有人」，只能靠 EasyTier ACL 认虚拟 IP。
-        config += QStringLiteral("\n[[acl.acl_v1.chains]]\n");
-        config += QStringLiteral("name = \"wtfml_inbound\"\nchain_type = 1\nenabled = true\ndefault_action = 2\n");
-        QStringList allowed;
-        for (const QString &rawIp : room.allowedSourceIps) {
-            const QString ip = rawIp.trimmed();
-            // 只接受 IPv4 字面量，防把整段配置塞进来。
-            QHostAddress address;
-            if (ip.isEmpty() || !address.setAddress(ip) ||
-                address.protocol() != QAbstractSocket::IPv4Protocol) continue;
-            allowed << tomlString(ip + QStringLiteral("/32"));
-        }
-        // 注意：ACL 规则里 source_ips 留空 = 匹配所有来源（放行所有人）。所以一个都没批时
-        // 连规则都不写，只留 default_action = 2（拒绝）。
-        if (!allowed.isEmpty()) {
-            config += QStringLiteral("\n[[acl.acl_v1.chains.rules]]\nname = \"allow_approved\"\n");
-            config += QStringLiteral("priority = 1000\naction = 1\nprotocol = 1\nenabled = true\nstateful = true\n");
-            config += QStringLiteral("source_ips = [") + allowed.join(QStringLiteral(", ")) + QStringLiteral("]\n");
-        }
-    }
     return config;
 }
 
-QStringList NetworkSecurityPolicy::easyTierArguments(const RoomConfig &room, const PolicyOptions &options) {
+QStringList NetworkSecurityPolicy::easyTierArguments(const RoomConfig &room, const PolicyOptions &options,
+                                                     quint16 rpcPort) {
     QStringList args;
-    // RPC 门户白名单：即使引擎默认只监听回环，也明确写死，避免版本升级后默认值变化。
+    // RPC 门户只听回环上的随机端口，白名单也写死回环，避免版本升级后默认值变化。
+    args << QStringLiteral("--rpc-portal") << QStringLiteral("127.0.0.1:%1").arg(rpcPort);
     args << QStringLiteral("--rpc-portal-whitelist") << QStringLiteral("127.0.0.1/32");
     // 发现节点写在配置文件 [[peer]] 里（--external-node 只能传一次，带不了两个节点）。
     if (options.p2pOnly) {
@@ -200,14 +184,6 @@ QStringList NetworkSecurityPolicy::easyTierArguments(const RoomConfig &room, con
         args << QStringLiteral("--p2p-only");
     }
     if (room.noTun) args << QStringLiteral("--no-tun");
-    // 端口转发：宿主地址 → 虚拟网目标；参数形如 tcp://127.0.0.1:25600/10.144.0.2:25565。
-    for (const PortForwardRule &rule : room.portForwards) {
-        if (rule.bindAddr.isEmpty() || rule.dstAddr.isEmpty()) continue;
-        const QString proto = rule.proto == QStringLiteral("udp") ? QStringLiteral("udp")
-                                                                  : QStringLiteral("tcp");
-        args << QStringLiteral("--port-forward")
-             << QStringLiteral("%1://%2/%3").arg(proto, rule.bindAddr, rule.dstAddr);
-    }
     return args;
 }
 

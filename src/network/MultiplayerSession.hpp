@@ -98,6 +98,7 @@ struct RoomInfo {
     quint16 gamePort = 0;  ///< 房主本机正在共享的端口，还没有世界时为 0；房客恒为 0
     QString localAddress;  ///< 房客在游戏里直接连接用的 `127.0.0.1:<端口>`；拿到前、结束后和房主为空
     bool lanAnnounced = false;  ///< 房客：房间正在广播进本机游戏的局域网列表
+    bool awaitingApproval = false;  ///< 房客：已找到房主，正在等房主批准；批准、被拒或结束后变回 false
     GameInfo game;
 };
 

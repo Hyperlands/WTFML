@@ -10,7 +10,6 @@
 #include "NetworkServerBridge.hpp"
 #include "NetworkSecurityPolicy.hpp"
 #include "ScaffoldingCode.hpp"
-#include "ScaffoldingProtocol.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -18,8 +17,10 @@
 #include <QHostAddress>
 #include <QRandomGenerator>
 #include <QTcpServer>
+#include <QThread>
+#include <QTimer>
 
-#include <algorithm>
+#include <utility>
 
 namespace Network {
 namespace {
@@ -31,15 +32,20 @@ QString randomHex(int bytes) {
     return QString::fromLatin1(raw.toHex());
 }
 
-quint16 pickAnyPort(QString *problem) {
+/// 结束房间后引擎多留的时间：关房通知和断开连接要经它送到对方。
+constexpr int kFarewellMs = 1000;
+constexpr int kExitFarewellMs = 300;
+
+bool isListening(quint16 localPort) {
     QTcpServer probe;
-    if (!probe.listen(QHostAddress::Any, 0)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "本机没有可用的联机信息端口");
-        return 0;
-    }
-    const quint16 port = probe.serverPort();
-    probe.close();
-    return port;
+    return !probe.listen(QHostAddress::LocalHost, localPort);
+}
+
+/// 房客刚启动时会先用引擎的默认网段，稍后才换成房间网段；换之前连过去，房主那边认不出是谁。
+bool sameSubnet(const QString &left, const QString &right) {
+    constexpr quint32 mask = 0xFFFFFF00;
+    const quint32 a = QHostAddress(left).toIPv4Address();
+    return a != 0 && (a & mask) == (QHostAddress(right).toIPv4Address() & mask);
 }
 
 }  // namespace
@@ -52,7 +58,11 @@ NetworkManager::NetworkManager(QString roomStoreRoot, QString runtimeRoot, QObje
     m_defaultPeers = MultiplayerConfig{}.discoveryNodes();
 }
 
-NetworkManager::~NetworkManager() { stop(); }
+NetworkManager::~NetworkManager() {
+    stop();
+    // 启动器正在退出，事件循环没有了：告别已经交给系统，等引擎把它送出去。
+    if (!m_retired.empty()) QThread::msleep(kExitFarewellMs);
+}
 
 void NetworkManager::setEngineConfig(const NetworkEngineConfig &config) { m_engine = config; }
 
@@ -72,7 +82,7 @@ void NetworkManager::setAccessMode(const QString &mode) {
 
 void NetworkManager::setServerPort(quint16 port) {
     m_serverPort = port;
-    if (m_infoServer != nullptr) m_infoServer->setServerPort(port);
+    if (m_infoServer) m_infoServer->setServerPort(port);
     if (!m_guest && !m_hostVirtualAddress.isEmpty()) {
         const QString address = NetworkServerBridge::joinAddress(m_hostVirtualAddress, port);
         if (!address.isEmpty()) emit joinAddressChanged(address);
@@ -183,7 +193,6 @@ RoomRecord NetworkManager::joinByInvite(const QString &code, QString *problem) {
     room.createdAt = QDateTime::currentDateTimeUtc();
     if (!m_store.upsertRoom(room, problem)) return {};
     m_guest = true;
-    m_guestRoomId = room.roomId;
     m_serverPort = 0;
     m_hostVirtualAddress.clear();
     emit roomsChanged();
@@ -240,27 +249,12 @@ void NetworkManager::bindBackend() {
                     maybeConnectGuestInfo();
                     return;
                 }
-                // 需房主批准（无网卡）：新上线的节点先当成入房申请，按虚拟 IP 报给界面。
-                if (m_accessMode == QStringLiteral("approval") && m_noTun) {
+                if (m_infoServer) {
+                    QHash<QString, QString> nodes;
                     for (const PeerInfo &peer : snapshot.peers) {
-                        if (peer.virtualIp.isEmpty()) continue;
-                        if (m_approvedPeerIps.contains(peer.virtualIp) ||
-                            m_bannedPeerIps.contains(peer.virtualIp) ||
-                            m_requestedPeerIps.contains(peer.virtualIp)) continue;
-                        m_requestedPeerIps.insert(peer.virtualIp);
-                        emit joinRequestReceived(peer.virtualIp, peer.virtualIp);
+                        if (!peer.virtualIp.isEmpty()) nodes.insert(peer.virtualIp, peer.peerId);
                     }
-                    // 引擎重启后节点表会短暂为空，网络就绪时才判断谁走了。
-                    if (isOnlineState(snapshot.state)) {
-                        for (const QString &ip : QSet<QString>(m_requestedPeerIps)) {
-                            const bool present = std::any_of(
-                                snapshot.peers.cbegin(), snapshot.peers.cend(),
-                                [&ip](const PeerInfo &peer) { return peer.virtualIp == ip; });
-                            if (present) continue;
-                            m_requestedPeerIps.remove(ip);
-                            if (!m_approvedPeerIps.contains(ip)) emit joinRequestExpired(ip);
-                        }
-                    }
+                    m_infoServer->noteNodes(nodes);
                 }
                 if (snapshot.localVirtualIp.isEmpty()) return;
                 const QString address =
@@ -274,172 +268,184 @@ void NetworkManager::bindBackend() {
     connect(m_backend.get(), &NetworkBackend::failed, this, &NetworkManager::failed);
 }
 
-void NetworkManager::startHostInfoServer(quint16 centerPort) {
-    if (m_infoServer != nullptr) stopInfoServer();
-    auto *server = new ScaffoldingInfoServer(this);
-    QString problem;
-    if (!server->start(QStringLiteral("0.0.0.0"), centerPort, &problem)) {
-        server->deleteLater();
-        emit failed(problem);
-        return;
-    }
-    // 无网卡模式由 EasyTier ACL 按虚拟 IP 拦；信息服务器再按 TCP 来源地址拦会把所有人
-    // 都当成 127.0.0.1（批一个等于批所有人）。有网卡模式沿用来源地址。
-    server->setRequireApproval(m_accessMode == QStringLiteral("approval") && !m_noTun);
+bool NetworkManager::startHostInfoServer(const RoomRecord &room, QString *problem) {
+    auto server = std::make_unique<ScaffoldingInfoServer>();
+    // 无网卡模式下房客的连接由引擎转成本机回环连接，只听 127.0.0.1，不对局域网开放。
+    if (!server->start(m_noTun ? QStringLiteral("127.0.0.1") : QStringLiteral("0.0.0.0"), problem)) return false;
+    server->setRequireApproval(m_accessMode == QStringLiteral("approval"));
+    server->setMaxGuests(room.maxPeers > 1 ? room.maxPeers - 1 : 0);
     server->setServerPort(m_serverPort);
-    connect(server, &ScaffoldingInfoServer::joinRequestReceived, this,
-            [this](const QString &requestId, const QString &virtualIp) {
-                emit joinRequestReceived(requestId, virtualIp);
-            });
-    connect(server, &ScaffoldingInfoServer::peerJoined, this,
-            [this](const QString &address, const QString &name) {
-                emit logLine(QCoreApplication::translate("Network", "成员加入：%1（%2）").arg(name, address));
-            });
-    m_infoServer = server;
-}
-
-void NetworkManager::stopInfoServer() {
-    if (m_infoServer != nullptr) {
-        m_infoServer->stop();
-        m_infoServer->deleteLater();
-        m_infoServer = nullptr;
+    server->setRoom(m_sharedRoom);
+    if (m_noTun) {
+        server->setSourceLookup([this](quint16 port, std::function<void(bool, const QStringList &)> done) {
+            if (!m_backend) {
+                done(false, {});
+                return;
+            }
+            m_backend->inboundSources(port, std::move(done));
+        });
     }
-}
-
-bool NetworkManager::ensureGuestForward(quint16 virtualPort, quint16 localPort, const QString &hostIp) {
-    if (virtualPort == 0 || localPort == 0 || hostIp.isEmpty()) return false;
-    if (m_guestForwardedPorts.contains(virtualPort)) return true;
-    PortForwardRule rule;
-    rule.proto = QStringLiteral("tcp");
-    rule.bindAddr = QStringLiteral("127.0.0.1:%1").arg(localPort);
-    rule.dstAddr = hostIp + QLatin1Char(':') + QString::number(virtualPort);
-    m_portForwards.append(rule);
-    m_guestForwardedPorts.insert(virtualPort);
+    connect(server.get(), &ScaffoldingInfoServer::joinRequestReceived, this, &NetworkManager::joinRequestReceived);
+    connect(server.get(), &ScaffoldingInfoServer::joinRequestExpired, this, &NetworkManager::joinRequestExpired);
+    connect(server.get(), &ScaffoldingInfoServer::membersChanged, this, &NetworkManager::guestsChanged);
+    connect(server.get(), &ScaffoldingInfoServer::logLine, this, &NetworkManager::logLine);
+    m_infoServer = std::move(server);
     return true;
 }
 
-bool NetworkManager::applyPortForwardNow() {
-    if (!m_backend || m_portForwards.isEmpty()) return false;
-    return m_backend->addPortForward(m_portForwards.last());
+void NetworkManager::stopInfoClient() {
+    m_guestInfoPending = false;
+    m_guestLocalIp.clear();
+    if (m_infoClient == nullptr) return;
+    m_infoClient->disconnect(this);
+    m_infoClient->stop();
+    m_infoClient->deleteLater();
+    m_infoClient = nullptr;
 }
 
 void NetworkManager::maybeConnectGuestInfo() {
-    if (m_infoClient != nullptr || !m_guest) return;
-    if (!m_snapshot.networkReady) return;
-    // 无网卡模式（产品默认）下，房客没有虚拟网卡：到房主虚拟 IP 的直连 TCP 不通，
-    // 联机信息端口也得先经 --port-forward 转发到本机回环，再从回环地址连。
-    const bool needForward = m_noTun;
-    for (const PeerInfo &peer : m_snapshot.peers) {
+    if (!m_backend || m_guestInfoPending) return;
+    if (m_infoClient != nullptr) {
+        if (!m_snapshot.localVirtualIp.isEmpty() && m_snapshot.localVirtualIp != m_guestLocalIp) {
+            m_guestLocalIp = m_snapshot.localVirtualIp;
+            m_infoClient->retryNow();
+        }
+        return;
+    }
+    for (const PeerInfo &peer : std::as_const(m_snapshot.peers)) {
         quint16 centerPort = 0;
         if (!ScaffoldingCode::centerPortFromHostname(peer.hostname, &centerPort)) continue;
-        if (peer.virtualIp.isEmpty()) continue;
-        if (needForward && !m_guestForwardedPorts.contains(centerPort)) {
-            // 先把信息端口转发到本机回环，再重启一次引擎让规则生效；之后同一轮会再进来。
-            if (m_guestLocalCenterPort == 0) {
-                static const quint16 kBase = 25680;
-                for (quint16 candidate = kBase; candidate < kBase + 200; ++candidate) {
-                    QTcpServer probe;
-                    if (probe.listen(QHostAddress::LocalHost, candidate)) {
-                        m_guestLocalCenterPort = candidate;
-                        probe.close();
-                        break;
-                    }
-                }
-            }
-            if (m_guestLocalCenterPort == 0) {
-                emit logLine(QCoreApplication::translate("Network", "联机信息端口没有可用的本机回环端口"));
-                return;
-            }
-            if (ensureGuestForward(centerPort, m_guestLocalCenterPort, peer.virtualIp)) {
-                if (applyPortForwardNow()) {
-                    // 热加成功：不用重启，直接继续连联机信息端口。
-                } else if (restart(nullptr) && m_infoClient == nullptr) {
-                    return;  // 不支持热加，重启后这次连接作废，下一帧快照再进来（已转发则不再重启）
-                }
-            }
+        if (!sameSubnet(m_snapshot.localVirtualIp, peer.virtualIp)) continue;
+        // 只走直连：还没打通就拨号，这条连接会卡在引擎里，打通之后也要很久才恢复。
+        if (peer.state != PeerState::P2p) continue;
+        m_guestInfoPending = true;
+        const QString hostIp = peer.virtualIp;
+        // 引擎绑定时允许地址复用，端口上已有人在听（例如另一个启动器的引擎）也不报错，两边会串线。
+        if (m_gameLocalPort != 0 && m_gameRule.bindAddr.isEmpty() && isListening(m_gameLocalPort)) {
+            m_gameLocalPort = 0;
         }
-        const QString connectHost = needForward ? QStringLiteral("127.0.0.1") : peer.virtualIp;
-        const quint16 connectPort = needForward ? m_guestLocalCenterPort : centerPort;
-        auto *client = new ScaffoldingInfoClient(this);
-        connect(client, &ScaffoldingInfoClient::serverPortResolved, this, [this, peer](quint16 port) {
-            m_serverPort = port;
-            m_hostVirtualAddress = peer.virtualIp + QLatin1Char(':') + QString::number(port);
-            emit joinAddressChanged(m_hostVirtualAddress);
-            emit guestHostResolved(peer.virtualIp, port);
+        PortForwardRule game;
+        game.bindAddr = QStringLiteral("127.0.0.1:%1").arg(m_gameLocalPort);
+        game.dstAddr = hostIp + QLatin1Char(':') + QString::number(centerPort + 1);
+        if (m_gameLocalPort == 0 || centerPort == 65535 || !m_gameRule.bindAddr.isEmpty()) {
+            addGuestInfoForward(hostIp, centerPort);
+            return;
+        }
+        // 先建游戏转发再建信息口转发：反过来的话，加第二条会把刚连上的信息连接断掉。房主是陶瓦时
+        // 这一条猜不中，拿到端口后由 mapGamePort 换掉。
+        const NetworkBackend *backend = m_backend.get();
+        m_backend->addPortForward(game, [this, backend, game, hostIp, centerPort](bool ok, const QString &reason) {
+            if (backend != m_backend.get() || !m_guestInfoPending) return;  // 引擎已重启或已停
+            if (ok) {
+                m_gameRule = game;
+            } else {
+                // 端口刚被别的程序占了：先连房主，拿到端口后由上层另挑一个。
+                m_gameLocalPort = 0;
+                emit logLine(QCoreApplication::translate("Network", "游戏端口转发失败：%1").arg(reason));
+            }
+            addGuestInfoForward(hostIp, centerPort);
         });
-        connect(client, &ScaffoldingInfoClient::handshaken, this, &NetworkManager::guestHostConnected);
-        connect(client, &ScaffoldingInfoClient::failed, this,
-                [this](const QString &code, const QString &detail) {
-                    emit logLine(QCoreApplication::translate("Network", "联机信息接口失败：%1 %2").arg(code, detail));
-                    // 失败不能只写日志：界面会一直停在「正在加入」。
-                    // 找不到房主与找到但直连失败分开报（界面按错误码给不同建议）。
-                    const bool noHost = code == QLatin1String("HANDSHAKE_TIMEOUT");
-                    emit failed(noHost
-                                    ? QCoreApplication::translate("Network", "连接房主超时，找不到房主或双方无法直连：%1").arg(detail)
-                                    : QCoreApplication::translate("Network", "联机信息接口失败：%1").arg(detail));
-                });
-        QString problem;
-        if (client->connectTo(connectHost, connectPort, m_playerName, ScaffoldingProtocol::localMachineId(),
-                              &problem)) {
-            m_infoClient = client;
-        } else {
-            client->deleteLater();
-        }
         return;
     }
 }
 
-void NetworkManager::respondJoinRequest(const QString &requestId, bool approve) {
-    if (m_accessMode == QStringLiteral("approval") && m_noTun && !m_guest) {
-        // requestId 就是申请者的虚拟 IP（见 snapshotChanged 那一支）。
-        if (approve) {
-            if (!m_approvedPeerIps.contains(requestId)) m_approvedPeerIps.append(requestId);
-        }
-        if (!approve) return;
-        if (m_backend != nullptr && running()) {
-            m_restarting = true;
-            restart(nullptr);
-            m_restarting = false;
-        }
+void NetworkManager::addGuestInfoForward(const QString &hostIp, quint16 centerPort) {
+    // 无网卡模式下系统没有到虚拟网段的路由：先把房主的联机信息口转到本机回环，再连回环。
+    QString problem;
+    const quint16 localPort = NetworkSecurityPolicy::pickLoopbackPort(&problem);
+    if (localPort == 0) {
+        m_guestInfoPending = false;
+        emit logLine(problem);
         return;
     }
-    if (m_infoServer == nullptr) return;
+    PortForwardRule rule;
+    rule.bindAddr = QStringLiteral("127.0.0.1:%1").arg(localPort);
+    rule.dstAddr = hostIp + QLatin1Char(':') + QString::number(centerPort);
+    const NetworkBackend *backend = m_backend.get();
+    m_backend->addPortForward(rule, [this, backend, hostIp, localPort](bool ok, const QString &reason) {
+        if (backend != m_backend.get() || !m_guestInfoPending) return;
+        m_guestInfoPending = false;
+        if (ok) {
+            connectGuestInfo(hostIp, localPort);
+            return;
+        }
+        // 下一次快照再试，换一个本机端口。
+        emit logLine(QCoreApplication::translate("Network", "联机信息端口转发失败：%1").arg(reason));
+    });
+}
+
+void NetworkManager::connectGuestInfo(const QString &hostIp, quint16 localPort) {
+    m_guestLocalIp = m_snapshot.localVirtualIp;
+    m_infoClient = new ScaffoldingInfoClient(this);
+    connect(m_infoClient, &ScaffoldingInfoClient::accessChanged, this, &NetworkManager::guestAccessChanged);
+    connect(m_infoClient, &ScaffoldingInfoClient::roomReceived, this, &NetworkManager::guestRoomReceived);
+    connect(m_infoClient, &ScaffoldingInfoClient::lost, this, &NetworkManager::guestHostLost);
+    connect(m_infoClient, &ScaffoldingInfoClient::serverPortResolved, this, [this, hostIp](quint16 port) {
+        m_serverPort = port;
+        m_hostVirtualAddress = hostIp + QLatin1Char(':') + QString::number(port);
+        emit joinAddressChanged(m_hostVirtualAddress);
+        emit guestHostResolved(hostIp, port);
+    });
+    m_infoClient->connectTo(QStringLiteral("127.0.0.1"), localPort, m_playerName,
+                            ScaffoldingProtocol::localMachineId());
+}
+
+void NetworkManager::retryGuestInfo() {
+    if (m_infoClient != nullptr) m_infoClient->retryNow();
+}
+
+void NetworkManager::mapGamePort(const QString &hostIp, quint16 hostPort, quint16 localPort,
+                                 std::function<void(bool ok, const QString &problem)> done) {
+    if (!m_backend) {
+        done(false, QCoreApplication::translate("Network", "当前没有正在运行的房间"));
+        return;
+    }
+    PortForwardRule rule;
+    rule.bindAddr = QStringLiteral("127.0.0.1:%1").arg(localPort);
+    rule.dstAddr = hostIp + QLatin1Char(':') + QString::number(hostPort);
+    if (m_gameRule.bindAddr == rule.bindAddr && m_gameRule.dstAddr == rule.dstAddr) {
+        done(true, {});
+        return;
+    }
+    const NetworkBackend *backend = m_backend.get();
+    const auto add = [this, backend, rule, done] {
+        if (backend != m_backend.get()) return;  // 引擎已重启或已停，重新握手后会再来
+        m_backend->addPortForward(rule, [this, backend, rule, done](bool ok, const QString &problem) {
+            if (backend != m_backend.get()) return;
+            if (!ok) {
+                done(false, problem);
+                return;
+            }
+            m_gameRule = rule;
+            retryGuestInfo();
+        });
+    };
+    const PortForwardRule previous = std::exchange(m_gameRule, {});
+    if (previous.bindAddr.isEmpty()) add();
+    else m_backend->removePortForward(previous, add);
+}
+
+void NetworkManager::respondJoinRequest(const QString &requestId, bool approve) {
+    if (!m_infoServer) return;
     if (approve) m_infoServer->approve(requestId);
     else m_infoServer->reject(requestId);
 }
 
-bool NetworkManager::isAdmitted(const QString &virtualIp) const {
-    if (m_accessMode != QStringLiteral("approval") || !m_noTun || m_guest) return true;
-    return m_approvedPeerIps.contains(virtualIp);
-}
-
 void NetworkManager::kickPeer(const QString &virtualIp) {
-    if (m_accessMode == QStringLiteral("approval") && m_noTun && !m_guest) {
-        m_approvedPeerIps.removeAll(virtualIp);
-        m_requestedPeerIps.remove(virtualIp);
-        if (m_backend != nullptr && running()) {
-            m_restarting = true;
-            restart(nullptr);
-            m_restarting = false;
-        }
-        return;
-    }
-    if (m_infoServer != nullptr) m_infoServer->kick(virtualIp);
+    if (m_infoServer) m_infoServer->kick(virtualIp);
 }
 
 void NetworkManager::banPeer(const QString &virtualIp) {
-    if (m_accessMode == QStringLiteral("approval") && m_noTun && !m_guest) {
-        m_approvedPeerIps.removeAll(virtualIp);
-        m_requestedPeerIps.remove(virtualIp);
-        if (!m_bannedPeerIps.contains(virtualIp)) m_bannedPeerIps.append(virtualIp);
-        if (m_backend != nullptr && running()) {
-            m_restarting = true;
-            restart(nullptr);
-            m_restarting = false;
-        }
-        return;
-    }
-    if (m_infoServer != nullptr) m_infoServer->ban(virtualIp);
+    if (m_infoServer) m_infoServer->ban(virtualIp);
+}
+
+QHash<QString, QString> NetworkManager::guests() const {
+    return m_infoServer ? m_infoServer->members() : QHash<QString, QString>();
+}
+
+void NetworkManager::setSharedRoom(const SharedRoom &room) {
+    m_sharedRoom = room;
+    if (m_infoServer) m_infoServer->setRoom(room);
 }
 
 bool NetworkManager::start(const QString &roomId, QString *problem) {
@@ -464,7 +470,6 @@ bool NetworkManager::start(const QString &roomId, QString *problem) {
     std::unique_ptr<NetworkBackend> backend = makeBackend(runtime, room.roomId, problem);
     if (!backend) return false;
 
-    const bool sameRoomRestart = m_activeRoomId == room.roomId && !m_guest;
     m_backend = std::move(backend);
     m_runtimeVersion = runtime.version;
     m_activeRoomId = room.roomId;
@@ -474,20 +479,14 @@ bool NetworkManager::start(const QString &roomId, QString *problem) {
     // 不能用房间表里的旧值盖掉它；房间表里有值且当前为空时才取。
     if (m_serverPort == 0) m_serverPort = room.serverPort;
     m_hostVirtualAddress.clear();
-    // 房主重启（批准/踢出/拉黑/换邀请码会重启引擎）沿用原来的联机信息端口与审批名单：
-    // 换端口的话房客手里的端口转发与信息连接都指向旧端口；清名单等于刚批准的人又被拒。
-    if (m_guest) m_centerPort = 0;
-    if (!m_guest && !sameRoomRestart) {
-        m_approvedPeerIps.clear();
-        m_bannedPeerIps.clear();
-        m_requestedPeerIps.clear();
-    }
-    if (!m_guest && m_centerPort == 0) {
-        m_centerPort = pickAnyPort(problem);
-        if (m_centerPort == 0) {
-            m_backend.reset();
-            return false;
-        }
+    m_gameRule = {};
+    stopInfoClient();
+    // 房主先起信息服务与游戏中转口，拿到实际端口再写进引擎的 hostname 与白名单。重连时重启引擎
+    // 沿用原来的服务：端口不变，批准与拉黑名单不丢。
+    const bool newServer = !m_guest && !m_infoServer;
+    if (newServer && !startHostInfoServer(room, problem)) {
+        m_backend.reset();
+        return false;
     }
     bindBackend();
 
@@ -499,28 +498,20 @@ bool NetworkManager::start(const QString &roomId, QString *problem) {
     config.peers = room.peers;
     config.maxPeers = room.maxPeers;
     config.p2pOnly = room.p2pOnly;
-    config.centerPort = m_centerPort;
     config.noTun = m_noTun;
-    config.portForwards = m_portForwards;
     if (!m_guest) {
         config.staticIpv4 = QStringLiteral("10.144.0.1/24");
-        // 同机冒烟/调试：房主的固定监听端口（WTFML_ET_LISTEN_PORT），重启后也沿用。
-        const QString forced = qEnvironmentVariable("WTFML_ET_LISTEN_PORT");
-        if (!forced.isEmpty()) config.listenPort = forced.toUShort();
-    }
-    // 需房主批准 + 无网卡：按虚拟 IP 在文件层拦截（见 RoomConfig::enforceAllowedSources）。
-    if (!m_guest && m_accessMode == QStringLiteral("approval") && m_noTun) {
-        config.enforceAllowedSources = true;
-        config.allowedSourceIps = m_approvedPeerIps;
+        config.centerPort = m_infoServer->infoPort();
+        config.allowedTcpPorts = {m_infoServer->infoPort(), m_infoServer->gatePort()};
     }
 
     if (!m_backend->start(config, problem)) {
         m_backend.reset();
+        if (newServer) m_infoServer.reset();
         m_activeRoomId.clear();
         m_runtimeVersion.clear();
         return false;
     }
-    if (!m_guest) startHostInfoServer(m_centerPort);
     m_startedAt = QDateTime::currentDateTimeUtc();
     RoomRecord updated = room;
     updated.lastUsedAt = m_startedAt;
@@ -537,46 +528,40 @@ bool NetworkManager::restart(QString *problem) {
     }
     m_backend->stop();
     m_backend.reset();
-    if (m_infoClient != nullptr) {
-        m_infoClient->stop();
-        m_infoClient->deleteLater();
-        m_infoClient = nullptr;
-    }
+    stopInfoClient();
     m_snapshot = NetworkSnapshot{};
     m_snapshot.engine = EngineKind::EasyTier;
-    m_restarting = true;
     emit stateChanged(RoomState::Stopped);
-    const bool ok = start(m_activeRoomId, problem);
-    m_restarting = false;
-    return ok;
+    return start(m_activeRoomId, problem);
 }
 
 void NetworkManager::stop() {
-    stopInfoServer();
-    if (m_infoClient != nullptr) {
-        m_infoClient->stop();
-        m_infoClient->deleteLater();
-        m_infoClient = nullptr;
+    auto retired = std::make_shared<Retired>();
+    if (m_infoServer) {
+        m_infoServer->disconnect(this);
+        m_infoServer->stop();
+        retired->server = std::move(m_infoServer);
     }
+    stopInfoClient();
     if (!m_backend) return;
     const RoomState finalState = m_snapshot.state;
     const bool relayed = m_snapshot.relayActive;
     const int peers = m_snapshot.onlinePeers;
-    m_backend->stop();
-    m_backend.reset();
+    // 可能正处在这个引擎发出的信号里，也不能当场析构它。
+    m_backend->disconnect(this);
+    retired->backend = std::move(m_backend);
+    m_retired.push_back(retired);
+    QTimer::singleShot(kFarewellMs, this, [this, item = std::weak_ptr(retired)] {
+        if (const auto finished = item.lock()) m_retired.remove(finished);
+    });
 
     const QString roomId = m_activeRoomId;
     m_activeRoomId.clear();
     m_runtimeVersion.clear();
     m_hostVirtualAddress.clear();
     m_guest = false;
-    m_guestRoomId.clear();
     m_serverPort = 0;
-    m_centerPort = 0;
-    m_guestForwardedPorts.clear();
-    m_portForwards.clear();
-    m_guestLocalCenterPort = 0;
-    m_guestLocalGamePort = 0;
+    m_gameRule = {};
     m_snapshot = NetworkSnapshot{};
     m_snapshot.engine = EngineKind::EasyTier;
     emit stateChanged(RoomState::Stopped);
