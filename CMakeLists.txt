@@ -308,6 +308,7 @@ set(HEADER_FILES
     src/network/NetworkServerBridge.hpp
     src/network/NetworkManager.hpp
     src/network/ScaffoldingCode.hpp
+    src/network/GameRelay.hpp
     src/network/ScaffoldingProtocol.hpp
     src/network/MultiplayerSession.hpp
     src/network/MultiplayerSessionController.hpp
@@ -734,6 +735,7 @@ set(SOURCE_FILES
     src/network/NetworkServerBridge.cpp
     src/network/NetworkManager.cpp
     src/network/ScaffoldingCode.cpp
+    src/network/GameRelay.cpp
     src/network/ScaffoldingProtocol.cpp
     src/network/MultiplayerSession.cpp
     src/network/MultiplayerSessionController.cpp

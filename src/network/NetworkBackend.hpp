@@ -12,6 +12,9 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
+
+#include <functional>
 
 namespace Network {
 
@@ -40,8 +43,18 @@ public:
     /// 引擎进程是否还在（不代表网络可用）。
     virtual bool processRunning() const = 0;
 
-    /// 运行时追加一条端口转发规则（不重启引擎）。默认不支持，由实现覆写。
-    virtual bool addPortForward(const PortForwardRule &rule) { Q_UNUSED(rule); return false; }
+    /// 运行中加一条端口转发，不重启引擎；结果异步回调。注意：EasyTier 2.6.4 每加一条，已有转发上的
+    /// 连接都会断开。
+    virtual void addPortForward(const PortForwardRule &rule,
+                                std::function<void(bool ok, const QString &problem)> done) = 0;
+
+    /// 运行中删一条端口转发；删完（或引擎已停）回调。
+    virtual void removePortForward(const PortForwardRule &rule, std::function<void()> done) = 0;
+
+    /// 房主：此刻经引擎转进本机 port 的连接，各自的虚拟来源，一条连接一项 `虚拟 IP:端口`。
+    /// 无网卡模式下本机服务看到的来源都是 127.0.0.1，靠这张表把连接对回成员。
+    virtual void inboundSources(quint16 port,
+                                std::function<void(bool ok, const QStringList &sources)> done) = 0;
 
 signals:
     void stateChanged(Network::RoomState state);

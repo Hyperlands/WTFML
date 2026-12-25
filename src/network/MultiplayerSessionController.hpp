@@ -38,6 +38,7 @@
 #include "download/DownloadRate.hpp"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -52,6 +53,8 @@ class ResumableDownload;
 namespace Network {
 
 class NetworkManager;
+enum class GuestAccess;
+struct SharedRoom;
 
 class MultiplayerSessionController : public QObject {
     Q_OBJECT
@@ -203,21 +206,22 @@ signals:
 private slots:
     void onSnapshot(const Network::NetworkSnapshot &snapshot);
     void onManagerFailed(const QString &reason);
-    void onJoinRequest(const QString &requestId, const QString &virtualIp);
+    void onJoinRequest(const QString &requestId, const QString &displayName);
     void onJoinRequestExpired(const QString &requestId);
     void onLanWorld(const Network::LanWorld &world);
     void onLanTick();
-    void onGuestHostConnected();
+    void onGuestHostLost();
+    void onJoinTimeout();
     void onGuestHostResolved(const QString &hostAddress, quint16 serverPort);
     void onReconnectTimeout();
 
 private:
+    void onGuestAccess(GuestAccess access);
+    void onGuestRoom(const SharedRoom &room);
     void connectManager();
     bool sessionLive() const;
     bool canStartSession(QString *problem);
     void beginSession(SessionRole role, const QString &playerName);
-    /// 停引擎。可能正处在引擎的信号里，所以排到下一轮事件循环再停。
-    void releaseEngineLater();
     void clearSession();
     void stopLan();
     void stopBeacon();
@@ -227,7 +231,16 @@ private:
     void enterActive(SessionState next, ConnectStep step);
     void settleHost();
     MemberInfo selfMember() const;
-    void updateMembers(const NetworkSnapshot &snapshot);
+    void updateMembers();
+    /// 房主：把房间内容交给下层，带给房客。
+    void shareRoom();
+    /// 房客：把房主的游戏端口映射到本机；localPort 被占时往后换一个再试。
+    void mapGame(quint16 localPort);
+    quint16 freeLocalPort(int first) const;
+    void enterGuestActive(quint16 localPort);
+    /// 房客：按房主是否开着世界、世界叫什么，更新广播。
+    void refreshBeacon();
+    void setAwaitingApproval(bool awaiting);
     void clearRequests();
     void bindSource(HostSource source, quint16 port, const QString &worldName);
     void raiseError(MultiplayerErrorCode code, const QString &stage, const QString &message,
@@ -235,6 +248,7 @@ private:
     MultiplayerErrorCode classify(const QString &text) const;
     void endSession(EndReason reason);
 
+    void startReconnect(const QString &reason);
     void scheduleReconnect(const QString &reason);
     void reconnectAttemptFailed(const QString &reason);
     void tryReconnect();
@@ -271,7 +285,14 @@ private:
     HostRoomRequest m_lastHost;
     QString m_lastJoinCode;
     QString m_playerName;
-    quint16 m_hostGamePort = 0;  ///< 房客：已映射到本机的那个房主端口
+    QString m_hostIp;             ///< 房客：房主的虚拟 IP
+    quint16 m_hostGamePort = 0;   ///< 房客：房主给的游戏端口
+    bool m_hostReady = false;     ///< 房客：房主正在共享世界
+    bool m_hostSeen = false;      ///< 房客：节点表里出现过房主
+    /// 房客：房主给的成员表。不完整（陶瓦房主）时按节点表列。
+    bool m_guestListKnown = false;
+    QHash<QString, QString> m_guestList;
+    QTimer *m_joinTimer = nullptr;  ///< 房客：找房主、连房主的时限
 
     QTimer *m_reconnectTimer = nullptr;
     int m_reconnectAttempt = 0;

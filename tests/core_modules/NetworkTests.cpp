@@ -2,8 +2,8 @@
  * @file NetworkTests.cpp
  * @brief 联机兼容层：房间状态机、安全策略与 EasyTier 输出解析的断言。
  *
- * 这些用例不启动真实引擎：进程与 RPC 的效果靠 parsePeerTable / applyRpcStatus
- * 固定下来，状态机是纯函数。真机联机验收另见 docs/features/MULTIPLAYER.md。
+ * 这些用例不启动真实引擎：命令行输出用实测样本固定下来，两端联调用 FakeBackend，
+ * 它在本机回环上照引擎的方式转发连接、按虚拟 IP 报来源。
  */
 
 #include "Support.hpp"
@@ -33,7 +33,9 @@
 #include <QJsonObject>
 #include <QEventLoop>
 #include <QElapsedTimer>
+#include <QSet>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -133,7 +135,16 @@ void testDerive() {
     ready.processRunning = true;
     ready.rpcReady = true;
     ready.networkReady = true;
-    check(monitor.apply(ready) == RoomState::NetworkReady, "N3 跳到 NetworkReady（两跳内允许）");
+    check(monitor.apply(ready) == RoomState::NetworkReady, "N3 跳到 NetworkReady");
+    NetworkStatusMonitor guest;
+    guest.apply(start);
+    NetworkObservation direct = ready;
+    direct.networkReady = false;
+    guest.apply(direct);
+    direct.networkReady = true;
+    direct.peersOnline = 1;
+    direct.peersP2p = 1;
+    check(guest.apply(direct) == RoomState::P2pEstablished, "N3 房客刚拿到地址就已直连：不卡在 RpcReady");
 
     NetworkObservation relay;
     relay.processRunning = true;
@@ -152,12 +163,19 @@ void testSecurityPolicy() {
     check(NetworkSecurityPolicy::secretLooksStrong(secret), "N4 随机凭据判强");
     check(!NetworkSecurityPolicy::secretLooksStrong(QStringLiteral("123456")), "N4 短口令判弱");
     check(!NetworkSecurityPolicy::secretLooksStrong(QString(40, QLatin1Char('a'))), "N4 单一字符判弱");
-    check(NetworkSecurityPolicy::newRpcToken() != NetworkSecurityPolicy::newRpcToken(), "N4 令牌每次不同");
 
     section("N5. 引擎配置");
     const Network::RoomConfig room = sampleRoom();
-    const QString config = NetworkSecurityPolicy::easyTierConfig(room, Network::PolicyOptions{}, 45678, 45679);
-    check(config.contains(QStringLiteral("rpc_portal = \"127.0.0.1:45678\"")), "N5 RPC 只监听回环");
+    const QString config = NetworkSecurityPolicy::easyTierConfig(room, Network::PolicyOptions{}, 45679);
+    check(!config.contains(QStringLiteral("rpc_portal")), "N5 RPC 门户不写进配置（2.6.4 不认）");
+    check(config.contains(QStringLiteral("tcp_whitelist = [\"0\"]")) &&
+              config.contains(QStringLiteral("udp_whitelist = [\"0\"]")),
+          "N5 默认不把本机任何端口开给房间");
+    Network::RoomConfig hostRoom = room;
+    hostRoom.allowedTcpPorts = {43001, 43002};
+    check(NetworkSecurityPolicy::easyTierConfig(hostRoom, Network::PolicyOptions{}, 45679)
+              .contains(QStringLiteral("tcp_whitelist = [\"43001\", \"43002\"]")),
+          "N5 房主只放信息口与中转口");
     check(config.contains(QStringLiteral("[network_identity]")), "N5 有网络凭据段");
     check(config.contains(QStringLiteral("network_secret = \"") + room.networkSecret + QLatin1Char('"')),
           "N5 凭据写进配置");
@@ -170,28 +188,24 @@ void testSecurityPolicy() {
     check(!config.contains(QStringLiteral("bad uri")), "N5 非法 peer 内容不进配置");
 
     section("N6. 启动参数不含凭据");
-    const QStringList args = NetworkSecurityPolicy::easyTierArguments(room, Network::PolicyOptions{});
+    const QStringList args = NetworkSecurityPolicy::easyTierArguments(room, Network::PolicyOptions{}, 45678);
     const QString joined = args.join(QLatin1Char(' '));
     check(args.contains(QStringLiteral("--p2p-only")), "N6 默认 p2p-only");
     check(args.contains(QStringLiteral("127.0.0.1/32")), "N6 RPC 白名单写死回环");
+    check(args.value(args.indexOf(QStringLiteral("--rpc-portal")) + 1) == QStringLiteral("127.0.0.1:45678"),
+          "N6 RPC 门户用命令行指定回环端口");
     check(!joined.contains(room.networkSecret), "N6 命令行没有房间凭据");
     check(!joined.contains(room.networkName), "N6 命令行没有网络名");
 
-    section("N23. 无网卡模式与端口转发");
+    section("N23. 无网卡模式");
     Network::RoomConfig tunless = room;
     tunless.noTun = true;
-    tunless.portForwards = {Network::PortForwardRule{QStringLiteral("tcp"),
-                                                     QStringLiteral("127.0.0.1:25600"),
-                                                     QStringLiteral("10.144.0.2:25565")}};
-    const QString tunlessConfig = NetworkSecurityPolicy::easyTierConfig(tunless, Network::PolicyOptions{}, 45680, 45681);
+    const QString tunlessConfig = NetworkSecurityPolicy::easyTierConfig(tunless, Network::PolicyOptions{}, 45681);
     check(tunlessConfig.contains(QStringLiteral("no_tun = true")), "N23 配置关掉虚拟网卡");
     check(tunlessConfig.contains(QStringLiteral("bind_device = false")), "N23 同时关掉 bind_device");
     check(!tunlessConfig.contains(QStringLiteral("no_tun = false")), "N23 不残留旧开关");
-    const QStringList tunlessArgs = NetworkSecurityPolicy::easyTierArguments(tunless, Network::PolicyOptions{});
+    const QStringList tunlessArgs = NetworkSecurityPolicy::easyTierArguments(tunless, Network::PolicyOptions{}, 45678);
     check(tunlessArgs.contains(QStringLiteral("--no-tun")), "N23 参数带 --no-tun");
-    check(tunlessArgs.contains(QStringLiteral("--port-forward")), "N23 参数带 --port-forward");
-    check(tunlessArgs.contains(QStringLiteral("tcp://127.0.0.1:25600/10.144.0.2:25565")),
-          "N23 转发规则格式正确");
 }
 
 void testReviewFixes() {
@@ -200,42 +214,26 @@ void testReviewFixes() {
     Network::RoomConfig room = sampleRoom();
     room.staticIpv4 = QStringLiteral("10.144.0.1/24");
     room.peers.clear();
-    const QString hostConfig = NetworkSecurityPolicy::easyTierConfig(room, Network::PolicyOptions{}, 45001, 45002);
+    const QString hostConfig = NetworkSecurityPolicy::easyTierConfig(room, Network::PolicyOptions{}, 45002);
     check(hostConfig.contains(QStringLiteral("ipv4 = \"10.144.0.1/24\"")),
           "N31 房主写死虚拟地址");
     check(!hostConfig.contains(QStringLiteral("dhcp = true")), "N31 房主不走 DHCP");
     Network::RoomConfig guestRoom = room;
     guestRoom.staticIpv4.clear();
-    const QString guestConfig = NetworkSecurityPolicy::easyTierConfig(guestRoom, Network::PolicyOptions{}, 45001, 45002);
+    const QString guestConfig = NetworkSecurityPolicy::easyTierConfig(guestRoom, Network::PolicyOptions{}, 45002);
     check(guestConfig.contains(QStringLiteral("dhcp = true")), "N31 房客用 DHCP");
 
     // 发现节点：--external-node 只能传一次，两个内置节点必须写进 [[peer]]。
     room.peers = {QStringLiteral("https://etnode.zkitefly.eu.org/node1"),
                   QStringLiteral("https://etnode.zkitefly.eu.org/node2"),
                   QStringLiteral("udp://public.easytier.top:11010")};
-    const QString discoveryConfig = NetworkSecurityPolicy::easyTierConfig(room, Network::PolicyOptions{}, 45003, 45004);
+    const QString discoveryConfig = NetworkSecurityPolicy::easyTierConfig(room, Network::PolicyOptions{}, 45004);
     check(discoveryConfig.count(QStringLiteral("[[peer]]")) == 3 &&
               discoveryConfig.contains(QStringLiteral("uri = \"https://etnode.zkitefly.eu.org/node1\"")) &&
               discoveryConfig.contains(QStringLiteral("uri = \"https://etnode.zkitefly.eu.org/node2\"")),
           "N31 发现节点和普通节点都写进 [[peer]]");
-    const QString joinedArgs = NetworkSecurityPolicy::easyTierArguments(room, Network::PolicyOptions{}).join(QLatin1Char(' '));
+    const QString joinedArgs = NetworkSecurityPolicy::easyTierArguments(room, Network::PolicyOptions{}, 45003).join(QLatin1Char(' '));
     check(!joinedArgs.contains(QStringLiteral("--external-node")), "N31 命令行不再传 --external-node");
-
-    // 需房主批准（无网卡）：按虚拟 IP 的 ACL 放行清单，默认拒绝。
-    room.peers.clear();
-    room.enforceAllowedSources = true;
-    room.allowedSourceIps = {QStringLiteral("10.144.0.2"), QStringLiteral("not-an-ip")};
-    const QString aclConfig = NetworkSecurityPolicy::easyTierConfig(room, Network::PolicyOptions{}, 45005, 45006);
-    check(aclConfig.contains(QStringLiteral("[[acl.acl_v1.chains]]")) &&
-              aclConfig.contains(QStringLiteral("default_action = 2")) &&
-              aclConfig.contains(QStringLiteral("source_ips = [\"10.144.0.2/32\"]")),
-          "N31 审批用 ACL 只放行已批准 IP（非法 IP 被丢弃）");
-    room.allowedSourceIps.clear();
-    const QString noApproved = NetworkSecurityPolicy::easyTierConfig(room, Network::PolicyOptions{}, 45005, 45006);
-    check(noApproved.contains(QStringLiteral("[[acl.acl_v1.chains]]")) &&
-              noApproved.contains(QStringLiteral("default_action = 2")) &&
-              !noApproved.contains(QStringLiteral("[[acl.acl_v1.chains.rules]]")),
-          "N31 一个都没批时只留默认拒绝链（不写空 source_ips 的放行规则）");
 
     // 固定运行时版本与校验值写在后端。
     const Network::RuntimePackage pkg = Network::NetworkRuntimeManager::defaultPackage();
@@ -263,127 +261,87 @@ void testMasking() {
 }
 
 void testPeerParsing() {
-    section("N8. easytier-cli 节点表解析");
-    const QString text = QStringLiteral(
-        "peer_id | hostname | ipv4 | cost | latency\n"
-        "11111111-2222-3333-4444-555555555555 | alice | 10.126.0.3 | p2p | 12ms\n"
-        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee | bob | 10.126.0.4 | relay | 89 ms\n"
-        "----+----+----+\n");
-    const QList<Network::PeerInfo> peers = EasyTierBackend::parsePeerTable(text);
-    check(peers.size() == 2, "N8 解析出两个节点", QString::number(peers.size()));
-    if (peers.size() == 2) {
-        check(peers[0].virtualIp == QStringLiteral("10.126.0.3"), "N8 第一个节点地址");
-        check(peers[0].state == Network::PeerState::P2p, "N8 直连节点");
-        check(peers[0].latencyMs == 12, "N8 延迟 12ms");
-        check(peers[1].state == Network::PeerState::Relay, "N8 中继节点");
-        check(peers[1].relayed, "N8 中继标记");
-        check(peers[1].latencyMs == 89, "N8 延迟容忍空格");
-    }
-    check(EasyTierBackend::parsePeerTable(QStringLiteral("no peers here")).isEmpty(), "N8 表头不产出节点");
-
-    // cost=Local 是本机：只写进 selfVirtualIp，不算成员；延迟列没有 ms 也能读。
-    QString selfIp;
-    const QString withSelf = QStringLiteral(
-        "peer_id | hostname | ipv4 | cost | latency\n"
-        "self | me | 10.126.0.2 | Local | 0\n"
-        "22222222-3333-4444-5555-666666666666 | carol | 10.126.0.5 | p2p | 7\n");
-    const QList<Network::PeerInfo> withoutSelf = EasyTierBackend::parsePeerTable(withSelf, &selfIp);
-    check(selfIp == QStringLiteral("10.126.0.2"), "N8 认出自机地址", selfIp);
-    check(withoutSelf.size() == 1, "N8 本机不计入成员");
-    if (withoutSelf.size() == 1) check(withoutSelf.first().latencyMs == 7, "N8 延迟没有 ms 也能读");
-}
-
-void testPeerJson() {
-    section("N30. easytier-cli -o json peer 解析");
-    const QByteArray body = R"([
-        {"ipv4":"10.126.0.2","hostname":"me","cost":"Local","latency_ms":0},
-        {"ipv4":"10.126.0.3","hostname":"alice","cost":"p2p","latency_ms":8,"nat_type":"PortRestricted"},
-        {"ipv4":"10.126.0.4","hostname":"bob","cost":"relay","latency_ms":40,"nat_type":"Symmetric"}])";
-    QList<Network::PeerInfo> peers;
-    QString selfIp;
-    QString problem;
-    check(EasyTierBackend::parsePeerJson(body, &peers, &selfIp, &problem), "N30 解析数组", problem);
-    check(selfIp == QStringLiteral("10.126.0.2"), "N30 本机地址单独给出", selfIp);
-    check(peers.size() == 2, "N30 本机不算成员", QString::number(peers.size()));
-    if (peers.size() == 2) {
-        check(peers[0].state == Network::PeerState::P2p, "N30 直连节点");
-        check(peers[0].latencyMs == 8, "N30 延迟取 latency_ms");
-        check(peers[0].natType == QStringLiteral("PortRestricted"), "N30 NAT 类型");
-        check(peers[1].state == Network::PeerState::Relay && peers[1].relayed, "N30 中继节点");
-    }
-
-    const QByteArray wrapped = R"({"peers":[
-        {"ipv4":"10.126.0.2","cost":"Local"},
-        {"ipv4":"10.126.0.6","cost":"p2p","latency":12}]})";
-    peers.clear();
-    selfIp.clear();
-    check(EasyTierBackend::parsePeerJson(wrapped, &peers, &selfIp, &problem), "N30 支持 peers 包装");
-    check(peers.size() == 1 && peers.first().latencyMs == 12, "N30 latency 数值也能读");
-
-    peers.clear();
-    check(!EasyTierBackend::parsePeerJson(QByteArrayLiteral("not json"), &peers, &selfIp, &problem),
-          "N30 非 JSON 被拒");
-    check(!problem.isEmpty(), "N30 带原因");
-
-    // EasyTier 2.6.4 的实际输出（两台本机实例直连时 easytier-cli -o json peer 的原样）：
-    // 延迟字段是字符串 lat_ms（可带小数，本机是 "-"），cost 小写 p2p / Local。
-    const QByteArray real264 = R"([
-      {
-        "cidr": "10.126.126.2/24",
-        "ipv4": "10.126.126.2",
-        "hostname": "wtfml-guest",
-        "cost": "Local",
-        "lat_ms": "-",
-        "loss_rate": "-",
-        "rx_bytes": "-",
-        "tx_bytes": "-",
-        "tunnel_proto": "-",
-        "nat_type": "Symmetric",
-        "id": "3223425176",
-        "version": "2.6.4-8428a89d"
-      },
-      {
-        "cidr": "10.126.126.1/24",
-        "ipv4": "10.126.126.1",
-        "hostname": "scaffolding-mc-server-25565",
-        "cost": "p2p",
-        "lat_ms": "0.25",
-        "loss_rate": "0.0%",
-        "rx_bytes": "1.81 kB",
-        "tx_bytes": "2.11 kB",
-        "tunnel_proto": "udp",
-        "nat_type": "Symmetric",
-        "id": "1034806280",
-        "version": "2.6.4-8428a89d"
-      }])";
-    peers.clear();
-    selfIp.clear();
-    check(EasyTierBackend::parsePeerJson(real264, &peers, &selfIp, &problem), "N30 解析 2.6.4 实际输出", problem);
-    check(selfIp == QStringLiteral("10.126.126.2"), "N30 2.6.4 本机虚拟 IP", selfIp);
-    check(peers.size() == 1 && peers.first().virtualIp == QStringLiteral("10.126.126.1") &&
-              peers.first().hostname == QStringLiteral("scaffolding-mc-server-25565") &&
-              peers.first().state == Network::PeerState::P2p && peers.first().latencyMs == 0,
-          "N30 2.6.4 对端直连与延迟（0.25 取整）",
-          peers.isEmpty() ? QStringLiteral("<empty>") : QString::number(peers.first().latencyMs));
-}
-
-void testRpcMapping() {
-    section("N9. RPC JSON 映射");
-    const QByteArray body = R"({"data":{"virtual_ipv4":"10.126.0.2/24","peers":[
-        {"peer_id":"p1","ipv4":"10.126.0.3","latency_ms":8,"route":"p2p"},
-        {"peer_id":"p2","ipv4":"10.126.0.4","relay":true}]}})";
-    const QJsonDocument document = QJsonDocument::fromJson(body);
+    section("N8. easytier-cli -o json peer 解析（2.6.4 实测输出）");
+    // 房客视角：本机一行（cost=Local）、房主一行（直连）。字段与取值照 2.6.4 原样，只删了与解析无关的计数。
+    const QByteArray guestView = R"json([
+  {"cidr": "10.126.126.2/24", "ipv4": "10.126.126.2", "hostname": "guest-pc", "cost": "Local",
+   "lat_ms": "-", "loss_rate": "-", "rx_bytes": "-", "tx_bytes": "-", "tunnel_proto": "-",
+   "nat_type": "Symmetric", "id": "3903616679", "version": "2.6.4-8428a89d"},
+  {"cidr": "10.126.126.1/24", "ipv4": "10.126.126.1", "hostname": "scaffolding-mc-server-43001", "cost": "p2p",
+   "lat_ms": "0.24", "loss_rate": "0.0%", "rx_bytes": "3.00 kB", "tx_bytes": "3.10 kB", "tunnel_proto": "udp",
+   "nat_type": "Symmetric", "id": "92819994", "version": "2.6.4-8428a89d"},
+  {"cidr": "10.126.126.3/24", "ipv4": "10.126.126.3", "hostname": "far", "cost": "relay(2)",
+   "lat_ms": "37.00", "loss_rate": "0.0%", "rx_bytes": "0 B", "tx_bytes": "0 B", "tunnel_proto": "",
+   "nat_type": "Unknown", "id": "11", "version": "2.6.4-8428a89d"}
+])json";
     Network::NetworkSnapshot snapshot;
     QString problem;
-    check(EasyTierBackend::applyRpcStatus(document.object(), &snapshot, &problem), "N9 能认出字段");
-    check(snapshot.localVirtualIp == QStringLiteral("10.126.0.2"), "N9 虚拟地址去掉掩码");
-    check(snapshot.onlinePeers == 2, "N9 在线节点数");
-    check(snapshot.p2pPeers == 1, "N9 P2P 节点数");
-    check(snapshot.relayActive, "N9 识别中继");
+    check(EasyTierBackend::parsePeerJson(guestView, &snapshot, &problem), "N8 认出 JSON 节点表", problem);
+    check(snapshot.localVirtualIp == QStringLiteral("10.126.126.2"), "N8 本机行给出虚拟 IP", snapshot.localVirtualIp);
+    check(snapshot.peers.size() == 2, "N8 本机行不算成员", QString::number(snapshot.peers.size()));
+    if (snapshot.peers.size() == 2) {
+        const Network::PeerInfo &host = snapshot.peers.at(0);
+        check(host.hostname == QStringLiteral("scaffolding-mc-server-43001"), "N8 成员带 hostname", host.hostname);
+        check(host.virtualIp == QStringLiteral("10.126.126.1"), "N8 成员带虚拟 IP");
+        check(host.state == Network::PeerState::P2p && !host.relayed, "N8 cost=p2p 记为直连");
+        check(host.latencyMs == 0, "N8 延迟按毫秒取整", QString::number(host.latencyMs));
+        check(host.natType == QStringLiteral("Symmetric") && snapshot.localNatType == QStringLiteral("Symmetric") &&
+                  snapshot.peers[1].natType.isEmpty(),
+              "N8 双方 NAT 类型，Unknown 记为空");
+        check(host.peerId == QStringLiteral("92819994"), "N8 节点 id");
+        check(snapshot.peers.at(1).state == Network::PeerState::Relay && snapshot.peers.at(1).relayed &&
+                  snapshot.peers.at(1).latencyMs == 37,
+              "N8 cost=relay(N) 记为中继");
+    }
+    check(snapshot.onlinePeers == 2 && snapshot.p2pPeers == 1 && snapshot.relayActive, "N8 计数与中继标记");
+    quint16 centerPort = 0;
+    check(ScaffoldingCode::centerPortFromHostname(snapshot.peers.value(0).hostname, &centerPort) &&
+              centerPort == 43001,
+          "N8 从节点表找到房主的联机信息端口");
 
+    // 房主独自开房、还没分到地址时：本机行 ipv4 为空。
+    const QByteArray alone = R"json([{"cidr": "", "ipv4": "", "hostname": "guest-pc", "cost": "Local", "lat_ms": "-",
+        "loss_rate": "-", "rx_bytes": "-", "tx_bytes": "-", "tunnel_proto": "-", "nat_type": "Symmetric",
+        "id": "3848071179", "version": "2.6.4-8428a89d"}])json";
     Network::NetworkSnapshot empty;
-    check(!EasyTierBackend::applyRpcStatus(QJsonObject{}, &empty, &problem), "N9 空对象判失败");
-    check(!problem.isEmpty(), "N9 失败带原因");
+    check(EasyTierBackend::parsePeerJson(alone, &empty, &problem) && empty.localVirtualIp.isEmpty() &&
+              empty.peers.isEmpty() && empty.onlinePeers == 0,
+          "N8 没分到地址时虚拟 IP 为空、没有成员");
+    check(!EasyTierBackend::parsePeerJson(QByteArrayLiteral("| ipv4 | hostname |"), &empty, &problem) &&
+              !problem.isEmpty(),
+          "N8 表格输出判失败并带原因");
+}
+
+void testDiscoveryNodeParsing() {
+    // 2.6.4 接一个发现节点时的实际输出：发现节点也是 p2p 一行，只是没有虚拟 IP。
+    const QByteArray withNode = R"json([
+  {"cidr": "10.144.0.1/24", "ipv4": "10.144.0.1", "hostname": "scaffolding-mc-server-56173", "cost": "Local",
+   "lat_ms": "-", "nat_type": "Unknown", "id": "3171186414"},
+  {"cidr": "", "ipv4": "", "hostname": "PublicServer_Taihou", "cost": "p2p",
+   "lat_ms": "0.36", "nat_type": "Symmetric", "id": "2956145276"}
+])json";
+    Network::NetworkSnapshot snapshot;
+    check(EasyTierBackend::parsePeerJson(withNode, &snapshot) && snapshot.onlinePeers == 0 &&
+              snapshot.p2pPeers == 0 && snapshot.localNatType.isEmpty(),
+          "N8 公共发现节点不计入在线与直连");
+}
+
+void testProxyParsing() {
+    section("N9. easytier-cli -o json proxy 解析（2.6.4 实测输出）");
+    // 房主视角：两条连游戏口（一条已关）、一条连联机信息口。
+    const QByteArray proxy = R"json([
+  {"src": "10.126.126.2:50071", "dst": "10.126.126.1:43002", "start_time": "2026-12-20 10:38:55", "state": "Closed", "transport_type": "Tcp"},
+  {"src": "10.126.126.2:50060", "dst": "10.126.126.1:43002", "start_time": "2026-12-20 10:38:58", "state": "Connected", "transport_type": "Tcp"},
+  {"src": "10.126.126.2:49995", "dst": "10.126.126.1:43001", "start_time": "2026-12-20 10:38:51", "state": "Connected", "transport_type": "Tcp"},
+  {"src": "10.126.126.5:40000", "dst": "10.126.126.1:43001", "start_time": "2026-12-20 10:38:59", "state": "ConnectingDst", "transport_type": "Kcp"}
+])json";
+    check(EasyTierBackend::parseProxySources(proxy, 43002) ==
+              QStringList{QStringLiteral("10.126.126.2:50060")},
+          "N9 只取没关的连接，带上来源端口");
+    check(EasyTierBackend::parseProxySources(proxy, 43001) ==
+              QStringList({QStringLiteral("10.126.126.2:49995"), QStringLiteral("10.126.126.5:40000")}),
+          "N9 按目标端口筛，KCP 与正在连的也算");
+    check(EasyTierBackend::parseProxySources(QByteArrayLiteral("[]"), 43001).isEmpty(), "N9 空表");
 }
 
 QString sha256Of(const QString &path) {
@@ -394,7 +352,9 @@ QString sha256Of(const QString &path) {
     return QString::fromLatin1(hash.result().toHex());
 }
 
-bool makeRuntimeArchive(const QString &archivePath, const QString &workDir, const QByteArray &payload) {
+/// folder 是包里外面套的那层目录；官方压缩包有这一层。
+bool makeRuntimeArchive(const QString &archivePath, const QString &workDir, const QByteArray &payload,
+                        const QString &folder = QStringLiteral("easytier-windows-x86_64/")) {
     QDir().mkpath(workDir);
     const QString core = QDir(workDir).filePath(NetworkRuntimeManager::coreBinaryName());
     const QString cli = QDir(workDir).filePath(NetworkRuntimeManager::cliBinaryName());
@@ -407,8 +367,8 @@ bool makeRuntimeArchive(const QString &archivePath, const QString &workDir, cons
     cliFile.write("cli");
     cliFile.close();
     const QList<ZipUtil::ZipSource> entries{
-        ZipUtil::ZipSource{NetworkRuntimeManager::coreBinaryName(), core},
-        ZipUtil::ZipSource{NetworkRuntimeManager::cliBinaryName(), cli},
+        ZipUtil::ZipSource{folder + NetworkRuntimeManager::coreBinaryName(), core},
+        ZipUtil::ZipSource{folder + NetworkRuntimeManager::cliBinaryName(), cli},
     };
     QString error;
     return ZipUtil::createZip(archivePath, entries, &error);
@@ -490,7 +450,7 @@ void testRuntimeManager() {
     check(manager.current().version == QStringLiteral("v1.0.0"), "N11 失败不动现有版本");
 
     const QString zip2 = fixture.filePath("v2.zip");
-    check(makeRuntimeArchive(zip2, fixture.filePath("pkg2"), QByteArray("core-v2")), "N11 造出 v2 包");
+    check(makeRuntimeArchive(zip2, fixture.filePath("pkg2"), QByteArray("core-v2"), QString()), "N11 造出不套目录的 v2 包");
     RuntimePackage third;
     third.version = QStringLiteral("v2.0.0");
     third.sha256 = sha256Of(zip2);
@@ -498,6 +458,7 @@ void testRuntimeManager() {
     check(manager.current().version == QStringLiteral("v2.0.0"), "N11 当前是 v2");
     check(manager.versions() == QStringList({QStringLiteral("v1.0.0"), QStringLiteral("v2.0.0")}),
           "N11 两个版本都在盘上");
+    check(QDir(root).entryList({QStringLiteral(".staging-*")}, QDir::Dirs | QDir::Hidden).isEmpty(), "N11 不留暂存目录");
 
     check(manager.rollback(&problem), "N11 回滚到上一版", problem);
     check(manager.current().version == QStringLiteral("v1.0.0"), "N11 回滚后当前是 v1");
@@ -559,31 +520,80 @@ void testRoomStore() {
     check(store.history(1).first().roomId == QStringLiteral("room-a"), "N13 历史内容保留");
 }
 
-/// 假后端：只把状态和快照推给 NetworkManager，不碰进程。
+/// 假后端：状态和快照由用例推；端口转发照引擎的方式在本机回环上做真的，并按虚拟 IP 报来源。
 class FakeBackend final : public Network::NetworkBackend {
 public:
-    explicit FakeBackend(QObject *parent = nullptr) : Network::NetworkBackend(parent) {}
+    ~FakeBackend() override { FakeBackend::stop(); }
 
     Network::EngineKind kind() const override { return Network::EngineKind::EasyTier; }
-    Network::BackendCapabilities capabilities() const override {
-        Network::BackendCapabilities capabilities;
-        capabilities.peerList = true;
-        capabilities.relayDetection = true;
-        capabilities.p2pOnlyMode = true;
-        return capabilities;
-    }
     bool start(const Network::RoomConfig &config, QString *) override {
         m_config = config;
         m_running = true;
+        for (const quint16 port : config.allowedTcpPorts) openPorts().insert(port);
         emit stateChanged(Network::RoomState::Starting);
         return true;
     }
     void stop() override {
         m_running = false;
+        qDeleteAll(m_forwards);
+        m_forwards.clear();
+        for (const quint16 port : m_config.allowedTcpPorts) openPorts().remove(port);
         emit stateChanged(Network::RoomState::Stopped);
     }
     Network::NetworkSnapshot snapshot() const override { return m_snapshot; }
     bool processRunning() const override { return m_running; }
+
+    void addPortForward(const Network::PortForwardRule &rule,
+                        std::function<void(bool, const QString &)> done) override {
+        auto *listener = new QTcpServer(this);
+        const quint16 target = portOf(rule.dstAddr);
+        const bool ok = listener->listen(QHostAddress::LocalHost, portOf(rule.bindAddr));
+        QTimer::singleShot(0, this, [done, ok] { done(ok, ok ? QString() : QStringLiteral("bind failed")); });
+        if (!ok) {
+            delete listener;
+            return;
+        }
+        // 引擎每加一条转发，已有转发上的连接都会断。
+        for (QTcpServer *other : std::as_const(m_forwards)) {
+            for (QTcpSocket *socket : other->findChildren<QTcpSocket *>(Qt::FindDirectChildrenOnly)) socket->abort();
+        }
+        m_forwards.insert(rule.bindAddr, listener);
+        QObject::connect(listener, &QTcpServer::newConnection, listener, [this, listener, target] {
+            QTcpSocket *local = listener->nextPendingConnection();
+            if (!openPorts().contains(target)) return;  // 白名单外：连上了也没有应答，和引擎一样
+            auto *remote = new QTcpSocket(local);
+            const QString source =
+                QStringLiteral("%1:%2").arg(m_snapshot.localVirtualIp).arg(local->peerPort());
+            live()[target].append(source);
+            QObject::connect(local, &QObject::destroyed, [target, source] { live()[target].removeOne(source); });
+            QObject::connect(remote, &QTcpSocket::connected, local, [local, remote] { remote->write(local->readAll()); });
+            QObject::connect(local, &QTcpSocket::readyRead, remote, [local, remote] {
+                if (remote->state() == QAbstractSocket::ConnectedState) remote->write(local->readAll());
+            });
+            QObject::connect(remote, &QTcpSocket::readyRead, local, [local, remote] { local->write(remote->readAll()); });
+            QObject::connect(remote, &QTcpSocket::disconnected, local, &QTcpSocket::disconnectFromHost);
+            QObject::connect(local, &QTcpSocket::disconnected, local, &QObject::deleteLater);
+            remote->connectToHost(QHostAddress::LocalHost, target);
+            // 对端引擎没了：连接不会断开，只是再也没有应答。
+            auto *watch = new QTimer(remote);
+            QObject::connect(watch, &QTimer::timeout, remote, [remote, target] {
+                if (!openPorts().contains(target)) remote->disconnect(), remote->abort();
+            });
+            watch->start(20);
+        });
+    }
+    void removePortForward(const Network::PortForwardRule &rule, std::function<void()> done) override {
+        delete m_forwards.take(rule.bindAddr);
+        QTimer::singleShot(0, this, done);
+    }
+    void inboundSources(quint16 port, std::function<void(bool, const QStringList &)> done) override {
+        QTimer::singleShot(0, this, [port, done] { done(true, live().value(port)); });
+    }
+
+    /// 不归任何假引擎管的端口（陶瓦房主那边）也放行。
+    static void allow(const QList<quint16> &ports) {
+        for (const quint16 port : ports) openPorts().insert(port);
+    }
 
     void push(const Network::NetworkSnapshot &snapshot) {
         m_snapshot = snapshot;
@@ -593,10 +603,33 @@ public:
     Network::RoomConfig config() const { return m_config; }
 
 private:
+    static quint16 portOf(const QString &address) { return address.section(QLatin1Char(':'), 1).toUShort(); }
+    /// 全网共用：房主白名单里的端口，以及每个端口上现有连接的来源。
+    static QSet<quint16> &openPorts() {
+        static QSet<quint16> ports;
+        return ports;
+    }
+    static QHash<quint16, QStringList> &live() {
+        static QHash<quint16, QStringList> table;
+        return table;
+    }
+
     bool m_running = false;
     Network::RoomConfig m_config;
     Network::NetworkSnapshot m_snapshot;
+    QHash<QString, QTcpServer *> m_forwards;
 };
+
+template <typename Condition>
+bool waitFor(Condition condition, int timeoutMs) {
+    QElapsedTimer clock;
+    clock.start();
+    while (!condition() && clock.elapsed() < timeoutMs) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(2);
+    }
+    return condition();
+}
 
 void testScaffoldingCode() {
     section("N14. Scaffolding 房间码");
@@ -652,52 +685,240 @@ void testScaffoldingProtocol() {
           "N19 类型与正文");
     check(buffer.isEmpty(), "N19 一帧正好消费完");
 
-    ScaffoldingInfoServer server;
-    check(server.start(QStringLiteral("127.0.0.1"), 0, &problem), "N19 服务器监听", problem);
-    server.setServerPort(25566);
+    Network::SharedRoom room;
+    room.roomName = QStringLiteral("周末\n房间");
+    room.worldName = QStringLiteral("甲");
+    room.game.loader = QStringLiteral("Fabric");
+    room.ready = true;
+    room.members.insert(QStringLiteral("10.144.0.2"), QStringLiteral("Alex"));
+    Network::GuestAccess access = Network::GuestAccess::Closed;
+    Network::SharedRoom decoded;
+    check(ScaffoldingProtocol::decodeRoom(ScaffoldingProtocol::encodeRoom(Network::GuestAccess::Member, room), &access,
+                                          &decoded) &&
+              access == Network::GuestAccess::Member && decoded.complete && decoded.ready &&
+              decoded.roomName == QStringLiteral("周末房间") && decoded.game.loader == QStringLiteral("Fabric") &&
+              decoded.members == room.members,
+          "N19 房间内容往返，控制字符去掉", decoded.roomName);
+    const QByteArray pending = ScaffoldingProtocol::encodeRoom(Network::GuestAccess::Pending, room);
+    check(!pending.contains("Fabric") && !pending.contains("Alex"), "N19 没被接纳的人看不到房间内容");
+    check(!ScaffoldingProtocol::decodeRoom(QByteArrayLiteral("{\"access\":\"???\"}"), &access, &decoded),
+          "N19 认不出的态度被拒");
+}
 
+/// 一个直接连信息服务的 WTFML 房客，machine_id 可以各不相同。
+struct TestGuest {
     ScaffoldingInfoClient client;
-    QEventLoop loop;
-    QTimer guard;
-    guard.setSingleShot(true);
-    guard.start(5000);
-    quint16 resolved = 0;
-    QObject::connect(&client, &ScaffoldingInfoClient::serverPortResolved, &loop,
-                     [&](quint16 value) {
-                         resolved = value;
-                         loop.quit();
-                     });
-    QObject::connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
-    check(client.connectTo(QStringLiteral("127.0.0.1"), server.listeningPort(), QStringLiteral("guest"),
-                           QStringLiteral("machine"), &problem),
-          "N19 客户端发起连接", problem);
-    loop.exec();
-    check(resolved == 25566, "N19 协商出服务端端口", QString::number(resolved));
-    client.stop();
+    QList<Network::GuestAccess> access;
+    Network::SharedRoom room;
+    quint16 port = 0;
 
-    // 房主还没打开世界：先回「未就绪」，打开后房客自己再问到端口，中间不报错。
-    server.setServerPort(0);
-    ScaffoldingInfoClient early;
-    int handshakes = 0;
-    QStringList failures;
-    resolved = 0;
-    QObject::connect(&early, &ScaffoldingInfoClient::handshaken, [&handshakes] { ++handshakes; });
-    QObject::connect(&early, &ScaffoldingInfoClient::failed,
-                     [&failures](const QString &failure, const QString &) { failures << failure; });
-    QObject::connect(&early, &ScaffoldingInfoClient::serverPortResolved,
-                     [&resolved](quint16 value) { resolved = value; });
-    early.connectTo(QStringLiteral("127.0.0.1"), server.listeningPort(), QStringLiteral("guest"),
-                    QStringLiteral("machine"));
-    QElapsedTimer clock;
-    clock.start();
-    while (resolved == 0 && clock.elapsed() < 11000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-        if (clock.elapsed() > 4500) server.setServerPort(25569);  // 至少经过一轮「未就绪」后的重问
+    TestGuest() {
+        QObject::connect(&client, &ScaffoldingInfoClient::accessChanged,
+                         [this](Network::GuestAccess value) { access << value; });
+        QObject::connect(&client, &ScaffoldingInfoClient::roomReceived,
+                         [this](const Network::SharedRoom &value) { room = value; });
+        QObject::connect(&client, &ScaffoldingInfoClient::serverPortResolved, [this](quint16 value) { port = value; });
     }
-    check(handshakes == 1 && failures.isEmpty(), "N19 未就绪不算失败", failures.join(QLatin1Char(',')));
-    check(resolved == 25569, "N19 房主打开世界后拿到端口", QString::number(resolved));
-    early.stop();
+    void join(quint16 serverPort, const QString &name, const QString &machine) {
+        access.clear();
+        port = 0;
+        client.connectTo(QStringLiteral("127.0.0.1"), serverPort, name, machine);
+    }
+    bool is(Network::GuestAccess value) const { return !access.isEmpty() && access.last() == value; }
+};
+
+/// 陶瓦房客：只发标准请求，返回收到的应答帧；被断开时停下。
+QList<std::pair<quint8, QByteArray>> terracotta(quint16 port, const QList<QByteArray> &types, bool *dropped) {
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    waitFor([&] { return socket.state() == QAbstractSocket::ConnectedState; }, 2000);
+    for (const QByteArray &type : types) {
+        socket.write(ScaffoldingProtocol::encodeRequest(
+            type, type == "c:player_ping" ? QByteArrayLiteral("{\"name\":\"Terra\",\"machine_id\":\"t1\",\"vendor\":\"Terracotta\"}")
+                                          : QByteArrayLiteral("x")));
+    }
+    QByteArray buffer;
+    QList<std::pair<quint8, QByteArray>> frames;
+    waitFor([&] {
+        buffer += socket.readAll();
+        quint8 status = 0;
+        QByteArray body;
+        while (ScaffoldingProtocol::takeResponse(buffer, &status, &body)) frames.append({status, body});
+        return frames.size() >= types.size() || socket.state() == QAbstractSocket::UnconnectedState;
+    }, 3000);
+    *dropped = socket.state() == QAbstractSocket::UnconnectedState;
+    return frames;
+}
+
+void testInfoServer() {
+    using Network::GuestAccess;
+    section("N34. 信息服务：认人、满员、踢出、拉黑与陶瓦兼容");
+    QString problem;
+    ScaffoldingInfoServer server;
+    check(server.start(QStringLiteral("127.0.0.1"), &problem), "N34 服务监听", problem);
+    // 用例自己决定连接表里有什么。断开的连接故意一直留着：引擎的表就是这样，不该影响认人。
+    QStringList sources;
+    int sourcePort = 50000;
+    const auto dialFrom = [&](const QString &ip) { sources << QStringLiteral("%1:%2").arg(ip).arg(++sourcePort); };
+    server.setSourceLookup([&sources](quint16, std::function<void(bool, const QStringList &)> done) {
+        QTimer::singleShot(0, [&sources, done] { done(true, sources); });
+    });
+    Network::SharedRoom room;
+    room.hostName = QStringLiteral("房主");
+    room.roomName = QStringLiteral("周末房间");
+    server.setRoom(room);
+    server.setMaxGuests(2);
+    const QString a = QStringLiteral("10.144.0.2"), b = QStringLiteral("10.144.0.3"), c = QStringLiteral("10.144.0.4");
+
+    TestGuest alex, blake, casey;
+    dialFrom(a);
+    alex.join(server.infoPort(), QStringLiteral("Alex"), QStringLiteral("m-a"));
+    check(waitFor([&] { return alex.is(GuestAccess::Member) && alex.room.complete; }, 3000) &&
+              alex.room.hostName == QStringLiteral("房主") && !alex.room.ready,
+          "N34 接纳并拿到房间内容");
+    waitFor([] { return false; }, 1500);
+    check(alex.port == 0, "N34 房主没开世界时不给端口");
+    server.setServerPort(25566);
+    check(waitFor([&] { return alex.port != 0 && alex.room.ready; }, 3000) && alex.port == server.gatePort(),
+          "N34 开了世界后推送并给出中转口，不暴露真实端口");
+    server.setServerPort(25567);
+    room.worldName = QStringLiteral("乙");
+    server.setRoom(room);
+    check(waitFor([&] { return alex.room.worldName == QStringLiteral("乙"); }, 1000) && alex.port == server.gatePort(),
+          "N34 房主换世界：内容即时更新，中转口不变");
+
+    // 两个人同一瞬间连进来，连接表里分不清：只留一条，另一条重连后也能对上。
+    dialFrom(b);
+    dialFrom(c);
+    blake.join(server.infoPort(), QStringLiteral("Blake"), QStringLiteral("m-b"));
+    casey.join(server.infoPort(), QStringLiteral("Casey"), QStringLiteral("m-c"));
+    waitFor([] { return false; }, 700);
+    check(!blake.is(GuestAccess::Member) && !casey.is(GuestAccess::Member) && server.members().size() == 1,
+          "N34 分不清时谁都不放行");
+    sources.removeLast();  // 被断开的那条还没认领，会从表里消失
+    check(waitFor([&] { return server.members().value(b) == QStringLiteral("Blake"); }, 3000), "N34 剩下的对上了人");
+    dialFrom(c);
+    check(waitFor([&] { return casey.is(GuestAccess::Full); }, 6000), "N34 满员的人收到「已满」");
+    check(waitFor([&] { return alex.room.members.value(b) == QStringLiteral("Blake"); }, 1000),
+          "N34 成员表带名字推给其他人");
+
+    server.kick(b);
+    check(waitFor([&] { return blake.is(GuestAccess::Kicked); }, 1000) && !server.members().contains(b),
+          "N34 踢出即时送达");
+    dialFrom(b);
+    blake.join(server.infoPort(), QStringLiteral("Blake"), QStringLiteral("m-b"));
+    check(waitFor([&] { return !blake.access.isEmpty(); }, 3000) && blake.is(GuestAccess::Kicked),
+          "N34 没离开虚拟网就重连：仍是被踢出");
+    server.noteNodes({{a, QStringLiteral("1")}, {b, QStringLiteral("2")}, {c, QStringLiteral("3")}});
+    server.noteNodes({{a, QStringLiteral("1")}, {b, QStringLiteral("22")}, {c, QStringLiteral("3")}});
+    dialFrom(b);
+    blake.join(server.infoPort(), QStringLiteral("Blake"), QStringLiteral("m-b"));
+    check(waitFor([&] { return blake.is(GuestAccess::Member); }, 3000), "N34 离开再进来可以重新加入");
+    server.ban(b);
+    check(waitFor([&] { return blake.is(GuestAccess::Banned); }, 1000), "N34 拉黑即时送达",
+          QStringLiteral("%1 %2").arg(blake.access.size()).arg(blake.access.isEmpty() ? -1 : int(blake.access.last())));
+    dialFrom(c);
+    blake.join(server.infoPort(), QStringLiteral("Blake"), QStringLiteral("m-b"));
+    check(waitFor([&] { return !blake.access.isEmpty(); }, 3000) && blake.is(GuestAccess::Banned),
+          "N34 换了虚拟 IP 也认得出被拉黑的机器");
+    dialFrom(c);
+    casey.join(server.infoPort(), QStringLiteral("Casey"), QStringLiteral("m-c"));
+    check(waitFor([&] { return casey.is(GuestAccess::Member); }, 3000), "N34 别人拿到这个 IP 不受牵连");
+    casey.client.stop();
+    check(waitFor([&] { return server.members().size() == 1; }, 2000), "N34 离开后从成员里去掉");
+
+    // Casey 崩溃：连接还挂着但没有心跳，随后换了虚拟 IP 重来。房间已满，占着名额的是他自己的旧连接。
+    server.noteNodes({{a, QStringLiteral("1")}, {b, QStringLiteral("222")}, {c, QStringLiteral("3")}});
+    QTcpSocket crashed;
+    dialFrom(c);
+    crashed.connectToHost(QHostAddress::LocalHost, server.infoPort());
+    crashed.write(ScaffoldingProtocol::encodeRequest(
+        "c:player_ping", "{\"name\":\"Casey\",\"machine_id\":\"m-c\",\"vendor\":\"WTFML\"}"));
+    check(waitFor([&] { return server.members().size() == 2; }, 2000), "N34 Casey 回来了");
+    TestGuest twin;
+    dialFrom(b);
+    twin.join(server.infoPort(), QStringLiteral("Casey"), QStringLiteral("m-c"));
+    check(waitFor([&] { return twin.is(GuestAccess::Full); }, 2000), "N34 旧连接还活着时，同一个启动器开第二份照样算满员");
+    waitFor([] { return false; }, 3200);  // 超过死连接的 3 秒门槛
+    dialFrom(b);
+    twin.join(server.infoPort(), QStringLiteral("Casey"), QStringLiteral("m-c"));
+    check(waitFor([&] { return twin.is(GuestAccess::Member); }, 2000) &&
+              waitFor([&] { return !server.members().contains(c); }, 2000),
+          "N34 旧连接没了心跳：重连的人进得来，旧的清掉");
+    twin.client.stop();
+    waitFor([&] { return server.members().size() == 1; }, 2000);
+
+    bool dropped = false;
+    dialFrom(c);
+    auto frames = terracotta(server.infoPort(), {"c:ping", "c:protocols", "c:server_port", "c:player_ping",
+                                                 "c:player_profiles_list", "x:unknown"}, &dropped);
+    check(!dropped && frames.size() == 6 && frames.at(0).second == "x" && frames.at(2).first == 0 &&
+              frames.at(5).first == 255,
+          "N34 陶瓦房客走标准流程，不认识的请求回 255", QString::number(frames.size()));
+    check(frames.size() == 6 && frames.at(4).second.contains("Terra") && frames.at(4).second.contains("Alex"),
+          "N34 标准成员表带所有人");
+    waitFor([&] { return server.members().size() == 1; }, 2000);
+    server.setRequireApproval(true);
+    QStringList requests;
+    QObject::connect(&server, &ScaffoldingInfoServer::joinRequestReceived,
+                     [&requests](const QString &id, const QString &name) { requests << id << name; });
+    dialFrom(c);
+    frames = terracotta(server.infoPort(), {"c:ping"}, &dropped);
+    check(dropped && frames.isEmpty() && requests.size() == 2 && requests.at(1).isEmpty(),
+          "N34 陶瓦等批准时直接断开，不回错误状态；申请里没有名字");
+    server.approve(requests.value(0));
+    dialFrom(c);
+    frames = terracotta(server.infoPort(), {"c:ping"}, &dropped);
+    check(!dropped && frames.size() == 1, "N34 批准后陶瓦重试即可进入");
+
     server.stop();
+    check(waitFor([&] { return alex.is(GuestAccess::Closed); }, 1000), "N34 关房即时送达");
+}
+
+/// 陶瓦房主：只实现标准协议，不认识的请求回 255。gamePort 为 0 表示还没开世界。
+void serveTerracotta(QTcpServer *host, const quint16 *gamePort, QList<QByteArray> *seen = nullptr) {
+    host->listen(QHostAddress::LocalHost, 0);
+    QObject::connect(host, &QTcpServer::newConnection, host, [=] {
+        QTcpSocket *socket = host->nextPendingConnection();
+        auto buffer = std::make_shared<QByteArray>();
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [=] {
+            *buffer += socket->readAll();
+            Network::ScaffoldingRequest request;
+            while (ScaffoldingProtocol::takeRequest(*buffer, &request)) {
+                if (seen != nullptr) seen->append(request.type);
+                quint8 status = 0;
+                QByteArray body;
+                if (request.type == "c:ping") body = request.body;
+                else if (request.type == "c:protocols") body = QByteArrayLiteral("c:ping\0c:protocols\0c:server_port\0c:player_ping\0c:player_profiles_list");
+                else if (request.type == "c:player_profiles_list") body = "[{\"name\":\"Terra\",\"kind\":\"HOST\"}]";
+                else if (request.type == "c:server_port" && *gamePort == 0) status = 32;
+                else if (request.type == "c:server_port") body = QByteArray(1, char(*gamePort >> 8)) + char(*gamePort & 0xFF);
+                else if (request.type != "c:player_ping") status = 255;
+                socket->write(ScaffoldingProtocol::encodeResponse(status, body));
+            }
+        });
+    });
+}
+
+void testTerracottaHost() {
+    using Network::GuestAccess;
+    section("N35. 加入陶瓦房主");
+    QTcpServer host;
+    quint16 gamePort = 0;
+    QList<QByteArray> seen;
+    serveTerracotta(&host, &gamePort, &seen);
+    TestGuest guest;
+    guest.join(host.serverPort(), QStringLiteral("Alex"), QStringLiteral("m-a"));
+    check(waitFor([&] { return guest.is(GuestAccess::Member) && !guest.room.hostName.isEmpty(); }, 3000) &&
+              guest.room.hostName == QStringLiteral("Terra") && !guest.room.complete,
+          "N35 房主名来自标准成员表");
+    waitFor([] { return false; }, 1500);
+    check(guest.port == 0 && guest.access.size() == 1, "N35 房主没开世界时继续等，不算失败");
+    gamePort = 25565;
+    check(waitFor([&] { return guest.port == 25565; }, 3000), "N35 开了世界拿到端口");
+    gamePort = 25570;
+    check(waitFor([&] { return guest.port == 25570; }, 7000), "N35 房主换端口能跟上");
+    check(!seen.contains(QByteArrayLiteral("wtfml:room")), "N35 不向陶瓦发扩展请求");
 }
 
 void testServerBridge() {
@@ -905,6 +1126,12 @@ void testLanDiscovery() {
     check(!LanDiscovery::decode(QByteArrayLiteral("garbage"), &world, &problem), "N22 垃圾包被拒");
     check(!problem.isEmpty(), "N22 带原因");
 
+    check(LanDiscovery::isFromBeacon(LanDiscovery::encode(QStringLiteral("a[/MOTD][AD]1[/AD]"), 25565, true)) &&
+              !LanDiscovery::isFromBeacon(packet) &&
+              LanDiscovery::decode(LanDiscovery::encode(QStringLiteral("a[/MOTD][AD]1[/AD]%2"), 25565, true), &world) &&
+              world.port == 25565,
+          "N22 联机房间的广播带标记，世界名改不了端口");
+
     LanWorldListener listener;
     check(listener.start(0, &problem), "N22 监听器启动", problem);
     if (!listener.isListening()) return;
@@ -981,10 +1208,12 @@ struct ControllerFixture {
         return request;
     }
     /// 虚拟网络就绪，peers 是节点表里的其他节点。
-    void networkReady(const QList<Network::PeerInfo> &peers = {}) {
+    void networkReady(const QList<Network::PeerInfo> &peers = {},
+                      const QString &localIp = QStringLiteral("10.144.0.1")) {
         Network::NetworkSnapshot snapshot;
         snapshot.state = peers.isEmpty() ? Network::RoomState::NetworkReady : Network::RoomState::P2pEstablished;
-        snapshot.localVirtualIp = QStringLiteral("10.144.0.1");
+        snapshot.localVirtualIp = localIp;
+        snapshot.localNatType = QStringLiteral("FullCone");
         snapshot.peers = peers;
         fake->push(snapshot);
     }
@@ -1009,17 +1238,6 @@ Network::PeerInfo peerInfo(const QString &ip, const QString &hostname = {}) {
     peer.latencyMs = 18;
     peer.natType = QStringLiteral("PortRestricted");
     return peer;
-}
-
-template <typename Condition>
-bool waitFor(Condition condition, int timeoutMs) {
-    QElapsedTimer clock;
-    clock.start();
-    while (!condition() && clock.elapsed() < timeoutMs) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        QThread::msleep(5);
-    }
-    return condition();
 }
 
 void testSessionController() {
@@ -1064,13 +1282,9 @@ void testSessionController() {
               controller.members().first().name == QStringLiteral("房主"),
           "N24 成员里先有自己");
 
-    f.networkReady({peerInfo(QString(), QStringLiteral("etnode")), peerInfo(QStringLiteral("10.144.0.3")),
-                    peerInfo(QStringLiteral("10.144.0.2"))});
-    const QList<Network::MemberInfo> members = controller.members();
-    check(members.size() == 3, "N24 发现节点不算成员", QString::number(members.size()));
-    check(members.size() == 3 && members.at(1).virtualIp == QStringLiteral("10.144.0.2") &&
-              members.at(1).link == LinkMode::Direct && members.at(1).latencyMs == 18,
-          "N24 成员按虚拟 IP 排好，带连接方式与延迟");
+    f.networkReady({peerInfo(QString(), QStringLiteral("etnode")), peerInfo(QStringLiteral("10.144.0.3"))});
+    check(controller.members().size() == 1, "N24 发现节点和还没进房间的节点都不算成员");
+    check(controller.members().first().natType == QStringLiteral("FullCone"), "N24 自己的 NAT 类型");
 
     check(controller.diagnosticsSummary().contains(QStringLiteral("role=host")), "N24 诊断带角色");
     const QString exportDir = f.dir.filePath("logs");
@@ -1128,8 +1342,8 @@ void testLanSource() {
 
     controller.watchLanWorlds();
     check(controller.state() == SessionState::HostScanning && controller.roomInfo().gamePort == 0 &&
-              f.manager->running() && controller.members().size() == 2,
-          "N32 重新监听回到等待世界，引擎与成员不断开");
+              f.manager->running(),
+          "N32 重新监听回到等待世界，引擎不重启");
     f.lanWorld(QStringLiteral("Steve - 乙"), 50003);
     f.lanWorld(QStringLiteral("Alex - 甲"), 50002);
     check(controller.lanWorlds().size() == 2 && controller.lanWorlds().first().port == 50002,
@@ -1167,89 +1381,327 @@ void testLanSource() {
     check(f.ended == QList<EndReason>{EndReason::GameExited}, "N32 结束原因是游戏已退出");
 }
 
-void testJoinRequests() {
-    section("N33. 入房申请：不进成员列表、批准与过期");
-    ControllerFixture f;
-    auto &controller = *f.controller;
-    QString problem;
-    Network::HostRoomRequest request = ControllerFixture::portRequest();
-    request.accessMode = QStringLiteral("approval");
-    check(controller.createHostRoom(request, &problem), "N33 建房", problem);
-    check(controller.roomInfo().accessMode == QStringLiteral("approval"), "N33 访问方式");
-    const auto first = peerInfo(QStringLiteral("10.144.0.2"));
-    const auto second = peerInfo(QStringLiteral("10.144.0.3"));
-    f.networkReady({first, second});
-    check(controller.joinRequests().size() == 2 && controller.members().size() == 1,
-          "N33 等待批准的人只在申请列表里");
-    if (controller.joinRequests().size() != 2) return;
+/// 一房主一房客，两个真控制器经假引擎的回环转发联调。
+struct Pair {
+    ControllerFixture host, guest;
+    QString guestIp = QStringLiteral("10.144.0.2");
+    QString guestNode = QStringLiteral("node-1");
+    QTcpServer game;  ///< 房主本机的「游戏」：原样回显
+    QList<Network::JoinRequest> requests;
 
-    f.networkReady({first});
-    check(controller.joinRequests().size() == 1 && f.expired == QStringList{second.virtualIp},
-          "N33 对方离开后申请过期", f.expired.join(QLatin1Char(',')));
-    controller.respondJoinRequest(controller.joinRequests().first().id, true);
-    check(controller.joinRequests().isEmpty() && f.expired.size() == 1, "N33 处理后移除，不算过期");
-    f.networkReady({first, second});
-    check(controller.members().size() == 2 && controller.joinRequests().size() == 1, "N33 批准的人进成员列表");
-    controller.respondJoinRequest(second.virtualIp, false);
-    f.networkReady({first, second});
-    check(controller.joinRequests().isEmpty() && controller.members().size() == 2, "N33 拒绝后不反复申请");
+    explicit Pair(const QString &accessMode = QStringLiteral("code"), int maxPlayers = 8) {
+        using Controller = Network::MultiplayerSessionController;
+        serve(&game);
+        QObject::connect(host.controller.get(), &Controller::joinRequestReceived,
+                         [this](const Network::JoinRequest &request) { requests << request; });
+        Network::HostRoomRequest request = ControllerFixture::portRequest(game.serverPort());
+        request.accessMode = accessMode;
+        request.maxPlayers = maxPlayers;
+        request.game.mcVersion = QStringLiteral("1.21.4");
+        request.game.loader = QStringLiteral("Fabric");
+        host.controller->createHostRoom(request);
+        host.networkReady();
+    }
+    static void serve(QTcpServer *server) {
+        server->listen(QHostAddress::LocalHost, 0);
+        QObject::connect(server, &QTcpServer::newConnection, server, [server] {
+            QTcpSocket *socket = server->nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket] { socket->write(socket->readAll()); });
+        });
+    }
+    Network::PeerInfo hostPeer() const {
+        return peerInfo(QStringLiteral("10.144.0.1"),
+                        QStringLiteral("scaffolding-mc-server-%1").arg(host.fake->config().centerPort));
+    }
+    /// 两边引擎互相看见。
+    void link() {
+        Network::PeerInfo peer = peerInfo(guestIp, QStringLiteral("wtfml-guest"));
+        peer.peerId = guestNode;
+        host.networkReady({peer});
+        if (guest.manager->running()) guest.networkReady({hostPeer()}, guestIp);
+    }
+    bool join(const QString &name = QStringLiteral("Alex")) {
+        const bool ok = guest.controller->joinRoom(host.controller->roomInfo().inviteCode, name);
+        link();
+        return ok;
+    }
+    Network::SessionState guestState() const { return guest.controller->state(); }
+    bool guestActive(int timeoutMs = 4000) {
+        return waitFor([this] { return guestState() == Network::SessionState::GuestActive; }, timeoutMs);
+    }
+};
+
+/// 经房客的本机地址连房主的「游戏」，收发 size 字节；连不上或对不上时返回 false。
+bool playThrough(const QString &localAddress, int size) {
+    QTcpSocket client;
+    client.connectToHost(QHostAddress::LocalHost, localAddress.section(QLatin1Char(':'), 1).toUShort());
+    if (!waitFor([&] { return client.state() == QAbstractSocket::ConnectedState; }, 1000)) return false;
+    const QByteArray payload = QByteArray("0123456789abcdef").repeated(size / 16);
+    client.write(payload);
+    QByteArray received;
+    waitFor([&] {
+        received += client.readAll();
+        return received.size() >= payload.size() || client.state() == QAbstractSocket::UnconnectedState;
+    }, 8000);
+    return received == payload;
 }
 
-void testGuestMapping() {
+void testTwoSides() {
     using Network::ConnectStep;
+    using Network::EndReason;
+    using Network::LinkMode;
     using Network::SessionState;
 
-    section("N25. 房客端口映射与引擎重启");
+    section("N25. 房主与房客联调：加入、换世界、重连、关房");
+    Pair pair;
+    auto &host = *pair.host.controller;
+    auto &guest = *pair.guest.controller;
+    int hostChanges = 0;  // 成员数变化次数：进来一次是 1，中途断开重连会更多
+    qsizetype count = 1;
+    QObject::connect(&host, &Network::MultiplayerSessionController::membersUpdated,
+                     [&](const QList<Network::MemberInfo> &members) {
+                         if (std::exchange(count, members.size()) != members.size()) ++hostChanges;
+                     });
+    check(guest.joinRoom(host.roomInfo().inviteCode, QStringLiteral("Alex")), "N25 加入房间");
+    check(guest.state() == SessionState::GuestConnecting && guest.step() == ConnectStep::GuestPrepareEnvironment &&
+              pair.guest.fake->config().noTun && pair.guest.fake->config().allowedTcpPorts.isEmpty(),
+          "N25 房客不向房间开放任何本机端口");
+    pair.guest.networkReady({pair.hostPeer()}, QStringLiteral("10.126.126.1"));
+    waitFor([] { return false; }, 300);
+    check(guest.step() == ConnectStep::GuestConnectHost, "N25 还没换到房间网段时先不连，免得房主认错人");
+    pair.link();
+    check(pair.guestActive(), "N25 已加入");
+    Network::RoomInfo room = guest.roomInfo();
+    check(room.roomName == QStringLiteral("周末房间") && room.hostName == QStringLiteral("房主") &&
+              room.game.mcVersion == QStringLiteral("1.21.4") && room.game.loader == QStringLiteral("Fabric"),
+          "N25 拿到房间名、房主名与游戏信息");
+    check(room.startedAt.isValid() && room.lanAnnounced && room.gamePort == 0 && !room.awaitingApproval &&
+              room.localAddress.startsWith(QStringLiteral("127.0.0.1:")),
+          "N25 本机地址与局域网列表", room.localAddress);
+    check(host.members().size() == 2 && host.members().at(1).name == QStringLiteral("Alex") &&
+              host.members().at(1).link == LinkMode::Direct,
+          "N25 房主看到房客的名字");
+    check(guest.members().size() == 2 && guest.members().at(0).name == QStringLiteral("Alex") &&
+              guest.members().at(1).isHost && guest.members().at(1).name == QStringLiteral("房主"),
+          "N25 房客看到完整成员列表");
+    check(playThrough(room.localAddress, 8 * 1024 * 1024), "N25 8 MB 数据经中转原样往返");
+    check(hostChanges == 1, "N25 加入过程中信息连接没有断过", QString::number(hostChanges));
+
+    QTcpServer secondGame;
+    Pair::serve(&secondGame);
+    check(host.bindManualPort(secondGame.serverPort()) && playThrough(room.localAddress, 1024) &&
+              guest.state() == SessionState::GuestActive && guest.roomInfo().localAddress == room.localAddress,
+          "N25 房主换端口：房客不断开，本机地址不变");
+    pair.game.close();
+    check(playThrough(room.localAddress, 1024), "N25 走的是新端口");
+
+    host.watchLanWorlds();
+    check(waitFor([&] { return !guest.roomInfo().lanAnnounced; }, 1000) && guest.state() == SessionState::GuestActive,
+          "N25 房主回到等待世界：房客留在房间，暂停广播");
+    pair.host.lanWorld(QStringLiteral("Steve - 新世界"), secondGame.serverPort());
+    host.selectLanWorld(secondGame.serverPort());
+    check(waitFor([&] { return guest.roomInfo().lanAnnounced; }, 1000) &&
+              guest.roomInfo().worldName == QStringLiteral("新世界"),
+          "N25 房主换世界：世界名更新，恢复广播", guest.roomInfo().worldName);
+
+    // 房主引擎崩溃：房主重启引擎，信息服务与端口不变，房客自动接上。
+    const quint16 center = pair.host.fake->config().centerPort;
+    host.bindManualPort(secondGame.serverPort());  // 假世界不会持续广播，10 秒后会被当成已关闭
+    host.setReconnectPolicy(5, 30000);  // 由用例决定什么时候恢复
+    pair.host.fake->stop();
+    pair.host.engineFailed();
+    check(host.state() == SessionState::Reconnecting, "N25 房主进入重连");
+    check(waitFor([&] { return guest.state() == SessionState::Reconnecting; }, 15000) &&
+              guest.members().at(1).link == LinkMode::Disconnected,
+          "N25 房客发现房主没了：进入重连，成员显示断开");
+    host.reconnectNow();
+    pair.link();
+    check(pair.host.fake->config().centerPort == center && host.state() == SessionState::HostActive,
+          "N25 房主恢复，端口不变");
+    check(pair.guestActive(8000) && guest.roomInfo().localAddress == room.localAddress &&
+              playThrough(room.localAddress, 1024),
+          "N25 房客自动接上，本机地址不变");
+
+    // 房客自己的引擎崩溃：重启后重新映射到同一个本机端口。
+    pair.guest.fake->stop();
+    pair.guest.engineFailed();
+    check(guest.state() == SessionState::Reconnecting, "N25 房客引擎退出：进入重连");
+    guest.reconnectNow();
+    pair.link();
+    check(pair.guestActive(8000) && guest.roomInfo().localAddress == room.localAddress &&
+              playThrough(room.localAddress, 1024),
+          "N25 房客引擎重启后接上，本机地址不变");
+
+    host.closeRoom();
+    check(waitFor([&] { return guest.state() == SessionState::Ended; }, 1000) &&
+              pair.guest.ended == QList<EndReason>{EndReason::HostClosed} && guest.roomInfo().localAddress.isEmpty(),
+          "N25 房主关房：房客立即结束，原因是房主关闭");
+    check(!pair.host.manager->running(), "N25 关房后房间不再运行");
+}
+
+/// 房主是陶瓦：中转口猜不中，要拿到端口后换转发。
+void testJoinTerracotta() {
+    using Network::SessionState;
+    section("N37. 控制器加入陶瓦房主");
+    QTcpServer game;
+    Pair::serve(&game);
+    quint16 gamePort = game.serverPort();
+    QTcpServer host;
+    serveTerracotta(&host, &gamePort);
+    ControllerFixture f;
+    f.controller->joinRoom(ScaffoldingCode::generate(), QStringLiteral("Alex"));
+    FakeBackend::allow({host.serverPort(), game.serverPort()});
+    f.networkReady({peerInfo(QStringLiteral("10.144.0.1"),
+                             QStringLiteral("scaffolding-mc-server-%1").arg(host.serverPort()))},
+                   QStringLiteral("10.144.0.2"));
+    check(waitFor([&] { return f.controller->state() == SessionState::GuestActive; }, 6000), "N37 已加入");
+    const Network::RoomInfo room = f.controller->roomInfo();
+    check(playThrough(room.localAddress, 1024), "N37 能连到游戏", room.localAddress);
+    waitFor([&] { return !f.controller->roomInfo().hostName.isEmpty(); }, 1000);
+    check(f.controller->roomInfo().hostName == QStringLiteral("Terra") && f.controller->roomInfo().roomName.isEmpty() &&
+              f.controller->roomInfo().lanAnnounced && f.controller->members().size() == 2,
+          "N37 房主名来自标准成员表，其余留空");
+    QTcpServer second;
+    Pair::serve(&second);
+    FakeBackend::allow({second.serverPort()});
+    gamePort = second.serverPort();
+    game.close();
+    check(waitFor([&] { return playThrough(room.localAddress, 16); }, 12000) &&
+              f.controller->state() == SessionState::GuestActive && f.controller->roomInfo().localAddress == room.localAddress,
+          "N37 陶瓦房主换端口：跟到新端口，本机地址不变");
+}
+
+/// 选好本机端口到真正转发之间，端口被别的程序占走。
+void testLocalPortTaken() {
+    using Network::SessionState;
+    section("N38. 本机端口临时被占");
+    Pair pair;
+    auto &guest = *pair.guest.controller;
+    guest.joinRoom(pair.host.controller->roomInfo().inviteCode, QStringLiteral("Alex"));
+    const quint16 chosen = pair.guest.manager->gameLocalPort();
+    QTcpServer other;
+    check(chosen != 0 && other.listen(QHostAddress::LocalHost, chosen), "N38 占掉选好的端口");
+    pair.link();
+    check(pair.guestActive(6000) &&
+              guest.roomInfo().localAddress != QStringLiteral("127.0.0.1:%1").arg(chosen) &&
+              playThrough(guest.roomInfo().localAddress, 1024),
+          "N38 换一个端口照常加入", guest.roomInfo().localAddress);
+}
+
+void testAdmission() {
+    using Network::EndReason;
+    using Network::MultiplayerErrorCode;
+    using Network::SessionState;
+
+    section("N33. 审批、踢出、拉黑与满员");
+    {
+        Pair pair(QStringLiteral("approval"));
+        auto &host = *pair.host.controller;
+        auto &guest = *pair.guest.controller;
+        FakeBackend *engine = pair.host.fake;
+        pair.join();
+        check(waitFor([&] { return pair.requests.size() == 1; }, 3000) &&
+                  pair.requests.first().name == QStringLiteral("Alex") && host.members().size() == 1,
+              "N33 申请带名字，等批准的人不在成员列表里");
+        check(waitFor([&] { return guest.roomInfo().awaitingApproval; }, 1000) &&
+                  guest.state() == SessionState::GuestConnecting && guest.roomInfo().roomName.isEmpty(),
+              "N33 房客知道在等批准，还看不到房间内容");
+        host.respondJoinRequest(pair.requests.first().id, true);
+        check(pair.guestActive() && !guest.roomInfo().awaitingApproval, "N33 批准后立即进入");
+        check(pair.host.expired.isEmpty() && host.joinRequests().isEmpty(), "N33 处理过的申请不算过期");
+
+        QTcpSocket playing;
+        playing.connectToHost(QHostAddress::LocalHost,
+                              guest.roomInfo().localAddress.section(QLatin1Char(':'), 1).toUShort());
+        playing.write("hi");
+        check(waitFor([&] { return playing.bytesAvailable() == 2; }, 2000), "N33 游戏连接已通");
+        host.kickPeer(host.members().value(1).id);
+        check(waitFor([&] { return guest.state() == SessionState::Ended; }, 1000) &&
+                  pair.guest.ended == QList<EndReason>{EndReason::Kicked},
+              "N33 踢出：房客立即结束");
+        check(waitFor([&] { return playing.state() == QAbstractSocket::UnconnectedState; }, 1000) &&
+                  host.members().size() == 1,
+              "N33 踢出时游戏连接也断开");
+
+        // 重新启动引擎的人是新节点；房主再次批准后拉黑。
+        pair.guestNode = QStringLiteral("node-2");
+        pair.join();
+        check(waitFor([&] { return pair.requests.size() == 2; }, 3000), "N33 被踢的人再来要重新申请");
+        host.respondJoinRequest(pair.requests.last().id, true);
+        check(pair.guestActive(), "N33 再次批准");
+        host.banPeer(host.members().value(1).id);
+        check(waitFor([&] { return pair.guest.ended.size() == 2; }, 1000) &&
+                  pair.guest.ended.last() == EndReason::Banned,
+              "N33 拉黑：房客立即结束");
+        pair.guestNode = QStringLiteral("node-3");
+        pair.guestIp = QStringLiteral("10.144.0.7");
+        pair.join();
+        check(waitFor([&] { return guest.state() == SessionState::Error; }, 3000) &&
+                  guest.lastError().code == MultiplayerErrorCode::JoinBanned && pair.requests.size() == 2,
+              "N33 拉黑后换地址再来：直接告知，不再申请");
+        check(pair.host.fake == engine && engine->processRunning(), "N33 批准、踢出、拉黑都没有重启引擎");
+    }
+    {
+        Pair pair(QStringLiteral("approval"));
+        auto &host = *pair.host.controller;
+        auto &guest = *pair.guest.controller;
+        pair.join();
+        waitFor([&] { return pair.requests.size() == 1; }, 3000);
+        host.respondJoinRequest(pair.requests.value(0).id, false);
+        check(waitFor([&] { return guest.state() == SessionState::Error; }, 1000) &&
+                  guest.lastError().code == MultiplayerErrorCode::JoinRejected && !guest.roomInfo().awaitingApproval,
+              "N33 拒绝：房客收到结果");
+        pair.guestNode = QStringLiteral("node-2");
+        guest.retry();
+        pair.link();
+        check(waitFor([&] { return pair.requests.size() == 2; }, 3000), "N33 被拒绝的人重试是一次新申请");
+        guest.resetToIdle();
+        check(waitFor([&] { return !pair.host.expired.isEmpty(); }, 13000) &&
+                  pair.host.expired == QStringList{pair.requests.last().id} && host.joinRequests().isEmpty(),
+              "N33 申请人取消后申请过期");
+    }
+    {
+        Pair pair(QStringLiteral("code"), 2);
+        pair.join();
+        check(pair.guestActive(), "N33 上限 2 人时第一位房客能进");
+        ControllerFixture late;
+        late.controller->joinRoom(pair.host.controller->roomInfo().inviteCode, QStringLiteral("Blake"));
+        Network::PeerInfo one = peerInfo(pair.guestIp), two = peerInfo(QStringLiteral("10.144.0.3"));
+        pair.host.networkReady({one, two});
+        late.networkReady({pair.hostPeer()}, two.virtualIp);
+        check(waitFor([&] { return late.controller->state() == SessionState::Error; }, 5000) &&
+                  late.controller->lastError().code == MultiplayerErrorCode::RoomFull,
+              "N33 满员的人收到「房间已满」");
+        check(pair.guestState() == SessionState::GuestActive, "N33 不影响已在房间里的人");
+    }
+}
+
+void testJoinTimeout() {
+    using Network::MultiplayerErrorCode;
+    using Network::SessionState;
+
+    section("N36. 找不到房主与无法直连");
     ControllerFixture f;
     auto &controller = *f.controller;
-    QString problem;
-    check(controller.joinRoom(ScaffoldingCode::generate(), QStringLiteral("房客"), &problem), "N25 加入房间", problem);
-    check(controller.state() == SessionState::GuestConnecting &&
-              controller.step() == ConnectStep::GuestPrepareEnvironment,
-          "N25 连接中");
-    check(f.fake != nullptr && f.fake->config().portForwards.isEmpty(), "N25 发现房主前没有转发规则");
-    check(f.fake != nullptr && f.fake->config().noTun, "N25 房客用无网卡模式");
-    f.networkReady({peerInfo(QStringLiteral("10.144.0.5"))});
-    check(controller.step() == ConnectStep::GuestConnectHost && controller.state() == SessionState::GuestConnecting,
-          "N25 网络就绪后连接房主，看到别的节点不算已加入");
-    QMetaObject::invokeMethod(f.manager.get(), "guestHostConnected", Qt::DirectConnection);
-    check(controller.step() == ConnectStep::GuestFetchWorld && controller.state() == SessionState::GuestConnecting,
-          "N25 房主有应答后等世界信息");
-
-    // 模拟联机信息协议解出房主虚拟地址与服务端口。
-    const auto resolve = [&f] {
-        return QMetaObject::invokeMethod(f.manager.get(), "guestHostResolved", Qt::DirectConnection,
-                                         Q_ARG(QString, QStringLiteral("10.144.0.3")), Q_ARG(quint16, 25565));
+    const auto expire = [&controller] {
+        QMetaObject::invokeMethod(&controller, "onJoinTimeout", Qt::DirectConnection);
     };
-    check(resolve(), "N25 触发房主地址解析");
-    const Network::RoomInfo room = controller.roomInfo();
-    check(controller.state() == SessionState::GuestActive && room.startedAt.isValid(), "N25 已加入");
-    check(room.localAddress.startsWith(QStringLiteral("127.0.0.1:")), "N25 给出本机映射地址", room.localAddress);
-    check(room.lanAnnounced && room.gamePort == 0, "N25 已进局域网列表");
-    check(f.fake != nullptr && f.fake->config().portForwards.size() == 1, "N25 重启后带上转发规则");
-    if (f.fake != nullptr && f.fake->config().portForwards.size() == 1) {
-        const Network::PortForwardRule rule = f.fake->config().portForwards.first();
-        check(rule.bindAddr == room.localAddress, "N25 转发绑定与映射地址一致", rule.bindAddr);
-        check(rule.dstAddr == QStringLiteral("10.144.0.3:25565"), "N25 转发目标是房主", rule.dstAddr);
-    }
-
-    f.networkReady({peerInfo(QStringLiteral("10.144.0.3"), QStringLiteral("scaffolding-mc-server-30000"))});
-    check(controller.members().size() == 2 && controller.members().at(1).isHost, "N25 认出房主");
-    f.engineFailed();
-    check(controller.state() == SessionState::Reconnecting &&
-              controller.members().at(1).link == Network::LinkMode::Disconnected,
-          "N25 断线后成员显示断开");
-    controller.reconnectNow();
-    check(f.manager->running() && controller.state() == SessionState::Reconnecting, "N25 立即重连，等房主应答");
-    resolve();
-    check(controller.state() == SessionState::GuestActive && controller.roomInfo().localAddress == room.localAddress,
-          "N25 重连后本机地址不变");
-    controller.leaveRoom();
-    check(f.ended == QList<Network::EndReason>{Network::EndReason::LeftBySelf}, "N25 离开");
-    QCoreApplication::processEvents();
-    check(controller.joinRoom(ScaffoldingCode::generate(), QStringLiteral("房客"), &problem) &&
-              f.fake->config().portForwards.isEmpty(),
-          "N25 再加入别的房间不带旧转发规则", problem);
+    controller.joinRoom(ScaffoldingCode::generate(), QStringLiteral("Alex"));
+    f.networkReady({peerInfo(QString(), QStringLiteral("PublicServer"))}, QStringLiteral("10.126.126.1"));
+    expire();
+    check(controller.state() == SessionState::Error && controller.lastError().code == MultiplayerErrorCode::HostNotFound &&
+              controller.lastError().selfNat == QStringLiteral("FullCone") && controller.lastError().hostNat.isEmpty(),
+          "N36 网络里没有房主：报找不到房主");
+    controller.retry();
+    Network::PeerInfo host = peerInfo(QStringLiteral("10.144.0.1"), QStringLiteral("scaffolding-mc-server-1025"));
+    host.state = Network::PeerState::Relay;
+    f.networkReady({host}, QStringLiteral("10.144.0.2"));
+    waitFor([] { return false; }, 200);
+    expire();
+    check(controller.state() == SessionState::Error &&
+              controller.lastError().code == MultiplayerErrorCode::DirectConnectFailed &&
+              controller.lastError().hostNat == QStringLiteral("PortRestricted"),
+          "N36 找到了但没有应答：报无法直连，带双方 NAT");
 }
 
 void testCoreInstall() {
@@ -1390,69 +1842,27 @@ void testProbe() {
     store.save();
 }
 
-void testApprovalFlow() {
-    using Network::ScaffoldingInfoClient;
-    using Network::ScaffoldingInfoServer;
-
-    section("N29. 需房主批准");
-    QTemporaryDir fixture;
-    QString problem;
-    ScaffoldingInfoServer server;
-    check(server.start(QStringLiteral("127.0.0.1"), 0, &problem), "N29 服务器监听", problem);
-    if (!server.isListening()) return;
-    server.setServerPort(25571);
-    server.setRequireApproval(true);
-
-    QString requestId;
-    QString requestAddress;
-    QObject::connect(&server, &ScaffoldingInfoServer::joinRequestReceived, &server,
-                     [&](const QString &id, const QString &address) {
-                         requestId = id;
-                         requestAddress = address;
-                         server.approve(id);
-                     });
-
-    ScaffoldingInfoClient client;
-    quint16 resolved = 0;
-    QObject::connect(&client, &ScaffoldingInfoClient::serverPortResolved,
-                     [&resolved](quint16 port) { resolved = port; });
-    check(client.connectTo(QStringLiteral("127.0.0.1"), server.listeningPort(),
-                           QStringLiteral("guest"), QStringLiteral("machine"), &problem),
-          "N29 房客发起连接", problem);
-
-    QElapsedTimer wait;
-    wait.start();
-    while (resolved == 0 && wait.elapsed() < 12000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
-    }
-    check(!requestId.isEmpty(), "N29 收到入房申请");
-    check(!requestAddress.isEmpty(), "N29 申请带房客地址");
-    check(resolved == 25571, "N29 批准后拿到服务端口", QString::number(resolved));
-    client.stop();
-    server.stop();
-}
-
 void testResetInvite() {
     using Network::SessionState;
 
     section("N31. 房间运行中重置邀请码（换网络）");
-    ControllerFixture f;
-    auto &controller = *f.controller;
+    Pair pair;
+    auto &host = *pair.host.controller;
+    pair.join();
+    check(pair.guestActive(), "N31 房客已加入");
+    const QString oldCode = host.roomInfo().inviteCode;
+    const QString oldNetwork = pair.host.fake->config().networkName;
     QString problem;
-    check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N31 建房", problem);
-    f.networkReady({peerInfo(QStringLiteral("10.144.0.2"))});
-    check(controller.state() == SessionState::HostActive, "N31 房主运行中");
-
-    const QString oldCode = controller.roomInfo().inviteCode;
-    const QString oldNetwork = f.fake->config().networkName;
-    check(controller.resetInviteCode(&problem), "N31 运行中重置邀请码", problem);
-    check(controller.roomInfo().inviteCode != oldCode, "N31 邀请码已更换");
-    check(f.fake->config().networkName != oldNetwork, "N31 网络名已更换");
-    check(controller.members().size() == 1, "N31 已加入的人不再列出");
-    check(controller.state() == SessionState::HostActive, "N31 重置不把会话判成结束");
-    check(f.manager->running(), "N31 换网络后引擎重新拉起");
-    check(f.manager->serverPort() == 25565 && controller.roomInfo().gamePort == 25565, "N31 游戏端口还在");
-    controller.closeRoom();
+    check(host.resetInviteCode(&problem), "N31 运行中重置邀请码", problem);
+    check(host.roomInfo().inviteCode != oldCode && pair.host.fake->config().networkName != oldNetwork,
+          "N31 邀请码与网络名已更换");
+    check(host.members().size() == 1 && host.state() == SessionState::HostActive, "N31 会话不结束，成员清空");
+    check(waitFor([&] { return pair.guestState() == SessionState::Ended; }, 1000), "N31 已加入的人立即断开");
+    check(pair.host.manager->running() && pair.host.manager->serverPort() == pair.game.serverPort(),
+          "N31 新引擎已拉起，游戏端口还在");
+    pair.join();
+    check(pair.guestActive() && pair.guest.controller->roomInfo().roomName == QStringLiteral("周末房间"),
+          "N31 用新邀请码能加入");
 }
 
 void testServerLink() {    section("N18. 服务端端口联动");
@@ -1483,126 +1893,20 @@ void testServerLink() {    section("N18. 服务端端口联动");
 
 }  // namespace
 
-/// 真机冒烟（不跑在 CI）：WTFML_ET_RUNTIME 指向已装 EasyTier 的运行时根时，
-/// 起房主 + 房客两个 NetworkManager，验证房间码、节点发现、信息协议与端口映射。
-void testRealEngineSmoke() {
-    const QString runtimeRoot = qEnvironmentVariable("WTFML_ET_RUNTIME");
-    if (runtimeRoot.isEmpty() || !QDir(runtimeRoot).exists(QStringLiteral("v2.6.4"))) return;
-    section("N99. EasyTier 2.6.4 真机冒烟");
-    QTemporaryDir fixture;
-    check(fixture.isValid(), "N99 夹具目录");
-    NetworkRuntimeManager runtime(runtimeRoot);
-    QString problem;
-    const Network::InstalledRuntime rt = runtime.current(&problem);
-    check(rt.valid, "N99 运行时有效", problem);
-
-    qputenv("WTFML_ET_LISTEN_PORT", qgetenv("WTFML_ET_HOST_PORT").isEmpty()
-                ? QByteArray("11010") : qgetenv("WTFML_ET_HOST_PORT"));
-    Network::NetworkManager host(fixture.filePath("host-rooms"), runtimeRoot);
-    host.setNoTun(true);
-    check(host.load(&problem), "N99 房主房间表", problem);
-    const Network::RoomRecord room = host.createRoom(QStringLiteral("房主"), 8, true, &problem);
-    check(!room.roomId.isEmpty(), "N99 建房", problem);
-    const QString code = host.createInvite(room.roomId, 30, &problem);
-    check(ScaffoldingCode::validate(code, &problem), "N99 生成 U/ 房间码", code);
-    host.setServerPort(25565);
-    check(host.start(room.roomId, &problem), "N99 房主引擎启动", problem);
-    QElapsedTimer clock; clock.start();
-    while (host.snapshot().localVirtualIp.isEmpty() && clock.elapsed() < 25000)
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-    check(!host.snapshot().localVirtualIp.isEmpty(), "N99 房主独自在线也有虚拟 IP",
-          host.snapshot().localVirtualIp);
-
-    // 同机冒烟：房主固定监听 WTFML_ET_LISTEN_PORT（由调用方注入；只对房主生效，
-    // 房客自己取空闲 UDP 端口），房客把 udp://127.0.0.1:<该端口> 当 peer 写进房间。
-    // 不依赖公共节点与公网。
-    Network::NetworkManager guest(fixture.filePath("guest-rooms"), runtimeRoot);
-    guest.setNoTun(true);
-    check(guest.load(&problem), "N99 房客房间表", problem);
-    const QString hostListen = qEnvironmentVariable("WTFML_ET_HOST_PEER", QStringLiteral("udp://127.0.0.1:11010"));
-    guest.setDefaultPeers({hostListen});  // 先设，joinByInvite 才能把节点写进房客房间
-    Network::RoomRecord gr = guest.joinByInvite(code, &problem);
-    check(!gr.roomId.isEmpty(), "N99 房客解析房间码", problem);
-    check(guest.start(gr.roomId, &problem), "N99 房客引擎启动", problem);
-    bool found = false;
-    clock.start();
-    while (!found && clock.elapsed() < 25000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-        for (const Network::PeerInfo &peer : guest.snapshot().peers) {
-            if (peer.hostname.startsWith(QStringLiteral("scaffolding-mc-server-"))) found = true;
-        }
-    }
-    check(found, "N99 房客在节点表里看到房主", guest.snapshot().peers.size() > 0
-                    ? guest.snapshot().peers.first().hostname : QString());
-    bool resolved = false;
-    clock.start();
-    while (!resolved && clock.elapsed() < 15000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-        resolved = guest.serverPort() == 25565 && !guest.joinAddress().isEmpty();
-    }
-    check(resolved, "N99 联机信息协议拿到房主服务端口并经端口转发就绪", guest.joinAddress());
-    host.stop();
-    guest.stop();
-
-    // ---- 需房主批准（无网卡）：未批准的房客被 ACL 拦在虚拟网层，批准后才连上 ----
-    section("N99b. 需房主批准（无网卡 ACL）");
-    QTemporaryDir fixture2;
-    Network::NetworkManager host2(fixture2.filePath("host-rooms"), runtimeRoot);
-    host2.setNoTun(true);
-    host2.setAccessMode(QStringLiteral("approval"));
-    check(host2.load(&problem), "N99b 房主房间表", problem);
-    const Network::RoomRecord room2 = host2.createRoom(QStringLiteral("房主"), 8, true, &problem);
-    const QString code2 = host2.createInvite(room2.roomId, 30, &problem);
-    host2.setServerPort(25565);
-    QStringList requests;
-    QObject::connect(&host2, &Network::NetworkManager::joinRequestReceived,
-                     [&requests](const QString &requestId, const QString &) { requests.append(requestId); });
-    qputenv("WTFML_ET_LISTEN_PORT", qgetenv("WTFML_ET_HOST_PORT").isEmpty()
-                ? QByteArray("11010") : qgetenv("WTFML_ET_HOST_PORT"));
-    check(host2.start(room2.roomId, &problem), "N99b 房主批准模式启动", problem);
-    clock.start();
-    while (host2.snapshot().localVirtualIp.isEmpty() && clock.elapsed() < 20000)
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-    Network::NetworkManager guest2(fixture2.filePath("guest-rooms"), runtimeRoot);
-    guest2.setNoTun(true);
-    guest2.setDefaultPeers({hostListen});
-    Network::RoomRecord gr2 = guest2.joinByInvite(code2, &problem);
-    check(!gr2.roomId.isEmpty() && guest2.start(gr2.roomId, &problem), "N99b 房客启动", problem);
-    clock.start();
-    while (requests.isEmpty() && clock.elapsed() < 25000)
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-    check(!requests.isEmpty(), "N99b 房主收到入房申请（按虚拟 IP）", requests.join(QLatin1Char(',')));
-    bool joinedBeforeApprove = false;
-    clock.start();
-    while (clock.elapsed() < 4000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-        if (guest2.serverPort() == 25565 && !guest2.joinAddress().isEmpty()) joinedBeforeApprove = true;
-    }
-    check(!joinedBeforeApprove, "N99b 未批准时房客拿不到房主端口（被拦在虚拟网层）", guest2.joinAddress());
-    if (!requests.isEmpty()) host2.respondJoinRequest(requests.first(), true);
-    bool joinedAfterApprove = false;
-    clock.start();
-    while (!joinedAfterApprove && clock.elapsed() < 25000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-        joinedAfterApprove = guest2.serverPort() == 25565 && !guest2.joinAddress().isEmpty();
-    }
-    check(joinedAfterApprove, "N99b 批准后房客拿到端口", guest2.joinAddress());
-    host2.stop();
-    guest2.stop();
-}
-
 void runNetworkTests() {
     testStateMachine();
     testDerive();
     testSecurityPolicy();
     testMasking();
     testPeerParsing();
-    testPeerJson();
-    testRpcMapping();
+    testDiscoveryNodeParsing();
+    testProxyParsing();
     testRuntimeManager();
     testRoomStore();
     testScaffoldingCode();
     testScaffoldingProtocol();
+    testInfoServer();
+    testTerracottaHost();
     testServerBridge();
     testManager();
     testSessionState();
@@ -1611,13 +1915,14 @@ void runNetworkTests() {
     testSessionController();
     testResetInvite();
     testLanSource();
-    testJoinRequests();
-    testGuestMapping();
+    testTwoSides();
+    testJoinTerracotta();
+    testLocalPortTaken();
+    testAdmission();
+    testJoinTimeout();
     testCoreInstall();
     testReconnectAndRetry();
     testProbe();
-    testApprovalFlow();
     testServerLink();
     testReviewFixes();
-    testRealEngineSmoke();
 }
