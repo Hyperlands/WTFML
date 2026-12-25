@@ -1124,8 +1124,6 @@ QPair<QString, QString> MultiplayerPage::errorText(const Network::SessionError &
     case Code::CoreChecksumMismatch: return {tr("联机组件校验失败"), tr("组件文件不完整或版本不符，重新安装后重试。")};
     case Code::CoreStartFailed:
         return {tr("联机组件启动失败"), tr("组件可能损坏或被安全软件拦截。重新安装组件，或将其加入安全软件的信任列表。")};
-    case Code::InvalidInviteCode: return {tr("邀请码无效"), tr("邀请码格式不正确，核对后重新加入。")};
-    case Code::RoomNotFound: return {tr("未找到房间"), tr("房间已关闭或邀请码已重置，向房主获取新的邀请码。")};
     case Code::RoomFull: return {tr("房间人数已满"), tr("有成员离开后重试。")};
     case Code::JoinRejected: return {tr("加入申请被拒绝"), tr("房主拒绝了本次申请，与房主确认后重试。")};
     case Code::JoinBanned: return {tr("已被房主拉黑"), tr("本次房间关闭前无法再次加入。")};
@@ -1137,9 +1135,6 @@ QPair<QString, QString> MultiplayerPage::errorText(const Network::SessionError &
         return {tr("无法接入联机网络"), tr("发现节点没有响应。检查网络连接，或在联机设置中更换发现节点。")};
     case Code::PortInUse:
         return {tr("本机端口被占用"), tr("关闭占用端口的程序，或在联机设置中更换本地端口范围。")};
-    case Code::PortUnreachable: return {tr("共享的端口无法访问"), tr("世界或服务端未在运行，启动后重试。")};
-    case Code::VirtualNicFailed: return {tr("联机网络初始化失败"), tr("关闭其他联机或代理软件后重试。")};
-    case Code::GameLanLost: return {tr("局域网世界已关闭"), tr("在游戏中重新对局域网开放后重试。")};
     case Code::None:
     case Code::Unknown: break;
     }
@@ -1171,12 +1166,14 @@ void MultiplayerPage::setEnded(Network::EndReason reason, bool serverStopped, in
     case Network::EndReason::HostClosedBySelf: title = serverStopped ? tr("本地服务端已停止") : tr("房间已关闭"); break;
     case Network::EndReason::LeftBySelf: title = tr("已离开房间"); break;
     case Network::EndReason::HostClosed: title = tr("房主已关闭房间"); break;
+    case Network::EndReason::InviteReset: title = tr("邀请码已重置"); break;
     case Network::EndReason::Kicked: title = tr("已被房主踢出"); break;
     case Network::EndReason::Banned: title = tr("已被房主拉黑"); break;
     case Network::EndReason::GameExited: title = tr("局域网世界已关闭"); break;
     }
     m_endedTitle->setText(title);
     QStringList facts;
+    if (reason == Network::EndReason::InviteReset) facts << tr("需凭新邀请码加入");
     if (serverStopped || reason == Network::EndReason::GameExited) facts << tr("房间已自动关闭");
     if (durationSec > 0) facts << tr("联机时长 %1").arg(durationText(durationSec));
     if (peakMembers > 1) facts << tr("最多 %1 人同时在线").arg(peakMembers);

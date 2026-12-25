@@ -450,6 +450,12 @@ int UiMultiplayerCheck(QApplication &) {
                   textOf(page, "multiplayerEndedText").contains(QStringLiteral("01:02:05")) &&
                   textOf(page, "multiplayerEndedText").contains(QStringLiteral("4 人")),
               "结束：服务端停止的原因、时长和最多人数", textOf(page, "multiplayerEndedText"));
+        page.setEnded(EndReason::InviteReset, false, 3725, 4);
+        check(textOf(page, "multiplayerEndedTitle") == QStringLiteral("邀请码已重置") &&
+                  textOf(page, "multiplayerEndedText").startsWith(QStringLiteral("需凭新邀请码加入")) &&
+                  textOf(page, "multiplayerEndedText").contains(QStringLiteral("01:02:05")) &&
+                  textOf(page, "multiplayerEndedText").contains(QStringLiteral("4 人")),
+              "结束：邀请码已重置的标题与说明，后面接时长和最多人数", textOf(page, "multiplayerEndedText"));
         page.setEnded(EndReason::Kicked, false, 0, 0);
         check(textOf(page, "multiplayerEndedTitle") == QStringLiteral("已被房主踢出") && !shown(page, "multiplayerEndedText"),
               "结束：没有时长和人数时整行不显示");

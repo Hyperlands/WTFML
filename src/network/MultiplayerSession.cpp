@@ -86,8 +86,6 @@ QString SessionStateMachine::errorKey(MultiplayerErrorCode code) {
     case MultiplayerErrorCode::CoreNotFound: return QStringLiteral("CORE_NOT_FOUND");
     case MultiplayerErrorCode::CoreChecksumMismatch: return QStringLiteral("CORE_CHECKSUM_MISMATCH");
     case MultiplayerErrorCode::CoreStartFailed: return QStringLiteral("CORE_START_FAILED");
-    case MultiplayerErrorCode::InvalidInviteCode: return QStringLiteral("INVALID_INVITE_CODE");
-    case MultiplayerErrorCode::RoomNotFound: return QStringLiteral("ROOM_NOT_FOUND");
     case MultiplayerErrorCode::RoomFull: return QStringLiteral("ROOM_FULL");
     case MultiplayerErrorCode::JoinRejected: return QStringLiteral("JOIN_REJECTED");
     case MultiplayerErrorCode::JoinBanned: return QStringLiteral("JOIN_BANNED");
@@ -96,9 +94,6 @@ QString SessionStateMachine::errorKey(MultiplayerErrorCode code) {
     case MultiplayerErrorCode::HandshakeTimeout: return QStringLiteral("HANDSHAKE_TIMEOUT");
     case MultiplayerErrorCode::RelayUnreachable: return QStringLiteral("RELAY_UNREACHABLE");
     case MultiplayerErrorCode::PortInUse: return QStringLiteral("PORT_IN_USE");
-    case MultiplayerErrorCode::PortUnreachable: return QStringLiteral("PORT_UNREACHABLE");
-    case MultiplayerErrorCode::VirtualNicFailed: return QStringLiteral("VIRTUAL_NIC_FAILED");
-    case MultiplayerErrorCode::GameLanLost: return QStringLiteral("GAME_LAN_LOST");
     case MultiplayerErrorCode::Unknown: return QStringLiteral("UNKNOWN");
     }
     return QStringLiteral("NONE");

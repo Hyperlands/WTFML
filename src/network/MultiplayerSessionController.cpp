@@ -423,7 +423,7 @@ bool MultiplayerSessionController::createHostRoom(const HostRoomRequest &request
     QString reason;
     const QScopedValueRollback guard(m_startingEngine, true);
     if (!m_manager->start(m_roomId, &reason)) {
-        raiseError(classify(reason), QStringLiteral("create"), reason);
+        raiseError(engineFailureCode(), QStringLiteral("create"), reason);
     }
     return true;
 }
@@ -567,12 +567,17 @@ bool MultiplayerSessionController::resetInviteCode(QString *problem) {
     // U/ 码就是网络名 + 密钥，换码等于换网络：重启引擎，旧码立刻失效，已连成员断开。
     const QScopedValueRollback guard(m_startingEngine, true);
     m_networkUp = false;
-    m_manager->stop();
+    m_manager->stop(GuestAccess::Reset);
     QString reason;
     const QString code = m_manager->resetInvite(m_roomId, &reason);
     m_manager->setServerPort(m_room.hostReady ? m_room.gamePort : 0);  // stop() 会清掉端口
-    if (code.isEmpty() || !m_manager->start(m_roomId, &reason)) {
-        raiseError(classify(reason), QStringLiteral("reset"),
+    if (code.isEmpty()) {
+        raiseError(MultiplayerErrorCode::Unknown, QStringLiteral("reset"),
+                   reason.isEmpty() ? tr("重置邀请码失败") : reason);
+        return true;
+    }
+    if (!m_manager->start(m_roomId, &reason)) {
+        raiseError(engineFailureCode(), QStringLiteral("reset"),
                    reason.isEmpty() ? tr("重置邀请码失败") : reason);
         return true;
     }
@@ -655,7 +660,7 @@ bool MultiplayerSessionController::joinRoom(const QString &inviteCode, const QSt
     QString reason;
     const QScopedValueRollback guard(m_startingEngine, true);
     if (!m_manager->start(m_roomId, &reason)) {
-        raiseError(classify(reason), QStringLiteral("join"), reason);
+        raiseError(engineFailureCode(), QStringLiteral("join"), reason);
     }
     return true;
 }
@@ -713,6 +718,9 @@ void MultiplayerSessionController::onGuestAccess(GuestAccess access) {
     case GuestAccess::Closed:
         endSession(EndReason::HostClosed);
         return;
+    case GuestAccess::Reset:
+        endSession(EndReason::InviteReset);
+        return;
     }
 }
 
@@ -758,7 +766,7 @@ void MultiplayerSessionController::onGuestHostLost() {
     } else if (!m_reconnectTimer->isActive()) {
         // 重连中应答过一次（在等批准或等世界）又断了：接着重连。
         setAwaitingApproval(false);
-        reconnectAttemptFailed(tr("与房主的连接中断"));
+        reconnectAttemptFailed(tr("与房主的连接中断"), MultiplayerErrorCode::HandshakeTimeout);
     }
 }
 
@@ -933,13 +941,13 @@ void MultiplayerSessionController::onManagerFailed(const QString &reason) {
     m_networkUp = false;
     switch (state()) {
     case SessionState::HostPreparing:
-        raiseError(classify(reason), QStringLiteral("create"), reason);
+        raiseError(engineFailureCode(), QStringLiteral("create"), reason);
         break;
     case SessionState::GuestConnecting:
-        raiseError(classify(reason), QStringLiteral("join"), reason);
+        raiseError(engineFailureCode(), QStringLiteral("join"), reason);
         break;
     case SessionState::Reconnecting:
-        if (m_reconnectWaiting) reconnectAttemptFailed(reason);
+        if (m_reconnectWaiting) reconnectAttemptFailed(reason, engineFailureCode());
         break;
     default:
         startReconnect(reason);
@@ -975,14 +983,10 @@ void MultiplayerSessionController::scheduleReconnect(const QString &reason) {
     emit reconnectProgress(m_reconnectAttempt, m_maxReconnect, delay, reason);
 }
 
-void MultiplayerSessionController::reconnectAttemptFailed(const QString &reason) {
+void MultiplayerSessionController::reconnectAttemptFailed(const QString &reason, MultiplayerErrorCode code) {
     m_reconnectWaiting = false;
     if (m_reconnectAttempt >= m_maxReconnect) {
-        const MultiplayerErrorCode code = classify(reason);
-        raiseError(code == MultiplayerErrorCode::Unknown && m_room.role == SessionRole::Guest
-                       ? MultiplayerErrorCode::HandshakeTimeout
-                       : code,
-                   QStringLiteral("reconnect"), reason);
+        raiseError(code, QStringLiteral("reconnect"), reason);
         return;
     }
     scheduleReconnect(reason);
@@ -1004,7 +1008,7 @@ void MultiplayerSessionController::tryReconnect() {
         ok = m_manager->restart(&reason) || m_manager->start(m_roomId, &reason);
     }
     if (!ok) {
-        reconnectAttemptFailed(reason.isEmpty() ? tr("重连失败") : reason);
+        reconnectAttemptFailed(reason.isEmpty() ? tr("重连失败") : reason, engineFailureCode());
         return;
     }
     m_reconnectWaiting = true;
@@ -1019,8 +1023,13 @@ void MultiplayerSessionController::stopReconnect() {
 
 void MultiplayerSessionController::onReconnectTimeout() {
     if (state() != SessionState::Reconnecting) return;
-    if (m_reconnectWaiting) reconnectAttemptFailed(tr("重新连接超时"));
-    else tryReconnect();
+    if (m_reconnectWaiting) {
+        reconnectAttemptFailed(tr("重新连接超时"),
+                               m_room.role == SessionRole::Guest ? MultiplayerErrorCode::HandshakeTimeout
+                                                                 : MultiplayerErrorCode::RelayUnreachable);
+    } else {
+        tryReconnect();
+    }
 }
 
 void MultiplayerSessionController::reconnectNow() {
@@ -1118,20 +1127,9 @@ QString MultiplayerSessionController::masked(const QString &text) const {
     return result;
 }
 
-MultiplayerErrorCode MultiplayerSessionController::classify(const QString &text) const {
-    // 排在前面：原因里带着「找不到」「超时」，说的是组件不是房主。
-    if (text.contains(QStringLiteral("EasyTier 程序"))) return MultiplayerErrorCode::CoreNotFound;  // i18n-ignore 内部归类关键字
-    if (text.contains(QStringLiteral("引擎启动超时")) || text.contains(QStringLiteral("程序无法启动")))  // i18n-ignore 内部归类关键字
-        return MultiplayerErrorCode::CoreStartFailed;
-    if (text.contains(QStringLiteral("超时"))) return MultiplayerErrorCode::HandshakeTimeout;  // i18n-ignore 内部归类关键字
-    if (text.contains(QStringLiteral("直连"))) return MultiplayerErrorCode::DirectConnectFailed;  // i18n-ignore 内部归类关键字
-    if (text.contains(QStringLiteral("找不到")) || text.contains(QStringLiteral("未找到")) ||  // i18n-ignore 内部归类关键字
-        text.contains(QStringLiteral("没有找到")))  // i18n-ignore 内部归类关键字
-        return MultiplayerErrorCode::HostNotFound;
-    if (text.contains(QStringLiteral("网卡")) || text.contains(QStringLiteral("权限")))  // i18n-ignore 内部归类关键字
-        return MultiplayerErrorCode::VirtualNicFailed;
-    if (text.contains(QStringLiteral("端口"))) return MultiplayerErrorCode::PortInUse;  // i18n-ignore 内部归类关键字
-    return MultiplayerErrorCode::Unknown;
+MultiplayerErrorCode MultiplayerSessionController::engineFailureCode() const {
+    return checkCoreStatus().installed ? MultiplayerErrorCode::CoreStartFailed
+                                       : MultiplayerErrorCode::CoreNotFound;
 }
 
 bool MultiplayerSessionController::exportLogs(const QString &directory, QString *problem) {

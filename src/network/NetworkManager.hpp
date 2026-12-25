@@ -86,8 +86,9 @@ public:
     QList<RoomHistoryEntry> history(int limit = 50) const;
 
     bool start(const QString &roomId, QString *problem = nullptr);
-    /// 结束房间，立即返回。房主会通知房客「房间已关闭」；引擎在后台多留 1 秒，把告别送出去再结束。
-    void stop();
+    /// 结束房间，立即返回。房主会通知房客离开的原因（默认房间已关闭，重置邀请码时是重置）；引擎在
+    /// 后台多留 1 秒，把告别送出去再结束。
+    void stop(GuestAccess farewell = GuestAccess::Closed);
     /// 立刻结束还在后台告别的引擎（要替换组件文件时用）。
     void finishRetiring() { m_retired.clear(); }
 

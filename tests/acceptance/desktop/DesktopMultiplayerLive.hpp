@@ -385,9 +385,13 @@ inline void guestScript(Live &t) {
     t.shot(QStringLiteral("e2-recovered"));
     t.tell(QStringLiteral("recovered"));
 
-    const auto ended = [&](const QString &title, const QString &shot) {
+    const auto ended = [&](const QString &title, const QString &shot, const QString &notes = QString()) {
         t.waitFor([&] { return t.state() == SessionState::Ended; }, 60, QStringLiteral("会话结束"));
         t.check(t.text("multiplayerEndedTitle") == title, QStringLiteral("结束原因"), t.text("multiplayerEndedTitle"));
+        if (!notes.isEmpty()) {
+            t.check(t.text("multiplayerEndedText").contains(notes), QStringLiteral("结束说明"),
+                    t.text("multiplayerEndedText"));
+        }
         t.shot(shot);
         t.press("multiplayerEndedBack");
         Live::idle(300);
@@ -410,7 +414,7 @@ inline void guestScript(Live &t) {
     t.press("multiplayerJoin");
     active(QStringLiteral("加入第二个房间"));
     t.tell(QStringLiteral("active2"));
-    ended(MultiplayerPage::tr("房主已关闭房间"), QStringLiteral("f2-reset"));
+    ended(MultiplayerPage::tr("邀请码已重置"), QStringLiteral("f2-reset"), MultiplayerPage::tr("需凭新邀请码加入"));
     paste(t, t.hear(QStringLiteral("code3"), 120));
     t.press("multiplayerJoin");
     active(QStringLiteral("凭新邀请码加入"));

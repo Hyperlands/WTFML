@@ -248,12 +248,13 @@ private:
     void setHostReady(bool ready);
     void raiseError(MultiplayerErrorCode code, const QString &stage, const QString &message,
                     const QString &rawDetail = QString());
-    MultiplayerErrorCode classify(const QString &text) const;
+    /// 引擎起不来或中途退出：组件文件不在是 CoreNotFound，在而启动失败是 CoreStartFailed。
+    MultiplayerErrorCode engineFailureCode() const;
     void endSession(EndReason reason);
 
     void startReconnect(const QString &reason);
     void scheduleReconnect(const QString &reason);
-    void reconnectAttemptFailed(const QString &reason);
+    void reconnectAttemptFailed(const QString &reason, MultiplayerErrorCode code);
     void tryReconnect();
     void stopReconnect();
 

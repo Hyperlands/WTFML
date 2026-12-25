@@ -61,7 +61,7 @@ const QList<std::pair<GuestAccess, QString>> &accessKeys() {
         {GuestAccess::Member, QStringLiteral("member")},     {GuestAccess::Pending, QStringLiteral("pending")},
         {GuestAccess::Rejected, QStringLiteral("rejected")}, {GuestAccess::Full, QStringLiteral("full")},
         {GuestAccess::Kicked, QStringLiteral("kicked")},     {GuestAccess::Banned, QStringLiteral("banned")},
-        {GuestAccess::Closed, QStringLiteral("closed")},
+        {GuestAccess::Closed, QStringLiteral("closed")},     {GuestAccess::Reset, QStringLiteral("reset")},
     };
     return keys;
 }
@@ -260,7 +260,7 @@ bool ScaffoldingInfoServer::start(const QString &bindAddress, QString *problem) 
     return true;
 }
 
-void ScaffoldingInfoServer::stop() {
+void ScaffoldingInfoServer::stop(GuestAccess farewell) {
     m_housekeeping->stop();
     m_info->close();
     m_gate->close();
@@ -274,7 +274,7 @@ void ScaffoldingInfoServer::stop() {
         session.socket->disconnect(this);
         if (session.subscribed && !isFinal(session.access)) {
             session.socket->write(ScaffoldingProtocol::encodeResponse(
-                ScaffoldingProtocol::kStatusPush, ScaffoldingProtocol::encodeRoom(GuestAccess::Closed, {})));
+                ScaffoldingProtocol::kStatusPush, ScaffoldingProtocol::encodeRoom(farewell, {})));
             session.socket->flush();
         }
         dismiss(session.socket);

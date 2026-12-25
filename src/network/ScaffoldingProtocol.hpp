@@ -49,7 +49,7 @@ struct ScaffoldingRequest {
     QByteArray body;
 };
 
-/// 房主对一个来访者的态度。Rejected 起是终态：告诉对方后就断开。
+/// 房主对一个来访者的态度。除 Member 与 Pending 外都是终态：告诉对方后就断开。
 enum class GuestAccess {
     Member,
     Pending,   ///< 等房主批准
@@ -58,6 +58,7 @@ enum class GuestAccess {
     Kicked,
     Banned,
     Closed,    ///< 房主关闭了房间
+    Reset,     ///< 房主重置了邀请码
 };
 
 /// 房主带给房客的房间内容。
@@ -111,8 +112,9 @@ public:
     /// 信息服务和游戏中转口都起在 bindAddress 上。信息口由系统分配，中转口固定是信息口 + 1：
     /// WTFML 房客据此在连接之前就把两条转发都建好（引擎每加一条转发，已有的连接都会断）。
     bool start(const QString &bindAddress, QString *problem = nullptr);
-    /// 通知所有 WTFML 房客房间已关闭，然后停止服务。数据已交给系统发送，引擎要再留一小会儿才送得到。
-    void stop();
+    /// 通知所有 WTFML 房客离开的原因（默认房间已关闭），然后停止服务。数据已交给系统发送，引擎要再
+    /// 留一小会儿才送得到。
+    void stop(GuestAccess farewell = GuestAccess::Closed);
     quint16 infoPort() const;
     quint16 gatePort() const;
 

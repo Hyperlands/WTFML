@@ -703,6 +703,10 @@ void testScaffoldingProtocol() {
     check(!pending.contains("Fabric") && !pending.contains("Alex"), "N19 没被接纳的人看不到房间内容");
     check(!ScaffoldingProtocol::decodeRoom(QByteArrayLiteral("{\"access\":\"???\"}"), &access, &decoded),
           "N19 认不出的态度被拒");
+    const QByteArray reset = ScaffoldingProtocol::encodeRoom(Network::GuestAccess::Reset, room);
+    check(reset.contains("\"access\":\"reset\"") && ScaffoldingProtocol::decodeRoom(reset, &access, &decoded) &&
+              access == Network::GuestAccess::Reset && decoded.roomName.isEmpty() && decoded.members.isEmpty(),
+          "N19 重置邀请码的态度能编码与解码，不带房间内容");
 }
 
 /// 一个直接连信息服务的 WTFML 房客，machine_id 可以各不相同。
@@ -1876,7 +1880,117 @@ void testProbe() {
     store.save();
 }
 
+void testEngineFailureCodes() {
+    using Network::MultiplayerErrorCode;
+    using Network::SessionState;
+
+    section("N39. 引擎失败与重置邀请码的错误码");
+    {
+        ControllerFixture f;
+        auto &controller = *f.controller;
+        QString problem;
+        check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N39 房主建房", problem);
+        f.engineFailed();
+        check(controller.state() == SessionState::Error &&
+                  controller.lastError().code == MultiplayerErrorCode::CoreStartFailed &&
+                  controller.lastError().stage == QStringLiteral("create") &&
+                  controller.lastError().message == QStringLiteral("引擎退出"),
+              "N39 准备期间引擎退出：组件在时报启动失败，原因照旧");
+    }
+    {
+        ControllerFixture f;
+        auto &controller = *f.controller;
+        QString problem;
+        check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N39 房主建房", problem);
+        const QString core = f.runtime->current().coreBinary;
+        check(!core.isEmpty() && QFile::remove(core) && QDir(QFileInfo(core).absolutePath()).exists() &&
+                  f.runtime->installed().isEmpty() && !controller.checkCoreStatus().installed,
+              "N39 程序文件被删、只剩目录时组件算没装", core);
+        f.engineFailed();
+        check(controller.state() == SessionState::Error &&
+                  controller.lastError().code == MultiplayerErrorCode::CoreNotFound &&
+                  controller.lastError().stage == QStringLiteral("create"),
+              "N39 组件文件缺失时报找不到组件");
+    }
+    {
+        ControllerFixture f;
+        auto &controller = *f.controller;
+        check(controller.joinRoom(ScaffoldingCode::generate(), QStringLiteral("Alex")), "N39 房客加入");
+        f.engineFailed();
+        check(controller.state() == SessionState::Error &&
+                  controller.lastError().code == MultiplayerErrorCode::CoreStartFailed &&
+                  controller.lastError().stage == QStringLiteral("join"),
+              "N39 房客连接期间引擎退出：组件在时报启动失败");
+    }
+    {
+        ControllerFixture f;
+        auto &controller = *f.controller;
+        controller.setReconnectPolicy(1, 30000);
+        QString problem;
+        check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N39 房主建房", problem);
+        f.networkReady();
+        f.engineFailed();
+        check(controller.state() == SessionState::Reconnecting, "N39 房主进入重连");
+        QMetaObject::invokeMethod(&controller, "onReconnectTimeout", Qt::DirectConnection);  // 发起重连
+        QMetaObject::invokeMethod(&controller, "onReconnectTimeout", Qt::DirectConnection);  // 等超时
+        check(controller.state() == SessionState::Error &&
+                  controller.lastError().code == MultiplayerErrorCode::RelayUnreachable &&
+                  controller.lastError().stage == QStringLiteral("reconnect") &&
+                  !controller.lastError().message.isEmpty(),
+              "N39 房主重连次数用完且最后一次是等待超时：无法接入联机网络");
+    }
+    {
+        Pair pair;
+        auto &guest = *pair.guest.controller;
+        guest.setReconnectPolicy(1, 30000);
+        pair.join();
+        check(pair.guestActive(), "N39 房客已加入");
+        pair.guest.fake->stop();
+        pair.guest.engineFailed();
+        check(guest.state() == SessionState::Reconnecting, "N39 房客进入重连");
+        QMetaObject::invokeMethod(&guest, "onReconnectTimeout", Qt::DirectConnection);  // 发起重连
+        QMetaObject::invokeMethod(&guest, "onReconnectTimeout", Qt::DirectConnection);  // 等超时
+        check(guest.state() == SessionState::Error &&
+                  guest.lastError().code == MultiplayerErrorCode::HandshakeTimeout &&
+                  guest.lastError().stage == QStringLiteral("reconnect"),
+              "N39 房客重连次数用完且最后一次是等待超时：连接超时");
+    }
+    {
+        ControllerFixture f;
+        auto &controller = *f.controller;
+        QString problem;
+        check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N39 房主建房", problem);
+        f.networkReady();
+        const QString rooms = f.dir.filePath("rooms");
+        QDir(rooms).removeRecursively();
+        QFile blocker(rooms);
+        check(blocker.open(QIODevice::WriteOnly) && blocker.write("x") == 1, "N39 占住房间表目录");
+        blocker.close();
+        check(controller.resetInviteCode(&problem), "N39 重置邀请码", problem);
+        check(controller.state() == SessionState::Error &&
+                  controller.lastError().code == MultiplayerErrorCode::Unknown &&
+                  controller.lastError().stage == QStringLiteral("reset") &&
+                  !controller.lastError().message.isEmpty(),
+              "N39 换码写盘失败：未知错误");
+    }
+    {
+        ControllerFixture f;
+        auto &controller = *f.controller;
+        QString problem;
+        check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N39 房主建房", problem);
+        f.networkReady();
+        const QString core = f.runtime->current().coreBinary;
+        check(!core.isEmpty() && QFile::remove(core), "N39 删掉组件程序文件", core);
+        check(controller.resetInviteCode(&problem), "N39 重置邀请码", problem);
+        check(controller.state() == SessionState::Error &&
+                  controller.lastError().code == MultiplayerErrorCode::CoreNotFound &&
+                  controller.lastError().stage == QStringLiteral("reset"),
+              "N39 换码成功但引擎起不来：找不到组件");
+    }
+}
+
 void testResetInvite() {
+    using Network::EndReason;
     using Network::SessionState;
 
     section("N31. 房间运行中重置邀请码（换网络）");
@@ -1891,12 +2005,36 @@ void testResetInvite() {
     check(host.roomInfo().inviteCode != oldCode && pair.host.fake->config().networkName != oldNetwork,
           "N31 邀请码与网络名已更换");
     check(host.members().size() == 1 && host.state() == SessionState::HostActive, "N31 会话不结束，成员清空");
-    check(waitFor([&] { return pair.guestState() == SessionState::Ended; }, 1000), "N31 已加入的人立即断开");
+    check(waitFor([&] { return pair.guestState() == SessionState::Ended; }, 1000) &&
+              pair.guest.ended == QList<EndReason>{EndReason::InviteReset},
+          "N31 已加入的人立即断开，原因是房主重置了邀请码");
     check(pair.host.manager->running() && pair.host.manager->serverPort() == pair.game.serverPort(),
           "N31 新引擎已拉起，游戏端口还在");
     pair.join();
     check(pair.guestActive() && pair.guest.controller->roomInfo().roomName == QStringLiteral("周末房间"),
           "N31 用新邀请码能加入");
+
+    // 正在等批准的人同样按「重置」结束。
+    Pair waiting(QStringLiteral("approval"));
+    const bool waitingJoined = waiting.join();
+    const bool waitingAsked = waitFor([&] { return waiting.requests.size() == 1; }, 10000);
+    const bool waitingPending = waitFor([&] {
+        return waiting.guestState() == SessionState::GuestConnecting &&
+               waiting.guest.controller->roomInfo().awaitingApproval;
+    }, 5000);
+    check(waitingJoined && waitingAsked && waitingPending, "N31 房客在等批准",
+          QStringLiteral("join=%1 requests=%2 state=%3 awaiting=%4")
+              .arg(waitingJoined)
+              .arg(waiting.requests.size())
+              .arg(int(waiting.guestState()))
+              .arg(waiting.guest.controller->roomInfo().awaitingApproval));
+    check(waiting.host.controller->resetInviteCode(&problem), "N31 等批准时重置邀请码", problem);
+    check(waitFor([&] { return waiting.guestState() == SessionState::Ended; }, 5000) &&
+              waiting.guest.ended == QList<EndReason>{EndReason::InviteReset},
+          "N31 等批准的房客也以邀请码已重置结束",
+          QStringLiteral("state=%1 ended=%2")
+              .arg(int(waiting.guestState()))
+              .arg(waiting.guest.ended.size()));
 }
 
 void testServerLink() {    section("N18. 服务端端口联动");
@@ -1956,6 +2094,7 @@ void runNetworkTests() {
     testJoinTimeout();
     testCoreInstall();
     testReconnectAndRetry();
+    testEngineFailureCodes();
     testProbe();
     testServerLink();
     testReviewFixes();

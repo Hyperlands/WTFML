@@ -36,8 +36,6 @@ enum class MultiplayerErrorCode {
     CoreNotFound,          ///< 组件没有下载完成
     CoreChecksumMismatch,  ///< 组件包校验不通过（下载损坏，或导入的不是固定版本）
     CoreStartFailed,       ///< 组件解压、发布或启动失败
-    InvalidInviteCode,
-    RoomNotFound,
     RoomFull,
     JoinRejected,
     JoinBanned,
@@ -46,10 +44,7 @@ enum class MultiplayerErrorCode {
     HandshakeTimeout,
     RelayUnreachable,
     PortInUse,
-    PortUnreachable,
-    VirtualNicFailed,
-    GameLanLost,
-    Unknown,  ///< 后端只给了一句文字、对不上已知分类时
+    Unknown,  ///< 没有更具体的分类，例如换码写盘失败
 };
 
 enum class SessionRole {
@@ -148,6 +143,7 @@ enum class EndReason {
     HostClosedBySelf,  ///< 房主自己关闭了房间
     LeftBySelf,        ///< 房客自己离开
     HostClosed,        ///< 房客：房主关闭了房间
+    InviteReset,       ///< 房客：房主重置了邀请码
     Kicked,            ///< 房客：被踢出
     Banned,            ///< 房客：被拉黑
     GameExited,        ///< 房主：共享的局域网世界已关闭，且开着「游戏退出自动关房」

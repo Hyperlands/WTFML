@@ -535,11 +535,11 @@ bool NetworkManager::restart(QString *problem) {
     return start(m_activeRoomId, problem);
 }
 
-void NetworkManager::stop() {
+void NetworkManager::stop(GuestAccess farewell) {
     auto retired = std::make_shared<Retired>();
     if (m_infoServer) {
         m_infoServer->disconnect(this);
-        m_infoServer->stop();
+        m_infoServer->stop(farewell);
         retired->server = std::move(m_infoServer);
     }
     stopInfoClient();

@@ -155,7 +155,7 @@
  "members": [{"ip": "10.144.0.2", "name": "Alex"}]}
 ```
 
-`access` 取 `member`、`pending`（等批准）、`rejected`、`full`、`kicked`、`banned`、`closed`；不是 `member` 时没有其他字段。后五种是终态，房客收到后自己断开。房主发完终态不主动关连接：带着没读完的请求关闭会变成 RST，把刚发的通知冲掉。
+`access` 取 `member`、`pending`（等批准）、`rejected`、`full`、`kicked`、`banned`、`closed`、`reset`（房主重置了邀请码）；不是 `member` 时没有其他字段。后六种是终态，房客收到后自己断开。房主发完终态不主动关连接：带着没读完的请求关闭会变成 RST，把刚发的通知冲掉。
 
 ### 认人与准入
 
@@ -174,7 +174,7 @@
 - 建房：生成房间 id 与房间码，派生网络名/密钥，写房间表；`createInvite()` 返回这把码。
 - 加入：解 `U/` 码，派生网络名/密钥，写本地房间表；房主地址与端口由联机信息协议在连上之后给出，连上之前不猜。
 - 启动：房主先起信息服务与中转口，把实际端口写进 hostname 与白名单，再起引擎；断线重连重启引擎时沿用原来的服务，端口和准入名单不变；房客启动后从节点表里找 `scaffolding-mc-server-` 前缀的节点并连接。
-- 停止：立即返回，写一条历史（`stopped` / `failed` / `relayed`）。引擎在后台多留 1 秒，把关房通知和断开送到对方；启动器退出时留 0.3 秒。
+- 停止：立即返回，写一条历史（`stopped` / `failed` / `relayed`）。`stop()` 可以带告别原因，默认是房间已关闭，重置邀请码时告诉房客是重置。引擎在后台多留 1 秒，把关房通知和断开送到对方；启动器退出时留 0.3 秒。
 - 地址：房主的端口来源是 `server.properties` 的 `server-port` 或游戏日志里开放局域网的端口，读不到就留空，不猜默认值。
 
 服务端进程本身仍走现有 `ServerProcess` 与服务端控制器；联机层只读端口、拼地址。
@@ -202,7 +202,8 @@
 - 运行中可以用 `bindManualPort()`、`watchLanWorlds()`、`selectLanWorld()` 换来源，引擎不重启，已连接的成员不断开。
 - 引擎退出，或房客联系不上房主，按 1、2、4…秒退避重连，最多 5 次，每次等 20 秒。房客的引擎还在时，前两次只重拨信息连接，之后才重启引擎。
 - 房客 30 秒内在节点表里没看到房主，报 `HOST_NOT_FOUND`；看到之后再过 30 秒没有应答，报 `DIRECT_CONNECT_FAILED`。两者都带双方 NAT 类型。等房主批准、等房主打开世界都不计时。
-- 房主关房、踢出、拉黑即时通知房客，结束原因分别是 `HostClosed`、`Kicked`、`Banned`。房主重置邀请码时，已加入的人收到的也是 `HostClosed`。
+- 引擎起不来或中途退出：组件文件不在报 `CORE_NOT_FOUND`，组件在而启动失败报 `CORE_START_FAILED`。重连次数用完时，最后一次是引擎失败按这条报；最后一次是等待超时，房客报 `HANDSHAKE_TIMEOUT`，房主报 `RELAY_UNREACHABLE`。`resetInviteCode()` 换码写盘失败报 `UNKNOWN`，换码成功但引擎起不来按组件错误报。
+- 房主关房、踢出、拉黑即时通知房客，结束原因分别是 `HostClosed`、`Kicked`、`Banned`。房主重置邀请码时，已加入的人和正在等批准的人收到的都是 `InviteReset`（协议里的 `access` 是 `reset`），结束页写「邀请码已重置」与「需凭新邀请码加入」。
 - `exportLogs` 把邀请码与公网 IPv4 遮盖后写 `multiplayer.log`（诊断摘要 + 最近 500 行）。
 - 错误码见 `MultiplayerErrorCode`；`HOST_NOT_FOUND` 与 `DIRECT_CONNECT_FAILED` 分开，直连失败时界面可以给出「换网络或换人当房主」。
 
