@@ -1,5 +1,6 @@
 #include "controllers/ServerVersionPicker.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/MultiplayerController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/PlayAfterInstall.hpp"
@@ -422,6 +423,8 @@ MainWindow::MainWindow(QWidget *parent)
     // 服务端**起 / 停 / 退出之后怎么办**那一套（见 `controllers/ServerRunController.hpp`）。
     // 它不拥有进程 —— 进程的账在 `m_serverWorkspace` 里，这一层只按 id 去问。
     m_serverRun = new ServerRunController(this);
+    // 联机：建在下面那句 `exited → onExited` 接线之前，见 MultiplayerController 里排队的那一条。
+    m_multiplayer = new MultiplayerController(this);
     // 「服务端」那一页的右键菜单：摆哪几项 + 点下去做什么（见
     // `controllers/ServerMenuController.hpp` 那段"为什么这一层值得单独站着"）。
     m_serverMenu = new ServerMenuController(this);

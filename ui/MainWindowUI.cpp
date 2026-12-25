@@ -9,6 +9,7 @@
 
 #include "TaskCenterPanel.hpp"
 #include "AgentPage.hpp"
+#include "MultiplayerPage.hpp"
 #include "Animations.hpp"  // 换页 / 展开折叠 / 上拉面板那几段动效
 #include "BrandMark.hpp"
 #include "DesignDefaults.hpp"
@@ -1094,7 +1095,7 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     QObject::connect(bar, &TitleBar::minimizeRequested, parent, &QMainWindow::showMinimized);
     QObject::connect(bar, &TitleBar::closeRequested, parent, &QMainWindow::close);
 
-    // ================= 选项卡：主页 / 管理 / 下载 / 设置 / 智能体 =================
+    // ================= 选项卡：主页 / 管理 / 下载 / 联机 / 设置 / 智能体 =================
     // 四页各自只放自己那摊控件，都排成左右两栏：左栏是要操作的那点东西
     // （选版本、按钮），右栏是列表或一整摊设置项。份数按页不同，见 leftColumnIsWider()。
     // 注意"选版本"这件事现在分在两个地方：「已安装版本」那个**下拉框**在主页、只管启动；
@@ -1119,19 +1120,21 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     QWidget *instanceTab = setupInstancePage();
     QWidget *downloadTab = setupDownloadPage();
     QWidget *settingsTab = setupSettingsTab();
+    multiplayerPage = new MultiplayerPage(tabWidget);
     agentPage = new AgentPage(tabWidget);
 
     // NOTE: 顺序就是契约：homeTabIndex() == 0 靠的就是"主页第一个 addTab"。
-    // NOTE: 这五个是 **要翻的**（`QCoreApplication::translate` 的上下文是 "MainWindowUI"，
-    // 译文在 `assets/i18n/wtfml_en.ts`）。标签文字同时是顶上导航条那五个按钮的字
+    // NOTE: 这几个是 **要翻的**（`QCoreApplication::translate` 的上下文是 "MainWindowUI"，
+    // 译文在 `assets/i18n/wtfml_en.ts`）。标签文字同时是导航轨那六个按钮的字
     // （下面 `bar->setNavItems(tabText…)` 抄的就是这一份），所以一处翻译两处生效。
     tabWidget->addTab(homeTab, QCoreApplication::translate("MainWindowUI", "主页"));
     tabWidget->addTab(instanceTab, QCoreApplication::translate("MainWindowUI", "管理"));
     tabWidget->addTab(downloadTab, QCoreApplication::translate("MainWindowUI", "下载"));
+    tabWidget->addTab(multiplayerPage, QCoreApplication::translate("MainWindowUI", "联机"));
     tabWidget->addTab(settingsTab, QCoreApplication::translate("MainWindowUI", "设置"));
     // D1：智能体**放最后**；启动默认仍停在主页（下面 setCurrentIndex(homeTabIndex())）。
     tabWidget->addTab(agentPage, QCoreApplication::translate("MainWindowUI", "智能体"));
-    // 工具箱：第六个选项卡，**不上顶上那条导航**（入口是导航轨底部那颗「工具箱」，见 setupBottomBar）。
+    // 工具箱：第七个选项卡，**不上顶上那条导航**（入口是导航轨底部那颗「工具箱」，见 setupBottomBar）。
     // 页本身由 ToolboxController 首次打开时挂进来（避免没用过工具箱的人白搭九片控件）。
     {
         auto *toolboxHost = new ThemeBackground(Theme::Part::PageBackground, tabWidget);

@@ -75,6 +75,7 @@ class DownloadTaskLedgerController;
 class ServerMenuController;
 class ResourceInstallController;
 class AgentController;
+class MultiplayerController;
 class AgentLauncherHostImpl;
 class AgentPlayHostImpl;
 class PlayAfterInstall;
@@ -1399,6 +1400,7 @@ private:
     friend class DownloadTaskLedgerController;
     friend class DownloadQueueController;
     friend class ServerMenuController;
+    friend class MultiplayerController;
     void setupConnections();
     /// 只在窗口正常且落在某块屏内时更新最后一次正常尺寸缓存；最小化/离屏污染不覆盖。
     void rememberWindowSizeIfUsable();
@@ -3131,6 +3133,8 @@ private:
     /// `setTask()` 重摆的那一条规矩也归它管。
     TaskDetailController *m_taskDetail = nullptr;
     AgentController *m_agentController = nullptr;
+    /// 联机：整个启动器只有这一个会话，和主窗口同寿命。
+    MultiplayerController *m_multiplayer = nullptr;
 
     // 现在正处于哪一段等待提示上（空串 = 没在等）。内容就是底栏那格要写的那句话，
     // 由 enterSyncWait() 写进来、leaveSyncWait() 清掉 —— 做成字符串而不是布尔量，

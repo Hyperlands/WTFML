@@ -310,11 +310,13 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
     const ServerRestart::Decision decision = ServerRestart::decide(policy, why, used);
     if (decision.restart) {
         m_restartAttempts.insert(serverId, used + 1);
+        m_restartPending.insert(serverId);
         m_owner.appendLog(MainWindow::tr("%1：%2").arg(shown, decision.note));
         // 这一步**不弹**那张阻塞的预警卡：用户多半不在跟前，弹了他不点，重启就一直等着
         // 那层嵌套事件循环（"自动重启"变成"等用户回来才重启"）。日志里有原话，控制台里
         // 也有它退出前最后那几行。
         QTimer::singleShot(decision.delaySeconds * 1000, this, [this, serverId, shown] {
+            m_restartPending.remove(serverId);
             const ServerRun::ServerProcess *fresh = m_owner.m_serverWorkspace->process(serverId);
             if (fresh != nullptr && fresh->isRunning()) {
                 return;  // 用户在这几秒里自己又起来了

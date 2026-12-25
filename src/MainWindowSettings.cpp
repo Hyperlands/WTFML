@@ -26,6 +26,7 @@
 #include "auth/SkinApi.hpp"
 #include "controllers/JavaSettingsController.hpp"
 #include "controllers/LauncherPreferencesController.hpp"
+#include "controllers/MultiplayerController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/ThemeSettingsController.hpp"
@@ -487,6 +488,8 @@ void MainWindow::onLanguageChanged() {
                                           tr("已保存为当前选择，重启启动器后生效。"),
                                           {tr("立即重启"), tr("稍后")}, 0);
     if (choice != 0) return;
+    if (m_multiplayer->roomOpen() && m_multiplayer->askQuit() != 0) return;
+    m_multiplayer->shutdown();
     if (!relaunchWithSameArguments()) {
         InlineMessage::critical(m_ui->overlay(), tr("重启失败"),
                                 tr("无法启动新的启动器进程，请手动关闭后重新打开。"));
