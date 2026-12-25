@@ -163,6 +163,7 @@ InlineMessageBox::InlineMessageBox(MessageKind kind, const QString &title, const
         auto *button = new QPushButton(labels.at(i), row);
         actions.append(button);
         button->setObjectName(buttonName(i));
+        button->setProperty("wtfmlRoomy", true);  // 次要 / 危险两档默认只有 6px 左右内边距，字会贴边
         // 三档颜色按**位置**分，不按文字（"取消"这三个字认不得 —— 按钮表是调用方给的，
         // 上面那张世界编辑菜单里就有四颗都叫"做什么"的）：
         // - `destructiveIndex` 那一颗 = 危险红（"不可撤销"那一档）；
