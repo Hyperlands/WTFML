@@ -10,6 +10,7 @@
 #include "MultiplayerSettingsPage.hpp"
 #include "OverlayHost.hpp"
 #include "TitleBar.hpp"
+#include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "controllers/LaunchController.hpp"
 #include "controllers/MainWindowViewData.hpp"
@@ -19,6 +20,7 @@
 #include "launcher/LauncherManager.hpp"
 #include "manage/VersionManager.hpp"
 #include "network/NetworkServerLink.hpp"
+#include "server/ServerPropertiesForm.hpp"
 #include "server/ServerRegistry.hpp"
 #include "util/AppPaths.hpp"
 
@@ -177,6 +179,7 @@ void MultiplayerController::connectSession() {
             [this](SessionState, SessionState current, qint64) { onStateChanged(current); });
     connect(m_session, &Session::roomInfoUpdated, this, [this](const Network::RoomInfo &room) {
         m_room = room;
+        syncOfflineAccount();
         m_page->setRoom(room);
         syncVersionNotice();
         syncDetail();
@@ -278,7 +281,12 @@ void MultiplayerController::onPageShown() {
     m_page->setSelfFace(m_owner.m_avatarPixmap);
     syncInstance();
     syncLaunching();
+    syncOfflineAccount();
     refreshIdle();
+}
+
+void MultiplayerController::syncOfflineAccount() {
+    m_page->setOfflineAccount(AccountStore::isOffline(AccountStore::activeUuid()));
 }
 
 void MultiplayerController::refreshIdle() {
@@ -355,6 +363,10 @@ QList<MultiplayerPage::Server> MultiplayerController::servers() const {
                           .trimmed();
         server.port = Network::NetworkServerLink::readServerPort(AppPaths::serverDir(id), nullptr);
         server.running = running.contains(id);
+        // 文件里没写时按游戏缺省（开启）算。
+        server.onlineMode = ServerPropertiesForm::valueOf(ServerRegistry::readProperties(id),
+                                                          *ServerPropertiesForm::fieldFor(QStringLiteral("online-mode")))
+                                .compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
         list.append(server);
     }
     return list;

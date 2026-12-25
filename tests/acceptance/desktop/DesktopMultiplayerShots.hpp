@@ -260,6 +260,10 @@ inline QList<Shot> shots() {
         enter(w, SessionState::GuestConnecting, ConnectStep::GuestFetchWorld, guestRoom(false));
     });
     all("guest-active", guestActive);
+    dark("guest-offline", [](MainWindow &w) {
+        guestActive(w);
+        page(w)->setOfflineAccount(true);
+    });
     dark("guest-minimal", [](MainWindow &w) {
         Network::RoomInfo r = guestRoom(false);
         r.localAddress = QStringLiteral("127.0.0.1:25565");

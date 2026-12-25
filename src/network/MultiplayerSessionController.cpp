@@ -17,7 +17,6 @@
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
-#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUrl>
@@ -784,8 +783,7 @@ void MultiplayerSessionController::onGuestHostResolved(const QString &hostAddres
 quint16 MultiplayerSessionController::freeLocalPort(int first) const {
     const auto [begin, end] = loadConfig().localPortRange();
     for (int port = qMax<int>(first, begin); port <= end; ++port) {
-        QTcpServer probe;
-        if (probe.listen(QHostAddress::LocalHost, static_cast<quint16>(port))) return static_cast<quint16>(port);
+        if (LocalGamePort::isFree(static_cast<quint16>(port))) return static_cast<quint16>(port);
     }
     return 0;
 }

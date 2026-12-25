@@ -361,14 +361,14 @@ inline void guestScript(Live &t) {
     t.shot(QStringLiteral("b2-active"));
     t.tell(QStringLiteral("active"));
 
-    says(QStringLiteral("房主已关闭世界"), 40, QStringLiteral("服务停了，房客页写明"));
+    says(QStringLiteral("房主的世界未在运行"), 40, QStringLiteral("服务停了，房客页写明"));
     t.check(t.state() == SessionState::GuestActive, QStringLiteral("房客留在房间"));
     t.shot(QStringLiteral("d1-silent"));
     t.tell(QStringLiteral("saw-silent"));
     says(QStringLiteral("已出现在"), 20, QStringLiteral("服务恢复"));
     t.check(t.play(), QStringLiteral("恢复后仍能连通"), t.text("multiplayerAddress"));
     t.tell(QStringLiteral("saw-back"));
-    says(QStringLiteral("房主已关闭世界"), 20, QStringLiteral("房主换来源，房客页写明"));
+    says(QStringLiteral("房主的世界未在运行"), 20, QStringLiteral("房主换来源，房客页写明"));
     t.shot(QStringLiteral("d3-waiting"));
     t.tell(QStringLiteral("saw-closed"));
     says(QStringLiteral("已出现在"), 20, QStringLiteral("房主重新共享"));

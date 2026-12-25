@@ -16,7 +16,6 @@
 #include <QDir>
 #include <QHostAddress>
 #include <QRandomGenerator>
-#include <QTcpServer>
 #include <QThread>
 #include <QTimer>
 
@@ -35,11 +34,6 @@ QString randomHex(int bytes) {
 /// 结束房间后引擎多留的时间：关房通知和断开连接要经它送到对方。
 constexpr int kFarewellMs = 1000;
 constexpr int kExitFarewellMs = 300;
-
-bool isListening(quint16 localPort) {
-    QTcpServer probe;
-    return !probe.listen(QHostAddress::LocalHost, localPort);
-}
 
 /// 房客刚启动时会先用引擎的默认网段，稍后才换成房间网段；换之前连过去，房主那边认不出是谁。
 bool sameSubnet(const QString &left, const QString &right) {
@@ -320,27 +314,28 @@ void NetworkManager::maybeConnectGuestInfo() {
         if (peer.state != PeerState::P2p) continue;
         m_guestInfoPending = true;
         const QString hostIp = peer.virtualIp;
-        // 引擎绑定时允许地址复用，端口上已有人在听（例如另一个启动器的引擎）也不报错，两边会串线。
-        if (m_gameLocalPort != 0 && m_gameRule.bindAddr.isEmpty() && isListening(m_gameLocalPort)) {
+        if (m_gameLocalPort != 0 && m_gameRule.bindAddr.isEmpty() && !openGamePort(m_gameLocalPort)) {
             m_gameLocalPort = 0;
         }
+        const quint16 forwardPort = m_gameLocalPort != 0 ? NetworkSecurityPolicy::pickLoopbackPort() : 0;
         PortForwardRule game;
-        game.bindAddr = QStringLiteral("127.0.0.1:%1").arg(m_gameLocalPort);
+        game.bindAddr = QStringLiteral("127.0.0.1:%1").arg(forwardPort);
         game.dstAddr = hostIp + QLatin1Char(':') + QString::number(centerPort + 1);
-        if (m_gameLocalPort == 0 || centerPort == 65535 || !m_gameRule.bindAddr.isEmpty()) {
+        if (forwardPort == 0 || centerPort == 65535 || !m_gameRule.bindAddr.isEmpty()) {
             addGuestInfoForward(hostIp, centerPort);
             return;
         }
         // 先建游戏转发再建信息口转发：反过来的话，加第二条会把刚连上的信息连接断掉。房主是陶瓦时
         // 这一条猜不中，拿到端口后由 mapGamePort 换掉。
         const NetworkBackend *backend = m_backend.get();
-        m_backend->addPortForward(game, [this, backend, game, hostIp, centerPort](bool ok, const QString &reason) {
+        m_backend->addPortForward(game, [this, backend, game, forwardPort, hostIp, centerPort](bool ok,
+                                                                                          const QString &reason) {
             if (backend != m_backend.get() || !m_guestInfoPending) return;  // 引擎已重启或已停
             if (ok) {
                 m_gameRule = game;
+                m_gamePort->setTarget(forwardPort);
             } else {
-                // 端口刚被别的程序占了：先连房主，拿到端口后由上层另挑一个。
-                m_gameLocalPort = 0;
+                // 先连房主，拿到端口后 mapGamePort 换一个回环端口重加。
                 emit logLine(QCoreApplication::translate("Network", "游戏端口转发失败：%1").arg(reason));
             }
             addGuestInfoForward(hostIp, centerPort);
@@ -400,29 +395,46 @@ void NetworkManager::mapGamePort(const QString &hostIp, quint16 hostPort, quint1
         done(false, QCoreApplication::translate("Network", "当前没有正在运行的房间"));
         return;
     }
+    QString reason;
+    if (!openGamePort(localPort, &reason)) {
+        done(false, reason);
+        return;
+    }
     PortForwardRule rule;
-    rule.bindAddr = QStringLiteral("127.0.0.1:%1").arg(localPort);
     rule.dstAddr = hostIp + QLatin1Char(':') + QString::number(hostPort);
-    if (m_gameRule.bindAddr == rule.bindAddr && m_gameRule.dstAddr == rule.dstAddr) {
+    if (m_gameRule.dstAddr == rule.dstAddr) {
         done(true, {});
         return;
     }
+    // shortcut: 这个回环端口刚挑好就被占走时，上层会连游戏端口一起换；实际撞上过再在这里单独重挑。
+    const quint16 forwardPort = NetworkSecurityPolicy::pickLoopbackPort(&reason);
+    if (forwardPort == 0) {
+        done(false, reason);
+        return;
+    }
+    rule.bindAddr = QStringLiteral("127.0.0.1:%1").arg(forwardPort);
     const NetworkBackend *backend = m_backend.get();
-    const auto add = [this, backend, rule, done] {
+    const auto add = [this, backend, rule, forwardPort, done] {
         if (backend != m_backend.get()) return;  // 引擎已重启或已停，重新握手后会再来
-        m_backend->addPortForward(rule, [this, backend, rule, done](bool ok, const QString &problem) {
+        m_backend->addPortForward(rule, [this, backend, rule, forwardPort, done](bool ok, const QString &problem) {
             if (backend != m_backend.get()) return;
             if (!ok) {
                 done(false, problem);
                 return;
             }
             m_gameRule = rule;
+            m_gamePort->setTarget(forwardPort);
             retryGuestInfo();
         });
     };
     const PortForwardRule previous = std::exchange(m_gameRule, {});
     if (previous.bindAddr.isEmpty()) add();
     else m_backend->removePortForward(previous, add);
+}
+
+bool NetworkManager::openGamePort(quint16 port, QString *problem) {
+    if (!m_gamePort) m_gamePort = std::make_unique<LocalGamePort>();
+    return m_gamePort->open(port, problem);
 }
 
 void NetworkManager::respondJoinRequest(const QString &requestId, bool approve) {
@@ -543,6 +555,11 @@ void NetworkManager::stop(GuestAccess farewell) {
         retired->server = std::move(m_infoServer);
     }
     stopInfoClient();
+    if (m_gamePort) {
+        // 端口马上让出来；已经接通的游戏连接和引擎一起多留一会儿，房主发的最后几个包才送得到。
+        m_gamePort->close();
+        retired->gamePort = std::move(m_gamePort);
+    }
     if (!m_backend) return;
     const RoomState finalState = m_snapshot.state;
     const bool relayed = m_snapshot.relayActive;

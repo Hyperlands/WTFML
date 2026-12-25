@@ -5,6 +5,9 @@
 
 #include "GameRelay.hpp"
 
+#include "LanDiscovery.hpp"
+
+#include <QCoreApplication>
 #include <QHostAddress>
 #include <QTcpSocket>
 
@@ -25,7 +28,8 @@ void GameRelay::open(quint64 id, qintptr descriptor, quint16 gamePort) {
     auto *guest = new QTcpSocket(this);
     auto *game = new QTcpSocket(this);
     m_pipes.insert(id, {guest, game});
-    if (!guest->setSocketDescriptor(descriptor)) {
+    if (!guest->setSocketDescriptor(descriptor) ||
+        (m_localOnly && !LanDiscovery::isFromThisMachine(guest->peerAddress()))) {
         finish(id);
         return;
     }
@@ -82,6 +86,39 @@ void GameRelay::close(quint64 id) { finish(id); }
 void GameRelay::closeAll() {
     const QList<quint64> ids = m_pipes.keys();
     for (const quint64 id : ids) finish(id);
+}
+
+LocalGamePort::LocalGamePort(QObject *parent) : QTcpServer(parent), m_relay(new GameRelay(true)) {
+    m_relay->moveToThread(&m_thread);
+    connect(&m_thread, &QThread::finished, m_relay, &QObject::deleteLater);
+    m_thread.start();
+}
+
+LocalGamePort::~LocalGamePort() {
+    close();
+    m_thread.quit();
+    m_thread.wait();
+}
+
+bool LocalGamePort::isFree(quint16 port) {
+    QTcpServer loopback;
+    if (!loopback.listen(QHostAddress::LocalHost, port)) return false;
+    loopback.close();
+    return QTcpServer().listen(QHostAddress::AnyIPv4, port);
+}
+
+bool LocalGamePort::open(quint16 port, QString *problem) {
+    if (isListening() && serverPort() == port) return true;
+    close();
+    if (isFree(port) && listen(QHostAddress::AnyIPv4, port)) return true;
+    if (problem) *problem = QCoreApplication::translate("ServerCheck", "端口 %1 已被占用").arg(port);
+    return false;
+}
+
+void LocalGamePort::incomingConnection(qintptr descriptor) {
+    QMetaObject::invokeMethod(m_relay, [relay = m_relay, id = ++m_next, descriptor, target = m_target] {
+        relay->open(id, descriptor, target);
+    });
 }
 
 }  // namespace Network

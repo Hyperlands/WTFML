@@ -55,6 +55,7 @@ public:
         QString meta;       ///< 如「Paper 1.21.1」
         quint16 port = 0;   ///< 读不到时为 0
         bool running = false;
+        bool onlineMode = false;  ///< server.properties 的正版验证：开着时离线账号进不来
     };
     struct Instance {
         QString id;         ///< 空 = 没有选中的实例
@@ -112,6 +113,8 @@ public:
     void setServers(const QList<Server> &servers);
     void setInstance(const Instance &instance);
     void setLaunching(bool launching);
+    /// 房客用的是离线账号：房间在局域网列表里时不给直连地址（游戏会拒绝离线账号直连）。
+    void setOfflineAccount(bool offline);
     /// 剪贴板里的邀请码；空就收起提示行。
     void setClipboardOffer(const QString &code);
     void setJoinProblem(const QString &text);
@@ -196,6 +199,7 @@ private:
     QString m_offer;
     QPixmap m_selfFace;
     bool m_launching = false;
+    bool m_offlineAccount = false;
     bool m_codeHidden = false;
     int m_reconnectAttempt = 0;
     int m_reconnectMax = 0;
@@ -226,6 +230,7 @@ private:
     QSpinBox *m_port = nullptr;
     QPushButton *m_options = nullptr;
     QLabel *m_optionsSummary = nullptr;
+    QLabel *m_onlineModeNote = nullptr;
     SettingsParts::FoldMotion *m_optionsFold = nullptr;
     QLineEdit *m_roomName = nullptr;
     QList<QPushButton *> m_access;

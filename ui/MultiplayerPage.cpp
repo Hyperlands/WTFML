@@ -475,7 +475,11 @@ void MultiplayerPage::buildIdle() {
     QWidget *sources = segments(host, {tr("局域网世界"), tr("本地服务端"), tr("指定端口")}, &m_sources);
     sources->setObjectName(QStringLiteral("multiplayerSources"));
     m_sources.first()->setChecked(true);
-    host->addRow({tr("联机来源"), {}, {}, Placement::Natural, {}}, sources);
+    auto *sourceRow = host->addRow(
+        {tr("联机来源"), tr("该服务端已开启正版验证，离线账号无法加入。"), {}, Placement::Natural, {}}, sources);
+    for (QLabel *l : sourceRow->findChildren<QLabel *>())
+        if (l->property("settingsHelp").toBool()) m_onlineModeNote = l;
+    m_onlineModeNote->setObjectName(QStringLiteral("multiplayerOnlineModeNote"));
 
     auto *serverCell = new QWidget(host);
     auto *serverLine = new QHBoxLayout(serverCell);
@@ -1266,6 +1270,12 @@ void MultiplayerPage::setLaunching(bool launching) {
     }
 }
 
+void MultiplayerPage::setOfflineAccount(bool offline) {
+    if (m_offlineAccount == offline) return;
+    m_offlineAccount = offline;
+    syncRoom();
+}
+
 void MultiplayerPage::setClipboardOffer(const QString &code) {
     m_offer = code;
     if (!code.isEmpty()) m_offerText->setText(tr("检测到剪贴板中的邀请码：%1").arg(code));
@@ -1380,6 +1390,9 @@ void MultiplayerPage::syncBadge() {
 void MultiplayerPage::syncIdle() {
     const HostChoice choice = hostChoice();
     m_serverRow->setVisible(choice.source == Source::Server);
+    const int server = m_serverCombo->currentIndex();
+    m_onlineModeNote->setVisible(choice.source == Source::Server && server >= 0 && server < m_servers.size() &&
+                                 m_servers.at(server).onlineMode);
     m_portRow->setVisible(choice.source == Source::Port);
     m_optionsSummary->setText(QStringList{choice.roomName.isEmpty() ? tr("未命名") : choice.roomName,
                                           m_access.at(checkedIndex(m_access))->text(),
@@ -1501,10 +1514,15 @@ void MultiplayerPage::syncRoom() {
         m_addressText->setText(text);
     };
     if (m_state == SessionState::Reconnecting) addressState(BadgeTone::Neutral, tr("连接恢复后可继续使用"));
-    else if (!m_room.hostReady) addressState(BadgeTone::Warn, tr("房主已关闭世界，重新打开后自动恢复"));
-    else if (m_room.lanAnnounced) addressState(BadgeTone::Ok, tr("已出现在游戏「多人游戏」的局域网列表中"));
+    else if (!m_room.hostReady) addressState(BadgeTone::Warn, tr("房主的世界未在运行，恢复后可继续进入"));
+    else if (m_room.lanAnnounced)
+        addressState(BadgeTone::Ok, m_offlineAccount ? tr("在游戏「多人游戏」的局域网列表中进入")
+                                                     : tr("已出现在游戏「多人游戏」的局域网列表中"));
     else addressState(BadgeTone::Neutral, tr("未能加入局域网列表，可在游戏中直接连接右侧地址"));
     m_address->setText(m_room.localAddress);
+    const bool lanOnly = m_offlineAccount && m_room.lanAnnounced;
+    m_address->setVisible(!lanOnly);
+    m_copyAddress->setVisible(!lanOnly);
 
     m_factsRow->setVisible(!preparing && !scanning);
     m_roomGroup->setVisible(guest || (host && !preparing));

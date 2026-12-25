@@ -9,6 +9,7 @@
 #include "Support.hpp"
 
 #include "network/EasyTierBackend.hpp"
+#include "network/GameRelay.hpp"
 #include "network/LanDiscovery.hpp"
 #include "network/MultiplayerConfig.hpp"
 #include "network/MultiplayerSession.hpp"
@@ -34,6 +35,7 @@
 #include <QEventLoop>
 #include <QElapsedTimer>
 #include <QSet>
+#include <QNetworkInterface>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -1448,9 +1450,9 @@ struct Pair {
 };
 
 /// 经房客的本机地址连房主的「游戏」，收发 size 字节；连不上或对不上时返回 false。
-bool playThrough(const QString &localAddress, int size) {
+bool playThrough(const QString &localAddress, int size, const QHostAddress &via = QHostAddress::LocalHost) {
     QTcpSocket client;
-    client.connectToHost(QHostAddress::LocalHost, localAddress.section(QLatin1Char(':'), 1).toUShort());
+    client.connectToHost(via, localAddress.section(QLatin1Char(':'), 1).toUShort());
     if (!waitFor([&] { return client.state() == QAbstractSocket::ConnectedState; }, 1000)) return false;
     const QByteArray payload = QByteArray("0123456789abcdef").repeated(size / 16);
     client.write(payload);
@@ -1624,6 +1626,55 @@ void testLocalPortTaken() {
               guest.roomInfo().localAddress != QStringLiteral("127.0.0.1:%1").arg(chosen) &&
               playThrough(guest.roomInfo().localAddress, 1024),
           "N38 换一个端口照常加入", guest.roomInfo().localAddress);
+}
+
+/// 本机某张网卡的非回环 IPv4：游戏按广播包的源地址去连，用的就是这种。
+QHostAddress adapterAddress() {
+    for (const QHostAddress &address : QNetworkInterface::allAddresses()) {
+        if (address.protocol() == QAbstractSocket::IPv4Protocol && !address.isLoopback() && !address.isLinkLocal()) {
+            return address;
+        }
+    }
+    return {};
+}
+
+/// 房客在游戏里连的本机端口：只听回环时，从局域网列表进会被拒绝。
+void testGamePort() {
+    section("N40. 房客的游戏端口：本机任一地址能连、别处不放行");
+    const QHostAddress adapter = adapterAddress();
+    check(!adapter.isNull(), "N40 本机有非回环地址");
+    check(Network::LanDiscovery::isFromThisMachine(QHostAddress::LocalHost), "N40 回环算本机");
+    check(Network::LanDiscovery::isFromThisMachine(adapter), "N40 网卡地址算本机");
+    check(!Network::LanDiscovery::isFromThisMachine(QHostAddress(QStringLiteral("203.0.113.7"))),
+          "N40 外部地址不算本机");
+
+    {
+        QTcpServer holder;
+        check(holder.listen(QHostAddress::LocalHost, 0) && !Network::LocalGamePort::isFree(holder.serverPort()),
+              "N40 只占回环也算占用");
+        const quint16 port = holder.serverPort();
+        holder.close();
+        check(holder.listen(QHostAddress::AnyIPv4, port) && !Network::LocalGamePort::isFree(port),
+              "N40 占全部地址算占用");
+    }
+
+    Pair pair;
+    auto &guest = *pair.guest.controller;
+    pair.join();
+    check(pair.guestActive(6000), "N40 已加入");
+    const QString local = guest.roomInfo().localAddress;
+    const quint16 port = local.section(QLatin1Char(':'), 1).toUShort();
+    check(playThrough(local, 1024, adapter), "N40 从非回环的本机地址能连到游戏", adapter.toString());
+    check(!Network::LocalGamePort::isFree(port), "N40 在房间里时端口由启动器占着");
+
+    QTcpSocket playing;
+    playing.connectToHost(adapter, port);
+    playing.write("hi");
+    check(waitFor([&] { return playing.bytesAvailable() == 2; }, 2000), "N40 游戏连接已通");
+    guest.leaveRoom();
+    check(Network::LocalGamePort::isFree(port), "N40 离开后端口立即释放");
+    check(waitFor([&] { return playing.state() == QAbstractSocket::UnconnectedState; }, 3000),
+          "N40 离开后已接通的连接也收掉");
 }
 
 void testAdmission() {
@@ -2090,6 +2141,7 @@ void runNetworkTests() {
     testTwoSides();
     testJoinTerracotta();
     testLocalPortTaken();
+    testGamePort();
     testAdmission();
     testJoinTimeout();
     testCoreInstall();

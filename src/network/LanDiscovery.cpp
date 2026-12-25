@@ -63,6 +63,10 @@ bool LanDiscovery::decode(const QByteArray &packet, LanWorld *world, QString *pr
     return true;
 }
 
+bool LanDiscovery::isFromThisMachine(const QHostAddress &address) {
+    return address.isLoopback() || QNetworkInterface::allAddresses().contains(address);
+}
+
 LanWorldListener::LanWorldListener(QObject *parent) : QObject(parent) {}
 
 LanWorldListener::~LanWorldListener() { stop(); }
@@ -101,7 +105,7 @@ void LanWorldListener::onReadyRead() {
     while (m_socket != nullptr && m_socket->hasPendingDatagrams()) {
         const QNetworkDatagram datagram = m_socket->receiveDatagram();
         const QHostAddress sender = datagram.senderAddress();
-        if (!sender.isLoopback() && !QNetworkInterface::allAddresses().contains(sender)) continue;
+        if (!LanDiscovery::isFromThisMachine(sender)) continue;
         if (LanDiscovery::isFromBeacon(datagram.data())) continue;
         LanWorld world;
         if (LanDiscovery::decode(datagram.data(), &world, nullptr)) emit worldDetected(world);
