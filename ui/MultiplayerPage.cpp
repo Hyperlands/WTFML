@@ -800,22 +800,11 @@ void MultiplayerPage::buildRoom() {
     v->addWidget(m_waitActions);
 
     // ---------- 成员 ----------
-    m_memberBox = new QWidget(form);
-    auto *memberLayout = new QVBoxLayout(m_memberBox);
-    memberLayout->setContentsMargins(0, 4, 0, 0);
-    memberLayout->setSpacing(8);
-    auto *memberHead = new QHBoxLayout;
-    memberHead->setSpacing(10);
-    auto *memberTitle = label(m_memberBox, tr("房间成员"), 16, QFont::DemiBold);
-    MainWindowPageLayout::markTextRole(memberTitle, Theme::sectionTitleTextRoleValue());  // 同 SettingsGroup 的分组标题
-    memberHead->addWidget(memberTitle);
+    auto *memberGroup = new SettingsGroup(tr("房间成员"), form);
+    m_memberBox = memberGroup;
     m_memberCount = caption(m_memberBox);
-    memberHead->addWidget(m_memberCount);
-    memberHead->addStretch(1);
-    memberLayout->addLayout(memberHead);
-    m_memberRows = new QVBoxLayout;
-    m_memberRows->setSpacing(0);
-    memberLayout->addLayout(m_memberRows);
+    memberGroup->setHeaderNote(m_memberCount);
+    m_memberRows = qobject_cast<QVBoxLayout *>(memberGroup->rowsHost()->layout());
     v->addWidget(m_memberBox);
     v->addStretch(1);
 

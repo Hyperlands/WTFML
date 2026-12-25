@@ -303,7 +303,7 @@ int UiMultiplayerCheck(QApplication &) {
             if (alex) alex->click();
             pump();
             for (QWidget *w : QApplication::topLevelWidgets())
-                if (auto *b = w->findChild<QPushButton *>(QString::fromLatin1(name)); b != nullptr && w->isVisible()) {
+                if (auto *b = w->findChild<QPushButton *>(QString::fromLatin1(name)); b != nullptr && w->isVisible() && w->windowType() == Qt::Popup) {
                     // 菜单开着时刷新一次：菜单不能被关掉。
                     page.setMembers({self, member(QStringLiteral("p1"), QStringLiteral("Alex"), LinkMode::Direct, 21)});
                     pump();
@@ -327,7 +327,7 @@ int UiMultiplayerCheck(QApplication &) {
         }
         QApplication::processEvents();
         for (QWidget *w : QApplication::topLevelWidgets())
-            if (auto *b = w->isVisible() ? w->findChild<QPushButton *>(QStringLiteral("multiplayerBan")) : nullptr) {
+            if (auto *b = w->isVisible() && w->windowType() == Qt::Popup ? w->findChild<QPushButton *>(QStringLiteral("multiplayerBan")) : nullptr) {
                 const QPointer<QWidget> menu = w;
                 b->click();
                 check(menu == nullptr || !menu->isVisible(), "成员：选完菜单立刻收起，不挡确认框");

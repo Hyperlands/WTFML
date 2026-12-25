@@ -321,6 +321,11 @@ SettingsRow *SettingsGroup::addRow(const RowSpec &spec, QWidget *control) {
     return row;
 }
 
+void SettingsGroup::setHeaderNote(QWidget *note) {
+    note->setParent(this);
+    m_header->insertWidget(1, note);
+}
+
 void SettingsGroup::setHeaderAction(QWidget *action) {
     action->setParent(this);
     m_header->addWidget(action, 0, Qt::AlignVCenter);
