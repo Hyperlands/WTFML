@@ -73,6 +73,7 @@ inline Network::RoomInfo hostRoom(bool active) {
     if (active) {
         r.worldName = QStringLiteral("春日生存 - 新世界");
         r.gamePort = 52341;
+        r.hostReady = true;
         r.startedAt = QDateTime::currentDateTimeUtc().addSecs(-5052);
     }
     return r;
@@ -107,6 +108,7 @@ inline Network::RoomInfo guestRoom(bool active) {
         r.hostName = QStringLiteral("Steve");
         r.localAddress = QStringLiteral("127.0.0.1:25565");
         r.lanAnnounced = true;
+        r.hostReady = true;
         r.startedAt = QDateTime::currentDateTimeUtc().addSecs(-754);
         r.game = {QStringLiteral("1.21.1"), QStringLiteral("NeoForge"), QStringLiteral("21.1.77"), QStringLiteral("空岛生存")};
     }
@@ -115,7 +117,7 @@ inline Network::RoomInfo guestRoom(bool active) {
 
 inline QList<Network::MemberInfo> guestMembers() {
     return {member("Wanderer", LinkMode::Self, -1, "PortRestricted", 3), member("Steve", LinkMode::Direct, 31, "FullCone", 1, true),
-            member("Alex", LinkMode::Direct, 48, "PortRestricted", 2)};
+            member("Alex", LinkMode::Connecting, -1, "PortRestricted", 2)};
 }
 
 inline void hostActive(MainWindow &w) {
@@ -231,6 +233,20 @@ inline QList<Shot> shots() {
         page(w)->setSharedServer(QStringLiteral("生存服"));
         page(w)->setServerStopped(true);
     });
+    dark("host-port-silent", [](MainWindow &w) {
+        Network::RoomInfo r = hostRoom(true);
+        r.source = Network::HostSource::Port;
+        r.worldName.clear();
+        r.gamePort = 25565;
+        r.hostReady = false;
+        enter(w, SessionState::HostActive, ConnectStep::HostReady, r, hostMembers());
+        page(w)->setSharedServer(QString());
+        page(w)->setServerStopped(false);
+    });
+    dark("source-dialog", [](MainWindow &w) {
+        hostActive(w);
+        later(w, [&w] { emit page(w)->changeSourceRequested(); });
+    });
     // 房客
     dark("guest-connecting", [](MainWindow &w) {
         enter(w, SessionState::GuestConnecting, ConnectStep::GuestConnectHost, guestRoom(false));
@@ -247,10 +263,21 @@ inline QList<Shot> shots() {
     dark("guest-minimal", [](MainWindow &w) {
         Network::RoomInfo r = guestRoom(false);
         r.localAddress = QStringLiteral("127.0.0.1:25565");
+        r.hostReady = true;
         r.startedAt = QDateTime::currentDateTimeUtc().addSecs(-12);
         auto members = guestMembers();
         members[1].name.clear();
         enter(w, SessionState::GuestActive, ConnectStep::GuestFetchWorld, r, members);
+    });
+    dark("guest-world-closed", [](MainWindow &w) {
+        Network::RoomInfo r = guestRoom(true);
+        r.hostReady = r.lanAnnounced = false;
+        r.worldName.clear();
+        enter(w, SessionState::GuestActive, ConnectStep::GuestFetchWorld, r, guestMembers());
+    });
+    dark("guest-network-detail", [](MainWindow &w) {
+        guestActive(w);
+        later(w, [&w] { controller(w)->openDetail(); });
     });
     dark("reconnecting", [](MainWindow &w) {
         auto members = guestMembers();
