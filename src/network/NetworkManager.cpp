@@ -209,11 +209,11 @@ std::unique_ptr<NetworkBackend> NetworkManager::makeBackend(const InstalledRunti
                                                             const QString &roomId, QString *problem) {
     if (m_factory) {
         auto backend = m_factory();
-        if (!backend && problem) *problem = QCoreApplication::translate("Network", "没有可用的联机后端");
+        if (!backend && problem) *problem = QCoreApplication::translate("Network", "联机组件不可用");
         return backend;
     }
     if (runtime.coreBinary.isEmpty()) {
-        if (problem) *problem = QCoreApplication::translate("Network", "联机运行时还没有安装");
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件未安装");
         return {};
     }
     auto backend = std::make_unique<EasyTierBackend>();
@@ -451,7 +451,7 @@ void NetworkManager::setSharedRoom(const SharedRoom &room) {
 bool NetworkManager::start(const QString &roomId, QString *problem) {
     if (problem) problem->clear();
     if (running()) {
-        if (problem) *problem = QCoreApplication::translate("Network", "已经有一个房间在运行");
+        if (problem) *problem = QCoreApplication::translate("Network", "当前已有房间在运行");
         return false;
     }
     const RoomRecord room = m_store.room(roomId);
@@ -463,7 +463,7 @@ bool NetworkManager::start(const QString &roomId, QString *problem) {
     const InstalledRuntime runtime = m_runtime.current(&runtimeProblem);
     if (!runtime.valid) {
         if (problem) *problem = runtimeProblem.isEmpty()
-                                    ? QCoreApplication::translate("Network", "联机运行时还没有安装")
+                                    ? QCoreApplication::translate("Network", "联机组件未安装")
                                     : runtimeProblem;
         return false;
     }

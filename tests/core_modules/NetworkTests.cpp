@@ -814,6 +814,22 @@ void testInfoServer() {
     dialFrom(b);
     blake.join(server.infoPort(), QStringLiteral("Blake"), QStringLiteral("m-b"));
     check(waitFor([&] { return blake.is(GuestAccess::Member); }, 3000), "N34 离开再进来可以重新加入");
+    const QString temporary = QStringLiteral("10.126.126.1");
+    server.noteNodes({{a, QStringLiteral("1")}, {temporary, QStringLiteral("22")}, {c, QStringLiteral("3")}});
+    dialFrom(temporary);
+    blake.join(server.infoPort(), QStringLiteral("Blake"), QStringLiteral("m-b"));
+    waitFor([&] { return blake.is(GuestAccess::Member); }, 6000);
+    server.kick(temporary);
+    waitFor([&] { return blake.is(GuestAccess::Kicked); }, 1000);
+    server.noteNodes({{a, QStringLiteral("1")}, {b, QStringLiteral("22")}, {c, QStringLiteral("3")}});
+    dialFrom(b);
+    blake.join(server.infoPort(), QStringLiteral("Blake"), QStringLiteral("m-b"));
+    check(waitFor([&] { return !blake.access.isEmpty(); }, 3000) && blake.is(GuestAccess::Kicked),
+          "N34 在临时地址上被踢，换回原来的地址仍是被踢出");
+    server.noteNodes({{a, QStringLiteral("1")}, {b, QStringLiteral("23")}, {c, QStringLiteral("3")}});
+    dialFrom(b);
+    blake.join(server.infoPort(), QStringLiteral("Blake"), QStringLiteral("m-b"));
+    check(waitFor([&] { return blake.is(GuestAccess::Member); }, 3000), "N34 重新联网后可以再加入");
     server.ban(b);
     check(waitFor([&] { return blake.is(GuestAccess::Banned); }, 1000), "N34 拉黑即时送达",
           QStringLiteral("%1 %2").arg(blake.access.size()).arg(blake.access.isEmpty() ? -1 : int(blake.access.last())));
@@ -1053,10 +1069,6 @@ void testSessionState() {
     check(SessionStateMachine::errorKey(MultiplayerErrorCode::DirectConnectFailed) ==
               QStringLiteral("DIRECT_CONNECT_FAILED"),
           "N20 错误码稳定");
-    check(!SessionStateMachine::errorSuggestion(MultiplayerErrorCode::HostNotFound).isEmpty(),
-          "N20 错误码带建议");
-    check(SessionStateMachine::errorSuggestion(MultiplayerErrorCode::None).isEmpty(),
-          "N20 无错误时没有建议");
 }
 
 void testMultiplayerConfig() {
@@ -1484,6 +1496,18 @@ void testTwoSides() {
     check(guest.members().size() == 2 && guest.members().at(0).name == QStringLiteral("Alex") &&
               guest.members().at(1).isHost && guest.members().at(1).name == QStringLiteral("房主"),
           "N25 房客看到完整成员列表");
+    {
+        Network::PeerInfo stale = pair.hostPeer();
+        stale.state = Network::PeerState::Relay;
+        pair.guest.networkReady({pair.hostPeer(), stale}, pair.guestIp);
+        check(guest.members().size() == 2 && guest.members().at(1).link == LinkMode::Direct,
+              "N25 房主引擎重启后旧节点还挂着：名单里仍只有一个房主", QString::number(guest.members().size()));
+        pair.guest.networkReady({}, QStringLiteral("10.126.126.1"));
+        check(guest.members().size() == 2 && guest.members().at(1).isHost &&
+                  guest.members().at(1).link == LinkMode::Connecting,
+              "N25 房主引擎停了、自己退回默认网段：名单里还是自己和房主", QString::number(guest.members().size()));
+        pair.link();
+    }
     check(playThrough(room.localAddress, 8 * 1024 * 1024), "N25 8 MB 数据经中转原样往返");
     check(hostChanges == 1, "N25 加入过程中信息连接没有断过", QString::number(hostChanges));
 
@@ -1494,6 +1518,16 @@ void testTwoSides() {
           "N25 房主换端口：房客不断开，本机地址不变");
     pair.game.close();
     check(playThrough(room.localAddress, 1024), "N25 走的是新端口");
+
+    const quint16 secondPort = secondGame.serverPort();
+    secondGame.close();
+    check(waitFor([&] { return !guest.roomInfo().hostReady; }, 20000) && !host.roomInfo().hostReady &&
+              guest.state() == SessionState::GuestActive && !guest.roomInfo().lanAnnounced,
+          "N25 端口上的服务停了：两边都知道，房客留在房间，暂停广播");
+    secondGame.listen(QHostAddress::LocalHost, secondPort);
+    check(waitFor([&] { return guest.roomInfo().hostReady && guest.roomInfo().lanAnnounced; }, 10000) &&
+              playThrough(room.localAddress, 1024),
+          "N25 服务恢复：自动接上，本机地址不变");
 
     host.watchLanWorlds();
     check(waitFor([&] { return !guest.roomInfo().lanAnnounced; }, 1000) && guest.state() == SessionState::GuestActive,

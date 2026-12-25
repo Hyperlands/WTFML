@@ -181,7 +181,7 @@ bool NetworkRoomStore::load(QString *problem) {
         QJsonParseError error{};
         const QJsonDocument document = QJsonDocument::fromJson(roomsFile.readAll(), &error);
         if (error.error != QJsonParseError::NoError || !document.isObject()) {
-            if (problem) *problem = QCoreApplication::translate("Network", "房间数据格式不对：%1").arg(error.errorString());
+            if (problem) *problem = QCoreApplication::translate("Network", "房间数据格式错误：%1").arg(error.errorString());
             return false;
         }
         const QJsonObject root = document.object();

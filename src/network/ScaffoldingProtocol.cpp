@@ -478,7 +478,7 @@ QHash<QString, QString> ScaffoldingInfoServer::members() const {
 
 GuestAccess ScaffoldingInfoServer::accessFor(const Session &session) const {
     if (m_banned.contains(session.ip) || m_bannedMachines.contains(session.machineId)) return GuestAccess::Banned;
-    if (m_kicked.contains(session.ip)) return GuestAccess::Kicked;
+    if (m_kicked.contains(session.ip) || m_kickedNodes.contains(m_nodes.value(session.ip))) return GuestAccess::Kicked;
     if (m_rejected.contains(session.ip)) return GuestAccess::Rejected;
     QHash<QString, QString> current = members();
     if (current.contains(session.ip)) return GuestAccess::Member;
@@ -560,6 +560,8 @@ void ScaffoldingInfoServer::reject(const QString &requestId) {
 
 void ScaffoldingInfoServer::kick(const QString &virtualIp) {
     m_kicked.insert(virtualIp);
+    // 房主引擎重启后，房客会短暂退回引擎默认网段，再换回原来的地址：只记地址的话，换回去就又放行了。
+    if (const QString node = m_nodes.value(virtualIp); !node.isEmpty()) m_kickedNodes.insert(node);
     m_approved.remove(virtualIp);
     for (const Session &session : std::as_const(m_sessions)) {
         if (!session.game && session.ip == virtualIp) m_approvedMachines.remove(session.machineId);

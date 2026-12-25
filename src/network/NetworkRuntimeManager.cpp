@@ -179,7 +179,7 @@ InstalledRuntime NetworkRuntimeManager::current(QString *problem) const {
     if (problem) problem->clear();
     const QList<InstalledRuntime> all = installed();
     if (all.isEmpty()) {
-        if (problem) *problem = QCoreApplication::translate("Network", "还没有可用的联机运行时");
+        if (problem) *problem = QCoreApplication::translate("Network", "联机组件未安装");
         return {};
     }
     const QString wanted = readCurrentVersion(m_root);

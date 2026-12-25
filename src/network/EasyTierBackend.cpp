@@ -111,7 +111,7 @@ bool EasyTierBackend::processRunning() const {
 
 bool EasyTierBackend::start(const RoomConfig &room, QString *problem) {
     if (processRunning()) {
-        if (problem) *problem = QCoreApplication::translate("Network", "已经有一个联机引擎在运行");
+        if (problem) *problem = QCoreApplication::translate("Network", "联机引擎已在运行");
         return false;
     }
     if (m_paths.coreBinary.isEmpty() || !QFileInfo(m_paths.coreBinary).isFile()) {

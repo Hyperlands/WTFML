@@ -33,7 +33,7 @@ quint16 NetworkServerLink::readServerPort(const QString &serverDir, QString *pro
     bool found = false;
     const quint16 port = NetworkServerBridge::portFromProperties(QString::fromUtf8(file.readAll()), &found);
     if (!found) {
-        if (problem) *problem = QCoreApplication::translate("Network", "服务端配置里没有可用的 server-port");
+        if (problem) *problem = QCoreApplication::translate("Network", "服务端配置中没有有效的 server-port");
         return 0;
     }
     return port;

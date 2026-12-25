@@ -2,7 +2,7 @@
  * @file MultiplayerSession.hpp
  * @brief 联机会话的状态、错误码与数据结构（issue #454 的界面契约）。
  *
- * 这一层只描述「界面该看到什么」：11 个会话状态、允许的迁移、错误码与建议文案，以及
+ * 这一层只描述「界面该看到什么」：11 个会话状态、允许的迁移、错误码，以及
  * MultiplayerSessionController 的命令参数和信号里用到的结构。
  * 后端自己的 `RoomState` 更细（进程、RPC、网络、节点），两者不互相替代：
  * 会话状态机由控制器按命令与后端事件推进，界面只认会话状态。
@@ -98,6 +98,8 @@ struct RoomInfo {
     quint16 gamePort = 0;  ///< 房主本机正在共享的端口，还没有世界时为 0；房客恒为 0
     QString localAddress;  ///< 房客在游戏里直接连接用的 `127.0.0.1:<端口>`；拿到前、结束后和房主为空
     bool lanAnnounced = false;  ///< 房客：房间正在广播进本机游戏的局域网列表
+    /// 房主正在共享世界，或共享的端口上有服务。房主关了世界、停了服务而房间还在时为 false，两边都有。
+    bool hostReady = false;
     bool awaitingApproval = false;  ///< 房客：已找到房主，正在等房主批准；批准、被拒或结束后变回 false
     GameInfo game;
 };
@@ -156,7 +158,6 @@ struct SessionError {
     MultiplayerErrorCode code = MultiplayerErrorCode::None;
     QString stage;       ///< 出错阶段的稳定键：create / join / network / map / reset / reconnect
     QString message;     ///< 原因，已翻译
-    QString suggestion;  ///< 解决办法，已翻译
     QString rawDetail;   ///< 技术详情，可空
     QString selfNat;     ///< 自己的 NAT 类型，未知时为空
     QString hostNat;     ///< 房客：房主的 NAT 类型，未知或自己是房主时为空
@@ -194,9 +195,6 @@ public:
     /// 稳定的存档 / 日志键（界面文案另走 tr）。
     static QString stateKey(SessionState state);
     static QString errorKey(MultiplayerErrorCode code);
-
-    /// 给玩家看的建议，失败原因与解决办法分开写。
-    static QString errorSuggestion(MultiplayerErrorCode code);
 
 private:
     SessionState m_state = SessionState::Idle;

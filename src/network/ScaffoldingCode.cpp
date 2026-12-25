@@ -91,17 +91,17 @@ bool ScaffoldingCode::validate(const QString &code, QString *problem) {
     }
     const QString symbols = normalized.mid(2).remove(QLatin1Char('-'));
     if (symbols.size() != kSymbolCount) {
-        if (problem) *problem = tr("邀请码长度不对");
+        if (problem) *problem = tr("邀请码长度不正确");
         return false;
     }
     for (const QChar ch : symbols) {
         if (!alphabet().contains(ch)) {
-            if (problem) *problem = tr("邀请码里有不认识的字符");
+            if (problem) *problem = tr("邀请码包含无效字符");
             return false;
         }
     }
     if (littleEndianMod7(symbols) != 0) {
-        if (problem) *problem = tr("邀请码校验失败，可能抄错了");
+        if (problem) *problem = tr("邀请码校验未通过");
         return false;
     }
     return true;

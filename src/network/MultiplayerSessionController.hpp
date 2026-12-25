@@ -243,6 +243,9 @@ private:
     void setAwaitingApproval(bool awaiting);
     void clearRequests();
     void bindSource(HostSource source, quint16 port, const QString &worldName);
+    /// 房主共享端口时：看端口上还有没有服务，停了就告诉房客，恢复后自动接上。
+    void probePort();
+    void setHostReady(bool ready);
     void raiseError(MultiplayerErrorCode code, const QString &stage, const QString &message,
                     const QString &rawDetail = QString());
     MultiplayerErrorCode classify(const QString &text) const;
@@ -278,6 +281,8 @@ private:
 
     LanWorldListener *m_listener = nullptr;
     QTimer *m_lanTimer = nullptr;
+    QTimer *m_portTimer = nullptr;
+    int m_portMisses = 0;
     QList<LanWorld> m_worlds;
     QElapsedTimer m_firstWorldClock;
     LanWorldBeacon *m_beacon = nullptr;
@@ -287,11 +292,11 @@ private:
     QString m_playerName;
     QString m_hostIp;             ///< 房客：房主的虚拟 IP
     quint16 m_hostGamePort = 0;   ///< 房客：房主给的游戏端口
-    bool m_hostReady = false;     ///< 房客：房主正在共享世界
     bool m_hostSeen = false;      ///< 房客：节点表里出现过房主
     /// 房客：房主给的成员表。不完整（陶瓦房主）时按节点表列。
     bool m_guestListKnown = false;
     QHash<QString, QString> m_guestList;
+    QSet<QString> m_ownIps;  ///< 房客：自己用过的虚拟 IP；房主的名单更新慢一步，里面可能还是旧的
     QTimer *m_joinTimer = nullptr;  ///< 房客：找房主、连房主的时限
 
     QTimer *m_reconnectTimer = nullptr;

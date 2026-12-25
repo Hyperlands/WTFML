@@ -213,6 +213,7 @@ private:
     /// 认领过的来源，信息口与中转口各一份。连接断开后引擎的表里还会挂一阵，不能再拿来认人。
     QSet<QString> m_claimed[2];
     QSet<QString> m_approved, m_rejected, m_kicked, m_banned;  ///< 按虚拟 IP
+    QSet<QString> m_kickedNodes;  ///< 被踢的引擎节点 id：同一次联网里换了虚拟 IP 也认得
     QSet<QString> m_approvedMachines, m_bannedMachines;        ///< 按 machine_id，虚拟 IP 会变
 };
 
