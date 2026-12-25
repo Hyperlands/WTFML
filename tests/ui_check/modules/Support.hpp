@@ -476,6 +476,7 @@ int UiFilesRowsCheck(QApplication &app);
 int UiSettingsShotsCheck(QApplication &app);
 int UiFoldMotionChecks(QApplication &app);
 int UiHudChecks(QApplication &app);
+int UiMultiplayerCheck(QApplication &app);
 int UiLoadingStateChecks(QApplication &app);
 /// 设计系统默认生效：光秃秃的列表 / 文本框 / 栈拿到默认、退出口、手动接线不重播。
 int UiDesignDefaultsChecks(QApplication &app);

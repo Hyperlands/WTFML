@@ -122,11 +122,11 @@ int UiToolboxLayoutCheck(QApplication &app) {
         MainWindowUI ui(&window);
         window.show();
         QTabWidget *tabs = ui.getTabWidget();
-        check(tabs->count() == 6 && MainWindowUI::toolboxTabIndex() == 5 &&
+        check(tabs->count() == 7 && MainWindowUI::toolboxTabIndex() == 6 &&
                   tabs->tabText(MainWindowUI::toolboxTabIndex()) == QStringLiteral("工具箱") &&
                   tabs->widget(MainWindowUI::toolboxTabIndex())->objectName() == MainWindowUI::toolboxTabName(),
-              "工具箱是第六个选项卡");
-        check(ui.titleBar()->navCount() == 5, "顶上导航仍是五颗，工具箱不上导航", QString::number(ui.titleBar()->navCount()));
+              "工具箱是第七个选项卡");
+        check(ui.titleBar()->navCount() == 6, "顶上导航是六颗，工具箱不上导航", QString::number(ui.titleBar()->navCount()));
         QWidget *host = ui.toolboxTab();
         auto *page = new ToolboxPage(host);
         host->layout()->addWidget(page);

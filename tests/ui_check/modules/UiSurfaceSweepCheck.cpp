@@ -42,6 +42,8 @@
 #include "IntegrityReportPage.hpp"
 #include "JavaManageDialog.hpp"
 #include "JavaMismatchDialog.hpp"
+#include "MultiplayerPage.hpp"
+#include "MultiplayerSettingsPage.hpp"
 #include "NewServerPage.hpp"
 #include "PresetEditorPage.hpp"
 #include "PresetInstallPicker.hpp"
@@ -415,6 +417,35 @@ int UiSurfaceSweepCheck(QApplication &app) {
                      ui.getTabWidget()->widget(MainWindowUI::settingsTabIndex()), &window);
     }
 
+    // 联机：空闲页（收起与展开房间选项）、房间页、报错页各扫一遍，控件都在同一页里换着显示。
+    ui.getTabWidget()->setCurrentIndex(MainWindowUI::multiplayerTabIndex());
+    if (MultiplayerPage *multiplayer = ui.getMultiplayerPage(); multiplayer != nullptr) {
+        const auto recordMultiplayer = [&](const QString &key, const QString &name) {
+            pump();
+            sweep.record(QStringLiteral("multiplayer-%1").arg(key), QStringLiteral("联机·%1").arg(name),
+                         QStringLiteral("主窗口 → 左侧导航「联机」"), QStringLiteral("ui/MultiplayerPage.cpp"),
+                         QStringLiteral("ui-multiplayer"), multiplayer, &window);
+        };
+        if (auto *options = multiplayer->findChild<QPushButton *>(QStringLiteral("multiplayerOptions"))) options->click();
+        recordMultiplayer(QStringLiteral("idle"), QStringLiteral("空闲"));
+        Network::RoomInfo room;
+        room.role = Network::SessionRole::Host;
+        room.inviteCode = QStringLiteral("U/ABCD-EFGH-JKLM-NPQR");
+        room.maxPlayers = 8;
+        multiplayer->setRoom(room);
+        multiplayer->setState(Network::SessionState::HostActive);
+        multiplayer->setServerStopped(true);
+        multiplayer->addJoinRequest({QStringLiteral("r"), QStringLiteral("Alex"), QDateTime::currentDateTimeUtc()});
+        recordMultiplayer(QStringLiteral("room"), QStringLiteral("房间"));
+        Network::SessionError failure;
+        failure.code = Network::MultiplayerErrorCode::HandshakeTimeout;
+        multiplayer->setState(Network::SessionState::Error);
+        multiplayer->setError(failure);
+        recordMultiplayer(QStringLiteral("error"), QStringLiteral("报错"));
+        multiplayer->setRoom({});
+        multiplayer->setState(Network::SessionState::Idle);
+    }
+
     ui.getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
     pump();
     sweep.record(QStringLiteral("agent"), QStringLiteral("智能体"), QStringLiteral("主窗口 → 左侧导航「智能体」"),
@@ -778,6 +809,15 @@ int UiSurfaceSweepCheck(QApplication &app) {
                       QStringLiteral("主窗口 → 智能体 → 右上「设置」"),
                       QStringLiteral("ui/AgentSettingsPage.cpp"), QStringLiteral("input-widths / ui-review-shots"),
                       &page, QStringLiteral("API 与模型设置"));
+    }
+    {
+        MultiplayerSettingsPage page;
+        page.setConfig({});
+        page.setCore(QStringLiteral("v2.6.4"), true, false);
+        page.expandAdvanced();
+        overlayDialog(QStringLiteral("multiplayer-settings"), QStringLiteral("联机设置"),
+                      QStringLiteral("主窗口 → 联机 → 右上「联机设置」"), QStringLiteral("ui/MultiplayerSettingsPage.cpp"),
+                      QStringLiteral("ui-multiplayer"), &page, QStringLiteral("联机设置"));
     }
     {
         AgentMcpPage page;

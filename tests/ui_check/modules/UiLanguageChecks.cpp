@@ -78,12 +78,12 @@ int UiLanguageChecks(MainWindowUI &ui, QTabWidget *tabs) {
     const auto navTexts = [](QTabWidget *tabWidget) {
         QStringList out;
         if (tabWidget == nullptr) return out;
-        for (int i = 0; i < 5; ++i) out << tabWidget->tabText(i);
+        for (int i = 0; i < 6; ++i) out << tabWidget->tabText(i);
         return out;
     };
     check(navTexts(tabs) == QStringList({QStringLiteral("主页"), QStringLiteral("管理"),
-                                        QStringLiteral("下载"), QStringLiteral("设置"),
-                                        QStringLiteral("智能体")}),
+                                        QStringLiteral("下载"), QStringLiteral("联机"),
+                                        QStringLiteral("设置"), QStringLiteral("智能体")}),
           "zh_CN（默认、测试钉住的那一档）导航轨是中文", navTexts(tabs).join(QLatin1Char('/')));
 
     // ---- 3. 「语言」那一行：三个选项，itemData 就是落盘的记号 ----
@@ -116,11 +116,13 @@ int UiLanguageChecks(MainWindowUI &ui, QTabWidget *tabs) {
         QMainWindow englishWindow;
         MainWindowUI englishUi(&englishWindow);
         QTabWidget *englishTabs = englishUi.getTabWidget();
-        check(navTexts(englishTabs) == QStringList({QStringLiteral("Home"), QStringLiteral("Library"),
+        QStringList englishNav = navTexts(englishTabs);
+        englishNav.removeAt(MainWindowUI::multiplayerTabIndex());  // 「联机」的译文随英文精修补上
+        check(englishNav == QStringList({QStringLiteral("Home"), QStringLiteral("Library"),
                                                     QStringLiteral("Download"), QStringLiteral("Settings"),
                                                     QStringLiteral("Agent")}),
               "装了英文翻译之后导航轨是 Home / Library / Download / Settings / Agent",
-              navTexts(englishTabs).join(QLatin1Char('/')));
+              englishNav.join(QLatin1Char('/')));
         check(englishUi.getLanguageCombo() != nullptr &&
                   englishUi.getLanguageCombo()->itemText(0) == QStringLiteral("System default"),
               "英文界面下「跟随系统」跟着翻成 System default");
@@ -128,9 +130,9 @@ int UiLanguageChecks(MainWindowUI &ui, QTabWidget *tabs) {
                   englishUi.getLanguageCombo()->itemText(2) == QStringLiteral("English"),
               "英文界面下 English 那一档仍写作 English",
               englishUi.getLanguageCombo() != nullptr ? englishUi.getLanguageCombo()->itemText(2) : QString());
-        // 图标按**序号**认（见 ui/TitleBar.cpp 的 iconForIndex）：英文下五颗导航照样有图标。
+        // 图标按**序号**认（见 ui/TitleBar.cpp 的 iconForIndex）：英文下六颗导航照样有图标。
         // 以前按标签文字认，每加一门语言都得去 TitleBar 加一列，漏了就是几个没图标的按钮。
-        bool iconsOk = englishUi.titleBar() != nullptr && englishUi.titleBar()->navCount() == 5;
+        bool iconsOk = englishUi.titleBar() != nullptr && englishUi.titleBar()->navCount() == 6;
         QStringList iconDetail;
         if (englishUi.titleBar() != nullptr) {
             for (int i = 0; i < englishUi.titleBar()->navCount(); ++i) {

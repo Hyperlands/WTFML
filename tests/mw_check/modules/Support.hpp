@@ -1132,3 +1132,4 @@ int MwGameLogLifecycleChecks(const bool settingsWired, MainWindow &window, QComb
 /// 智能体页 + 假模型客户端的真主窗口检查（专门模块 mw_check_agent）。
 int MwAgentChecks(QApplication &app);
 int MwHudChecks(QApplication &app);
+int MwMultiplayerCheck(QApplication &app);

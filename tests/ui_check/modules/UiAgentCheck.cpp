@@ -86,11 +86,11 @@ int UiAgentCheck() {
     QApplication::processEvents();
 
     QTabWidget *tabs = ui.getTabWidget();
-    check(tabs != nullptr && tabs->count() == 6, "智能体 UI：六个选项卡（含工具箱）",
+    check(tabs != nullptr && tabs->count() == 7, "智能体 UI：七个选项卡（含工具箱）",
           QString::number(tabs != nullptr ? tabs->count() : -1));
-    check(tabs != nullptr && tabs->tabText(4) == QStringLiteral("智能体") &&
-              MainWindowUI::agentTabIndex() == 4,
-          "智能体 UI：智能体是第五颗（最后）");
+    check(tabs != nullptr && tabs->tabText(5) == QStringLiteral("智能体") &&
+              MainWindowUI::agentTabIndex() == 5,
+          "智能体 UI：智能体是第六颗（最后）");
     check(tabs != nullptr && tabs->currentIndex() == MainWindowUI::homeTabIndex(),
           "智能体 UI：启动仍停在主页");
 
