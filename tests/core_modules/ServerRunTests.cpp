@@ -348,10 +348,36 @@ void runServerRunTests() {
 
         // --- ★★ 多字节字符被切断：这是原来那版会红的那一路 ---
         //
-        // 造字节要用**本地代码页**，不是 UTF-8 —— `takeLines()` 解码走的是
-        // `fromLocal8Bit`（服务端 stdout 的编码），原来的 `.toUtf8()` 只在"本地代码页
-        // 恰好是 UTF-8"的机器上才自洽。英文版 Windows 的代码页是单字节的（cp1252），
-        // 那儿根本没有多字节字符可切，这一路无从量起 —— 如实跳过，不假装量过。
+        // UTF-8 那一路（log4j）在任何代码页的机器上都量得起来：切在最后一个字的中间。
+        {
+            const QString text =
+                QStringLiteral("[12:00:02] [Server thread/INFO]: [回声] say 你好");
+            const QByteArray whole = text.toUtf8() + QByteArrayLiteral("\n");
+
+            // 切在最后那个「好」的字节中间（末尾 `\n` 之前第 2 个字节上）。
+            const int lastCharBytes = QStringLiteral("好").toUtf8().size();
+            const int cutAt = whole.size() - 1 - (lastCharBytes / 2);
+            // 前置：切点落在最后那个字符的中间（不是它的第一个字节）。
+            check(cutAt > whole.size() - 1 - lastCharBytes,
+                  "★★ ZZ5 前置：这一刀真的切在一个多字节字符**中间**");
+
+            QByteArray pending;
+            const QStringList half = ServerRun::takeLines(pending, whole.left(cutAt));
+            check(half.isEmpty(),
+                  "★★ ZZ5 切在字符中间时**一行都不许报**（原来那版会在这儿解出两个乱码、"
+                  "当成一整行报上去 —— T41.3 时红时绿就是它）",
+                  half.join(QLatin1Char('|')));
+
+            const QStringList rest = ServerRun::takeLines(pending, whole.mid(cutAt));
+            check(rest.size() == 1 && rest.first() == text,
+                  "★★ ZZ5 后半截一到手，拼出来的是**原来那句话**（一个字符都不差）",
+                  rest.join(QLatin1Char('|')));
+            check(pending.isEmpty(), "★ ZZ5 拼完又吃干净了");
+        }
+
+        // 本地代码页那一路（`System.out` / 原生库）只在代码页写得出多字节字符的机器上量：
+        // 整块喂和切成两半喂，解出来的必须是同一行。英文版 Windows 的代码页是单字节的
+        // （cp1252），那儿没有多字节字符可切 —— 如实跳过，不假装量过。
         {
             const QString wide =
                 QStringLiteral("[12:00:02] [Server thread/INFO]: [回声] say 你好");
@@ -363,27 +389,18 @@ void runServerRunTests() {
                       "★★ ZZ5 本机代码页是单字节的（英文版 Windows）⇒ 没有多字节字符可切，"
                       "这一段如实跳过");
             } else {
-                const QString text = wide;
-                const QByteArray whole = text.toLocal8Bit() + QByteArrayLiteral("\n");
-
-                // 切在最后那个「好」的字节中间（末尾 `\n` 之前第 2 个字节上）。
-                // 本地代码页是 UTF-8 时那是后续字节；cp936 时是双字节字符的后半。
+                const QByteArray whole = wideBytes + QByteArrayLiteral("\n");
                 const int lastCharBytes = QStringLiteral("好").toLocal8Bit().size();
                 const int cutAt = whole.size() - 1 - (lastCharBytes / 2);
-                // 前置：切点落在最后那个字符的中间（不是它的第一个字节）。
-                check(cutAt > whole.size() - 1 - lastCharBytes,
-                      "★★ ZZ5 前置：这一刀真的切在一个多字节字符**中间**");
 
+                QByteArray wholePending;
+                const QStringList expected = ServerRun::takeLines(wholePending, whole);
                 QByteArray pending;
                 const QStringList half = ServerRun::takeLines(pending, whole.left(cutAt));
-                check(half.isEmpty(),
-                      "★★ ZZ5 切在字符中间时**一行都不许报**（原来那版会在这儿解出两个乱码、"
-                      "当成一整行报上去 —— T41.3 时红时绿就是它）",
-                      half.join(QLatin1Char('|')));
-
                 const QStringList rest = ServerRun::takeLines(pending, whole.mid(cutAt));
-                check(rest.size() == 1 && rest.first() == text,
-                      "★★ ZZ5 后半截一到手，拼出来的是**原来那句话**（一个字符都不差）",
+                check(half.isEmpty() && rest == expected && expected.size() == 1,
+                      "★★ ZZ5 本地代码页那一路：切在字符中间同样一行都不报，后半截到手后"
+                      "和整块喂的结果一字不差",
                       rest.join(QLatin1Char('|')));
                 check(pending.isEmpty(), "★ ZZ5 拼完又吃干净了");
             }
@@ -391,12 +408,8 @@ void runServerRunTests() {
 
         // --- 一字节一字节地喂（最坏情况：每次 readyRead 只来一个字节） ---
         {
-            const QString wideText = QStringLiteral("中文 漂 亮 🎉");
-            const QString text =
-                QString::fromLocal8Bit(wideText.toLocal8Bit()) == wideText
-                    ? wideText
-                    : QStringLiteral("ascii bytes");
-            const QByteArray whole = text.toLocal8Bit() + QByteArrayLiteral("\n");
+            const QString text = QStringLiteral("中文 漂 亮 🎉");
+            const QByteArray whole = text.toUtf8() + QByteArrayLiteral("\n");
             QByteArray pending;
             QStringList got;
             for (int i = 0; i < whole.size(); ++i) {
@@ -440,6 +453,54 @@ void runServerRunTests() {
             const QStringList done = ServerRun::takeLines(pending, QByteArrayLiteral("\n"));
             check(done.size() == 1 && done.first() == QStringLiteral("no newline yet"),
                   "★ ZZ5 行尾终于到了 ⇒ 攒着的那些一次性成行", done.join(QLatin1Char('|')));
+        }
+    }
+
+    // ---------- ZZ5b. 一整行字节按哪种编码解（#484：UTF-8 汉字被当 GBK 读） ----------
+    {
+        // log4j 那一路：UTF-8 的汉字行 —— 本机代码页是什么都得解对（#484 的乱码就在这儿）。
+        {
+            const QString text =
+                QStringLiteral("[17:33:55] [Server thread/INFO]: 遇到：备份完成 🎉");
+            QByteArray pending;
+            const QStringList got =
+                ServerRun::takeLines(pending, text.toUtf8() + QByteArrayLiteral("\n"));
+            check(got == QStringList{text},
+                  "★★ ZZ5b UTF-8 汉字行按 UTF-8 解（本机代码页是 GBK 时原来会解成乱码）",
+                  got.join(QLatin1Char('|')));
+        }
+
+        // 不是合法 UTF-8 的行退回本地代码页：GBK「的」B5 C4（B5 是落单的续字节）。
+        {
+            const QByteArray gbk = QByteArray::fromHex("B5C4");
+            check(ServerRun::decodeOutputLine(gbk) == QString::fromLocal8Bit(gbk),
+                  "★★ ZZ5b 不是合法 UTF-8 ⇒ 按本地代码页解");
+        }
+
+        // GBK 双字节恰好是合法的 UTF-8 双字节序列（GBK「模」C4 A3 = UTF-8 的 U+0123）也按
+        // 本地代码页解：只看「合法」会把这种 GBK 行解成拉丁字符。
+        {
+            const QByteArray gbk = QByteArray::fromHex("C4A3");
+            const QString narrow = QString::fromUtf8(gbk);
+            check(narrow.size() == 1 && narrow.at(0).unicode() == 0x0123,
+                  "★ ZZ5b 前置：这两个字节按 UTF-8 读是窄字符 U+0123", narrow);
+            check(ServerRun::decodeOutputLine(gbk) == QString::fromLocal8Bit(gbk),
+                  "★★ ZZ5b GBK 双字节恰好构成合法 UTF-8 双字节序列 ⇒ 仍按本地代码页解");
+        }
+
+        // 限制：整行只有窄字符的 UTF-8 行（带重音的拉丁字母、西里尔字母）和 GBK 双字节分不
+        // 出来，仍按本地代码页解。
+        {
+            const QByteArray narrowUtf8 = QStringLiteral("café").toUtf8();
+            check(ServerRun::decodeOutputLine(narrowUtf8) == QString::fromLocal8Bit(narrowUtf8),
+                  "★ ZZ5b 只有窄字符的 UTF-8 行仍按本地代码页解（和 GBK 双字节分不出来）");
+        }
+
+        // 纯 ASCII 行不受影响。
+        {
+            const QByteArray ascii = QByteArrayLiteral("[12:00:00] [Server thread/INFO]: Done (1.234s)!");
+            check(ServerRun::decodeOutputLine(ascii) == QString::fromLatin1(ascii),
+                  "★ ZZ5b 纯 ASCII 行原样");
         }
     }
 
