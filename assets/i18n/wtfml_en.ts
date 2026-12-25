@@ -27412,7 +27412,7 @@ How to complete: Open the project page above, find the file matching the game ve
         </message>
         <message>
             <source>房主的世界未在运行，恢复后可继续进入</source>
-            <translation>The host's world isn't running. Access resumes when it's back.</translation>
+            <translation>The host's world isn't running. You can rejoin once it's back.</translation>
         </message>
         <message>
             <source>在游戏「多人游戏」的局域网列表中进入</source>
