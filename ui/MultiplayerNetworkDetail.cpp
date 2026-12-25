@@ -86,7 +86,9 @@ QString linkText(Network::LinkMode link) {
     return {};
 }
 
-QString latencyText(qint64 ms) { return ms < 0 ? QString() : QStringLiteral("%1 ms").arg(ms); }
+QString latencyText(qint64 ms) {
+    return ms < 0 ? QString() : ms == 0 ? QStringLiteral("<1 ms") : QStringLiteral("%1 ms").arg(ms);
+}
 
 StepMark::StepMark(QWidget *parent) : QWidget(parent) {
     setFixedSize(18, 18);
@@ -233,7 +235,7 @@ QGridLayout *section(QWidget *box, const QString &title) {
 
 MultiplayerNetworkDetail::MultiplayerNetworkDetail(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
+    root->setContentsMargins(0, 0, 0, 8);  // 加上对话框自己的 12，和分组间距一样是 20
     root->setSpacing(20);
     auto *localBox = new QWidget(this);
     m_local = section(localBox, tr("本机"));
@@ -261,9 +263,11 @@ MultiplayerNetworkDetail::MultiplayerNetworkDetail(QWidget *parent) : QWidget(pa
     exportLogs->setObjectName(QStringLiteral("multiplayerDetailExport"));
     for (QPushButton *b : {m_copy, exportLogs}) {
         b->setAutoDefault(false);
-        Theme::markButton(b, Theme::ButtonKind::Ghost);
+        b->setProperty("wtfmlRoomy", true);
+        Theme::markButton(b, Theme::ButtonKind::Neutral);
         row->addWidget(b);
     }
+    row->addStretch(1);
     root->addWidget(actions);
     connect(m_copy, &QPushButton::clicked, this, [this] {
         emit copyRequested();
@@ -309,8 +313,10 @@ void MultiplayerNetworkDetail::setContent(const QString &coreVersion, const Netw
         m_members->addWidget(value(this, memberName(m.name)), row, 0);
         m_members->addWidget(value(this, cell(m.virtualIp)), row, 1);
         m_members->addWidget(value(this, cell(m.natType)), row, 2);
-        m_members->addWidget(value(this, linkText(m.link)), row, 3);
-        m_members->addWidget(value(this, cell(latencyText(m.latencyMs))), row, 4);
+        // 房客之间没连通是常态，不影响游戏，不写「连接中」。
+        const bool unknown = room.role == Network::SessionRole::Guest && !m.isHost && m.link == Network::LinkMode::Connecting;
+        m_members->addWidget(value(this, cell(unknown ? QString() : linkText(m.link))), row, 3);
+        m_members->addWidget(value(this, cell(unknown ? QString() : latencyText(m.latencyMs))), row, 4);
     }
     m_memberBox->setVisible(others);
 }

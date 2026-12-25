@@ -176,6 +176,7 @@ private:
     void showMore();
     void syncHeader();
     void syncBadge();
+    void syncReconnect();
     void syncIdle();
     void syncRoom();
     void syncInvite();
@@ -196,6 +197,9 @@ private:
     QPixmap m_selfFace;
     bool m_launching = false;
     bool m_codeHidden = false;
+    int m_reconnectAttempt = 0;
+    int m_reconnectMax = 0;
+    QDateTime m_reconnectAt;  ///< 下一次重连的时刻；无效表示正在连
 
     // 页头
     MultiplayerParts::ToneBadge *m_badge = nullptr;

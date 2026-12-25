@@ -2762,6 +2762,10 @@ QString widgetStyleSheet() {
     // 整页覆盖层顶上的面包屑「‹ 返回」：次要字色、贴字的小内边距（设计稿 .crumb）。
     qss += QStringLiteral("QPushButton[wtfmlCrumb=\"true\"] { color: %1; padding: 0px 8px; min-height: 0px; }")
                .arg(paletteRef("placeholder-text"));
+    // 有底色的次级按钮单独摆在页面上时左右各留 16（联机页）；没有底色的不加，免得文字离开对齐线。
+    qss += QStringLiteral("QPushButton[wtfmlRoomy=\"true\"][%1=\"neutral\"], QPushButton[wtfmlRoomy=\"true\"][%1=\"danger\"]"
+                          " { padding-left: 16px; padding-right: 16px; }")
+               .arg(QString::fromLatin1(kButtonKindProperty));
     // 对话框底下那排按钮一样高：主动作那颗是 36，其余跟它齐（设计稿 .dlg .acts）。
     qss += QStringLiteral("QWidget[wtfmlDialogActions=\"true\"] QPushButton { min-height: %1px; }")
                .arg(primaryActionHeight() - kButtonChrome);

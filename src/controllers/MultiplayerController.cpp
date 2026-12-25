@@ -137,7 +137,7 @@ void MultiplayerController::connectPage() {
             [this] { QApplication::clipboard()->setText(m_room.localAddress); });
     connect(m_page, &Page::resetInviteRequested, this, [this] {
         if (!confirm(tr("重置邀请码"),
-                     tr("当前邀请码立即失效，已加入的玩家会断开连接，重新加入需要新的邀请码。"), tr("重置")))
+                     tr("当前邀请码立即失效，已加入的玩家将断开，需凭新邀请码加入。"), tr("重置")))
             return;
         QString problem;
         if (!m_session->resetInviteCode(&problem)) warn(tr("无法重置邀请码"), problem);
@@ -453,7 +453,7 @@ void MultiplayerController::leave() {
         const int others = otherMembers();
         if (others > 0 &&
             !confirm(tr("关闭房间"),
-                     tr("当前仍有 %1 名玩家在线。关闭后所有连接立即断开，邀请码随即失效。").arg(others), tr("关闭房间")))
+                     tr("当前仍有 %1 名玩家在线。关闭后连接立即断开，邀请码失效。").arg(others), tr("关闭房间")))
             return;
         if (m_state != SessionState::Ended && m_state != SessionState::Error) m_session->closeRoom();
         return;
@@ -528,7 +528,7 @@ void MultiplayerController::pickServer() {
 
 void MultiplayerController::changeSource() {
     int picked = -1;
-    if (!InlineMessage::pickFromList(m_owner.m_ui->overlay(), tr("更换共享来源"), tr("已加入的玩家不会断开。"),
+    if (!InlineMessage::pickFromList(m_owner.m_ui->overlay(), tr("更换共享来源"), tr("已加入的玩家留在房间内，正在游戏中的需要重新进入。"),
                                      {tr("局域网世界"), tr("本地服务端"), tr("指定端口")}, 0, &picked))
         return;
     if (picked == 1) {

@@ -316,6 +316,25 @@ int UiMultiplayerCheck(QApplication &) {
         pick("multiplayerBan");
         check(kicked == QLatin1String("p1") && banned == QLatin1String("p1"), "成员：菜单在刷新中不关，踢出和拉黑带成员号",
               kicked + QLatin1Char('/') + banned);
+        // 被踢的人换个地址重新进来：菜单操作的是新的那一位。
+        banned.clear();
+        page.setMembers({self});
+        page.setMembers({self, member(QStringLiteral("p2"), QStringLiteral("Alex"), LinkMode::Direct, 20)});
+        for (QAbstractButton *b : menus()) {
+            if (!b->isVisible() || !b->isEnabled()) continue;
+            b->click();
+            break;
+        }
+        QApplication::processEvents();
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (auto *b = w->isVisible() ? w->findChild<QPushButton *>(QStringLiteral("multiplayerBan")) : nullptr) {
+                const QPointer<QWidget> menu = w;
+                b->click();
+                check(menu == nullptr || !menu->isVisible(), "成员：选完菜单立刻收起，不挡确认框");
+                break;
+            }
+        check(banned == QLatin1String("p2"), "成员：重新进来的人用新的成员号", banned);
+        pump();
         // 切走再回来，仍是当前状态。
         page.hide();
         page.show();
@@ -356,6 +375,37 @@ int UiMultiplayerCheck(QApplication &) {
         pump();
         check(textOf(page, "multiplayerGuestTitle") == room.roomName && shown(page, "multiplayerVersionNotice"),
               "房客：有房间名和版本提醒时显示");
+
+        check(textOf(page, "multiplayerAddressText").contains(QStringLiteral("房主已关闭世界")),
+              "房客：房主关了世界、房间还在时写明", textOf(page, "multiplayerAddressText"));
+        room.hostReady = true;
+        page.setRoom(room);
+        check(textOf(page, "multiplayerAddressText").contains(QStringLiteral("直接连接右侧地址")),
+              "房客：广播失败时给出办法", textOf(page, "multiplayerAddressText"));
+        room.lanAnnounced = true;
+        page.setRoom(room);
+        check(textOf(page, "multiplayerAddressText").contains(QStringLiteral("已出现在")), "房客：已进局域网列表",
+              textOf(page, "multiplayerAddressText"));
+        enter(page, SessionState::Reconnecting, ConnectStep::GuestFetchWorld, room);
+        check(textOf(page, "multiplayerAddressText") == QStringLiteral("连接恢复后可继续使用"),
+              "房客：重连期间不再写已出现在列表中", textOf(page, "multiplayerAddressText"));
+
+        enter(page, SessionState::GuestActive, ConnectStep::GuestFetchWorld, room);
+        Network::MemberInfo host = member(QStringLiteral("h"), QStringLiteral("Steve"), LinkMode::Direct, 31);
+        host.isHost = true;
+        const auto visibleTexts = [&page] {
+            QStringList texts;
+            for (const QLabel *l : page.findChildren<QLabel *>())
+                if (l->isVisible()) texts << l->text();
+            return texts;
+        };
+        page.setMembers({member(QStringLiteral("me"), QStringLiteral("Me"), LinkMode::Self), host,
+                         member(QStringLiteral("o"), QStringLiteral("Alex"), LinkMode::Connecting, 77)});
+        pump();
+        const QStringList texts = visibleTexts();
+        check(texts.contains(QStringLiteral("31 ms")) && !texts.contains(QStringLiteral("77 ms")) &&
+                  !texts.contains(QStringLiteral("连接中")),
+              "房客：其他房客不显示连接方式和延迟", texts.join(QLatin1Char('/')));
     }
 
     // ---- 报错与结束 ----

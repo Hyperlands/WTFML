@@ -61,6 +61,7 @@ QPushButton *button(QWidget *parent, const char *name, const QString &text, Butt
     auto *b = new QPushButton(text, parent);
     b->setObjectName(QString::fromLatin1(name));
     b->setAutoDefault(false);
+    b->setProperty("wtfmlRoomy", true);
     Theme::markButton(b, kind);
     return b;
 }
@@ -190,7 +191,8 @@ public:
         m_motion = new QPropertyAnimation(m_fade, "opacity", this);
     }
 
-    void setMember(const Network::MemberInfo &m, const QPixmap &selfFace, bool canManage) {
+    /// @p showLink 为 false 时连接方式和延迟留空：房客之间不一定直连，看到的状态与能不能玩无关。
+    void setMember(const Network::MemberInfo &m, const QPixmap &selfFace, bool canManage, bool showLink) {
         const QString name = memberName(m.name);
         const bool nameChanged = name != m_name->text();
         if (nameChanged) {
@@ -207,8 +209,8 @@ public:
         const BadgeTone tone = m.link == LinkMode::Direct         ? BadgeTone::Ok
                                : m.link == LinkMode::Disconnected ? BadgeTone::Danger
                                                                   : BadgeTone::Neutral;
-        m_link->show(linkText(m.link), tone);
-        const QString latency = m.link == LinkMode::Disconnected ? QString() : latencyText(m.latencyMs);
+        m_link->show(showLink ? linkText(m.link) : QString(), tone);
+        const QString latency = !showLink || m.link == LinkMode::Disconnected ? QString() : latencyText(m.latencyMs);
         if (latency != m_latency->text()) m_latency->setText(latency);
         const bool slow = m.latencyMs >= kSlowLatencyMs;
         if (slow != m_slow) {
@@ -314,6 +316,7 @@ MultiplayerPage::MultiplayerPage(QWidget *parent) : ThemeBackground(Theme::Part:
     m_clock = new QTimer(this);
     m_clock->setInterval(1000);
     connect(m_clock, &QTimer::timeout, this, &MultiplayerPage::syncBadge);
+    connect(m_clock, &QTimer::timeout, this, &MultiplayerPage::syncReconnect);
     setState(SessionState::Idle);
 }
 
@@ -748,6 +751,7 @@ void MultiplayerPage::buildRoom() {
     m_addressDot = new StatusDot(address);
     addressLine->addWidget(m_addressDot);
     m_addressText = label(address, QString(), 13);
+    m_addressText->setObjectName(QStringLiteral("multiplayerAddressText"));
     m_addressText->setWordWrap(true);
     addressLine->addWidget(m_addressText, 1);
     m_address = new QLabel(address);
@@ -799,10 +803,12 @@ void MultiplayerPage::buildRoom() {
     m_memberBox = new QWidget(form);
     auto *memberLayout = new QVBoxLayout(m_memberBox);
     memberLayout->setContentsMargins(0, 4, 0, 0);
-    memberLayout->setSpacing(6);
+    memberLayout->setSpacing(8);
     auto *memberHead = new QHBoxLayout;
     memberHead->setSpacing(10);
-    memberHead->addWidget(label(m_memberBox, tr("房间成员"), 16, QFont::DemiBold));
+    auto *memberTitle = label(m_memberBox, tr("房间成员"), 16, QFont::DemiBold);
+    MainWindowPageLayout::markTextRole(memberTitle, Theme::sectionTitleTextRoleValue());  // 同 SettingsGroup 的分组标题
+    memberHead->addWidget(memberTitle);
     m_memberCount = caption(m_memberBox);
     memberHead->addWidget(m_memberCount);
     memberHead->addStretch(1);
@@ -1002,10 +1008,17 @@ void MultiplayerPage::setVersionNotice(const QString &text) {
 }
 
 void MultiplayerPage::setReconnect(int attempt, int maxAttempts, int nextRetryMs) {
+    m_reconnectAttempt = attempt;
+    m_reconnectMax = maxAttempts;
+    m_reconnectAt = nextRetryMs > 0 ? QDateTime::currentDateTimeUtc().addMSecs(nextRetryMs) : QDateTime();
+    syncReconnect();
+}
+
+void MultiplayerPage::syncReconnect() {
+    const qint64 left = m_reconnectAt.isValid() ? QDateTime::currentDateTimeUtc().msecsTo(m_reconnectAt) : 0;
     m_reconnectText->setText(
-        nextRetryMs > 0
-            ? tr("连接已中断，%1 秒后重连（第 %2 / %3 次）").arg((nextRetryMs + 999) / 1000).arg(attempt).arg(maxAttempts)
-            : tr("连接已中断，正在重连（第 %1 / %2 次）").arg(attempt).arg(maxAttempts));
+        left > 0 ? tr("连接已中断，%1 秒后重连（第 %2 / %3 次）").arg((left + 999) / 1000).arg(m_reconnectAttempt).arg(m_reconnectMax)
+                 : tr("连接已中断，正在重连（第 %1 / %2 次）").arg(m_reconnectAttempt).arg(m_reconnectMax));
 }
 
 void MultiplayerPage::setMembers(const QList<Network::MemberInfo> &members) {
@@ -1032,7 +1045,7 @@ void MultiplayerPage::setMembers(const QList<Network::MemberInfo> &members) {
             });
         }
         if (m_memberRows->indexOf(row) != i) m_memberRows->insertWidget(i, row);
-        row->setMember(m, m_selfFace, manage);
+        row->setMember(m, m_selfFace, manage, isHost() || m.isSelf || m.isHost);
         row->show();
     }
     for (auto it = gone.cbegin(); it != gone.cend(); ++it) {
@@ -1158,6 +1171,7 @@ void MultiplayerPage::setError(const Network::SessionError &error) {
     if (!error.hostNat.isEmpty()) raw << tr("房主 NAT：%1").arg(error.hostNat);
     if (!error.message.isEmpty()) raw << tr("原因：%1").arg(error.message);
     if (!error.rawDetail.isEmpty()) raw << error.rawDetail;
+    m_retry->setVisible(error.code != Code::JoinBanned);  // 房间关闭前重试没有用
     m_errorRaw->setText(raw.join(QLatin1Char('\n')));
     m_errorDetail->setExpanded(false, false);
 }
@@ -1314,6 +1328,7 @@ QString MultiplayerPage::durationText(int seconds) {
 void MultiplayerPage::showEvent(QShowEvent *event) {
     ThemeBackground::showEvent(event);
     syncBadge();
+    syncReconnect();
     m_clock->start();
 }
 
@@ -1495,9 +1510,14 @@ void MultiplayerPage::syncRoom() {
     m_guestMeta->setVisible(!meta.isEmpty());
 
     m_addressRow->setVisible(guest && !m_room.localAddress.isEmpty());
-    static_cast<StatusDot *>(m_addressDot)->setTone(m_room.lanAnnounced ? BadgeTone::Ok : BadgeTone::Neutral);
-    m_addressText->setText(m_room.lanAnnounced ? tr("已出现在游戏「多人游戏」的局域网列表中")
-                                               : tr("尚未出现在游戏的局域网列表中"));
+    const auto addressState = [this](BadgeTone tone, const QString &text) {
+        static_cast<StatusDot *>(m_addressDot)->setTone(tone);
+        m_addressText->setText(text);
+    };
+    if (m_state == SessionState::Reconnecting) addressState(BadgeTone::Neutral, tr("连接恢复后可继续使用"));
+    else if (!m_room.hostReady) addressState(BadgeTone::Warn, tr("房主已关闭世界，重新打开后自动恢复"));
+    else if (m_room.lanAnnounced) addressState(BadgeTone::Ok, tr("已出现在游戏「多人游戏」的局域网列表中"));
+    else addressState(BadgeTone::Neutral, tr("未能加入局域网列表，可在游戏中直接连接右侧地址"));
     m_address->setText(m_room.localAddress);
 
     m_factsRow->setVisible(!preparing && !scanning);
@@ -1525,6 +1545,9 @@ void MultiplayerPage::syncFacts() {
             const QString port = tr("端口 %1").arg(m_room.gamePort);
             if (value.isEmpty()) value = port;
             else notes << port;
+            // 本地服务端停了另有一行提示。
+            if (m_room.source == Network::HostSource::Port && !m_room.hostReady && m_sharedServer.isEmpty())
+                notes << tr("暂无响应");
         }
         note = notes.join(QStringLiteral(" · "));
     } else {

@@ -52,6 +52,9 @@ public:
     }
     Network::NetworkSnapshot snapshot() const override { return m_snapshot; }
     bool processRunning() const override { return m_running; }
+    void addPortForward(const Network::PortForwardRule &, std::function<void(bool, const QString &)> done) override { done(true, {}); }
+    void removePortForward(const Network::PortForwardRule &, std::function<void()> done) override { done(); }
+    void inboundSources(quint16, std::function<void(bool, const QStringList &)> done) override { done(true, {}); }
     void push(const Network::NetworkSnapshot &snapshot) {
         m_snapshot = snapshot;
         emit stateChanged(snapshot.state);
@@ -98,18 +101,11 @@ struct Fixture {
         });
     }
 
-    /// 网络就绪；@p guests 个其他玩家在线。
-    void ready(int guests = 0) {
+    /// 网络就绪。
+    void ready() {
         Network::NetworkSnapshot snapshot;
-        snapshot.state = guests == 0 ? Network::RoomState::NetworkReady : Network::RoomState::P2pEstablished;
+        snapshot.state = Network::RoomState::NetworkReady;
         snapshot.localVirtualIp = QStringLiteral("10.144.0.1");
-        for (int i = 0; i < guests; ++i) {
-            Network::PeerInfo peer;
-            peer.virtualIp = QStringLiteral("10.144.0.%1").arg(i + 2);
-            peer.state = Network::PeerState::P2p;
-            peer.latencyMs = 20;
-            snapshot.peers.append(peer);
-        }
         if (engine) engine->push(snapshot);
         QCoreApplication::processEvents();
     }
@@ -219,7 +215,16 @@ int MwMultiplayerCheck(QApplication &) {
     check(session()->state() == SessionState::HostPreparing && session()->roomInfo().gamePort == 25571 &&
               nav != nullptr && nav->navDot() == Dot::Busy,
           "建房：本地服务端用 server.properties 里的端口，导航点为准备中", QString::number(session()->roomInfo().gamePort));
-    f.ready(2);
+    f.ready();
+    // 房主只认连着信息口的人；这里不起房客，直接给界面两名没有名字的成员。
+    QList<Network::MemberInfo> members = session()->members();
+    for (int i = 2; i < 4; ++i) {
+        Network::MemberInfo guest;
+        guest.id = QString::number(i);
+        members.append(guest);
+    }
+    emit session()->membersUpdated(members);
+    settle();
     check(session()->state() == SessionState::HostActive && nav->navDot() == Dot::Ok &&
               page->findChild<QLabel *>(QStringLiteral("multiplayerFact"))->text() == QStringLiteral("生存服"),
           "建房：网络就绪后运行中，写出共享的服务端");
@@ -256,10 +261,10 @@ int MwMultiplayerCheck(QApplication &) {
     {
         const QString old = session()->roomInfo().inviteCode;
         auto asked = answered(1, [&] { emit page->resetInviteRequested(); });
-        check(asked.size() == 1 && asked.first().text.contains(QStringLiteral("新的邀请码")) &&
+        check(asked.size() == 1 && asked.first().text.contains(QStringLiteral("新邀请码")) &&
                   session()->roomInfo().inviteCode == old,
               "重置邀请码：先说明已加入的人会断开，取消不换");
-        const QString guest = session()->members().last().id;
+        const QString guest = members.last().id;
         asked = answered(1, [&] { emit page->banRequested(guest); });
         check(asked.size() == 1 && asked.first().text.contains(QStringLiteral("未知玩家")), "拉黑：先问，没有名字的写「未知玩家」");
     }
