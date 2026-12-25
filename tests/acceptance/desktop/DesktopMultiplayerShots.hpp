@@ -260,6 +260,10 @@ inline QList<Shot> shots() {
         enter(w, SessionState::GuestConnecting, ConnectStep::GuestFetchWorld, guestRoom(false));
     });
     all("guest-active", guestActive);
+    dark("guest-microsoft", [](MainWindow &w) {
+        guestActive(w);
+        page(w)->setOfflineAccount(false);
+    });
     dark("guest-offline", [](MainWindow &w) {
         guestActive(w);
         page(w)->setOfflineAccount(true);

@@ -152,9 +152,11 @@ public:
         }
         check(false, QStringLiteral("成员菜单：") + name);
     }
-    /// 像游戏那样连页面上显示的地址，看回显。
+    /// 离线账号的房客页不显示地址，从会话里取。
+    QString local() const { return session()->roomInfo().localAddress; }
+    /// 像游戏那样连本机地址，看回显。
     bool play() const {
-        const QString address = text("multiplayerAddress");
+        const QString address = local();
         QTcpSocket game;
         game.connectToHost(QHostAddress(address.section(QLatin1Char(':'), 0, 0)), address.section(QLatin1Char(':'), 1).toUShort());
         game.write("hello wtfml");
@@ -355,9 +357,9 @@ inline void guestScript(Live &t) {
     t.shot(QStringLiteral("b1-pending"));
     t.tell(QStringLiteral("saw-pending"));
     active(QStringLiteral("已加入"));
-    says(QStringLiteral("已出现在"), 5, QStringLiteral("进了局域网列表"));
-    const QString local = t.text("multiplayerAddress");
-    t.check(t.play(), QStringLiteral("经页面上的地址连通回显服务"), local);
+    says(QStringLiteral("局域网列表中"), 5, QStringLiteral("进了局域网列表"));
+    const QString local = t.local();
+    t.check(t.play(), QStringLiteral("经本机地址连通回显服务"), local);
     t.shot(QStringLiteral("b2-active"));
     t.tell(QStringLiteral("active"));
 
@@ -365,14 +367,14 @@ inline void guestScript(Live &t) {
     t.check(t.state() == SessionState::GuestActive, QStringLiteral("房客留在房间"));
     t.shot(QStringLiteral("d1-silent"));
     t.tell(QStringLiteral("saw-silent"));
-    says(QStringLiteral("已出现在"), 20, QStringLiteral("服务恢复"));
-    t.check(t.play(), QStringLiteral("恢复后仍能连通"), t.text("multiplayerAddress"));
+    says(QStringLiteral("局域网列表中"), 20, QStringLiteral("服务恢复"));
+    t.check(t.play(), QStringLiteral("恢复后仍能连通"), t.local());
     t.tell(QStringLiteral("saw-back"));
     says(QStringLiteral("房主的世界未在运行"), 20, QStringLiteral("房主换来源，房客页写明"));
     t.shot(QStringLiteral("d3-waiting"));
     t.tell(QStringLiteral("saw-closed"));
-    says(QStringLiteral("已出现在"), 20, QStringLiteral("房主重新共享"));
-    t.check(t.play() && t.text("multiplayerAddress") == local, QStringLiteral("地址不变，仍能连通"), t.text("multiplayerAddress"));
+    says(QStringLiteral("局域网列表中"), 20, QStringLiteral("房主重新共享"));
+    t.check(t.play() && t.local() == local, QStringLiteral("地址不变，仍能连通"), t.local());
     t.tell(QStringLiteral("saw-reopened"));
 
     t.waitFor([&] { return t.state() == SessionState::Reconnecting; }, 60, QStringLiteral("房客进入重连"));
@@ -380,8 +382,8 @@ inline void guestScript(Live &t) {
     t.shot(QStringLiteral("e1-reconnecting"));
     t.tell(QStringLiteral("saw-lost"));
     t.waitFor([&] { return t.state() == SessionState::GuestActive; }, 180, QStringLiteral("房客恢复"));
-    says(QStringLiteral("已出现在"), 10, QStringLiteral("恢复后重新进列表"));
-    t.check(t.play() && t.text("multiplayerAddress") == local, QStringLiteral("恢复后地址不变，仍能连通"), t.text("multiplayerAddress"));
+    says(QStringLiteral("局域网列表中"), 10, QStringLiteral("恢复后重新进列表"));
+    t.check(t.play() && t.local() == local, QStringLiteral("恢复后地址不变，仍能连通"), t.local());
     t.shot(QStringLiteral("e2-recovered"));
     t.tell(QStringLiteral("recovered"));
 
