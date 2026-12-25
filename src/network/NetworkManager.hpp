@@ -48,9 +48,9 @@ public:
     void setBackendFactory(BackendFactory factory);  ///< 测试注入；不设时用 EasyTier
     void setDefaultPeers(const QStringList &peers);
     void setPolicy(const PolicyOptions &policy);
+    /// 房客：心跳里报给房主的玩家名；加入前设。
+    void setPlayerName(const QString &name) { m_playerName = name; }
 
-    /// 无网卡模式下的端口转发规则；下一次启动 / 重启时生效。
-    void setPortForwards(const QList<PortForwardRule> &rules) { m_portForwards = rules; }
     /// 房客：追加一条「房主虚拟端口 → 本机回环」转发规则（已处理过同一端口的返回 true）。
     bool ensureGuestForward(quint16 virtualPort, quint16 localPort, const QString &hostIp);
     /// 把刚加的一条转发规则热应用到正在运行的引擎（支持的后端不重启；不支持时留给下次启动）。
@@ -111,7 +111,10 @@ public:
     QString accessMode() const { return m_accessMode; }
 
     /// 房主：批准 / 拒绝一条入房申请（requestId 来自 joinRequestReceived）。
+    /// 拒绝后这个虚拟 IP 离开网络之前不再重复申请。
     void respondJoinRequest(const QString &requestId, bool approve);
+    /// 房主：这个虚拟 IP 是否算成员。等待批准、被拒绝和被拉黑的不算；非审批模式恒为 true。
+    bool isAdmitted(const QString &virtualIp) const;
     /// 房主：断开 / 拒绝某个虚拟地址；ban 在本次房间生命周期内生效。
     void kickPeer(const QString &virtualIp);
     void banPeer(const QString &virtualIp);
@@ -126,8 +129,12 @@ signals:
     void joinAddressChanged(const QString &address);
     /// 房客：联机信息协议解析出房主地址与服务端口。
     void guestHostResolved(const QString &hostAddress, quint16 serverPort);
+    /// 房客：房主的联机信息服务第一次有应答，接下来等它给出游戏端口。
+    void guestHostConnected();
     /// 房主：有人申请加入（需房主批准模式）。displayName 可能为空，协议里 ping 不带玩家名。
     void joinRequestReceived(const QString &requestId, const QString &virtualIp);
+    /// 房主：申请还没处理，对方就离开了虚拟网。
+    void joinRequestExpired(const QString &requestId);
 
 private:
     std::unique_ptr<NetworkBackend> makeBackend(const InstalledRuntime &runtime, const QString &roomId,
@@ -168,6 +175,7 @@ private:
     quint16 m_guestLocalCenterPort = 0;
     quint16 m_guestLocalGamePort = 0;
     QString m_guestRoomId;
+    QString m_playerName;
     QDateTime m_startedAt;
     bool m_loaded = false;
 };

@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QHostAddress>
 #include <QNetworkDatagram>
+#include <QNetworkInterface>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QUdpSocket>
@@ -49,6 +50,9 @@ bool LanDiscovery::decode(const QByteArray &packet, LanWorld *world, QString *pr
     static const QRegularExpression motdPattern(QStringLiteral("\\[MOTD\\](.*?)\\[/MOTD\\]"));
     const auto motdMatch = motdPattern.match(text);
     world->motd = motdMatch.hasMatch() ? motdMatch.captured(1) : QString();
+    // 玩家名里没有空格，第一个「 - 」之后就是世界名（世界名自己可以带「 - 」）。
+    const qsizetype separator = world->motd.indexOf(QStringLiteral(" - "));
+    world->worldName = separator < 0 ? world->motd : world->motd.mid(separator + 3);
     world->port = static_cast<quint16>(port);
     world->detectedAt = QDateTime::currentDateTimeUtc();
     return true;
@@ -91,6 +95,8 @@ quint16 LanWorldListener::listeningPort() const { return m_port; }
 void LanWorldListener::onReadyRead() {
     while (m_socket != nullptr && m_socket->hasPendingDatagrams()) {
         const QNetworkDatagram datagram = m_socket->receiveDatagram();
+        const QHostAddress sender = datagram.senderAddress();
+        if (!sender.isLoopback() && !QNetworkInterface::allAddresses().contains(sender)) continue;
         LanWorld world;
         if (LanDiscovery::decode(datagram.data(), &world, nullptr)) emit worldDetected(world);
     }

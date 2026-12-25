@@ -41,6 +41,9 @@ public:
     static bool takeRequest(QByteArray &buffer, ScaffoldingRequest *request, QString *problem = nullptr);
     static bool takeResponse(QByteArray &buffer, quint8 *status, QByteArray *body, QString *problem = nullptr);
 
+    /// 本机的 machine_id：按硬件标识派生的稳定串（不直接暴露硬件标识），协议要求各端唯一。
+    static QString localMachineId();
+
     static constexpr quint8 kStatusOk = 0;
     static constexpr quint8 kStatusServerNotReady = 32;
 };
@@ -120,6 +123,8 @@ public:
 signals:
     void serverPortResolved(quint16 port);
     void connected();
+    /// 房主第一次有应答。经本机转发连接时 TCP 总能连上，以这个为准判断房主可达。
+    void handshaken();
     void rejected(const QString &detail);
     void failed(const QString &code, const QString &detail);
 

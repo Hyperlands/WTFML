@@ -6,6 +6,7 @@
 #include "NetworkManager.hpp"
 
 #include "EasyTierBackend.hpp"
+#include "MultiplayerConfig.hpp"
 #include "NetworkServerBridge.hpp"
 #include "NetworkSecurityPolicy.hpp"
 #include "ScaffoldingCode.hpp"
@@ -48,9 +49,7 @@ NetworkManager::NetworkManager(QString roomStoreRoot, QString runtimeRoot, QObje
       m_store(std::move(roomStoreRoot)),
       m_runtime(std::move(runtimeRoot)) {
     m_snapshot.engine = EngineKind::EasyTier;
-    // 发现节点：设置里「自动」时用内置的两个 etnode 节点（与陶瓦一致，只用于互相发现）。
-    m_defaultPeers = {QStringLiteral("https://etnode.zkitefly.eu.org/node1"),
-                      QStringLiteral("https://etnode.zkitefly.eu.org/node2")};
+    m_defaultPeers = MultiplayerConfig{}.discoveryNodes();
 }
 
 NetworkManager::~NetworkManager() { stop(); }
@@ -236,6 +235,7 @@ void NetworkManager::bindBackend() {
     connect(m_backend.get(), &NetworkBackend::snapshotChanged, this,
             [this](const NetworkSnapshot &snapshot) {
                 m_snapshot = snapshot;
+                publishSnapshot();
                 if (m_guest) {
                     maybeConnectGuestInfo();
                     return;
@@ -249,6 +249,17 @@ void NetworkManager::bindBackend() {
                             m_requestedPeerIps.contains(peer.virtualIp)) continue;
                         m_requestedPeerIps.insert(peer.virtualIp);
                         emit joinRequestReceived(peer.virtualIp, peer.virtualIp);
+                    }
+                    // 引擎重启后节点表会短暂为空，网络就绪时才判断谁走了。
+                    if (isOnlineState(snapshot.state)) {
+                        for (const QString &ip : QSet<QString>(m_requestedPeerIps)) {
+                            const bool present = std::any_of(
+                                snapshot.peers.cbegin(), snapshot.peers.cend(),
+                                [&ip](const PeerInfo &peer) { return peer.virtualIp == ip; });
+                            if (present) continue;
+                            m_requestedPeerIps.remove(ip);
+                            if (!m_approvedPeerIps.contains(ip)) emit joinRequestExpired(ip);
+                        }
                     }
                 }
                 if (snapshot.localVirtualIp.isEmpty()) return;
@@ -356,6 +367,7 @@ void NetworkManager::maybeConnectGuestInfo() {
             emit joinAddressChanged(m_hostVirtualAddress);
             emit guestHostResolved(peer.virtualIp, port);
         });
+        connect(client, &ScaffoldingInfoClient::handshaken, this, &NetworkManager::guestHostConnected);
         connect(client, &ScaffoldingInfoClient::failed, this,
                 [this](const QString &code, const QString &detail) {
                     emit logLine(QCoreApplication::translate("Network", "联机信息接口失败：%1 %2").arg(code, detail));
@@ -367,7 +379,7 @@ void NetworkManager::maybeConnectGuestInfo() {
                                     : QCoreApplication::translate("Network", "联机信息接口失败：%1").arg(detail));
                 });
         QString problem;
-        if (client->connectTo(connectHost, connectPort, QStringLiteral("guest"), QStringLiteral("wtfml"),
+        if (client->connectTo(connectHost, connectPort, m_playerName, ScaffoldingProtocol::localMachineId(),
                               &problem)) {
             m_infoClient = client;
         } else {
@@ -382,8 +394,6 @@ void NetworkManager::respondJoinRequest(const QString &requestId, bool approve) 
         // requestId 就是申请者的虚拟 IP（见 snapshotChanged 那一支）。
         if (approve) {
             if (!m_approvedPeerIps.contains(requestId)) m_approvedPeerIps.append(requestId);
-        } else {
-            m_requestedPeerIps.remove(requestId);
         }
         if (!approve) return;
         if (m_backend != nullptr && running()) {
@@ -396,6 +406,11 @@ void NetworkManager::respondJoinRequest(const QString &requestId, bool approve) 
     if (m_infoServer == nullptr) return;
     if (approve) m_infoServer->approve(requestId);
     else m_infoServer->reject(requestId);
+}
+
+bool NetworkManager::isAdmitted(const QString &virtualIp) const {
+    if (m_accessMode != QStringLiteral("approval") || !m_noTun || m_guest) return true;
+    return m_approvedPeerIps.contains(virtualIp);
 }
 
 void NetworkManager::kickPeer(const QString &virtualIp) {
@@ -559,6 +574,7 @@ void NetworkManager::stop() {
     m_serverPort = 0;
     m_centerPort = 0;
     m_guestForwardedPorts.clear();
+    m_portForwards.clear();
     m_guestLocalCenterPort = 0;
     m_guestLocalGamePort = 0;
     m_snapshot = NetworkSnapshot{};

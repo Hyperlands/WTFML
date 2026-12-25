@@ -341,49 +341,6 @@ bool NetworkRuntimeManager::writeCurrent(const QString &version, QString *proble
     return file.write(bytes) == bytes.size() && file.commit();
 }
 
-bool NetworkRuntimeManager::downloadAndInstall(const RuntimePackage &package, const Downloader &downloader,
-                                               QString *problem, const std::function<bool()> &cancelled) {
-    if (problem) problem->clear();
-    if (!packageLooksTrusted(package, problem)) return false;
-    if (!downloader) {
-        if (problem) *problem = QCoreApplication::translate("Network", "没有可用的下载器");
-        return false;
-    }
-    if (!QDir().mkpath(m_root)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "运行时目录不可用：%1").arg(m_root);
-        return false;
-    }
-    const QString staging = QDir(m_root).filePath(
-        QStringLiteral(".download-") + QUuid::createUuid().toString(QUuid::WithoutBraces));
-    if (!QDir().mkpath(staging)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "无法创建下载暂存目录");
-        return false;
-    }
-    QString name = package.archiveUrl.fileName();
-    if (name.isEmpty()) name = QStringLiteral("easytier.zip");
-    const QString archivePath = QDir(staging).filePath(name);
-
-    const auto cleanup = [&staging] { QDir(staging).removeRecursively(); };
-    QString downloadProblem;
-    if (!downloader(package.archiveUrl, archivePath, &downloadProblem, cancelled)) {
-        cleanup();
-        if (!downloadProblem.isEmpty() && problem) *problem = downloadProblem;
-        return false;
-    }
-    if (cancelled && cancelled()) {
-        cleanup();
-        return false;
-    }
-    if (package.sizeBytes >= 0 && QFileInfo(archivePath).size() != package.sizeBytes) {
-        cleanup();
-        if (problem) *problem = QCoreApplication::translate("Network", "下载大小与清单不符");
-        return false;
-    }
-    const bool ok = installFromArchive(archivePath, package, problem);
-    cleanup();
-    return ok;
-}
-
 bool NetworkRuntimeManager::rollback(QString *problem) {
     if (problem) problem->clear();
     const QList<InstalledRuntime> all = installed();

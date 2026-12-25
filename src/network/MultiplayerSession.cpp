@@ -16,30 +16,34 @@ namespace {
 QList<SessionState> allowedTargets(SessionState from) {
     switch (from) {
     case SessionState::CoreMissing:
-        return {SessionState::CoreInstalling};
+        return {SessionState::CoreInstalling, SessionState::Idle};
     case SessionState::CoreInstalling:
         return {SessionState::Idle, SessionState::CoreMissing};
     case SessionState::Idle:
-        return {SessionState::HostPreparing, SessionState::GuestConnecting, SessionState::CoreMissing};
+        return {SessionState::HostPreparing, SessionState::GuestConnecting, SessionState::CoreMissing,
+                SessionState::CoreInstalling};
     case SessionState::HostPreparing:
         return {SessionState::HostScanning, SessionState::HostActive, SessionState::Idle,
-                SessionState::Error};
+                SessionState::Error, SessionState::Ended};
     case SessionState::HostScanning:
-        return {SessionState::HostActive, SessionState::Idle, SessionState::Error};
+        return {SessionState::HostActive, SessionState::Reconnecting, SessionState::Idle,
+                SessionState::Error, SessionState::Ended};
     case SessionState::HostActive:
-        return {SessionState::Reconnecting, SessionState::Ended, SessionState::Error};
+        return {SessionState::HostScanning, SessionState::Reconnecting, SessionState::Ended,
+                SessionState::Error};
     case SessionState::GuestConnecting:
-        return {SessionState::GuestActive, SessionState::Idle, SessionState::Error};
+        return {SessionState::GuestActive, SessionState::Idle, SessionState::Error,
+                SessionState::Ended};
     case SessionState::GuestActive:
         return {SessionState::Reconnecting, SessionState::Ended, SessionState::Error};
     case SessionState::Reconnecting:
-        return {SessionState::HostActive, SessionState::GuestActive, SessionState::Error,
-                SessionState::Ended};
+        return {SessionState::HostScanning, SessionState::HostActive, SessionState::GuestActive,
+                SessionState::Error, SessionState::Ended};
     case SessionState::Error:
         return {SessionState::HostPreparing, SessionState::GuestConnecting, SessionState::Idle,
-                SessionState::Reconnecting};
+                SessionState::CoreMissing, SessionState::CoreInstalling};
     case SessionState::Ended:
-        return {SessionState::Idle};
+        return {SessionState::Idle, SessionState::CoreInstalling};
     }
     return {};
 }

@@ -20,9 +20,10 @@ class QTimer;
 namespace Network {
 
 struct LanWorld {
-    QString motd;
+    QString motd;       ///< 游戏广播的原文，通常是「玩家名 - 世界名」
+    QString worldName;  ///< 从 motd 拆出的世界名；拆不出时等于 motd，游戏没给时为空
     quint16 port = 0;
-    QDateTime detectedAt;
+    QDateTime detectedAt;  ///< 最近一次收到广播的时刻（UTC）
 };
 
 class LanDiscovery {
@@ -36,7 +37,7 @@ public:
     static bool decode(const QByteArray &packet, LanWorld *world, QString *problem = nullptr);
 };
 
-/// 房主侧监听器：把收到的局域网世界报到 worldDetected。
+/// 房主侧监听器：把本机游戏开放的局域网世界报到 worldDetected；别的电脑发来的不报（绑到本机端口连不上）。
 class LanWorldListener : public QObject {
     Q_OBJECT
 

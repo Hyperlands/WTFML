@@ -1,6 +1,6 @@
 # 联机：网络引擎兼容层
 
-给维护联机功能的人。当前仓库只有兼容层：房间、界面与 Minecraft 接线还没做。这一层定义「引擎怎么被驱动、状态怎么读、凭据怎么放」，确保以后换引擎（例如应用层 P2P）不需要改上层房间逻辑。
+给维护联机功能的人。这篇写联机后端：引擎怎么被驱动、状态怎么读、凭据怎么放、界面怎么接。写界面只需要看 `src/network/MultiplayerSessionController.hpp` 与 `MultiplayerSession.hpp`，命令和信号的时机、空值含义都在头文件注释里。
 
 ## 组件
 
@@ -15,9 +15,9 @@
 | `src/network/NetworkRoomStore.hpp` | 房间表、邀请码与历史记录；凭据只落 0600 的 JSON |
 | `src/network/ScaffoldingCode.hpp` | Scaffolding 房间码 `U/NNNN-NNNN-SSSS-SSSS`：生成、校验与网络名/密钥派生 |
 | `src/network/ScaffoldingProtocol.hpp` | 联机信息协议：帧格式、房主信息服务器与房客客户端 |
-| `src/network/MultiplayerSession.hpp` | 会话状态机（11 态）与结构化错误码 |
-| `src/network/MultiplayerSessionController.hpp` | 会话控制器：命令编排、状态映射、诊断摘要与日志导出 |
-| `src/network/MultiplayerConfig.hpp` | `Multiplayer/*` 设置：访问方式、人数、日志级别、发现节点等 |
+| `src/network/MultiplayerSession.hpp` | 会话状态机（11 态）、错误码，以及命令与信号用到的数据结构 |
+| `src/network/MultiplayerSessionController.hpp` | 会话控制器，界面的唯一入口：建房、加入、重连、组件安装、诊断与日志导出 |
+| `src/network/MultiplayerConfig.hpp` | `Multiplayer/*` 设置：访问方式、人数、自动关房、发现节点、本地端口范围 |
 | `src/network/LanDiscovery.hpp` | 局域网世界报文编解码、多播监听与广播 |
 | `src/network/NetworkServerBridge.hpp` | 联机与服务端的接缝：读 `server-port` / 日志端口，拼好友地址 |
 | `src/network/NetworkManager.hpp` | 逻辑门面：房间、邀请码、运行时、后端与历史串成一条流程 |
@@ -60,7 +60,7 @@
 | 数据中继 | 不自动切；`--p2p-only` 下穿透失败即失败 |
 | 日志 | 凭据与令牌在写出前按实际值遮盖 |
 
-配置文件写在房间运行目录，进程用 `QProcess::setProgram()` / `setArguments()` 启动，不经 `cmd.exe` 或 PowerShell。停止时先 `terminate`，超时 `kill`，Windows 上再按 PID 收子树，然后删除含凭据的配置。
+配置文件写在房间运行目录，进程用 `QProcess::setProgram()` / `setArguments()` 启动，不经 `cmd.exe` 或 PowerShell。停止时直接 `kill`（控制台程序收不到 `terminate` 发的窗口消息），没结束再按 PID 收子树，然后删除含凭据的配置。
 
 限制：EasyTier 的 RPC 门户本身没有鉴权，`X-WTFML-Token` 只是我们请求带的自证；边界靠回环监听、随机端口、白名单与进程生命周期。
 
@@ -75,10 +75,10 @@
 `NetworkRuntimeManager` 管盘上的 EasyTier：
 
 - 目录：`<安装根>/<版本>/easytier-core`、`easytier-cli`、`runtime.json`，`<安装根>/current.txt` 指向当前版本。
-- 下载先落 `<安装根>/.download-<uuid>/`，校验压缩包 SHA-256 后才解压到 `.staging-<uuid>/`。
+- 控制器用 `ResumableDownload` 下载到 `<安装根>/.download/`，取消后再装能接着下；校验压缩包 SHA-256 后才解压到 `.staging-<uuid>/`，校验和解压都在后台线程。
 - 解压结果里必须能查到 `runtime.json` 记录的二进制，才用目录重命名发布成正式版本；失败不动现有版本。
 - 旧版本目录保留，`rollback()` 只改 `current.txt`，不删文件。
-- 下载器由调用方注入：正式产品接现有下载队列，验证工程用本地压缩包。
+- 从本地导入只接受固定版本的官方压缩包，按同一个 SHA-256 校验。
 - 地址只接受 https 与白名单主机（`github.com`、GitHub 资源主机、`easytier.cn`），带用户名或非白名单主机直接拒绝。
 
 ## 房间存储
@@ -106,7 +106,7 @@
 - 请求 = `u8 类型长度 + 类型 + u32 请求体长度 + 请求体`；响应 = `u8 状态 + u32 响应体长度 + 响应体`。
 - 房主支持 `c:ping`、`c:protocols`、`c:server_port`、`c:player_ping`、`c:player_profiles_list`；服务端口未就绪时 `c:server_port` 回状态 32。
 - 房客按 `ping → protocols → server_port → 心跳` 的顺序走；ping 每 4 秒一次，最多 60 次。
-- 需房主批准是 WTFML 扩展。有网卡模式按 TCP 来源地址拦；无网卡模式下转发进来的连接源地址都是 `127.0.0.1`，按地址批一个等于批所有人，所以改用 EasyTier ACL 按来源虚拟 IP 放行：新上线且未批准的节点报成入房申请（requestId 就是它的虚拟 IP），批准后把该 IP 写进 ACL 放行清单并重启引擎生效；踢出 = 移出清单；拉黑 = 移出并留黑名单。
+- 需房主批准是 WTFML 扩展。有网卡模式按 TCP 来源地址拦；无网卡模式下转发进来的连接源地址都是 `127.0.0.1`，按地址批一个等于批所有人，所以改用 EasyTier ACL 按来源虚拟 IP 放行：新上线且未批准的节点报成入房申请（requestId 就是它的虚拟 IP），批准后把该 IP 写进 ACL 放行清单并重启引擎生效；踢出 = 移出清单；拉黑 = 移出并留黑名单。拒绝后，对方离开虚拟网之前不再重复申请；申请还没处理对方就离开时发 `joinRequestExpired`。
 
 这一条参考了陶瓦联机「房间码即凭据」的做法：码可以口头转述、短消息发送，不需要登录或房间服务。
 
@@ -136,19 +136,21 @@
 | `Error` | 结构化报错（带错误码与建议） |
 | `Ended` | 会话结束摘要 |
 
-- 迁移表在 `SessionStateMachine::isTransitionAllowed()`，只接受 issue 状态图里的边。
-- `MultiplayerSessionController` 是界面唯一的入口：`checkCoreStatus` / `installCore` / `createHostRoom` / `joinRoom` / `bindManualPort` / `resetInviteCode` / `respondJoinRequest` / `kickPeer` / `banPeer` / `closeRoom` / `leaveRoom` / `retry` / `resetToIdle` / `diagnosticsSummary` / `exportLogs`。
-- 状态映射：后端 `Starting`/`RpcReady` → 房主准备或房客连接；`NetworkReady` 且没有端口 → 房主扫描；绑定端口或节点上线 → 房主运行 / 房客已加入；`Failed` → 结构化错误；`Stopped` → 会话结束（带原因与时长）。
-- 分享来源是局域网时，控制器起 `LanWorldListener`，收到 `[AD]<port>` 就自动绑定端口并进 `HostActive`。
+- 迁移表在 `SessionStateMachine::isTransitionAllowed()`。
+- `MultiplayerSessionController` 是界面唯一的入口，各状态能用哪些命令见头文件开头的表。
+- 命令立即返回。返回 `false` 表示没有执行，原因在 `problem` 里，会话不变；返回 `true` 之后的失败走 `errorOccurred`。
+- 状态只跟引擎快照走：虚拟网络就绪且有游戏端口 → `HostActive`；就绪但没有端口 → `HostScanning`，有没有人在线不影响。房客拿到房主的游戏端口并映射到本机后才进 `GuestActive`。
+- 分享来源是局域网时，控制器起 `LanWorldListener`。只有一个世界时约 2 秒后自动绑定，有多个时等界面调 `selectLanWorld()`。超过 10 秒没有广播视为世界已关闭：开着 `AutoCloseOnGameExit` 就结束会话，否则回到 `HostScanning`。
+- 运行中可以用 `bindManualPort()`、`watchLanWorlds()`、`selectLanWorld()` 换来源，引擎不重启，已连接的成员不断开。
+- 引擎退出后按 1、2、4…秒退避重连，最多 5 次；引擎重启后 20 秒没连上也算一次失败。
 - `exportLogs` 把邀请码与公网 IPv4 遮盖后写 `multiplayer.log`（诊断摘要 + 最近 500 行）。
-- 错误码见 `MultiplayerErrorCode`，键名与 issue 一致；`HOST_NOT_FOUND` 与 `DIRECT_CONNECT_FAILED` 分开，直连失败时界面可以给出「换网络或换人当房主」。
-- 设置键在 `QSettings` 的 `Multiplayer/` 下（Windows 即 `HKCU\Software\WTFML\Multiplayer`）：`DefaultAccessMode`、`DefaultMaxPlayers`、`AutoCloseOnGameExit`、`EngineId`、`EnableEncryption`、`LocalMapPortRange`、`VirtualSubnet`、`EnableIpv6Punch`、`LogLevel`、`DiscoveryNode`。读取时统一做范围与格式回落。
+- 错误码见 `MultiplayerErrorCode`；`HOST_NOT_FOUND` 与 `DIRECT_CONNECT_FAILED` 分开，直连失败时界面可以给出「换网络或换人当房主」。
 
 ## 局域网发现与广播
 
 游戏的多人生列表靠 `224.0.2.60:4445` 上的 `[MOTD]…[/MOTD][AD]<port>[/AD]` 报文：
 
-- `LanWorldListener` 加入多播组，收到合法报文就发 `worldDetected`；房主用它等「单人世界开放到局域网」。
+- `LanWorldListener` 加入多播组，收到本机发出的合法报文就发 `worldDetected`；别的电脑开的世界绑到本机端口连不上，不报。世界名从「玩家名 - 世界名」里拆。
 - `LanWorldBeacon` 每 1.5 秒把（motd, 本机映射端口）广播出去，房客用它把房间摆进游戏列表。
 - 编解码是纯函数，测试用单播到监听端口的方式验收，不依赖真实多播环境。
 - 房客拿到房主地址后，控制器把 `127.0.0.1:<本机端口>` → `<房主虚拟 IP>:<服务端口>` 写进端口转发，用 `easytier-cli port-forward add` 热加（2.6.4 支持，不重启引擎、信息连接与心跳不断），随后用 `LanWorldBeacon` 广播这个本机端口；游戏的多人生列表里会直接出现房间。
@@ -158,9 +160,9 @@
 
 ## 设置与目录
 
-- 设置键只在 `QSettings` 的 `Multiplayer/` 前缀下（`MultiplayerConfig`）：`DefaultAccessMode`、`DefaultMaxPlayers`、`AutoCloseOnGameExit`、`EngineId`、`EnableEncryption`、`LocalMapPortRange`、`VirtualSubnet`、`EnableIpv6Punch`、`LogLevel`、`DiscoveryNode`。`DiscoveryNode = auto` 时用内置的两个 etnode 节点，自定义就只用它；控制器构造时把发现节点交给 `NetworkManager`。
-- 人数夹在 2–32；`EngineId`、`EnableEncryption`、`LocalMapPortRange`、`VirtualSubnet`、`EnableIpv6Punch`、`LogLevel` 目前只持久化，不改变引擎行为（`--p2p-only` 与不转发子网/LAN/出口节点是写死的安全默认值）。
-- 目录：`<游戏目录>/versions/.wtfml/network/{rooms,profiles,logs}`、`<游戏目录>/versions/.wtfml/cache/network-runtime/easytier`，由 `AppPaths` 统一给出。
+- 设置键只在 `QSettings` 的 `Multiplayer/` 前缀下（`MultiplayerConfig`）：`DefaultAccessMode`、`DefaultMaxPlayers`、`AutoCloseOnGameExit`、`DiscoveryNode`、`LocalMapPortRange`。`DiscoveryNode = auto` 时用内置的两个 etnode 节点，自定义就只用它。控制器每次建房、加入和检测时重新读取。
+- 人数夹在 2–32；端口范围和发现节点格式不对时回落到默认值。`DefaultAccessMode`、`DefaultMaxPlayers` 只供界面预填建房选项。
+- 目录：`<启动器目录>/multiplayer/rooms` 与 `<启动器目录>/multiplayer/runtime`（启动器目录即 `AppPaths::launcherRuntimeDir()`，与下载的 Java 同级），不随游戏目录切换。
 - 服务端联动：`NetworkServerLink::sync(<服务端目录>)` 读 `server.properties` 的 `server-port` 并交给 `NetworkManager`，服务端停止时 `clear()`。读不到端口就留空，不猜 25565。
 
 ## 安全与失败处理
@@ -174,10 +176,13 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 成员列表 UI、踢出 / 拉黑入口 | 协议与门面已有，控件与信号（`peerListUpdated`）已接，界面未接 |
-| 无网卡模式与端口转发 | 房主/房客规则已接；2.6.4 用 `easytier-cli port-forward add` 热加，不重启引擎 |
-| 局域网广播（224.0.2.60:4445） | 房主监听、房客广播已接进会话流程 |
-| 组件下载进度与网络检测事件 | 命令与状态已接；进度、NAT 检测、重连退避未接 |
+| 联机界面 | 未接 |
+| 成员与申请人的名字 | 房客已上报真实玩家名，房主侧还对不回虚拟 IP，除自己外都是空 |
+| 房间名、世界名、房主名、游戏信息带给房客 | 结构已定，协议扩展未做，房客侧为空 |
+| 房主关房、踢出、拉黑通知房客 | 结束原因已定，房客侧还不会触发 |
+| 「凭邀请码」模式的踢出与拉黑、人数上限 | 未生效 |
+| 房客找不到房主的 30 秒超时 | 未做，目前会一直停在「连接房主」 |
+| 本机 NAT 类型 | 未读取，`selfNat` 为空 |
 | 服务端控制器接入 | 只有 NetworkServerLink，没接进服务端页 |
 | 真机 NAT 穿透与中继检测 | 只有单元用例，没有实网验收 |
 | 多启动器实例并发 | 运行目录按房间隔离，端口各自随机，未做并发压测 |

@@ -33,7 +33,9 @@
 #include <QJsonObject>
 #include <QEventLoop>
 #include <QElapsedTimer>
+#include <QTcpServer>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 #include <QUdpSocket>
 
@@ -672,6 +674,29 @@ void testScaffoldingProtocol() {
     loop.exec();
     check(resolved == 25566, "N19 协商出服务端端口", QString::number(resolved));
     client.stop();
+
+    // 房主还没打开世界：先回「未就绪」，打开后房客自己再问到端口，中间不报错。
+    server.setServerPort(0);
+    ScaffoldingInfoClient early;
+    int handshakes = 0;
+    QStringList failures;
+    resolved = 0;
+    QObject::connect(&early, &ScaffoldingInfoClient::handshaken, [&handshakes] { ++handshakes; });
+    QObject::connect(&early, &ScaffoldingInfoClient::failed,
+                     [&failures](const QString &failure, const QString &) { failures << failure; });
+    QObject::connect(&early, &ScaffoldingInfoClient::serverPortResolved,
+                     [&resolved](quint16 value) { resolved = value; });
+    early.connectTo(QStringLiteral("127.0.0.1"), server.listeningPort(), QStringLiteral("guest"),
+                    QStringLiteral("machine"));
+    QElapsedTimer clock;
+    clock.start();
+    while (resolved == 0 && clock.elapsed() < 11000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        if (clock.elapsed() > 4500) server.setServerPort(25569);  // 至少经过一轮「未就绪」后的重问
+    }
+    check(handshakes == 1 && failures.isEmpty(), "N19 未就绪不算失败", failures.join(QLatin1Char(',')));
+    check(resolved == 25569, "N19 房主打开世界后拿到端口", QString::number(resolved));
+    early.stop();
     server.stop();
 }
 
@@ -788,6 +813,8 @@ void testSessionState() {
           "N20 重连 → 房客已加入");
     check(!SessionStateMachine::isTransitionAllowed(SessionState::Idle, SessionState::Ended),
           "N20 空闲不能直接结束");
+    check(SessionStateMachine::isTransitionAllowed(SessionState::HostActive, SessionState::HostScanning),
+          "N20 世界关闭后能回到等待世界");
     check(!SessionStateMachine::isTransitionAllowed(SessionState::HostActive, SessionState::Idle),
           "N20 房主运行中不能直接回空闲");
 
@@ -822,7 +849,6 @@ void testMultiplayerConfig() {
     config.defaultAccessMode = QStringLiteral("approval");
     config.defaultMaxPlayers = 12;
     config.autoCloseOnGameExit = false;
-    config.logLevel = QStringLiteral("debug");
     config.discoveryNode = QStringLiteral("https://node.example/1");
     config.localMapPortRange = QStringLiteral("25600-25700");
     store.set(config);
@@ -833,24 +859,27 @@ void testMultiplayerConfig() {
     check(reloaded.config().defaultAccessMode == QStringLiteral("approval"), "N21 访问方式往返");
     check(reloaded.config().defaultMaxPlayers == 12, "N21 人数往返");
     check(!reloaded.config().autoCloseOnGameExit, "N21 自动关房往返");
-    check(reloaded.config().logLevel == QStringLiteral("debug"), "N21 日志级别往返");
     check(reloaded.config().discoveryNode == QStringLiteral("https://node.example/1"), "N21 发现节点往返");
     check(reloaded.config().localMapPortRange == QStringLiteral("25600-25700"), "N21 端口范围往返");
+    check(reloaded.config().localPortRange() == std::pair<quint16, quint16>(25600, 25700), "N21 端口范围拆成首尾");
+    check(reloaded.config().discoveryNodes() == QStringList{QStringLiteral("https://node.example/1")},
+          "N21 自定义节点只用它自己");
+    check(MultiplayerConfig{}.discoveryNodes().size() == 2, "N21 自动时用两个内置节点");
 
     MultiplayerConfig broken;
     broken.defaultAccessMode = QStringLiteral("everyone");
     broken.defaultMaxPlayers = 999;
     broken.localMapPortRange = QStringLiteral("abc");
-    broken.virtualSubnet = QStringLiteral("not-a-subnet");
-    broken.logLevel = QStringLiteral("loud");
     broken.discoveryNode = QStringLiteral("ftp://node");
     check(MultiplayerConfigStore::normalize(&broken), "N21 非法值被修正");
     check(broken.defaultAccessMode == QStringLiteral("code"), "N21 访问方式回落");
     check(broken.defaultMaxPlayers == 32, "N21 人数上限夹取");
     check(broken.localMapPortRange == QStringLiteral("25565-25665"), "N21 端口范围回落");
-    check(broken.virtualSubnet == QStringLiteral("10.144.0.0/24"), "N21 虚拟网段回落");
-    check(broken.logLevel == QStringLiteral("info"), "N21 日志级别回落");
     check(broken.discoveryNode == QStringLiteral("auto"), "N21 发现节点回落");
+
+    // 后面的用例从默认设置开始。
+    store.set(MultiplayerConfig{});
+    store.save();
 }
 
 void testLanDiscovery() {
@@ -867,6 +896,10 @@ void testLanDiscovery() {
     LanWorld world;
     check(LanDiscovery::decode(packet, &world, &problem), "N22 解包成功", problem);
     check(world.motd == QStringLiteral("测试世界") && world.port == 25565, "N22 内容一致");
+    check(world.worldName == QStringLiteral("测试世界"), "N22 拆不出玩家名时世界名用原文");
+    check(LanDiscovery::decode(LanDiscovery::encode(QStringLiteral("Steve - 新的世界 - 副本"), 25565), &world) &&
+              world.worldName == QStringLiteral("新的世界 - 副本"),
+          "N22 从「玩家名 - 世界名」拆出世界名", world.worldName);
     check(LanDiscovery::decode(QByteArrayLiteral("[AD]25566[/AD]"), &world, &problem) && world.port == 25566,
           "N22 没有 MOTD 也能解");
     check(!LanDiscovery::decode(QByteArrayLiteral("garbage"), &world, &problem), "N22 垃圾包被拒");
@@ -900,254 +933,461 @@ void testLanDiscovery() {
     check(!beacon.isActive(), "N22 广播器已停");
 }
 
+/// 控制器用例共用：装好假组件、换成假后端，并记下信号。
+struct ControllerFixture {
+    QTemporaryDir dir;
+    Network::RuntimePackage package;
+    QString zip;
+    std::unique_ptr<NetworkRuntimeManager> runtime;
+    std::unique_ptr<Network::NetworkManager> manager;
+    FakeBackend *fake = nullptr;
+    std::unique_ptr<Network::MultiplayerSessionController> controller;
+    QList<Network::SessionError> errors;
+    QList<Network::EndReason> ended;
+    QStringList expired;
+
+    explicit ControllerFixture(bool installed = true) {
+        zip = dir.filePath("rt.zip");
+        check(makeRuntimeArchive(zip, dir.filePath("rt-pkg"), QByteArray("core")), "夹具：造组件包");
+        package.version = QStringLiteral("v1.0.0");
+        package.sha256 = sha256Of(zip);
+        const QString root = dir.filePath("runtime");
+        runtime = std::make_unique<NetworkRuntimeManager>(root);
+        QString problem;
+        if (installed) check(runtime->installFromArchive(zip, package, &problem), "夹具：装组件", problem);
+        manager = std::make_unique<Network::NetworkManager>(dir.filePath("rooms"), root);
+        manager->setBackendFactory([this]() -> std::unique_ptr<Network::NetworkBackend> {
+            auto backend = std::make_unique<FakeBackend>();
+            fake = backend.get();
+            return backend;
+        });
+        using Controller = Network::MultiplayerSessionController;
+        controller = std::make_unique<Controller>(manager.get(), runtime.get());
+        controller->setCorePackage(package);
+        QObject::connect(controller.get(), &Controller::errorOccurred,
+                         [this](const Network::SessionError &error) { errors << error; });
+        QObject::connect(controller.get(), &Controller::sessionEnded,
+                         [this](Network::EndReason reason, int, int) { ended << reason; });
+        QObject::connect(controller.get(), &Controller::joinRequestExpired,
+                         [this](const QString &id) { expired << id; });
+    }
+
+    static Network::HostRoomRequest portRequest(quint16 port = 25565) {
+        Network::HostRoomRequest request;
+        request.playerName = QStringLiteral("房主");
+        request.roomName = QStringLiteral("周末房间");
+        request.source = Network::HostSource::Port;
+        request.port = port;
+        return request;
+    }
+    /// 虚拟网络就绪，peers 是节点表里的其他节点。
+    void networkReady(const QList<Network::PeerInfo> &peers = {}) {
+        Network::NetworkSnapshot snapshot;
+        snapshot.state = peers.isEmpty() ? Network::RoomState::NetworkReady : Network::RoomState::P2pEstablished;
+        snapshot.localVirtualIp = QStringLiteral("10.144.0.1");
+        snapshot.peers = peers;
+        fake->push(snapshot);
+    }
+    void engineFailed() {
+        QMetaObject::invokeMethod(manager.get(), "failed", Qt::DirectConnection,
+                                  Q_ARG(QString, QStringLiteral("引擎退出")));
+    }
+    void lanWorld(const QString &motd, quint16 port, int ageSeconds = 0) {
+        Network::LanWorld world;
+        Network::LanDiscovery::decode(Network::LanDiscovery::encode(motd, port), &world);
+        world.detectedAt = QDateTime::currentDateTimeUtc().addSecs(-ageSeconds);
+        QMetaObject::invokeMethod(controller.get(), "onLanWorld", Qt::DirectConnection,
+                                  Q_ARG(Network::LanWorld, world));
+    }
+};
+
+Network::PeerInfo peerInfo(const QString &ip, const QString &hostname = {}) {
+    Network::PeerInfo peer;
+    peer.virtualIp = ip;
+    peer.hostname = hostname;
+    peer.state = Network::PeerState::P2p;
+    peer.latencyMs = 18;
+    peer.natType = QStringLiteral("PortRestricted");
+    return peer;
+}
+
+template <typename Condition>
+bool waitFor(Condition condition, int timeoutMs) {
+    QElapsedTimer clock;
+    clock.start();
+    while (!condition() && clock.elapsed() < timeoutMs) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(5);
+    }
+    return condition();
+}
+
 void testSessionController() {
-    using Network::MultiplayerErrorCode;
-    using Network::MultiplayerSessionController;
-    using Network::NetworkManager;
-    using Network::NetworkRuntimeManager;
-    using Network::RuntimePackage;
+    using Network::ConnectStep;
+    using Network::EndReason;
+    using Network::LinkMode;
+    using Network::SessionRole;
     using Network::SessionState;
 
-    section("N24. 会话控制器");
-    QTemporaryDir fixture;
-    check(fixture.isValid(), "N24 夹具目录");
-    if (!fixture.isValid()) return;
+    section("N24. 会话控制器：建房、成员与结束");
+    ControllerFixture f;
+    auto &controller = *f.controller;
     QString problem;
+    check(controller.state() == SessionState::Idle && controller.checkCoreStatus().installed, "N24 组件已就绪");
 
-    const QString runtimeRoot = fixture.filePath("runtime");
-    NetworkRuntimeManager runtime(runtimeRoot);
-    const QString zip = fixture.filePath("rt.zip");
-    check(makeRuntimeArchive(zip, fixture.filePath("rt-pkg"), QByteArray("core")), "N24 造组件包");
-    RuntimePackage package;
-    package.version = QStringLiteral("v1.0.0");
-    package.sha256 = sha256Of(zip);
-    check(runtime.installFromArchive(zip, package, &problem), "N24 装组件", problem);
+    Network::HostRoomRequest bad = ControllerFixture::portRequest(80);
+    check(!controller.createHostRoom(bad, &problem) && !problem.isEmpty(), "N24 端口不合法时拒绝并给原因", problem);
+    bad = ControllerFixture::portRequest();
+    bad.playerName = QStringLiteral(" ");
+    check(!controller.createHostRoom(bad, &problem), "N24 玩家名为空时拒绝", problem);
+    check(controller.state() == SessionState::Idle && f.errors.isEmpty(), "N24 拒绝时状态不变、不报错");
 
-    NetworkManager manager(fixture.filePath("rooms"), runtimeRoot);
-    FakeBackend *fake = nullptr;
-    manager.setBackendFactory([&fake]() -> std::unique_ptr<Network::NetworkBackend> {
-        auto backend = std::make_unique<FakeBackend>();
-        fake = backend.get();
-        return backend;
-    });
-    MultiplayerSessionController controller(&manager, &runtime);
-    check(controller.checkCoreStatus().installed, "N24 组件已就绪");
+    Network::HostRoomRequest request = ControllerFixture::portRequest();
+    request.game.mcVersion = QStringLiteral("1.21.4");
+    check(controller.createHostRoom(request, &problem), "N24 建房", problem);
+    check(controller.state() == SessionState::HostPreparing && controller.step() == ConnectStep::HostPrepareNetwork,
+          "N24 先准备网络，端口已知也不提前算运行中");
+    const Network::RoomInfo room = controller.roomInfo();
+    check(room.role == SessionRole::Host && room.roomName == QStringLiteral("周末房间") &&
+              room.gamePort == 25565 && room.maxPlayers == 8 &&
+              room.game.mcVersion == QStringLiteral("1.21.4") && !room.startedAt.isValid(),
+          "N24 房间信息齐全，还没有开始时间");
+    check(ScaffoldingCode::validate(room.inviteCode), "N24 有房间码", room.inviteCode);
+    check(!controller.createHostRoom(request, &problem), "N24 已有房间时拒绝再建", problem);
 
-    int endedCount = 0;
-    QString endedReason;
-    QObject::connect(&controller, &MultiplayerSessionController::sessionEnded, &controller,
-                     [&](const QString &reason, int, int) {
-                         ++endedCount;
-                         endedReason = reason;
-                     });
-    QObject::connect(&controller, &MultiplayerSessionController::errorOccurred, &controller,
-                     [&](MultiplayerErrorCode, const QString &, const QString &, const QString &,
-                         const QString &) { ++endedCount; });
+    f.networkReady();
+    check(controller.state() == SessionState::HostActive && controller.step() == ConnectStep::HostReady,
+          "N24 网络就绪后进入运行中");
+    check(controller.roomInfo().startedAt.isValid(), "N24 记下开始时间");
+    check(controller.members().size() == 1 && controller.members().first().isSelf &&
+              controller.members().first().isHost &&
+              controller.members().first().name == QStringLiteral("房主"),
+          "N24 成员里先有自己");
 
-    check(controller.createHostRoom(QStringLiteral("房主"), QStringLiteral("code"), 8, false, &problem),
-          "N24 建房", problem);
-    check(controller.state() == SessionState::HostPreparing, "N24 进入房主准备");
-    check(!controller.inviteCode().isEmpty(), "N24 有房间码", controller.inviteCode());
+    f.networkReady({peerInfo(QString(), QStringLiteral("etnode")), peerInfo(QStringLiteral("10.144.0.3")),
+                    peerInfo(QStringLiteral("10.144.0.2"))});
+    const QList<Network::MemberInfo> members = controller.members();
+    check(members.size() == 3, "N24 发现节点不算成员", QString::number(members.size()));
+    check(members.size() == 3 && members.at(1).virtualIp == QStringLiteral("10.144.0.2") &&
+              members.at(1).link == LinkMode::Direct && members.at(1).latencyMs == 18,
+          "N24 成员按虚拟 IP 排好，带连接方式与延迟");
 
-    Network::NetworkSnapshot snapshot;
-    snapshot.state = Network::RoomState::NetworkReady;
-    snapshot.localVirtualIp = QStringLiteral("10.144.0.2");
-    fake->push(snapshot);
-    check(controller.state() == SessionState::HostScanning, "N24 网络就绪后等端口");
-    check(controller.bindManualPort(25565, &problem), "N24 绑定端口", problem);
-    check(controller.state() == SessionState::HostActive, "N24 进入房主运行中");
     check(controller.diagnosticsSummary().contains(QStringLiteral("role=host")), "N24 诊断带角色");
-
-    const QString exportDir = fixture.filePath("logs");
+    const QString exportDir = f.dir.filePath("logs");
     check(controller.exportLogs(exportDir, &problem), "N24 导出日志", problem);
     check(QFileInfo::exists(QDir(exportDir).filePath(QStringLiteral("multiplayer.log"))), "N24 日志落盘");
 
+    controller.resetToIdle();
+    check(controller.state() == SessionState::HostActive, "N24 运行中不能直接回空闲");
+    controller.leaveRoom();
+    check(controller.state() == SessionState::HostActive, "N24 房主不能用离开");
     controller.closeRoom();
     check(controller.state() == SessionState::Ended, "N24 关房后结束");
-    check(endedCount >= 1 && endedReason == QStringLiteral("HostClosedBySelf"), "N24 结束原因正确", endedReason);
-
+    check(f.ended == QList<EndReason>{EndReason::HostClosedBySelf}, "N24 结束原因正确且只发一次");
+    check(controller.roomInfo().roomName == QStringLiteral("周末房间"), "N24 结束页还能读到房间信息");
+    check(waitFor([&f] { return !f.manager->running(); }, 1000), "N24 结束后引擎停下");
     controller.resetToIdle();
-    check(controller.state() == SessionState::Idle, "N24 回到空闲");
-    check(!controller.joinRoom(QStringLiteral("U/ABC"), &problem), "N24 非法邀请码被拒");
-    check(controller.joinRoom(Network::ScaffoldingCode::generate(), &problem), "N24 合法码进入连接",
-          problem);
-    check(controller.state() == SessionState::GuestConnecting, "N24 房客连接中");
+    check(controller.state() == SessionState::Idle && controller.roomInfo().role == SessionRole::None &&
+              controller.step() == ConnectStep::None,
+          "N24 回到空闲并清空");
+
+    check(!controller.joinRoom(QStringLiteral("U/ABC"), QStringLiteral("房客"), &problem) && !problem.isEmpty(),
+          "N24 非法邀请码被拒", problem);
+    check(controller.state() == SessionState::Idle && f.errors.isEmpty(), "N24 码不合法时不切状态、不报错");
+    const QString code = ScaffoldingCode::generate();
+    check(controller.joinRoom(code.toLower().replace(QLatin1Char('-'), QLatin1Char(' ')), QStringLiteral("房客"),
+                              &problem),
+          "N24 合法码（小写带空格）进入连接", problem);
+    check(controller.state() == SessionState::GuestConnecting && controller.roomInfo().inviteCode == code,
+          "N24 房客连接中");
+    controller.resetToIdle();
+    check(controller.state() == SessionState::Idle && !f.manager->running(), "N24 取消加入回到空闲");
+}
+
+void testLanSource() {
+    using Network::EndReason;
+    using Network::HostSource;
+    using Network::SessionState;
+
+    section("N32. 局域网世界：自动绑定、选择、换来源与关闭");
+    ControllerFixture f;
+    auto &controller = *f.controller;
+    QString problem;
+    Network::HostRoomRequest request = ControllerFixture::portRequest();
+    request.source = HostSource::LanWorld;
+    check(controller.createHostRoom(request, &problem), "N32 建房", problem);
+    f.networkReady({peerInfo(QStringLiteral("10.144.0.2"))});
+    check(controller.state() == SessionState::HostScanning, "N32 有人在线但没有世界时停在等待世界");
+
+    f.lanWorld(QStringLiteral("Steve - 甲"), 50001);
+    check(controller.state() == SessionState::HostScanning, "N32 刚发现时先等别的世界");
+    check(waitFor([&] { return controller.state() == SessionState::HostActive; }, 5000), "N32 只有一个时自动绑定");
+    check(controller.roomInfo().worldName == QStringLiteral("甲") && controller.roomInfo().gamePort == 50001 &&
+              f.manager->serverPort() == 50001,
+          "N32 世界名与端口", controller.roomInfo().worldName);
+
+    controller.watchLanWorlds();
+    check(controller.state() == SessionState::HostScanning && controller.roomInfo().gamePort == 0 &&
+              f.manager->running() && controller.members().size() == 2,
+          "N32 重新监听回到等待世界，引擎与成员不断开");
+    f.lanWorld(QStringLiteral("Steve - 乙"), 50003);
+    f.lanWorld(QStringLiteral("Alex - 甲"), 50002);
+    check(controller.lanWorlds().size() == 2 && controller.lanWorlds().first().port == 50002,
+          "N32 两个世界都列出来");
+    waitFor([] { return false; }, 3300);
+    check(controller.state() == SessionState::HostScanning, "N32 有多个时不自动绑定");
+    check(!controller.selectLanWorld(50009, &problem) && !problem.isEmpty(), "N32 列表外的端口被拒");
+    check(controller.selectLanWorld(50003, &problem) && controller.state() == SessionState::HostActive &&
+              controller.roomInfo().worldName == QStringLiteral("乙"),
+          "N32 选择一个世界", problem);
+
+    check(controller.bindManualPort(25570, &problem) && controller.state() == SessionState::HostActive &&
+              controller.roomInfo().source == HostSource::Port && controller.roomInfo().gamePort == 25570 &&
+              controller.roomInfo().worldName.isEmpty() && controller.lanWorlds().isEmpty(),
+          "N32 换成指定端口", problem);
+    check(!controller.bindManualPort(80) && controller.roomInfo().gamePort == 25570, "N32 端口不合法时不改（problem 可空）");
+
+    // 世界停止广播：没开自动关房回到等待，开了就结束。
+    Network::MultiplayerConfigStore store;
+    Network::MultiplayerConfig config;
+    config.autoCloseOnGameExit = false;
+    store.set(config);
+    store.save();
+    controller.watchLanWorlds();
+    f.lanWorld(QStringLiteral("Steve - 甲"), 50001, 8);
+    check(controller.selectLanWorld(50001) && controller.state() == SessionState::HostActive, "N32 绑定将要关闭的世界");
+    check(waitFor([&] { return controller.state() == SessionState::HostScanning; }, 6000),
+          "N32 没开自动关房：回到等待世界");
+    check(controller.lanWorlds().isEmpty() && f.ended.isEmpty(), "N32 会话没有结束");
+    store.set(Network::MultiplayerConfig{});
+    store.save();
+    f.lanWorld(QStringLiteral("Steve - 甲"), 50001, 8);
+    controller.selectLanWorld(50001);
+    check(waitFor([&] { return controller.state() == SessionState::Ended; }, 6000), "N32 开了自动关房：结束");
+    check(f.ended == QList<EndReason>{EndReason::GameExited}, "N32 结束原因是游戏已退出");
+}
+
+void testJoinRequests() {
+    section("N33. 入房申请：不进成员列表、批准与过期");
+    ControllerFixture f;
+    auto &controller = *f.controller;
+    QString problem;
+    Network::HostRoomRequest request = ControllerFixture::portRequest();
+    request.accessMode = QStringLiteral("approval");
+    check(controller.createHostRoom(request, &problem), "N33 建房", problem);
+    check(controller.roomInfo().accessMode == QStringLiteral("approval"), "N33 访问方式");
+    const auto first = peerInfo(QStringLiteral("10.144.0.2"));
+    const auto second = peerInfo(QStringLiteral("10.144.0.3"));
+    f.networkReady({first, second});
+    check(controller.joinRequests().size() == 2 && controller.members().size() == 1,
+          "N33 等待批准的人只在申请列表里");
+    if (controller.joinRequests().size() != 2) return;
+
+    f.networkReady({first});
+    check(controller.joinRequests().size() == 1 && f.expired == QStringList{second.virtualIp},
+          "N33 对方离开后申请过期", f.expired.join(QLatin1Char(',')));
+    controller.respondJoinRequest(controller.joinRequests().first().id, true);
+    check(controller.joinRequests().isEmpty() && f.expired.size() == 1, "N33 处理后移除，不算过期");
+    f.networkReady({first, second});
+    check(controller.members().size() == 2 && controller.joinRequests().size() == 1, "N33 批准的人进成员列表");
+    controller.respondJoinRequest(second.virtualIp, false);
+    f.networkReady({first, second});
+    check(controller.joinRequests().isEmpty() && controller.members().size() == 2, "N33 拒绝后不反复申请");
 }
 
 void testGuestMapping() {
-    using Network::MultiplayerSessionController;
-    using Network::NetworkManager;
-    using Network::NetworkRuntimeManager;
-    using Network::RuntimePackage;
+    using Network::ConnectStep;
     using Network::SessionState;
 
     section("N25. 房客端口映射与引擎重启");
-    QTemporaryDir fixture;
-    check(fixture.isValid(), "N25 夹具目录");
-    if (!fixture.isValid()) return;
+    ControllerFixture f;
+    auto &controller = *f.controller;
     QString problem;
-
-    const QString runtimeRoot = fixture.filePath("runtime");
-    NetworkRuntimeManager runtime(runtimeRoot);
-    const QString zip = fixture.filePath("rt.zip");
-    check(makeRuntimeArchive(zip, fixture.filePath("rt-pkg"), QByteArray("core")), "N25 造组件包");
-    RuntimePackage package;
-    package.version = QStringLiteral("v1.0.0");
-    package.sha256 = sha256Of(zip);
-    check(runtime.installFromArchive(zip, package, &problem), "N25 装组件", problem);
-
-    NetworkManager manager(fixture.filePath("rooms"), runtimeRoot);
-    FakeBackend *fake = nullptr;
-    manager.setBackendFactory([&fake]() -> std::unique_ptr<Network::NetworkBackend> {
-        auto backend = std::make_unique<FakeBackend>();
-        fake = backend.get();
-        return backend;
-    });
-    MultiplayerSessionController controller(&manager, &runtime);
-
-    const QString code = Network::ScaffoldingCode::generate();
-    check(controller.joinRoom(code, &problem), "N25 加入房间", problem);
-    check(controller.state() == SessionState::GuestConnecting, "N25 连接中");
-    check(fake != nullptr && fake->config().portForwards.isEmpty(), "N25 发现房主前没有转发规则");
-    check(fake != nullptr && fake->config().noTun, "N25 房客用无网卡模式");
+    check(controller.joinRoom(ScaffoldingCode::generate(), QStringLiteral("房客"), &problem), "N25 加入房间", problem);
+    check(controller.state() == SessionState::GuestConnecting &&
+              controller.step() == ConnectStep::GuestPrepareEnvironment,
+          "N25 连接中");
+    check(f.fake != nullptr && f.fake->config().portForwards.isEmpty(), "N25 发现房主前没有转发规则");
+    check(f.fake != nullptr && f.fake->config().noTun, "N25 房客用无网卡模式");
+    f.networkReady({peerInfo(QStringLiteral("10.144.0.5"))});
+    check(controller.step() == ConnectStep::GuestConnectHost && controller.state() == SessionState::GuestConnecting,
+          "N25 网络就绪后连接房主，看到别的节点不算已加入");
+    QMetaObject::invokeMethod(f.manager.get(), "guestHostConnected", Qt::DirectConnection);
+    check(controller.step() == ConnectStep::GuestFetchWorld && controller.state() == SessionState::GuestConnecting,
+          "N25 房主有应答后等世界信息");
 
     // 模拟联机信息协议解出房主虚拟地址与服务端口。
-    const bool invoked = QMetaObject::invokeMethod(
-        &manager, "guestHostResolved", Qt::DirectConnection, Q_ARG(QString, QStringLiteral("10.144.0.3")),
-        Q_ARG(quint16, 25565));
-    check(invoked, "N25 触发房主地址解析");
-    check(controller.joinAddress().startsWith(QStringLiteral("127.0.0.1:")), "N25 给出本机映射地址",
-          controller.joinAddress());
-    check(fake != nullptr && fake->config().portForwards.size() == 1, "N25 重启后带上转发规则");
-    if (fake != nullptr && fake->config().portForwards.size() == 1) {
-        const Network::PortForwardRule rule = fake->config().portForwards.first();
-        check(rule.bindAddr == controller.joinAddress(), "N25 转发绑定与映射地址一致", rule.bindAddr);
+    const auto resolve = [&f] {
+        return QMetaObject::invokeMethod(f.manager.get(), "guestHostResolved", Qt::DirectConnection,
+                                         Q_ARG(QString, QStringLiteral("10.144.0.3")), Q_ARG(quint16, 25565));
+    };
+    check(resolve(), "N25 触发房主地址解析");
+    const Network::RoomInfo room = controller.roomInfo();
+    check(controller.state() == SessionState::GuestActive && room.startedAt.isValid(), "N25 已加入");
+    check(room.localAddress.startsWith(QStringLiteral("127.0.0.1:")), "N25 给出本机映射地址", room.localAddress);
+    check(room.lanAnnounced && room.gamePort == 0, "N25 已进局域网列表");
+    check(f.fake != nullptr && f.fake->config().portForwards.size() == 1, "N25 重启后带上转发规则");
+    if (f.fake != nullptr && f.fake->config().portForwards.size() == 1) {
+        const Network::PortForwardRule rule = f.fake->config().portForwards.first();
+        check(rule.bindAddr == room.localAddress, "N25 转发绑定与映射地址一致", rule.bindAddr);
         check(rule.dstAddr == QStringLiteral("10.144.0.3:25565"), "N25 转发目标是房主", rule.dstAddr);
     }
+
+    f.networkReady({peerInfo(QStringLiteral("10.144.0.3"), QStringLiteral("scaffolding-mc-server-30000"))});
+    check(controller.members().size() == 2 && controller.members().at(1).isHost, "N25 认出房主");
+    f.engineFailed();
+    check(controller.state() == SessionState::Reconnecting &&
+              controller.members().at(1).link == Network::LinkMode::Disconnected,
+          "N25 断线后成员显示断开");
+    controller.reconnectNow();
+    check(f.manager->running() && controller.state() == SessionState::Reconnecting, "N25 立即重连，等房主应答");
+    resolve();
+    check(controller.state() == SessionState::GuestActive && controller.roomInfo().localAddress == room.localAddress,
+          "N25 重连后本机地址不变");
     controller.leaveRoom();
+    check(f.ended == QList<Network::EndReason>{Network::EndReason::LeftBySelf}, "N25 离开");
+    QCoreApplication::processEvents();
+    check(controller.joinRoom(ScaffoldingCode::generate(), QStringLiteral("房客"), &problem) &&
+              f.fake->config().portForwards.isEmpty(),
+          "N25 再加入别的房间不带旧转发规则", problem);
 }
 
-void testCoreDownloadAndReconnect() {
+void testCoreInstall() {
+    using Network::CoreInstallPhase;
     using Network::MultiplayerErrorCode;
     using Network::MultiplayerSessionController;
-    using Network::NetworkManager;
-    using Network::NetworkRuntimeManager;
-    using Network::RuntimePackage;
     using Network::SessionState;
 
-    section("N26. 组件下载安装与进度");
-    QTemporaryDir fixture;
-    check(fixture.isValid(), "N26 夹具目录");
-    if (!fixture.isValid()) return;
+    section("N26. 组件导入、取消与失败");
+    ControllerFixture f(false);
+    auto &controller = *f.controller;
     QString problem;
-    const QString runtimeRoot = fixture.filePath("runtime");
-    NetworkRuntimeManager runtime(runtimeRoot);
-    const QString zip = fixture.filePath("rt.zip");
-    check(makeRuntimeArchive(zip, fixture.filePath("rt-pkg"), QByteArray("core")), "N26 造组件包");
-    RuntimePackage package;
-    package.version = QStringLiteral("v1.0.0");
-    package.sha256 = sha256Of(zip);
+    check(controller.state() == SessionState::CoreMissing, "N26 没装组件时从 CoreMissing 开始");
+    check(!controller.createHostRoom(ControllerFixture::portRequest(), &problem) &&
+              controller.state() == SessionState::CoreMissing && f.errors.isEmpty(),
+          "N26 没装组件不能建房，不进报错页", problem);
 
-    NetworkManager manager(fixture.filePath("rooms"), runtimeRoot);
-    MultiplayerSessionController controller(&manager, &runtime);
-    QStringList phases;
+    QList<CoreInstallPhase> phases;
+    QStringList finished;
+    QList<MultiplayerErrorCode> failures;
     QObject::connect(&controller, &MultiplayerSessionController::coreInstallProgress, &controller,
-                     [&phases](const QString &phase, qint64, qint64) { phases << phase; });
-    auto downloader = [zip](const QUrl &, const QString &dest, QString *error,
-                            const std::function<bool()> &) {
-        if (QFileInfo::exists(dest)) QFile::remove(dest);
-        if (!QFile::copy(zip, dest)) {
-            if (error) *error = QStringLiteral("copy failed");
-            return false;
-        }
-        return true;
-    };
-    check(controller.installCoreFromUrl(package, downloader, &problem), "N26 下载并安装", problem);
-    check(phases.contains(QStringLiteral("downloading")) && phases.contains(QStringLiteral("installed")),
-          "N26 进度事件成对出现", phases.join(','));
-    check(controller.checkCoreStatus().installed, "N26 安装后可检测到组件");
+                     [&phases](const Network::CoreInstallProgress &progress) { phases << progress.phase; });
+    QObject::connect(&controller, &MultiplayerSessionController::coreInstallFinished, &controller,
+                     [&finished](const QString &version) { finished << version; });
+    QObject::connect(&controller, &MultiplayerSessionController::coreInstallFailed, &controller,
+                     [&failures](MultiplayerErrorCode code, const QString &) { failures << code; });
 
-    section("N27. 断线重连");
-    NetworkManager manager2(fixture.filePath("rooms2"), runtimeRoot);
-    FakeBackend *fake = nullptr;
-    manager2.setBackendFactory([&fake]() -> std::unique_ptr<Network::NetworkBackend> {
-        auto backend = std::make_unique<FakeBackend>();
-        fake = backend.get();
-        return backend;
-    });
-    MultiplayerSessionController controller2(&manager2, &runtime);
-    controller2.setReconnectPolicy(2, 20);
-    check(controller2.createHostRoom(QStringLiteral("房主"), QStringLiteral("code"), 8, false, &problem),
-          "N27 建房", problem);
-    Network::NetworkSnapshot ready;
-    ready.state = Network::RoomState::NetworkReady;
-    ready.localVirtualIp = QStringLiteral("10.144.0.2");
-    fake->push(ready);
-    check(controller2.bindManualPort(25565, &problem), "N27 绑定端口", problem);
-    check(controller2.state() == SessionState::HostActive, "N27 房主运行中");
+    check(!controller.importCore(f.dir.filePath("missing.zip"), &problem) &&
+              controller.state() == SessionState::CoreMissing,
+          "N26 文件不存在时拒绝", problem);
+    const QString wrong = f.dir.filePath("wrong.zip");
+    check(makeRuntimeArchive(wrong, f.dir.filePath("wrong-pkg"), QByteArray("other")), "N26 造一个别的包");
+    check(controller.importCore(wrong, &problem), "N26 开始导入", problem);
+    check(controller.state() == SessionState::CoreInstalling, "N26 立即返回，后台校验");
+    check(waitFor([&] { return !failures.isEmpty(); }, 5000) &&
+              failures == QList<MultiplayerErrorCode>{MultiplayerErrorCode::CoreChecksumMismatch} &&
+              controller.state() == SessionState::CoreMissing,
+          "N26 校验不通过：报原因并回到 CoreMissing");
 
-    QStringList states;
-    QObject::connect(&controller2, &MultiplayerSessionController::stateChanged, &controller2,
-                     [&states](Network::SessionState, Network::SessionState current, qint64) {
-                         states << Network::SessionStateMachine::stateKey(current);
-                     });
-    int reconnectSignals = 0;
-    QObject::connect(&controller2, &MultiplayerSessionController::reconnectProgress, &controller2,
-                     [&reconnectSignals](int, int, int, const QString &) { ++reconnectSignals; });
-    const bool failed = QMetaObject::invokeMethod(&manager2, "failed", Qt::DirectConnection,
-                                                  Q_ARG(QString, QStringLiteral("连接断开")));
-    check(failed, "N27 触发断线");
-    check(controller2.state() == SessionState::Reconnecting, "N27 进入重连");
+    check(controller.importCore(f.zip) && controller.cancelCoreInstall() &&
+              controller.state() == SessionState::CoreMissing,
+          "N26 校验中可以取消");
+    waitFor([] { return false; }, 300);
+    check(finished.isEmpty() && failures.size() == 1 && !controller.checkCoreStatus().installed,
+          "N26 取消后不再安装，也不发完成或失败");
 
-    QEventLoop loop;
-    QTimer::singleShot(400, &loop, &QEventLoop::quit);
-    loop.exec();
-    check(reconnectSignals >= 1, "N27 上报重连进度");
-    fake->push(ready);
-    check(controller2.state() == SessionState::HostActive, "N27 重连后回到运行中",
-          states.join(QChar(124)));
-    controller2.closeRoom();
+    phases.clear();
+    check(controller.importCore(f.zip, &problem), "N26 导入正确的包", problem);
+    check(waitFor([&] { return !finished.isEmpty(); }, 5000) && finished.first() == QStringLiteral("v1.0.0"),
+          "N26 导入完成");
+    check(phases == QList<CoreInstallPhase>{CoreInstallPhase::Verifying, CoreInstallPhase::Extracting},
+          "N26 阶段依次是校验、解压");
+    check(controller.state() == SessionState::Idle && controller.checkCoreStatus().installed && QFile::exists(f.zip),
+          "N26 装好回到空闲，导入的原文件保留");
+
+    check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N26 装好能建房", problem);
+    check(!controller.importCore(f.zip, &problem), "N26 房间运行中不能换组件", problem);
 }
 
-void testProbeAndApproval() {
+void testReconnectAndRetry() {
     using Network::MultiplayerSessionController;
-    using Network::NetworkManager;
-    using Network::NetworkRuntimeManager;
-    using Network::RuntimePackage;
-    using Network::ScaffoldingInfoServer;
-    using Network::ScaffoldingProtocol;
+    using Network::SessionState;
+
+    section("N27. 断线重连与重试");
+    ControllerFixture f;
+    auto &controller = *f.controller;
+    controller.setReconnectPolicy(2, 50);
+    QString problem;
+    check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N27 建房", problem);
+    f.networkReady();
+    check(controller.state() == SessionState::HostActive, "N27 房主运行中");
+
+    QStringList progress;
+    QObject::connect(&controller, &MultiplayerSessionController::reconnectProgress, &controller,
+                     [&progress](int attempt, int max, int next, const QString &) {
+                         progress << QStringLiteral("%1/%2:%3").arg(attempt).arg(max).arg(next > 0 ? 1 : 0);
+                     });
+    f.engineFailed();
+    check(controller.state() == SessionState::Reconnecting, "N27 进入重连");
+    check(waitFor([&progress] { return progress.size() == 2; }, 2000) &&
+              progress == QStringList({QStringLiteral("1/2:1"), QStringLiteral("1/2:0")}),
+          "N27 先报倒计时，再报正在重连", progress.join(QLatin1Char(' ')));
+    f.networkReady();
+    check(controller.state() == SessionState::HostActive && f.manager->serverPort() == 25565,
+          "N27 重连后回到运行中，端口还在");
+
+    f.engineFailed();
+    controller.reconnectNow();
+    f.engineFailed();
+    controller.reconnectNow();
+    check(f.errors.isEmpty(), "N27 次数没用完不报错");
+    f.engineFailed();
+    check(controller.state() == SessionState::Error && f.errors.size() == 1 &&
+              f.errors.first().stage == QStringLiteral("reconnect"),
+          "N27 次数用完进报错页，只报一次");
+    check(controller.retry(&problem) && controller.state() == SessionState::HostPreparing, "N27 重试重新建房", problem);
+    QCoreApplication::processEvents();
+    check(f.manager->running(), "N27 重试后引擎没有被迟到的收尾停掉");
+
+    // 先加入过、后来建房失败：重试的是建房。
+    f.engineFailed();
+    controller.resetToIdle();
+    check(controller.joinRoom(ScaffoldingCode::generate(), QStringLiteral("房客"), &problem), "N27 加入", problem);
+    controller.resetToIdle();
+    check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N27 再建房", problem);
+    f.engineFailed();
+    check(controller.state() == SessionState::Error && controller.retry() &&
+              controller.roomInfo().role == Network::SessionRole::Host,
+          "N27 重试按上一次的操作来");
+}
+
+void testProbe() {
+    using Network::MultiplayerSessionController;
 
     section("N28. 网络检测");
-    QTemporaryDir fixture;
-    check(fixture.isValid(), "N28 夹具目录");
-    if (!fixture.isValid()) return;
-    QString problem;
-    const QString runtimeRoot = fixture.filePath("runtime");
-    NetworkRuntimeManager runtime(runtimeRoot);
-    const QString zip = fixture.filePath("rt.zip");
-    check(makeRuntimeArchive(zip, fixture.filePath("rt-pkg"), QByteArray("core")), "N28 造组件包");
-    RuntimePackage package;
-    package.version = QStringLiteral("v1.0.0");
-    package.sha256 = sha256Of(zip);
-    check(runtime.installFromArchive(zip, package, &problem), "N28 装组件", problem);
-
-    NetworkManager manager(fixture.filePath("rooms"), runtimeRoot);
-    MultiplayerSessionController controller(&manager, &runtime);
-    QString probedVersion;
-    QString probedNat;
-    bool probedAvailable = true;
-    QObject::connect(&controller, &MultiplayerSessionController::networkProbeUpdated, &controller,
-                     [&](const QString &version, const QString &nat, bool available) {
-                         probedVersion = version;
-                         probedNat = nat;
-                         probedAvailable = available;
-                     });
-    controller.setDiscoveryNodes({});
-    controller.probeNetwork();
-    check(probedVersion == QStringLiteral("v1.0.0"), "N28 报告核心版本", probedVersion);
-    check(probedNat == QStringLiteral("Unknown"), "N28 NAT 类型不猜");
-    check(!probedAvailable, "N28 没有发现节点时报不可用");
-
+    ControllerFixture f;
+    QList<bool> results;
+    QObject::connect(f.controller.get(), &MultiplayerSessionController::networkProbeUpdated, f.controller.get(),
+                     [&results](bool available) { results << available; });
+    QTcpServer node;
+    check(node.listen(QHostAddress::LocalHost, 0), "N28 本机假节点");
+    Network::MultiplayerConfigStore store;
+    Network::MultiplayerConfig config;
+    config.discoveryNode = QStringLiteral("http://127.0.0.1:%1").arg(node.serverPort());
+    store.set(config);
+    store.save();
+    f.controller->probeNetwork();
+    f.controller->probeNetwork();
+    check(results.isEmpty(), "N28 立即返回");
+    check(waitFor([&results] { return !results.isEmpty(); }, 5000) && results == QList<bool>{true},
+          "N28 节点能连上，只报一次");
+    node.close();
+    results.clear();
+    f.controller->probeNetwork();
+    check(waitFor([&results] { return !results.isEmpty(); }, 6000) && results == QList<bool>{false},
+          "N28 节点连不上");
+    store.set(Network::MultiplayerConfig{});
+    store.save();
 }
 
 void testApprovalFlow() {
@@ -1193,50 +1433,25 @@ void testApprovalFlow() {
 }
 
 void testResetInvite() {
-    using Network::MultiplayerSessionController;
-    using Network::NetworkManager;
-    using Network::NetworkRuntimeManager;
-    using Network::RuntimePackage;
     using Network::SessionState;
 
     section("N31. 房间运行中重置邀请码（换网络）");
-    QTemporaryDir fixture;
-    check(fixture.isValid(), "N31 夹具目录");
-    if (!fixture.isValid()) return;
+    ControllerFixture f;
+    auto &controller = *f.controller;
     QString problem;
-    const QString runtimeRoot = fixture.filePath("runtime");
-    NetworkRuntimeManager runtime(runtimeRoot);
-    const QString zip = fixture.filePath("rt.zip");
-    check(makeRuntimeArchive(zip, fixture.filePath("rt-pkg"), QByteArray("core")), "N31 造组件包");
-    RuntimePackage package;
-    package.version = QStringLiteral("v1.0.0");
-    package.sha256 = sha256Of(zip);
-    check(runtime.installFromArchive(zip, package, &problem), "N31 装组件", problem);
-
-    NetworkManager manager(fixture.filePath("rooms"), runtimeRoot);
-    FakeBackend *fake = nullptr;
-    manager.setBackendFactory([&fake]() -> std::unique_ptr<Network::NetworkBackend> {
-        auto backend = std::make_unique<FakeBackend>();
-        fake = backend.get();
-        return backend;
-    });
-    MultiplayerSessionController controller(&manager, &runtime);
-    check(controller.createHostRoom(QStringLiteral("房主"), QStringLiteral("code"), 8, false, &problem),
-          "N31 建房", problem);
-    Network::NetworkSnapshot ready;
-    ready.state = Network::RoomState::NetworkReady;
-    ready.localVirtualIp = QStringLiteral("10.144.0.2");
-    fake->push(ready);
-    check(controller.bindManualPort(25565, &problem), "N31 绑定端口", problem);
+    check(controller.createHostRoom(ControllerFixture::portRequest(), &problem), "N31 建房", problem);
+    f.networkReady({peerInfo(QStringLiteral("10.144.0.2"))});
     check(controller.state() == SessionState::HostActive, "N31 房主运行中");
 
-    const QString oldCode = controller.inviteCode();
-    const QString oldNetwork = manager.room(controller.roomId()).networkName;
+    const QString oldCode = controller.roomInfo().inviteCode;
+    const QString oldNetwork = f.fake->config().networkName;
     check(controller.resetInviteCode(&problem), "N31 运行中重置邀请码", problem);
-    check(controller.inviteCode() != oldCode, "N31 邀请码已更换");
-    check(manager.room(controller.roomId()).networkName != oldNetwork, "N31 网络名已更换");
+    check(controller.roomInfo().inviteCode != oldCode, "N31 邀请码已更换");
+    check(f.fake->config().networkName != oldNetwork, "N31 网络名已更换");
+    check(controller.members().size() == 1, "N31 已加入的人不再列出");
     check(controller.state() == SessionState::HostActive, "N31 重置不把会话判成结束");
-    check(manager.running(), "N31 换网络后引擎重新拉起");
+    check(f.manager->running(), "N31 换网络后引擎重新拉起");
+    check(f.manager->serverPort() == 25565 && controller.roomInfo().gamePort == 25565, "N31 游戏端口还在");
     controller.closeRoom();
 }
 
@@ -1395,9 +1610,12 @@ void runNetworkTests() {
     testLanDiscovery();
     testSessionController();
     testResetInvite();
+    testLanSource();
+    testJoinRequests();
     testGuestMapping();
-    testCoreDownloadAndReconnect();
-    testProbeAndApproval();
+    testCoreInstall();
+    testReconnectAndRetry();
+    testProbe();
     testApprovalFlow();
     testServerLink();
     testReviewFixes();

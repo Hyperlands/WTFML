@@ -532,10 +532,9 @@ bool EasyTierBackend::probeCli(NetworkSnapshot *snapshot, QString *problem) {
 
 void EasyTierBackend::teardownProcess(int timeoutMs) {
     if (!processRunning()) return;
-    m_process.terminate();
-    if (m_process.waitForFinished(timeoutMs)) return;
+    // 引擎是控制台程序，收不到 terminate() 发的窗口消息，等它自行退出必然超时，直接结束。
     m_process.kill();
-    if (m_process.waitForFinished(2000)) return;
+    if (m_process.waitForFinished(timeoutMs)) return;
 #ifdef Q_OS_WIN
     // Qt 的 kill 只打直接子进程；Windows 上再用 taskkill 收子树，参数走数组不经 cmd。
     if (m_binding.pid > 0) {

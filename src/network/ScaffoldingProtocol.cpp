@@ -6,13 +6,16 @@
 #include "ScaffoldingProtocol.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSysInfo>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QUuid>
 
 namespace Network {
 namespace {
@@ -97,6 +100,18 @@ bool ScaffoldingProtocol::takeResponse(QByteArray &buffer, quint8 *status, QByte
     *body = buffer.mid(5, static_cast<int>(bodyLength));
     buffer.remove(0, 5 + static_cast<int>(bodyLength));
     return true;
+}
+
+QString ScaffoldingProtocol::localMachineId() {
+    static const QString id = [] {
+        QByteArray seed = QSysInfo::machineUniqueId();
+        // shortcut: 拿不到硬件标识时每次启动换一个，同一台机器重开启动器会被当成新成员；目前没见过取不到的机器。
+        if (seed.isEmpty()) seed = QUuid::createUuid().toByteArray();
+        return QString::fromLatin1(
+            QCryptographicHash::hash(QByteArrayLiteral("wtfml-scaffolding:") + seed, QCryptographicHash::Sha256)
+                .toHex());
+    }();
+    return id;
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +349,9 @@ bool ScaffoldingInfoClient::isConnected() const {
 }
 
 void ScaffoldingInfoClient::onConnected() {
+    // 断线重连后握手从头走，半截旧应答作废。
+    m_phase = 0;
+    m_buffer.clear();
     emit connected();
     // 标准流程第 3 步：连上就发一次 c:ping，不等定时器。
     sendRequest(QByteArrayLiteral("c:ping"), QByteArrayLiteral("wtfml"));
@@ -350,7 +368,10 @@ void ScaffoldingInfoClient::pingTick() {
         m_socket->connectToHost(m_host, m_port);
         return;
     }
-    if (!m_serverPortGot) sendRequest(QByteArrayLiteral("c:ping"), QByteArrayLiteral("wtfml"));
+    if (m_serverPortGot) return;
+    // 房主还没打开世界（状态 32）时停在 phase 2，每轮重新问端口；再发 ping 会把回显当成端口应答。
+    if (m_phase == 2) sendRequest(QByteArrayLiteral("c:server_port"), {});
+    else sendRequest(QByteArrayLiteral("c:ping"), QByteArrayLiteral("wtfml"));
 }
 
 void ScaffoldingInfoClient::sendRequest(const QByteArray &type, const QByteArray &body) {
@@ -366,6 +387,7 @@ void ScaffoldingInfoClient::onReadyRead() {
         if (m_serverPortGot) continue;  // 之后都是心跳回包
         if (m_phase == 0) {
             m_phase = 1;
+            emit handshaken();
             sendRequest(QByteArrayLiteral("c:protocols"),
                         QByteArrayLiteral("c:ping\0c:protocols\0c:server_port\0c:player_ping"));
         } else if (m_phase == 1) {

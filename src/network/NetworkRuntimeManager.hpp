@@ -3,8 +3,8 @@
  * @brief 联机运行时的版本管理：固定版本、校验、隔离目录、原子发布、回滚。
  *
  * 这一层只管盘上的事：一个版本装到 `<根>/<版本>/`，`current.txt` 指向当前使用的
- * 那一份，上一版本原样留着供回滚。下载动作由调用方注入（复用启动器现有下载队列），
- * 这样验证工程不联网也能跑完整的校验、发布与回滚。
+ * 那一份，上一版本原样留着供回滚。下载由 MultiplayerSessionController 负责，
+ * 这一层不联网，校验、发布与回滚都能用本地压缩包验证。
  *
  * NOTE: 只有校验通过的版本才会被发布成可执行目录；`coreBinary()` 返回的路径一定来自
  * 已校验的 runtime.json，不执行来路不明的文件。
@@ -16,8 +16,6 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
-
-#include <functional>
 
 namespace Network {
 
@@ -42,10 +40,6 @@ struct InstalledRuntime {
 
 class NetworkRuntimeManager {
 public:
-    /// 下载器：把 url 写到 destPath。返回 false 时写 problem，取消时返回 false 且 problem 为空。
-    using Downloader = std::function<bool(const QUrl &url, const QString &destPath, QString *problem,
-                                          const std::function<bool()> &cancelled)>;
-
     explicit NetworkRuntimeManager(QString installRoot);
 
     QString installRoot() const { return m_root; }
@@ -61,10 +55,6 @@ public:
 
     /// 校验并发布一份本地压缩包。失败时不动现有版本。
     bool installFromArchive(const QString &archivePath, const RuntimePackage &package, QString *problem);
-
-    /// 下载 + 校验 + 发布。下载器由调用方给（复用下载队列），这里只管隔离目录与校验。
-    bool downloadAndInstall(const RuntimePackage &package, const Downloader &downloader, QString *problem,
-                            const std::function<bool()> &cancelled = {});
 
     /// 把 current 指回上一个已安装版本。只有一个版本时失败。
     bool rollback(QString *problem);

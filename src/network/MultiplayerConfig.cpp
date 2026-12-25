@@ -14,12 +14,7 @@ namespace {
 constexpr auto kAccessMode = "Multiplayer/DefaultAccessMode";
 constexpr auto kMaxPlayers = "Multiplayer/DefaultMaxPlayers";
 constexpr auto kAutoClose = "Multiplayer/AutoCloseOnGameExit";
-constexpr auto kEngineId = "Multiplayer/EngineId";
-constexpr auto kEncryption = "Multiplayer/EnableEncryption";
 constexpr auto kPortRange = "Multiplayer/LocalMapPortRange";
-constexpr auto kSubnet = "Multiplayer/VirtualSubnet";
-constexpr auto kIpv6Punch = "Multiplayer/EnableIpv6Punch";
-constexpr auto kLogLevel = "Multiplayer/LogLevel";
 constexpr auto kDiscoveryNode = "Multiplayer/DiscoveryNode";
 
 bool looksLikePortRange(const QString &range) {
@@ -32,12 +27,6 @@ bool looksLikePortRange(const QString &range) {
     return first > 0 && first <= 65535 && last >= first && last <= 65535;
 }
 
-bool looksLikeSubnet(const QString &subnet) {
-    static const QRegularExpression pattern(
-        QStringLiteral("^\\d{1,3}(\\.\\d{1,3}){3}/(\\d{1,2})$"));
-    return pattern.match(subnet).hasMatch();
-}
-
 bool looksLikeDiscoveryNode(const QString &node) {
     if (node == QStringLiteral("auto")) return true;
     return node.startsWith(QStringLiteral("https://")) || node.startsWith(QStringLiteral("http://"));
@@ -45,13 +34,17 @@ bool looksLikeDiscoveryNode(const QString &node) {
 
 }  // namespace
 
-QStringList MultiplayerConfigStore::knownLogLevels() {
-    return {QStringLiteral("error"), QStringLiteral("warn"), QStringLiteral("info"),
-            QStringLiteral("debug")};
+QStringList MultiplayerConfig::discoveryNodes() const {
+    if (discoveryNode != QStringLiteral("auto")) return {discoveryNode};
+    // 与陶瓦相同的公共节点：两边至少要有同一个节点才能互相发现。
+    return {QStringLiteral("https://etnode.zkitefly.eu.org/node1"),
+            QStringLiteral("https://etnode.zkitefly.eu.org/node2")};
 }
 
-QStringList MultiplayerConfigStore::knownAccessModes() {
-    return {QStringLiteral("code"), QStringLiteral("approval")};
+std::pair<quint16, quint16> MultiplayerConfig::localPortRange() const {
+    if (!looksLikePortRange(localMapPortRange)) return {25565, 25665};
+    const auto parts = localMapPortRange.split(QLatin1Char('-'));
+    return {parts.at(0).toUShort(), parts.at(1).toUShort()};
 }
 
 void MultiplayerConfigStore::load() {
@@ -62,16 +55,8 @@ void MultiplayerConfigStore::load() {
         settings.value(QString::fromLatin1(kMaxPlayers), m_config.defaultMaxPlayers).toInt();
     m_config.autoCloseOnGameExit =
         settings.value(QString::fromLatin1(kAutoClose), m_config.autoCloseOnGameExit).toBool();
-    m_config.engineId = settings.value(QString::fromLatin1(kEngineId), m_config.engineId).toString();
-    m_config.enableEncryption =
-        settings.value(QString::fromLatin1(kEncryption), m_config.enableEncryption).toBool();
     m_config.localMapPortRange =
         settings.value(QString::fromLatin1(kPortRange), m_config.localMapPortRange).toString();
-    m_config.virtualSubnet =
-        settings.value(QString::fromLatin1(kSubnet), m_config.virtualSubnet).toString();
-    m_config.enableIpv6Punch =
-        settings.value(QString::fromLatin1(kIpv6Punch), m_config.enableIpv6Punch).toBool();
-    m_config.logLevel = settings.value(QString::fromLatin1(kLogLevel), m_config.logLevel).toString();
     m_config.discoveryNode =
         settings.value(QString::fromLatin1(kDiscoveryNode), m_config.discoveryNode).toString();
     normalize(&m_config);
@@ -82,12 +67,7 @@ void MultiplayerConfigStore::save() const {
     settings.setValue(QString::fromLatin1(kAccessMode), m_config.defaultAccessMode);
     settings.setValue(QString::fromLatin1(kMaxPlayers), m_config.defaultMaxPlayers);
     settings.setValue(QString::fromLatin1(kAutoClose), m_config.autoCloseOnGameExit);
-    settings.setValue(QString::fromLatin1(kEngineId), m_config.engineId);
-    settings.setValue(QString::fromLatin1(kEncryption), m_config.enableEncryption);
     settings.setValue(QString::fromLatin1(kPortRange), m_config.localMapPortRange);
-    settings.setValue(QString::fromLatin1(kSubnet), m_config.virtualSubnet);
-    settings.setValue(QString::fromLatin1(kIpv6Punch), m_config.enableIpv6Punch);
-    settings.setValue(QString::fromLatin1(kLogLevel), m_config.logLevel);
     settings.setValue(QString::fromLatin1(kDiscoveryNode), m_config.discoveryNode);
 }
 
@@ -99,7 +79,8 @@ void MultiplayerConfigStore::set(const MultiplayerConfig &config) {
 bool MultiplayerConfigStore::normalize(MultiplayerConfig *config) {
     if (config == nullptr) return false;
     bool changed = false;
-    if (!knownAccessModes().contains(config->defaultAccessMode)) {
+    if (config->defaultAccessMode != QStringLiteral("code") &&
+        config->defaultAccessMode != QStringLiteral("approval")) {
         config->defaultAccessMode = QStringLiteral("code");
         changed = true;
     }
@@ -111,20 +92,8 @@ bool MultiplayerConfigStore::normalize(MultiplayerConfig *config) {
         config->localMapPortRange = QStringLiteral("25565-25665");
         changed = true;
     }
-    if (!looksLikeSubnet(config->virtualSubnet)) {
-        config->virtualSubnet = QStringLiteral("10.144.0.0/24");
-        changed = true;
-    }
-    if (!knownLogLevels().contains(config->logLevel)) {
-        config->logLevel = QStringLiteral("info");
-        changed = true;
-    }
     if (!looksLikeDiscoveryNode(config->discoveryNode)) {
         config->discoveryNode = QStringLiteral("auto");
-        changed = true;
-    }
-    if (config->engineId.isEmpty()) {
-        config->engineId = QStringLiteral("easytier");
         changed = true;
     }
     return changed;
