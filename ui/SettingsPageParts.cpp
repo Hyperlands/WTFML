@@ -342,6 +342,12 @@ void SettingsGroup::position(const QWidget *row, int *index, int *count) {
     }
     *index = mine;
     *count = qMax(1, visible);
+    // 折叠体夹在同一组里：它里面的行接着外面的行画，只在它是组里最后一块时收底边圆角。
+    const QVariant nested = host->property(nestedRowsProperty());
+    if (nested.isValid()) {
+        *index += 1;
+        *count += nested.toBool() ? 1 : 2;
+    }
 }
 
 // ---------------------------------------------------------------------------

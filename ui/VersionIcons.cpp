@@ -1169,6 +1169,9 @@ const QHash<QString, QString> &linePaths() {
         {QStringLiteral("lock"), QStringLiteral("M5.5 11h13v9h-13zM8.5 11V8l1.5-2.5h4L15.5 8v3")},
         {QStringLiteral("send"), QStringLiteral("M12 19V5.5M6.5 11 12 5.5l5.5 5.5")},
         {QStringLiteral("stop"), QStringLiteral("M7.5 7.5h9v9h-9z")},
+        {QStringLiteral("users"), QStringLiteral("M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.4c2.1.9 3.5 2.9 3.5 5.6")},
+        {QStringLiteral("eye"), QStringLiteral("M2.5 12C4.6 8 8 5.8 12 5.8S19.4 8 21.5 12C19.4 16 16 18.2 12 18.2S4.6 16 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z")},
+        {QStringLiteral("eyeoff"), QStringLiteral("M2.5 12C4.6 8 8 5.8 12 5.8S19.4 8 21.5 12C19.4 16 16 18.2 12 18.2S4.6 16 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 20L20 4")},
         {QStringLiteral("ms"), QStringLiteral("M4 4h7.5v7.5H4zM12.5 4H20v7.5h-7.5zM4 12.5h7.5V20H4zM12.5 12.5H20V20h-7.5z")},
     };
     return paths;
