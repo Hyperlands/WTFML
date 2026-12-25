@@ -752,9 +752,10 @@ public:
         setAutoFillBackground(false);
         const QPalette menuPalette = palette();  // 里面那几项的外观仍按调色板取色
 
-        // 点某一项要**先把自己收回去**，再把动作交给外面 —— 那五项里有两项要弹模态窗
-        // （重命名那个输入框、删除那个确认框），而这块框是个 Qt::Popup，按着鼠标键盘的
-        // grab。模态窗开在一块抓着手柄的东西底下，Windows 上就是"窗出来了但点不动"。
+        // 点某一项要**先把自己收回去**，再把动作交给外面 —— 那五项里有四项会弹主窗口里的
+        // 模态提示（重命名那个输入框、移除 / 删除那两个确认框、打开失败那句警告），而这块框
+        // 是个 Qt::Popup，按着鼠标键盘的 grab。模态窗开在一块抓着手柄的东西底下，Windows 上
+        // 就是"窗出来了但点不动"。
         //
         // NOTE: context 用 parent（列表那一头）而**不是** this：这个框是 WA_DeleteOnClose，
         // close() 之后它随时会被删掉，捕它等于捕一个随时没了的对象。
@@ -762,9 +763,11 @@ public:
         const auto dispatch = [this, deferContext, onAction](int action) {
             const QString path = m_path;
             close();
-            if (action == MainWindowUI::FolderActionRename) {
-                // 重命名弹窗是主窗口内容区里的模态提示：先把文件夹浮层收起，免得列表压在
-                // 弹框底下（#403）。只收 Qt::Popup 那一层，主窗口本身不动。
+            // 会弹主窗口内容区里模态提示的那四项（重命名 / 打开 / 移除 / 删除）：先把文件夹
+            // 浮层收起，免得列表压在弹框底下（#403 / #483）。提示画在主窗口里，浮层是顶层
+            // Qt::Popup，不收起来它永远盖在提示上面。只收 Qt::Popup 那一层，主窗口本身不动。
+            // 「刷新」不弹提示，浮层照旧开着 —— 它重灌的就是这层列表。
+            if (action != MainWindowUI::FolderActionRefresh) {
                 QWidget *const popup = deferContext != nullptr ? deferContext->window() : nullptr;
                 if (popup != nullptr && popup != this && popup->windowType() == Qt::Popup) {
                     popup->hide();
