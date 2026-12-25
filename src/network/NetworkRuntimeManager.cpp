@@ -269,13 +269,19 @@ bool NetworkRuntimeManager::installFromArchive(const QString &archivePath, const
         return false;
     }
 
-    const QString core = QDir(staging).filePath(coreBinaryName());
+    // 官方压缩包外面套了一层 easytier-windows-x86_64/，引擎在里面；没有这一层的包也认。
+    QString content = staging;
+    const QStringList folders = QDir(staging).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    if (!QFileInfo(QDir(staging).filePath(coreBinaryName())).isFile() && folders.size() == 1) {
+        content = QDir(staging).filePath(folders.first());
+    }
+    const QString core = QDir(content).filePath(coreBinaryName());
     if (!QFileInfo(core).isFile()) {
         cleanup();
         if (problem) *problem = QCoreApplication::translate("Network", "运行时包里没有 %1").arg(coreBinaryName());
         return false;
     }
-    const QString cli = QDir(staging).filePath(cliBinaryName());
+    const QString cli = QDir(content).filePath(cliBinaryName());
     const auto executablePermissions = QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                                        QFileDevice::ExeOwner | QFileDevice::ReadGroup |
                                        QFileDevice::ExeGroup | QFileDevice::ReadOther |
@@ -293,7 +299,7 @@ bool NetworkRuntimeManager::installFromArchive(const QString &archivePath, const
     record.insert(QStringLiteral("installed_at"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     record.insert(QStringLiteral("core"), coreBinaryName());
     if (QFileInfo(cli).isFile()) record.insert(QStringLiteral("cli"), cliBinaryName());
-    QFile manifest(QDir(staging).filePath(QStringLiteral("runtime.json")));
+    QFile manifest(QDir(content).filePath(QStringLiteral("runtime.json")));
     if (!manifest.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         cleanup();
         if (problem) *problem = QCoreApplication::translate("Network", "无法写入运行时校验记录");
@@ -302,8 +308,8 @@ bool NetworkRuntimeManager::installFromArchive(const QString &archivePath, const
     manifest.write(QJsonDocument(record).toJson(QJsonDocument::Indented));
     manifest.close();
 
-    const bool published = publish(staging, package, problem);
-    if (!published) cleanup();
+    const bool published = publish(content, package, problem);
+    cleanup();
     return published;
 }
 
