@@ -382,6 +382,18 @@ inline void seedServer() {
 inline void run(QApplication &app, MainWindow &window, const QString &root) {
     static const QList<Shot> list = [] {
         QList<Shot> all = shots();
+        // 整套换主题、换尺寸重拍：WTFML_SHOT_THEME=emerald、WTFML_SHOT_SIZE=960x720。只取每个状态的基准那张。
+        const QString theme = qEnvironmentVariable("WTFML_SHOT_THEME", QStringLiteral("dark"));
+        const QStringList wxh = qEnvironmentVariable("WTFML_SHOT_SIZE").split(QLatin1Char('x'));
+        if (qEnvironmentVariableIsSet("WTFML_SHOT_THEME") || wxh.size() == 2) {
+            all.removeIf([](const Shot &shot) { return !shot.file.endsWith(QLatin1String("-dark.png")); });
+            for (Shot &shot : all) {
+                shot.theme = theme;
+                if (wxh.size() == 2) shot.size = QSize(wxh.at(0).toInt(), wxh.at(1).toInt());
+                shot.file.replace(QLatin1String("-dark.png"),
+                                  QStringLiteral("-%1-%2.png").arg(theme).arg(shot.size.width()));
+            }
+        }
         const QString filter = qEnvironmentVariable("WTFML_SHOT_FILTER");
         if (!filter.isEmpty()) all.removeIf([&](const Shot &shot) { return !shot.file.contains(filter); });
         return all;

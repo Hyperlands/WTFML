@@ -898,6 +898,7 @@ void MultiplayerPage::showMore() {
     menu->setAttribute(Qt::WA_DeleteOnClose);
     const auto add = [&](const char *name, const char *icon, const QString &text, void (MultiplayerPage::*signal)()) {
         QPushButton *row = menu->addRow(QString::fromLatin1(name), QString::fromLatin1(icon), text);
+        menu->setFixedWidth(qMax(menu->width(), row->sizeHint().width() + 12));  // 英文项比中文长，装不下时放宽
         connect(row, &QPushButton::clicked, this, [this, menu, signal] {
             menu->close();
             emit (this->*signal)();
