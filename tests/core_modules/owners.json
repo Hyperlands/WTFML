@@ -129,6 +129,7 @@
   "AgentSkillLibraryTests.cpp": "agent",
   "AgentSkillAttachTests.cpp": "agent",
   "AgentWorkspaceStoreTests.cpp": "agent",
+  "LauncherCacheJanitorTests.cpp": "agent",
   "AgentTestLaunchTests.cpp": "agent",
   "AgentPlayToolsTests.cpp": "agent",
   "AgentRepairTests.cpp": "agent",

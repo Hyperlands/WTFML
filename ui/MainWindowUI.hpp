@@ -3788,6 +3788,7 @@ public:
     QComboBox *getServerConsoleStyleCombo() const { return serverConsoleStyleCombo; }
     QComboBox *getServerConsoleBehaviorCombo() const { return serverConsoleBehaviorCombo; }
     QPushButton *getClearLauncherCacheButton() const { return clearLauncherCacheButton; }
+    QPushButton *getClearGameDirCacheButton() const { return clearGameDirCacheButton; }
     QPushButton *getFirstRunTestButton() const { return firstRunTestButton; }
     QComboBox *getDownloadConcurrencyCombo() const { return downloadConcurrencyCombo; }
     QComboBox *getDownloadSpeedLimitCombo() const { return downloadSpeedLimitCombo; }
@@ -4188,6 +4189,7 @@ private:
     /// 「下载」栏里那个勾选框。
     QCheckBox *downloadAutoIntoInstanceCheck = nullptr;
     QPushButton *clearLauncherCacheButton = nullptr;
+    QPushButton *clearGameDirCacheButton = nullptr;
     QPushButton *firstRunTestButton = nullptr;
     /// 同一栏里「缺失前置提醒」那个勾选框。
     QCheckBox *warnMissingDependenciesCheck = nullptr;

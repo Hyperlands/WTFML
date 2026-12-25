@@ -548,6 +548,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/operations/InstanceUpgrade.hpp
     ${REPO_ROOT}/src/operations/OperationReport.cpp
     ${REPO_ROOT}/src/operations/OperationReport.hpp
+    # 缓存清理（#471）：`verify_agent` 的 LauncherCacheJanitorTests 直接调用。
+    ${REPO_ROOT}/src/operations/LauncherCacheJanitor.cpp
+    ${REPO_ROOT}/src/operations/LauncherCacheJanitor.hpp
     ${REPO_ROOT}/src/settings/EffectiveJavaSettings.cpp
     ${REPO_ROOT}/src/settings/EffectiveJavaSettings.hpp
     ${REPO_ROOT}/src/settings/GlobalJavaSettings.cpp

@@ -521,7 +521,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 | 项 | 行为 |
 | --- | --- |
-| 工作区 | 默认 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/<id>/`；用 `VersionManager::copyInstanceFrom()` 复制实例，登记与日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；原实例在启动期间不被写。复制完清掉副本里上一次运行留下的痕迹（实例根的 `*.log`、`logs/`、`crash-reports/`；修复事务播种时同一份规则），这些路径不在事务范围里，不进差异 |
+| 工作区 | 默认 `<当前游戏目录>/versions/.wtfml/cache/agent-workspaces/<id>/`；用 `VersionManager::copyInstanceFrom()` 复制实例，登记与日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；原实例在启动期间不被写。复制完清掉副本里上一次运行留下的痕迹（实例根的 `*.log`、`logs/`、`crash-reports/`；修复事务播种时同一份规则），这些路径不在事务范围里，不进差异。物理副本在事务结束 7 天后由启动时那趟保守回收删掉，也可在设置「启动器数据 → 游戏目录缓存」里手动清（`LauncherCacheJanitor`）；登记与 `logsDir` 下的运行日志一律留着 |
 | 启动参数 | 复用 `LauncherManager::generateJvmArguments()` 与启动器的资产/库路径；离线、固定测试身份 `WTFML-Test`、不刷新令牌、不连服务器、不下载 Java |
 | 里程碑 | `process_started` / `main_menu` / `world_loaded`；标记在 `assets/agent/knowledge/launch_milestones.json`（读不到时判定一律 false，宁可超时）；另看进程退出码、新崩溃报告与 `hs_err_pid` |
 | 崩溃判据 | 每轮开始前给工作区版本目录的 `hs_err_pid*.log` 与 `crash-reports/*` 拍基线（文件名 + 大小 + 修改时间）；只有基线之外的**新增或变更**文件才判本次崩溃，基线内未变的记进 `preExistingCrashFiles`。一轮算达标要同时满足：里程碑达成、无新增崩溃、未超时、退出码 0 或由本程序正常停机 |
