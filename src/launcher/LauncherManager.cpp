@@ -557,8 +557,21 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     const QString username = playerName.isEmpty() ? QString::fromLatin1(kDefaultPlayerName)
                                                    : playerName;
 
-    args << QStringLiteral("-Xms%1m").arg(settings.xms);
-    args << QStringLiteral("-Xmx%1m").arg(settings.xmx);
+    const QStringList extraArgs = settings.extraJvmArgs.isEmpty()
+                                      ? QStringList{}
+                                      : splitExtraJvmArgs(settings.extraJvmArgs);
+    const auto declaresHeapFlag = [](const QStringList &list, const QString &prefix) {
+        for (const QString &arg : list) {
+            if (arg.startsWith(prefix) && arg.size() > prefix.size()) return true;
+        }
+        return false;
+    };
+    const bool userDeclaresXms = declaresHeapFlag(extraArgs, QStringLiteral("-Xms")) ||
+                                 declaresHeapFlag(versionJvmArgs, QStringLiteral("-Xms"));
+    const bool userDeclaresXmx = declaresHeapFlag(extraArgs, QStringLiteral("-Xmx")) ||
+                                 declaresHeapFlag(versionJvmArgs, QStringLiteral("-Xmx"));
+    if (!userDeclaresXms) args << QStringLiteral("-Xms%1m").arg(settings.xms);
+    if (!userDeclaresXmx) args << QStringLiteral("-Xmx%1m").arg(settings.xmx);
 
     // 垃圾回收器档位排在额外参数前面：额外参数后写可覆盖它，实例的追加参数再排在最后。
     const QStringList gcArgs = javaGarbageCollectorJvmArgs(settings.garbageCollector, javaMajorVersion);
@@ -567,9 +580,9 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         args << gcArgs;
     }
 
-    if (!settings.extraJvmArgs.isEmpty()) {
+    if (!extraArgs.isEmpty()) {
         qDebug() << "Extra JVM args:" << settings.extraJvmArgs;
-        args << splitExtraJvmArgs(settings.extraJvmArgs);
+        args << extraArgs;
     }
 
     // 按版本的自定义参数，**排在全局之后**：JVM 对同一条可重复选项取后写的那个，
@@ -709,9 +722,19 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
     // 的 G1）。以前只读 `jvm`，等于把版本自己的推荐整段丢掉：26.x 于是落回启动器默认的
     // G1，而 JDK 25.0.1 的 G1「按时间回收已提交堆」有已知崩溃（g1HeapRegionManager 断言）。
     // 顺序与 Mojang 一致：默认在前，`jvm` 在后（后者覆盖前者）。
-    QStringList declared =
+    // 过滤 default-user-jvm 里的 -Xms/-Xmx：启动器或用户自定义参数已明确提供堆大小，
+    // 保留其余推荐参数（如 ZGC、UseCompactObjectHeaders），避免命令行出现重复或覆盖玩家内存设置。
+    QStringList defaultUserJvm =
         VersionArguments::expand(versionArguments.value(QStringLiteral("default-user-jvm")).toArray(),
                                  placeholders);
+    defaultUserJvm.erase(
+        std::remove_if(defaultUserJvm.begin(), defaultUserJvm.end(),
+                       [](const QString &arg) {
+                           return (arg.startsWith(QLatin1String("-Xms")) && arg.size() > 4) ||
+                                  (arg.startsWith(QLatin1String("-Xmx")) && arg.size() > 4);
+                       }),
+        defaultUserJvm.end());
+    QStringList declared = defaultUserJvm;
     declared += VersionArguments::expand(versionArguments.value(QStringLiteral("jvm")).toArray(),
                                          placeholders);
 

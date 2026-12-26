@@ -724,4 +724,128 @@ void runAgentAutoSafeTests() {
               finalResult.data.value(QStringLiteral("autoSafeAudit")).toObject()
                   .value(QStringLiteral("state")).toString());
     }
+
+    // ---------------------------------------------------------------- PR3：计划覆盖步骤、repair.verify 与精简审计记账
+    {
+        AgentAutoSafe::Authorizer authorizer;
+        authorizer.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
+                          QDateTime::currentDateTimeUtc());
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        QString problem;
+        const AgentPlanStep beginStep = stepFor(
+            QStringLiteral("repair.begin"),
+            {{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}});
+        const AgentPlanStep writeStep = stepFor(
+            QStringLiteral("mods.setEnabled"),
+            {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+             {QStringLiteral("enabled"), false},
+             {QStringLiteral("workspaceId"), QStringLiteral("ws-plan-audit")}});
+        AgentPlanStep verifyStep = stepFor(
+            QStringLiteral("repair.verify"),
+            {{QStringLiteral("transactionId"), QStringLiteral("tx-plan-audit")}});
+        verifyStep.verify = true;
+        check(workflow.submitPlan(QStringLiteral("审计计划步"),
+                                  {beginStep, writeStep, verifyStep}, &problem),
+              "PR3 审计：计划提交成功", problem);
+        workflow.approvePlan(true);
+
+        class PlanAuditEngine final : public AgentToolEngine {
+        public:
+            QJsonArray schemas() const override { return {}; }
+            bool handles(const QString &name) const override {
+                return name == QStringLiteral("repair.begin") ||
+                       name == QStringLiteral("mods.setEnabled") ||
+                       name == QStringLiteral("repair.verify") ||
+                       name == QStringLiteral("repair.finish");
+            }
+            AgentToolResult invoke(const Agent::ToolCall &call) override {
+                const QString name = AgentToolRegistry::internalName(call.name);
+                if (name == QStringLiteral("repair.verify")) {
+                    AgentToolResult res;
+                    res.status = AgentToolResult::Status::Ok;
+                    res.summary = QStringLiteral("验证通过");
+                    res.data = QJsonObject{
+                        {QStringLiteral("transactionId"), QStringLiteral("tx-plan-audit")},
+                        {QStringLiteral("verification"),
+                         QJsonObject{
+                             {QStringLiteral("ok"), true},
+                             {QStringLiteral("logTail"), QStringLiteral("SHOULD_BE_STRIPPED")},
+                             {QStringLiteral("evidence"),
+                              QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("E1")}}}},
+                             {QStringLiteral("runs"),
+                              QJsonArray{QJsonObject{{QStringLiteral("milestoneReached"), true},
+                                                     {QStringLiteral("logTail"),
+                                                      QStringLiteral("RUN_LOG_STRIPPED")}}}}}}};
+                    return res;
+                }
+                AgentToolResult ask;
+                ask.status = AgentToolResult::Status::ApprovalRequired;
+                const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                ask.approval = QJsonObject{{QStringLiteral("approvalId"), id},
+                                           {QStringLiteral("tool"), call.name}};
+                m_pending.insert(id, call);
+                return ask;
+            }
+            AgentToolResult resolveApproval(const QString &id, bool approved) override {
+                const Agent::ToolCall call = m_pending.take(id);
+                AgentToolResult res;
+                res.status = approved ? AgentToolResult::Status::Ok : AgentToolResult::Status::Error;
+                const QString name = AgentToolRegistry::internalName(call.name);
+                if (name == QStringLiteral("repair.begin")) {
+                    res.data = QJsonObject{
+                        {QStringLiteral("transactionId"), QStringLiteral("tx-plan-audit")},
+                        {QStringLiteral("workspaceId"), QStringLiteral("ws-plan-audit")}};
+                } else if (name == QStringLiteral("repair.finish")) {
+                    res.data = QJsonObject{
+                        {QStringLiteral("transactionId"), QStringLiteral("tx-plan-audit")},
+                        {QStringLiteral("committed"), true}};
+                }
+                return res;
+            }
+            void discardApproval(const QString &id) override { m_pending.remove(id); }
+            void cancelPending() override { m_pending.clear(); }
+            void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
+            QHash<QString, Agent::ToolCall> m_pending;
+            AgentToolSink m_sink;
+        };
+
+        PlanAuditEngine planEngine;
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&planEngine);
+        composite.setWorkflow(&workflow);
+        composite.setAutoSafe(&authorizer);
+        composite.setAutoSafeContext(QStringLiteral("session-1"), QStringLiteral("inst-1"));
+        composite.setPermissionMode(AgentPermissionMode::Full);
+
+        check(composite.invoke(callFor(beginStep.tool, beginStep.arguments)).status ==
+                      AgentToolResult::Status::Ok &&
+                  composite.invoke(callFor(writeStep.tool, writeStep.arguments)).status ==
+                      AgentToolResult::Status::Ok &&
+                  composite.invoke(callFor(verifyStep.tool, verifyStep.arguments)).status ==
+                      AgentToolResult::Status::Ok,
+              "PR3 审计：计划覆盖的 begin / write / verify 依次执行");
+        const AgentToolResult finished = composite.invoke(callFor(
+            QStringLiteral("repair.finish"),
+            {{QStringLiteral("transactionId"), QStringLiteral("tx-plan-audit")},
+             {QStringLiteral("action"), QStringLiteral("commit")}}));
+        const QJsonObject audit = finished.data.value(QStringLiteral("autoSafeAudit")).toObject();
+        const QJsonArray ops = audit.value(QStringLiteral("operations")).toArray();
+        QStringList opTools;
+        for (const QJsonValue &val : ops) {
+            opTools.append(val.toObject().value(QStringLiteral("tool")).toString());
+        }
+        const QJsonObject auditVerify = audit.value(QStringLiteral("verification")).toObject();
+        check(finished.status == AgentToolResult::Status::Ok &&
+                  opTools.contains(QStringLiteral("repair.begin")) &&
+                  opTools.contains(QStringLiteral("mods.setEnabled")) &&
+                  opTools.contains(QStringLiteral("repair.verify")) &&
+                  audit.value(QStringLiteral("launches")).toInt() == 1 &&
+                  !auditVerify.contains(QStringLiteral("logTail")) &&
+                  !auditVerify.contains(QStringLiteral("evidence")) &&
+                  !auditVerify.value(QStringLiteral("runs")).toArray().first().toObject()
+                       .contains(QStringLiteral("logTail")),
+              "PR3 审计：计划覆盖写操作与 verify 均入账，且 verification 不含 logTail/evidence",
+              opTools.join(QLatin1Char(',')));
+    }
 }

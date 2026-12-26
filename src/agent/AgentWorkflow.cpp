@@ -922,6 +922,13 @@ void AgentWorkflow::markBlocked(const QString &reason) {
     m_blockedReason = reason;
 }
 
+void AgentWorkflow::syncEvidenceIds(const QStringList &ids) {
+    m_evidenceIds.clear();
+    for (const QString &id : ids) {
+        if (!id.isEmpty() && !m_evidenceIds.contains(id)) m_evidenceIds.append(id);
+    }
+}
+
 QJsonObject AgentWorkflow::statusJson() const {
     const bool needsPlan = m_skill.requiresPlan;
     QJsonObject object{{QStringLiteral("skill"), m_skill.id},

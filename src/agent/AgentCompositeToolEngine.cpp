@@ -11,6 +11,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QJsonArray>
 
 void AgentCompositeToolEngine::addEngine(AgentToolEngine *engine) {
     if (engine != nullptr && !m_engines.contains(engine)) m_engines.append(engine);
@@ -35,6 +36,7 @@ void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
             // 异步工具也能在结果里要一次审批（`play.install` 先查在线列表再弹卡就是这一种）。
             // 这一段与 `invoke()` 里那一趟同义：计划覆盖或 Auto-safe 授权内替用户点「允许」，
             // 其余交回 UI，并记住这一发是哪个引擎在处理。
+            bool alreadyObserved = false;
             if (result.status == AgentToolResult::Status::ApprovalRequired) {
                 result = applyAllowance(call, result, engine);
                 if (result.status == AgentToolResult::Status::ApprovalRequired) {
@@ -51,8 +53,9 @@ void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
                 // 放行之后又是一发异步（`resolveApproval()` 回 Pending）：结果还会从 sink
                 // 回来，这一发不往 UI 交。
                 if (result.status == AgentToolResult::Status::Pending) return;
+                alreadyObserved = !result.data.value(QStringLiteral("autoSafeDenied")).toBool();
             }
-            observeResult(call, &result);
+            if (!alreadyObserved) observeResult(call, &result);
             if (m_pendingAutoExecuted.remove(call.id) &&
                 result.status == AgentToolResult::Status::Ok) {
                 notifyAutoExecuted(call, result);
@@ -78,23 +81,33 @@ void AgentCompositeToolEngine::setSkillLoadState(const QStringList &loadedIds, b
 void AgentCompositeToolEngine::observeResult(const Agent::ToolCall &call,
                                              AgentToolResult *result) {
     if (m_autoSafe == nullptr || result == nullptr) return;
-    // 异步工具尚在 Pending 时未产生终态，不能提前写审计（否则会把正在提交的 repair.finish 错记成 failed）。
-    if (result->status == AgentToolResult::Status::Pending) return;
+    // 异步工具尚在 Pending 或待审批时未产生终态，不能提前写审计。
+    if (result->status == AgentToolResult::Status::Pending ||
+        result->status == AgentToolResult::Status::ApprovalRequired) {
+        return;
+    }
     if (!m_autoSafe->enabled() && m_autoSafe->audit().value(QStringLiteral("state")).toString() !=
                                       QStringLiteral("active")) {
         return;
     }
     const QString tool = AgentToolRegistry::internalName(call.name);
+    const QDateTime now = QDateTime::currentDateTimeUtc();
     if (tool == QStringLiteral("repair.begin") &&
         result->status == AgentToolResult::Status::Ok) {
         const QString transactionId = result->data.value(QStringLiteral("transactionId")).toString();
         const QString workspaceId = result->data.value(QStringLiteral("workspaceId")).toString();
         if (!transactionId.isEmpty()) m_autoSafe->bindTransaction(transactionId, workspaceId);
+        m_autoSafe->record(call, *result, 0, now);
         return;
     }
     if (tool == QStringLiteral("repair.verify")) {
         const QJsonObject verification = result->data.value(QStringLiteral("verification")).toObject();
         if (!verification.isEmpty()) m_autoSafe->noteVerification(verification);
+        int launches = verification.value(QStringLiteral("runs")).toArray().size();
+        if (launches <= 0 && !verification.isEmpty()) {
+            launches = qBound(1, call.arguments.value(QStringLiteral("repeat")).toInt(1), 3);
+        }
+        m_autoSafe->record(call, *result, launches, now);
         return;
     }
     if (tool == QStringLiteral("repair.finish")) {
@@ -103,12 +116,34 @@ void AgentCompositeToolEngine::observeResult(const Agent::ToolCall &call,
                              : result->status == AgentToolResult::Status::Ok
                                  ? QStringLiteral("rolled_back")
                                  : QStringLiteral("failed");
-        const QJsonObject audit =
-            m_autoSafe->finish(state, QString(), QDateTime::currentDateTimeUtc());
+        const QJsonObject audit = m_autoSafe->finish(state, QString(), now);
         result->data.insert(QStringLiteral("autoSafeAudit"), audit);
         result->data.insert(QStringLiteral("autoSafe"),
                             QJsonObject{{QStringLiteral("state"), state},
                                         {QStringLiteral("launches"), m_autoSafe->launchesUsed()}});
+        return;
+    }
+    const AgentToolSpec spec = AgentToolRegistry::find(tool);
+    const bool trackable = (spec.risk == AgentRisk::Write || spec.risk == AgentRisk::Destructive ||
+                            spec.risk == AgentRisk::Command) &&
+                           tool != QStringLiteral("repair.recover") &&
+                           !tool.startsWith(QLatin1String("workflow."));
+    if (trackable && (!m_autoSafe->transactionId().isEmpty() ||
+                      tool == QStringLiteral("backup.create"))) {
+        int launches = 0;
+        if (tool == QStringLiteral("instance.testLaunch")) {
+            launches = result->data.value(QStringLiteral("runs")).toArray().size();
+            if (launches <= 0 && result->status == AgentToolResult::Status::Ok) {
+                launches = qBound(1, call.arguments.value(QStringLiteral("repeat")).toInt(1), 3);
+            }
+        } else if (tool == QStringLiteral("mods.bisect")) {
+            launches = result->data.value(QStringLiteral("launches")).toInt(0);
+            if (launches <= 0) {
+                launches = result->data.value(QStringLiteral("steps")).toArray().size();
+            }
+            if (launches <= 0 && result->status == AgentToolResult::Status::Ok) launches = 1;
+        }
+        m_autoSafe->record(call, *result, launches, now);
     }
 }
 
@@ -184,9 +219,6 @@ AgentToolResult AgentCompositeToolEngine::applyAllowance(const Agent::ToolCall &
     }
     const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
     AgentToolResult resolved = engine->resolveApproval(approvalId, true);
-    if (m_autoSafe != nullptr && verdict.autoSafeApplied) {
-        m_autoSafe->record(call, resolved, verdict.autoSafeLaunches, QDateTime::currentDateTimeUtc());
-    }
     if (resolved.status != AgentToolResult::Status::Pending) {
         observeResult(call, &resolved);
     }

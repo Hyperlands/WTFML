@@ -178,6 +178,65 @@ QJsonObject countsJson(const QJsonArray &issues) {
     return counts;
 }
 
+QString compactJsonValue(const QJsonValue &value) {
+    if (value.isObject()) {
+        return QString::fromUtf8(QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact));
+    }
+    if (value.isArray()) {
+        return QString::fromUtf8(QJsonDocument(value.toArray()).toJson(QJsonDocument::Compact));
+    }
+    const QString wrapped =
+        QString::fromUtf8(QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact));
+    return wrapped.size() >= 2 ? wrapped.mid(1, wrapped.size() - 2) : QStringLiteral("null");
+}
+
+/// 逐项成行的标准 JSON 数组：兼容 `QJsonDocument::fromJson(...).array()`，也便于 `artifact.search` 按行检索。
+QString formatJsonArrayPerLine(const QJsonArray &array) {
+    if (array.isEmpty()) return QStringLiteral("[]");
+    QStringList lines;
+    lines.reserve(array.size() + 2);
+    lines.append(QStringLiteral("["));
+    for (int i = 0; i < array.size(); ++i) {
+        QString row = compactJsonValue(array.at(i));
+        if (i + 1 < array.size()) row += QLatin1Char(',');
+        lines.append(row);
+    }
+    lines.append(QStringLiteral("]"));
+    return lines.join(QLatin1Char('\n'));
+}
+
+/// 依赖图 artifact：标量键每键一行，数组键（nodes/edges/missing）逐项成行，兼容标准 JSON 解析。
+QString formatGraphArtifactJson(const QJsonObject &object) {
+    const QStringList keys = object.keys();
+    if (keys.isEmpty()) return QStringLiteral("{}");
+    QStringList lines;
+    lines.append(QStringLiteral("{"));
+    for (int i = 0; i < keys.size(); ++i) {
+        const QString &key = keys.at(i);
+        const QJsonValue value = object.value(key);
+        const QString keyJson = compactJsonValue(QJsonValue(key));
+        const QString comma = (i + 1 < keys.size()) ? QStringLiteral(",") : QString();
+        if (value.isArray()) {
+            const QJsonArray array = value.toArray();
+            if (array.isEmpty()) {
+                lines.append(keyJson + QStringLiteral(": []") + comma);
+                continue;
+            }
+            lines.append(keyJson + QStringLiteral(": ["));
+            for (int j = 0; j < array.size(); ++j) {
+                QString itemJson = compactJsonValue(array.at(j));
+                if (j + 1 < array.size()) itemJson += QLatin1Char(',');
+                lines.append(itemJson);
+            }
+            lines.append(QStringLiteral("]") + comma);
+        } else {
+            lines.append(keyJson + QStringLiteral(": ") + compactJsonValue(value) + comma);
+        }
+    }
+    lines.append(QStringLiteral("}"));
+    return lines.join(QLatin1Char('\n'));
+}
+
 }  // namespace
 
 QJsonArray AgentModToolEngine::mergeIssues(const QList<AgentModCompat::Issue> &issues) {
@@ -385,9 +444,9 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
     QString artifactId;
     const auto storeFullArtifact = [&](const QJsonObject &fullData) -> QString {
         if (m_artifacts == nullptr) return QString();
-        const QString json =
-            QString::fromUtf8(QJsonDocument(fullData).toJson(QJsonDocument::Compact));
-        if (json.toUtf8().size() <= kGraphInlineLimit) return QString();
+        const QByteArray compact = QJsonDocument(fullData).toJson(QJsonDocument::Compact);
+        if (compact.size() <= kGraphInlineLimit) return QString();
+        const QString json = formatGraphArtifactJson(fullData);
         QString id;
         if (m_artifacts->putModelReadable(context.sessionId, json, &id)) return id;
         return QString();
@@ -1019,7 +1078,7 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
     }
     if (!files.isEmpty()) {
         QString artifactId;
-        const QString json = QString::fromUtf8(QJsonDocument(files).toJson(QJsonDocument::Compact));
+        const QString json = formatJsonArrayPerLine(files);
         if (m_artifacts != nullptr &&
             m_artifacts->putModelReadable(run.pending.context.sessionId, json, &artifactId)) {
             data.insert(QStringLiteral("filesArtifactId"), artifactId);

@@ -147,11 +147,17 @@ bool AgentArtifactStore::searchModel(const QString &sessionId, const QString &ar
                                      const QString &query, int maxMatches, int contextLines,
                                      bool caseSensitive, QJsonArray *matches, int *totalLines,
                                      int *totalChars, QString *problem, int maxChars,
-                                     bool *truncated, int *nextOffset) {
+                                     bool *truncated, int *nextOffset, int startOffset) {
     const QString needle = query.trimmed();
     if (needle.isEmpty() || needle.size() > 200) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentArtifactStore", "artifact 检索关键词无效。");
+        }
+        return false;
+    }
+    if (startOffset < 0) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentArtifactStore", "artifact 检索偏移无效。");
         }
         return false;
     }
@@ -180,6 +186,12 @@ bool AgentArtifactStore::searchModel(const QString &sessionId, const QString &ar
     }
     if (totalLines != nullptr) *totalLines = int(lines.size());
     if (totalChars != nullptr) *totalChars = int(plain.size());
+    if (startOffset >= plain.size()) {
+        if (truncated != nullptr) *truncated = false;
+        if (nextOffset != nullptr) *nextOffset = -1;
+        if (matches != nullptr) *matches = QJsonArray{};
+        return true;
+    }
 
     // 命中行可能是一整行 JSON（几百 KB）：只回命中处前后一小段，并给出命中的绝对偏移，
     // 模型要接着读就拿 matchOffset 去 artifact.read，不再靠行首那 500 个字符猜。
@@ -193,69 +205,81 @@ bool AgentArtifactStore::searchModel(const QString &sessionId, const QString &ar
         return out;
     };
 
-    // ① 收命中行：最多 cappedMatches 条；再多就记一个续读偏移（从那一行接着搜或读）。
+    // ① 收命中：同一行支持多处命中（跳过已落入前一条右侧片段半径内的重复片段），
+    //    最多 cappedMatches 条；再多就记精确的绝对字符偏移供续搜。
     struct Hit {
         int line = 0;
         int at = 0;
     };
     QList<Hit> hits;
     int resumeOffset = -1;
-    for (int i = 0; i < lines.size(); ++i) {
-        const int at = lines.at(i).indexOf(needle, 0, sensitivity);
-        if (at < 0) continue;
-        if (hits.size() >= cappedMatches) {
-            resumeOffset = lineOffsets.at(i);
-            break;
+    bool reachedLimit = false;
+    for (int i = 0; i < lines.size() && !reachedLimit; ++i) {
+        const int lineStart = lineOffsets.at(i);
+        const QString &line = lines.at(i);
+        if (lineStart + line.size() <= startOffset) continue;
+        int searchFrom = qMax(0, startOffset - lineStart);
+        int lastRecordedAt = -1;
+        while (true) {
+            const int at = line.indexOf(needle, searchFrom, sensitivity);
+            if (at < 0) break;
+            searchFrom = at + int(needle.size());
+            if (lastRecordedAt >= 0 && at <= lastRecordedAt + kSnippetRadius) continue;
+            if (hits.size() >= cappedMatches) {
+                resumeOffset = lineStart + at;
+                reachedLimit = true;
+                break;
+            }
+            hits.append(Hit{i, at});
+            lastRecordedAt = at;
         }
-        hits.append(Hit{i, at});
     }
 
-    // ② 相邻命中的上下文窗口重叠就并成一段：同一片日志翻成十段命中，每段各带一遍上下文。
+    // ② 相邻不同行命中的上下文窗口重叠就并成一段；同一超长行上相距较远的多处命中各自成段。
     struct Segment {
-        int firstHit = 0;
-        int lastHit = 0;
+        int firstHitIndex = 0;
+        int lastHitIndex = 0;
         int start = 0;
         int end = 0;
     };
     QList<Segment> segments;
-    for (const Hit &hit : hits) {
+    for (int h = 0; h < hits.size(); ++h) {
+        const Hit &hit = hits.at(h);
         const int start = qMax(0, hit.line - cappedContext);
         const int end = qMin(int(lines.size()) - 1, hit.line + cappedContext);
-        if (!segments.isEmpty() && start <= segments.last().end) {
+        if (!segments.isEmpty() && hit.line != hits.at(segments.last().lastHitIndex).line &&
+            start <= segments.last().end) {
             Segment &last = segments.last();
-            last.lastHit = hit.line;
+            last.lastHitIndex = h;
             last.end = qMax(last.end, end);
             continue;
         }
-        segments.append(Segment{hit.line, hit.line, start, end});
+        segments.append(Segment{h, h, start, end});
     }
 
-    // ③ 按字符预算发：至少发一段，剩下的给 nextOffset 续读。
+    // ③ 按字符预算发：至少发一段，剩下的给 nextOffset（精确到下一条未发出命中的字符偏移）续搜。
     const int budget = maxChars > 0 ? maxChars : kDefaultSearchMaxChars;
     QJsonArray out;
     int used = 0;
     bool cut = false;
     int cutOffset = -1;
     for (const Segment &segment : segments) {
+        const Hit &firstHit = hits.at(segment.firstHitIndex);
         QJsonArray hitLines;
-        for (const Hit &hit : hits) {
-            if (hit.line >= segment.firstHit && hit.line <= segment.lastHit) {
-                hitLines.append(hit.line + 1);
-            }
-        }
-        int firstAt = 0;
-        for (const Hit &hit : hits) {
-            if (hit.line == segment.firstHit) {
-                firstAt = hit.at;
-                break;
+        int lastLineNumber = -1;
+        for (int h = segment.firstHitIndex; h <= segment.lastHitIndex; ++h) {
+            const int lineNumber = hits.at(h).line + 1;
+            if (lineNumber != lastLineNumber) {
+                hitLines.append(lineNumber);
+                lastLineNumber = lineNumber;
             }
         }
         QStringList snippet;
         for (int j = segment.start; j <= segment.end; ++j) {
-            int at = firstAt;
-            for (const Hit &hit : hits) {
-                if (hit.line == j) {
-                    at = hit.at;
+            int at = firstHit.at;
+            for (int h = segment.firstHitIndex; h <= segment.lastHitIndex; ++h) {
+                if (hits.at(h).line == j) {
+                    at = hits.at(h).at;
                     break;
                 }
             }
@@ -264,11 +288,11 @@ bool AgentArtifactStore::searchModel(const QString &sessionId, const QString &ar
                                .arg(window(lines.at(j), qMin(at, int(lines.at(j).size())))));
         }
         const QJsonObject object{
-            {QStringLiteral("line"), segment.firstHit + 1},
+            {QStringLiteral("line"), firstHit.line + 1},
             {QStringLiteral("offset"), lineOffsets.at(segment.start)},
-            {QStringLiteral("matchOffset"), lineOffsets.at(segment.firstHit) + firstAt},
+            {QStringLiteral("matchOffset"), lineOffsets.at(firstHit.line) + firstHit.at},
             {QStringLiteral("text"),
-             AgentRedaction::redact(window(lines.at(segment.firstHit), firstAt)).text},
+             AgentRedaction::redact(window(lines.at(firstHit.line), firstHit.at)).text},
             {QStringLiteral("context"),
              AgentRedaction::redact(snippet.join(QLatin1Char('\n'))).text},
             {QStringLiteral("lines"), QJsonArray{segment.start + 1, segment.end + 1}},
@@ -277,7 +301,7 @@ bool AgentArtifactStore::searchModel(const QString &sessionId, const QString &ar
         const int cost = int(QJsonDocument(object).toJson(QJsonDocument::Compact).size());
         if (!out.isEmpty() && used + cost > budget) {
             cut = true;
-            cutOffset = lineOffsets.at(segment.firstHit);
+            cutOffset = lineOffsets.at(firstHit.line) + firstHit.at;
             break;
         }
         out.append(object);

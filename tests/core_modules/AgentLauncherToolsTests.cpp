@@ -344,6 +344,30 @@ void runAgentLauncherToolsTests() {
               result.summary);
         host.classpathSupported = true;
         host.classpathProblem.clear();
+
+        // PR3：无缺失条目时默认 summary 省略 entries 并回 kindCounts；detail=full 返回完整 entries。
+        host.classpathItems = {present, clientJar};
+        const AgentToolResult slimCp = tools.invoke(callFor(QStringLiteral("instance.classpath")));
+        check(slimCp.status == AgentToolResult::Status::Ok &&
+                  slimCp.data.value(QStringLiteral("missingCount")).toInt() == 0 &&
+                  slimCp.data.value(QStringLiteral("detail")).toString() ==
+                      QStringLiteral("summary") &&
+                  slimCp.data.value(QStringLiteral("entriesOmitted")).toBool() &&
+                  !slimCp.data.contains(QStringLiteral("entries")) &&
+                  slimCp.data.value(QStringLiteral("kindCounts")).toObject()
+                          .value(QStringLiteral("library")).toInt() == 1 &&
+                  slimCp.data.value(QStringLiteral("kindCounts")).toObject()
+                          .value(QStringLiteral("clientJar")).toInt() == 1,
+              "PR3：instance.classpath 无缺失时默认省略 entries 并返回 kindCounts", slimCp.summary);
+        const AgentToolResult fullCp = tools.invoke(callFor(
+            QStringLiteral("instance.classpath"),
+            QJsonObject{{QStringLiteral("detail"), QStringLiteral("full")}}));
+        check(fullCp.status == AgentToolResult::Status::Ok &&
+                  fullCp.data.value(QStringLiteral("detail")).toString() ==
+                      QStringLiteral("full") &&
+                  !fullCp.data.value(QStringLiteral("entriesOmitted")).toBool() &&
+                  fullCp.data.value(QStringLiteral("entries")).toArray().size() == 2,
+              "PR3：instance.classpath detail=full 返回完整 entries", fullCp.summary);
         host.classpathItems.clear();
     }
 

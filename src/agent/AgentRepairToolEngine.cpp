@@ -720,18 +720,24 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
         [this, activeCall, transactionId, keepWorkspaceOnFailure, workspaceModsDir, symptomKey](
             const AgentTestLaunchSummary &summary) {
             if (!m_active) return;
-            QJsonObject verification =
+            QJsonObject fullVerification =
                 AgentTestLaunchToolEngine::summaryJson(summary, symptomKey);
             // 验证没过、但本次症状已经不在致命信号里、失败原因只剩环境噪音：结果仍按失败交付
             // （不谎报成功），只给出「可以由用户逐次确认后提交」的标记。
             const bool timedOutRun = !summary.runs.isEmpty() && summary.runs.constLast().timedOut;
             const bool overridable =
                 !summary.ok && !timedOutRun &&
-                !verification.value(QStringLiteral("crashDetected")).toBool(false) &&
-                verification.value(QStringLiteral("targetSymptomResolved")).toBool(false) &&
-                verification.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
-                verification.value(QStringLiteral("milestoneReached")).toBool(false);
-            verification.insert(QStringLiteral("verificationOverridable"), overridable);
+                !fullVerification.value(QStringLiteral("crashDetected")).toBool(false) &&
+                fullVerification.value(QStringLiteral("targetSymptomResolved")).toBool(false) &&
+                fullVerification.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                fullVerification.value(QStringLiteral("milestoneReached")).toBool(false);
+            fullVerification.insert(QStringLiteral("verificationOverridable"), overridable);
+            const QString logTail = fullVerification.value(QStringLiteral("logTail")).toString();
+            const QJsonArray evidence = fullVerification.value(QStringLiteral("evidence")).toArray();
+            // 嵌套 verification 剥离 logTail 与 evidence，避免与顶层重复落盘和重复进上下文。
+            QJsonObject verification = fullVerification;
+            verification.remove(QStringLiteral("logTail"));
+            verification.remove(QStringLiteral("evidence"));
             m_store.setVerification(transactionId, verification, nullptr);
             m_store.updateState(transactionId, summary.ok ? QStringLiteral("ready_to_commit")
                                                           : QStringLiteral("failed"),
@@ -746,12 +752,10 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
             // （核心库缺失 / 致命异常），再退到 loader 自己的模组解析冲突；验证通过时不把非致命日志当失败信号。
             const AgentDiagnosticProjection::ModResolutionFindings findings =
                 summary.ok ? AgentDiagnosticProjection::ModResolutionFindings{}
-                           : AgentDiagnosticProjection::modResolutionFindings(
-                                 verification.value(QStringLiteral("logTail")).toString());
+                           : AgentDiagnosticProjection::modResolutionFindings(logTail);
             const AgentDiagnosticProjection::LaunchFailureFindings launchFindings =
                 summary.ok ? AgentDiagnosticProjection::LaunchFailureFindings{}
-                           : AgentDiagnosticProjection::launchFailureFindings(
-                                 verification.value(QStringLiteral("logTail")).toString());
+                           : AgentDiagnosticProjection::launchFailureFindings(logTail);
             const QString failureSummary =
                 summary.ok ? QString()
                            : (!verification.value(QStringLiteral("failureSummary")).toString().isEmpty()
@@ -783,8 +787,8 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                                      ? QStringLiteral("事务验证没有达到目标。")  // i18n-ignore
                                      : summary.problem;
             }
-            // 顶层给一份能直接读的结论（`verification` 里那份保留全部细节）：
-            // 模型不需要自己去工作区里找日志，也不需要从 runs[] 里挑字段。
+            // 顶层给一份能直接读的结论（`verification` 里不重复放 logTail 与 evidence）：
+            // 成功时省略 logTail，失败时仅在顶层保留一份。
             result.data = QJsonObject{
                 {QStringLiteral("transactionId"), transactionId},
                 {QStringLiteral("verification"), verification},
@@ -813,14 +817,16 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                 {QStringLiteral("verificationOverridable"), overridable},
                 {QStringLiteral("logArtifactId"),
                  verification.value(QStringLiteral("logArtifactId"))},
-                {QStringLiteral("logTail"), verification.value(QStringLiteral("logTail"))},
                 {QStringLiteral("modResolution"), findings.toJson()},
-                {QStringLiteral("evidence"), verification.value(QStringLiteral("evidence"))},
+                {QStringLiteral("evidence"), evidence},
             };
+            if (!summary.ok && !logTail.isEmpty()) {
+                result.data.insert(QStringLiteral("logTail"), logTail);
+            }
             if (!summary.ok && !workspaceModsDir.isEmpty()) {
                 // 失败文本点名了 mixin 配置：按工作区 JAR 的声明认归属（不按文件名猜），
                 // 省得模型为了「哪个模组的 mixin 挂了」去列一遍 mods/ 里的全部文件名。
-                QString failureText = verification.value(QStringLiteral("logTail")).toString();
+                QString failureText = logTail;
                 for (const QJsonValue &signal : failureSignals) {
                     failureText += QLatin1Char('\n') +
                                    signal.toObject().value(QStringLiteral("excerpt")).toString();
