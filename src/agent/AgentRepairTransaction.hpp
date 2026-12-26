@@ -94,6 +94,9 @@ struct AgentRepairTransactionRecord {
     /// 准备工作区就失败、基线一个字节都没记下的 `failed` 不算：它锁不住任何东西，
     /// 旧版本留下的那些就是这种，不该让下一个事务先去回滚它。
     bool blocksInstance() const;
+    /// 事务是否从未进入提交阶段（无原件备份且状态不是 committing/committed）：
+    /// 未提交事务从未改过原实例的文件与设置，回滚只需关闭事务、不碰原实例。
+    bool isUncommitted(bool hasLegacyBackup = false) const;
 };
 
 class AgentRepairTransactionStore {

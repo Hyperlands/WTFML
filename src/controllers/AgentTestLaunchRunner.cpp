@@ -176,11 +176,17 @@ void AgentTestLaunchRunner::appendLog(const QString &text) {
     }
 }
 
+void AgentTestLaunchRunner::addCrashTrigger(const QString &trigger) {
+    if (trigger.isEmpty() || m_crashTriggers.contains(trigger)) return;
+    m_crashTriggers.append(trigger);
+}
+
 void AgentTestLaunchRunner::feedLine(const QString &raw) {
     const QString line = raw.trimmed();
     if (line.isEmpty()) return;
     if (AgentTestLaunchMilestones::isCrashLine(line)) {
         m_crashed = true;
+        addCrashTrigger(QStringLiteral("crash_log_line"));
         if (m_detail.isEmpty()) m_detail = line.left(400);
     }
     if (AgentTestLaunchMilestones::isMainMenuLine(line)) m_mainMenu = true;
@@ -226,6 +232,8 @@ void AgentTestLaunchRunner::checkCrashReports() {
         if (m_flaggedCrashFiles.contains(path)) return;
         m_flaggedCrashFiles.insert(path);
         m_crashed = true;
+        addCrashTrigger(crashReport ? QStringLiteral("new_crash_report")
+                                    : QStringLiteral("new_hs_err_pid"));
         if (crashReport) m_newCrashReport = true;
         if (m_detail.isEmpty()) {
             m_detail = crashReport ? QStringLiteral("出现新的崩溃报告。")  // i18n-ignore
@@ -275,6 +283,7 @@ void AgentTestLaunchRunner::beginRun() {
     m_logPartial.clear();
     m_flaggedCrashFiles.clear();
     m_preExistingCrashFiles.clear();
+    m_crashTriggers.clear();
     m_crashBaseline.clear();
     for (const QString &path : crashReportNames() + hsErrNames()) {
         const QFileInfo info(path);
@@ -355,6 +364,7 @@ void AgentTestLaunchRunner::beginRun() {
                 const bool abnormal = status == QProcess::CrashExit || exitCode != 0;
                 if (abnormal) {
                     m_crashed = true;
+                    addCrashTrigger(QStringLiteral("abnormal_exit"));
                     if (m_detail.isEmpty()) {
                         m_detail = QStringLiteral("java 进程异常退出（退出码 %1）。").arg(exitCode);  // i18n-ignore
                     }
@@ -423,6 +433,7 @@ void AgentTestLaunchRunner::evaluate() {
     if (m_runStartMs > 0 &&
         QDateTime::currentMSecsSinceEpoch() - m_runStartMs >=
             qint64(m_options.timeoutSeconds) * 1000) {
+        addCrashTrigger(QStringLiteral("timed_out"));
         m_detail = QStringLiteral("测试启动超时。");  // i18n-ignore
         finishRun(false, QStringLiteral("timed_out"), m_detail);
     }
@@ -476,6 +487,10 @@ void AgentTestLaunchRunner::finishRun(bool ok, const QString &phase, const QStri
     run.milestoneReached = targetReached();
     run.newCrashReport = m_newCrashReport;
     run.preExistingCrashFiles = m_preExistingCrashFiles;
+    run.crashTriggers = m_crashTriggers;
+    if (run.timedOut && !run.crashTriggers.contains(QStringLiteral("timed_out"))) {
+        run.crashTriggers.append(QStringLiteral("timed_out"));
+    }
     run.stoppedAfterSettle = m_settled;
     run.startupPhase = phase;
     run.durationMs = m_runStartMs > 0
@@ -586,6 +601,7 @@ void AgentTestLaunchRunner::finishAll(const QString &problem) {
     summary.workspaceKept = true;
     summary.runs = m_runs;
     summary.problem = problem;
+    summary.testAccountMode = QStringLiteral("offline_dummy");
     summary.ok = problem.isEmpty() && !m_runs.isEmpty();
     for (const AgentTestLaunchRunResult &run : m_runs) {
         // 里程碑达成 + 无本次新增崩溃 + 未超时 + 退出码 0 或由我们正常停机。

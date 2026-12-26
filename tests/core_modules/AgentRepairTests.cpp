@@ -1278,4 +1278,173 @@ void runAgentRepairTests() {
         check(orphanStore.updateState(orphan.id, QStringLiteral("rolled_back"), QString(), &problem),
               "遗留事务：夹具收尾", problem);
     }
+
+    // ---------- PR1：未提交事务判定、recover(rollback) 清理 failed、verify 透出 crashTriggers ----------
+    {
+        AgentRepairTransactionRecord tx;
+        tx.id = AgentRepairTransactionStore::newId();
+        tx.instanceId = QStringLiteral("pr1-uncommitted-instance");
+        tx.workspaceId = QStringLiteral("ws-pr1-uncommitted");
+        tx.state = QStringLiteral("ready");
+        check(tx.isUncommitted(), "PR1：ready 无备份为未提交");
+        tx.state = QStringLiteral("failed");
+        check(tx.isUncommitted(), "PR1：failed 无备份为未提交");
+        check(!tx.isUncommitted(true), "PR1：failed 有旧备份不算未提交");
+        tx.backupPath = QStringLiteral("backup/files");
+        check(!tx.isUncommitted(), "PR1：failed 有 backupPath 不算未提交");
+        tx.backupPath.clear();
+        tx.state = QStringLiteral("committing");
+        check(!tx.isUncommitted(), "PR1：committing 不算未提交");
+        tx.state = QStringLiteral("committed");
+        check(!tx.isUncommitted(), "PR1：committed 不算未提交");
+        tx.state = QStringLiteral("rolled_back");
+        check(!tx.isUncommitted(), "PR1：rolled_back 不算未提交");
+
+        AgentRepairTransactionStore pr1Store;
+        AgentRepairTransactionRecord failedOrphan;
+        failedOrphan.id = AgentRepairTransactionStore::newId();
+        failedOrphan.instanceId = QStringLiteral("pr1-orphan-instance");
+        failedOrphan.workspaceId = QStringLiteral("ws-pr1-orphan");
+        failedOrphan.state = QStringLiteral("failed");
+        failedOrphan.scopes = {QStringLiteral("mods")};
+        failedOrphan.baseline = QJsonObject{{QStringLiteral("mods/a.jar"), QStringLiteral("hash")}};
+        failedOrphan.sessionId = QStringLiteral("session-old");
+        check(pr1Store.create(failedOrphan, &problem), "PR1：未提交 failed 遗留事务创建", problem);
+
+        FakeRepairHost pr1Host;
+        FakeLaunchHost pr1Launch;
+        AgentRepairToolEngine pr1Engine(&pr1Host, &pr1Launch, [](QString *contextProblem) {
+            if (contextProblem != nullptr) contextProblem->clear();
+            AgentToolContext context;
+            context.instanceId = QStringLiteral("pr1-orphan-instance");
+            context.instanceName = QStringLiteral("PR1 实例");
+            context.sessionId = QStringLiteral("session-pr1");
+            return context;
+        });
+
+        const AgentToolResult conflict = pr1Engine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}));
+        const QJsonObject active = conflict.data.value(QStringLiteral("activeTransaction")).toObject();
+        check(conflict.status == AgentToolResult::Status::Error &&
+                  conflict.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict") &&
+                  active.value(QStringLiteral("draft")).toBool() &&
+                  active.value(QStringLiteral("uncommitted")).toBool(),
+              "PR1：未提交 failed 事务在 activeTransaction 中标 draft/uncommitted", conflict.summary);
+
+        bool pr1Delivered = false;
+        AgentToolResult pr1Result;
+        pr1Engine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            pr1Delivered = true;
+            pr1Result = value;
+        });
+        const AgentToolResult rolling = pr1Engine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), failedOrphan.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(rolling.status == AgentToolResult::Status::Pending &&
+                  pr1Host.finishTransactionId == failedOrphan.id && !pr1Host.finishCommit,
+              "PR1：未提交 failed 事务可直接 repair.recover rollback", rolling.summary);
+        AgentRepairFinishResult recovered;
+        recovered.ok = true;
+        recovered.transactionId = failedOrphan.id;
+        pr1Host.finishDone(recovered);
+        check(pr1Delivered && pr1Result.status == AgentToolResult::Status::Ok,
+              "PR1：未提交 failed 事务 rollback 交付成功");
+
+        // 带 backupPath 或 committing 状态的事务仍拒绝 repair.recover rollback。
+        failedOrphan.backupPath = QStringLiteral("backups/tx-backed");
+        check(pr1Store.save(failedOrphan, &problem), "PR1：写入 backupPath", problem);
+        const AgentToolResult backedRefused = pr1Engine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), failedOrphan.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(backedRefused.status == AgentToolResult::Status::Error &&
+                  backedRefused.data.value(QStringLiteral("suggestedAction")).toString() ==
+                      QStringLiteral("repair.finish"),
+              "PR1：带 backupPath 的事务仍拒绝 repair.recover rollback", backedRefused.summary);
+        failedOrphan.backupPath.clear();
+        failedOrphan.state = QStringLiteral("committing");
+        check(pr1Store.save(failedOrphan, &problem), "PR1：改 committing", problem);
+        const AgentToolResult committingRefused = pr1Engine.invoke(callFor(
+            QStringLiteral("repair.recover"),
+            QJsonObject{{QStringLiteral("transactionId"), failedOrphan.id},
+                        {QStringLiteral("action"), QStringLiteral("rollback")}}));
+        check(committingRefused.status == AgentToolResult::Status::Error &&
+                  committingRefused.data.value(QStringLiteral("suggestedAction")).toString() ==
+                      QStringLiteral("repair.finish"),
+              "PR1：committing 事务仍拒绝 repair.recover rollback", committingRefused.summary);
+        check(pr1Store.updateState(failedOrphan.id, QStringLiteral("rolled_back"), QString(),
+                                   &problem),
+              "PR1：遗留夹具收尾", problem);
+
+        // repair.verify 顶层透出 crashTriggers/testAccountMode/preExistingCrashFiles；
+        // 真实崩溃时 verificationOverridable 必为 false；纯 MC 26.2 噪音时为 true。
+        AgentRepairTransactionRecord verifyTx;
+        verifyTx.id = AgentRepairTransactionStore::newId();
+        verifyTx.instanceId = QStringLiteral("pr1-orphan-instance");
+        verifyTx.workspaceId = QStringLiteral("ws-pr1-verify");
+        verifyTx.state = QStringLiteral("ready");
+        verifyTx.symptomKey = QStringLiteral("MixinApplyError");
+        check(pr1Store.create(verifyTx, &problem), "PR1：verify 夹具创建", problem);
+
+        pr1Delivered = false;
+        pr1Engine.invoke(callFor(QStringLiteral("repair.verify"),
+                                 QJsonObject{{QStringLiteral("transactionId"), verifyTx.id}}));
+        AgentTestLaunchSummary crashSummary;
+        crashSummary.ok = false;
+        crashSummary.launchId = QStringLiteral("launch-pr1-crash");
+        crashSummary.workspaceId = verifyTx.workspaceId;
+        AgentTestLaunchRunResult crashRun;
+        crashRun.processStarted = true;
+        crashRun.milestoneReached = true;
+        crashRun.crashed = true;
+        crashRun.detail = QStringLiteral("出现 hs_err_pid 日志。");
+        crashRun.crashTriggers = {QStringLiteral("new_hs_err_pid")};
+        crashRun.preExistingCrashFiles = {QStringLiteral("old_hs_err_pid1.log")};
+        crashRun.logTail = QStringLiteral("[12:00:01] [Render thread/INFO]: Sound engine started\n");
+        crashSummary.runs.append(crashRun);
+        pr1Launch.launchDone(crashSummary);
+        check(pr1Delivered && pr1Result.status == AgentToolResult::Status::Error &&
+                  !pr1Result.data.value(QStringLiteral("verificationOverridable")).toBool() &&
+                  pr1Result.data.value(QStringLiteral("crashTriggers")).toArray() ==
+                      QJsonArray{QStringLiteral("new_hs_err_pid")} &&
+                  pr1Result.data.value(QStringLiteral("testAccountMode")).toString() ==
+                      QStringLiteral("offline_dummy") &&
+                  pr1Result.data.value(QStringLiteral("preExistingCrashFiles")).toArray() ==
+                      QJsonArray{QStringLiteral("old_hs_err_pid1.log")},
+              "PR1：真实崩溃时 verificationOverridable=false 且透出触发源/账号模式/旧崩溃文件",
+              pr1Result.summary);
+
+        pr1Delivered = false;
+        pr1Engine.invoke(callFor(QStringLiteral("repair.verify"),
+                                 QJsonObject{{QStringLiteral("transactionId"), verifyTx.id}}));
+        AgentTestLaunchSummary mc262NoiseSummary;
+        mc262NoiseSummary.ok = false;
+        mc262NoiseSummary.launchId = QStringLiteral("launch-pr1-noise");
+        mc262NoiseSummary.workspaceId = verifyTx.workspaceId;
+        AgentTestLaunchRunResult mc262NoiseRun;
+        mc262NoiseRun.processStarted = true;
+        mc262NoiseRun.milestoneReached = true;
+        mc262NoiseRun.crashed = false;
+        mc262NoiseRun.startupPhase = QStringLiteral("main_menu");
+        mc262NoiseRun.logTail = QStringLiteral(
+            "[11:00:12] [Render thread/WARN]: Error reading pack metadata, attempting fallback type\n"
+            "com.google.gson.JsonParseException: Pack declares support for version newer than 64\n"
+            "[11:00:13] [Download-2/INFO]: Could not authorize you against Realms server: "
+            "java.lang.RuntimeException: Failed to parse into SignedJWT: 0\n"
+            "[11:00:13] [Download-2/ERROR]: Failed to fetch Realms feature flags\n"
+            "com.mojang.realmsclient.exception.RealmsServiceException: Realms authentication error\n"
+            "[11:00:15] [Render thread/ERROR]: io exception while checking versions: Online mod data expired!\n");
+        mc262NoiseSummary.runs.append(mc262NoiseRun);
+        pr1Launch.launchDone(mc262NoiseSummary);
+        check(pr1Delivered && pr1Result.status == AgentToolResult::Status::Error &&
+                  pr1Result.data.value(QStringLiteral("verificationOverridable")).toBool() &&
+                  pr1Result.data.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
+              "PR1：仅剩 MC 26.2 噪音且无真实崩溃时 verificationOverridable=true",
+              pr1Result.summary);
+        check(pr1Store.updateState(verifyTx.id, QStringLiteral("rolled_back"), QString(), &problem),
+              "PR1：verify 夹具收尾", problem);
+    }
 }

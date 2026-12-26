@@ -394,12 +394,13 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
         const QString backupRoot = record.backupPath.isEmpty()
                                        ? legacyBackupRoot
                                        : record.backupPath + QStringLiteral("/files");
-        // 未提交、无原件备份也无设置待恢复的草稿，只需关闭事务。即使工作区登记失效，
-        // 也不用回放文件，更不能拿工作区里的新增项去删除原实例同名文件。
-        const bool hasBackup = !record.backupPath.isEmpty() || QDir(backupRoot).exists();
-        const bool discardDraft = record.state == QLatin1String("ready")
-            && !hasBackup && record.settings.isEmpty();
-        if (!discardDraft && (!record.baseline.isEmpty() || hasBackup)) {
+        // 未提交且无原件备份的事务从未改过原实例的文件与设置，回滚只需关闭事务，
+        // 不回放文件、不回写设置，更不能拿工作区里的新增项去删除原实例同名文件。
+        const bool hasLegacyBackup =
+            record.backupPath.isEmpty() && QDir(legacyBackupRoot).exists();
+        const bool hasBackup = !record.backupPath.isEmpty() || hasLegacyBackup;
+        const bool uncommitted = record.isUncommitted(hasLegacyBackup);
+        if (!uncommitted && hasBackup) {
             if (m_workspaces.load(record.workspaceId, &workspace, &restoreProblem)) {
                 const QString workspaceVersion = workspace.rootPath +
                                                  QStringLiteral("/versions/") +
@@ -433,10 +434,12 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
                 restoreProblem = QStringLiteral("找不到事务工作区登记。");  // i18n-ignore
             }
         }
-        for (auto it = record.settings.begin(); it != record.settings.end(); ++it) {
-            const QJsonObject entry = it.value().toObject();
-            if (entry.contains(QStringLiteral("old")) && m_applySetting) {
-                m_applySetting(it.key(), entry.value(QStringLiteral("old")), nullptr);
+        if (!uncommitted) {
+            for (auto it = record.settings.begin(); it != record.settings.end(); ++it) {
+                const QJsonObject entry = it.value().toObject();
+                if (entry.contains(QStringLiteral("old")) && m_applySetting) {
+                    m_applySetting(it.key(), entry.value(QStringLiteral("old")), nullptr);
+                }
             }
         }
         record.state = restoreProblem.isEmpty() ? QStringLiteral("rolled_back")
