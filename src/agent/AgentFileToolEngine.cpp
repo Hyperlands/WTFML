@@ -928,10 +928,16 @@ AgentToolResult AgentFileToolEngine::handleArtifactSearch(const Agent::ToolCall 
                                                           const AgentToolContext &context) {
     const QString artifactId = call.arguments.value(QStringLiteral("artifactId")).toString();
     const QString query = call.arguments.value(QStringLiteral("query")).toString();
+    const int offset = call.arguments.value(QStringLiteral("offset")).toInt(0);
+    if (offset < 0) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentFileToolEngine", "artifact 检索偏移无效。"),
+                           QStringLiteral("invalid_arguments"));
+    }
     const int maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(20);
     const int contextLines = call.arguments.value(QStringLiteral("contextLines")).toInt(2);
     const bool caseSensitive = call.arguments.value(QStringLiteral("caseSensitive")).toBool(false);
-    // 单次结果的字符预算：默认 8 KB，放不下的命中段给 nextOffset 续读。
+    // 单次结果的字符预算：默认 8 KB，放不下的命中段给 nextOffset 续搜或续读。
     const int maxChars = qBound(
         1000, call.arguments.value(QStringLiteral("maxChars")).toInt(
                   AgentArtifactStore::defaultSearchMaxChars()),
@@ -945,10 +951,10 @@ AgentToolResult AgentFileToolEngine::handleArtifactSearch(const Agent::ToolCall 
     if (m_artifacts == nullptr ||
         !m_artifacts->searchModel(context.sessionId, artifactId, query, maxMatches, contextLines,
                                   caseSensitive, &matches, &totalLines, &totalChars, &problem,
-                                  maxChars, &truncated, &nextOffset)) {
+                                  maxChars, &truncated, &nextOffset, offset)) {
         const QString code =
-            query.trimmed().isEmpty() ? QStringLiteral("invalid_arguments")
-                                      : QStringLiteral("not_found");
+            (query.trimmed().isEmpty() || offset < 0) ? QStringLiteral("invalid_arguments")
+                                                      : QStringLiteral("not_found");
         return errorResult(Agent::ErrorKind::ToolError,
                            problem.isEmpty()
                                ? QCoreApplication::translate("AgentFileToolEngine", "artifact 不存在或不可读。")
@@ -957,6 +963,7 @@ AgentToolResult AgentFileToolEngine::handleArtifactSearch(const Agent::ToolCall 
     }
     const QJsonObject payload{{QStringLiteral("artifactId"), artifactId},
                               {QStringLiteral("query"), query},
+                              {QStringLiteral("offset"), offset},
                               {QStringLiteral("matchCount"), matches.size()},
                               {QStringLiteral("totalLines"), totalLines},
                               {QStringLiteral("totalChars"), totalChars},

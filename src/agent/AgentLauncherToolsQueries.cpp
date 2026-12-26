@@ -75,7 +75,10 @@ AgentToolResult AgentLauncherTools::handleClasspath(const Agent::ToolCall &call,
     }
     QJsonArray array;
     QStringList missing;
+    QJsonObject kindCounts;
     for (const AgentHostClasspathEntry &entry : entries) {
+        const QString kindKey = entry.kind.isEmpty() ? QStringLiteral("other") : entry.kind;
+        kindCounts.insert(kindKey, kindCounts.value(kindKey).toInt() + 1);
         array.append(QJsonObject{{QStringLiteral("path"), entry.relativePath},
                                  {QStringLiteral("kind"), entry.kind},
                                  {QStringLiteral("label"), entry.label},
@@ -84,11 +87,20 @@ AgentToolResult AgentLauncherTools::handleClasspath(const Agent::ToolCall &call,
             missing.append(entry.relativePath);
         }
     }
+    const bool full = wantsFull(call);
+    const bool includeEntries = full || !missing.isEmpty();
     QJsonObject data{{QStringLiteral("kind"), QStringLiteral("classpath")},
+                     {QStringLiteral("detail"),
+                      full ? QStringLiteral("full") : QStringLiteral("summary")},
                      {QStringLiteral("checked"), entries.size()},
                      {QStringLiteral("missingCount"), missing.size()},
                      {QStringLiteral("missing"), QJsonArray::fromStringList(missing)},
-                     {QStringLiteral("entries"), array}};
+                     {QStringLiteral("kindCounts"), kindCounts}};
+    if (includeEntries) {
+        data.insert(QStringLiteral("entries"), array);
+    } else {
+        data.insert(QStringLiteral("entriesOmitted"), true);
+    }
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("diagnostic"), QStringLiteral("instance.classpath"),
                 QStringLiteral("checked=%1 missing=%2").arg(entries.size()).arg(missing.size()));

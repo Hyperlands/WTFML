@@ -1076,8 +1076,13 @@ void runAgentRepairTests() {
               "事务：verify 失败摘要直接给出核心库缺失真因", failureResult.summary);
         check(failureResult.data.value(QStringLiteral("failureSummary")).toString().contains(
                   QStringLiteral("Invalid paths argument")) &&
-                  !failureResult.data.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
-              "事务：verify 结果 data 带 failureSummary/failureSignals");
+                  !failureResult.data.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  failureResult.data.contains(QStringLiteral("logTail")) &&
+                  !failureResult.data.value(QStringLiteral("verification")).toObject()
+                       .contains(QStringLiteral("logTail")) &&
+                  !failureResult.data.value(QStringLiteral("verification")).toObject()
+                       .contains(QStringLiteral("evidence")),
+              "事务：verify 结果顶层保留 logTail/evidence，嵌套 verification 不再重复携带");
         check(defaultStore.updateState(failureRecord.id, QStringLiteral("rolled_back"), QString(),
                                        &problem),
               "事务：验证失败摘要夹具收尾", problem);
@@ -1175,9 +1180,10 @@ void runAgentRepairTests() {
         keepLaunchHost.launchDone(keepPassed);
         check(keepDelivered && keepResult.status == AgentToolResult::Status::Ok &&
                   keepResult.data.value(QStringLiteral("failureSummary")).toString().isEmpty() &&
+                  !keepResult.data.contains(QStringLiteral("logTail")) &&
                   keepStore.load(keepRecord.id, &keepStored, &problem) &&
                   keepStored.state == QStringLiteral("ready_to_commit"),
-              "M7 keepWorkspace：同工作区二次验证通过后转 ready_to_commit 且不带失败摘要",
+              "M7 keepWorkspace：同工作区二次验证通过后转 ready_to_commit 且省略失败摘要与 logTail",
               keepResult.summary);
         check(keepStore.updateState(keepRecord.id, QStringLiteral("failed"), QStringLiteral("reset"),
                                     &problem),

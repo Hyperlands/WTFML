@@ -185,10 +185,14 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      AgentRisk::ReadOnly, objectSchema({}, {})));
     list.append(spec(QStringLiteral("instance.classpath"),
                      QCoreApplication::translate("AgentLauncherTools", "类路径检查"),
-                     QStringLiteral("只读：列出这个实例启动时真正会放进 classpath 的每一条"
-                                    "（客户端 jar / 库 / 兄弟 jar，用的是与启动同一条判据），"
-                                    "以及每一条在不在盘上；missing 列出不在盘上的相对路径。"),
-                     AgentRisk::ReadOnly, objectSchema({}, {})));
+                     QStringLiteral("只读：检查这个实例启动时真正会放进 classpath 的条目"  // i18n-ignore
+                                    "（客户端 jar / 库 / 兄弟 jar，与启动同一条判据）。"  // i18n-ignore
+                                    "默认 detail=summary：无缺失时只回计数、kindCounts 与空 missing；"  // i18n-ignore
+                                    "有缺失或传 detail=full 时返回逐条 entries。"),  // i18n-ignore
+                     AgentRisk::ReadOnly,
+                     objectSchema({}, {{QStringLiteral("detail"),
+                                        enumField({QStringLiteral("summary"),
+                                                   QStringLiteral("full")})}})));
     list.append(spec(QStringLiteral("mods.list"),
                      QCoreApplication::translate("AgentLauncherTools", "列模组"),
                      QStringLiteral("默认只返回数量与启停统计；detail=full 返回完整文件名，逐次确认。"),

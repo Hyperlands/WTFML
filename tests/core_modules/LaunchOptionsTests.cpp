@@ -460,6 +460,43 @@ void runLaunchOptionsTests(const QString &sandbox) {
                   QStringLiteral("G1=%1 ZGC=%2")
                       .arg(countFlag(args, QStringLiteral("-XX:+UseG1GC")))
                       .arg(countFlag(args, QStringLiteral("-XX:+UseZGC"))));
+            // PR3：default-user-jvm 的 -Xms2G/-Xmx4G 不应重复出现或覆盖启动器设定。
+            EffectiveJavaSettings heapJvm = jvm;
+            heapJvm.xms = 1024;
+            heapJvm.xmx = 6144;
+            const QStringList heapArgs = launcher.generateJvmArguments(
+                QString(), QStringLiteral("26.2"), QStringLiteral("1"), real, heapJvm, true, 25);
+            const auto flagsStartingWith = [](const QStringList &list, const QString &prefix) {
+                QStringList out;
+                for (const QString &a : list) {
+                    if (a.startsWith(prefix)) out.append(a);
+                }
+                return out;
+            };
+            const QStringList xmsList = flagsStartingWith(heapArgs, QStringLiteral("-Xms"));
+            const QStringList xmxList = flagsStartingWith(heapArgs, QStringLiteral("-Xmx"));
+            check(xmsList == QStringList{QStringLiteral("-Xms1024m")} &&
+                      xmxList == QStringList{QStringLiteral("-Xmx6144m")},
+                  "PR3：26.2 夹具下堆参数不重复且不被 default-user-jvm 覆盖",
+                  QStringLiteral("Xms=%1 Xmx=%2")
+                      .arg(xmsList.join(QLatin1Char(',')), xmxList.join(QLatin1Char(','))));
+            EffectiveJavaSettings customExtra = heapJvm;
+            customExtra.extraJvmArgs = QStringLiteral("-Xms512m -Xmx8G");
+            const QStringList extraHeapArgs = launcher.generateJvmArguments(
+                QString(), QStringLiteral("26.2"), QStringLiteral("1"), real, customExtra, true, 25);
+            check(flagsStartingWith(extraHeapArgs, QStringLiteral("-Xms")) ==
+                      QStringList{QStringLiteral("-Xms512m")} &&
+                      flagsStartingWith(extraHeapArgs, QStringLiteral("-Xmx")) ==
+                      QStringList{QStringLiteral("-Xmx8G")},
+                  "PR3：extraJvmArgs 自定义堆参数时跳过启动器默认 -Xms/-Xmx");
+            const QStringList versionHeapArgs = launcher.generateJvmArguments(
+                QString(), QStringLiteral("26.2"), QStringLiteral("1"), real, heapJvm, true, 25,
+                QStringList{QStringLiteral("-Xms1536m"), QStringLiteral("-Xmx5G")});
+            check(flagsStartingWith(versionHeapArgs, QStringLiteral("-Xms")) ==
+                      QStringList{QStringLiteral("-Xms1536m")} &&
+                      flagsStartingWith(versionHeapArgs, QStringLiteral("-Xmx")) ==
+                      QStringList{QStringLiteral("-Xmx5G")},
+                  "PR3：versionJvmArgs 自定义堆参数时跳过启动器默认 -Xms/-Xmx");
         }
 
         // ---- (h) Java 25 的 G1 兜底：默认档位仍是 g1，但在 25 上关掉那个会崩的特性 ----

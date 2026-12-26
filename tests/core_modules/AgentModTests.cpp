@@ -2235,6 +2235,16 @@ version="1.0.0"
                   QJsonDocument::fromJson(fileList.toUtf8()).array().size() ==
                       manyLauncher.modEntries.size(),
               "兼容性分析：正文保留问题，完整文件清单可从 artifact 读取");
+        QJsonArray fileHits;
+        int fileArtifactLines = 0;
+        check(fileList.contains(QLatin1Char('\n')) &&
+                  artifacts.searchModel(
+                      testContext().sessionId,
+                      analysisData.value(QStringLiteral("filesArtifactId")).toString(),
+                      QStringLiteral(".jar"), 50, 0, false, &fileHits, &fileArtifactLines) &&
+                  fileArtifactLines > 1 && fileHits.size() >= 2,
+              "PR3：filesArtifactId 为多行标准 JSON，可被 artifact.search 逐条命中",
+              QStringLiteral("lines=%1 hits=%2").arg(fileArtifactLines).arg(fileHits.size()));
         const QJsonArray firstPage = analysisData.value(QStringLiteral("issues")).toArray();
         check(firstPage.size() == 20, "问题分页：分析只回前 20 条",
               QString::number(firstPage.size()));

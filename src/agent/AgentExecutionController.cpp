@@ -1097,14 +1097,21 @@ void AgentExecutionController::renumberEvidence(const QString &internal, AgentTo
     const QJsonArray evidenceIds = result->data.value(QStringLiteral("evidenceIds")).toArray();
     if (evidence.isEmpty() && evidenceIds.isEmpty()) return;
     // 只给**这一条结果自己产出的**证据重新编号：映射表来自 `evidence[].id`。
+    // 碰撞检查仅看控制器账本与持久化处置状态，不看 m_workflow（内层复合引擎刚写入未重编的本地 E1）。
+    QSet<QString> usedIds;
+    for (const QString &id : std::as_const(m_evidence)) usedIds.insert(id);
+    for (auto it = m_repairState.evidence.cbegin(); it != m_repairState.evidence.cend(); ++it) {
+        for (const QString &id : std::as_const(it.value().evidenceIds)) usedIds.insert(id);
+    }
     QHash<QString, QString> assigned;
-    const auto globalId = [this, &assigned](const QString &local) {
+    const auto globalId = [this, &assigned, &usedIds](const QString &local) {
         const auto it = assigned.constFind(local);
         if (it != assigned.constEnd()) return it.value();
         QString id;
         do {
             id = QStringLiteral("E%1").arg(++m_evidenceSeq);
-        } while (knownEvidenceIds().contains(id));
+        } while (usedIds.contains(id));
+        usedIds.insert(id);
         assigned.insert(local, id);
         return id;
     };
@@ -1436,6 +1443,11 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     attachBudget(internal, &result);
     // 流水在最后记：审批与异步两个出口也要留下这一条。
     recordOperation(routed, result);
+    // 将统一重编后的全局证据 id 同步回工作流，避免 workflow.evidenceIds() 停留在未重编的本地 E1。
+    if (m_workflow != nullptr && internal != QStringLiteral("workflow.finish") &&
+        !m_evidence.isEmpty()) {
+        m_workflow->syncEvidenceIds(m_evidence);
+    }
     // 计划快照同理放在最后：提交、批准、拒绝、执行一步都经过这里。
     syncPlanRecord();
 }

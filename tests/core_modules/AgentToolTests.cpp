@@ -34,6 +34,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QTranslator>
 
@@ -1037,6 +1038,49 @@ void runAgentToolTests() {
                   cappedMatches.size() >= 1 && cappedMatches.size() < 40,
               "A5：artifact.search 超出 maxChars 时截断并给 nextOffset",
               QString::number(cappedMatches.size()));
+
+        // PR3：artifact.search 支持 offset 续搜（多行与超长单行均能无重复无遗漏遍历）。
+        QSet<int> seenMatchOffsets;
+        int cursor = 0;
+        int pages = 0;
+        bool reachedEnd = false;
+        while (pages < 40) {
+            ++pages;
+            const AgentToolResult pageRes = engine.invoke(callFor(
+                QStringLiteral("artifact.search"),
+                QJsonObject{{QStringLiteral("artifactId"), wideArtId},
+                            {QStringLiteral("query"), QStringLiteral("needle")},
+                            {QStringLiteral("offset"), cursor},
+                            {QStringLiteral("contextLines"), 0},
+                            {QStringLiteral("maxChars"), 1000}}));
+            if (!pageRes.ok()) break;
+            for (const QJsonValue &val : pageRes.data.value(QStringLiteral("matches")).toArray()) {
+                const int mOff = val.toObject().value(QStringLiteral("matchOffset")).toInt(-1);
+                if (mOff >= 0) seenMatchOffsets.insert(mOff);
+            }
+            if (!pageRes.data.value(QStringLiteral("truncated")).toBool()) {
+                reachedEnd = pageRes.data.value(QStringLiteral("nextOffset")).isNull();
+                break;
+            }
+            cursor = pageRes.data.value(QStringLiteral("nextOffset")).toInt(-1);
+            if (cursor < 0) break;
+        }
+        check(reachedEnd && seenMatchOffsets.size() == 40,
+              "PR3：artifact.search 通过 offset=nextOffset 完整遍历全部 40 条命中",
+              QStringLiteral("seen=%1 pages=%2 reachedEnd=%3")
+                  .arg(seenMatchOffsets.size())
+                  .arg(pages)
+                  .arg(reachedEnd));
+
+        const AgentToolResult negOffset = engine.invoke(callFor(
+            QStringLiteral("artifact.search"),
+            QJsonObject{{QStringLiteral("artifactId"), wideArtId},
+                        {QStringLiteral("query"), QStringLiteral("needle")},
+                        {QStringLiteral("offset"), -1}}));
+        check(!negOffset.ok() &&
+                  negOffset.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "PR3：artifact.search 负数 offset 返回 invalid_arguments", negOffset.summary);
     }
 
     // ---------- 事务工作区里改已有文件：fs.read 带 workspaceId 拿副本的 token ----------

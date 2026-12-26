@@ -2506,6 +2506,37 @@ void runAgentExecutionControllerTests() {
               "阶段 C：结果里回显的已知证据 id 原样保留，不再被重编",
               QString::fromUtf8(QJsonDocument(echo.data.value(QStringLiteral("evidenceIds")).toArray())
                                     .toJson(QJsonDocument::Compact)));
+
+        // PR3：经 AgentCompositeToolEngine + AgentWorkflow 串联时，不因 workflow 刚写入本地 E1 而跳号，
+        // 且 workflow.evidenceIds() 与 controller.evidenceIds() 同步一致。
+        FakeInnerEngine syncInner;
+        syncInner.tools.append(QStringLiteral("diagnostics.startup"));
+        AgentWorkflow syncWorkflow;
+        syncWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentCompositeToolEngine syncComposite;
+        syncComposite.addEngine(&syncInner);
+        syncComposite.setWorkflow(&syncWorkflow);
+        AgentExecutionController syncController;
+        syncController.setEngine(&syncComposite);
+        syncController.setWorkflow(&syncWorkflow);
+        syncController.beginIncident();
+        const AgentToolResult s1 =
+            syncController.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const AgentToolResult s2 =
+            syncController.invoke(callFor(QStringLiteral("diagnostics.startup")));
+        const AgentToolResult s3 =
+            syncController.invoke(callFor(QStringLiteral("logs.search"),
+                                          {{QStringLiteral("query"), QStringLiteral("ERROR")}}));
+        const QStringList syncedIds{idOf(s1), idOf(s2), idOf(s3)};
+        const QStringList expectedIds{QStringLiteral("E1"), QStringLiteral("E2"), QStringLiteral("E3")};
+        check(syncedIds == expectedIds &&
+                  syncController.evidenceIds() == expectedIds &&
+                  syncWorkflow.evidenceIds() == expectedIds,
+              "PR3：复合引擎串联下证据 id 仍从 E1 起连续编号且同步至工作流",
+              QStringLiteral("result=%1 ctrl=%2 wf=%3")
+                  .arg(syncedIds.join(QLatin1Char(',')),
+                       syncController.evidenceIds().join(QLatin1Char(',')),
+                       syncWorkflow.evidenceIds().join(QLatin1Char(','))));
     }
 
     {

@@ -378,8 +378,11 @@ void runAgentTestLaunchTests() {
         passedSummary.runs.append(passedRun);
         const QJsonObject passedJson = AgentTestLaunchToolEngine::summaryJson(passedSummary);
         check(passedJson.value(QStringLiteral("failureSummary")).toString().isEmpty() &&
-                  passedJson.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
-              "测试启动：达标通过的试启动不把非致命 stderr 噪音记成 failureSummary",
+                  passedJson.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  !passedJson.contains(QStringLiteral("logTail")) &&
+                  !passedJson.value(QStringLiteral("runs")).toArray().first().toObject()
+                       .contains(QStringLiteral("logTail")),
+              "测试启动：达标通过的试启动不把非致命 stderr 噪音记成 failureSummary 且省略 logTail",
               passedJson.value(QStringLiteral("failureSummary")).toString());
 
         // A6：顶层带 nonFatalSignals、preExistingCrashFiles 与 targetSymptomResolved。
@@ -446,8 +449,10 @@ void runAgentTestLaunchTests() {
                       QJsonArray{QStringLiteral("new_hs_err_pid")} &&
                   hsErrJson.value(QStringLiteral("failureSummary")).toString() ==
                       QStringLiteral("出现 hs_err_pid 日志。") &&
-                  hsErrJson.value(QStringLiteral("failureSignals")).toArray().isEmpty(),
-              "PR1：summaryJson 透出 testAccountMode、crashTriggers 与崩溃触发详情",
+                  hsErrJson.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                  hsErrJson.contains(QStringLiteral("logTail")) &&
+                  !hsErrRunJson.contains(QStringLiteral("logTail")),
+              "PR1/PR3：summaryJson 透出触发详情且仅在顶层保留 logTail（runs[] 不重复）",
               hsErrJson.value(QStringLiteral("failureSummary")).toString());
 
         result = engine.invoke(call);
