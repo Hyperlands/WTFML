@@ -61,6 +61,9 @@ struct ProjectInfo {
     QString description;
     QStringList loaders;
     QStringList gameVersions;
+    QString clientSide;     ///< required / optional / unsupported / unknown（空 = 平台未给）
+    QString serverSide;
+    QString body;           ///< 平台项目正文 Markdown（只有 includeBody=true 时返回给模型）
     QString source;         ///< modrinth / curseforge
     QString problem;        ///< 取不到时的一句人话；空 = 取到了
 };

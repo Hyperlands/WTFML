@@ -397,6 +397,8 @@ AgentToolResult AgentLauncherTools::handleResourcesSearch(const Agent::ToolCall 
                             {QStringLiteral("summary"), hit.summary},
                             {QStringLiteral("downloads"), double(hit.downloads)}};
             if (hit.installedKnown) row.insert(QStringLiteral("installed"), hit.installed);
+            if (!hit.clientSide.isEmpty()) row.insert(QStringLiteral("clientSide"), hit.clientSide);
+            if (!hit.serverSide.isEmpty()) row.insert(QStringLiteral("serverSide"), hit.serverSide);
             if (!alsoOn.at(i).isEmpty()) {
                 row.insert(QStringLiteral("alsoOn"), QJsonArray::fromStringList(alsoOn.at(i)));
             }

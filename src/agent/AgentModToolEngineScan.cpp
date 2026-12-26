@@ -48,14 +48,15 @@ QString nestedCachePath(const QString &sha1) {
     return AgentPaths::dataDir() + QStringLiteral("/cache/nested/") + sha1 + QStringLiteral(".json");
 }
 
-/// 缓存格式版本。3 = 同时覆盖 Fabric `jars` 与 Forge/NeoForge `jarjar/metadata.json` 并缓存版本号。
-constexpr int kNestedCacheSchema = 3;
+/// 缓存格式版本。4 = 在嵌套 JAR 的 id/provides/版本号之外，补充 game/depends/breaks 声明。
+constexpr int kNestedCacheSchema = 4;
 
 /// 一个外层 JAR 的嵌套 id 缓存（空 = 没有 / 版本不对）。
 struct NestedCacheEntry {
     QStringList ids;
     QStringList provided;
     QHash<QString, QString> versions;
+    QList<ModDeclarations::EmbeddedMod> declarations;
 };
 
 NestedCacheEntry readNestedCache(const QString &sha1) {
@@ -78,6 +79,23 @@ NestedCacheEntry readNestedCache(const QString &sha1) {
         const QString version = it.value().toString().trimmed();
         if (!version.isEmpty()) entry.versions.insert(it.key().toLower(), version);
     }
+    for (const QJsonValue &value : object.value(QStringLiteral("declarations")).toArray()) {
+        const QJsonObject declObj = value.toObject();
+        ModDeclarations::EmbeddedMod decl;
+        decl.id = declObj.value(QStringLiteral("id")).toString().trimmed();
+        if (decl.id.isEmpty()) continue;
+        decl.version = declObj.value(QStringLiteral("version")).toString().trimmed();
+        decl.game = declObj.value(QStringLiteral("game"));
+        const QJsonObject depObj = declObj.value(QStringLiteral("depends")).toObject();
+        for (auto it = depObj.constBegin(); it != depObj.constEnd(); ++it) {
+            decl.requiredDependencies.append({it.key(), it.value().toString()});
+        }
+        const QJsonObject brkObj = declObj.value(QStringLiteral("breaks")).toObject();
+        for (auto it = brkObj.constBegin(); it != brkObj.constEnd(); ++it) {
+            decl.breaks.insert(it.key().toLower(), it.value().toString());
+        }
+        entry.declarations.append(decl);
+    }
     return entry;
 }
 
@@ -90,10 +108,30 @@ void writeNestedCache(const QString &sha1, const NestedCacheEntry &entry) {
     for (auto it = entry.versions.constBegin(); it != entry.versions.constEnd(); ++it) {
         versions.insert(it.key(), it.value());
     }
+    QJsonArray declarations;
+    for (const ModDeclarations::EmbeddedMod &decl : entry.declarations) {
+        QJsonObject depObj;
+        for (const ModDeclarations::RequiredDependency &dep : decl.requiredDependencies) {
+            depObj.insert(dep.id, dep.range);
+        }
+        QJsonObject brkObj;
+        for (auto it = decl.breaks.constBegin(); it != decl.breaks.constEnd(); ++it) {
+            brkObj.insert(it.key(), it.value());
+        }
+        QJsonObject declObj{{QStringLiteral("id"), decl.id},
+                            {QStringLiteral("version"), decl.version},
+                            {QStringLiteral("depends"), depObj},
+                            {QStringLiteral("breaks"), brkObj}};
+        if (!decl.game.isNull() && !decl.game.isUndefined()) {
+            declObj.insert(QStringLiteral("game"), decl.game);
+        }
+        declarations.append(declObj);
+    }
     QJsonObject object{{QStringLiteral("schema"), kNestedCacheSchema},
                        {QStringLiteral("ids"), QJsonArray::fromStringList(entry.ids)},
                        {QStringLiteral("provided"), QJsonArray::fromStringList(entry.provided)},
-                       {QStringLiteral("versions"), versions}};
+                       {QStringLiteral("versions"), versions},
+                       {QStringLiteral("declarations"), declarations}};
     file.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
     file.commit();
 }
@@ -196,6 +234,64 @@ QJsonArray AgentModToolEngine::mergeIssues(const QList<AgentModCompat::Issue> &i
     return out;
 }
 
+bool AgentModToolEngine::loadWorkspaceModEntries(const QString &workspaceId,
+                                                 const AgentToolContext &context,
+                                                 QList<AgentHostModEntry> *entries,
+                                                 QString *modsDirOut,
+                                                 AgentToolResult *errorOut) const {
+    if (entries != nullptr) entries->clear();
+    if (modsDirOut != nullptr) modsDirOut->clear();
+    const auto fail = [errorOut](const AgentToolResult &result) {
+        if (errorOut != nullptr) *errorOut = result;
+        return false;
+    };
+    const auto withHint = [](AgentToolResult result) {
+        const QJsonObject hint = AgentWorkspaceStore::registrationRecoveryHint();
+        for (auto it = hint.begin(); it != hint.end(); ++it) result.data.insert(it.key(), it.value());
+        return result;
+    };
+    AgentWorkspaceStore workspaces;
+    AgentWorkspaceRecord workspace;
+    QString problem;
+    if (!workspaces.load(workspaceId, &workspace, &problem)) {
+        return fail(withHint(errorResult(
+            Agent::ErrorKind::ToolError,
+            problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "没有这个工作区。")
+                              : problem,
+            QStringLiteral("not_found"))));
+    }
+    if (workspace.sourceInstanceId != context.instanceId) {
+        return fail(errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentModToolEngine", "工作区不属于当前锁定的实例。"),
+            QStringLiteral("transaction_conflict")));
+    }
+    const QString root = QDir(workspaces.workspacesRoot()).absolutePath();
+    if (!QDir::cleanPath(workspace.rootPath).startsWith(root + QLatin1Char('/'))) {
+        return fail(withHint(errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentModToolEngine", "工作区路径不在登记目录下，拒绝读取。"),
+            QStringLiteral("permission_denied"))));
+    }
+    const QString modsDir = workspaceModsDir(workspace);
+    if (modsDirOut != nullptr) *modsDirOut = modsDir;
+    const QFileInfoList infoList =
+        QDir(modsDir).entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo &info : infoList) {
+        const QString name = info.fileName();
+        const bool enabled = name.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive);
+        const bool disabled = name.endsWith(QStringLiteral(".jar.disabled"), Qt::CaseInsensitive);
+        if (!enabled && !disabled) continue;
+        AgentHostModEntry entry;
+        entry.fileName = name;
+        entry.enabled = enabled;
+        entry.bytes = info.size();
+        entry.path = info.absoluteFilePath();
+        if (entries != nullptr) entries->append(entry);
+    }
+    return true;
+}
+
 AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall &call,
                                                           const AgentToolContext &context) {
     // 清单与目标环境未变时复用依赖图，按 roots / depth 取子图。
@@ -212,6 +308,8 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
     const int depth = qBound(1, call.arguments.value(QStringLiteral("depth")).toInt(2), 6);
     const QString wantedRef =
         call.arguments.value(QStringLiteral("graphRef")).toString().trimmed();
+    const QString workspaceId =
+        call.arguments.value(QStringLiteral("workspaceId")).toString().trimmed();
     QString problem;
     AgentDiagnosticProjection::InstanceFacts facts;
     if (!m_launcherHost->instanceFacts(context.instanceId, &facts, &problem)) {
@@ -219,7 +317,13 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
                            QStringLiteral("missing_required_context"));
     }
     QList<AgentHostModEntry> entries;
-    if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
+    QString modsDir;
+    if (!workspaceId.isEmpty()) {
+        AgentToolResult wsError;
+        if (!loadWorkspaceModEntries(workspaceId, context, &entries, &modsDir, &wsError)) {
+            return wsError;
+        }
+    } else if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("missing_required_context"));
     }
@@ -229,12 +333,13 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
     target.loaderVersion = facts.loaderVersion;
     target.javaMajor = facts.usedJavaMajor;
     const QString cacheKey = QString::fromUtf8(QJsonDocument(QJsonArray{
-        context.instanceId, listingFingerprint(entries), target.gameVersion, target.loader,
-        target.loaderVersion, target.javaMajor}).toJson(QJsonDocument::Compact));
+        context.instanceId, workspaceId, listingFingerprint(entries), target.gameVersion,
+        target.loader, target.loaderVersion, target.javaMajor}).toJson(QJsonDocument::Compact));
     if (m_graphCacheKey != cacheKey) {
-        QString modsDir;
-        QString modsProblem;
-        m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+        if (workspaceId.isEmpty()) {
+            QString modsProblem;
+            m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+        }
         QList<AgentHostModFile> modFiles;
         for (const AgentHostModEntry &entry : entries) {
             if (modFiles.size() >= kMaxModFiles) break;
@@ -393,6 +498,7 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
              .arg(graph.edges.size())}});
     data.insert(QStringLiteral("evidence"), evidence);
     data.insert(QStringLiteral("truncated"), m_graphTruncated);
+    if (!workspaceId.isEmpty()) data.insert(QStringLiteral("workspaceId"), workspaceId);
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata,
                        QCoreApplication::translate("AgentModToolEngine", "模组依赖图"), summary,
                        summary, std::move(data));
@@ -482,9 +588,15 @@ AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call
         // 没有缓存（还没分析过）或 graphRef 对不上：只能重新分析，这里不猜。
         return stale();
     }
-    // 只列目录（`AgentLauncherHost::mods` 走 entryInfoList），不调 scanMods、不解析 jar。
+    // 只列目录（`AgentLauncherHost::mods` 走 entryInfoList，工作区则直列工作区 mods/），不解析 jar。
     QList<AgentHostModEntry> entries;
-    if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
+    if (!m_issuesWorkspaceId.isEmpty()) {
+        QString modsDir;
+        AgentToolResult wsError;
+        if (!loadWorkspaceModEntries(m_issuesWorkspaceId, context, &entries, &modsDir, &wsError)) {
+            return stale();
+        }
+    } else if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
         return problem.isEmpty()
                    ? stale()
                    : errorResult(Agent::ErrorKind::ToolError, problem,
@@ -531,21 +643,34 @@ void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
     if (!forceExpand) {
         QSet<QString> provided;
         QSet<QString> required;
+        bool hasWrapperCandidate = false;
         for (const AgentModCompat::InstalledFile &file : std::as_const(scan->files)) {
             if (!file.enabled) continue;
             const QString own = file.declaration.modId.toLower();
             if (!own.isEmpty()) provided.insert(own);
             for (const QString &id : file.declaration.providedIds) provided.insert(id.toLower());
             for (const QString &id : file.declaration.requiredModIds) required.insert(id.toLower());
+            if (!ModDeclarations::nestedJarEntries(file.declaration).isEmpty()) {
+                bool hasOuterGame = false;
+                for (const ModDeclarations::Declaration &decl : file.declaration.declarations) {
+                    if (!decl.game.isNull() && !decl.game.isUndefined()) {
+                        hasOuterGame = true;
+                        break;
+                    }
+                }
+                if (!hasOuterGame && file.declaration.requiredModIds.isEmpty()) {
+                    hasWrapperCandidate = true;
+                }
+            }
         }
         QSet<QString> missing;
         for (const QString &id : std::as_const(required)) {
             if (!provided.contains(id)) missing.insert(id);
         }
-        if (missing.isEmpty()) return;  // 没有缺口：一个嵌套包都不解
+        if (missing.isEmpty() && !hasWrapperCandidate) return;
     }
 
-    // 有缺口才动手，而且只动"声明了 jars 的模组"：缓存命中的直接用，没命中的凑成一批。
+    // 有缺口或存在包装器候选才动手，而且只动"声明了 jars 的模组"：缓存命中的直接用，没命中的凑成一批。
     struct Job {
         int index = 0;
         QString path;
@@ -559,7 +684,7 @@ void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
         if (ModDeclarations::nestedJarEntries(file.declaration).isEmpty()) continue;
         const QString sha1 = file.sha1.isEmpty() ? QString() : file.sha1.toLower();
         NestedCacheEntry entry = readNestedCache(sha1);
-        if (!entry.ids.isEmpty() || !entry.provided.isEmpty()) {
+        if (!entry.ids.isEmpty() || !entry.provided.isEmpty() || !entry.declarations.isEmpty()) {
             cached.insert(file.path, entry);
             continue;
         }
@@ -586,7 +711,19 @@ void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
                 file->declaration.providedVersions.insert(it.key().toLower(), it.value());
             }
         }
-        if (!entry.ids.isEmpty() || !entry.provided.isEmpty()) expanded = true;
+        for (const ModDeclarations::EmbeddedMod &decl : entry.declarations) {
+            bool exists = false;
+            for (const ModDeclarations::EmbeddedMod &cur : std::as_const(file->declaration.embeddedMods)) {
+                if (cur.id.compare(decl.id, Qt::CaseInsensitive) == 0) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) file->declaration.embeddedMods.append(decl);
+        }
+        if (!entry.ids.isEmpty() || !entry.provided.isEmpty() || !entry.declarations.isEmpty()) {
+            expanded = true;
+        }
     };
     for (const Job &job : std::as_const(jobs)) {
         const ZipUtil::NestedModIds found = batch.value(job.path);
@@ -596,7 +733,18 @@ void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
         for (auto it = found.versions.constBegin(); it != found.versions.constEnd(); ++it) {
             if (!it.value().isEmpty()) entry.versions.insert(it.key().toLower(), it.value());
         }
-        if (!entry.ids.isEmpty() || !entry.provided.isEmpty()) {
+        for (const ZipUtil::NestedModDeclaration &src : found.declarations) {
+            ModDeclarations::EmbeddedMod dst;
+            dst.id = src.id;
+            dst.version = src.version;
+            dst.game = src.game;
+            for (auto it = src.depends.constBegin(); it != src.depends.constEnd(); ++it) {
+                dst.requiredDependencies.append({it.key(), it.value()});
+            }
+            dst.breaks = src.breaks;
+            entry.declarations.append(dst);
+        }
+        if (!entry.ids.isEmpty() || !entry.provided.isEmpty() || !entry.declarations.isEmpty()) {
             writeNestedCache(job.sha1, entry);
         }
         apply(&scan->files[job.index], entry);
@@ -813,16 +961,20 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
     int disabledCount = 0;
     for (const AgentModCompat::InstalledFile &file : scan.files) {
         if (!file.enabled) ++disabledCount;
-        files.append(QJsonObject{{QStringLiteral("fileName"), file.fileName},
-                                 {QStringLiteral("enabled"), file.enabled},
-                                 {QStringLiteral("bytes"), double(file.bytes)},
-                                 {QStringLiteral("sha1"), file.sha1},
-                                 {QStringLiteral("modId"), file.declaration.modId},
-                                 {QStringLiteral("version"), file.declaration.version},
-                                 // 与 `version` 同值，换个名字摆明它是 JAR 里**声明**的版本：
-                                 // 文件名里的版本号经常是旧的（`sodium-fabric-0.9.1` 实为 0.9.4），
-                                 // 按文件名删改之前先看这一格。
-                                 {QStringLiteral("declaredVersion"), file.declaration.version}});
+        QJsonObject fileObj{{QStringLiteral("fileName"), file.fileName},
+                            {QStringLiteral("enabled"), file.enabled},
+                            {QStringLiteral("bytes"), double(file.bytes)},
+                            {QStringLiteral("sha1"), file.sha1},
+                            {QStringLiteral("modId"), file.declaration.modId},
+                            {QStringLiteral("version"), file.declaration.version},
+                            // 与 `version` 同值，换个名字摆明它是 JAR 里**声明**的版本：
+                            // 文件名里的版本号经常是旧的（`sodium-fabric-0.9.1` 实为 0.9.4），
+                            // 按文件名删改之前先看这一格。
+                            {QStringLiteral("declaredVersion"), file.declaration.version}};
+        if (!file.declaration.environment.isEmpty()) {
+            fileObj.insert(QStringLiteral("environment"), file.declaration.environment);
+        }
+        files.append(fileObj);
     }
     QJsonObject platform{{QStringLiteral("queried"), run.pending.platform},
                          {QStringLiteral("complete"), platformComplete},
@@ -837,6 +989,7 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
     m_issuesRef = AgentModGraph::refFor(graph.hash);
     m_issuesListing = run.pending.listingHash;
     m_issuesInstanceId = run.pending.context.instanceId;
+    m_issuesWorkspaceId = run.pending.workspaceId;
     QJsonObject data{{QStringLiteral("issues"), issues},
                            {QStringLiteral("issueTotal"), allIssues.size()},
                            {QStringLiteral("nextOffset"),
@@ -861,6 +1014,9 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
                                         {QStringLiteral("loader"), run.pending.target.loader},
                                         {QStringLiteral("loaderVersion"), run.pending.target.loaderVersion},
                                         {QStringLiteral("javaMajor"), run.pending.target.javaMajor}}}};
+    if (!run.pending.workspaceId.isEmpty()) {
+        data.insert(QStringLiteral("workspaceId"), run.pending.workspaceId);
+    }
     if (!files.isEmpty()) {
         QString artifactId;
         const QString json = QString::fromUtf8(QJsonDocument(files).toJson(QJsonDocument::Compact));

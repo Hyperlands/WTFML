@@ -98,9 +98,10 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QStringLiteral("读各模组 JAR 的本地声明，对照实例查加载器不匹配、版本不兼容、缺前置、"  // i18n-ignore
                        "重复、损坏；offline=false 时把 SHA-1 发给 Modrinth 补平台结论。"  // i18n-ignore
                        "issues 只回前 20 条，其余用 mods.listIssues；文件清单用 artifact.read "  // i18n-ignore
-                       "读 filesArtifactId。"),  // i18n-ignore
+                       "读 filesArtifactId（含 environment）。传 workspaceId 可静态复检事务工作区。"),  // i18n-ignore
         AgentRisk::NetworkRead,
-        objectSchema({}, {{QStringLiteral("offline"), boolField()}})));
+        objectSchema({}, {{QStringLiteral("offline"), boolField()},
+                          {QStringLiteral("workspaceId"), stringField(QStringLiteral("string"), 80)}})));
     list.append(spec(
         QStringLiteral("mods.verifyFiles"), QCoreApplication::translate("AgentModToolEngine", "校验模组文件"),
         QStringLiteral("逐个检查 mods/ 下的 JAR：zip 结构、大小、SHA-1；platform=true 时经确认"  // i18n-ignore
@@ -115,7 +116,8 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                        "模组间 depends 的 satisfied 同时判存在、启用与版本区间，source 写声明条目与点名的前置；"  // i18n-ignore
                        "mods.toml 的裸版本号按 Maven「推荐版本」处理，不限制版本。"  // i18n-ignore
                        "传 modIds + depth 只取子图；模组变了 graphRef 作废。"  // i18n-ignore
-                       "detail=summary 默认回计数与未满足约束，detail=full 回完整边表。"),  // i18n-ignore
+                       "detail=summary 默认回计数与未满足约束，detail=full 回完整边表。"  // i18n-ignore
+                       "传 workspaceId 可分析事务工作区的依赖图。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({}, {{QStringLiteral("modIds"),
                            QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
@@ -125,6 +127,7 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                                        {QStringLiteral("minimum"), 1},
                                        {QStringLiteral("maximum"), 6}}},
                           {QStringLiteral("graphRef"), stringField(QStringLiteral("string"), 40)},
+                          {QStringLiteral("workspaceId"), stringField(QStringLiteral("string"), 80)},
                           {QStringLiteral("detail"),
                            enumField({QStringLiteral("summary"), QStringLiteral("full")})}})));
     list.append(spec(
@@ -148,6 +151,7 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
         QStringLiteral("列出项目在指定游戏版本与加载器下的可用版本（新到旧，默认 10 条、最多 100 条）："  // i18n-ignore
                        "每条只回 versionId、版本号、支持版本（前 3 个）、加载器、发布日期与主文件 sha1。"  // i18n-ignore
+                       "传 includeDependencies=true 时额外带 fileName 与 requiredDependencies。"  // i18n-ignore
                        "gameVersion / loader 省略时用实例当前值；升级或预检时传目标版本。"  // i18n-ignore
                        "翻页传 offset（或上一页的 nextCursor）；source 选 modrinth 或 curseforge；"  // i18n-ignore
                        "不含下载地址（由 mods.installFix 本地解析）。"),  // i18n-ignore
@@ -157,6 +161,7 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                       {QStringLiteral("source"), sourceField()},
                       {QStringLiteral("gameVersion"), stringField(QStringLiteral("string"), 32)},
                       {QStringLiteral("loader"), loaderField()},
+                      {QStringLiteral("includeDependencies"), boolField()},
                       {QStringLiteral("limit"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("minimum"), 1},
@@ -173,18 +178,21 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
         QStringLiteral("按 modId 或 fileName 找到 mods/ 下的 jar，按 SHA-1 在 Modrinth 认领平台项目，"  // i18n-ignore
                        "未命中时自动按 CurseForge 指纹反查，不按名字猜。返回 modId、fileName、sha1、"  // i18n-ignore
-                       "projectId、versionId、source；都认不出回 not_found 并提示可用 resources.search。"),  // i18n-ignore
+                       "projectId、versionId、source；都认不出回 not_found 并提示可用 resources.search。"  // i18n-ignore
+                       "只剩禁用文件时回 disabledOnly 与 disabledFiles，传 includeDisabled=true 可认领禁用文件。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({},
                      {{QStringLiteral("modId"), stringField(QStringLiteral("string"), 80)},
                       {QStringLiteral("fileName"), stringField(QStringLiteral("string"), 260)},
+                      {QStringLiteral("includeDisabled"), boolField()},
                       {QStringLiteral("source"), sourceField()}})));
     list.append(spec(
         QStringLiteral("mods.projectInfo"),
         QCoreApplication::translate("AgentModToolEngine", "查询项目信息"),
-        QStringLiteral("按项目号查平台项目：标题、slug、支持的加载器与游戏版本。"  // i18n-ignore
+        QStringLiteral("按项目号查平台项目：标题、slug、端归属（clientSide/serverSide）、支持的加载器与游戏版本。"  // i18n-ignore
                        "报告里只出现项目号（如 1vrSzlao）时用它认出那是哪个模组；"  // i18n-ignore
                        "projectIds 一次最多 20 个，source 选 modrinth 或 curseforge。"  // i18n-ignore
+                       "传 includeBody=true 可附带脱敏截断后的项目正文（≤1500 字）。"  // i18n-ignore
                        "只发项目号，不读实例盘、不下载。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("projectIds")},
@@ -194,6 +202,7 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                                    {QStringLiteral("maxItems"), 20},
                                    {QStringLiteral("items"),
                                     stringField(QStringLiteral("string"), 64)}}},
+                      {QStringLiteral("includeBody"), boolField()},
                       {QStringLiteral("source"), sourceField()}})));
     list.append(spec(
         QStringLiteral("mods.resolveCompatibleSet"),
@@ -446,6 +455,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         m_versions.clear();
         m_graphCacheKey.clear();
         m_issuesRef.clear();
+        m_issuesWorkspaceId.clear();
     }
     Pending pending;
     pending.call = call;
@@ -511,6 +521,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.limit = limit;
         pending.versionType =
             call.arguments.value(QStringLiteral("versionType")).toString().trimmed();
+        pending.includeDependencies =
+            call.arguments.value(QStringLiteral("includeDependencies")).toBool(false);
         pending.cursor = call.arguments.value(QStringLiteral("cursor")).toString().trimmed();
         // `offset` 与 `cursor` 说的是同一件事（游标就是偏移量）；显式给的 offset 优先。
         const QJsonValue offsetValue = call.arguments.value(QStringLiteral("offset"));
@@ -598,6 +610,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.job = Job::ProjectInfo;
         pending.source = source;
         pending.projectIds = projectIds;
+        pending.includeBody = call.arguments.value(QStringLiteral("includeBody")).toBool(false);
         pending.egress = externalSendEgress(
             QCoreApplication::translate("AgentModToolEngine",
                                         "向 %1 查 %2 个项目号的名称与支持范围（只发项目号，不发文件名与哈希）")
@@ -632,6 +645,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             call.arguments.value(QStringLiteral("modId")).toString().trimmed();
         const QString wantFileName =
             call.arguments.value(QStringLiteral("fileName")).toString().trimmed();
+        const bool includeDisabled =
+            call.arguments.value(QStringLiteral("includeDisabled")).toBool(false);
         if (wantModId.isEmpty() && wantFileName.isEmpty()) {
             return errorResult(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentModToolEngine",
@@ -676,6 +691,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             QString via;
         };
         QList<Match> matches;
+        QList<Match> disabledMatches;
+        QStringList disabledFileNames;
         bool disabledOnly = false;
         const auto hasId = [](const QStringList &ids, const QString &wanted) {
             for (const QString &id : ids) {
@@ -685,6 +702,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         };
         const auto collectMatches = [&]() {
             matches.clear();
+            disabledMatches.clear();
+            disabledFileNames.clear();
             disabledOnly = false;
             for (const AgentModCompat::InstalledFile &file : scan.files) {
                 if (!wantFileName.isEmpty()) {
@@ -703,13 +722,20 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                     via = QStringLiteral("provided");
                 }
                 if (via.isEmpty()) continue;
-                // 按 mod id 认时跳过已禁用的文件：它不加载，拿它的哈希去认项目号会让模型
-                // 以为那个版本“装着”。点名 fileName 时不跳 —— 模型指名要这个文件。
+                // 按 mod id 认时默认跳过已禁用文件：启用优先，未传 includeDisabled 时列出禁用文件名。
                 if (!file.enabled) {
                     disabledOnly = true;
+                    disabledMatches.append({&file, via});
+                    if (!disabledFileNames.contains(file.fileName)) {
+                        disabledFileNames.append(file.fileName);
+                    }
                     continue;
                 }
                 matches.append({&file, via});
+            }
+            if (matches.isEmpty() && includeDisabled && !disabledMatches.isEmpty()) {
+                matches = disabledMatches;
+                disabledOnly = false;
             }
         };
         collectMatches();
@@ -736,11 +762,13 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             if (disabledOnly) {
                 missing.summary = QCoreApplication::translate(
                                       "AgentModToolEngine",
-                                      "mods/ 里只有已禁用的 %1；禁用文件不参与哈希认领，"
-                                      "先启用或按文件名解析。")
-                                      .arg(wantModId);
+                                      "mods/ 里只有已禁用的 %1（%2）；默认不参与哈希认领，"
+                                      "可传 includeDisabled=true、启用它或按文件名解析。")
+                                      .arg(wantModId, disabledFileNames.join(QStringLiteral(", ")));
                 missing.error.message = missing.summary;
                 missing.data.insert(QStringLiteral("disabledOnly"), true);
+                missing.data.insert(QStringLiteral("disabledFiles"),
+                                    QJsonArray::fromStringList(disabledFileNames));
             }
             return missing;
         }
@@ -906,13 +934,25 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                QStringLiteral("missing_required_context"));
         }
         QList<AgentHostModEntry> entries;
-        if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem,
-                               QStringLiteral("missing_required_context"));
-        }
         QString modsDir;
-        QString modsProblem;
-        m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+        const QString workspaceId =
+            internal == QStringLiteral("mods.analyzeCompatibility")
+                ? call.arguments.value(QStringLiteral("workspaceId")).toString().trimmed()
+                : QString();
+        if (!workspaceId.isEmpty()) {
+            AgentToolResult wsError;
+            if (!loadWorkspaceModEntries(workspaceId, context, &entries, &modsDir, &wsError)) {
+                return wsError;
+            }
+            pending.workspaceId = workspaceId;
+        } else {
+            if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
+                return errorResult(Agent::ErrorKind::ToolError, problem,
+                                   QStringLiteral("missing_required_context"));
+            }
+            QString modsProblem;
+            m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+        }
         // 分析开始时的顶层清单指纹：`mods.listIssues` 翻页前现算一遍比对，模组变了就报过期。
         pending.listingHash = listingFingerprint(entries);
         for (const AgentHostModEntry &entry : entries) {

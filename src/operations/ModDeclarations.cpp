@@ -241,6 +241,11 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
             return false;
         }
         const QJsonObject object = document.object();
+        const QString env = object.value(QStringLiteral("environment")).toString().trimmed().toLower();
+        if (env == QStringLiteral("client") || env == QStringLiteral("server") ||
+            env == QStringLiteral("*")) {
+            declaration->environment = env;
+        }
         const QJsonObject depends = object.value(QStringLiteral("depends")).toObject();
         declaration->game = depends.value(QStringLiteral("minecraft"));
         declaration->basis += QStringLiteral(" / depends.minecraft");
@@ -277,6 +282,12 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
             return false;
         }
         const QJsonObject object = document.object();
+        const QString env = object.value(QStringLiteral("minecraft")).toObject()
+                                .value(QStringLiteral("environment")).toString().trimmed().toLower();
+        if (env == QStringLiteral("client") || env == QStringLiteral("server") ||
+            env == QStringLiteral("*")) {
+            declaration->environment = env;
+        }
         const QJsonArray depends = object.value(QStringLiteral("depends")).toArray();
         QString problem;
         declaration->game = quiltRange(depends, QStringLiteral("minecraft"), &problem);
@@ -508,6 +519,9 @@ void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
         }
     }
     for (const Declaration &declaration : mod->declarations) {
+        if (mod->environment.isEmpty() && !declaration.environment.isEmpty()) {
+            mod->environment = declaration.environment;
+        }
         for (const QString &id : declaration.providedIds) {
             if (!id.isEmpty() && !mod->providedIds.contains(id)) mod->providedIds.append(id);
             if (!id.isEmpty() && !mod->version.isEmpty() &&
@@ -584,6 +598,54 @@ void collectEmbeddedIds(Mod *mod, const QString &archivePath, int maxDepth, int 
         if (!nested.modId.isEmpty() && !nested.version.isEmpty() &&
             !mod->providedVersions.contains(nested.modId.toLower())) {
             mod->providedVersions.insert(nested.modId.toLower(), nested.version);
+        }
+        if (!nested.modId.isEmpty()) {
+            bool exists = false;
+            for (const EmbeddedMod &existing : std::as_const(mod->embeddedMods)) {
+                if (existing.id.compare(nested.modId, Qt::CaseInsensitive) == 0) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                EmbeddedMod embedded;
+                embedded.id = nested.modId;
+                embedded.version = nested.version;
+                embedded.requiredDependencies = nested.requiredDependencies;
+                for (const Declaration &decl : nested.declarations) {
+                    if (embedded.game.isUndefined() || embedded.game.isNull()) {
+                        embedded.game = decl.game;
+                    }
+                }
+                if (metadata.entries.contains(QStringLiteral("fabric.mod.json"))) {
+                    const QJsonObject obj =
+                        QJsonDocument::fromJson(metadata.entries.value(QStringLiteral("fabric.mod.json")))
+                            .object()
+                            .value(QStringLiteral("breaks"))
+                            .toObject();
+                    for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+                        const QString key = it.key().trimmed().toLower();
+                        if (!key.isEmpty()) embedded.breaks.insert(key, dependencyRangeText(it.value()));
+                    }
+                } else if (metadata.entries.contains(QStringLiteral("quilt.mod.json"))) {
+                    const QJsonArray arr =
+                        QJsonDocument::fromJson(metadata.entries.value(QStringLiteral("quilt.mod.json")))
+                            .object()
+                            .value(QStringLiteral("quilt_loader"))
+                            .toObject()
+                            .value(QStringLiteral("breaks"))
+                            .toArray();
+                    for (const QJsonValue &val : arr) {
+                        const QJsonObject item = val.toObject();
+                        const QString key = item.value(QStringLiteral("id")).toString().trimmed().toLower();
+                        if (!key.isEmpty()) {
+                            embedded.breaks.insert(
+                                key, dependencyRangeText(item.value(QStringLiteral("versions"))));
+                        }
+                    }
+                }
+                mod->embeddedMods.append(embedded);
+            }
         }
         for (const QString &id : nested.providedIds) {
             if (!id.isEmpty() && !mod->providedIds.contains(id)) mod->providedIds.append(id);

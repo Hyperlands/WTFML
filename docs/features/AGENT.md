@@ -595,7 +595,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 | 工具 | 平台/网络 | 写盘 | 审批 |
 | --- | --- | --- | --- |
-| `mods.analyzeCompatibility` | 默认询问平台；`offline=true` 只做本地；可选/软依赖、错误加载器内部 id 与未查询的平台不算缺前置/问题 | 不写 | 本地自动；平台查询在 `自动审批`/`完全访问` 自动，`逐项确认` 首次按实例确认，严格外发每次 |
+| `mods.analyzeCompatibility` | 默认询问平台；`offline=true` 只做本地；传 `workspaceId` 可静态复检事务工作区；`filesArtifactId` 附带 Fabric/Quilt 声明的 `environment`；可选/软依赖、错误加载器内部 id 与未查询的平台不算缺前置/问题 | 不写 | 本地自动；平台查询在 `自动审批`/`完全访问` 自动，`逐项确认` 首次按实例确认，严格外发每次 |
 | `mods.verifyFiles` | 只有 `platform=true` 才查 | 不写 | 本地自动；平台查询同上 |
 | `mods.installFix` | 按 `source` 解析下载地址 + 下载（Modrinth / CurseForge） | 只写事务工作区 | 同事务工作区在 `自动审批`/`完全访问` 或已批准计划内自动，`逐项确认` 每次 |
 | `mods.listIssues` | 不查平台，只列目录核对清单指纹（不解析 jar） | 不写 | 自动 |
@@ -610,11 +610,13 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `missing_dependency` | 声明要求的 required 前置没有启用的文件；只有 `.jar.disabled` 时在 `detail` 里点名 |
 | `incompatible_version` | 声明的游戏/加载器/Java 范围不满足，或平台记录的这一版不支持当前实例 |
 | `loader_mismatch` | 声明（或平台记录）的加载器与实例不一致；Quilt 实例允许 Fabric 模组 |
-| `duplicate_mod` | 同一个 mod id 出现在多个文件里（都启用是 problem，含停用文件是 warning） |
+| `duplicate_mod` | 两个及以上**顶层**文件声明同一个 mod id（都启用是 problem，含停用文件是 warning）；顶层模组与别的模组嵌套库同名不报 duplicate_mod |
 | `corrupt_file` | 读不到条目表、zip 坏、文件大小为 0、复制后哈希不符 |
 | `unknown` | 没有可识别声明、读不到 mod id、范围无法解析、平台没认出哈希（平台查询没问成时**不**逐文件报这个） |
 
-`mods.installFix` 的写入顺序：解析目标 → 下载到 `agent/staging/<事务>-<uuid>/` → 校验大小与 SHA-1 → 复制到工作区 `versions/<id>/mods/` 的临时名 → 再校验一次哈希 → 改名落盘。写入失败时先清理本次写入，再恢复已移到替换暂存目录的旧文件。单文件 ≤100 MB、单事务 ≤500 MB、≤10 个文件。目标文件名、下载地址与哈希全部来自平台记录，不接受任意 URL。
+`mods.installFix` 的写入顺序：解析目标 → 按工作区全量启用 `.jar` SHA-1 去重（异名同哈希保留原文件名不重下，自动前置记入 `skippedDependencies` `reason: "same_sha1"`，主目标保留原文件并计入 `skippedExisting`）→ 下载到 `agent/staging/<事务>-<uuid>/` → 校验大小与 SHA-1 → 保留本事务已改过或已启用且满足主目标要求且不低于平台目标版本的同 mod id 自动前置（`skippedDependencies` `reason: "changed_by_transaction"` / `"already_installed"`）→ 复制到工作区 `versions/<id>/mods/` 的临时名 → 再校验一次哈希 → 改名落盘。写入失败时先清理本次写入，再恢复已移到替换暂存目录的旧文件。单文件 ≤100 MB、单事务 ≤500 MB、≤10 个文件。目标文件名、下载地址与哈希全部来自平台记录，不接受任意 URL。
+
+平台元数据查询扩展：`resources.search` 与 `mods.projectInfo` 透出 Modrinth 的 `clientSide`/`serverSide`；`mods.projectInfo` 传 `includeBody: true` 时返回脱敏并截断（≤1500 字）的项目正文；`mods.listVersions` 传 `includeDependencies: true` 时额外返回 `fileName` 与 `requiredDependencies`（默认仍只回精简 6 字段）；`mods.resolveProject` 仅命中禁用文件时在 `data.disabledFiles` 列出禁用文件名，传 `includeDisabled: true` 可认领禁用文件。嵌套 JAR（`jars` / `jarjar/metadata.json`）缓存 schema 升至 v4，同时提取 `game`/`depends`/`breaks` 纳入兼容分析与依赖图（`mods.dependencyGraph` 同样支持可选 `workspaceId`）。
 
 问题列表的顺序与去重：先按严重度稳定排序（problem → warning → info），去重键是 `(type, severity, modId, detail)`。合并后保留第一条的字段，同一个键出现在多个文件里时追加 `fileNames`（去重，最多 5 个）与 `occurrences`（合并条数），`evidenceBasis` 取并集并保持先后顺序。整份去重后的列表与依赖图一起按清单指纹缓存，`mods.analyzeCompatibility` 只交付前 20 条，剩下的由 `mods.listIssues` 按 `graphRef` 分页取；两次调用读的是同一份缓存。分析开始时另存一份顶层清单指纹，`mods.listIssues` 每次只列一次目录按同一口径现算比对，模组增删或启停变了就报过期，不解析 jar。
 

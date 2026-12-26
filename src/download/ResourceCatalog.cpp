@@ -826,6 +826,8 @@ SearchResult parseSearch(const QByteArray &json) {
         // 最后一次更新（详情页头卡上那句「5 天前」）。两家名字不同，各自那一栏见
         // parseCurseForgeSearch。读不到就是空串（界面那一截不显示）。
         hit.updatedIso = object.value(QStringLiteral("date_modified")).toString();
+        hit.clientSide = object.value(QStringLiteral("client_side")).toString();
+        hit.serverSide = object.value(QStringLiteral("server_side")).toString();
         hit.categories = stringList(object.value(QStringLiteral("categories")));
         hit.gameVersions = stringList(object.value(QStringLiteral("versions")));
         // 图标地址：只认我们那个域名（见 isUsableIconUrl），别的当"没给"——那时界面走
@@ -1221,6 +1223,9 @@ QList<Hit> parseProjects(const QByteArray &json) {
         // 更新时间这一栏在这一份响应里叫 `updated`（搜索那份叫 `date_modified`，
         // CurseForge 那边叫 `dateModified`）—— 三个名字，读到**同一栏**里去。
         hit.updatedIso = object.value(QStringLiteral("updated")).toString();
+        hit.clientSide = object.value(QStringLiteral("client_side")).toString();
+        hit.serverSide = object.value(QStringLiteral("server_side")).toString();
+        hit.body = object.value(QStringLiteral("body")).toString();
         hit.categories = stringList(object.value(QStringLiteral("categories")));
         hit.gameVersions = stringList(object.value(QStringLiteral("game_versions")));
         // 加载器：这一份自己有一栏（`loaders`），不像搜索那边要按 categories 现推
