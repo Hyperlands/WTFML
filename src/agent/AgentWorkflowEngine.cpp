@@ -261,9 +261,21 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
     if (m_workflow->planApproved() &&
         (stage == AgentWorkflowStage::Execute || stage == AgentWorkflowStage::Verify)) {
         const auto approved = m_workflow->planSteps();
-        const bool sameSteps = std::equal(steps.cbegin(), steps.cend(), approved.cbegin(), approved.cend(),
-            [](const AgentPlanStep &left, const AgentPlanStep &right) {
-                return left.tool == right.tool && left.arguments == right.arguments && left.verify == right.verify;
+        const auto combinedStepArguments = [](const AgentPlanStep &step) {
+            QJsonObject merged = step.arguments;
+            for (auto it = step.deferredArguments.constBegin();
+                 it != step.deferredArguments.constEnd(); ++it) {
+                merged.insert(it.key(), it.value());
+            }
+            return merged;
+        };
+        const bool sameSteps = std::equal(
+            steps.cbegin(), steps.cend(), approved.cbegin(), approved.cend(),
+            [&combinedStepArguments](const AgentPlanStep &left, const AgentPlanStep &right) {
+                return AgentToolRegistry::internalName(left.tool) ==
+                           AgentToolRegistry::internalName(right.tool) &&
+                       combinedStepArguments(left) == combinedStepArguments(right) &&
+                       left.verify == right.verify;
             });
         if (sameSteps) {
             AgentApprovalPolicy::Context policyContext;

@@ -1241,6 +1241,7 @@ AgentToolResult AgentModToolEngine::resolveSessionApproval(const QString &approv
 bool AgentModToolEngine::isPlatformJob(const Pending &pending) {
     switch (pending.job) {
     case Job::VersionList:
+    case Job::ProjectInfo:
     case Job::ResolveProject:
     case Job::ResolveSet:
         return true;

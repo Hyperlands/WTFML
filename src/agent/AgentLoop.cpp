@@ -343,6 +343,12 @@ void AgentLoop::start() {
     m_recentResults.clear();
     m_reusedToolRounds = 0;
     m_invokedToolThisRound = false;
+    m_consecutiveFailedRounds = 0;
+    m_noProgressRounds = 0;
+    m_hadOkThisRound = false;
+    m_hadFreshOkThisRound = false;
+    m_toolFailureStreak.clear();
+    m_trippedFailureTool.clear();
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
@@ -381,6 +387,12 @@ void AgentLoop::retry() {
     m_recentResults.clear();
     m_reusedToolRounds = 0;
     m_invokedToolThisRound = false;
+    m_consecutiveFailedRounds = 0;
+    m_noProgressRounds = 0;
+    m_hadOkThisRound = false;
+    m_hadFreshOkThisRound = false;
+    m_toolFailureStreak.clear();
+    m_trippedFailureTool.clear();
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
@@ -724,6 +736,10 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
         m_toolQueue = m_assistant.toolCalls;
         m_nextToolCall = 0;
         m_batchResults.clear();  // 新的一批：同参重复只在这一批里复用
+        m_invokedToolThisRound = false;
+        m_hadOkThisRound = false;
+        m_hadFreshOkThisRound = false;
+        m_trippedFailureTool.clear();
         // 上一批的合并卡不跨批生效：模型下一轮再问同一个，必须重新确认。
         m_batchApproved = false;
         m_batchCardCovers = false;
@@ -1215,12 +1231,44 @@ void AgentLoop::processToolCalls() {
     }
     m_toolQueue.clear();
     m_nextToolCall = 0;
-    m_reusedToolRounds = m_invokedToolThisRound ? 0 : m_reusedToolRounds + 1;
-    m_invokedToolThisRound = false;
+    const bool invokedFresh = std::exchange(m_invokedToolThisRound, false);
+    const bool hadOk = std::exchange(m_hadOkThisRound, false);
+    const bool hadFreshOk = std::exchange(m_hadFreshOkThisRound, false);
+    const QString trippedTool = std::exchange(m_trippedFailureTool, {});
+
+    m_reusedToolRounds = invokedFresh ? 0 : m_reusedToolRounds + 1;
+    m_consecutiveFailedRounds = hadOk ? 0 : m_consecutiveFailedRounds + 1;
+    m_noProgressRounds = hadFreshOk ? 0 : m_noProgressRounds + 1;
+
     if (m_reusedToolRounds >= kRepeatReuseWindow) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::ToolError;
         error.message = tr("智能体因重复调用已停止。可基于现有结果继续提问。");
+        startClosingRound(error);
+        return;
+    }
+    if (m_consecutiveFailedRounds >= kMaxConsecutiveFailedRounds) {
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::ToolError;
+        error.message = tr("工具连续 %1 轮全部调用失败，已停止重试。可基于现有结果继续提问。")
+                            .arg(m_consecutiveFailedRounds);
+        startClosingRound(error);
+        return;
+    }
+    if (!trippedTool.isEmpty()) {
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::ToolError;
+        error.message = tr("工具 %1 连续失败 %2 次，已停止重试。可基于现有结果继续提问。")
+                            .arg(trippedTool)
+                            .arg(m_toolFailureStreak.value(trippedTool));
+        startClosingRound(error);
+        return;
+    }
+    if (m_noProgressRounds >= kMaxNoProgressRounds) {
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::ToolError;
+        error.message = tr("智能体连续 %1 轮未获得新的有效工具结果，已停止重试。可基于现有结果继续提问。")
+                            .arg(m_noProgressRounds);
         startClosingRound(error);
         return;
     }
@@ -1238,7 +1286,29 @@ void AgentLoop::processToolCalls() {
 
 void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolResult &result,
                                   bool recordForReuse) {
-    if (!result.data.value(QStringLiteral("reusedRepeat")).toBool()) m_invokedToolThisRound = true;
+    const QString internalToolName = AgentToolRegistry::internalName(call.name);
+    const bool reusedResult =
+        result.data.value(QStringLiteral("reusedRepeat")).toBool() ||
+        result.data.value(QStringLiteral("reusedEvidence")).toBool();
+    if (!reusedResult) m_invokedToolThisRound = true;
+    const bool okResult = result.status == AgentToolResult::Status::Ok;
+    if (okResult) {
+        m_hadOkThisRound = true;
+        if (!reusedResult) m_hadFreshOkThisRound = true;
+    }
+    if (okResult) {
+        if (!reusedResult) {
+            m_toolFailureStreak.remove(internalToolName);
+            if (!canReuseResult(call)) m_toolFailureStreak.clear();
+        }
+    } else if (!reusedResult && result.error.kind != Agent::ErrorKind::Cancelled) {
+        // 同批去重复用的失败不重复累计，只有真实失败才推进连续失败计数（保留 #290 语义）。
+        const int streak = m_toolFailureStreak.value(internalToolName, 0) + 1;
+        m_toolFailureStreak.insert(internalToolName, streak);
+        if (streak >= kMaxSameToolFailures && m_trippedFailureTool.isEmpty()) {
+            m_trippedFailureTool = internalToolName;
+        }
+    }
     Agent::Message toolMessage;
     toolMessage.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     toolMessage.role = Agent::Role::Tool;
@@ -1262,7 +1332,6 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
     const int cap = toolResultTokenCap(m_config.profile.contextWindow,
                                        qMin(m_config.profile.maxOutput, outputHardCap()),
                                        estimateCalibration());
-    const QString internalToolName = AgentToolRegistry::internalName(call.name);
     const bool isArtifactRead =
         internalToolName == QStringLiteral("artifact.read") ||
         internalToolName == QStringLiteral("artifact.search");
@@ -1320,7 +1389,10 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
     m_history.append(toolMessage);
     m_sessionToolCalls += 1;
     // 复用来的那一份不再写回两张表：否则下次复用会拿带着「已复用」前缀的摘要再叠一层（#294-1）。
-    if (recordForReuse && canReuseResult(call)) {
+    // 接了执行控制器（allowsResultReuse() == false）时不再在 Loop 侧重复维护第二份缓存。
+    const bool loopCachesReuse =
+        m_toolEngine != nullptr && m_toolEngine->allowsResultReuse(call);
+    if (recordForReuse && canReuseResult(call) && loopCachesReuse) {
         m_batchResults.insert(callSignature(call), result);
         m_recentResults.append({callSignature(call), result});
         while (m_recentResults.size() > kRepeatReuseWindow) m_recentResults.removeFirst();

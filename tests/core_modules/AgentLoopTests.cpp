@@ -2821,5 +2821,194 @@ void runAgentLoopTests() {
                   .arg(engine.invokeCount)
                   .arg(badToolContent));
     }
+
+    // ---------- P2：reusedEvidence / 连续失败 / 同工具连续失败 / 混合无进展熔断 & 双层缓存收敛 ----------
+    {
+        class ScriptedP2Engine : public AgentToolEngine {
+        public:
+            enum class Mode { ReusedEvidence, AlwaysFail, MixedNoProgress, WriteFailListOk, CountOnlyOk };
+            explicit ScriptedP2Engine(Mode m) : mode(m) {}
+            QJsonArray schemas() const override { return {}; }
+            AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
+            void cancelPending() override {}
+            bool handles(const QString &) const override { return true; }
+            bool allowsResultReuse(const Agent::ToolCall &) const override { return allowReuse; }
+            AgentToolResult invoke(const Agent::ToolCall &call) override {
+                ++invokeCount;
+                AgentToolResult r;
+                const QString internal = AgentToolRegistry::internalName(call.name);
+                switch (mode) {
+                case Mode::ReusedEvidence:
+                    r.status = AgentToolResult::Status::Ok;
+                    r.summary = QStringLiteral("证据仍有效");
+                    r.data = QJsonObject{{QStringLiteral("reusedEvidence"), true}};
+                    return r;
+                case Mode::AlwaysFail:
+                    r.status = AgentToolResult::Status::Error;
+                    r.summary = QStringLiteral("模拟工具失败");
+                    r.error.kind = Agent::ErrorKind::ToolError;
+                    r.error.message = r.summary;
+                    return r;
+                case Mode::MixedNoProgress:
+                    if (internal == QStringLiteral("diagnostics.crashSnapshot")) {
+                        r.status = AgentToolResult::Status::Ok;
+                        r.summary = QStringLiteral("证据仍有效");
+                        r.data = QJsonObject{{QStringLiteral("reusedEvidence"), true}};
+                    } else {
+                        r.status = AgentToolResult::Status::Error;
+                        r.summary = QStringLiteral("其他工具失败");
+                        r.error.kind = Agent::ErrorKind::ToolError;
+                        r.error.message = r.summary;
+                    }
+                    return r;
+                case Mode::WriteFailListOk:
+                    if (internal == QStringLiteral("fs.list")) {
+                        r.status = AgentToolResult::Status::Ok;
+                        r.summary = QStringLiteral("列表成功");
+                    } else {
+                        r.status = AgentToolResult::Status::Error;
+                        r.summary = QStringLiteral("写入失败");
+                        r.error.kind = Agent::ErrorKind::ToolError;
+                        r.error.message = r.summary;
+                    }
+                    return r;
+                case Mode::CountOnlyOk:
+                    r.status = AgentToolResult::Status::Ok;
+                    r.summary = QStringLiteral("新鲜结果");
+                    return r;
+                }
+                return r;
+            }
+            Mode mode;
+            bool allowReuse = false;
+            int invokeCount = 0;
+        };
+
+        auto runScenario = [](ScriptedP2Engine &engine,
+                              const QList<QList<Agent::ToolCall>> &rounds,
+                              QString *failureText) {
+            FakeModelClient client;
+            client.scriptedRounds = rounds;
+            AgentLoop loop(&client);
+            loop.setToolEngine(&engine);
+            AgentLoop::Config config;
+            config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+            config.profile.model = QStringLiteral("m");
+            config.profile.contextWindow = 8192;
+            config.profile.maxOutput = 1024;
+            config.apiKey = QStringLiteral("k");
+            loop.setConfig(config);
+            loop.setRetryDelaysForTest({0, 0});
+            QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
+                             [failureText](const Agent::Error &err) { *failureText = err.message; });
+            Agent::Message user;
+            user.id = QStringLiteral("u-p2");
+            user.role = Agent::Role::User;
+            user.content = QStringLiteral("p2 test");
+            loop.setHistory({user});
+            loop.start();
+            return waitFor([&] {
+                return loop.state() == AgentLoop::State::Completed ||
+                       loop.state() == AgentLoop::State::Failed;
+            });
+        };
+
+        // 1. reusedEvidence 连续 3 轮触发重复调用收尾轮。
+        {
+            ScriptedP2Engine engine(ScriptedP2Engine::Mode::ReusedEvidence);
+            QList<QList<Agent::ToolCall>> rounds;
+            for (int i = 0; i < 6; ++i) {
+                rounds.append({Agent::ToolCall{QStringLiteral("ev-%1").arg(i),
+                                               QStringLiteral("diagnostics.crashSnapshot"),
+                                               QJsonObject{}}});
+            }
+            QString err;
+            const bool done = runScenario(engine, rounds, &err);
+            check(done && engine.invokeCount == AgentLoop::kRepeatReuseWindow &&
+                      err.contains(QStringLiteral("重复调用")),
+                  "P2：reusedEvidence 连续 3 轮触发重复调用熔断",
+                  QStringLiteral("invokes=%1 err=%2").arg(engine.invokeCount).arg(err));
+        }
+
+        // 2. 不同参数连续 4 轮全部失败触发连续失败熔断。
+        {
+            ScriptedP2Engine engine(ScriptedP2Engine::Mode::AlwaysFail);
+            QList<QList<Agent::ToolCall>> rounds;
+            for (int i = 0; i < 7; ++i) {
+                rounds.append({Agent::ToolCall{QStringLiteral("fl-%1").arg(i),
+                                               QStringLiteral("logs.search"),
+                                               QJsonObject{{QStringLiteral("query"),
+                                                            QStringLiteral("q-%1").arg(i)}}}});
+            }
+            QString err;
+            const bool done = runScenario(engine, rounds, &err);
+            check(done && engine.invokeCount == AgentLoop::kMaxConsecutiveFailedRounds &&
+                      err.contains(QStringLiteral("全部调用失败")),
+                  "P2：连续 4 轮全部调用失败触发熔断",
+                  QStringLiteral("invokes=%1 err=%2").arg(engine.invokeCount).arg(err));
+        }
+
+        // 3. A 成功 + B（同一工具）失败交替 4 轮触发同工具连续失败熔断。
+        {
+            ScriptedP2Engine engine(ScriptedP2Engine::Mode::WriteFailListOk);
+            QList<QList<Agent::ToolCall>> rounds;
+            for (int i = 0; i < 7; ++i) {
+                rounds.append({
+                    Agent::ToolCall{QStringLiteral("ok-%1").arg(i), QStringLiteral("fs.list"),
+                                    QJsonObject{{QStringLiteral("path"), QStringLiteral("d-%1").arg(i)}}},
+                    Agent::ToolCall{QStringLiteral("wf-%1").arg(i), QStringLiteral("fs.write"),
+                                    QJsonObject{{QStringLiteral("path"), QStringLiteral("config/%1.toml").arg(i)},
+                                                {QStringLiteral("content"), QStringLiteral("x")}}}});
+            }
+            QString err;
+            const bool done = runScenario(engine, rounds, &err);
+            check(done && engine.invokeCount == AgentLoop::kMaxSameToolFailures * 2 &&
+                      err.contains(QStringLiteral("fs.write")) &&
+                      err.contains(QStringLiteral("连续失败")),
+                  "P2：A/B 交替时同工具连续失败 4 次触发熔断",
+                  QStringLiteral("invokes=%1 err=%2").arg(engine.invokeCount).arg(err));
+        }
+
+        // 4. reusedEvidence Ok + 不同工具轮流失败，连续 4 轮无新鲜 Ok 触发无进展熔断。
+        {
+            ScriptedP2Engine engine(ScriptedP2Engine::Mode::MixedNoProgress);
+            const QStringList failingTools{QStringLiteral("logs.search"),
+                                           QStringLiteral("logs.tail"),
+                                           QStringLiteral("mods.list"),
+                                           QStringLiteral("instance.integrity"),
+                                           QStringLiteral("instance.classpath")};
+            QList<QList<Agent::ToolCall>> rounds;
+            for (int i = 0; i < failingTools.size(); ++i) {
+                rounds.append({
+                    Agent::ToolCall{QStringLiteral("m-ev-%1").arg(i),
+                                    QStringLiteral("diagnostics.crashSnapshot"), QJsonObject{}},
+                    Agent::ToolCall{QStringLiteral("m-fl-%1").arg(i), failingTools.at(i),
+                                    QJsonObject{}}});
+            }
+            QString err;
+            const bool done = runScenario(engine, rounds, &err);
+            check(done && engine.invokeCount == AgentLoop::kMaxNoProgressRounds * 2 &&
+                      err.contains(QStringLiteral("未获得新的有效工具结果")),
+                  "P2：复用 Ok + 轮流失败连续 4 轮触发无进展熔断",
+                  QStringLiteral("invokes=%1 err=%2").arg(engine.invokeCount).arg(err));
+        }
+
+        // 5. allowsResultReuse() == false 时，AgentLoop 不在 Loop 侧维护第二份缓存，全部交由引擎。
+        {
+            ScriptedP2Engine engine(ScriptedP2Engine::Mode::CountOnlyOk);
+            engine.allowReuse = false;
+            QList<QList<Agent::ToolCall>> rounds;
+            rounds.append({
+                Agent::ToolCall{QStringLiteral("nr-1"), QStringLiteral("fs.list"),
+                                QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}},
+                Agent::ToolCall{QStringLiteral("nr-2"), QStringLiteral("fs.list"),
+                                QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}}});
+            QString err;
+            const bool done = runScenario(engine, rounds, &err);
+            check(done && engine.invokeCount == 2 && err.isEmpty(),
+                  "P2：引擎 allowsResultReuse()==false 时 Loop 不重复缓存同参只读调用",
+                  QStringLiteral("invokes=%1 err=%2").arg(engine.invokeCount).arg(err));
+        }
+    }
 }
 

@@ -327,4 +327,42 @@ void runAgentProviderAdapterTests() {
                   snapshot.messageHashes != other.messageHashes,
               "#389 附件：带图的快照哈希稳定且对图片内容敏感");
     }
+
+    // ---------- P2：回传历史中的工具名强制归一化为 wireName ----------
+    {
+        Agent::Message assistantCalls;
+        assistantCalls.role = Agent::Role::Assistant;
+        assistantCalls.toolCalls = {
+            {QStringLiteral("c-1"), QStringLiteral("fs.read"),
+             QJsonObject{{QStringLiteral("path"), QStringLiteral("a.toml")}}},
+            {QStringLiteral("c-2"), QStringLiteral("mcp__srv__op"), QJsonObject{}}};
+        Agent::Message toolMsg1;
+        toolMsg1.role = Agent::Role::Tool;
+        toolMsg1.toolCallId = QStringLiteral("c-1");
+        toolMsg1.toolName = QStringLiteral("mods.setEnabled");
+        toolMsg1.content = QStringLiteral("{\"ok\":true}");
+        Agent::Message toolMsg2;
+        toolMsg2.role = Agent::Role::Tool;
+        toolMsg2.toolCallId = QStringLiteral("c-2");
+        toolMsg2.toolName = QStringLiteral("mcp__srv__op");
+        toolMsg2.content = QStringLiteral("{\"ok\":true}");
+        const QJsonArray built = AgentProviderAdapters::buildMessages(
+            profile, {assistantCalls, toolMsg1, toolMsg2}, QStringLiteral("sys"));
+        const QJsonArray wireCalls =
+            built.at(1).toObject().value(QStringLiteral("tool_calls")).toArray();
+        const QString callName1 = wireCalls.at(0).toObject()
+                                      .value(QStringLiteral("function")).toObject()
+                                      .value(QStringLiteral("name")).toString();
+        const QString callName2 = wireCalls.at(1).toObject()
+                                      .value(QStringLiteral("function")).toObject()
+                                      .value(QStringLiteral("name")).toString();
+        const QString toolName1 = built.at(2).toObject().value(QStringLiteral("name")).toString();
+        const QString toolName2 = built.at(3).toObject().value(QStringLiteral("name")).toString();
+        check(callName1 == QStringLiteral("fs_read") &&
+                  callName2 == QStringLiteral("mcp__srv__op") &&
+                  toolName1 == QStringLiteral("mods_setEnabled") &&
+                  toolName2 == QStringLiteral("mcp__srv__op"),
+              "P2：buildMessages 回传历史工具名归一化为下划线 wireName",
+              QStringLiteral("%1,%2,%3,%4").arg(callName1, callName2, toolName1, toolName2));
+    }
 }
