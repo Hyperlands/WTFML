@@ -7,6 +7,7 @@
 
 #include "Theme.hpp"
 
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
@@ -40,6 +41,39 @@ struct HtmlImages {
     int unreadable = 0;
 };
 
+QString unescapeHtmlAttr(QString value) {
+    value.replace(QLatin1String("&quot;"), QLatin1String("\""));
+    value.replace(QLatin1String("&#39;"), QLatin1String("'"));
+    value.replace(QLatin1String("&apos;"), QLatin1String("'"));
+    value.replace(QLatin1String("&lt;"), QLatin1String("<"));
+    value.replace(QLatin1String("&gt;"), QLatin1String(">"));
+    value.replace(QLatin1String("&amp;"), QLatin1String("&"));
+    return value;
+}
+
+QString localFileFromHtmlSrc(const QString &raw) {
+    const QString src = unescapeHtmlAttr(raw.trimmed());
+    if (src.isEmpty()) return {};
+    if (src.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
+        QString normalized = src;
+        normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        static const QRegularExpression twoSlashDrive(
+            QStringLiteral("^file://([A-Za-z]:/.*)$"), QRegularExpression::CaseInsensitiveOption);
+        const QRegularExpressionMatch driveMatch = twoSlashDrive.match(normalized);
+        if (driveMatch.hasMatch()) {
+            normalized = QStringLiteral("file:///") + driveMatch.captured(1);
+        }
+        const QUrl url(normalized);
+        return url.isLocalFile() ? url.toLocalFile() : QString();
+    }
+    static const QRegularExpression drivePath(QStringLiteral("^[A-Za-z]:[/\\\\]"));
+    static const QRegularExpression uncPath(QStringLiteral("^\\\\\\\\[^\\\\]+\\\\[^\\\\]+"));
+    if (drivePath.match(src).hasMatch() || uncPath.match(src).hasMatch()) {
+        return QDir::fromNativeSeparators(src);
+    }
+    return {};
+}
+
 HtmlImages collectHtmlImages(const QString &html) {
     HtmlImages result;
     const QRegularExpression pattern = imgSrcPattern();
@@ -63,8 +97,7 @@ HtmlImages collectHtmlImages(const QString &html) {
             result.images.append(image);
             continue;
         }
-        const QUrl url(src);
-        const QString path = url.isLocalFile() ? url.toLocalFile() : QString();
+        const QString path = localFileFromHtmlSrc(src);
         if (path.isEmpty()) {
             ++result.unreadable;
             continue;
@@ -118,9 +151,49 @@ void AgentComposer::inputMethodEvent(QInputMethodEvent *event) {
     QPlainTextEdit::inputMethodEvent(event);
 }
 
+bool AgentComposer::canInsertFromMimeData(const QMimeData *source) const {
+    if (source != nullptr &&
+        (source->hasImage() || source->hasHtml() || !localFilePaths(source).isEmpty())) {
+        return true;
+    }
+    return QPlainTextEdit::canInsertFromMimeData(source);
+}
+
 void AgentComposer::insertFromMimeData(const QMimeData *source) {
     if (source == nullptr) return;
-    // 判定顺序别抢掉正常粘贴：图片 → HTML 里的图 → 本地文件 → 过长文本 → 其余照旧插进输入框。
+    const auto emitHtmlImages = [this](const HtmlImages &html) {
+        if (html.unreadable > 0) {
+            emit noticeRequested(
+                tr("剪贴板里有图片来自网页，读不到。请把图片存成文件后拖进来，或用截图工具复制。"));
+        }
+        if (!html.images.isEmpty()) {
+            QList<AgentView::PendingAttachment> attachments;
+            for (int i = 0; i < html.images.size(); ++i) {
+                AgentView::PendingAttachment attachment;
+                attachment.name = html.images.size() > 1
+                                      ? QStringLiteral("%1 %2").arg(tr("粘贴的图片")).arg(i + 1)
+                                      : tr("粘贴的图片");
+                attachment.image = html.images.at(i);
+                attachments.append(attachment);
+            }
+            emit attachmentsProvided(attachments);
+        }
+        if (!html.paths.isEmpty()) emit filesProvided(html.paths);
+    };
+
+    // 判定顺序：多本地文件 → 多图 HTML → 单图位图 → 其余 HTML → 单本地文件 → 过长文本 → 普通文本。
+    // 浏览器复制单张网络图时常同时带 CF_DIB 与远程 <img src>，单图位图优先可避免误报读不到。
+    const QStringList paths = localFilePaths(source);
+    if (paths.size() > 1) {
+        emit filesProvided(paths);
+        return;
+    }
+    const bool hasHtml = source->hasHtml();
+    const HtmlImages html = hasHtml ? collectHtmlImages(source->html()) : HtmlImages{};
+    if (hasHtml && html.images.size() + html.paths.size() > 1) {
+        emitHtmlImages(html);
+        return;
+    }
     if (source->hasImage()) {
         const QImage image = source->imageData().value<QImage>();
         if (!image.isNull()) {
@@ -131,33 +204,17 @@ void AgentComposer::insertFromMimeData(const QMimeData *source) {
             return;
         }
     }
-    // 多张图片的剪贴板（浏览器 / Office）给的是 HTML：一张都拿不到 `hasImage()`，图在 <img src> 里。
-    if (source->hasHtml()) {
-        const HtmlImages html = collectHtmlImages(source->html());
-        // 读不到的图（网页上的远程地址）说一声；读得到就只留附件，文本不插进输入框。
+    if (hasHtml) {
+        if (!html.images.isEmpty() || !html.paths.isEmpty()) {
+            emitHtmlImages(html);
+            return;
+        }
+        // 一张都读不到：给提示，文本照旧处理，别把人家一并复制的文字吞掉。
         if (html.unreadable > 0) {
             emit noticeRequested(
                 tr("剪贴板里有图片来自网页，读不到。请把图片存成文件后拖进来，或用截图工具复制。"));
         }
-        if (!html.images.isEmpty() || !html.paths.isEmpty()) {
-            if (!html.images.isEmpty()) {
-                QList<AgentView::PendingAttachment> attachments;
-                for (int i = 0; i < html.images.size(); ++i) {
-                    AgentView::PendingAttachment attachment;
-                    attachment.name = html.images.size() > 1
-                                          ? QStringLiteral("%1 %2").arg(tr("粘贴的图片")).arg(i + 1)
-                                          : tr("粘贴的图片");
-                    attachment.image = html.images.at(i);
-                    attachments.append(attachment);
-                }
-                emit attachmentsProvided(attachments);
-            }
-            if (!html.paths.isEmpty()) emit filesProvided(html.paths);
-            return;
-        }
-        // 一张都读不到：文本照旧处理，别把人家一并复制的文字吞掉。
     }
-    const QStringList paths = localFilePaths(source);
     if (!paths.isEmpty()) {
         emit filesProvided(paths);
         return;

@@ -66,8 +66,9 @@ AgentView::Message messageFor(bool user, const QString &text, AgentView::Message
     return message;
 }
 
-/// `insertFromMimeData` 是 protected：验证工程经派生类取它，不碰 Qt 私有头。
+/// `canInsertFromMimeData` / `insertFromMimeData` 是 protected：验证工程经派生类取它，不碰 Qt 私有头。
 struct ComposerProbe : AgentComposer {
+    using AgentComposer::canInsertFromMimeData;
     using AgentComposer::insertFromMimeData;
 };
 }  // namespace
@@ -290,6 +291,8 @@ int UiAgentCheck() {
         pasted.fill(QColor(20, 120, 200));
         QMimeData imageMime;
         imageMime.setImageData(pasted);
+        check(probe.canInsertFromMimeData(&imageMime),
+              "#389 输入框：只含图片的剪贴板允许粘贴");
         probe.insertFromMimeData(&imageMime);
         check(provided == 1 && !got.isEmpty() && !got.constFirst().image.isNull() &&
                   probe.toPlainText().isEmpty(),
@@ -397,6 +400,54 @@ int UiAgentCheck() {
         check(htmlAttachments == 0 && htmlNotices.isEmpty() && probe.toPlainText().isEmpty(),
               "#389 输入框：只带空白的文本不插进输入框");
 
+        resetHtml();
+        QMimeData winLocalHtml;
+        winLocalHtml.setHtml(QStringLiteral(
+            "<img src=\"file:///C:\\tmp\\a.png\">"
+            "<img src=\"file://C:/tmp/b.png\">"
+            "<img src=\"C:\\tmp\\c.png\">"
+            "<img src=\"file:///C:/tmp/a&amp;b.png\">"));
+        probe.insertFromMimeData(&winLocalHtml);
+        check(htmlAttachments == 0 && htmlNotices.isEmpty() && htmlPaths.size() == 4 &&
+                  htmlPaths.at(0) == QStringLiteral("C:/tmp/a.png") &&
+                  htmlPaths.at(1) == QStringLiteral("C:/tmp/b.png") &&
+                  htmlPaths.at(2) == QStringLiteral("C:/tmp/c.png") &&
+                  htmlPaths.at(3) == QStringLiteral("C:/tmp/a&b.png"),
+              "#389 输入框：HTML 里的反斜杠、双斜杠盘符、裸路径与 HTML 实体本地图片全部识别",
+              htmlPaths.join(QStringLiteral(" | ")));
+
+        resetHtml();
+        QMimeData imageAndMultiHtml;
+        imageAndMultiHtml.setImageData(pasted);
+        imageAndMultiHtml.setHtml(
+            QStringLiteral("<img src=\"%1\"><img src=\"%2\">").arg(dataUri, dataUri));
+        probe.insertFromMimeData(&imageAndMultiHtml);
+        check(htmlAttachments == 2 && htmlImageCount == 2 && htmlNotices.isEmpty() &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：同时带单张位图与多张 data: HTML 图时收下全部 HTML 图");
+
+        resetHtml();
+        QMimeData imageAndMultiFiles;
+        imageAndMultiFiles.setImageData(pasted);
+        imageAndMultiFiles.setUrls(
+            {QUrl::fromLocalFile(QDir::temp().filePath(QStringLiteral("one.png"))),
+             QUrl::fromLocalFile(QDir::temp().filePath(QStringLiteral("two.png")))});
+        probe.insertFromMimeData(&imageAndMultiFiles);
+        check(htmlAttachments == 0 && htmlPaths.size() == 2 &&
+                  htmlPaths.constFirst().endsWith(QStringLiteral("one.png")) &&
+                  htmlPaths.constLast().endsWith(QStringLiteral("two.png")) &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：同时带单张位图与多个本地文件时发出全部路径");
+
+        resetHtml();
+        QMimeData imageAndRemoteHtml;
+        imageAndRemoteHtml.setImageData(pasted);
+        imageAndRemoteHtml.setHtml(QStringLiteral("<img src=\"https://example.com/single.png\">"));
+        probe.insertFromMimeData(&imageAndRemoteHtml);
+        check(htmlAttachments == 1 && htmlImageCount == 1 && htmlNotices.isEmpty() &&
+                  probe.toPlainText().isEmpty(),
+              "#389 输入框：同时带单张位图与单个远程 HTML 图时收下位图且不误报提示");
+
         // 页面那一侧：附件条、发送按钮与删除。
         page->composer()->clear();
         page->clearPendingAttachments();
@@ -449,6 +500,98 @@ int UiAgentCheck() {
         }
         check(card != nullptr && distinctColors >= 2, "#389 附件条：文本附件的卡片画出图标",
               QStringLiteral("卡片内圈颜色数 %1").arg(distinctColors));
+        page->clearPendingAttachments();
+        QApplication::processEvents();
+
+        // 附件条已经可见时再追加第二张图、以及删掉多张里的第一张：`m_host` 不能塌成 0×0 变空白。
+        QImage blue(320, 240, QImage::Format_RGB32);
+        blue.fill(QColor(20, 120, 200));
+        QImage orange(320, 240, QImage::Format_RGB32);
+        orange.fill(QColor(220, 120, 20));
+        AgentView::PendingAttachment pendingBlue;
+        pendingBlue.name = QStringLiteral("blue.png");
+        pendingBlue.image = blue;
+        AgentView::PendingAttachment pendingOrange;
+        pendingOrange.name = QStringLiteral("orange.png");
+        pendingOrange.image = orange;
+
+        const auto closeColor = [](const QColor &actual, const QColor &expected) {
+            return qAbs(actual.red() - expected.red()) <= 20 &&
+                   qAbs(actual.green() - expected.green()) <= 20 &&
+                   qAbs(actual.blue() - expected.blue()) <= 20;
+        };
+        const auto visiblePreviews = [strip] {
+            QList<QLabel *> result;
+            if (strip == nullptr) return result;
+            for (QLabel *label :
+                 strip->findChildren<QLabel *>(QStringLiteral("agentAttachmentPreview"))) {
+                if (label->isVisible()) result.append(label);
+            }
+            return result;
+        };
+        const auto sampleCenter = [strip](QLabel *label) {
+            if (strip == nullptr || label == nullptr) return QColor();
+            const QImage shot = strip->grab().toImage();
+            const QPoint center = label->mapTo(strip, label->rect().center());
+            const QPoint px = (center.toPointF() * shot.devicePixelRatio()).toPoint();
+            return shot.rect().contains(px) ? shot.pixelColor(px) : QColor();
+        };
+
+        page->addPendingAttachments({pendingBlue});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 1,
+              "#389 附件条：先加入第一张图片后附件条可见");
+
+        page->addPendingAttachments({pendingOrange});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QWidget *stripHost =
+            strip != nullptr ? strip->findChild<QWidget *>(QStringLiteral("agentAttachmentHost"))
+                             : nullptr;
+        QList<QLabel *> twoPreviews = visiblePreviews();
+        const QColor firstSample = twoPreviews.size() >= 1 ? sampleCenter(twoPreviews.at(0)) : QColor();
+        const QColor secondSample = twoPreviews.size() >= 2 ? sampleCenter(twoPreviews.at(1)) : QColor();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 2 &&
+                  stripHost != nullptr && stripHost->width() >= 120 && stripHost->height() >= 64 &&
+                  twoPreviews.size() == 2 &&
+                  closeColor(firstSample, QColor(20, 120, 200)) &&
+                  closeColor(secondSample, QColor(220, 120, 20)),
+              "#389 附件条：可见状态下追加第二张图片，宿主不塌缩且两张缩略图都画出来",
+              QStringLiteral("host=%1x%2 previews=%3 c1=%4 c2=%5")
+                  .arg(stripHost != nullptr ? stripHost->width() : -1)
+                  .arg(stripHost != nullptr ? stripHost->height() : -1)
+                  .arg(twoPreviews.size())
+                  .arg(firstSample.name(), secondSample.name()));
+
+        const auto removeButtons =
+            strip != nullptr ? strip->findChildren<QPushButton *>(QStringLiteral("agentAttachmentRemove"))
+                             : QList<QPushButton *>{};
+        QPushButton *firstRemove = nullptr;
+        for (QPushButton *button : removeButtons) {
+            if (button->isVisible()) {
+                firstRemove = button;
+                break;
+            }
+        }
+        if (firstRemove != nullptr) firstRemove->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        stripHost = strip != nullptr ? strip->findChild<QWidget *>(QStringLiteral("agentAttachmentHost"))
+                                     : nullptr;
+        QList<QLabel *> onePreview = visiblePreviews();
+        const QColor remainingSample =
+            onePreview.size() == 1 ? sampleCenter(onePreview.at(0)) : QColor();
+        check(strip != nullptr && strip->isVisible() && strip->count() == 1 &&
+                  stripHost != nullptr && stripHost->width() >= 60 && stripHost->height() >= 64 &&
+                  onePreview.size() == 1 && closeColor(remainingSample, QColor(220, 120, 20)),
+              "#389 附件条：删掉第一张后仍剩一张，宿主不塌缩且剩余缩略图可见",
+              QStringLiteral("host=%1x%2 previews=%3 c=%4")
+                  .arg(stripHost != nullptr ? stripHost->width() : -1)
+                  .arg(stripHost != nullptr ? stripHost->height() : -1)
+                  .arg(onePreview.size())
+                  .arg(remainingSample.name()));
+
         page->clearPendingAttachments();
         QApplication::processEvents();
     }
