@@ -34,6 +34,7 @@ QJsonObject AgentWorkspaceRecord::toJson() const {
         {QStringLiteral("schema"), 1},
         {QStringLiteral("id"), id},
         {QStringLiteral("sourceInstanceId"), sourceInstanceId},
+        {QStringLiteral("sessionId"), sessionId},
         {QStringLiteral("versionId"), versionId},
         {QStringLiteral("rootPath"), rootPath},
         {QStringLiteral("status"), status},
@@ -46,6 +47,7 @@ AgentWorkspaceRecord AgentWorkspaceRecord::fromJson(const QJsonObject &object) {
     AgentWorkspaceRecord record;
     record.id = object.value(QStringLiteral("id")).toString();
     record.sourceInstanceId = object.value(QStringLiteral("sourceInstanceId")).toString();
+    record.sessionId = object.value(QStringLiteral("sessionId")).toString();
     record.versionId = object.value(QStringLiteral("versionId")).toString();
     record.rootPath = object.value(QStringLiteral("rootPath")).toString();
     record.status = object.value(QStringLiteral("status")).toString();

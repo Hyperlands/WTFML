@@ -59,6 +59,7 @@ struct ExtraFile {
 struct Record {
     QString id;              ///< `loader-<uuid>`
     QString instanceId;
+    QString sessionId;       ///< 归属智能体会话；删会话时一并清理
     /// 被保护的文件，相对游戏根（`versions/<id>/<解析到的 json 名>`），写进清单时**不带**盘符。
     QString relativeJsonPath;
     QString oldSha256;       ///< 改动前那份的 sha256（空 = 当时文件不存在）
@@ -84,14 +85,16 @@ QString transactionsRoot();
 /// @return 成功即表示"快照已落盘、哈希已核对"；此后才允许动真实文件。
 bool prepare(const QString &instanceId, const QString &relativeJsonPath,
              const QByteArray &originalBytes, bool existed, const QString &oldLoaderId,
-             const QString &newLoaderId, Record *recordOut, QString *problem);
+             const QString &newLoaderId, Record *recordOut, QString *problem,
+             const QString &sessionId = QString());
 
 /// 同上，但额外把 @p extraFiles 里那几份（`wtfml.meta`、客户端 jar）的 pre-image 一并落盘。
 /// 每一份都**回读核对哈希之后**才算成功；任何一份对不上就整条记录删掉、一行都不改。
 bool prepare(const QString &instanceId, const QString &relativeJsonPath,
              const QByteArray &originalBytes, bool existed,
              const QList<FilePreImage> &extraFiles, const QString &oldLoaderId,
-             const QString &newLoaderId, Record *recordOut, QString *problem);
+             const QString &newLoaderId, Record *recordOut, QString *problem,
+             const QString &sessionId = QString());
 
 /// 把记录里的快照写回文件（原子写）。**幂等**：目标内容已经一致时不算失败。
 /// @param alreadyMatchesOut 目标本来就一致（什么都没做）。

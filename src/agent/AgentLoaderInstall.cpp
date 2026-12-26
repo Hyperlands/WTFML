@@ -102,6 +102,7 @@ QJsonObject Record::toJson() const {
     return QJsonObject{{QStringLiteral("schema"), 1},
                        {QStringLiteral("id"), id},
                        {QStringLiteral("instanceId"), instanceId},
+                       {QStringLiteral("sessionId"), sessionId},
                        {QStringLiteral("loaderKind"), loaderKind},
                        {QStringLiteral("loaderVersion"), loaderVersion},
                        {QStringLiteral("minecraftVersion"), minecraftVersion},
@@ -117,6 +118,7 @@ Record Record::fromJson(const QJsonObject &object) {
     Record record;
     record.id = object.value(QStringLiteral("id")).toString();
     record.instanceId = object.value(QStringLiteral("instanceId")).toString();
+    record.sessionId = object.value(QStringLiteral("sessionId")).toString();
     record.loaderKind = object.value(QStringLiteral("loaderKind")).toString();
     record.loaderVersion = object.value(QStringLiteral("loaderVersion")).toString();
     record.minecraftVersion = object.value(QStringLiteral("minecraftVersion")).toString();
@@ -132,7 +134,8 @@ Record Record::fromJson(const QJsonObject &object) {
 
 bool prepare(const QString &instanceId, const QString &loaderKind, const QString &loaderVersion,
              const QString &minecraftVersion, const QString &targetVersionId,
-             const QStringList &plannedFiles, Record *recordOut, QString *problem) {
+             const QStringList &plannedFiles, Record *recordOut, QString *problem,
+             const QString &sessionId) {
     if (loaderKind.trimmed().isEmpty() || loaderVersion.trimmed().isEmpty() ||
         minecraftVersion.trimmed().isEmpty()) {
         if (problem != nullptr) {
@@ -145,6 +148,7 @@ bool prepare(const QString &instanceId, const QString &loaderKind, const QString
     record.id = QStringLiteral("install-") +
                 QUuid::createUuid().toString(QUuid::WithoutBraces);
     record.instanceId = instanceId;
+    record.sessionId = sessionId;
     record.loaderKind = loaderKind.trimmed().toLower();
     record.loaderVersion = loaderVersion.trimmed();
     record.minecraftVersion = minecraftVersion.trimmed();

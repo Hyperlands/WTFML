@@ -1014,6 +1014,41 @@ int UiAgentCheck() {
                 QApplication::processEvents();
             }
 
+            // 折叠态思考过程字数按渲染后的纯文本计算：去掉 Markdown 标记、换行及 UTF-16 代理对重复计数。
+            {
+                AgentView::Message mdReasoning;
+                mdReasoning.id = QStringLiteral("reasoning-count-msg");
+                mdReasoning.reasoning = QStringLiteral(
+                    "**先看** `a & b`\n\n- 第一<项>\n- 🔍\n");
+                mdReasoning.content = QStringLiteral("答复");
+                AgentMessageView view(mdReasoning);
+                auto *toggle =
+                    view.findChild<QToolButton *>(QStringLiteral("agentReasoningToggle"));
+                // 渲染后纯文本为：先看 a & b / 第一<项> / 🔍（去掉换行后共 8+5+1 = 14 字）
+                const int expected = 14;
+                check(AgentMessageView::reasoningCharCount(mdReasoning.reasoning) == expected,
+                      "智能体 UI：思考字数 helper 按渲染纯文本计数（排除标记、换行，emoji 计 1）",
+                      QString::number(
+                          AgentMessageView::reasoningCharCount(mdReasoning.reasoning)));
+                check(toggle != nullptr &&
+                          toggle->text() ==
+                              QStringLiteral("思考过程（已折叠 · %1 字）").arg(expected),
+                      "智能体 UI：折叠按钮显示渲染纯文本字数",
+                      toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
+                mdReasoning.reasoning = QStringLiteral("你好\n\n世界");
+                view.setMessage(mdReasoning);
+                check(toggle != nullptr &&
+                          toggle->text() == QStringLiteral("思考过程（已折叠 · 4 字）"),
+                      "智能体 UI：更新思考内容后折叠字数同步刷新（空行分段不计入）",
+                      toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
+                mdReasoning.reasoning = QStringLiteral("你好\n世界");
+                view.setMessage(mdReasoning);
+                check(toggle != nullptr &&
+                          toggle->text() == QStringLiteral("思考过程（已折叠 · 5 字）"),
+                      "智能体 UI：单换行在 HTML 段落内折为空格时与渲染纯文本一致",
+                      toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
+            }
+
             // Ctrl+End 回到底部，之后的新内容继续跟随。
             QKeyEvent endKey(QEvent::KeyPress, Qt::Key_End, Qt::ControlModifier);
             QApplication::sendEvent(scroll->viewport(), &endKey);

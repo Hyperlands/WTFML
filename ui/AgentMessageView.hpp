@@ -29,6 +29,9 @@ public:
     void setMessage(const AgentView::Message &message);
     AgentView::Message message() const { return m_message; }
 
+    /// 计算思考过程渲染后的纯文本字数（去掉 Markdown 标记、换行及代理对重复计数）。
+    static int reasoningCharCount(const QString &markdown);
+
 signals:
     void retryRequested(const QString &messageId);
     /// 流中断后点「继续」：保留已收到的正文，要求模型从断点接着写。
@@ -56,6 +59,7 @@ private:
     /// 流式时必须留着：同一段正文的每一次刷新都重转会把长会话的界面线程吃满。
     QString m_bodyMarkdown;
     QString m_reasoningMarkdown;
+    int m_reasoningCharCount = 0;
     QLabel *m_reasoning = nullptr;
     QToolButton *m_reasoningToggle = nullptr;
     /// 按在思考正文上的位置；松开时还在附近才算一次点击。

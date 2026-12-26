@@ -60,6 +60,24 @@ QPixmap documentChip() {
     return pixmap;
 }
 
+int countRenderedPlainChars(const QString &html) {
+    if (html.isEmpty()) return 0;
+    QTextDocument doc;
+    doc.setHtml(html);
+    const QString plain = doc.toPlainText();
+    int count = 0;
+    for (const QChar ch : plain) {
+        if (ch == QLatin1Char('\r') || ch == QLatin1Char('\n') ||
+            ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator ||
+            ch == QChar::ObjectReplacementCharacter) {
+            continue;
+        }
+        if (ch.isLowSurrogate()) continue;
+        ++count;
+    }
+    return count;
+}
+
 }  // namespace
 
 AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *parent)
@@ -97,6 +115,7 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     m_reasoning = new QLabel(this);
     m_reasoning->setObjectName(QStringLiteral("agentReasoningLabel"));
     m_reasoning->setWordWrap(true);
+    m_reasoning->setTextFormat(Qt::RichText);
     m_reasoning->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_reasoning->setForegroundRole(QPalette::PlaceholderText);
     m_reasoning->hide();
@@ -159,10 +178,14 @@ void AgentMessageView::setMessage(const AgentView::Message &message) {
     refresh();
 }
 
+int AgentMessageView::reasoningCharCount(const QString &markdown) {
+    return countRenderedPlainChars(AgentMarkdown::toHtml(markdown));
+}
+
 void AgentMessageView::refreshReasoningToggle() {
     if (m_reasoningToggle == nullptr) return;
     const bool expanded = m_reasoningToggle->isChecked();
-    const int chars = m_message.reasoning.size();
+    const int chars = m_reasoningCharCount;
     // 收起时把长度写进那行按钮里：折叠之后仍然看得出"这里有这么一段、有多长"。
     m_reasoningToggle->setText(expanded || chars == 0
                                    ? tr("思考过程")
@@ -252,6 +275,7 @@ void AgentMessageView::refresh() {
             m_body->setText(m_message.content);
         }
         m_reasoningMarkdown.clear();
+        m_reasoningCharCount = 0;
         setAccessibleName(tr("说明"));
         return;
     }
@@ -282,7 +306,9 @@ void AgentMessageView::refresh() {
     m_reasoningToggle->setVisible(hasReasoning);
     if (m_reasoningMarkdown != m_message.reasoning) {
         m_reasoningMarkdown = m_message.reasoning;
-        m_reasoning->setText(AgentMarkdown::toHtml(m_message.reasoning));
+        const QString reasoningHtml = AgentMarkdown::toHtml(m_message.reasoning);
+        m_reasoning->setText(reasoningHtml);
+        m_reasoningCharCount = countRenderedPlainChars(reasoningHtml);
     }
     if (!hasReasoning) m_reasoning->hide();
     refreshReasoningToggle();

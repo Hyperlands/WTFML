@@ -1277,8 +1277,8 @@ First part:
             <translation>This chat now follows the Home instance.</translation>
         </message>
         <message>
-            <source>只会删除会话正文、恢复快照、本会话 artifacts 和该会话的日志；文件维护备份会保留。确认删除？</source>
-            <translation>Only deletes the chat messages, recovery snapshots, chat artifacts, and this chat's log; file maintenance backups are kept. Delete this chat?</translation>
+            <source>将删除本会话的正文、恢复快照、附件、缓存、artifacts、关联事务、工作区和日志；文件维护备份会保留。确认删除？</source>
+            <translation>Deletes this chat's messages, recovery snapshots, attachments, cache, artifacts, linked transactions, workspaces, and logs; file maintenance backups are kept. Delete this chat?</translation>
         </message>
         <message>
             <source>导出失败</source>
