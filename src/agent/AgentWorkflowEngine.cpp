@@ -202,7 +202,13 @@ QList<AgentPlanStep> AgentWorkflowEngine::stepsFrom(const QJsonArray &array) {
         AgentPlanStep step;
         step.tool = AgentToolRegistry::internalName(
             object.value(QStringLiteral("tool")).toString());
-        step.arguments = object.value(QStringLiteral("arguments")).toObject();
+        const AgentToolSpec stepSpec = AgentToolRegistry::find(step.tool);
+        QJsonObject stepArgs = object.value(QStringLiteral("arguments")).toObject();
+        if (!stepSpec.name.isEmpty()) {
+            stepArgs = AgentToolRegistry::normalizeToolArguments(
+                step.tool, AgentToolRegistry::stripNullOptionals(stepSpec.schema, stepArgs));
+        }
+        step.arguments = stepArgs;
         step.reason = object.value(QStringLiteral("reason")).toString();
         step.verify = object.value(QStringLiteral("verify")).toBool(false);
         // schema 收 `rollback`，解析时也留着：计划卡与计划预览要显示每步的回退方式。

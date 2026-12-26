@@ -192,6 +192,55 @@ void runAgentToolTests() {
                                                         &writeAliasProblem) &&
                   writeAliasProblem.contains(QStringLiteral("read-only tools")),
               "工具：写类工具不收别名，照旧拒绝并说清正名", writeAliasProblem);
+
+        // P0：可选字段传 null 视为省略并可剥离；必填字段传 null 仍拒绝；boolean 字段拒字符串。
+        const QJsonObject nullArgs{{QStringLiteral("query"), QStringLiteral("Mixin")},
+                                   {QStringLiteral("source"), QJsonValue::Null},
+                                   {QStringLiteral("before"), QJsonValue::Null}};
+        QString nullProblem;
+        check(AgentToolRegistry::validateArguments(searchSpec, nullArgs, &nullProblem),
+              "P0：可选字段传 null 通过校验", nullProblem);
+        const QJsonObject stripped = AgentToolRegistry::stripNullOptionals(searchSpec.schema, nullArgs);
+        check(stripped.contains(QStringLiteral("query")) &&
+                  !stripped.contains(QStringLiteral("source")) &&
+                  !stripped.contains(QStringLiteral("before")),
+              "P0：stripNullOptionals 剥离可选 null 字段");
+        QString reqNullProblem;
+        check(!AgentToolRegistry::validateArguments(
+                  searchSpec,
+                  QJsonObject{{QStringLiteral("query"), QJsonValue::Null}}, &reqNullProblem),
+              "P0：必填字段传 null 仍被拒", reqNullProblem);
+        const AgentToolSpec modToggleSpec = AgentToolRegistry::find(QStringLiteral("mods.setEnabled"));
+        QString boolProblem;
+        check(!AgentToolRegistry::validateArguments(
+                  modToggleSpec,
+                  QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                              {QStringLiteral("enabled"), QStringLiteral("true")}},
+                  &boolProblem) &&
+                  boolProblem.contains(QStringLiteral("boolean")),
+              "P0：boolean 字段拒绝字符串 \"true\"", boolProblem);
+
+        // P0：settings.set 布尔/整数 value 归一化为字符串，浮点/对象/null 仍被拒。
+        const AgentToolSpec setSpec = AgentToolRegistry::find(QStringLiteral("settings.set"));
+        const QJsonObject normBool = AgentToolRegistry::normalizeToolArguments(
+            QStringLiteral("settings.set"),
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.auto")},
+                        {QStringLiteral("value"), true}});
+        const QJsonObject normInt = AgentToolRegistry::normalizeToolArguments(
+            QStringLiteral("settings.set"),
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                        {QStringLiteral("value"), 6144}});
+        const QJsonObject normFloat = AgentToolRegistry::normalizeToolArguments(
+            QStringLiteral("settings.set"),
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                        {QStringLiteral("value"), 6144.5}});
+        QString setProblem;
+        check(normBool.value(QStringLiteral("value")).toString() == QLatin1String("true") &&
+                  AgentToolRegistry::validateArguments(setSpec, normBool, &setProblem) &&
+                  normInt.value(QStringLiteral("value")).toString() == QLatin1String("6144") &&
+                  AgentToolRegistry::validateArguments(setSpec, normInt, &setProblem) &&
+                  !AgentToolRegistry::validateArguments(setSpec, normFloat, &setProblem),
+              "P0：settings.set 接受 bool/int 归一化，仍拒绝浮点", setProblem);
     }
 
     const AgentToolResult list =

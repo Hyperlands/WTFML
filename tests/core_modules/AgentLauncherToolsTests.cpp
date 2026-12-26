@@ -268,6 +268,40 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("server side failure")),
               "启动器工具：服务端日志按 serverPath 读取，不依赖客户端实例锁",
               serverTail.summary);
+        // P0：服务端返回的 resolvedSource ("latest") 与 "server/<file>" 可原样传回 source。
+        const QString resolvedServerSource =
+            serverTail.data.value(QStringLiteral("resolvedSource")).toString();
+        check(resolvedServerSource == QStringLiteral("latest"),
+              "P0：服务端 logs.tail 返回 resolvedSource=latest", resolvedServerSource);
+        const AgentToolResult serverRange = serverTools.invoke(callFor(
+            QStringLiteral("logs.readRange"),
+            QJsonObject{{QStringLiteral("source"), resolvedServerSource},
+                        {QStringLiteral("startLine"), 1},
+                        {QStringLiteral("lineCount"), 5}}));
+        check(serverRange.status == AgentToolResult::Status::Ok &&
+                  serverRange.data.value(QStringLiteral("resolvedSource")).toString() ==
+                      QStringLiteral("latest"),
+              "P0：服务端 logs.readRange 接受 source=latest", serverRange.summary);
+        QFile oldServerLog(serverRoot.filePath(QStringLiteral("logs/2026-12-01.log")));
+        if (oldServerLog.open(QIODevice::WriteOnly)) {
+            oldServerLog.write("[12:00:00] [Server thread/INFO]: archived server log line\n");
+            oldServerLog.close();
+        }
+        const AgentToolResult serverSearch = serverTools.invoke(callFor(
+            QStringLiteral("logs.search"),
+            QJsonObject{{QStringLiteral("source"), QStringLiteral("server/2026-12-01.log")},
+                        {QStringLiteral("query"), QStringLiteral("archived server log")}}));
+        check(serverSearch.status == AgentToolResult::Status::Ok &&
+                  serverSearch.data.value(QStringLiteral("totalMatches")).toInt() == 1,
+              "P0：服务端 logs.search 接受 source=server/<file>", serverSearch.summary);
+        const AgentToolResult badServerSource = serverTools.invoke(callFor(
+            QStringLiteral("logs.search"),
+            QJsonObject{{QStringLiteral("source"), QStringLiteral("server/../secret")},
+                        {QStringLiteral("query"), QStringLiteral("x")}}));
+        check(badServerSource.status == AgentToolResult::Status::Error &&
+                  badServerSource.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "P0：服务端非法 source 仍被拒", badServerSource.summary);
         const auto serverSnapshot = serverTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
         check(serverSnapshot.status == AgentToolResult::Status::Ok &&
                   serverSnapshot.data.value(QStringLiteral("serverId")).toString() == serverContext.serverId,

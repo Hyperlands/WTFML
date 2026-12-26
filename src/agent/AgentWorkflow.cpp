@@ -101,6 +101,97 @@ bool isImpliedContextKey(const QString &key) {
     return key == QStringLiteral("workspaceId") || key == QStringLiteral("transactionId");
 }
 
+/// 各工具明确定义的可选参数默认值：计划与执行一侧显式写了默认值、另一侧省略时视为等价。
+bool isDefaultArgumentValue(const QString &internalTool, const QString &key,
+                            const QJsonValue &value) {
+    const auto isString = [&value](const char *expected) {
+        return value.isString() && value.toString() == QLatin1String(expected);
+    };
+    const auto isInt = [&value](int expected) {
+        return value.isDouble() && value.toDouble() == double(expected);
+    };
+    const auto isBool = [&value](bool expected) {
+        return value.isBool() && value.toBool() == expected;
+    };
+    if (internalTool == QStringLiteral("mods.installFix")) {
+        return (key == QStringLiteral("source") && isString("modrinth")) ||
+               (key == QStringLiteral("installDependencies") && isBool(true)) ||
+               (key == QStringLiteral("replace") && value.isArray() && value.toArray().isEmpty());
+    }
+    if (internalTool == QStringLiteral("mods.analyzeCompatibility")) {
+        return key == QStringLiteral("offline") && isBool(false);
+    }
+    if (internalTool == QStringLiteral("mods.verifyFiles")) {
+        return key == QStringLiteral("platform") && isBool(false);
+    }
+    if (internalTool == QStringLiteral("mods.dependencyGraph")) {
+        return key == QStringLiteral("detail") && isString("summary");
+    }
+    if (internalTool == QStringLiteral("mods.listVersions")) {
+        return (key == QStringLiteral("source") && isString("modrinth")) ||
+               (key == QStringLiteral("includeDependencies") && isBool(false)) ||
+               (key == QStringLiteral("offset") && isInt(0));
+    }
+    if (internalTool == QStringLiteral("mods.resolveProject")) {
+        return (key == QStringLiteral("source") && isString("modrinth")) ||
+               (key == QStringLiteral("includeDisabled") && isBool(false));
+    }
+    if (internalTool == QStringLiteral("mods.resolveCompatibleSet")) {
+        return (key == QStringLiteral("source") && isString("modrinth")) ||
+               (key == QStringLiteral("allowDisable") && isBool(true)) ||
+               (key == QStringLiteral("ignoreInstalledViolations") && isBool(false));
+    }
+    if (internalTool == QStringLiteral("mods.bisect")) {
+        return (key == QStringLiteral("respectDependencies") && isBool(true)) ||
+               (key == QStringLiteral("maxLaunches") && isInt(8)) ||
+               (key == QStringLiteral("repeatPerCandidate") && isInt(2)) ||
+               (key == QStringLiteral("timeoutSeconds") && isInt(120));
+    }
+    if (internalTool == QStringLiteral("repair.verify")) {
+        return (key == QStringLiteral("milestone") && isString("main_menu")) ||
+               (key == QStringLiteral("timeoutSeconds") && isInt(120)) ||
+               (key == QStringLiteral("settleSeconds") && isInt(10)) ||
+               (key == QStringLiteral("repeat") && isInt(1)) ||
+               (key == QStringLiteral("keepWorkspaceOnFailure") && isBool(false));
+    }
+    if (internalTool == QStringLiteral("repair.finish")) {
+        return key == QStringLiteral("allowNonFatal") && isBool(false);
+    }
+    if (internalTool == QStringLiteral("instance.testLaunch")) {
+        return (key == QStringLiteral("milestone") && isString("main_menu")) ||
+               (key == QStringLiteral("timeoutSeconds") && isInt(120)) ||
+               (key == QStringLiteral("settleSeconds") && isInt(10)) ||
+               (key == QStringLiteral("repeat") && isInt(1)) ||
+               (key == QStringLiteral("captureLogs") && isBool(true)) ||
+               (key == QStringLiteral("expect") && isString("stable")) ||
+               (key == QStringLiteral("keepWorkspace") && isBool(false));
+    }
+    if (internalTool == QStringLiteral("resources.install")) {
+        return (key == QStringLiteral("source") && isString("modrinth")) ||
+               (key == QStringLiteral("installDependencies") && isBool(true));
+    }
+    if (internalTool == QStringLiteral("logs.tail")) {
+        return key == QStringLiteral("source") && isString("auto");
+    }
+    if (internalTool == QStringLiteral("logs.search")) {
+        return (key == QStringLiteral("source") && isString("auto")) ||
+               (key == QStringLiteral("before") && isInt(0)) ||
+               (key == QStringLiteral("after") && isInt(0)) ||
+               (key == QStringLiteral("countOnly") && isBool(false));
+    }
+    if (internalTool == QStringLiteral("logs.readRange")) {
+        return key == QStringLiteral("source") && isString("auto");
+    }
+    if (internalTool == QStringLiteral("instance.classpath") ||
+        internalTool == QStringLiteral("mods.list") ||
+        internalTool == QStringLiteral("crash.list") ||
+        internalTool == QStringLiteral("instance.list") ||
+        internalTool == QStringLiteral("upgrade.inspect")) {
+        return key == QStringLiteral("detail") && isString("summary");
+    }
+    return false;
+}
+
 bool isRollbackCleanupStep(const AgentPlanStep &step) {
     const QString tool = AgentToolRegistry::internalName(step.tool);
     return (tool == QStringLiteral("repair.finish") ||
@@ -376,7 +467,10 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
                 break;
             }
         }
-        QJsonObject schemaArgs = staticArgs;
+        QJsonObject schemaArgs = AgentToolRegistry::normalizeToolArguments(
+            AgentToolRegistry::internalName(step.tool),
+            AgentToolRegistry::stripNullOptionals(toolSpec.schema, staticArgs));
+        staticArgs = schemaArgs;
         if (priorBeginIndex >= 0) {
             const QJsonObject properties =
                 toolSpec.schema.value(QStringLiteral("properties")).toObject();
@@ -654,13 +748,16 @@ bool AgentWorkflow::stepAllows(const QString &tool) const {
 }
 
 bool AgentWorkflow::matchesPlannedStep(const AgentPlanStep &step, const QJsonObject &arguments) {
-    // 静态字段必须全在、且逐个相等：少一个就不是这一步（模型漏了计划里写明的参数）。
+    const QString tool = AgentToolRegistry::internalName(step.tool);
+    // 静态字段必须全在、且逐个相等；计划里写了等价默认值而调用省略了也放行。
     for (auto it = step.arguments.begin(); it != step.arguments.end(); ++it) {
-        if (!arguments.contains(it.key())) return false;
+        if (!arguments.contains(it.key())) {
+            if (isDefaultArgumentValue(tool, it.key(), it.value())) continue;
+            return false;
+        }
         if (arguments.value(it.key()) != it.value()) return false;
     }
-    // 多出来的键只许是引用字段或执行控制器自动注入的上下文：模型自己猜的值会被真值覆盖，
-    // 自动注入的 workspaceId / transactionId 不算“参数对不上”。
+    // 多出来的键只许是引用字段、自动注入的上下文或已知默认值。
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
         if (step.arguments.contains(it.key())) continue;
         if (step.deferredArguments.contains(it.key())) continue;
@@ -668,16 +765,17 @@ bool AgentWorkflow::matchesPlannedStep(const AgentPlanStep &step, const QJsonObj
             !it.value().toString().trimmed().isEmpty()) {
             continue;
         }
+        if (isDefaultArgumentValue(tool, it.key(), it.value())) continue;
         return false;
     }
     return true;
 }
 
 bool AgentWorkflow::stepArgumentsMatch(const AgentPlanStep &step, const QJsonObject &arguments) {
+    const QString tool = AgentToolRegistry::internalName(step.tool);
     // 整份参数对象比：计划这一步的静态参数，加上执行控制器从 `$from` 解析出来填进去的字段，
-    // 以及计划省略后由执行控制器按活动事务自动补上的 workspaceId / transactionId。静态字段
-    // 的值必须相同；`$from` 字段的取值只有执行控制器能给，计划里存的是引用路径，这里确认它
-    // 确实属于这一步就够了。
+    // 以及自动注入的 workspaceId / transactionId 与已知等价默认值。静态字段的值必须相同；
+    // `$from` 字段的取值只有执行控制器能给，计划里存的是引用路径，这里确认它确实属于这一步就够了。
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
         if (step.arguments.contains(it.key())) {
             if (step.arguments.value(it.key()) != it.value()) return false;
@@ -688,10 +786,14 @@ bool AgentWorkflow::stepArgumentsMatch(const AgentPlanStep &step, const QJsonObj
             !it.value().toString().trimmed().isEmpty()) {
             continue;
         }
+        if (isDefaultArgumentValue(tool, it.key(), it.value())) continue;
         return false;
     }
     for (auto it = step.arguments.begin(); it != step.arguments.end(); ++it) {
-        if (!arguments.contains(it.key())) return false;
+        if (!arguments.contains(it.key())) {
+            if (isDefaultArgumentValue(tool, it.key(), it.value())) continue;
+            return false;
+        }
     }
     for (auto it = step.deferredArguments.begin(); it != step.deferredArguments.end(); ++it) {
         if (!arguments.contains(it.key())) return false;
@@ -730,7 +832,8 @@ bool AgentWorkflow::stepRetryAvailable(const QString &tool, const QJsonObject &a
 }
 
 void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolResult &result) {
-    m_touchedTools.insert(call.name);
+    const QString internalTool = AgentToolRegistry::internalName(call.name);
+    m_touchedTools.insert(internalTool);
     const QJsonArray evidenceIds = result.data.value(QStringLiteral("evidenceIds")).toArray();
     for (const QJsonValue &value : evidenceIds) {
         const QString id = value.toString();
@@ -757,7 +860,6 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
     // 失败之后事务已经回滚：这份计划写下的东西全部作废，回到 Collect 重新规划或单步做。
     // 不退出来的话，工作流一直停在 Failed，`repair.begin` / `loader.install` 这类写工具会
     // 被审批闸按「计划已停在这一步」一直拦着，模型只能反复交同一份计划。
-    const QString internalTool = AgentToolRegistry::internalName(call.name);
     if (m_stage == AgentWorkflowStage::Failed && result.status == AgentToolResult::Status::Ok &&
         (internalTool == QStringLiteral("repair.finish") ||
          internalTool == QStringLiteral("repair.recover")) &&
@@ -771,7 +873,10 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
     if (m_steps.size() > m_executedSteps) {
         const AgentPlanStep &step = m_steps.at(m_executedSteps);
         // 同名不同参的调用不算这一步：它按计划外处理（逐次确认），也不推进步号。
-        if (step.tool != call.name || !stepArgumentsMatch(step, call.arguments)) return;
+        if (AgentToolRegistry::internalName(step.tool) != internalTool ||
+            !stepArgumentsMatch(step, call.arguments)) {
+            return;
+        }
         // 挂起（异步还没出终态、或中途又要一张卡）：步号与阶段都不动，结果从别的出口回来再记。
         if (result.status == AgentToolResult::Status::Pending ||
             result.status == AgentToolResult::Status::ApprovalRequired) {

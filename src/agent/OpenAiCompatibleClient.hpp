@@ -61,6 +61,7 @@ private:
         QString text;
         QString reasoning;
         QHash<int, Agent::ToolCall> toolCalls;
+        int lastToolCallIndex = -1;
         QString finishReason;
         std::unique_ptr<AgentSseParser> parser;
         bool isConnectionTest = false;

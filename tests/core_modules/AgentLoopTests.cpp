@@ -2759,5 +2759,53 @@ void runAgentLoopTests() {
               "B2 null 的关键字段照留（没有下一页）",
               QStringLiteral("keyFields %1 格").arg(lastPageFields.size()));
     }
+
+    // ---------- P0：argumentsError 不派发也不误命中 {} 缓存 ----------
+    {
+        FakeModelClient client;
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 8192;
+        config.profile.maxOutput = 1024;
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+
+        Agent::ToolCall goodCall;
+        goodCall.id = QStringLiteral("call-good");
+        goodCall.name = QStringLiteral("fs_list");
+        goodCall.arguments = QJsonObject{};
+        Agent::ToolCall badCall;
+        badCall.id = QStringLiteral("call-bad-json");
+        badCall.name = QStringLiteral("fs_list");
+        badCall.arguments = QJsonObject{};
+        badCall.argumentsError = QStringLiteral("unterminated object");
+        badCall.rawArguments = QStringLiteral("{\"path\":\"cut");
+        client.scriptedRounds = {{goodCall, badCall}};
+
+        Agent::Message user;
+        user.id = QStringLiteral("u-p0-bad-args");
+        user.role = Agent::Role::User;
+        user.content = QStringLiteral("check files");
+        loop.setHistory({user});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        QString badToolContent;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role == Agent::Role::Tool && message.toolCallId == badCall.id) {
+                badToolContent = message.content;
+            }
+        }
+        check(done && engine.invokeCount == 1 &&
+                  badToolContent.contains(QStringLiteral("invalid_arguments")) &&
+                  badToolContent.contains(QStringLiteral("unterminated object")) &&
+                  !badToolContent.contains(QStringLiteral("reusedRepeat")),
+              "P0：argumentsError 在 AgentLoop 直接回 invalid_arguments，不复用 {} 缓存也不派发",
+              badToolContent);
+    }
 }
 

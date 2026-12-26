@@ -178,6 +178,11 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
             }
             return false;
         }
+    } else if (type == QStringLiteral("boolean")) {
+        if (!value.isBool()) {
+            if (problem != nullptr) *problem = QStringLiteral("%1 must be a boolean.").arg(path);
+            return false;
+        }
     } else if (type == QStringLiteral("integer") || type == QStringLiteral("number")) {
         if (!value.isDouble()) {
             if (problem != nullptr) *problem = QStringLiteral("%1 must be a number.").arg(path);
@@ -256,11 +261,13 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         }
         const QJsonObject object = value.toObject();
         const QJsonObject properties = schema.value(QStringLiteral("properties")).toObject();
+        QStringList requiredFields;
         for (const QJsonValue &required : schema.value(QStringLiteral("required")).toArray()) {
-            if (!object.contains(required.toString())) {
+            const QString key = required.toString();
+            requiredFields.append(key);
+            if (!object.contains(key) || object.value(key).isNull()) {
                 if (problem != nullptr) {
-                    *problem = QStringLiteral("%1 is missing required field %2.")
-                                   .arg(path, required.toString());
+                    *problem = QStringLiteral("%1 is missing required field %2.").arg(path, key);
                 }
                 return false;
             }
@@ -286,6 +293,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
                 }
                 continue;
             }
+            if (!requiredFields.contains(it.key()) && it.value().isNull()) continue;
             if (!validateValue(properties.value(it.key()), it.value(), path + QLatin1Char('.') + it.key(),
                                problem, context)) {
                 return false;
@@ -711,6 +719,66 @@ QJsonObject AgentToolRegistry::canonicalArguments(const AgentToolSpec &spec,
         }
     }
     return canonical;
+}
+
+namespace {
+
+QJsonValue stripNullOptionalsValue(const QJsonObject &schema, const QJsonValue &value) {
+    const QString type = schema.value(QStringLiteral("type")).toString();
+    if (type == QStringLiteral("object") && value.isObject()) {
+        const QJsonObject object = value.toObject();
+        const QJsonObject properties = schema.value(QStringLiteral("properties")).toObject();
+        const bool allowAdditional = schema.value(QStringLiteral("additionalProperties")).toBool(true);
+        QStringList requiredFields;
+        for (const QJsonValue &item : schema.value(QStringLiteral("required")).toArray()) {
+            requiredFields.append(item.toString());
+        }
+        QJsonObject out;
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            const QString key = it.key();
+            const bool known = properties.contains(key);
+            if (it.value().isNull() && !requiredFields.contains(key) && (known || allowAdditional)) {
+                continue;
+            }
+            out.insert(key, known ? stripNullOptionalsValue(properties.value(key).toObject(), it.value())
+                                  : it.value());
+        }
+        return out;
+    }
+    if (type == QStringLiteral("array") && value.isArray()) {
+        const QJsonObject items = schema.value(QStringLiteral("items")).toObject();
+        if (items.isEmpty()) return value;
+        QJsonArray out;
+        for (const QJsonValue &item : value.toArray()) {
+            out.append(stripNullOptionalsValue(items, item));
+        }
+        return out;
+    }
+    return value;
+}
+
+}  // namespace
+
+QJsonObject AgentToolRegistry::stripNullOptionals(const QJsonObject &schema,
+                                                  const QJsonObject &arguments) {
+    return stripNullOptionalsValue(schema, arguments).toObject();
+}
+
+QJsonObject AgentToolRegistry::normalizeToolArguments(const QString &internalName,
+                                                      const QJsonObject &arguments) {
+    if (internalName != QStringLiteral("settings.set") ||
+        !arguments.contains(QStringLiteral("value"))) {
+        return arguments;
+    }
+    QJsonObject normalized = arguments;
+    const QJsonValue value = normalized.value(QStringLiteral("value"));
+    if (value.isBool()) {
+        normalized.insert(QStringLiteral("value"),
+                          value.toBool() ? QStringLiteral("true") : QStringLiteral("false"));
+    } else if (value.isDouble() && value.toDouble() == double(value.toInteger())) {
+        normalized.insert(QStringLiteral("value"), QString::number(value.toInteger()));
+    }
+    return normalized;
 }
 
 namespace {

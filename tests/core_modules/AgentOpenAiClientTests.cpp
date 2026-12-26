@@ -1012,4 +1012,112 @@ void runAgentOpenAiClientTests() {
 
         request.sessionId = QStringLiteral("session-a");
     }
+
+    // ---------- P0：流式/非流式 tool_calls 拼接与参数容错 ----------
+    {
+        request.stream = true;
+        request.tools = {};
+        request.purpose = QStringLiteral("chat");
+        request.messages = {user};
+        auto runReply = [&](const QString &id) -> Agent::ModelReply {
+            Agent::ModelReply out;
+            request.requestId = id;
+            failures = successes = 0;
+            captured = {};
+            const auto conn = QObject::connect(
+                &client, &AgentModelClient::finished, &loop,
+                [&](const QString &reqId, const Agent::ModelReply &reply) {
+                    if (reqId != request.requestId) return;
+                    ++successes;
+                    out = reply;
+                    loop.quit();
+                });
+            deadline.start(4000);
+            client.start(request);
+            if (failures + successes == 0) loop.exec();
+            deadline.stop();
+            QObject::disconnect(conn);
+            return out;
+        };
+
+        // 1. 后续分片重复下发完整函数名时不拼成 fs_readfs_read；正常拆段（fs_ + read）照旧拼接。
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-dup\","
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"\\\"a.toml\\\"}\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        const Agent::ModelReply dupName = runReply(QStringLiteral("req-p0-dup-name"));
+        check(successes == 1 && dupName.message.toolCalls.size() == 1 &&
+                  dupName.message.toolCalls.first().name == QStringLiteral("fs_read") &&
+                  dupName.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("a.toml"),
+              "P0：流式重复下发完整函数名时不重复拼接");
+
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-split\","
+            "\"function\":{\"name\":\"fs_\",\"arguments\":\"\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+            "\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"b.toml\\\"}\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        const Agent::ModelReply splitName = runReply(QStringLiteral("req-p0-split-name"));
+        check(successes == 1 && splitName.message.toolCalls.size() == 1 &&
+                  splitName.message.toolCalls.first().name == QStringLiteral("fs_read") &&
+                  splitName.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("b.toml"),
+              "P0：流式拆段函数名仍正常拼接");
+
+        // 2. 分片省略 index 时按当前槽归并参数。
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call-noidx\","
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{"
+            "\"function\":{\"arguments\":\"\\\"c.toml\\\"}\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        const Agent::ModelReply noIdx = runReply(QStringLiteral("req-p0-no-index"));
+        check(successes == 1 && noIdx.message.toolCalls.size() == 1 &&
+                  noIdx.message.toolCalls.first().name == QStringLiteral("fs_read") &&
+                  noIdx.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("c.toml"),
+              "P0：流式 tool_calls 省略 index 时续片归并到当前槽位");
+
+        // 3. arguments 为 JSON 对象或双重编码 JSON 字符串时均可解析；缺失 id 自动补兜底。
+        prepareResponse("200 OK", "application/json",
+            R"({"choices":[{"message":{"tool_calls":[{"function":{"name":"fs_read","arguments":{"path":"obj.toml"}}}]},"finish_reason":"tool_calls"}]})");
+        request.stream = false;
+        const Agent::ModelReply objArgs = runReply(QStringLiteral("req-p0-obj-args"));
+        check(successes == 1 && objArgs.message.toolCalls.size() == 1 &&
+                  !objArgs.message.toolCalls.first().id.isEmpty() &&
+                  objArgs.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("obj.toml"),
+              "P0：非流式对象形态 arguments 可解析且缺失 id 自动生成");
+
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-dbl\","
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"\\\"{\\\\\\\"path\\\\\\\":\\\\\\\"dbl.toml\\\\\\\"}\\\"\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        request.stream = true;
+        const Agent::ModelReply dblArgs = runReply(QStringLiteral("req-p0-dbl-args"));
+        check(successes == 1 && dblArgs.message.toolCalls.size() == 1 &&
+                  dblArgs.message.toolCalls.first().arguments.value(QStringLiteral("path")) ==
+                      QLatin1String("dbl.toml") &&
+                  dblArgs.message.toolCalls.first().argumentsError.isEmpty(),
+              "P0：双重 JSON 编码的 arguments 可解包");
+
+        // 4. 损坏的 JSON 参数保留 argumentsError 与 rawArguments，不再静默变 {}。
+        prepareResponse("200 OK", "text/event-stream",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-bad\","
+            "\"function\":{\"name\":\"fs_read\",\"arguments\":\"{\\\"path\\\":\\\"cut\"}}]},"
+            "\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: [DONE]\n\n");
+        const Agent::ModelReply badArgs = runReply(QStringLiteral("req-p0-bad-args"));
+        check(successes == 1 && badArgs.message.toolCalls.size() == 1 &&
+                  !badArgs.message.toolCalls.first().argumentsError.isEmpty() &&
+                  badArgs.message.toolCalls.first().rawArguments.contains(QStringLiteral("cut")),
+              "P0：损坏的 arguments JSON 保留 parseError 与 rawArguments");
+    }
 }
