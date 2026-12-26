@@ -164,7 +164,7 @@ public:
     /// 写类工具原样返回（照旧由校验拒绝）。被改写的字段记进 @p notes（给模型的
     /// `data.argumentNotes`），已经给了正名时别名丢弃并记一条。
     static QJsonObject canonicalArguments(const AgentToolSpec &spec, const QJsonObject &arguments,
-                                          QJsonArray *notes);
+                                          QJsonArray *notes = nullptr);
     /// 递归剥离非必填、且 schema 认识（或允许额外字段）的 `null` 字段：模型常对不用的可选参数
     /// 传 `null`，剥离后与省略等效；必填字段的 `null` 保留，交由校验拒绝。
     static QJsonObject stripNullOptionals(const QJsonObject &schema, const QJsonObject &arguments);
