@@ -122,7 +122,10 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      objectSchema({}, {{QStringLiteral("lines"),
                                         QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                                     {QStringLiteral("maximum"), kLogTailLinesMax}}},
-                                       {QStringLiteral("source"), logSourceField()}})));
+                                       {QStringLiteral("source"), logSourceField()}}),
+                     {{QStringLiteral("limit"), QStringLiteral("lines")},
+                      {QStringLiteral("lineCount"), QStringLiteral("lines")},
+                      {QStringLiteral("maxLines"), QStringLiteral("lines")}}));
     list.append(spec(QStringLiteral("crash.list"),
                      QCoreApplication::translate("AgentLauncherTools", "列崩溃报告"),
                      QStringLiteral("默认只给条数与最新一份的概况；detail=full 列文件名，需要逐次确认。"),
@@ -161,7 +164,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     boundedIntegerField(kLogSearchCharsMin, kLogSearchCharsMax)},
                                    {QStringLiteral("countOnly"),
                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}}),
-                     {{QStringLiteral("limit"), QStringLiteral("maxMatches")}}));
+                     {{QStringLiteral("limit"), QStringLiteral("maxMatches")},
+                      {QStringLiteral("maxResults"), QStringLiteral("maxMatches")}}));
     list.append(spec(QStringLiteral("logs.readRange"),
                      QCoreApplication::translate("AgentLauncherTools", "按行读日志"),
                      QStringLiteral("从 startLine（从 1 起）读 lineCount 行脱敏日志，默认 %1 行、最多 %2 行，"  // i18n-ignore
@@ -184,7 +188,9 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     integerField(AgentLogIndex::maxLinesLimit())},
                                    {QStringLiteral("maxChars"),
                                     integerField(AgentLogIndex::maxCharsLimit())}}),
-                     {{QStringLiteral("lines"), QStringLiteral("lineCount")}}));
+                     {{QStringLiteral("lines"), QStringLiteral("lineCount")},
+                      {QStringLiteral("limit"), QStringLiteral("lineCount")},
+                      {QStringLiteral("count"), QStringLiteral("lineCount")}}));
     list.append(spec(QStringLiteral("crash.readFull"),
                      QCoreApplication::translate("AgentLauncherTools", "读崩溃报告全文"),
                      QStringLiteral("把整份崩溃报告脱敏后存成 artifact，只返回分段目录与摘要；"  // i18n-ignore
@@ -598,8 +604,10 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     // `resources.*` 不收实例 id：没锁定实例由宿主按会话锁回答（`no_instance`），
     // 所以上下文里实例为空不算「上下文没准备好」。
     const bool resourceTool = internal.startsWith(QStringLiteral("resources."));
-    const QJsonObject normalizedArgs = AgentToolRegistry::normalizeToolArguments(
+    const bool sessionScoped = AgentToolRegistry::scopeOf(internal) == AgentToolScope::Session;
+    const QJsonObject cleanedArgs = AgentToolRegistry::normalizeToolArguments(
         internal, AgentToolRegistry::stripNullOptionals(toolSpec.schema, call.arguments));
+    const QJsonObject normalizedArgs = AgentToolRegistry::canonicalArguments(toolSpec, cleanedArgs);
     QString problem;
     if (!AgentToolRegistry::validateArguments(toolSpec.schema, normalizedArgs, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
@@ -625,7 +633,7 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     const AgentToolContext context =
         m_provider != nullptr ? m_provider(&contextProblem) : AgentToolContext{};
     if (!contextProblem.isEmpty() &&
-        !(resourceTool && !context.sessionId.isEmpty())) {
+        !((resourceTool || sessionScoped) && !context.sessionId.isEmpty())) {
         // 工具上下文（会话/锁定实例/游戏目录）没准备好：先补上这一步，重试同一发才有意义。
         return errorResult(Agent::ErrorKind::ToolError, contextProblem,
                            QStringLiteral("missing_required_context"));

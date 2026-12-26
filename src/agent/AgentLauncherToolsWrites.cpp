@@ -103,7 +103,7 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
                                QStringLiteral("not_found"));
         }
         transactionId = record.id;
-    } else {
+    } else if (!context.instanceId.isEmpty()) {
         AgentRepairTransactionStore transactions;
         AgentRepairTransactionRecord active;
         if (transactions.activeForInstance(context.instanceId, &active, &problem)) {

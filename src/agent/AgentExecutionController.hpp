@@ -275,6 +275,8 @@ private:
     /// 上次回了不可重试错误的签名 → 那次的错误结果：不再执行第二次，回的时候把上一次的
     /// 错误码与摘要一起带上，模型才分得清「同一个错」与「被误伤」。
     QHash<QString, AgentToolResult> m_hardFailures;
+    /// 封口当时的磁盘现场指纹：仅用于 `not_found` 在外部现场变化后自动解封。
+    QHash<QString, QString> m_hardFailureFingerprints;
     /// 签名 → 原地重试类失败（事务冲突 / 工作区登记失效 / 网络 / 超时）已经发生过几次。
     /// 这几类不立即封口：用完 `AgentToolError::kMaxStepRetries` 次才封。
     QHash<QString, int> m_retryableFailures;

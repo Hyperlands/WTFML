@@ -3234,4 +3234,69 @@ void runAgentLauncherToolsTests() {
         host.resourceErrorCode.clear();
         host.previewProblem.clear();
     }
+
+    // ---------- P1：会话级工具豁免实例锁、正常诊断返回 Ok、logs.search contextLines ----------
+    {
+        // 1. 有 sessionId 但无实例锁：会话级工具全部成功，实例级工具仍被拒；无 sessionId 均被拒。
+        AgentLauncherTools unlockedSessionTools(&host, [](QString *problem) {
+            if (problem != nullptr) *problem = QStringLiteral("NeedsInstanceLock");
+            AgentToolContext context;
+            context.sessionId = QStringLiteral("s-p1-unlocked");
+            return context;
+        });
+        for (const QString &tool : {QStringLiteral("instance.list"),
+                                    QStringLiteral("settings.get"),
+                                    QStringLiteral("java.list"),
+                                    QStringLiteral("memory.suggest"),
+                                    QStringLiteral("backup.list")}) {
+            const AgentToolResult res = unlockedSessionTools.invoke(callFor(tool));
+            check(res.status == AgentToolResult::Status::Ok,
+                  "P1：无实例锁但有会话时，会话级工具仍可正常执行",
+                  tool + QLatin1Char(' ') + res.summary);
+        }
+        check(unlockedSessionTools.invoke(callFor(QStringLiteral("instance.context"))).status ==
+                  AgentToolResult::Status::Error &&
+                  unlockedSessionTools.invoke(callFor(QStringLiteral("mods.list"))).status ==
+                      AgentToolResult::Status::Error,
+              "P1：无实例锁时实例级工具仍被拒");
+        AgentLauncherTools emptySessionTools(&host, [](QString *problem) {
+            if (problem != nullptr) *problem = QStringLiteral("NeedsInstanceLock");
+            return AgentToolContext{};
+        });
+        check(emptySessionTools.invoke(callFor(QStringLiteral("instance.list"))).status ==
+                  AgentToolResult::Status::Error,
+              "P1：sessionId 为空时 instance.list 仍被拒");
+
+        // 2. 启动诊断 0 问题 0 提醒返回 Ok + abnormal=false + 证据。
+        AgentLauncherTestHost cleanHost = host;
+        cleanHost.startupReport = StartupDiagnosis::Report{};
+        AgentLauncherTools cleanTools(&cleanHost, [](QString *) { return contextFor(); });
+        const AgentToolResult cleanStartup =
+            cleanTools.invoke(callFor(QStringLiteral("diagnostics.startup")));
+        check(cleanStartup.status == AgentToolResult::Status::Ok &&
+                  cleanStartup.data.contains(QStringLiteral("abnormal")) &&
+                  !cleanStartup.data.value(QStringLiteral("abnormal")).toBool() &&
+                  !cleanStartup.data.value(QStringLiteral("evidence")).toArray().isEmpty(),
+              "P1：diagnostics.startup 无问题时返回 Ok 与 abnormal=false",
+              cleanStartup.summary);
+
+        // 3. 崩溃诊断在正常退出时返回 Ok + abnormal=false + crashDetected=false + 证据。
+        cleanHost.exitFacts = GameExitDiagnosis::Facts{};
+        const AgentToolResult cleanCrash =
+            cleanTools.invoke(callFor(QStringLiteral("diagnostics.crash")));
+        check(cleanCrash.status == AgentToolResult::Status::Ok &&
+                  !cleanCrash.data.value(QStringLiteral("abnormal")).toBool() &&
+                  !cleanCrash.data.value(QStringLiteral("crashDetected")).toBool() &&
+                  !cleanCrash.data.value(QStringLiteral("evidence")).toArray().isEmpty(),
+              "P1：diagnostics.crash 正常退出时返回 Ok 与 crashDetected=false",
+              cleanCrash.summary);
+
+        // 4. logs.search 直接传 contextLines 别名可成功调用。
+        const AgentToolResult searchAlias = tools.invoke(callFor(
+            QStringLiteral("logs.search"),
+            QJsonObject{{QStringLiteral("query"), QStringLiteral("INFO")},
+                        {QStringLiteral("contextLines"), 2}}));
+        check(searchAlias.status == AgentToolResult::Status::Ok,
+              "P1：logs.search 直接传 contextLines 别名可正常执行", searchAlias.summary);
+    }
 }

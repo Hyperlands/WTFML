@@ -1360,4 +1360,73 @@ void runAgentToolTests() {
                       QStringLiteral("missing_required_context"),
               "工具：服务端会话硬调实例工具当场拒绝", refused.summary);
     }
+
+    // ---------- P1：高频参数别名与 modelSchema 下限说明 ----------
+    {
+        QJsonArray notes;
+        const AgentToolSpec searchSpec = AgentToolRegistry::find(QStringLiteral("logs.search"));
+        const QJsonObject expanded = AgentToolRegistry::canonicalArguments(
+            searchSpec,
+            QJsonObject{{QStringLiteral("query"), QStringLiteral("Mixin")},
+                        {QStringLiteral("contextLines"), 2}},
+            &notes);
+        check(!expanded.contains(QStringLiteral("contextLines")) &&
+                  expanded.value(QStringLiteral("before")).toInt(-1) == 2 &&
+                  expanded.value(QStringLiteral("after")).toInt(-1) == 2 &&
+                  !notes.isEmpty(),
+              "P1：logs.search 的 contextLines 自动展开为 before/after");
+
+        const QJsonObject partial = AgentToolRegistry::canonicalArguments(
+            searchSpec,
+            QJsonObject{{QStringLiteral("query"), QStringLiteral("Mixin")},
+                        {QStringLiteral("before"), 5},
+                        {QStringLiteral("contextLines"), 2}});
+        check(partial.value(QStringLiteral("before")).toInt(-1) == 5 &&
+                  partial.value(QStringLiteral("after")).toInt(-1) == 2,
+              "P1：logs.search 已给 before 时仅补 after");
+
+        const auto checkAlias = [](const QString &tool, const QString &aliasKey,
+                                   const QString &canonKey, const QJsonValue &val) {
+            const AgentToolSpec spec = AgentToolRegistry::find(tool);
+            const QJsonObject out =
+                AgentToolRegistry::canonicalArguments(spec, QJsonObject{{aliasKey, val}});
+            return !out.contains(aliasKey) && out.value(canonKey) == val;
+        };
+        check(checkAlias(QStringLiteral("workflow.amendPlan"), QStringLiteral("steps"),
+                         QStringLiteral("planSteps"), QJsonArray{}),
+              "P1：workflow.amendPlan 支持 steps 别名");
+        check(checkAlias(QStringLiteral("logs.tail"), QStringLiteral("limit"),
+                         QStringLiteral("lines"), 50),
+              "P1：logs.tail 支持 limit 别名");
+        check(checkAlias(QStringLiteral("fs.read"), QStringLiteral("length"),
+                         QStringLiteral("maxBytes"), 4096),
+              "P1：fs.read 支持 length 别名");
+        check(checkAlias(QStringLiteral("artifact.read"), QStringLiteral("maxChars"),
+                         QStringLiteral("length"), 2000),
+              "P1：artifact.read 支持 maxChars 别名");
+        check(checkAlias(QStringLiteral("mods.listVersions"), QStringLiteral("pageSize"),
+                         QStringLiteral("limit"), 20),
+              "P1：mods.listVersions 支持 pageSize 别名");
+
+        const QJsonObject artSearchModel =
+            AgentToolRegistry::modelSchema(AgentToolRegistry::find(QStringLiteral("artifact.search")).schema);
+        const QString queryDesc = artSearchModel.value(QStringLiteral("properties")).toObject()
+                                      .value(QStringLiteral("query")).toObject()
+                                      .value(QStringLiteral("description")).toString();
+        const QJsonObject readRangeModel =
+            AgentToolRegistry::modelSchema(AgentToolRegistry::find(QStringLiteral("logs.readRange")).schema);
+        const QString startLineDesc = readRangeModel.value(QStringLiteral("properties")).toObject()
+                                          .value(QStringLiteral("startLine")).toObject()
+                                          .value(QStringLiteral("description")).toString();
+        const QJsonObject submitPlanModel =
+            AgentToolRegistry::modelSchema(AgentToolRegistry::find(QStringLiteral("workflow.submitPlan")).schema);
+        const QString stepsDesc = submitPlanModel.value(QStringLiteral("properties")).toObject()
+                                      .value(QStringLiteral("steps")).toObject()
+                                      .value(QStringLiteral("description")).toString();
+        check(queryDesc.contains(QStringLiteral("non-empty")) &&
+                  startLineDesc.contains(QStringLiteral("Minimum: 1")) &&
+                  stepsDesc.contains(QStringLiteral("at least 1 item")),
+              "P1：modelSchema 将裁掉的 minLength/minimum/minItems 写入 description",
+              queryDesc + QLatin1Char('|') + startLineDesc + QLatin1Char('|') + stepsDesc);
+    }
 }

@@ -67,8 +67,11 @@ QString sourceDisplayName(const QString &key) {
 
 AgentToolSpec resourceSpec(const QString &name, const QString &displayName,
                            const QString &description, AgentRisk risk,
-                           const QJsonObject &schema) {
-    return AgentToolSpec{name, displayName, description, risk, schema};
+                           const QJsonObject &schema,
+                           const QMap<QString, QString> &argAliases = {}) {
+    AgentToolSpec out{name, displayName, description, risk, schema};
+    out.argAliases = argAliases;
+    return out;
 }
 
 /// §3.1 那三个类型名（`ResourceCatalog::kindLabel()` 的光影叫「光影包」，卡片上要「光影」）。
@@ -274,7 +277,9 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
                                   QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                               {QStringLiteral("minimum"), 1},
                                               {QStringLiteral("maximum"), 10}}}}},
-                    {QStringLiteral("additionalProperties"), false}}));
+                    {QStringLiteral("additionalProperties"), false}},
+        {{QStringLiteral("maxResults"), QStringLiteral("limit")},
+         {QStringLiteral("pageSize"), QStringLiteral("limit")}}));
     list.append(resourceSpec(
         QStringLiteral("resources.install"),
         QCoreApplication::translate("AgentLauncherTools", "安装资源"),

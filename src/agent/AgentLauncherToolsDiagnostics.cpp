@@ -348,11 +348,20 @@ AgentToolResult AgentLauncherTools::handleStartupDiagnosis(const Agent::ToolCall
     QJsonObject data =
         AgentDiagnosticProjection::startup(report, facts, &evidence);
     if (!AgentDiagnosticProjection::hasContent(data) && evidence.isEmpty()) {
-        // 空结果不许当成功（§9.4.1）：告诉模型“这次没拿到东西”。
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "诊断未得出可用结论，建议打开实例设置自行排查。"),
-                           QStringLiteral("not_found"));
+        data.insert(QStringLiteral("abnormal"), false);
+        addEvidence(&evidence, QStringLiteral("diagnostic"), QStringLiteral("diagnostics.startup"),
+                    QStringLiteral("Startup diagnosis found 0 problems and 0 warnings"));
+        data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
+        data.insert(QStringLiteral("evidenceIds"), QJsonArray{evidence.constFirst().id});
+        const QString summary =
+            QCoreApplication::translate("AgentLauncherTools",
+                                        "启动诊断未发现问题（0 个问题、0 条提醒）。");
+        return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
+                           QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
+                           QCoreApplication::translate("AgentLauncherTools", "启动诊断"), summary,
+                           summary, data);
     }
+    data.insert(QStringLiteral("abnormal"), report.problems > 0 || report.warnings > 0);
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "启动诊断：%1 个问题、%2 条提醒")
                                 .arg(report.problems)
@@ -385,9 +394,13 @@ AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &
     QList<AgentDiagnosticProjection::Evidence> evidence;
     QJsonObject data = AgentDiagnosticProjection::crash(facts, hints, instance, &evidence);
     if (!GameExitDiagnosis::isAbnormal(facts) && hints.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "最近一次启动正常退出，没有可诊断的异常。"),
-                           QStringLiteral("not_found"));
+        data.insert(QStringLiteral("crashDetected"), false);
+        data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
+        const QString summary = QCoreApplication::translate(
+            "AgentLauncherTools", "最近一次启动正常退出，没有发现崩溃或异常。");
+        return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
+                           summary, QCoreApplication::translate("AgentLauncherTools", "崩溃诊断"),
+                           summary, summary, data);
     }
     data.insert(QStringLiteral("crashDetected"), GameExitDiagnosis::isAbnormal(facts));
     if (GameExitDiagnosis::isAbnormal(facts)) {
