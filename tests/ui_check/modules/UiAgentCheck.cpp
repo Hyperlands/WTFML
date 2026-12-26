@@ -1035,11 +1035,17 @@ int UiAgentCheck() {
                               QStringLiteral("思考过程（已折叠 · %1 字）").arg(expected),
                       "智能体 UI：折叠按钮显示渲染纯文本字数",
                       toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
-                mdReasoning.reasoning = QStringLiteral("你好\n世界");
+                mdReasoning.reasoning = QStringLiteral("你好\n\n世界");
                 view.setMessage(mdReasoning);
                 check(toggle != nullptr &&
                           toggle->text() == QStringLiteral("思考过程（已折叠 · 4 字）"),
-                      "智能体 UI：更新思考内容后折叠字数同步刷新",
+                      "智能体 UI：更新思考内容后折叠字数同步刷新（空行分段不计入）",
+                      toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
+                mdReasoning.reasoning = QStringLiteral("你好\n世界");
+                view.setMessage(mdReasoning);
+                check(toggle != nullptr &&
+                          toggle->text() == QStringLiteral("思考过程（已折叠 · 5 字）"),
+                      "智能体 UI：单换行在 HTML 段落内折为空格时与渲染纯文本一致",
                       toggle != nullptr ? toggle->text() : QStringLiteral("<null>"));
             }
 
