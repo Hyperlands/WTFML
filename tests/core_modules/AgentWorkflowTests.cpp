@@ -328,6 +328,45 @@ void runAgentWorkflowTests() {
                   noTxProblem.contains(QStringLiteral("\"$from\":\"step:0.result.data.transactionId\"")) &&
                   noTxProblem.contains(QStringLiteral("\"verify\":true")),
               "D amend：缺验证步的报错带可复制的修正模板", noTxProblem);
+
+        // PR1：纯回滚收尾 amendPlan 不注入自动验证步，执行完毕退回 Collect 且保留证据。
+        AgentWorkflow rollbackOnly;
+        check(setupFailed(&rollbackOnly, instanceId), "PR1 amend 回滚夹具：工作流 Failed");
+        QString rbProblem;
+        const QJsonObject rbArgs{{QStringLiteral("transactionId"), tx.id},
+                                 {QStringLiteral("action"), QStringLiteral("rollback")}};
+        check(rollbackOnly.amendPlan({stepFor(QStringLiteral("repair.finish"), rbArgs)},
+                                     &rbProblem),
+              "PR1 amend：纯 repair.finish(rollback) 通过校验", rbProblem);
+        check(rollbackOnly.planSteps().size() == 2 &&
+                  rollbackOnly.planSteps().constLast().tool == QStringLiteral("repair.finish"),
+              "PR1 amend：纯 repair.finish(rollback) 不注入 repair.verify",
+              QString::number(rollbackOnly.planSteps().size()));
+        rollbackOnly.approvePlan(true);
+        rollbackOnly.recordResult(callFor(QStringLiteral("repair.finish"), rbArgs),
+                                  okResultWithEvidence(QStringLiteral("E-RB")));
+        check(rollbackOnly.stage() == AgentWorkflowStage::Collect &&
+                  rollbackOnly.planSteps().isEmpty() &&
+                  rollbackOnly.evidenceIds().contains(QStringLiteral("E-RB")),
+              "PR1 amend：纯回滚执行成功后退回 Collect 并保留证据");
+
+        AgentWorkflow recoverOnly;
+        check(setupFailed(&recoverOnly, instanceId), "PR1 amend recover 夹具：工作流 Failed");
+        const QJsonObject recArgs{{QStringLiteral("transactionId"), tx.id},
+                                  {QStringLiteral("action"), QStringLiteral("rollback")}};
+        check(recoverOnly.amendPlan({stepFor(QStringLiteral("repair.recover"), recArgs)},
+                                    &rbProblem) &&
+                  recoverOnly.planSteps().size() == 2 &&
+                  recoverOnly.planSteps().constLast().tool == QStringLiteral("repair.recover"),
+              "PR1 amend：纯 repair.recover(rollback) 不注入验证步", rbProblem);
+
+        AgentWorkflow freshRollback;
+        freshRollback.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        QString freshProblem;
+        check(!freshRollback.submitPlan(QStringLiteral("纯回滚新计划"),
+                                        {stepFor(QStringLiteral("repair.finish"), rbArgs)},
+                                        &freshProblem),
+              "PR1 submitPlan：全新计划只有 repair.finish(rollback) 仍被拒");
     }
 
     // Part D：直接调用带 $from 占位符被拒；workflow.finish 列出已完成与还差的步骤。

@@ -136,11 +136,14 @@ bool hasBackupFor(const AgentRepairTransactionRecord &record) {
     return !record.backupPath.isEmpty() || QDir(backupRoot).exists();
 }
 
-/// 事务是不是「草稿」：未提交、没有原件备份、没有待恢复的设置。与 `AgentRepairRunner::finish()`
-/// 里 `discardDraft` 的判据一致 —— 这种事务只需关闭，原实例一个字节都不碰。
+/// 事务是不是「草稿/未提交」：未进入提交阶段且没有原件备份。与 `AgentRepairRunner::finish()`
+/// 里 `uncommitted` 的判据一致 —— 这种事务只需关闭，原实例一个字节都不碰。
 bool isDraftTransaction(const AgentRepairTransactionRecord &record) {
-    return record.state == QStringLiteral("ready") && !hasBackupFor(record) &&
-           record.settings.isEmpty();
+    const QString legacyBackupRoot = AgentPaths::transactionsDir() + QLatin1Char('/') +
+                                     record.id + QStringLiteral("/backups");
+    const bool hasLegacyBackup =
+        record.backupPath.isEmpty() && QDir(legacyBackupRoot).exists();
+    return record.isUncommitted(hasLegacyBackup);
 }
 
 /// 已有活动事务时给模型的结构化事实：事务与工作区、是不是本会话开的、登记还读不读得到、
@@ -171,6 +174,7 @@ QJsonObject activeTransactionJson(const AgentRepairTransactionRecord &record,
         {QStringLiteral("hasBackup"), hasBackupFor(record)},
         {QStringLiteral("changedFiles"), changedFiles},
         {QStringLiteral("draft"), isDraftTransaction(record)},
+        {QStringLiteral("uncommitted"), isDraftTransaction(record)},
     };
 }
 
@@ -425,7 +429,7 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
         // 不必靠 amendPlan + 重新审批去回滚。
         AgentToolResult conflict = errorResult(
             Agent::ErrorKind::ToolError,
-            QStringLiteral("这个实例已有活动事务 %1（状态 %2）。先用 repair.recover：rollback 结束草稿事务，adopt 绑到当前会话。")  // i18n-ignore
+            QStringLiteral("这个实例已有活动事务 %1（状态 %2）。先用 repair.recover：rollback 结束未提交事务（含无备份的 failed 事务），adopt 绑到当前会话。")  // i18n-ignore
                 .arg(active.id, active.state),
             QStringLiteral("transaction_conflict"));
         conflict.data.insert(QStringLiteral("activeTransaction"),
@@ -723,6 +727,7 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
             const bool timedOutRun = !summary.runs.isEmpty() && summary.runs.constLast().timedOut;
             const bool overridable =
                 !summary.ok && !timedOutRun &&
+                !verification.value(QStringLiteral("crashDetected")).toBool(false) &&
                 verification.value(QStringLiteral("targetSymptomResolved")).toBool(false) &&
                 verification.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
                 verification.value(QStringLiteral("milestoneReached")).toBool(false);
@@ -757,6 +762,8 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                            : (!verification.value(QStringLiteral("failureSignals")).toArray().isEmpty()
                                   ? verification.value(QStringLiteral("failureSignals")).toArray()
                                   : launchFindings.failureSignals);
+            const QString lastDetail =
+                summary.runs.isEmpty() ? QString() : summary.runs.constLast().detail;
             if (summary.ok) {
                 result.summary = QStringLiteral("事务验证通过。");  // i18n-ignore
             } else if (!failureSummary.isEmpty()) {
@@ -767,6 +774,10 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                 result.summary = QCoreApplication::translate(
                                      "AgentRepairToolEngine", "事务验证没有达到目标：%1")
                                      .arg(findings.firstConflict());
+            } else if (!lastDetail.isEmpty()) {
+                result.summary = QCoreApplication::translate(
+                                     "AgentRepairToolEngine", "事务验证没有达到目标：%1")
+                                     .arg(lastDetail);
             } else {
                 result.summary = summary.problem.isEmpty()
                                      ? QStringLiteral("事务验证没有达到目标。")  // i18n-ignore
@@ -786,6 +797,12 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                  verification.value(QStringLiteral("exitCode"))},
                 {QStringLiteral("crashDetected"),
                  verification.value(QStringLiteral("crashDetected"))},
+                {QStringLiteral("crashTriggers"),
+                 verification.value(QStringLiteral("crashTriggers"))},
+                {QStringLiteral("testAccountMode"),
+                 verification.value(QStringLiteral("testAccountMode"))},
+                {QStringLiteral("preExistingCrashFiles"),
+                 verification.value(QStringLiteral("preExistingCrashFiles"))},
                 {QStringLiteral("failureSummary"), failureSummary},
                 {QStringLiteral("failureSignals"), failureSignals},
                 {QStringLiteral("nonFatalSignals"),
@@ -1115,11 +1132,10 @@ AgentToolResult AgentRepairToolEngine::handleRecover(const Agent::ToolCall &call
     }
 
     if (!isDraftTransaction(record)) {
-        // 不是草稿（有原件备份、有待恢复的设置、或状态不是 ready）：不能在这里直接关掉，
-        // 走正常的 repair.finish rollback。
+        // 已进入提交阶段或有原件备份：不能在这里直接关掉，走正常的 repair.finish rollback。
         AgentToolResult refused = errorResult(
             Agent::ErrorKind::ToolError,
-            QStringLiteral("这不是草稿事务（有备份、待恢复的设置或状态不是 ready），不能直接收尾；用 repair.finish rollback。"),  // i18n-ignore
+            QStringLiteral("这个事务已进入提交阶段或存在原件备份，不能直接收尾；用 repair.finish rollback。"),  // i18n-ignore
             QStringLiteral("transaction_conflict"));
         refused.data.insert(QStringLiteral("suggestedAction"), QStringLiteral("repair.finish"));
         refused.data.insert(QStringLiteral("activeTransaction"),
