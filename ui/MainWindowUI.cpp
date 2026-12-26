@@ -1346,11 +1346,9 @@ bool MainWindowUI::ensureWindowOnScreen(QWidget *window, QSize fallbackSize) {
     if (target == nullptr) return false;
     if (fallbackSize.isEmpty()) fallbackSize = QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight);
     const QSize size = fittedWindowSize(fallbackSize, target->availableGeometry().size());
-    const QSize extra = window->frameGeometry().size() - window->geometry().size();
-    QRect frame(QPoint(), size + extra);
-    frame.moveCenter(target->availableGeometry().center());
-    window->resize(size);
-    window->move(frame.topLeft());
+    QRect rect(QPoint(), size);  // 客户区就是看得见的整个窗口（WindowChrome 收掉了边框）
+    rect.moveCenter(target->availableGeometry().center());
+    window->setGeometry(rect);
     return true;
 }
 
@@ -1362,13 +1360,9 @@ void MainWindowUI::restoreWindowSize(QWidget *window, QSize saved) {
 void MainWindowUI::resetWindowSize(QWidget *window) {
     if (window->isFullScreen()) window->showNormal();
     const QSize size = fittedWindowSize(window, QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight));
-    window->resize(size);
-    if (const QScreen *screen = window->screen()) {
-        // move() 摆的是带窗框的外沿：按外沿大小居中（无边框窗两者一样）。
-        QRect frame(QPoint(), size + window->frameGeometry().size() - window->geometry().size());
-        frame.moveCenter(screen->availableGeometry().center());
-        window->move(frame.topLeft());
-    }
+    QRect rect(window->geometry().topLeft(), size);
+    if (const QScreen *screen = window->screen()) rect.moveCenter(screen->availableGeometry().center());
+    window->setGeometry(rect);
 }
 
 bool MainWindowUI::isDefaultWindowSize(const QWidget *window) {
