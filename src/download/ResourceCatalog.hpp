@@ -228,6 +228,11 @@ struct Hit {
     /// NOTE: 空串 = 接口没给（字段没了 / 响应被人改过）。界面上那一截就**不显示**，
     /// 不要拿它当"很久以前"编一句话出来。
     QString updatedIso;
+    /// 客户端/服务端端归属（Modrinth 的 `client_side` / `server_side`：`required` / `optional` / `unsupported` / `unknown`）。
+    QString clientSide;
+    QString serverSide;
+    /// 项目正文 Markdown（只有 Modrinth `/v2/projects` 响应提供；搜索与 CurseForge 留空）。
+    QString body;
 
     /// 加载器（`categories` 里属于加载器的那几个）。界面上当标签显示、以及挑版本时筛。
     ///

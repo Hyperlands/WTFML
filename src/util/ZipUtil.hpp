@@ -12,6 +12,7 @@
 #include <functional>
 
 #include <QByteArray>
+#include <QJsonValue>
 #include <QList>
 #include <QHash>
 #include <QString>
@@ -31,11 +32,21 @@ QHash<QString, ArchiveMetadata> readMetadataBatch(const QStringList &archives,
     const QStringList &entryNames, QString *problem = nullptr,
     const std::function<bool()> &cancelled = {});
 
+/// 一个嵌套 JAR（Jar-in-Jar）的声明摘要（id / version / minecraft 范围 / depends / breaks）。
+struct NestedModDeclaration {
+    QString id;
+    QString version;
+    QJsonValue game;                  ///< depends.minecraft（字符串或数组）
+    QHash<QString, QString> depends;  ///< 非加载器前置 modId -> 版本区间原文
+    QHash<QString, QString> breaks;   ///< breaks 条目 modId -> 版本区间原文
+};
+
 /// 一个外层归档里**嵌套 JAR** 认出来的 id。
 struct NestedModIds {
     QStringList ids;                    ///< 嵌套 JAR 声明的 mod id（去重，按读到的顺序）
     QStringList providedIds;            ///< 嵌套 JAR 声明的 `provides`
     QHash<QString, QString> versions;   ///< id → 声明的版本号
+    QList<NestedModDeclaration> declarations;  ///< 嵌套 JAR 声明的依赖与冲突
     QString problem;                    ///< 非空 = 这个归档没读完（原因写在里面）
     bool truncated = false;             ///< 撞到上限（maxJars / 时间预算）
 };

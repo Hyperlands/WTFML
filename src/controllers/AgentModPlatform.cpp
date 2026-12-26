@@ -311,6 +311,9 @@ ProjectListResult lookupProjects(const ProjectQuery &query) {
         info.description = hit.description;
         info.loaders = hit.loaders();
         info.gameVersions = hit.gameVersions;
+        info.clientSide = hit.clientSide;
+        info.serverSide = hit.serverSide;
+        info.body = hit.body;
         info.source = sourceKey;
         result.projects.append(info);
     }

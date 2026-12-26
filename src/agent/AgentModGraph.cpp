@@ -203,77 +203,135 @@ Graph build(const QList<AgentModCompat::InstalledFile> &files,
                 break;
             }
         }
-        if (chosen == nullptr) continue;
-        const QString source = chosen->basis;
-        const ModVersionDeclaration::Syntax syntax = ModVersionDeclaration::declarationSyntax(
-            chosen->mavenRanges,
-            chosen->loader == ModDeclarations::Loader::Fabric ||
-                chosen->loader == ModDeclarations::Loader::Quilt);
-        // 模组间依赖：边带声明原文的区间与本地判定（存在 + 启用 + 版本区间）。
-        const QList<ModDeclarations::RequiredDependency> dependencies =
-            AgentModCompat::requiredDependenciesOf(file, chosen);
-        for (const ModDeclarations::RequiredDependency &dependency : dependencies) {
-            const QString id = dependency.id.toLower().trimmed();
-            if (id.isEmpty()) continue;
-            const QString range = dependency.range.trimmed();
-            const auto found = providers.constFind(id);
-            const bool present = found != providers.constEnd();
-            if (!present && !graph.missing.contains(id)) graph.missing.append(id);
-            QString satisfied = QStringLiteral("no");
-            if (present) {
-                bool anyYes = false;
-                bool anyUnknown = false;
-                for (const Provider &provider : *found) {
-                    if (!provider.enabled) continue;
-                    if (range.isEmpty() || range == QStringLiteral("*")) {
-                        anyYes = true;
-                        break;
-                    }
-                    if (provider.version.isEmpty()) {
-                        anyUnknown = true;   // 版本不知道：不冒充不满足
-                        continue;
-                    }
-                    const QString verdict = judge(QJsonValue(range), provider.version, syntax);
-                    if (verdict == QStringLiteral("yes")) {
-                        anyYes = true;
-                        break;
-                    }
-                    if (verdict == QStringLiteral("unknown")) anyUnknown = true;
-                }
-                satisfied = anyYes ? QStringLiteral("yes")
-                                   : (anyUnknown ? QStringLiteral("unknown")
-                                                 : QStringLiteral("no"));
-            }
-            graph.edges.append(Edge{from, id, QStringLiteral("depends"), range, satisfied,
-                                    dependencySource(*chosen, id)});
-        }
-        // breaks：声明里写"我破坏谁"。目标在盘上时才算一条真冲突。
-        const QJsonValue breaks = chosen->breaks;
-        const QString range = rangeText(breaks);
-        if (!range.isEmpty() && breaks.isObject()) {
-            const QJsonObject object = breaks.toObject();
-            for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
-                const QString id = it.key().toLower();
+        if (chosen != nullptr) {
+            const QString source = chosen->basis;
+            const ModVersionDeclaration::Syntax syntax = ModVersionDeclaration::declarationSyntax(
+                chosen->mavenRanges,
+                chosen->loader == ModDeclarations::Loader::Fabric ||
+                    chosen->loader == ModDeclarations::Loader::Quilt);
+            // 模组间依赖：边带声明原文的区间与本地判定（存在 + 启用 + 版本区间）。
+            const QList<ModDeclarations::RequiredDependency> dependencies =
+                AgentModCompat::requiredDependenciesOf(file, chosen);
+            for (const ModDeclarations::RequiredDependency &dependency : dependencies) {
+                const QString id = dependency.id.toLower().trimmed();
                 if (id.isEmpty()) continue;
-                graph.edges.append(Edge{from, id, QStringLiteral("breaks"),
-                                        rangeText(it.value()), QStringLiteral("unknown"), source});
+                const QString range = dependency.range.trimmed();
+                const auto found = providers.constFind(id);
+                const bool present = found != providers.constEnd();
+                if (!present && !graph.missing.contains(id)) graph.missing.append(id);
+                QString satisfied = QStringLiteral("no");
+                if (present) {
+                    bool anyYes = false;
+                    bool anyUnknown = false;
+                    for (const Provider &provider : *found) {
+                        if (!provider.enabled) continue;
+                        if (range.isEmpty() || range == QStringLiteral("*")) {
+                            anyYes = true;
+                            break;
+                        }
+                        if (provider.version.isEmpty()) {
+                            anyUnknown = true;   // 版本不知道：不冒充不满足
+                            continue;
+                        }
+                        const QString verdict = judge(QJsonValue(range), provider.version, syntax);
+                        if (verdict == QStringLiteral("yes")) {
+                            anyYes = true;
+                            break;
+                        }
+                        if (verdict == QStringLiteral("unknown")) anyUnknown = true;
+                    }
+                    satisfied = anyYes ? QStringLiteral("yes")
+                                       : (anyUnknown ? QStringLiteral("unknown")
+                                                     : QStringLiteral("no"));
+                }
+                graph.edges.append(Edge{from, id, QStringLiteral("depends"), range, satisfied,
+                                        dependencySource(*chosen, id)});
             }
-        } else if (breaks.isString() || breaks.isArray()) {
-            graph.edges.append(Edge{from, QString(), QStringLiteral("breaks"), range,
-                                    QStringLiteral("unknown"), source});
+            // breaks：声明里写"我破坏谁"。目标在盘上时才算一条真冲突。
+            const QJsonValue breaks = chosen->breaks;
+            const QString range = rangeText(breaks);
+            if (!range.isEmpty() && breaks.isObject()) {
+                const QJsonObject object = breaks.toObject();
+                for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+                    const QString id = it.key().toLower();
+                    if (id.isEmpty()) continue;
+                    graph.edges.append(Edge{from, id, QStringLiteral("breaks"),
+                                            rangeText(it.value()), QStringLiteral("unknown"), source});
+                }
+            } else if (breaks.isString() || breaks.isArray()) {
+                graph.edges.append(Edge{from, QString(), QStringLiteral("breaks"), range,
+                                        QStringLiteral("unknown"), source});
+            }
+            // 游戏版本 / 加载器本身也进图：它们是最常见的"约束在哪一层"的答案。
+            const QString gameRange = rangeText(chosen->game);
+            if (!gameRange.isEmpty()) {
+                graph.edges.append(Edge{from, QStringLiteral("minecraft"), QStringLiteral("depends"),
+                                        gameRange,
+                                        judge(chosen->game, target.gameVersion, syntax), source});
+            }
+            const QString loaderRange = rangeText(chosen->loaderRange);
+            if (!loaderRange.isEmpty() && !target.loader.isEmpty()) {
+                graph.edges.append(Edge{from, target.loader, QStringLiteral("depends"), loaderRange,
+                                        judge(chosen->loaderRange, target.loaderVersion, syntax),
+                                        source});
+            }
         }
-        // 游戏版本 / 加载器本身也进图：它们是最常见的"约束在哪一层"的答案。
-        const QString gameRange = rangeText(chosen->game);
-        if (!gameRange.isEmpty()) {
-            graph.edges.append(Edge{from, QStringLiteral("minecraft"), QStringLiteral("depends"),
-                                    gameRange,
-                                    judge(chosen->game, target.gameVersion, syntax), source});
-        }
-        const QString loaderRange = rangeText(chosen->loaderRange);
-        if (!loaderRange.isEmpty() && !target.loader.isEmpty()) {
-            graph.edges.append(Edge{from, target.loader, QStringLiteral("depends"), loaderRange,
-                                    judge(chosen->loaderRange, target.loaderVersion, syntax),
-                                    source});
+        // 嵌套 JAR（如包装器内层模组）的 depends / breaks / minecraft 边。
+        for (const ModDeclarations::EmbeddedMod &embedded : std::as_const(file.declaration.embeddedMods)) {
+            const QString embeddedFrom = embedded.id.trimmed().toLower();
+            if (embeddedFrom.isEmpty()) continue;
+            const auto embeddedSyntax = ModVersionDeclaration::Syntax::Fabric;
+            for (const ModDeclarations::RequiredDependency &dependency :
+                 embedded.requiredDependencies) {
+                const QString id = dependency.id.toLower().trimmed();
+                if (id.isEmpty()) continue;
+                const QString depRange = dependency.range.trimmed();
+                const auto found = providers.constFind(id);
+                const bool present = found != providers.constEnd();
+                if (!present && !graph.missing.contains(id)) graph.missing.append(id);
+                QString satisfied = QStringLiteral("no");
+                if (present) {
+                    bool anyYes = false;
+                    bool anyUnknown = false;
+                    for (const Provider &provider : *found) {
+                        if (!provider.enabled) continue;
+                        if (depRange.isEmpty() || depRange == QStringLiteral("*")) {
+                            anyYes = true;
+                            break;
+                        }
+                        if (provider.version.isEmpty()) {
+                            anyUnknown = true;
+                            continue;
+                        }
+                        const QString verdict =
+                            judge(QJsonValue(depRange), provider.version, embeddedSyntax);
+                        if (verdict == QStringLiteral("yes")) {
+                            anyYes = true;
+                            break;
+                        }
+                        if (verdict == QStringLiteral("unknown")) anyUnknown = true;
+                    }
+                    satisfied = anyYes ? QStringLiteral("yes")
+                                       : (anyUnknown ? QStringLiteral("unknown")
+                                                     : QStringLiteral("no"));
+                }
+                graph.edges.append(Edge{embeddedFrom, id, QStringLiteral("depends"), depRange,
+                                        satisfied, QStringLiteral("nested-jar / dependency ") + id});
+            }
+            for (auto it = embedded.breaks.constBegin(); it != embedded.breaks.constEnd(); ++it) {
+                const QString id = it.key().trimmed().toLower();
+                if (id.isEmpty()) continue;
+                graph.edges.append(Edge{embeddedFrom, id, QStringLiteral("breaks"),
+                                        it.value().trimmed(), QStringLiteral("unknown"),
+                                        QStringLiteral("nested-jar / breaks")});
+            }
+            const QString embeddedGame = rangeText(embedded.game);
+            if (!embeddedGame.isEmpty()) {
+                graph.edges.append(Edge{embeddedFrom, QStringLiteral("minecraft"),
+                                        QStringLiteral("depends"), embeddedGame,
+                                        judge(embedded.game, target.gameVersion, embeddedSyntax),
+                                        QStringLiteral("nested-jar / depends.minecraft")});
+            }
         }
     }
     return graph;

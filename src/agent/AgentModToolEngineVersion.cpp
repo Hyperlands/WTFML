@@ -10,6 +10,7 @@
 
 #include "AgentDiagnosticProjection.hpp"
 #include "AgentModToolEngineInternals.hpp"
+#include "AgentRedaction.hpp"
 
 #include "../operations/ModDeclarations.hpp"
 #include "../operations/ModVersionDeclaration.hpp"
@@ -36,7 +37,7 @@ constexpr int kVersionRowGameLimit = 3;
 ///
 /// 六格**恒定存在**：平台记录里缺哪一格就给空串 / 空数组（`QJsonObject` 不保留 undefined 值，
 /// 缺一格就会让「这行只有哪几格」变成随平台而变）。
-QJsonObject versionRow(const QJsonObject &object) {
+QJsonObject versionRow(const QJsonObject &object, bool includeDependencies) {
     const QJsonArray allGames = object.value(QStringLiteral("gameVersions")).toArray();
     QJsonArray games;
     for (int i = 0; i < allGames.size() && i < kVersionRowGameLimit; ++i) {
@@ -48,24 +49,46 @@ QJsonObject versionRow(const QJsonObject &object) {
     }
     const QJsonArray files = object.value(QStringLiteral("files")).toArray();
     QString sha1;
+    QString fileName;
     for (const QJsonValue &value : files) {
         const QJsonObject file = value.toObject();
         if (!file.value(QStringLiteral("primary")).toBool()) continue;
         sha1 = file.value(QStringLiteral("sha1")).toString();
+        fileName = file.value(QStringLiteral("fileName")).toString();
         break;
     }
     if (sha1.isEmpty() && !files.isEmpty()) {
         sha1 = files.first().toObject().value(QStringLiteral("sha1")).toString();
     }
+    if (fileName.isEmpty() && !files.isEmpty()) {
+        fileName = files.first().toObject().value(QStringLiteral("fileName")).toString();
+    }
     // 宿主写的是 `publishedAt`；老夹具里也有直接写 `datePublished` 的，两个都认。
     QString published = object.value(QStringLiteral("datePublished")).toString();
     if (published.isEmpty()) published = object.value(QStringLiteral("publishedAt")).toString();
-    return QJsonObject{{QStringLiteral("versionId"), object.value(QStringLiteral("versionId")).toString()},
-                       {QStringLiteral("versionNumber"), object.value(QStringLiteral("versionNumber")).toString()},
-                       {QStringLiteral("gameVersions"), games},
-                       {QStringLiteral("loaders"), loaders},
-                       {QStringLiteral("datePublished"), published},
-                       {QStringLiteral("sha1"), sha1}};
+    QJsonObject row{{QStringLiteral("versionId"), object.value(QStringLiteral("versionId")).toString()},
+                    {QStringLiteral("versionNumber"), object.value(QStringLiteral("versionNumber")).toString()},
+                    {QStringLiteral("gameVersions"), games},
+                    {QStringLiteral("loaders"), loaders},
+                    {QStringLiteral("datePublished"), published},
+                    {QStringLiteral("sha1"), sha1}};
+    if (includeDependencies) {
+        QJsonArray required;
+        QSet<QString> seen;
+        for (const QJsonValue &value : object.value(QStringLiteral("dependencies")).toArray()) {
+            const QJsonObject dep = value.toObject();
+            if (dep.value(QStringLiteral("dependencyType")).toString() != QLatin1String("required")) {
+                continue;
+            }
+            const QString projectId = dep.value(QStringLiteral("projectId")).toString().trimmed();
+            if (projectId.isEmpty() || seen.contains(projectId)) continue;
+            seen.insert(projectId);
+            required.append(projectId);
+        }
+        row.insert(QStringLiteral("fileName"), fileName);
+        row.insert(QStringLiteral("requiredDependencies"), required);
+    }
+    return row;
 }
 
 /// 候选声明的 `depends` / `breaks` 是 Modrinth **项目号**，已装模组按 mod id 与 `provides`
@@ -113,7 +136,8 @@ QJsonObject AgentModToolEngine::pageVersions(const QJsonArray &versions,
                                                const QString &versionType,
                                                const QString &gameVersion,
                                                const QString &loader, int limit,
-                                               const QString &cursor, int *totalOut) {
+                                               const QString &cursor, int *totalOut,
+                                               bool includeDependencies) {
     // 1) 过滤：发布状态、游戏版本、加载器。平台侧已经按 gameVersion/loader 查过，
     //    这里再判一次是因为某些项目会给出"声称支持"的整表，筛掉不该试的能省一次下载。
     QList<QJsonObject> kept;
@@ -195,7 +219,7 @@ QJsonObject AgentModToolEngine::pageVersions(const QJsonArray &versions,
     const int bounded = qBound(1, limit, 100);
     QJsonArray page;
     for (int i = start; i < kept.size() && page.size() < bounded; ++i) {
-        page.append(versionRow(kept.at(i)));
+        page.append(versionRow(kept.at(i), includeDependencies));
     }
     const int next = start + page.size();
     if (totalOut != nullptr) *totalOut = kept.size();
@@ -212,7 +236,8 @@ AgentToolResult AgentModToolEngine::versionPage(const Pending &pending,
     AgentToolResult out;
     out.status = AgentToolResult::Status::Ok;
     out.data = pageVersions(versions, pending.versionType, pending.target.gameVersion,
-                            pending.target.loader, pending.limit, pending.cursor);
+                            pending.target.loader, pending.limit, pending.cursor, nullptr,
+                            pending.includeDependencies);
     out.data.insert(QStringLiteral("source"),
                     pending.source.isEmpty() ? QStringLiteral("modrinth") : pending.source);
     const int total = out.data.value(QStringLiteral("total")).toInt();
@@ -352,7 +377,7 @@ AgentToolResult AgentModToolEngine::startProjectInfo(const Pending &pending) {
                                                 {QStringLiteral("reason"), info.problem}});
                     continue;
                 }
-                rows.append(QJsonObject{
+                QJsonObject row{
                     {QStringLiteral("projectId"), info.projectId},
                     {QStringLiteral("title"), info.title},
                     {QStringLiteral("slug"), info.slug},
@@ -360,7 +385,26 @@ AgentToolResult AgentModToolEngine::startProjectInfo(const Pending &pending) {
                     {QStringLiteral("loaders"), QJsonArray::fromStringList(info.loaders)},
                     {QStringLiteral("gameVersions"), QJsonArray::fromStringList(info.gameVersions)},
                     {QStringLiteral("source"),
-                     info.source.isEmpty() ? run.pending.source : info.source}});
+                     info.source.isEmpty() ? run.pending.source : info.source}};
+                if (!info.clientSide.isEmpty()) {
+                    row.insert(QStringLiteral("clientSide"), info.clientSide);
+                }
+                if (!info.serverSide.isEmpty()) {
+                    row.insert(QStringLiteral("serverSide"), info.serverSide);
+                }
+                if (run.pending.includeBody && !info.body.trimmed().isEmpty()) {
+                    constexpr int kMaxBodyChars = 1500;
+                    QString body = AgentRedaction::redact(info.body.trimmed()).text;
+                    body = AgentDiagnosticProjection::scrubPaths(body);
+                    bool truncated = false;
+                    if (body.size() > kMaxBodyChars) {
+                        body = body.left(kMaxBodyChars) + QStringLiteral("…");
+                        truncated = true;
+                    }
+                    row.insert(QStringLiteral("body"), body);
+                    if (truncated) row.insert(QStringLiteral("bodyTruncated"), true);
+                }
+                rows.append(row);
             }
             out.status = AgentToolResult::Status::Ok;
             out.data = QJsonObject{{QStringLiteral("projects"), rows},

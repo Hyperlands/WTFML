@@ -166,6 +166,8 @@ bool AgentLauncherHostImpl::searchResources(const QString &sessionId,
                 row.title = hit.title;
                 row.summary = hit.description;
                 row.downloads = hit.downloads;
+                row.clientSide = hit.clientSide;
+                row.serverSide = hit.serverSide;
                 if (kind == ResourceCatalog::Kind::Mod && installedKnown) {
                     row.installedKnown = true;
                     // 键是 `<来源>-<项目号>`（`ResourceCatalog::Hit::iconCacheId()`）：

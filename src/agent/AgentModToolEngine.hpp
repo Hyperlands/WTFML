@@ -101,7 +101,8 @@ public:
     /// @param cursor 上一页回的 `nextCursor`；空 = 第一页。游标是偏移量的十进制串。
     static QJsonObject pageVersions(const QJsonArray &versions, const QString &versionType,
                                     const QString &gameVersion, const QString &loader,
-                                    int limit, const QString &cursor, int *totalOut = nullptr);
+                                    int limit, const QString &cursor, int *totalOut = nullptr,
+                                    bool includeDependencies = false);
 
     /// 问题列表的稳定排序 + 去重（纯函数，给测试单独钉）。
     ///
@@ -140,6 +141,7 @@ private:
         bool platform = false;
         bool installDependencies = true;
         AgentWorkspaceRecord workspace;
+        QString workspaceId;
         QString transactionId;
         QList<AgentHostModFile> mods;
         /// 最近一次分析算出来的图（`mods.dependencyGraph` 直接复用，不再重新扫盘）。
@@ -149,6 +151,10 @@ private:
         QString projectId;
         /// `mods.projectInfo` 要问的项目号（去重后）。
         QStringList projectIds;
+        /// `mods.projectInfo` 是否一并返回脱敏截断后的项目正文。
+        bool includeBody = false;
+        /// `mods.listVersions` 是否一并返回 `fileName` 与 `requiredDependencies`。
+        bool includeDependencies = false;
         /// 平台来源：modrinth（默认）/ curseforge。
         QString source = QStringLiteral("modrinth");
         int limit = 10;
@@ -224,6 +230,10 @@ private:
         /// `mods.resolveCompatibleSet` 收上来的候选。回调按值捕获 `Run` 时一并带走这个指针，
         /// 列表就不会随调用方的栈帧一起析构（`listModVersions` 是异步投递的）。
         std::shared_ptr<QList<AgentModSolve::Candidate>> setCandidates;
+        bool workspaceSha1Indexed = false;
+        QHash<QString, QString> workspaceSha1ToFile;
+        QHash<QString, QString> keptBySameSha1;
+        QJsonArray preSkippedDependencies;
     };
 
     /// 这一发会不会把标识（SHA-1 / 项目号）发给平台：会话放行只记这几类。
@@ -231,6 +241,10 @@ private:
 
     /// 把实例的模组清单填进 `pending`（保留文件路径、跳过上限以外的）。
     bool fillInstanceMods(const QString &instanceId, Pending *pending, QString *problem);
+    /// 校验工作区归属并列出其 `mods/` 下的 `.jar` / `.jar.disabled`。
+    bool loadWorkspaceModEntries(const QString &workspaceId, const AgentToolContext &context,
+                                 QList<AgentHostModEntry> *entries, QString *modsDir,
+                                 AgentToolResult *errorOut) const;
     /// `mods.resolveProject` 的执行：本地找文件 → 算 SHA-1 → 平台按哈希认领。
     AgentToolResult startResolveProject(const Pending &pending);
     /// `mods.resolveCompatibleSet` 的执行：逐个项目拉候选，再交给 `AgentModSolve`。
@@ -325,6 +339,8 @@ private:
     QString m_issuesListing;
     /// 分析时锁定的实例：实例不同，同一个 graphRef 也不作数。
     QString m_issuesInstanceId;
+    /// 分析时指定的工作区 id（空 = 源实例）。`mods.listIssues` 翻页时按同一目录重算清单指纹。
+    QString m_issuesWorkspaceId;
     ContextProvider m_provider;
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;

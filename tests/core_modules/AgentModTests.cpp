@@ -18,9 +18,11 @@
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 #include "controllers/AgentModPlatform.hpp"
+#include "download/ResourceCatalog.hpp"
 #include "net/HttpClient.hpp"
 #include "operations/ModDeclarations.hpp"
 #include "operations/ModVersionDeclaration.hpp"
+#include "util/ZipUtil.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -4364,5 +4366,485 @@ version="1.0.0"
         check(!oldSolution.solved && !oldSolution.unsatisfiedConstraints.isEmpty(),
               "求解器：6.3.3+72073ef09e 不满足 >=6.3.4（构建元数据不当作更高）",
               oldSolution.explanation);
+    }
+
+    // ---------------------------------------------------------------- PR2：端归属、正文详情、依赖/禁用扩展、JiJ 消误报、嵌套依赖边、工作区复检与 SHA-1 去重保原名
+    {
+        // 1) ResourceCatalog parseSearch / parseProjects 解析 clientSide / serverSide / body。
+        const ResourceCatalog::SearchResult searchRes = ResourceCatalog::parseSearch(QByteArrayLiteral(
+            R"({"hits":[{"project_id":"p1","slug":"s1","title":"T1","description":"D1","author":"A","downloads":10,"client_side":"required","server_side":"unsupported","categories":["fabric"],"versions":["1.21.11"]}],"total_hits":1,"offset":0,"limit":10})"));
+        check(searchRes.ok && searchRes.hits.size() == 1 &&
+                  searchRes.hits.constFirst().clientSide == QStringLiteral("required") &&
+                  searchRes.hits.constFirst().serverSide == QStringLiteral("unsupported"),
+              "PR2：ResourceCatalog::parseSearch 解析 client_side / server_side");
+
+        const QList<ResourceCatalog::Hit> projHits = ResourceCatalog::parseProjects(QByteArrayLiteral(
+            R"([{"id":"p1","slug":"s1","title":"T1","description":"D1","body":"# Hello Mod","client_side":"optional","server_side":"required","downloads":10,"categories":["fabric"],"loaders":["fabric"],"game_versions":["1.21.11"]}])"));
+        check(projHits.size() == 1 &&
+                  projHits.constFirst().clientSide == QStringLiteral("optional") &&
+                  projHits.constFirst().serverSide == QStringLiteral("required") &&
+                  projHits.constFirst().body == QStringLiteral("# Hello Mod"),
+              "PR2：ResourceCatalog::parseProjects 解析 client_side / server_side / body");
+
+        // 2) ModDeclarations 解析 Fabric / Quilt environment。
+        ModDeclarations::Mod envFabric;
+        ModDeclarations::parse(
+            QStringLiteral("client-only.jar"),
+            {{QStringLiteral("fabric.mod.json"),
+              QByteArrayLiteral(R"({"id":"clientonly","version":"1.0.0","environment":"client"})")}},
+            {}, &envFabric);
+        ModDeclarations::Mod envQuilt;
+        ModDeclarations::parse(
+            QStringLiteral("server-only.jar"),
+            {{QStringLiteral("quilt.mod.json"),
+              QByteArrayLiteral(R"({"quilt_loader":{"id":"serveronly","version":"1.0.0"},"minecraft":{"environment":"server"}})")}},
+            {}, &envQuilt);
+        check(envFabric.environment == QStringLiteral("client") &&
+                  envQuilt.environment == QStringLiteral("server"),
+              "PR2：ModDeclarations::parse 解析 Fabric/Quilt environment");
+
+        // 3) mods.projectInfo 透出 clientSide / serverSide，includeBody 默认 false，开启后脱敏截断。
+        FakeLauncherHost pr2Launcher;
+        FakeModHost pr2Host;
+        AgentModCompat::ProjectInfo info;
+        info.title = QStringLiteral("Feature Mod");
+        info.slug = QStringLiteral("feature-mod");
+        info.description = QStringLiteral("Short desc");
+        info.loaders = {QStringLiteral("fabric")};
+        info.gameVersions = {QStringLiteral("1.21.11")};
+        info.clientSide = QStringLiteral("required");
+        info.serverSide = QStringLiteral("optional");
+        info.body = QStringLiteral("See C:\\Users\\alice\\secret.txt token=sk-1234567890abcdefghijklmno ") +
+                    QString(1600, QLatin1Char('A'));
+        pr2Host.projectInfos.insert(QStringLiteral("proj-pr2"), info);
+        AgentModToolEngine pr2Engine(&pr2Launcher, &pr2Host,
+                                     [](QString *) { return testContext(); },
+                                     QCoreApplication::instance());
+        Collector pr2Collector;
+        pr2Collector.attach(&pr2Engine);
+
+        AgentToolResult infoAsk = pr2Engine.invoke(callFor(
+            QStringLiteral("mods.projectInfo"),
+            QJsonObject{{QStringLiteral("projectIds"), QJsonArray{QStringLiteral("proj-pr2")}}}));
+        pr2Engine.resolveApproval(approvalIdOf(infoAsk), true);
+        check(waitFor(pr2Collector), "PR2：projectInfo 默认查询交付");
+        const QJsonObject noBodyRow =
+            pr2Collector.result.data.value(QStringLiteral("projects")).toArray().first().toObject();
+        check(noBodyRow.value(QStringLiteral("clientSide")).toString() == QStringLiteral("required") &&
+                  noBodyRow.value(QStringLiteral("serverSide")).toString() == QStringLiteral("optional") &&
+                  !noBodyRow.contains(QStringLiteral("body")),
+              "PR2：projectInfo 透出端归属且默认不返回 body");
+
+        pr2Collector.done = false;
+        pr2Collector.result = {};
+        infoAsk = pr2Engine.invoke(callFor(
+            QStringLiteral("mods.projectInfo"),
+            QJsonObject{{QStringLiteral("projectIds"), QJsonArray{QStringLiteral("proj-pr2")}},
+                        {QStringLiteral("includeBody"), true}}));
+        pr2Engine.resolveApproval(approvalIdOf(infoAsk), true);
+        check(waitFor(pr2Collector), "PR2：projectInfo includeBody=true 交付");
+        const QJsonObject bodyRow =
+            pr2Collector.result.data.value(QStringLiteral("projects")).toArray().first().toObject();
+        const QString bodyText = bodyRow.value(QStringLiteral("body")).toString();
+        check(bodyRow.value(QStringLiteral("bodyTruncated")).toBool() &&
+                  bodyText.size() == 1501 &&
+                  bodyText.endsWith(QStringLiteral("…")) &&
+                  !bodyText.contains(QStringLiteral("C:\\Users\\alice")),
+              "PR2：projectInfo includeBody=true 返回脱敏且截断的 body",
+              QString::number(bodyText.size()));
+
+        // 4) mods.listVersions 默认 6 键；includeDependencies=true（含缓存命中）返回 fileName 和 requiredDependencies。
+        pr2Host.versionListsByProject.insert(
+            QStringLiteral("proj-pr2"),
+            QJsonArray{QJsonObject{
+                {QStringLiteral("versionId"), QStringLiteral("v1")},
+                {QStringLiteral("versionNumber"), QStringLiteral("1.0.0")},
+                {QStringLiteral("versionType"), QStringLiteral("release")},
+                {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                {QStringLiteral("publishedAt"), QStringLiteral("2026-01-01T00:00:00Z")},
+                {QStringLiteral("files"),
+                 QJsonArray{QJsonObject{{QStringLiteral("fileName"), QStringLiteral("feature-1.0.0.jar")},
+                                        {QStringLiteral("primary"), true},
+                                        {QStringLiteral("sha1"), QStringLiteral("1111111111111111111111111111111111111111")}}}},
+                {QStringLiteral("dependencies"),
+                 QJsonArray{QJsonObject{{QStringLiteral("projectId"), QStringLiteral("dep-a")},
+                                        {QStringLiteral("dependencyType"), QStringLiteral("required")}},
+                            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("dep-opt")},
+                                        {QStringLiteral("dependencyType"), QStringLiteral("optional")}}}}}});
+        pr2Collector.done = false;
+        pr2Collector.result = {};
+        const AgentToolResult verAsk = pr2Engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-pr2")}}));
+        pr2Engine.resolveApproval(approvalIdOf(verAsk), true);
+        check(waitFor(pr2Collector), "PR2：listVersions 默认查询交付");
+        const QJsonObject compactRow =
+            pr2Collector.result.data.value(QStringLiteral("versions")).toArray().first().toObject();
+        check(compactRow.size() == 6 && !compactRow.contains(QStringLiteral("requiredDependencies")),
+              "PR2：listVersions 默认仍精确只回 6 键");
+        const AgentToolResult depVerCached = pr2Engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-pr2")},
+                        {QStringLiteral("includeDependencies"), true}}));
+        const QJsonObject depRow =
+            depVerCached.data.value(QStringLiteral("versions")).toArray().first().toObject();
+        check(depVerCached.status == AgentToolResult::Status::Ok &&
+                  depRow.value(QStringLiteral("fileName")).toString() ==
+                      QStringLiteral("feature-1.0.0.jar") &&
+                  depRow.value(QStringLiteral("requiredDependencies")).toArray() ==
+                      QJsonArray{QStringLiteral("dep-a")},
+              "PR2：listVersions includeDependencies=true 命中缓存也带 fileName 与 requiredDependencies");
+
+        // 5) mods.resolveProject 只剩禁用文件时列出 disabledFiles，includeDisabled=true 可认领。
+        QTemporaryDir disTemp;
+        check(disTemp.isValid(), "PR2 禁用认领夹具：临时目录");
+        const QString disMods = disTemp.filePath(QStringLiteral("mods"));
+        QDir().mkpath(disMods);
+        const QString disJar = disMods + QStringLiteral("/onlydis-1.0.jar.disabled");
+        check(makeFakeJar(disJar,
+                          {{QStringLiteral("fabric.mod.json"),
+                            QByteArrayLiteral(R"({"id":"onlydis","version":"1.0.0"})")}}),
+              "PR2 禁用认领夹具：造禁用 JAR");
+        FakeLauncherHost disLauncher;
+        disLauncher.modsDirectoryPath = disMods;
+        AgentHostModEntry disEntry;
+        disEntry.fileName = QStringLiteral("onlydis-1.0.jar.disabled");
+        disEntry.enabled = false;
+        disEntry.bytes = QFileInfo(disJar).size();
+        disEntry.path = disJar;
+        disLauncher.modEntries.append(disEntry);
+        FakeModHost disHost;
+        AgentModCompat::PlatformEntry disClaim;
+        disClaim.projectId = QStringLiteral("proj-onlydis");
+        disClaim.versionId = QStringLiteral("ver-onlydis");
+        disClaim.versionNumber = QStringLiteral("1.0.0");
+        disHost.platformEntries.append(disClaim);
+        AgentModToolEngine disEngine(&disLauncher, &disHost,
+                                     [](QString *) { return testContext(); },
+                                     QCoreApplication::instance());
+        const AgentToolResult disRefused = disEngine.invoke(callFor(
+            QStringLiteral("mods.resolveProject"),
+            QJsonObject{{QStringLiteral("modId"), QStringLiteral("onlydis")}}));
+        check(disRefused.status == AgentToolResult::Status::Error &&
+                  disRefused.data.value(QStringLiteral("disabledOnly")).toBool() &&
+                  disRefused.data.value(QStringLiteral("disabledFiles")).toArray() ==
+                      QJsonArray{QStringLiteral("onlydis-1.0.jar.disabled")},
+              "PR2：resolveProject 只剩禁用文件时列出 disabledFiles", disRefused.summary);
+        Collector disCollector;
+        disCollector.attach(&disEngine);
+        const AgentToolResult disAsk = disEngine.invoke(callFor(
+            QStringLiteral("mods.resolveProject"),
+            QJsonObject{{QStringLiteral("modId"), QStringLiteral("onlydis")},
+                        {QStringLiteral("includeDisabled"), true}}));
+        disEngine.resolveApproval(approvalIdOf(disAsk), true);
+        check(waitFor(disCollector) &&
+                  disCollector.result.status == AgentToolResult::Status::Ok &&
+                  !disCollector.result.data.value(QStringLiteral("enabled")).toBool() &&
+                  disCollector.result.data.value(QStringLiteral("projectId")).toString() ==
+                      QStringLiteral("proj-onlydis"),
+              "PR2：resolveProject includeDisabled=true 可认领禁用文件",
+              disCollector.result.summary);
+
+        // 6) JiJ duplicate_mod 消误报：顶层与嵌套库同名不报 duplicate_mod；双顶层仍报。
+        AgentModCompat::InstalledFile topPlaceholder;
+        topPlaceholder.fileName = QStringLiteral("placeholder-api.jar");
+        topPlaceholder.enabled = true;
+        topPlaceholder.bytes = 100;
+        topPlaceholder.declaration.modId = QStringLiteral("placeholder-api");
+        topPlaceholder.declaration.providedIds = {QStringLiteral("placeholder-api")};
+        topPlaceholder.declaration.declarations = {fabricDeclaration(QStringLiteral(">=1.20"))};
+
+        AgentModCompat::InstalledFile modmenuWithNested;
+        modmenuWithNested.fileName = QStringLiteral("modmenu.jar");
+        modmenuWithNested.enabled = true;
+        modmenuWithNested.bytes = 100;
+        modmenuWithNested.declaration.modId = QStringLiteral("modmenu");
+        modmenuWithNested.declaration.providedIds = {QStringLiteral("modmenu"),
+                                                     QStringLiteral("placeholder-api")};
+        modmenuWithNested.declaration.embeddedIds = {QStringLiteral("placeholder-api")};
+        modmenuWithNested.declaration.declarations = {fabricDeclaration(QStringLiteral(">=1.20"))};
+
+        AgentModCompat::Target jijTarget;
+        jijTarget.gameVersion = QStringLiteral("1.20.1");
+        jijTarget.loader = QStringLiteral("fabric");
+        const AgentModCompat::Analysis jijAnalysis =
+            AgentModCompat::analyzeLocal({topPlaceholder, modmenuWithNested}, jijTarget);
+        check(!hasIssue(jijAnalysis, QStringLiteral("duplicate_mod")),
+              "PR2：顶层 mod 与嵌套库同名不报 duplicate_mod");
+
+        // 7) 嵌套 JAR 提取 depends / breaks 并建图、报兼容问题。
+        QTemporaryDir wrapTemp;
+        check(wrapTemp.isValid(), "PR2 嵌套依赖夹具：临时目录");
+        const QString wrapMods = wrapTemp.filePath(QStringLiteral("mods"));
+        QDir().mkpath(wrapMods);
+        const QString wrapJar = wrapMods + QStringLiteral("/gca-wrapper.jar");
+        const QString wrapOuter = QStringLiteral(
+            R"({"id":"gca_wrapper","version":"1.0.0","jars":[{"file":"META-INF/jars/gca-inner.jar"}]})");
+        const QString wrapInner = QStringLiteral(
+            R"({"id":"gca","version":"2.0.0","depends":{"minecraft":">=26.3-","missing-dep":"*"},"breaks":{"bad-mod":"*"}})");
+        check(makeNestedFakeJar(wrapJar, wrapOuter,
+                                {QStringLiteral("META-INF/jars/gca-inner.jar")},
+                                {wrapInner}),
+              "PR2 嵌套依赖夹具：造包装器 JAR");
+        QString wrapProblem;
+        const QHash<QString, ZipUtil::NestedModIds> nestedBatch =
+            ZipUtil::readNestedModIdsBatch({wrapJar}, 16, 4ll * 1024 * 1024, &wrapProblem);
+        const ZipUtil::NestedModIds wrapFound = nestedBatch.value(wrapJar);
+        check(wrapFound.declarations.size() == 1 &&
+                  wrapFound.declarations.constFirst().id == QStringLiteral("gca") &&
+                  wrapFound.declarations.constFirst().depends.contains(QStringLiteral("missing-dep")) &&
+                  wrapFound.declarations.constFirst().breaks.contains(QStringLiteral("bad-mod")),
+              "PR2：readNestedModIdsBatch 提取嵌套 JAR 的 game/depends/breaks", wrapProblem);
+
+        AgentHostModFile wrapFile;
+        wrapFile.fileName = QStringLiteral("gca-wrapper.jar");
+        wrapFile.enabled = true;
+        wrapFile.path = wrapJar;
+        wrapFile.bytes = QFileInfo(wrapJar).size();
+        const QString badModJar = wrapMods + QStringLiteral("/bad-mod.jar");
+        check(makeFakeJar(badModJar,
+                          {{QStringLiteral("fabric.mod.json"),
+                            QByteArrayLiteral(R"({"id":"bad-mod","version":"1.0.0"})")}}),
+              "PR2 嵌套依赖夹具：造冲突目标 bad-mod");
+        AgentHostModFile badFile;
+        badFile.fileName = QStringLiteral("bad-mod.jar");
+        badFile.enabled = true;
+        badFile.path = badModJar;
+        badFile.bytes = QFileInfo(badModJar).size();
+        AgentModCompat::Target wrapTarget;
+        wrapTarget.gameVersion = QStringLiteral("26.2");
+        wrapTarget.loader = QStringLiteral("fabric");
+        const AgentModToolEngine::LocalScan wrapScan =
+            AgentModToolEngine::scanMods(wrapMods, {wrapFile, badFile}, wrapTarget, 10000, true);
+        bool sawNestedMissing = false;
+        bool sawNestedGame = false;
+        bool sawNestedBreaks = false;
+        for (const AgentModCompat::Issue &issue : wrapScan.analysis.issues) {
+            if (issue.modId != QStringLiteral("gca")) continue;
+            if (issue.type == QStringLiteral("missing_dependency") &&
+                issue.detail.contains(QStringLiteral("missing-dep"))) {
+                sawNestedMissing = true;
+            }
+            if (issue.type == QStringLiteral("incompatible_version") &&
+                issue.detail.contains(QStringLiteral("26.3-"))) {
+                sawNestedGame = true;
+            }
+            if (issue.type == QStringLiteral("incompatible_version") &&
+                issue.detail.contains(QStringLiteral("bad-mod"))) {
+                sawNestedBreaks = true;
+            }
+        }
+        check(sawNestedMissing && sawNestedGame && sawNestedBreaks,
+              "PR2：嵌套 JAR 的缺前置、MC 版本不兼容与 breaks 均被检出");
+        const AgentModGraph::Graph wrapGraph = AgentModGraph::build(wrapScan.files, wrapTarget);
+        bool graphNestedDep = false;
+        bool graphNestedBreak = false;
+        for (const AgentModGraph::Edge &edge : wrapGraph.edges) {
+            if (edge.from == QStringLiteral("gca") && edge.to == QStringLiteral("missing-dep") &&
+                edge.relation == QStringLiteral("depends")) {
+                graphNestedDep = true;
+            }
+            if (edge.from == QStringLiteral("gca") && edge.to == QStringLiteral("bad-mod") &&
+                edge.relation == QStringLiteral("breaks")) {
+                graphNestedBreak = true;
+            }
+        }
+        check(graphNestedDep && graphNestedBreak,
+              "PR2：依赖图包含嵌套 JAR 的 depends / breaks 边");
+
+        // 8) 工作区静态复检：analyzeCompatibility / dependencyGraph 支持 workspaceId，listIssues 针对工作区翻页。
+        AgentWorkspaceStore wsStore;
+        AgentWorkspaceRecord wsRec;
+        wsRec.id = AgentWorkspaceStore::newId();
+        wsRec.sourceInstanceId = testContext().instanceId;
+        wsRec.versionId = AgentWorkspaceStore::newVersionId(wsRec.id);
+        wsRec.rootPath = wsStore.workspaceRoot(wsRec.id);
+        wsRec.status = QStringLiteral("ready");
+        const QString wsMods = wsRec.rootPath + QStringLiteral("/versions/") + wsRec.versionId +
+                               QStringLiteral("/mods");
+        QDir().mkpath(wsMods);
+        check(wsStore.create(wsRec, &wrapProblem), "PR2 工作区夹具：建工作区", wrapProblem);
+        check(makeFakeJar(wsMods + QStringLiteral("/ws-only.jar"),
+                          {{QStringLiteral("fabric.mod.json"),
+                            QByteArrayLiteral(R"({"id":"ws_only","version":"1.0.0","environment":"client","depends":{"missing_ws_dep":"*"}})")}}),
+              "PR2 工作区夹具：造工作区专属 JAR");
+        FakeLauncherHost wsLauncher;  // 源实例为空
+        FakeModHost wsModHost;
+        AgentModToolEngine wsEngine(&wsLauncher, &wsModHost,
+                                    [](QString *) { return testContext(); },
+                                    QCoreApplication::instance());
+        Collector wsCollector;
+        wsCollector.attach(&wsEngine);
+        const AgentToolResult wsAnalyze = wsEngine.invoke(callFor(
+            QStringLiteral("mods.analyzeCompatibility"),
+            QJsonObject{{QStringLiteral("offline"), true},
+                        {QStringLiteral("workspaceId"), wsRec.id}}));
+        check(wsAnalyze.status == AgentToolResult::Status::Pending && waitFor(wsCollector),
+              "PR2：workspaceId 静态分析异步交付", wsAnalyze.summary);
+        const QString wsGraphRef = wsCollector.result.data.value(QStringLiteral("graphRef")).toString();
+        check(wsCollector.result.status == AgentToolResult::Status::Ok &&
+                  wsCollector.result.data.value(QStringLiteral("workspaceId")).toString() == wsRec.id &&
+                  wsCollector.result.data.value(QStringLiteral("scanned")).toInt() == 1 &&
+                  wsCollector.result.data.value(QStringLiteral("issueTotal")).toInt() >= 1,
+              "PR2：analyzeCompatibility(workspaceId) 扫描工作区模组", wsCollector.result.summary);
+        const AgentToolResult wsIssues = wsEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), wsGraphRef}}));
+        check(wsIssues.status == AgentToolResult::Status::Ok &&
+                  wsIssues.data.value(QStringLiteral("issueTotal")).toInt() >= 1,
+              "PR2：listIssues 兼容工作区 graphRef 翻页", wsIssues.summary);
+        const AgentToolResult wsGraph = wsEngine.invoke(callFor(
+            QStringLiteral("mods.dependencyGraph"),
+            QJsonObject{{QStringLiteral("workspaceId"), wsRec.id}}));
+        check(wsGraph.status == AgentToolResult::Status::Ok &&
+                  wsGraph.data.value(QStringLiteral("workspaceId")).toString() == wsRec.id &&
+                  wsGraph.data.value(QStringLiteral("nodeCount")).toInt() == 1,
+              "PR2：dependencyGraph(workspaceId) 扫工作区并回显 workspaceId", wsGraph.summary);
+        wsStore.remove(wsRec.id, true, &wrapProblem);
+
+        // 9) mods.installFix 按工作区全量 SHA-1 去重保原名 + 保留高/同版本启用自动前置。
+        AgentWorkspaceRecord dedupWs;
+        dedupWs.id = AgentWorkspaceStore::newId();
+        dedupWs.sourceInstanceId = testContext().instanceId;
+        dedupWs.versionId = AgentWorkspaceStore::newVersionId(dedupWs.id);
+        dedupWs.rootPath = wsStore.workspaceRoot(dedupWs.id);
+        dedupWs.status = QStringLiteral("ready");
+        const QString dedupMods = dedupWs.rootPath + QStringLiteral("/versions/") +
+                                  dedupWs.versionId + QStringLiteral("/mods");
+        QDir().mkpath(dedupMods);
+        check(wsStore.create(dedupWs, &wrapProblem), "PR2 去重夹具：建工作区", wrapProblem);
+        AgentRepairTransactionStore dedupTxStore;
+        AgentRepairTransactionRecord dedupTx;
+        dedupTx.id = AgentRepairTransactionStore::newId();
+        dedupTx.instanceId = testContext().instanceId;
+        dedupTx.workspaceId = dedupWs.id;
+        dedupTx.state = QStringLiteral("ready");
+        dedupTx.scopes = {QStringLiteral("mods")};
+        check(dedupTxStore.create(dedupTx, &wrapProblem), "PR2 去重夹具：建事务", wrapProblem);
+
+        QTemporaryDir dedupTemp;
+        const QString mainJarSrc = dedupTemp.filePath(QStringLiteral("main-1.0.jar"));
+        const QString carpetJarSrc = dedupTemp.filePath(QStringLiteral("carpet-1.4.205.jar"));
+        const QString libOldSrc = dedupTemp.filePath(QStringLiteral("lib-1.0.0.jar"));
+        const QString libNewSrc = dedupTemp.filePath(QStringLiteral("lib-2.0.0.jar"));
+        check(makeFakeJar(mainJarSrc, {{QStringLiteral("fabric.mod.json"),
+                                        QByteArrayLiteral(R"({"id":"mainmod","version":"1.0.0"})")}}) &&
+                  makeFakeJar(carpetJarSrc, {{QStringLiteral("fabric.mod.json"),
+                                              QByteArrayLiteral(R"({"id":"carpet","version":"1.4.205"})")}}) &&
+                  makeFakeJar(libOldSrc, {{QStringLiteral("fabric.mod.json"),
+                                           QByteArrayLiteral(R"({"id":"sharedlib","version":"1.0.0"})")}}) &&
+                  makeFakeJar(libNewSrc, {{QStringLiteral("fabric.mod.json"),
+                                           QByteArrayLiteral(R"({"id":"sharedlib","version":"2.0.0"})")}}),
+              "PR2 去重夹具：造测试 JAR");
+        const auto readBytes = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const QByteArray mainJarBytes = readBytes(mainJarSrc);
+        const QByteArray carpetBytes = readBytes(carpetJarSrc);
+        const QByteArray libOldBytes = readBytes(libOldSrc);
+        const QByteArray libNewBytes = readBytes(libNewSrc);
+        const QString prefixedCarpet = QStringLiteral("[地毯] fabric-carpet-1.4.205.jar");
+        writeFile(dedupMods + QLatin1Char('/') + prefixedCarpet, carpetBytes);
+        writeFile(dedupMods + QStringLiteral("/sharedlib-2.0.0.jar"), libNewBytes);
+
+        FakeModHost dedupHost;
+        AgentHostModTarget mainT;
+        mainT.projectId = QStringLiteral("proj-main");
+        mainT.versionId = QStringLiteral("ver-main");
+        mainT.versionNumber = QStringLiteral("1.0.0");
+        mainT.modId = QStringLiteral("mainmod");
+        mainT.fileName = QStringLiteral("main-1.0.jar");
+        mainT.sha1 = sha1Of(mainJarBytes);
+        mainT.size = mainJarBytes.size();
+        mainT.requiredProjectIds = {QStringLiteral("proj-carpet"), QStringLiteral("proj-lib")};
+        AgentHostModTarget carpetT;
+        carpetT.projectId = QStringLiteral("proj-carpet");
+        carpetT.versionId = QStringLiteral("ver-carpet");
+        carpetT.versionNumber = QStringLiteral("1.4.205");
+        carpetT.modId = QStringLiteral("carpet");
+        carpetT.fileName = QStringLiteral("fabric-carpet-1.4.205.jar");
+        carpetT.sha1 = sha1Of(carpetBytes);
+        carpetT.size = carpetBytes.size();
+        AgentHostModTarget libT;
+        libT.projectId = QStringLiteral("proj-lib");
+        libT.versionId = QStringLiteral("ver-lib");
+        libT.versionNumber = QStringLiteral("1.0.0");
+        libT.modId = QStringLiteral("sharedlib");
+        libT.fileName = QStringLiteral("sharedlib-1.0.0.jar");
+        libT.sha1 = sha1Of(libOldBytes);
+        libT.size = libOldBytes.size();
+        dedupHost.targetsByProject.insert(QStringLiteral("proj-main"), mainT);
+        dedupHost.targetsByProject.insert(QStringLiteral("proj-carpet"), carpetT);
+        dedupHost.targetsByProject.insert(QStringLiteral("proj-lib"), libT);
+        dedupHost.downloadBodiesByFileName.insert(mainT.fileName, mainJarBytes);
+        dedupHost.downloadBodiesByFileName.insert(carpetT.fileName, carpetBytes);
+        dedupHost.downloadBodiesByFileName.insert(libT.fileName, libOldBytes);
+
+        FakeLauncherHost dedupLauncher;
+        AgentModToolEngine dedupEngine(&dedupLauncher, &dedupHost,
+                                       [](QString *) { return testContext(); },
+                                       QCoreApplication::instance());
+        Collector dedupCollector;
+        dedupCollector.attach(&dedupEngine);
+        const AgentToolResult dedupAsk = dedupEngine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-main")},
+                        {QStringLiteral("workspaceId"), dedupWs.id}}));
+        dedupEngine.resolveApproval(approvalIdOf(dedupAsk), true);
+        check(waitFor(dedupCollector), "PR2 去重：安装在时限内交付");
+        const QJsonArray skipped =
+            dedupCollector.result.data.value(QStringLiteral("skippedDependencies")).toArray();
+        bool sawSameSha1 = false;
+        bool sawAlreadyInstalled = false;
+        for (const QJsonValue &val : skipped) {
+            const QJsonObject obj = val.toObject();
+            if (obj.value(QStringLiteral("reason")).toString() == QStringLiteral("same_sha1") &&
+                obj.value(QStringLiteral("keptFileName")).toString() == prefixedCarpet) {
+                sawSameSha1 = true;
+            }
+            if (obj.value(QStringLiteral("reason")).toString() == QStringLiteral("already_installed") &&
+                obj.value(QStringLiteral("keptFileName")).toString() ==
+                    QStringLiteral("sharedlib-2.0.0.jar")) {
+                sawAlreadyInstalled = true;
+            }
+        }
+        check(dedupCollector.result.status == AgentToolResult::Status::Ok &&
+                  dedupHost.downloadCalls == 2 &&
+                  QFileInfo::exists(dedupMods + QLatin1Char('/') + prefixedCarpet) &&
+                  !QFileInfo::exists(dedupMods + QLatin1Char('/') + carpetT.fileName) &&
+                  QFileInfo::exists(dedupMods + QStringLiteral("/sharedlib-2.0.0.jar")) &&
+                  !QFileInfo::exists(dedupMods + QStringLiteral("/sharedlib-1.0.0.jar")) &&
+                  sawSameSha1 && sawAlreadyInstalled,
+              "PR2：installFix 异名同 SHA-1 前置跳过下载保原名，且保留更高版本已装前置",
+              dedupCollector.result.summary);
+
+        // 主目标同 SHA-1 异名（未在 replace 中）：跳过下载、保留原名、alreadyInstalled=true。
+        const QString prefixedMain = QStringLiteral("[主] main-mod.jar");
+        QFile::remove(dedupMods + QLatin1Char('/') + mainT.fileName);
+        writeFile(dedupMods + QLatin1Char('/') + prefixedMain, mainJarBytes);
+        const int dlBeforeMain = dedupHost.downloadCalls;
+        dedupCollector.done = false;
+        dedupCollector.result = {};
+        const AgentToolResult mainAgainAsk = dedupEngine.invoke(callFor(
+            QStringLiteral("mods.installFix"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-main")},
+                        {QStringLiteral("workspaceId"), dedupWs.id},
+                        {QStringLiteral("installDependencies"), false}}));
+        dedupEngine.resolveApproval(approvalIdOf(mainAgainAsk), true);
+        check(waitFor(dedupCollector) &&
+                  dedupCollector.result.status == AgentToolResult::Status::Ok &&
+                  dedupCollector.result.data.value(QStringLiteral("alreadyInstalled")).toBool() &&
+                  dedupCollector.result.data.value(QStringLiteral("skippedExisting")).toArray() ==
+                      QJsonArray{prefixedMain} &&
+                  dedupHost.downloadCalls == dlBeforeMain &&
+                  QFileInfo::exists(dedupMods + QLatin1Char('/') + prefixedMain) &&
+                  !QFileInfo::exists(dedupMods + QLatin1Char('/') + mainT.fileName),
+              "PR2：installFix 主目标异名同 SHA-1 跳过下载并保留原文件名",
+              dedupCollector.result.summary);
+
+        dedupTxStore.updateState(dedupTx.id, QStringLiteral("rolled_back"), QString(), &wrapProblem);
+        wsStore.remove(dedupWs.id, true, &wrapProblem);
     }
 }
