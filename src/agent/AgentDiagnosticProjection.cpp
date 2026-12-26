@@ -315,19 +315,19 @@ const QStringList &nativeCrashMarkers() {
 
 bool isInfoLogLine(const QString &line) {
     static const QRegularExpression infoTag(
-        QStringLiteral(R"(\[\s*(?:[^\]\s]+/)?INFO\s*\])"));
+        QStringLiteral(R"(\[\s*(?:[^\]]+/)?INFO\s*\])"));
     return infoTag.match(line).hasMatch();
 }
 
 bool isWarnLogLine(const QString &line) {
     static const QRegularExpression warnTag(
-        QStringLiteral(R"(\[\s*(?:[^\]\s]+/)?WARN\s*\])"));
+        QStringLiteral(R"(\[\s*(?:[^\]]+/)?WARN\s*\])"));
     return warnTag.match(line).hasMatch();
 }
 
 bool isFatalOrErrorLogLine(const QString &line) {
     static const QRegularExpression fatalTag(
-        QStringLiteral(R"(\[\s*(?:[^\]\s]+/)?(?:FATAL|ERROR)\s*\])"));
+        QStringLiteral(R"(\[\s*(?:[^\]]+/)?(?:FATAL|ERROR)\s*\])"));
     return fatalTag.match(line).hasMatch();
 }
 
