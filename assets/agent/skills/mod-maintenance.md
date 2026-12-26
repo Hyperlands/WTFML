@@ -7,8 +7,9 @@ Mod changes run inside a repair transaction; follow the `repair-plan` skill for 
 ## Check the mods
 
 1. Start from the inventory with `mods.list`.
-2. Use `mods.analyzeCompatibility` to check local declarations for loader mismatch, version incompatibility, missing dependencies, duplicates, and corruption.
-3. Use `mods.verifyFiles` for per-file structure and hash checks. Use `mods.dependencyGraph` (default `detail: "summary"`, `detail: "full"` for the edge table) and `mods.listIssues` only when you need deeper detail.
+2. Use `mods.analyzeCompatibility` to check local declarations for loader mismatch, version incompatibility, missing dependencies, duplicates, and corruption. Pass `workspaceId` to re-check a transaction workspace statically before launching a test. `filesArtifactId` includes declared `environment` (`client` / `server` / `*`).
+3. Use `mods.verifyFiles` for per-file structure and hash checks. Use `mods.dependencyGraph` (default `detail: "summary"`, `detail: "full"` for the edge table, optional `workspaceId`) and `mods.listIssues` only when you need deeper detail.
+4. `resources.search` and `mods.projectInfo` return `clientSide` / `serverSide` when provided by Modrinth; pass `includeBody: true` to `mods.projectInfo` when you need a redacted project body (≤1500 chars) to compare features. `mods.listVersions` returns 6 compact fields by default; pass `includeDependencies: true` to inspect `fileName` and `requiredDependencies`. `mods.resolveProject` lists `disabledFiles` when only disabled jars match and accepts `includeDisabled: true` to resolve one.
 
 - Dependencies and compatibility come only from declarations, tool results, and platform records the player approved. Never from file names or memory.
 - `mods.analyzeCompatibility` runs once per unchanged state. Run it again only after the mods or the loader changed.
@@ -16,7 +17,7 @@ Mod changes run inside a repair transaction; follow the `repair-plan` skill for 
 ## Replace a broken or incompatible mod
 
 1. Open a transaction with `repair.begin`.
-2. Fetch the platform-verified version into the workspace with `mods.installFix`. Pass `source: "curseforge"` when the project is CurseForge-only (default `modrinth`; use `resources.search` without `source` to find its `source`/`projectId`). Required dependencies come with it. A jar with the same mod id is replaced; the same file/hash is skipped idempotently (`skippedExisting`, `alreadyInstalled`). If the platform has no match, stop the whole batch; do not install a partial set. `mods.resolveCompatibleSet` also reports missing required dependencies of installed mods.
+2. Fetch the platform-verified version into the workspace with `mods.installFix`. Pass `source: "curseforge"` when the project is CurseForge-only (default `modrinth`; use `resources.search` without `source` to find its `source`/`projectId`). Required dependencies come with it. Files with the same SHA-1 keep their existing filename (`skippedDependencies` `reason: "same_sha1"`, or `skippedExisting` / `alreadyInstalled` for the main target); already-enabled dependencies whose declared version satisfies the main target and is not older than the platform pick are kept (`reason: "already_installed"`). If the platform has no match, stop the whole batch; do not install a partial set. `mods.resolveCompatibleSet` also reports missing required dependencies of installed mods.
 3. Check `repair.diff`, then verify with `repair.verify` or `instance.testLaunch`.
 4. Call `repair.finish` with `commit` only after verification passes. On failure or doubt, `repair.finish` with `rollback`.
 

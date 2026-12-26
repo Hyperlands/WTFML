@@ -173,11 +173,16 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
     // mod id → 提供它的文件（启用与停用都算，用来区分"没装"和"只有停用文件"）。
     // **按 `providedIds` 建**（自己的 id + 声明的 provides + 嵌套 JAR 的 id）：只看顶层
     // modId 会把 fabric-api 那些模块判成"缺前置"（真机上一片假问题）。
+    // `topLevelProviders` 只登记每个文件自己的顶层 mod id，避免「顶层 + 嵌套库」共存被误报 duplicate_mod。
     QHash<QString, QList<ProviderInfo>> providers;
+    QHash<QString, QList<ProviderInfo>> topLevelProviders;
     for (const InstalledFile &file : files) {
         QStringList ids = file.declaration.providedIds;
         const QString own = modIdOf(file).toLower();
-        if (!own.isEmpty() && !ids.contains(own)) ids.append(own);
+        if (!own.isEmpty()) {
+            topLevelProviders[own].append({file.fileName, file.enabled, file.declaration.version.trimmed()});
+            if (!ids.contains(own)) ids.append(own);
+        }
         for (const QString &raw : std::as_const(ids)) {
             const QString id = raw.toLower().trimmed();
             if (id.isEmpty()) continue;
@@ -291,7 +296,7 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
                      file.fileName, tr("读不到 mod id，依赖图里对不上"));
         } else {
             const QString id = modIdOf(file).toLower();
-            const auto providerList = providers.value(id);
+            const auto providerList = topLevelProviders.value(id);
             if (providerList.size() > 1 && !duplicateReported.contains(id)) {
                 duplicateReported.insert(id);
                 int enabledCount = 0;
@@ -368,6 +373,116 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
                          tr("需要前置 %1 %2（当前 %3）")
                              .arg(required, range, enabledVersions.join(QStringLiteral(", "))),
                          {required});
+            }
+        }
+        // 嵌套 JAR（如包装器内层模组）声明的游戏版本范围、前置依赖与 breaks。
+        for (const ModDeclarations::EmbeddedMod &embedded : std::as_const(file.declaration.embeddedMods)) {
+            if (embedded.id.trimmed().isEmpty()) continue;
+            ModDeclarations::Declaration embeddedDecl;
+            embeddedDecl.loader = ModDeclarations::Loader::Fabric;
+            embeddedDecl.mavenRanges = false;
+            if (!embedded.game.isNull() && !embedded.game.isUndefined() &&
+                !target.gameVersion.isEmpty() &&
+                matchText(embeddedDecl, embedded.game, target.gameVersion) == QStringLiteral("no")) {
+                addIssue(&analysis, QStringLiteral("incompatible_version"), QStringLiteral("problem"),
+                         embedded.id, file.fileName,
+                         tr("嵌套模组 %1 声明不支持 Minecraft %2（要求 %3）")
+                             .arg(embedded.id, target.gameVersion, rangeText(embedded.game)),
+                         {QStringLiteral("nested-jar / depends.minecraft")});
+            }
+            for (const ModDeclarations::RequiredDependency &dep : embedded.requiredDependencies) {
+                const QString required = dep.id.trimmed();
+                const QString key = required.toLower();
+                if (key.isEmpty() || key == QStringLiteral("fabric") ||
+                    key == QStringLiteral("fabricloader") || key == QStringLiteral("fabric-loader") ||
+                    key == QStringLiteral("quilt") || key == QStringLiteral("quilt_loader") ||
+                    key == QStringLiteral("quilt-loader")) {
+                    continue;
+                }
+                const auto provided = providers.value(key);
+                bool satisfied = false;
+                QStringList disabledFiles;
+                QStringList enabledVersions;
+                for (const auto &item : provided) {
+                    if (item.enabled) {
+                        satisfied = true;
+                        if (!item.version.isEmpty() && !item.version.startsWith(QStringLiteral("${"))) {
+                            enabledVersions.append(item.version);
+                        }
+                    } else {
+                        disabledFiles.append(item.fileName);
+                    }
+                }
+                if (!satisfied) {
+                    const QString detail =
+                        disabledFiles.isEmpty()
+                            ? tr("嵌套模组 %1 缺少前置 %2（未安装）").arg(embedded.id, required)
+                            : tr("嵌套模组 %1 缺少前置 %2（只有停用文件：%3）")
+                                  .arg(embedded.id, required,
+                                       disabledFiles.join(QStringLiteral(", ")));
+                    addIssue(&analysis, QStringLiteral("missing_dependency"),
+                             QStringLiteral("problem"), embedded.id, file.fileName, detail,
+                             {QStringLiteral("nested-jar / depends"), required});
+                    continue;
+                }
+                const QString range = dep.range.trimmed();
+                if (range.isEmpty() || range == QStringLiteral("*") || enabledVersions.isEmpty()) {
+                    continue;
+                }
+                bool anyYesOrUnknown = false;
+                bool anyNo = false;
+                for (const QString &installedVer : std::as_const(enabledVersions)) {
+                    if (matchText(embeddedDecl, QJsonValue(range), installedVer) ==
+                        QStringLiteral("no")) {
+                        anyNo = true;
+                    } else {
+                        anyYesOrUnknown = true;
+                        break;
+                    }
+                }
+                if (!anyYesOrUnknown && anyNo) {
+                    addIssue(&analysis, QStringLiteral("incompatible_version"),
+                             QStringLiteral("problem"), embedded.id, file.fileName,
+                             tr("嵌套模组 %1 需要前置 %2 %3（当前 %4）")
+                                 .arg(embedded.id, required, range,
+                                      enabledVersions.join(QStringLiteral(", "))),
+                             {QStringLiteral("nested-jar / depends"), required});
+                }
+            }
+            for (auto it = embedded.breaks.constBegin(); it != embedded.breaks.constEnd(); ++it) {
+                const QString key = it.key().trimmed().toLower();
+                const QString range = it.value().trimmed();
+                if (key.isEmpty()) continue;
+                if (key == QStringLiteral("minecraft")) {
+                    if (!target.gameVersion.isEmpty() && !range.isEmpty() &&
+                        matchText(embeddedDecl, QJsonValue(range), target.gameVersion) ==
+                            QStringLiteral("yes")) {
+                        addIssue(&analysis, QStringLiteral("incompatible_version"),
+                                 QStringLiteral("problem"), embedded.id, file.fileName,
+                                 tr("嵌套模组 %1 与 Minecraft %2 冲突（breaks %3）")
+                                     .arg(embedded.id, target.gameVersion, range),
+                                 {QStringLiteral("nested-jar / breaks")});
+                    }
+                    continue;
+                }
+                const auto provided = providers.value(key);
+                for (const auto &item : provided) {
+                    if (!item.enabled) continue;
+                    const bool hits =
+                        range.isEmpty() || range == QStringLiteral("*") ||
+                        (!item.version.isEmpty() &&
+                         matchText(embeddedDecl, QJsonValue(range), item.version) ==
+                             QStringLiteral("yes"));
+                    if (hits) {
+                        addIssue(&analysis, QStringLiteral("incompatible_version"),
+                                 QStringLiteral("problem"), embedded.id, file.fileName,
+                                 tr("嵌套模组 %1 与已启用的 %2 冲突（%3）")
+                                     .arg(embedded.id, key,
+                                          range.isEmpty() ? QStringLiteral("*") : range),
+                                 {QStringLiteral("nested-jar / breaks"), key});
+                        break;
+                    }
+                }
             }
         }
     }

@@ -101,6 +101,22 @@ bool isImpliedContextKey(const QString &key) {
     return key == QStringLiteral("workspaceId") || key == QStringLiteral("transactionId");
 }
 
+bool isRollbackCleanupStep(const AgentPlanStep &step) {
+    const QString tool = AgentToolRegistry::internalName(step.tool);
+    return (tool == QStringLiteral("repair.finish") ||
+            tool == QStringLiteral("repair.recover")) &&
+           step.arguments.value(QStringLiteral("action")).toString() ==
+               QLatin1String("rollback");
+}
+
+bool isRollbackOnlySteps(const QList<AgentPlanStep> &steps) {
+    if (steps.isEmpty()) return false;
+    for (const AgentPlanStep &step : steps) {
+        if (!isRollbackCleanupStep(step)) return false;
+    }
+    return true;
+}
+
 /// 把一步的参数拆成两份：静态值（现在就能校验）与待解析引用（执行时才有值）。
 /// 引用路径的语法也在这里判：写错路径和一个根本填不出来的参数不应该拖到执行期才发现。
 bool splitDeferred(const QJsonObject &arguments, QJsonObject *staticOut,
@@ -427,8 +443,11 @@ bool AgentWorkflow::validateSteps(const QList<AgentPlanStep> &steps,
         normalizedStep.deferredArguments = deferred;
         normalized->append(normalizedStep);
     }
-    if (!hasRepair) return fail(QCoreApplication::translate("AgentWorkflow", "计划未包含任何修复步骤，不能仅包含只读步骤。"));
-    if (!hasVerify) {
+    const bool rollbackCleanupOnly = completedCount > 0 && isRollbackOnlySteps(steps);
+    if (!hasRepair && !rollbackCleanupOnly) {
+        return fail(QCoreApplication::translate("AgentWorkflow", "计划未包含任何修复步骤，不能仅包含只读步骤。"));
+    }
+    if (!hasVerify && !rollbackCleanupOnly) {
         // 把模板直接给出来：只说“缺验证步”模型会反复交同一份（#304）。
         int beginIndex = -1;
         for (int j = 0; j < completedCount + int(steps.size()); ++j) {
@@ -519,7 +538,7 @@ bool AgentWorkflow::amendPlan(const QList<AgentPlanStep> &remainingSteps, QStrin
     // 失败，模型只剩这一步可改，补上比退回一条错误更安全。没有活动事务就不擅自补，
     // 由 validateSteps 的报错给出可复制的修正模板。
     QList<AgentPlanStep> stepsToValidate = remainingSteps;
-    bool needsVerify = true;
+    bool needsVerify = !isRollbackOnlySteps(remainingSteps);
     for (const AgentPlanStep &step : remainingSteps) {
         if (isVerifyStep(step)) {
             needsVerify = false;
@@ -721,12 +740,7 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
         const QString id = value.toObject().value(QStringLiteral("id")).toString();
         if (!id.isEmpty() && !m_evidenceIds.contains(id)) m_evidenceIds.append(id);
     }
-    // 失败之后事务已经回滚：这份计划写下的东西全部作废，回到 Collect 重新规划或单步做。
-    // 不退出来的话，工作流一直停在 Failed，`repair.begin` / `loader.install` 这类写工具会
-    // 被审批闸按「计划已停在这一步」一直拦着，模型只能反复交同一份计划。
-    if (m_stage == AgentWorkflowStage::Failed && result.status == AgentToolResult::Status::Ok &&
-        AgentToolRegistry::internalName(call.name) == QStringLiteral("repair.finish") &&
-        call.arguments.value(QStringLiteral("action")).toString() == QLatin1String("rollback")) {
+    const auto resetAfterRollback = [this] {
         m_steps.clear();
         m_goal.clear();
         m_planApproved = false;
@@ -739,6 +753,16 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
         m_failureReason.clear();
         m_verified = false;
         m_stage = AgentWorkflowStage::Collect;
+    };
+    // 失败之后事务已经回滚：这份计划写下的东西全部作废，回到 Collect 重新规划或单步做。
+    // 不退出来的话，工作流一直停在 Failed，`repair.begin` / `loader.install` 这类写工具会
+    // 被审批闸按「计划已停在这一步」一直拦着，模型只能反复交同一份计划。
+    const QString internalTool = AgentToolRegistry::internalName(call.name);
+    if (m_stage == AgentWorkflowStage::Failed && result.status == AgentToolResult::Status::Ok &&
+        (internalTool == QStringLiteral("repair.finish") ||
+         internalTool == QStringLiteral("repair.recover")) &&
+        call.arguments.value(QStringLiteral("action")).toString() == QLatin1String("rollback")) {
+        resetAfterRollback();
         return;
     }
     if (m_stage != AgentWorkflowStage::Execute && m_stage != AgentWorkflowStage::Verify) return;
@@ -790,6 +814,9 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
         if (step.verify) {
             m_verified = true;
             m_stage = AgentWorkflowStage::Verify;
+        } else if (m_executedSteps == m_steps.size() && !m_verified &&
+                   isRollbackCleanupStep(step)) {
+            resetAfterRollback();
         }
     }
 }
@@ -893,6 +920,13 @@ void AgentWorkflow::markFailed(const QString &reason) {
 void AgentWorkflow::markBlocked(const QString &reason) {
     m_stage = AgentWorkflowStage::Blocked;
     m_blockedReason = reason;
+}
+
+void AgentWorkflow::syncEvidenceIds(const QStringList &ids) {
+    m_evidenceIds.clear();
+    for (const QString &id : ids) {
+        if (!id.isEmpty() && !m_evidenceIds.contains(id)) m_evidenceIds.append(id);
+    }
 }
 
 QJsonObject AgentWorkflow::statusJson() const {

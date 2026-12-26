@@ -59,7 +59,18 @@ struct Declaration {
     QStringList nestedJarEntries;
     /// 这一条声明里的必需模组依赖与版本区间（不含游戏/加载器/Java）。
     QList<RequiredDependency> requiredDependencies;
+    /// Fabric/Quilt 的运行环境声明（`client` / `server` / `*`；未声明为空）。
+    QString environment;
     QString problem;      ///< 非空 = 这条声明不可用
+};
+
+/// 嵌套 JAR（Jar-in-Jar）的元数据摘要：除了提供 id 之外，也保留版本、游戏范围、前置与冲突。
+struct EmbeddedMod {
+    QString id;
+    QString version;
+    QJsonValue game;
+    QList<RequiredDependency> requiredDependencies;
+    QHash<QString, QString> breaks;
 };
 
 struct Mod {
@@ -79,6 +90,10 @@ struct Mod {
     QHash<QString, QString> providedVersions;
     /// 嵌套 JAR 里认出来的 id（`providedIds` 已包含，单独留一份给依赖图标注 `nested`）。
     QStringList embeddedIds;
+    /// 嵌套 JAR 的声明明细（游戏版本范围、前置依赖与 breaks），供兼容分析与依赖图建边。
+    QList<EmbeddedMod> embeddedMods;
+    /// 运行环境声明（`client` / `server` / `*`；未声明为空）。
+    QString environment;
     /// Forge/NeoForge `META-INF/jarjar/metadata.json` 声明的嵌套 JAR 条目路径。
     QStringList nestedJarEntries;
     /// `META-INF/MANIFEST.MF` 的 `FMLModType`（如 `LANGPROVIDER`、`LIBRARY`、`GAMELIBRARY`）。

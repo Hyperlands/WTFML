@@ -455,5 +455,59 @@ void runAgentDiagnosticProjectionTests() {
                   mixedNoise.summary.contains(QStringLiteral("MixinApplyError")) &&
                   !mixedNoise.summary.contains(QStringLiteral("user properties")),
               "A6：混在一起时摘要只取致命项", mixedNoise.summary);
+
+        // PR1：MC 26.2 隔离离线启动日志的真实噪音组合（脱敏）：
+        // authlib 401 + Realms SignedJWT + pack metadata 降级 WARN 续行 JsonParseException + Xaero 更新检查。
+        const QString mc262NoiseLog = QStringLiteral(
+            "[stdout] [11:00:00] [main/WARN]: Error loading class: "
+            "example/mod/OptionalTarget (java.lang.ClassNotFoundException: example.mod.OptionalTarget)\n"
+            "[stdout] [11:00:07] [Download-2/ERROR]: Failed to fetch user properties\n"
+            "com.mojang.authlib.exceptions.InvalidCredentialsException: Status: 401\n"
+            "Caused by: MinecraftClientHttpException[type=HTTP_ERROR, status=401]\n"
+            "[stdout] [11:00:12] [Render thread/WARN]: io exception while checking patreon: Online mod data expired!\n"
+            "[stdout] [11:00:12] [Render thread/WARN]: Error reading pack metadata, attempting fallback type\n"
+            "com.google.gson.JsonParseException: Pack declares support for version newer than 64\n"
+            "[stdout] [11:00:13] [Download-2/INFO]: Could not authorize you against Realms server: "
+            "java.lang.RuntimeException: Failed to parse into SignedJWT: 0\n"
+            "[stdout] [11:00:13] [Download-2/ERROR]: Failed to fetch Realms feature flags\n"
+            "com.mojang.realmsclient.exception.RealmsServiceException: Realms authentication error with message "
+            "'java.lang.RuntimeException: Failed to parse into SignedJWT: 0'\n"
+            "[stdout] [11:00:15] [Render thread/ERROR]: io exception while checking versions: Online mod data expired!\n"
+            "[stdout] [11:00:15] [Render thread/INFO]: Sound engine started\n"
+            "[stdout] [11:00:18] [Download-2/ERROR]: Couldn't connect to realms\n"
+            "com.mojang.realmsclient.exception.RealmsServiceException: Realms authentication error with message "
+            "'java.lang.RuntimeException: Failed to parse into SignedJWT: 0'\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings mc262Noise =
+            AgentDiagnosticProjection::launchFailureFindings(mc262NoiseLog);
+        QStringList mc262NoiseKinds;
+        for (const QJsonValue &value : mc262Noise.nonFatalSignals) {
+            mc262NoiseKinds.append(value.toObject().value(QStringLiteral("kind")).toString());
+        }
+        check(mc262Noise.failureSignals.isEmpty() && mc262Noise.summary.isEmpty(),
+              "PR1：MC 26.2 离线噪音（Realms/pack metadata/更新检查/authlib）不进 failureSignals",
+              mc262Noise.summary);
+        check(mc262NoiseKinds.contains(QStringLiteral("authlib_auth")) &&
+                  mc262NoiseKinds.contains(QStringLiteral("mod_update_check")) &&
+                  mc262NoiseKinds.contains(QStringLiteral("realms_auth")),
+              "PR1：authlib_auth / mod_update_check / realms_auth 归入 nonFatalSignals",
+              mc262NoiseKinds.join(QLatin1Char(',')));
+
+        // PR1：噪音块之后紧跟致命 MixinApplyError 或 [INFO] 后的裸异常仍会被挑出。
+        const QString mc262ThenFatal = mc262NoiseLog + QStringLiteral(
+            "[stdout] [11:00:19] [main/ERROR] [mixin/]: Mixin apply failed\n"
+            "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: "
+            "examplemod.mixins.json:ExampleMixin\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings fatalAfterNoise =
+            AgentDiagnosticProjection::launchFailureFindings(mc262ThenFatal);
+        check(fatalAfterNoise.summary.contains(QStringLiteral("MixinApplyError")),
+              "PR1：噪音后的致命异常不被吞掉", fatalAfterNoise.summary);
+
+        const QString infoThenBareException = mc262NoiseLog + QStringLiteral(
+            "[stdout] [11:00:19] [main/INFO]: Starting game loop\n"
+            "java.lang.IllegalStateException: unexpected crash after info\n");
+        const AgentDiagnosticProjection::LaunchFailureFindings bareAfterInfo =
+            AgentDiagnosticProjection::launchFailureFindings(infoThenBareException);
+        check(bareAfterInfo.summary.contains(QStringLiteral("IllegalStateException")),
+              "PR1：INFO 日志头会重置噪音块状态，后续裸异常仍被捕获", bareAfterInfo.summary);
     }
 }

@@ -56,6 +56,9 @@ struct AgentTestLaunchRunResult {
     /// 跑之前工作区里就有的崩溃报告与 hs_err 文件名（按大小与修改时间认的基线）：
     /// 列出它们是为了让模型看得见「这份报告不是本次运行产生的」。
     QStringList preExistingCrashFiles;
+    /// 本轮触发失败/崩溃判定的来源（`new_crash_report` / `new_hs_err_pid` / `crash_log_line` /
+    /// `abnormal_exit` / `timed_out`）。
+    QStringList crashTriggers;
 };
 
 /// 测试启动日志合并（纯函数，便于单测）：以 `[stdout]/[stderr]` 捕获日志为主，
@@ -71,6 +74,8 @@ struct AgentTestLaunchSummary {
     QString problem;
     /// 会话 id（决定日志 artifact 落哪个目录）；空 = 不写 artifact。
     QString sessionId;
+    /// 隔离试启动使用的账号模式；目前固定为离线占位账号（`offline_dummy`）。
+    QString testAccountMode = QStringLiteral("offline_dummy");
 };
 
 class AgentTestLaunchMilestones {

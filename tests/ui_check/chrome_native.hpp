@@ -8,7 +8,10 @@
 
 #pragma once
 
+#include <QList>
+#include <QMargins>
 #include <QPoint>
+#include <QRect>
 #include <QString>
 
 class QWidget;
@@ -23,6 +26,15 @@ int chromeNativeHitTest(QWidget *window, const QPoint &local);
 
 /// 客户区顶比窗口顶低多少物理像素（系统标题栏收掉了 = 0）；没有真 HWND 返回 -1。
 int chromeNativeCaptionHeight(QWidget *window);
+
+/// 客户区四边各比窗口矩形缩进多少物理像素；没有真 HWND 返回四个 -1000。
+QMargins chromeNativeFrame(QWidget *window);
+
+/// Win32 眼里的窗口矩形（物理像素，屏幕坐标）；没有真 HWND 返回空矩形。
+QRect chromeNativeWindowRect(QWidget *window);
+
+/// Qt 记的客户区（物理像素，屏幕坐标）和 Win32 实际的左上角 / 大小差多少（非整数缩放下逻辑坐标取整，差 1 正常）；没有真 HWND 返回 -1。
+int chromeNativeGeometryError(QWidget *window);
 
 /// `window` 的 HWND 下面有几个原生子窗口（对子控件调 winId() 会造出来）；没有真 HWND 返回 -1。
 int chromeNativeChildCount(QWidget *window);
@@ -40,6 +52,8 @@ int chromeNativeFrameActive(QWidget *window);
 /// 给真 HWND 发一条 `WM_NCACTIVATE`（走 Qt 的窗口过程 → nativeEvent），模拟窗口得到 / 失去焦点时系统发的那条。
 void chromeNativeSendNcActivate(QWidget *window, bool active);
 
+/// HTLEFT / HTRIGHT / HTBOTTOM / HTBOTTOMLEFT / HTBOTTOMRIGHT 的数值，依次。
+QList<int> chromeHtSides();
 /// HTCAPTION / HTCLIENT 的数值。
 int chromeHtCaption();
 /// HTTOP（HTTOPLEFT、HTTOPRIGHT 紧跟在后面）。

@@ -102,6 +102,9 @@ struct AgentHostResourceHit {
     QString title;
     QString summary;
     qint64 downloads = 0;
+    /// 客户端/服务端端归属（Modrinth 响应带；没有时留空，工具输出省略）。
+    QString clientSide;
+    QString serverSide;
     /// 只有模组填：`installed` 取自 D1 的已装模组清单；`known` 为假表示认不出，调用方省略这一格。
     bool installedKnown = false;
     bool installed = false;

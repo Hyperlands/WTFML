@@ -315,20 +315,41 @@ const QStringList &nativeCrashMarkers() {
 
 bool isInfoLogLine(const QString &line) {
     static const QRegularExpression infoTag(
-        QStringLiteral(R"(\[\s*(?:[^\]\s]+/)?INFO\s*\])"));
+        QStringLiteral(R"(\[\s*(?:[^\]]+/)?INFO\s*\])"));
     return infoTag.match(line).hasMatch();
 }
 
 bool isWarnLogLine(const QString &line) {
     static const QRegularExpression warnTag(
-        QStringLiteral(R"(\[\s*(?:[^\]\s]+/)?WARN\s*\])"));
+        QStringLiteral(R"(\[\s*(?:[^\]]+/)?WARN\s*\])"));
     return warnTag.match(line).hasMatch();
 }
 
 bool isFatalOrErrorLogLine(const QString &line) {
     static const QRegularExpression fatalTag(
-        QStringLiteral(R"(\[\s*(?:[^\]\s]+/)?(?:FATAL|ERROR)\s*\])"));
+        QStringLiteral(R"(\[\s*(?:[^\]]+/)?(?:FATAL|ERROR)\s*\])"));
     return fatalTag.match(line).hasMatch();
+}
+
+bool isLogEntryHeaderLine(const QString &line) {
+    if (isInfoLogLine(line) || isWarnLogLine(line) || isFatalOrErrorLogLine(line)) return true;
+    static const QRegularExpression timestampHeader(
+        QStringLiteral(R"(^\s*(?:\[(?:stdout|stderr)\]\s*)?\[\d{2}:\d{2}:\d{2}\])"));
+    if (timestampHeader.match(line).hasMatch()) return true;
+    return line.startsWith(QStringLiteral("[stderr]")) ||
+           line.startsWith(QStringLiteral("[Game Error]")) ||
+           line.startsWith(QStringLiteral("Exception in thread"));
+}
+
+bool isBenignWarnHeaderLine(const QString &line) {
+    if (!isWarnLogLine(line) || isFatalOrErrorLogLine(line)) return false;
+    const QString lower = line.toLower();
+    if (lower.contains(QStringLiteral("error reading pack metadata")) ||
+        lower.contains(QStringLiteral("attempting fallback type"))) {
+        return true;
+    }
+    return lower.contains(QStringLiteral("error loading class:")) &&
+           lower.contains(QStringLiteral("classnotfoundexception"));
 }
 
 bool isCriticalExceptionType(const QString &exceptionType, const QString &line) {
@@ -483,12 +504,14 @@ QJsonObject launchSignal(const QString &kind, const QString &headline,
 }
 
 /// 与「游戏能不能跑起来」无关的环境噪音：归非致命，不进 failureSummary，也不否决验证。
-/// 命中时回信号类别（`authlib_auth` / `network` / `mod_update_check` / `ping`），否则回空串。
+/// 命中时回信号类别（`authlib_auth` / `realms_auth` / `network` / `mod_update_check` / `ping`），否则回空串。
 ///
 /// @param authlibNoise 整份日志里出现过 authlib 认证失败（`Failed to fetch user properties`
 ///                     或 authlib 的 401/403）。为真时 authlib 自己的异常行一并归非致命 ——
 ///                     那一行常紧跟在认证失败后面，单看它就是一条 `ERROR`。
-QString nonFatalLaunchKind(const QString &line, bool authlibNoise) {
+/// @param realmsNoise  整份日志里出现过 Realms 认证失败（`Could not authorize you against Realms`
+///                     / `SignedJWT` 等）。为真时 Realms 客户端异常行一并归非致命。
+QString nonFatalLaunchKind(const QString &line, bool authlibNoise, bool realmsNoise) {
     const QString lower = line.toLower();
     if (lower.contains(QStringLiteral("failed to fetch user properties"))) {
         return QStringLiteral("authlib_auth");
@@ -501,6 +524,15 @@ QString nonFatalLaunchKind(const QString &line, bool authlibNoise) {
         if (authlibNoise && lower.contains(QStringLiteral("com.mojang.authlib"))) {
             return QStringLiteral("authlib_auth");
         }
+    }
+    if (lower.contains(QStringLiteral("could not authorize you against realms")) ||
+        lower.contains(QStringLiteral("failed to fetch realms feature flags")) ||
+        lower.contains(QStringLiteral("couldn't connect to realms")) ||
+        lower.contains(QStringLiteral("could not connect to realms")) ||
+        lower.contains(QStringLiteral("realms authentication error")) ||
+        lower.contains(QStringLiteral("failed to parse into signedjwt")) ||
+        (realmsNoise && lower.contains(QStringLiteral("com.mojang.realmsclient")))) {
+        return QStringLiteral("realms_auth");
     }
     if (lower.contains(QStringLiteral("can't ping")) || lower.contains(QStringLiteral("cant ping"))) {
         return QStringLiteral("ping");
@@ -519,7 +551,9 @@ QString nonFatalLaunchKind(const QString &line, bool authlibNoise) {
     static const QStringList updateMarkers{
         QStringLiteral("failed to check for updates"), QStringLiteral("update check failed"),
         QStringLiteral("could not check for updates"), QStringLiteral("error checking for updates"),
-        QStringLiteral("failed to fetch update"), QStringLiteral("mod update check")};
+        QStringLiteral("failed to fetch update"), QStringLiteral("mod update check"),
+        QStringLiteral("while checking versions"), QStringLiteral("while checking patreon"),
+        QStringLiteral("online mod data expired")};
     for (const QString &marker : updateMarkers) {
         if (lower.contains(marker)) return QStringLiteral("mod_update_check");
     }
@@ -537,11 +571,17 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
         text.contains(QStringLiteral("Failed to fetch user properties"), Qt::CaseInsensitive) ||
         (text.contains(QStringLiteral("authlib"), Qt::CaseInsensitive) &&
          (text.contains(QStringLiteral("401")) || text.contains(QStringLiteral("403"))));
+    const bool realmsNoise =
+        text.contains(QStringLiteral("Could not authorize you against Realms"), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral("Failed to parse into SignedJWT"), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral("Realms authentication error"), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral("Failed to fetch Realms feature flags"), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral("Couldn't connect to realms"), Qt::CaseInsensitive);
     QStringList nonFatalSeen;
     for (const QString &rawLine : text.split(QLatin1Char('\n'))) {
         const QString line = rawLine.trimmed();
         if (line.isEmpty()) continue;
-        const QString kind = nonFatalLaunchKind(line, authlibNoise);
+        const QString kind = nonFatalLaunchKind(line, authlibNoise, realmsNoise);
         if (kind.isEmpty()) continue;
         const QString key = kind + QLatin1Char('|') + line;
         if (nonFatalSeen.contains(key)) continue;
@@ -631,16 +671,34 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
     };
     ExceptionCandidate best;
     bool sawOom = false;
+    bool inNonFatalBlock = false;
+    bool inWarnBlock = false;
+    bool inBenignWarnBlock = false;
     for (const QString &rawLine : text.split(QLatin1Char('\n'))) {
         const QString line = rawLine.trimmed();
-        if (line.isEmpty() || line.startsWith(QStringLiteral("at ")) ||
+        if (line.isEmpty()) {
+            inNonFatalBlock = false;
+            inWarnBlock = false;
+            inBenignWarnBlock = false;
+            continue;
+        }
+        const QString nonFatalKind = nonFatalLaunchKind(line, authlibNoise, realmsNoise);
+        const bool isHeader = isLogEntryHeaderLine(line);
+        if (isHeader) {
+            inNonFatalBlock = !nonFatalKind.isEmpty();
+            inWarnBlock = isWarnLogLine(line) && !isFatalOrErrorLogLine(line);
+            inBenignWarnBlock = isBenignWarnHeaderLine(line);
+        } else if (!nonFatalKind.isEmpty()) {
+            inNonFatalBlock = true;
+        }
+        if (line.startsWith(QStringLiteral("at ")) ||
             line.startsWith(QStringLiteral("... ")) || line.startsWith(QLatin1Char('-'))) {
             continue;
         }
         if (isInfoLogLine(line)) continue;
         if (line.contains(QStringLiteral("caught an exception"), Qt::CaseInsensitive)) continue;
         // 环境噪音不参与致命异常的挑选（已在上面归进 nonFatalSignals）。
-        if (!nonFatalLaunchKind(line, authlibNoise).isEmpty()) continue;
+        if (!nonFatalKind.isEmpty()) continue;
         QString foundType;
         const auto match = launchExceptionPattern().match(line);
         if (match.hasMatch()) {
@@ -650,12 +708,13 @@ LaunchFailureFindings launchFailureFindings(const QString &text) {
         } else {
             continue;
         }
+        const bool isCritical = isCriticalExceptionType(foundType, line);
+        if (!isCritical && (inNonFatalBlock || inBenignWarnBlock)) continue;
         if (foundType.contains(QStringLiteral("OutOfMemoryError"))) sawOom = true;
 
         int tier = 1;
         const bool isCausedBy = line.startsWith(QStringLiteral("Caused by:"), Qt::CaseInsensitive);
-        const bool isCritical = isCriticalExceptionType(foundType, line);
-        const bool isWarn = isWarnLogLine(line);
+        const bool isWarn = isWarnLogLine(line) || (!isHeader && inWarnBlock);
         if (isCritical || (isCausedBy && !isWarn)) {
             tier = 0;
         } else if (isWarn && !isFatalOrErrorLogLine(line)) {

@@ -67,6 +67,7 @@ private:
     void stopProcess(const std::function<void()> &done = {});
     void appendLog(const QString &text);
     void feedLine(const QString &line);
+    void addCrashTrigger(const QString &trigger);
     QString workspaceVersionDir() const;
     bool targetReached() const;
     bool unsafeJvmArgs() const;
@@ -119,6 +120,7 @@ private:
     QHash<QString, CrashFileStamp> m_crashBaseline;  ///< 路径 → 跑之前的指纹
     QStringList m_preExistingCrashFiles;             ///< 基线内未变的文件名（给模型看）
     QSet<QString> m_flaggedCrashFiles;               ///< 本次已记为新增/变更的路径
+    QStringList m_crashTriggers;                     ///< 本轮触发失败/崩溃判定的来源
     std::shared_ptr<std::atomic_bool> m_cancelFlag;
     bool m_runFinished = false;
     QString m_logPartial;

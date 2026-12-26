@@ -13,6 +13,7 @@
 #include "AgentPaths.hpp"
 #include "AgentRepairTransaction.hpp"
 #include "operations/ModDeclarations.hpp"
+#include "operations/ModVersionDeclaration.hpp"
 #include "util/AppPaths.hpp"
 #include "util/Elevation.hpp"
 #include "util/ZipUtil.hpp"
@@ -92,6 +93,28 @@ QString sha256Of(const QString &path) {
     QCryptographicHash hash(QCryptographicHash::Sha256);
     if (!hash.addData(&file)) return QString();
     return QString::fromLatin1(hash.result().toHex());
+}
+
+/// 比较两个声明版本：返回 true 且写入 *cmpOut（-1/0/1）。无法比较时返回 false。
+bool compareDeclaredVersion(const QString &left, const QString &right, int *cmpOut) {
+    const QString l = left.trimmed();
+    const QString r = right.trimmed();
+    if (l.isEmpty() || r.isEmpty() || l.startsWith(QStringLiteral("${")) ||
+        r.startsWith(QStringLiteral("${"))) {
+        return false;
+    }
+    const auto lv = ModVersionDeclaration::parseVersion(l);
+    const auto rv = ModVersionDeclaration::parseVersion(r);
+    if (lv.has_value() && rv.has_value()) {
+        if (cmpOut != nullptr) *cmpOut = ModVersionDeclaration::compareVersions(*lv, *rv);
+        return true;
+    }
+    if (ModVersionDeclaration::compareNumericOrPrefixed(l, r, cmpOut)) return true;
+    if (l.compare(r, Qt::CaseInsensitive) == 0) {
+        if (cmpOut != nullptr) *cmpOut = 0;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace
@@ -205,15 +228,47 @@ void AgentModToolEngine::downloadNext(Run run) {
         copyStagedIntoWorkspace(run);
         return;
     }
+    if (!run.workspaceSha1Indexed) {
+        const QString modsDir = workspaceModsDir(run.pending.workspace);
+        const QFileInfoList entries =
+            QDir(modsDir).entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QFileInfo &entry : entries) {
+            if (!entry.fileName().endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive)) continue;
+            if (run.pending.replaceFiles.contains(entry.fileName(), Qt::CaseInsensitive)) continue;
+            const QString sha1 = sha1OfFile(entry.absoluteFilePath()).toLower();
+            if (!sha1.isEmpty() && !run.workspaceSha1ToFile.contains(sha1)) {
+                run.workspaceSha1ToFile.insert(sha1, entry.fileName());
+            }
+        }
+        run.workspaceSha1Indexed = true;
+    }
     const AgentHostModTarget target = run.targets.at(run.downloadIndex);
-    // 下载前先看工作区 mods/ 是否已有同文件名且同 SHA-1 的文件：命中则直接跳过网络下载。
+    // 下载前先按工作区全量 SHA-1 去重：同文件名同哈希沿用原幂等逻辑；
+    // 异名同哈希保留原文件名不改名（前置直接跳过，主目标保留原文件供读声明）。
     if (!target.sha1.trimmed().isEmpty()) {
-        const QString existingPath =
-            workspaceModsDir(run.pending.workspace) + QLatin1Char('/') + target.fileName;
+        const QString modsDir = workspaceModsDir(run.pending.workspace);
+        const QString expectedSha1 = target.sha1.trimmed().toLower();
+        const QString existingPath = modsDir + QLatin1Char('/') + target.fileName;
         if (QFileInfo(existingPath).isFile() &&
-            sha1OfFile(existingPath).compare(target.sha1.trimmed(), Qt::CaseInsensitive) == 0) {
+            sha1OfFile(existingPath).toLower() == expectedSha1) {
             Run next = run;
             next.staged.append(qMakePair(target, existingPath));
+            ++next.downloadIndex;
+            downloadNext(next);
+            return;
+        }
+        const QString matchedName = run.workspaceSha1ToFile.value(expectedSha1);
+        if (!matchedName.isEmpty()) {
+            Run next = run;
+            if (run.downloadIndex > 0) {
+                next.preSkippedDependencies.append(QJsonObject{
+                    {QStringLiteral("fileName"), target.fileName},
+                    {QStringLiteral("keptFileName"), matchedName},
+                    {QStringLiteral("reason"), QStringLiteral("same_sha1")}});
+            } else {
+                next.keptBySameSha1.insert(target.fileName, matchedName);
+                next.staged.append(qMakePair(target, modsDir + QLatin1Char('/') + matchedName));
+            }
             ++next.downloadIndex;
             downloadNext(next);
             return;
@@ -296,7 +351,10 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
     QStringList installedNames;
     QStringList targetModIds;
     QList<QPair<AgentHostModTarget, QString>> activeStaged;
-    QJsonArray skippedDependencies;
+    QJsonArray skippedDependencies = run.preSkippedDependencies;
+    const ModDeclarations::Mod mainDeclaration =
+        run.staged.isEmpty() ? ModDeclarations::Mod{}
+                             : stagedDeclarations.value(run.staged.constFirst().second);
     // 本事务已经改过的文件（不在基线里，或与基线哈希不同）：计划里显式选定的版本，
     // 自动补的前置不能拿平台最新版把它盖掉。基线读不到、或事务没把 mods 纳入范围时按老行为处理，不猜。
     QJsonObject baseline;
@@ -329,30 +387,83 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
         if (modId.isEmpty()) {
             modId = stagedDeclarations.value(staged.second).modId.trimmed();
         }
-        // 自动补的前置（targets[1..]）遇到本事务已经改过的同 mod id 文件：保留那个文件。
-        // 版本不够用时由 repair.verify 暴露，再显式装。模型点名要删的旧文件（replace）不在此列。
+        // 自动补的前置（targets[1..]）：
+        // 1) 遇到本事务已经改过的同 mod id 文件：保留那个文件（changed_by_transaction）。
+        // 2) 遇到工作区已启用的同 mod id 文件且版本满足主目标要求且不低于平台目标：保留已有文件（already_installed）。
+        // 模型点名要删的旧文件（replace）不在此列。
         if (index > 0 && !modId.isEmpty()) {
+            const QString expectedTargetSha1 = target.sha1.trimmed().toLower();
+            const QString sameNamePath = modsDir + QLatin1Char('/') + target.fileName;
+            const bool exactSameInstalled =
+                !expectedTargetSha1.isEmpty() && QFileInfo(sameNamePath).isFile() &&
+                sha1OfFile(sameNamePath).toLower() == expectedTargetSha1;
             QString kept;
-            for (const QString &name : existingNames) {
-                if (run.pending.replaceFiles.contains(name, Qt::CaseInsensitive)) continue;
-                // 先按内存里的声明筛同 mod id，再算哈希：只有真撞上的那几个文件才读盘。
-                if (!declarationHasModId(existingDeclarations.value(modsDir + QLatin1Char('/') + name),
-                                         modId)) {
-                    continue;
+            QString keptReason;
+            const QString targetVersion =
+                !stagedDeclarations.value(staged.second).version.trimmed().isEmpty()
+                    ? stagedDeclarations.value(staged.second).version.trimmed()
+                    : target.versionNumber.trimmed();
+            if (!exactSameInstalled) {
+                for (const QString &name : existingNames) {
+                    if (run.pending.replaceFiles.contains(name, Qt::CaseInsensitive)) continue;
+                    const bool isEnabled = name.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive);
+                    const ModDeclarations::Mod existingDecl =
+                        existingDeclarations.value(modsDir + QLatin1Char('/') + name);
+                    // 先按内存里的声明筛同 mod id，再算哈希：只有真撞上的那几个文件才读盘。
+                    if (!declarationHasModId(existingDecl, modId)) continue;
+                    if (changedByTransaction(name)) {
+                        kept = name;
+                        keptReason = QStringLiteral("changed_by_transaction");
+                        break;
+                    }
+                    if (!isEnabled) continue;
+                    const QString existingVersion =
+                        existingDecl.providedVersions.contains(modId.toLower())
+                            ? existingDecl.providedVersions.value(modId.toLower()).trimmed()
+                            : existingDecl.version.trimmed();
+                    bool blockedByMainRange = false;
+                    for (const ModDeclarations::RequiredDependency &req :
+                         mainDeclaration.requiredDependencies) {
+                        if (req.id.compare(modId, Qt::CaseInsensitive) != 0) continue;
+                        const QString range = req.range.trimmed();
+                        if (range.isEmpty() || range == QStringLiteral("*") ||
+                            existingVersion.isEmpty()) {
+                            continue;
+                        }
+                        const ModDeclarations::Declaration *mainChoice =
+                            mainDeclaration.declarations.isEmpty()
+                                ? nullptr
+                                : &mainDeclaration.declarations.constFirst();
+                        const auto syntax = ModVersionDeclaration::declarationSyntax(
+                            mainChoice != nullptr && mainChoice->mavenRanges,
+                            mainChoice != nullptr &&
+                                (mainChoice->loader == ModDeclarations::Loader::Fabric ||
+                                 mainChoice->loader == ModDeclarations::Loader::Quilt));
+                        if (ModVersionDeclaration::matches(QJsonValue(range), existingVersion, syntax) ==
+                            ModVersionDeclaration::Match::No) {
+                            blockedByMainRange = true;
+                            break;
+                        }
+                    }
+                    if (blockedByMainRange) continue;
+                    int cmp = 0;
+                    if (compareDeclaredVersion(existingVersion, targetVersion, &cmp) && cmp >= 0) {
+                        kept = name;
+                        keptReason = QStringLiteral("already_installed");
+                        break;
+                    }
                 }
-                if (!changedByTransaction(name)) continue;
-                kept = name;
-                break;
             }
             if (!kept.isEmpty()) {
                 skippedDependencies.append(
                     QJsonObject{{QStringLiteral("fileName"), target.fileName},
-                                {QStringLiteral("keptFileName"), kept}});
+                                {QStringLiteral("keptFileName"), kept},
+                                {QStringLiteral("reason"), keptReason}});
                 continue;
             }
         }
         activeStaged.append(staged);
-        installedNames.append(target.fileName);
+        installedNames.append(run.keptBySameSha1.value(target.fileName, target.fileName));
         if (!modId.isEmpty() && !targetModIds.contains(modId, Qt::CaseInsensitive)) {
             targetModIds.append(modId);
         }
@@ -361,6 +472,11 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
     QStringList skippedExisting;
     for (const auto &staged : activeStaged) {
         const AgentHostModTarget &target = staged.first;
+        const QString keptName = run.keptBySameSha1.value(target.fileName);
+        if (!keptName.isEmpty()) {
+            skippedExisting.append(keptName);
+            continue;
+        }
         const QString destination = modsDir + QLatin1Char('/') + target.fileName;
         if (!QFileInfo::exists(destination)) {
             continue;
@@ -456,7 +572,8 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
 
     for (const auto &staged : activeStaged) {
         const AgentHostModTarget &target = staged.first;
-        if (skippedExisting.contains(target.fileName, Qt::CaseInsensitive)) continue;
+        const QString actualName = run.keptBySameSha1.value(target.fileName, target.fileName);
+        if (skippedExisting.contains(actualName, Qt::CaseInsensitive)) continue;
         const QString source = staged.second;
         const QString destination = modsDir + QLatin1Char('/') + target.fileName;
         const QString temp =
@@ -485,7 +602,8 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
     QJsonArray installed;
     for (const auto &staged : activeStaged) {
         const AgentHostModTarget &target = staged.first;
-        installed.append(QJsonObject{{QStringLiteral("fileName"), target.fileName},
+        const QString actualName = run.keptBySameSha1.value(target.fileName, target.fileName);
+        installed.append(QJsonObject{{QStringLiteral("fileName"), actualName},
                                      {QStringLiteral("projectId"), target.projectId},
                                      {QStringLiteral("versionId"), target.versionId},
                                      {QStringLiteral("versionNumber"), target.versionNumber},

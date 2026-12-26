@@ -50,6 +50,38 @@ int chromeNativeCaptionHeight(QWidget *window) {
     return int(origin.y - wr.top);
 }
 
+QMargins chromeNativeFrame(QWidget *window) {
+    const HWND hwnd = hwndOf(window);
+    if (hwnd == nullptr) return QMargins(-1000, -1000, -1000, -1000);
+    POINT origin{0, 0};
+    RECT wr{}, cr{};
+    ClientToScreen(hwnd, &origin);
+    GetWindowRect(hwnd, &wr);
+    GetClientRect(hwnd, &cr);
+    return QMargins(int(origin.x - wr.left), int(origin.y - wr.top), int(wr.right - origin.x - cr.right),
+                    int(wr.bottom - origin.y - cr.bottom));
+}
+
+QRect chromeNativeWindowRect(QWidget *window) {
+    RECT wr{};
+    const HWND hwnd = hwndOf(window);
+    if (hwnd == nullptr || GetWindowRect(hwnd, &wr) == FALSE) return QRect();
+    return QRect(QPoint(wr.left, wr.top), QSize(wr.right - wr.left, wr.bottom - wr.top));
+}
+
+int chromeNativeGeometryError(QWidget *window) {
+    const HWND hwnd = hwndOf(window);
+    if (hwnd == nullptr) return -1;
+    const POINT topLeft = screenPoint(window, QPoint(0, 0));
+    const QSizeF size = QSizeF(window->size()) * window->windowHandle()->devicePixelRatio();
+    POINT origin{0, 0};
+    RECT cr{};
+    ClientToScreen(hwnd, &origin);
+    GetClientRect(hwnd, &cr);
+    return qMax(qMax(qAbs(int(topLeft.x - origin.x)), qAbs(int(topLeft.y - origin.y))),
+                qMax(qAbs(qRound(size.width()) - int(cr.right)), qAbs(qRound(size.height()) - int(cr.bottom))));
+}
+
 int chromeNativeChildCount(QWidget *window) {
     const HWND hwnd = hwndOf(window);
     if (hwnd == nullptr) return -1;
@@ -88,6 +120,7 @@ int chromeNativeMouseReachesWindow(QWidget *window, const QPoint &local) {
     return ChildWindowFromPointEx(hwnd, p, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT) == hwnd ? 1 : 0;
 }
 
+QList<int> chromeHtSides() { return {HTLEFT, HTRIGHT, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT}; }
 int chromeHtCaption() { return HTCAPTION; }
 int chromeHtTop() { return HTTOP; }
 int chromeHtClient() { return HTCLIENT; }

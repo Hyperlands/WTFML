@@ -103,7 +103,8 @@ private:
                                    AgentToolEngine *engine);
     AgentToolResult resolveApprovalInternal(const QString &approvalId, bool approved,
                                             bool sessionScope);
-    /// 记审计需要的节点：repair.begin 绑事务、repair.verify 记验证、repair.finish 收尾写审计。
+    /// 记审计需要的节点：repair.begin 绑事务、repair.verify 记验证、repair.finish 收尾写审计，
+    /// 以及事务内写操作/启动操作终态记账。
     void observeResult(const Agent::ToolCall &call, AgentToolResult *result);
     void notifyAutoExecuted(const Agent::ToolCall &call, const AgentToolResult &result) const;
 

@@ -133,6 +133,8 @@ public:
     QString blockedReason() const { return m_blockedReason; }
 
     QStringList evidenceIds() const { return m_evidenceIds; }
+    /// 用执行控制器统一重编后的全局证据 id 列表同步工作流账本（去重保序）。
+    void syncEvidenceIds(const QStringList &ids);
     QJsonObject statusJson() const;
     QString statusLine() const;
 

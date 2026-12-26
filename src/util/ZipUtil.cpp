@@ -723,6 +723,24 @@ function Read-TomlMods($zip) {
  }
  return $found
 }
+function Convert-DepMap($src) {
+ $map=@{}
+ if($null -eq $src){return $map}
+ if($src -is [array]){
+  foreach($item in $src){
+   if($item -and $item.id){
+    $key=[string]$item.id
+    if($item.PSObject.Properties.Name -contains 'versions'){$map[$key]=$item.versions}
+    else{$map[$key]='*'}
+   }
+  }
+ } else {
+  foreach($prop in $src.PSObject.Properties){
+   if($prop.Name){$map[[string]$prop.Name]=$prop.Value}
+  }
+ }
+ return $map
+}
 function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $maxEntryBytes, $watch, [ref]$readCount) {
  if($depth -gt 2){return}
  if($readCount.Value -ge $maxJars){ $row.truncated=$true; return }
@@ -744,7 +762,19 @@ function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $max
    $id=''; $version=''
    if($json.quilt_loader){ $id=[string]$json.quilt_loader.id; $version=[string]$json.quilt_loader.version }
    else { $id=[string]$json.id; $version=[string]$json.version }
-   if($id){ $row.ids += $id; if($version){ $row.versions[$id]=$version } }
+   if($id){
+    $row.ids += $id
+    if($version){ $row.versions[$id]=$version }
+    $depSrc=$null; $brkSrc=$null
+    if($json.quilt_loader){
+     if($json.quilt_loader.PSObject.Properties.Name -contains 'depends'){$depSrc=$json.quilt_loader.depends}
+     if($json.quilt_loader.PSObject.Properties.Name -contains 'breaks'){$brkSrc=$json.quilt_loader.breaks}
+    } else {
+     if($json.PSObject.Properties.Name -contains 'depends'){$depSrc=$json.depends}
+     if($json.PSObject.Properties.Name -contains 'breaks'){$brkSrc=$json.breaks}
+    }
+    $row.declarations += @{id=$id; version=$version; depends=(Convert-DepMap $depSrc); breaks=(Convert-DepMap $brkSrc)}
+   }
    $provides=$null
    if($json.PSObject.Properties.Name -contains 'provides'){$provides=$json.provides}
    elseif($json.quilt_loader -and $json.quilt_loader.provides){$provides=$json.quilt_loader.provides}
@@ -771,7 +801,7 @@ function Read-Nested($parentZip, $entryName, $depth, $seen, $row, $maxJars, $max
 try {
  foreach($archivePath in $inputData.archives) {
   $path=$archivePath.path
-  $row=@{path=$path; ids=@(); provided=@(); versions=@{}; problem=''; truncated=$false}
+  $row=@{path=$path; ids=@(); provided=@(); versions=@{}; declarations=@(); problem=''; truncated=$false}
   $zip=$null
   try {
    $zip=[IO.Compression.ZipFile]::OpenRead($archivePath.ioPath)
@@ -819,6 +849,48 @@ try {
         const QJsonObject versions = object.value(QStringLiteral("versions")).toObject();
         for (auto it = versions.constBegin(); it != versions.constEnd(); ++it) {
             nested.versions.insert(it.key(), it.value().toString());
+        }
+        const auto rangeTextOf = [](const QJsonValue &val) {
+            if (val.isString()) return val.toString().trimmed();
+            if (val.isArray()) {
+                QStringList parts;
+                for (const QJsonValue &item : val.toArray()) {
+                    const QString s = item.toString().trimmed();
+                    if (!s.isEmpty()) parts.append(s);
+                }
+                return parts.join(QStringLiteral(" || "));
+            }
+            return QString();
+        };
+        static const QSet<QString> kLoaderIds{
+            QStringLiteral("fabricloader"), QStringLiteral("fabric-loader"),
+            QStringLiteral("fabric"),       QStringLiteral("quilt_loader"),
+            QStringLiteral("quilt-loader"), QStringLiteral("quilt"),
+            QStringLiteral("forge"),        QStringLiteral("neoforge"),
+            QStringLiteral("java")};
+        for (const QJsonValue &value : object.value(QStringLiteral("declarations")).toArray()) {
+            const QJsonObject declObj = value.toObject();
+            NestedModDeclaration decl;
+            decl.id = declObj.value(QStringLiteral("id")).toString().trimmed();
+            if (decl.id.isEmpty()) continue;
+            decl.version = declObj.value(QStringLiteral("version")).toString().trimmed();
+            const QJsonObject depObj = declObj.value(QStringLiteral("depends")).toObject();
+            for (auto it = depObj.constBegin(); it != depObj.constEnd(); ++it) {
+                const QString key = it.key().trimmed().toLower();
+                if (key.isEmpty()) continue;
+                if (key == QStringLiteral("minecraft")) {
+                    decl.game = it.value();
+                    continue;
+                }
+                if (kLoaderIds.contains(key)) continue;
+                decl.depends.insert(key, rangeTextOf(it.value()));
+            }
+            const QJsonObject brkObj = declObj.value(QStringLiteral("breaks")).toObject();
+            for (auto it = brkObj.constBegin(); it != brkObj.constEnd(); ++it) {
+                const QString key = it.key().trimmed().toLower();
+                if (!key.isEmpty()) decl.breaks.insert(key, rangeTextOf(it.value()));
+            }
+            nested.declarations.append(decl);
         }
         result.insert(path, nested);
     }

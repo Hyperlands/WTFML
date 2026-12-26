@@ -32,7 +32,17 @@ QString targetOf(const Agent::ToolCall &call) {
     if (name == QStringLiteral("mods.setEnabled") || name == QStringLiteral("mods.remove")) {
         return argumentText(call, "fileName");
     }
-    if (name == QStringLiteral("mods.installFix")) return argumentText(call, "projectId");
+    if (name == QStringLiteral("mods.installFix")) {
+        const QString projectId = argumentText(call, "projectId");
+        if (!projectId.isEmpty()) return projectId;
+        QStringList ids;
+        for (const QJsonValue &item : call.arguments.value(QStringLiteral("targets")).toArray()) {
+            const QString id = item.toObject().value(QStringLiteral("projectId")).toString().trimmed();
+            if (!id.isEmpty()) ids.append(id);
+            if (ids.size() >= 3) break;
+        }
+        return ids.join(QLatin1Char(','));
+    }
     if (name == QStringLiteral("instance.testLaunch") || name == QStringLiteral("repair.verify") ||
         name == QStringLiteral("mods.bisect")) {
         return QStringLiteral("launch");
@@ -138,7 +148,19 @@ void Authorizer::bindTransaction(const QString &transactionId, const QString &wo
 }
 
 void Authorizer::noteVerification(const QJsonObject &verification) {
-    m_verification = verification;
+    QJsonObject slim = verification;
+    slim.remove(QStringLiteral("logTail"));
+    slim.remove(QStringLiteral("evidence"));
+    if (slim.contains(QStringLiteral("runs"))) {
+        QJsonArray runs;
+        for (const QJsonValue &item : slim.value(QStringLiteral("runs")).toArray()) {
+            QJsonObject run = item.toObject();
+            run.remove(QStringLiteral("logTail"));
+            runs.append(run);
+        }
+        slim.insert(QStringLiteral("runs"), runs);
+    }
+    m_verification = slim;
 }
 
 Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now,

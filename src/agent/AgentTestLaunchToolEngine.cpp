@@ -234,6 +234,16 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
             resolved.failureSignals =
                 run.failureSignals.isEmpty() ? computed.failureSignals : run.failureSignals;
             resolved.findings = AgentDiagnosticProjection::modResolutionFindings(run.logTail);
+            if (resolved.failureSummary.isEmpty() &&
+                (run.crashed || run.timedOut || !run.crashTriggers.isEmpty())) {
+                if (!run.detail.isEmpty()) {
+                    resolved.failureSummary = run.detail;
+                } else if (!run.crashTriggers.isEmpty()) {
+                    resolved.failureSummary =
+                        QCoreApplication::translate("AgentTestLaunchToolEngine", "触发失败判定：%1")
+                            .arg(run.crashTriggers.join(QStringLiteral(", ")));
+                }
+            }
         }
         return resolved;
     };
@@ -289,9 +299,9 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
             {QStringLiteral("nonFatalSignals"), resolved.nonFatalSignals},
             {QStringLiteral("preExistingCrashFiles"),
              QJsonArray::fromStringList(run.preExistingCrashFiles)},
+            {QStringLiteral("crashTriggers"), QJsonArray::fromStringList(run.crashTriggers)},
             {QStringLiteral("logRefs"), refs},
-            // 日志尾与 artifact 直接给：模型不用猜工作区路径。
-            {QStringLiteral("logTail"), run.logTail},
+            // 只留 artifact id；日志尾仅在失败时放顶层一份，避免 runs[] 重复膨胀。
             {QStringLiteral("logArtifactId"), run.logArtifactId},
             {QStringLiteral("modResolution"), resolved.findings.toJson()},
         });
@@ -301,7 +311,7 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
                                               ? AgentTestLaunchRunResult{}
                                               : summary.runs.constLast();
     const ResolvedRun lastResolved = resolveRun(last);
-    return QJsonObject{
+    QJsonObject result{
         {QStringLiteral("ok"), summary.ok},
         {QStringLiteral("success"), summary.ok},
         {QStringLiteral("launchId"), summary.launchId},
@@ -317,14 +327,21 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
         {QStringLiteral("nonFatalSignals"), lastResolved.nonFatalSignals},
         {QStringLiteral("preExistingCrashFiles"),
          QJsonArray::fromStringList(last.preExistingCrashFiles)},
+        {QStringLiteral("crashTriggers"), QJsonArray::fromStringList(last.crashTriggers)},
+        {QStringLiteral("testAccountMode"),
+         summary.testAccountMode.isEmpty() ? QStringLiteral("offline_dummy")
+                                           : summary.testAccountMode},
         // 本次症状是否已经不在致命信号里（没有症状键时按「全不命中」算 true）。
         {QStringLiteral("targetSymptomResolved"), !anySymptomHit},
         {QStringLiteral("logArtifactId"), last.logArtifactId},
-        {QStringLiteral("logTail"), last.logTail},
         {QStringLiteral("modResolution"), lastResolved.findings.toJson()},
         {QStringLiteral("runs"), runs},
         {QStringLiteral("evidence"), evidence},
     };
+    if (!summary.ok && !last.logTail.isEmpty()) {
+        result.insert(QStringLiteral("logTail"), last.logTail);
+    }
+    return result;
 }
 
 QJsonArray AgentTestLaunchToolEngine::schemas() const {
@@ -487,11 +504,15 @@ AgentToolResult AgentTestLaunchToolEngine::resolveApproval(const QString &approv
             AgentToolResult out;
             out.data = summaryJson(summary);
             out.status = summary.ok ? AgentToolResult::Status::Ok : AgentToolResult::Status::Error;
+            const QString failureSummary =
+                out.data.value(QStringLiteral("failureSummary")).toString();
             out.summary = summary.ok
                               ? QStringLiteral("测试启动达到目标（%1）。").arg(summary.launchId)  // i18n-ignore
-                              : (summary.problem.isEmpty()
-                                     ? QStringLiteral("测试启动没有达到目标（%1）。").arg(summary.launchId)  // i18n-ignore
-                                     : summary.problem);
+                              : (!summary.problem.isEmpty()
+                                     ? summary.problem
+                                     : (!failureSummary.isEmpty()
+                                            ? failureSummary
+                                            : QStringLiteral("测试启动没有达到目标（%1）。").arg(summary.launchId)));  // i18n-ignore
             if (!summary.ok) {
                 out.error.kind = Agent::ErrorKind::ToolError;
                 out.error.message = out.summary;

@@ -193,6 +193,12 @@ bool AgentRepairTransactionRecord::blocksInstance() const {
     return !(state == QStringLiteral("failed") && baseline.isEmpty());
 }
 
+bool AgentRepairTransactionRecord::isUncommitted(bool hasLegacyBackup) const {
+    if (!active()) return false;
+    if (!backupPath.isEmpty() || hasLegacyBackup) return false;
+    return state != QStringLiteral("committing") && state != QStringLiteral("committed");
+}
+
 AgentRepairTransactionStore::AgentRepairTransactionStore(const QString &root)
     : m_root(root.isEmpty() ? AgentPaths::transactionsDir() : QDir::cleanPath(root)) {}
 

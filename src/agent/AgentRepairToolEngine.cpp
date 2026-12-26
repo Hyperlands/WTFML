@@ -136,11 +136,14 @@ bool hasBackupFor(const AgentRepairTransactionRecord &record) {
     return !record.backupPath.isEmpty() || QDir(backupRoot).exists();
 }
 
-/// 事务是不是「草稿」：未提交、没有原件备份、没有待恢复的设置。与 `AgentRepairRunner::finish()`
-/// 里 `discardDraft` 的判据一致 —— 这种事务只需关闭，原实例一个字节都不碰。
+/// 事务是不是「草稿/未提交」：未进入提交阶段且没有原件备份。与 `AgentRepairRunner::finish()`
+/// 里 `uncommitted` 的判据一致 —— 这种事务只需关闭，原实例一个字节都不碰。
 bool isDraftTransaction(const AgentRepairTransactionRecord &record) {
-    return record.state == QStringLiteral("ready") && !hasBackupFor(record) &&
-           record.settings.isEmpty();
+    const QString legacyBackupRoot = AgentPaths::transactionsDir() + QLatin1Char('/') +
+                                     record.id + QStringLiteral("/backups");
+    const bool hasLegacyBackup =
+        record.backupPath.isEmpty() && QDir(legacyBackupRoot).exists();
+    return record.isUncommitted(hasLegacyBackup);
 }
 
 /// 已有活动事务时给模型的结构化事实：事务与工作区、是不是本会话开的、登记还读不读得到、
@@ -171,6 +174,7 @@ QJsonObject activeTransactionJson(const AgentRepairTransactionRecord &record,
         {QStringLiteral("hasBackup"), hasBackupFor(record)},
         {QStringLiteral("changedFiles"), changedFiles},
         {QStringLiteral("draft"), isDraftTransaction(record)},
+        {QStringLiteral("uncommitted"), isDraftTransaction(record)},
     };
 }
 
@@ -425,7 +429,7 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
         // 不必靠 amendPlan + 重新审批去回滚。
         AgentToolResult conflict = errorResult(
             Agent::ErrorKind::ToolError,
-            QStringLiteral("这个实例已有活动事务 %1（状态 %2）。先用 repair.recover：rollback 结束草稿事务，adopt 绑到当前会话。")  // i18n-ignore
+            QStringLiteral("这个实例已有活动事务 %1（状态 %2）。先用 repair.recover：rollback 结束未提交事务（含无备份的 failed 事务），adopt 绑到当前会话。")  // i18n-ignore
                 .arg(active.id, active.state),
             QStringLiteral("transaction_conflict"));
         conflict.data.insert(QStringLiteral("activeTransaction"),
@@ -716,17 +720,24 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
         [this, activeCall, transactionId, keepWorkspaceOnFailure, workspaceModsDir, symptomKey](
             const AgentTestLaunchSummary &summary) {
             if (!m_active) return;
-            QJsonObject verification =
+            QJsonObject fullVerification =
                 AgentTestLaunchToolEngine::summaryJson(summary, symptomKey);
             // 验证没过、但本次症状已经不在致命信号里、失败原因只剩环境噪音：结果仍按失败交付
             // （不谎报成功），只给出「可以由用户逐次确认后提交」的标记。
             const bool timedOutRun = !summary.runs.isEmpty() && summary.runs.constLast().timedOut;
             const bool overridable =
                 !summary.ok && !timedOutRun &&
-                verification.value(QStringLiteral("targetSymptomResolved")).toBool(false) &&
-                verification.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
-                verification.value(QStringLiteral("milestoneReached")).toBool(false);
-            verification.insert(QStringLiteral("verificationOverridable"), overridable);
+                !fullVerification.value(QStringLiteral("crashDetected")).toBool(false) &&
+                fullVerification.value(QStringLiteral("targetSymptomResolved")).toBool(false) &&
+                fullVerification.value(QStringLiteral("failureSignals")).toArray().isEmpty() &&
+                fullVerification.value(QStringLiteral("milestoneReached")).toBool(false);
+            fullVerification.insert(QStringLiteral("verificationOverridable"), overridable);
+            const QString logTail = fullVerification.value(QStringLiteral("logTail")).toString();
+            const QJsonArray evidence = fullVerification.value(QStringLiteral("evidence")).toArray();
+            // 嵌套 verification 剥离 logTail 与 evidence，避免与顶层重复落盘和重复进上下文。
+            QJsonObject verification = fullVerification;
+            verification.remove(QStringLiteral("logTail"));
+            verification.remove(QStringLiteral("evidence"));
             m_store.setVerification(transactionId, verification, nullptr);
             m_store.updateState(transactionId, summary.ok ? QStringLiteral("ready_to_commit")
                                                           : QStringLiteral("failed"),
@@ -741,12 +752,10 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
             // （核心库缺失 / 致命异常），再退到 loader 自己的模组解析冲突；验证通过时不把非致命日志当失败信号。
             const AgentDiagnosticProjection::ModResolutionFindings findings =
                 summary.ok ? AgentDiagnosticProjection::ModResolutionFindings{}
-                           : AgentDiagnosticProjection::modResolutionFindings(
-                                 verification.value(QStringLiteral("logTail")).toString());
+                           : AgentDiagnosticProjection::modResolutionFindings(logTail);
             const AgentDiagnosticProjection::LaunchFailureFindings launchFindings =
                 summary.ok ? AgentDiagnosticProjection::LaunchFailureFindings{}
-                           : AgentDiagnosticProjection::launchFailureFindings(
-                                 verification.value(QStringLiteral("logTail")).toString());
+                           : AgentDiagnosticProjection::launchFailureFindings(logTail);
             const QString failureSummary =
                 summary.ok ? QString()
                            : (!verification.value(QStringLiteral("failureSummary")).toString().isEmpty()
@@ -757,6 +766,8 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                            : (!verification.value(QStringLiteral("failureSignals")).toArray().isEmpty()
                                   ? verification.value(QStringLiteral("failureSignals")).toArray()
                                   : launchFindings.failureSignals);
+            const QString lastDetail =
+                summary.runs.isEmpty() ? QString() : summary.runs.constLast().detail;
             if (summary.ok) {
                 result.summary = QStringLiteral("事务验证通过。");  // i18n-ignore
             } else if (!failureSummary.isEmpty()) {
@@ -767,13 +778,17 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                 result.summary = QCoreApplication::translate(
                                      "AgentRepairToolEngine", "事务验证没有达到目标：%1")
                                      .arg(findings.firstConflict());
+            } else if (!lastDetail.isEmpty()) {
+                result.summary = QCoreApplication::translate(
+                                     "AgentRepairToolEngine", "事务验证没有达到目标：%1")
+                                     .arg(lastDetail);
             } else {
                 result.summary = summary.problem.isEmpty()
                                      ? QStringLiteral("事务验证没有达到目标。")  // i18n-ignore
                                      : summary.problem;
             }
-            // 顶层给一份能直接读的结论（`verification` 里那份保留全部细节）：
-            // 模型不需要自己去工作区里找日志，也不需要从 runs[] 里挑字段。
+            // 顶层给一份能直接读的结论（`verification` 里不重复放 logTail 与 evidence）：
+            // 成功时省略 logTail，失败时仅在顶层保留一份。
             result.data = QJsonObject{
                 {QStringLiteral("transactionId"), transactionId},
                 {QStringLiteral("verification"), verification},
@@ -786,6 +801,12 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                  verification.value(QStringLiteral("exitCode"))},
                 {QStringLiteral("crashDetected"),
                  verification.value(QStringLiteral("crashDetected"))},
+                {QStringLiteral("crashTriggers"),
+                 verification.value(QStringLiteral("crashTriggers"))},
+                {QStringLiteral("testAccountMode"),
+                 verification.value(QStringLiteral("testAccountMode"))},
+                {QStringLiteral("preExistingCrashFiles"),
+                 verification.value(QStringLiteral("preExistingCrashFiles"))},
                 {QStringLiteral("failureSummary"), failureSummary},
                 {QStringLiteral("failureSignals"), failureSignals},
                 {QStringLiteral("nonFatalSignals"),
@@ -796,14 +817,16 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                 {QStringLiteral("verificationOverridable"), overridable},
                 {QStringLiteral("logArtifactId"),
                  verification.value(QStringLiteral("logArtifactId"))},
-                {QStringLiteral("logTail"), verification.value(QStringLiteral("logTail"))},
                 {QStringLiteral("modResolution"), findings.toJson()},
-                {QStringLiteral("evidence"), verification.value(QStringLiteral("evidence"))},
+                {QStringLiteral("evidence"), evidence},
             };
+            if (!summary.ok && !logTail.isEmpty()) {
+                result.data.insert(QStringLiteral("logTail"), logTail);
+            }
             if (!summary.ok && !workspaceModsDir.isEmpty()) {
                 // 失败文本点名了 mixin 配置：按工作区 JAR 的声明认归属（不按文件名猜），
                 // 省得模型为了「哪个模组的 mixin 挂了」去列一遍 mods/ 里的全部文件名。
-                QString failureText = verification.value(QStringLiteral("logTail")).toString();
+                QString failureText = logTail;
                 for (const QJsonValue &signal : failureSignals) {
                     failureText += QLatin1Char('\n') +
                                    signal.toObject().value(QStringLiteral("excerpt")).toString();
@@ -1115,11 +1138,10 @@ AgentToolResult AgentRepairToolEngine::handleRecover(const Agent::ToolCall &call
     }
 
     if (!isDraftTransaction(record)) {
-        // 不是草稿（有原件备份、有待恢复的设置、或状态不是 ready）：不能在这里直接关掉，
-        // 走正常的 repair.finish rollback。
+        // 已进入提交阶段或有原件备份：不能在这里直接关掉，走正常的 repair.finish rollback。
         AgentToolResult refused = errorResult(
             Agent::ErrorKind::ToolError,
-            QStringLiteral("这不是草稿事务（有备份、待恢复的设置或状态不是 ready），不能直接收尾；用 repair.finish rollback。"),  // i18n-ignore
+            QStringLiteral("这个事务已进入提交阶段或存在原件备份，不能直接收尾；用 repair.finish rollback。"),  // i18n-ignore
             QStringLiteral("transaction_conflict"));
         refused.data.insert(QStringLiteral("suggestedAction"), QStringLiteral("repair.finish"));
         refused.data.insert(QStringLiteral("activeTransaction"),

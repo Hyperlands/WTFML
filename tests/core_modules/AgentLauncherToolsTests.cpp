@@ -344,6 +344,30 @@ void runAgentLauncherToolsTests() {
               result.summary);
         host.classpathSupported = true;
         host.classpathProblem.clear();
+
+        // PR3：无缺失条目时默认 summary 省略 entries 并回 kindCounts；detail=full 返回完整 entries。
+        host.classpathItems = {present, clientJar};
+        const AgentToolResult slimCp = tools.invoke(callFor(QStringLiteral("instance.classpath")));
+        check(slimCp.status == AgentToolResult::Status::Ok &&
+                  slimCp.data.value(QStringLiteral("missingCount")).toInt() == 0 &&
+                  slimCp.data.value(QStringLiteral("detail")).toString() ==
+                      QStringLiteral("summary") &&
+                  slimCp.data.value(QStringLiteral("entriesOmitted")).toBool() &&
+                  !slimCp.data.contains(QStringLiteral("entries")) &&
+                  slimCp.data.value(QStringLiteral("kindCounts")).toObject()
+                          .value(QStringLiteral("library")).toInt() == 1 &&
+                  slimCp.data.value(QStringLiteral("kindCounts")).toObject()
+                          .value(QStringLiteral("clientJar")).toInt() == 1,
+              "PR3：instance.classpath 无缺失时默认省略 entries 并返回 kindCounts", slimCp.summary);
+        const AgentToolResult fullCp = tools.invoke(callFor(
+            QStringLiteral("instance.classpath"),
+            QJsonObject{{QStringLiteral("detail"), QStringLiteral("full")}}));
+        check(fullCp.status == AgentToolResult::Status::Ok &&
+                  fullCp.data.value(QStringLiteral("detail")).toString() ==
+                      QStringLiteral("full") &&
+                  !fullCp.data.value(QStringLiteral("entriesOmitted")).toBool() &&
+                  fullCp.data.value(QStringLiteral("entries")).toArray().size() == 2,
+              "PR3：instance.classpath detail=full 返回完整 entries", fullCp.summary);
         host.classpathItems.clear();
     }
 
@@ -2652,8 +2676,10 @@ void runAgentLauncherToolsTests() {
                   "启动器工具：单源失败返回另一源结果并标 partial",
                   delivered.isEmpty() ? QString() : delivered.constLast().summary);
 
-            // 显式 source=curseforge：只搜这一家，行为不变。
+            // 显式 source=curseforge：只搜这一家，行为不变；透出 clientSide / serverSide。
             cf.ok = true;
+            cf.hits[0].clientSide = QStringLiteral("required");
+            cf.hits[0].serverSide = QStringLiteral("unsupported");
             host.resourceSearchBySource.insert(QStringLiteral("curseforge"), cf);
             host.searchCalls = 0;
             delivered.clear();
@@ -2662,14 +2688,20 @@ void runAgentLauncherToolsTests() {
                 QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
                             {QStringLiteral("query"), QStringLiteral("duplicationless")},
                             {QStringLiteral("source"), QStringLiteral("curseforge")}}));
+            const QJsonObject firstCfRow =
+                delivered.constLast().data.value(QStringLiteral("results")).toArray().first().toObject();
             check(host.searchCalls == 1 &&
                       host.lastSearchRequest.source == QStringLiteral("curseforge") &&
                       delivered.size() == 1 &&
                       delivered.constLast().status == AgentToolResult::Status::Ok &&
                       delivered.constLast().data.value(QStringLiteral("results")).toArray().size() == 2 &&
                       delivered.constLast().data.value(QStringLiteral("searchedSources")).toArray() ==
-                          QJsonArray{QStringLiteral("curseforge")},
-                  "启动器工具：显式 source 只查询指定平台");
+                          QJsonArray{QStringLiteral("curseforge")} &&
+                      firstCfRow.value(QStringLiteral("clientSide")).toString() ==
+                          QStringLiteral("required") &&
+                      firstCfRow.value(QStringLiteral("serverSide")).toString() ==
+                          QStringLiteral("unsupported"),
+                  "启动器工具：显式 source 只查询指定平台并透出 clientSide/serverSide");
             host.resourceSearchBySource.clear();
         }
 
