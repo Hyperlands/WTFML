@@ -2829,6 +2829,8 @@ void runAgentLoopTests() {
             enum class Mode { ReusedEvidence, AlwaysFail, MixedNoProgress, WriteFailListOk, CountOnlyOk };
             explicit ScriptedP2Engine(Mode m) : mode(m) {}
             QJsonArray schemas() const override { return {}; }
+            AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
+            void cancelPending() override {}
             bool handles(const QString &) const override { return true; }
             bool allowsResultReuse(const Agent::ToolCall &) const override { return allowReuse; }
             AgentToolResult invoke(const Agent::ToolCall &call) override {
