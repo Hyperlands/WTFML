@@ -75,7 +75,7 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                                    {QStringLiteral("maxLength"), 1000}}},
                       {QStringLiteral("steps"), stepsArraySchema()}})});
     // #304：一步失败之后不重开事务、不重交整份计划 —— 只改还没执行的那几格。
-    list.append(AgentToolSpec{
+    AgentToolSpec amendSpec{
         QStringLiteral("workflow.amendPlan"),
         QCoreApplication::translate("AgentWorkflowEngine", "修改剩余计划步骤"),
         QStringLiteral("After a step fails, replace only the steps not yet run (planSteps, same "
@@ -87,7 +87,9 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                      {{QStringLiteral("planSteps"), stepsArraySchema()},
                       {QStringLiteral("reason"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                   {QStringLiteral("maxLength"), 600}}}})});
+                                   {QStringLiteral("maxLength"), 600}}}})};
+    amendSpec.argAliases = {{QStringLiteral("steps"), QStringLiteral("planSteps")}};
+    list.append(amendSpec);
     list.append(AgentToolSpec{
         QStringLiteral("workflow.finish"), QCoreApplication::translate("AgentWorkflowEngine", "提交完成报告"),
         QStringLiteral("Submit the final report. Needs an approved plan, a verification step and "
@@ -311,8 +313,10 @@ AgentToolResult AgentWorkflowEngine::handleAmendPlan(const Agent::ToolCall &call
         out.data.insert(QStringLiteral("canAmendPlan"), false);
         return out;
     }
+    const QJsonObject canonical = AgentToolRegistry::canonicalArguments(
+        AgentToolRegistry::find(QStringLiteral("workflow.amendPlan")), call.arguments);
     const QList<AgentPlanStep> steps =
-        stepsFrom(call.arguments.value(QStringLiteral("planSteps")).toArray());
+        stepsFrom(canonical.value(QStringLiteral("planSteps")).toArray());
     const AgentApprovalPolicy::Verdict verdict =
         AgentApprovalPolicy::decide(call, AgentApprovalPolicy::Context{});
     if (verdict.action == AgentApprovalPolicy::Action::Block) {

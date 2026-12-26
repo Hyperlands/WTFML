@@ -78,8 +78,11 @@ QString platformApprovalKey(const AgentToolContext &context) {
 }
 
 AgentToolSpec spec(const QString &name, const QString &displayName, const QString &description,
-                   AgentRisk risk, const QJsonObject &schema) {
-    return AgentToolSpec{name, displayName, description, risk, schema};
+                   AgentRisk risk, const QJsonObject &schema,
+                   const QMap<QString, QString> &argAliases = {}) {
+    AgentToolSpec out{name, displayName, description, risk, schema};
+    out.argAliases = argAliases;
+    return out;
 }
 
 /// 工作区登记读不出来（或路径不在登记目录下）时并上出路：先看事务状态，再按需恢复或认领。
@@ -145,7 +148,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                       {QStringLiteral("limit"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("minimum"), 1},
-                                   {QStringLiteral("maximum"), kIssuePageLimitMax}}}})));
+                                   {QStringLiteral("maximum"), kIssuePageLimitMax}}}}),
+        {{QStringLiteral("maxResults"), QStringLiteral("limit")},
+         {QStringLiteral("pageSize"), QStringLiteral("limit")}}));
     list.append(spec(
         QStringLiteral("mods.listVersions"),
         QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
@@ -172,7 +177,9 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                       {QStringLiteral("offset"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("minimum"), 0}}},
-                      {QStringLiteral("cursor"), stringField(QStringLiteral("string"), 40)}})));
+                      {QStringLiteral("cursor"), stringField(QStringLiteral("string"), 40)}}),
+        {{QStringLiteral("maxResults"), QStringLiteral("limit")},
+         {QStringLiteral("pageSize"), QStringLiteral("limit")}}));
     list.append(spec(
         QStringLiteral("mods.resolveProject"),
         QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),

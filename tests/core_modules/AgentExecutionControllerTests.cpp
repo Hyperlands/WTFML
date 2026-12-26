@@ -302,10 +302,10 @@ void runAgentExecutionControllerTests() {
         check(second.data.value(QStringLiteral("hint")).toString().contains(
                   QStringLiteral("workflow.requestBudget")),
               "执行控制器：拒绝时告诉模型怎么申请");
-        // 预算用完不是"要授权"，而是这条路在当前状态下走不通：按终止类归码。
+        // 预算用完归码为 budget_exceeded（不再误标成终止类 unsupported_operation）。
         check(second.data.value(QStringLiteral("errorCode")).toString() ==
-                  QStringLiteral("unsupported_operation"),
-              "执行控制器：预算用完标 unsupported_operation",
+                  QStringLiteral("budget_exceeded"),
+              "执行控制器：预算用完标 budget_exceeded",
               second.data.value(QStringLiteral("errorCode")).toString());
 
         const AgentToolResult granted = controller.invoke(
@@ -2782,6 +2782,152 @@ void runAgentExecutionControllerTests() {
 
         check(store.updateState(tx.id, QStringLiteral("rolled_back"), QString(), &txProblem),
               "P0：活动事务夹具收尾", txProblem);
+    }
+
+    // ---------------------------------------------------------------- P1：封口收紧、计划拒收恢复与成功才扣预算
+    {
+        // 1. elevation_required / permission_denied / budget_exceeded / insufficient_space 不封死。
+        const QStringList nonSealedCodes{QStringLiteral("elevation_required"),
+                                         QStringLiteral("permission_denied"),
+                                         QStringLiteral("budget_exceeded"),
+                                         QStringLiteral("insufficient_space")};
+        for (const QString &code : nonSealedCodes) {
+            FakeInnerEngine inner;
+            inner.failureCode = code;
+            AgentExecutionController controller;
+            controller.setEngine(&inner);
+            controller.beginIncident();
+            const Agent::ToolCall call = callFor(
+                QStringLiteral("mods.analyzeCompatibility"),
+                {{QStringLiteral("offline"), true}});
+            const AgentToolResult first = controller.invoke(call);
+            controller.beginToolBatch();
+            const AgentToolResult second = controller.invoke(call);
+            check(first.status == AgentToolResult::Status::Error &&
+                      second.status == AgentToolResult::Status::Error &&
+                      inner.invokes == 2 &&
+                      controller.sealedSignatures().isEmpty(),
+                  "P1：非永久失败错误码不被 m_hardFailures 封死",
+                  code + QStringLiteral(" invokes=%1").arg(inner.invokes));
+        }
+
+        // 2. not_found 在指纹未变时仍封口；外部现场指纹变化后自动解封。
+        {
+            FakeInnerEngine inner;
+            inner.failureCode = QStringLiteral("not_found");
+            QString fp = QStringLiteral("fp-v1");
+            AgentExecutionController controller;
+            controller.setEngine(&inner);
+            controller.setRepairState(QStringLiteral("s-p1-fp"), AgentRepairState::State{},
+                                      [&fp] { return fp; });
+            controller.beginIncident();
+            const Agent::ToolCall call = callFor(
+                QStringLiteral("resources.install"),
+                {{QStringLiteral("kind"), QStringLiteral("mod")},
+                 {QStringLiteral("projectId"), QStringLiteral("sodium")}});
+            controller.invoke(call);
+            const AgentToolResult sealedSameFp = controller.invoke(call);
+            check(inner.invokes == 1 && sealedSameFp.summary.contains(QStringLiteral("不再执行")),
+                  "P1：not_found 指纹未变时仍保持封口", sealedSameFp.summary);
+            fp = QStringLiteral("fp-v2");
+            inner.failureCode.clear();
+            const AgentToolResult unsealed = controller.invoke(call);
+            check(inner.invokes == 2 && unsealed.status == AgentToolResult::Status::Ok,
+                  "P1：not_found 指纹变化后自动解封并重查", unsealed.summary);
+        }
+
+        // 3. m_planRejects 用尽后不写硬封口；新调用只读工具成功后清零并允许重交计划。
+        {
+            FakeInnerEngine inner;
+            AgentExecutionController controller;
+            controller.setEngine(&inner);
+            AgentWorkflow workflow;
+            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+            controller.setWorkflow(&workflow);
+            controller.beginIncident();
+
+            const Agent::ToolCall badPlan = callFor(
+                QStringLiteral("workflow.submitPlan"),
+                {{QStringLiteral("goal"), QStringLiteral("修一下")},
+                 {QStringLiteral("steps"), QJsonArray{}}});
+            controller.invoke(badPlan);
+            controller.invoke(badPlan);
+            const AgentToolResult blocked = controller.invoke(badPlan);
+            check(blocked.status == AgentToolResult::Status::Error &&
+                      blocked.summary.contains(QStringLiteral("不再接受")) &&
+                      controller.sealedSignatures().isEmpty(),
+                  "P1：计划拒收超限时不额外写入硬封口", blocked.summary);
+
+            const AgentToolResult readOk = controller.invoke(
+                callFor(QStringLiteral("logs.search"),
+                        {{QStringLiteral("query"), QStringLiteral("ERROR")}}));
+            check(readOk.status == AgentToolResult::Status::Ok,
+                  "P1：计划拒收后只读工具补查成功", readOk.summary);
+            const QJsonObject legalStep{
+                {QStringLiteral("tool"), QStringLiteral("logs.search")},
+                {QStringLiteral("arguments"),
+                 QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}}},
+                {QStringLiteral("reason"), QStringLiteral("看一眼日志")}};
+            const AgentToolResult resubmitted = controller.invoke(callFor(
+                QStringLiteral("workflow.submitPlan"),
+                {{QStringLiteral("goal"), QStringLiteral("重新提交")},
+                 {QStringLiteral("steps"), QJsonArray{legalStep}}}));
+            check(resubmitted.status == AgentToolResult::Status::Ok,
+                  "P1：补查只读信息后 m_planRejects 清零并放行合法计划",
+                  resubmitted.summary);
+        }
+
+        // 4. 失败调用与被拒审批不扣预算，成功执行才扣 1 次。
+        {
+            FakeInnerEngine inner;
+            AgentExecutionController controller;
+            controller.setEngine(&inner);
+            controller.beginIncident();
+
+            inner.failureCode = QStringLiteral("network_error");
+            const AgentToolResult failedSnap =
+                controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+            check(failedSnap.status == AgentToolResult::Status::Error &&
+                      failedSnap.data.value(QStringLiteral("budget")).toObject()
+                              .value(QStringLiteral("used")).toInt(-1) == 0,
+                  "P1：失败调用不扣预算",
+                  QString::fromUtf8(QJsonDocument(failedSnap.data.value(QStringLiteral("budget")).toObject())
+                                        .toJson(QJsonDocument::Compact)));
+            inner.failureCode.clear();
+            controller.beginToolBatch();
+            const AgentToolResult okSnap =
+                controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+            check(okSnap.status == AgentToolResult::Status::Ok &&
+                      okSnap.data.value(QStringLiteral("budget")).toObject()
+                              .value(QStringLiteral("used")).toInt(-1) == 1,
+                  "P1：首次失败后改对再调仍能执行且预算只扣 1 次", okSnap.summary);
+
+            // 审批被拒不扣预算；批准成功才扣 1 次。
+            AgentExecutionController::Limits limits = AgentExecutionController::Limits::defaults();
+            limits.perTool.insert(QStringLiteral("logs.search"), 1);
+            controller.setLimits(limits);
+            inner.approvalTools = {QStringLiteral("logs.search")};
+            const Agent::ToolCall searchCall = callFor(
+                QStringLiteral("logs.search"),
+                {{QStringLiteral("query"), QStringLiteral("WARN")}});
+            const AgentToolResult card1 = controller.invoke(searchCall);
+            const QString id1 = card1.approval.value(QStringLiteral("approvalId")).toString();
+            const AgentToolResult denied = controller.resolveApproval(id1, false);
+            check(denied.status == AgentToolResult::Status::Error &&
+                      denied.data.value(QStringLiteral("budget")).toObject()
+                              .value(QStringLiteral("used")).toInt(-1) == 0,
+                  "P1：审批拒绝不扣预算", denied.summary);
+            controller.beginToolBatch();
+            const AgentToolResult card2 = controller.invoke(searchCall);
+            const QString id2 = card2.approval.value(QStringLiteral("approvalId")).toString();
+            check(card2.status == AgentToolResult::Status::ApprovalRequired && !id2.isEmpty(),
+                  "P1：审批拒绝后下一批可重新发起审批", card2.summary);
+            const AgentToolResult approved = controller.resolveApproval(id2, true);
+            check(approved.status == AgentToolResult::Status::Ok &&
+                      approved.data.value(QStringLiteral("budget")).toObject()
+                              .value(QStringLiteral("used")).toInt(-1) == 1,
+                  "P1：审批批准成功后预算扣 1 次", approved.summary);
+        }
     }
 
 }

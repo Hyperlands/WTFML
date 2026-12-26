@@ -73,6 +73,16 @@ bool isWriteRisk(AgentRisk risk) {
            risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp;
 }
 
+bool shouldSealHardFailure(const AgentToolResult &result, const AgentToolError::Info &info) {
+    using C = AgentToolError::Code;
+    if (info.code == C::None || info.code == C::MissingRequiredContext ||
+        info.code == C::ElevationRequired || info.code == C::PermissionDenied ||
+        info.code == C::BudgetExceeded || info.code == C::InsufficientSpace) {
+        return false;
+    }
+    return AgentToolError::isTerminal(result) || !info.retryable;
+}
+
 /// `{"$from":"..."}` 执行期引用占位：只由计划步骤的执行器解析，直接调用必须先拒绝。
 /// 只看顶层字段值，不往计划提交参数（`steps[].arguments`）或正文内容里递归找：
 /// `workflow.submitPlan` / `workflow.amendPlan` 的步骤参数本来就要带占位。
@@ -670,7 +680,7 @@ AgentToolResult AgentExecutionController::invokeRouted(const Agent::ToolCall &ca
                     false, QStringLiteral("invalid_arguments"));
     }
 
-    // 2a. 计划参数纠错次数：用完就一律拒绝（不再看具体错在哪）。
+    // 2a. 计划参数纠错次数：用完就拒绝（不写入硬错误封口，采集新信息后可恢复提交）。
     if (internal == QStringLiteral("workflow.submitPlan") &&
         m_planRejects > m_limits.planCorrections) {
         return fail(QCoreApplication::translate(
@@ -678,7 +688,7 @@ AgentToolResult AgentExecutionController::invokeRouted(const Agent::ToolCall &ca
                         "计划已连续 %1 次未通过本地校验，不再接受重新提交。"
                         "请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。")
                         .arg(m_planRejects),
-                    QString(), true, QStringLiteral("unsupported_operation"));
+                    QString(), false, QStringLiteral("unsupported_operation"));
     }
 
     // 2a-1. 空值剥离、安全类型归一与别名归一：只读/联网读工具接受 `AgentToolSpec::argAliases`
@@ -897,9 +907,23 @@ AgentToolResult AgentExecutionController::invokeRouted(const Agent::ToolCall &ca
 
     // 4. 硬错误封口：同一次调用（含参数）上次回的是不可重试的错，就不再执行。
     //    参数被 `$from` 改写过时按**模型原始那一发**的签名判，改写后的签名不进封口表。
+    //    `not_found` 若外部磁盘现场指纹已经变化，自动解封放行重查。
     const QString signature = signatureOf(routed);
-    const auto sealed = m_hardFailures.constFind(m_rewriteOrigin.value(signature, signature));
-    if (sealed != m_hardFailures.constEnd()) {
+    const QString sealKey = m_rewriteOrigin.value(signature, signature);
+    auto sealed = m_hardFailures.find(sealKey);
+    if (sealed != m_hardFailures.end() &&
+        sealed.value().data.value(QStringLiteral("errorCode")).toString() ==
+            QLatin1String("not_found") &&
+        m_fingerprint) {
+        const QString oldFp = m_hardFailureFingerprints.value(sealKey);
+        const QString currentFp = m_fingerprint();
+        if (!oldFp.isEmpty() && !currentFp.isEmpty() && currentFp != oldFp) {
+            m_hardFailures.erase(sealed);
+            m_hardFailureFingerprints.remove(sealKey);
+            sealed = m_hardFailures.end();
+        }
+    }
+    if (sealed != m_hardFailures.end()) {
         const bool rewritten = m_rewriteOrigin.contains(signature);
         AgentToolResult sealedResult = fail(
             rewritten
@@ -1033,7 +1057,7 @@ AgentToolResult AgentExecutionController::invokeRouted(const Agent::ToolCall &ca
                         .arg(internal)
                         .arg(usedFor(internal))
                         .arg(limit),
-                    hint, false, QStringLiteral("unsupported_operation"));
+                    hint, false, QStringLiteral("budget_exceeded"));
     }
 
     // 7. 写操作必须落到一个明确的工作区（事务开着的时候尤其如此）。
@@ -1074,13 +1098,14 @@ AgentToolResult AgentExecutionController::invokeRouted(const Agent::ToolCall &ca
     // 别名备注先按签名记一份：审批放行与异步完成的结果都从别的出口回来，在 `onResult` 里补。
     if (!argumentNotes.isEmpty()) m_argumentNotes.insert(signature, argumentNotes);
     AgentToolResult result = m_inner->invoke(routed);
-    countUse(internal);
     if (result.status == AgentToolResult::Status::Pending) {
         // 异步工具：结果从 sink 回来时再记账；步号先记下，回来时才知道记到哪一步。
         if (planIndex >= 0) m_pendingPlanIndex.insert(signature, planIndex);
         return result;
     }
     if (result.status == AgentToolResult::Status::ApprovalRequired) {
+        // 本地校验已通过，清空连续拒收计数。
+        if (internal == QStringLiteral("workflow.submitPlan")) m_planRejects = 0;
         // 审批卡出去之后这一发就挂起了：调用与步号挂在 approvalId 上，放行时才知道记到哪一步。
         const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
         if (!approvalId.isEmpty()) {
@@ -1150,7 +1175,14 @@ void AgentExecutionController::sealHardFailure(const Agent::ToolCall &routed,
     // 参数被 `$from` 改写过时封模型原始那一发：改写后的签名是计划那一步的，同批的兄弟调用
     // 会拿到同一份改写参数，按它封口就变成连坐（#296）。
     const QString signature = signatureOf(routed);
-    m_hardFailures.insert(m_rewriteOrigin.value(signature, signature), result);
+    const QString key = m_rewriteOrigin.value(signature, signature);
+    m_hardFailures.insert(key, result);
+    const QString fingerprint = m_fingerprint ? m_fingerprint() : QString();
+    if (!fingerprint.isEmpty()) {
+        m_hardFailureFingerprints.insert(key, fingerprint);
+    } else {
+        m_hardFailureFingerprints.remove(key);
+    }
 }
 
 void AgentExecutionController::attachPlanSkillToRejectedResult(AgentToolResult *result) {
@@ -1238,6 +1270,13 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     }
 
     if (result.status == AgentToolResult::Status::Ok) {
+        // 只有真实执行成功才扣预算；失败、参数错、被拒绝或取消不消耗次数。
+        if (!result.data.value(QStringLiteral("reusedRepeat")).toBool()) countUse(internal);
+        // 模型按提示补查了只读/联网读信息后，允许重新提交计划。
+        if (!internal.startsWith(QLatin1String("workflow.")) &&
+            (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead)) {
+            m_planRejects = 0;
+        }
         if (internal == QStringLiteral("mods.resolveProject")) {
             const QString project = result.data.value(QStringLiteral("projectId")).toString();
             const QString version = result.data.value(QStringLiteral("versionId")).toString();
@@ -1322,6 +1361,7 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             // 计划（或剩下的步骤）获批 = 用户重新给了执行许可：先前那几条封口作废，让新的步骤能跑。
             // 只清这一项：去重缓存与按状态计的预算照旧（它们说的是"同一状态下别重复做"）。
             m_hardFailures.clear();
+            m_hardFailureFingerprints.clear();
             m_retryableFailures.clear();
             // 新计划清掉旧步骤结果（#295）。修改剩余步骤时，已执行步骤仍可被引用。
             if (internal == QStringLiteral("workflow.submitPlan") &&
@@ -1395,8 +1435,7 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             const int attempts = m_retryableFailures.value(key, 0) + 1;
             m_retryableFailures.insert(key, attempts);
             if (attempts > AgentToolError::kMaxStepRetries) sealHardFailure(routed, result);
-        } else if (info.code != AgentToolError::Code::MissingRequiredContext &&
-                   (AgentToolError::isTerminal(result) || !info.retryable)) {
+        } else if (shouldSealHardFailure(result, info)) {
             sealHardFailure(routed, result);
         }
         // 验证没过：现场已经被这一轮改动过，原来那份崩溃快照不再代表现在。

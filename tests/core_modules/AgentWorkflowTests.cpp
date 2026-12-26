@@ -1508,4 +1508,43 @@ void runAgentWorkflowTests() {
         check(wf.nextStepIndex() == 2 && wf.canFinish(&finishProblem),
               "P0：线上名记录的崩溃快照与验证步可通过完成闸", finishProblem);
     }
+
+    // ---------- P1：workflow.amendPlan 接受 steps 别名 ----------
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        wf.setInstanceId(QStringLiteral("inst-p1-alias"));
+        AgentWorkflowEngine engine(&wf);
+        const QJsonObject writeArgs{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                    {QStringLiteral("enabled"), false}};
+        const QJsonObject verifyStep{{QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
+                                     {QStringLiteral("arguments"), QJsonObject{}},
+                                     {QStringLiteral("reason"), QStringLiteral("验证")},
+                                     {QStringLiteral("verify"), true}};
+        const QJsonArray initialSteps{
+            QJsonObject{{QStringLiteral("tool"), QStringLiteral("mods.setEnabled")},
+                        {QStringLiteral("arguments"), writeArgs},
+                        {QStringLiteral("reason"), QStringLiteral("禁用 a")}},
+            verifyStep};
+        const AgentToolResult submitted = engine.invoke(
+            callFor(QStringLiteral("workflow.submitPlan"),
+                    QJsonObject{{QStringLiteral("goal"), QStringLiteral("别名测试")},
+                                {QStringLiteral("steps"), initialSteps}}));
+        engine.resolveApproval(submitted.approval.value(QStringLiteral("approvalId")).toString(), true);
+        const AgentToolResult amended = engine.invoke(
+            callFor(QStringLiteral("workflow.amendPlan"),
+                    QJsonObject{{QStringLiteral("steps"),
+                                 QJsonArray{QJsonObject{
+                                                {QStringLiteral("tool"), QStringLiteral("mods.setEnabled")},
+                                                {QStringLiteral("arguments"),
+                                                 QJsonObject{{QStringLiteral("fileName"), QStringLiteral("b.jar")},
+                                                             {QStringLiteral("enabled"), false}}},
+                                                {QStringLiteral("reason"), QStringLiteral("改为禁用 b")}},
+                                            verifyStep}},
+                                {QStringLiteral("reason"), QStringLiteral("使用 steps 别名")}}));
+        check(amended.status == AgentToolResult::Status::ApprovalRequired &&
+                  amended.data.value(QStringLiteral("amended")).toBool() &&
+                  amended.data.value(QStringLiteral("remainingSteps")).toInt() == 2,
+              "P1：workflow.amendPlan 直接接受 steps 别名", amended.summary);
+    }
 }
