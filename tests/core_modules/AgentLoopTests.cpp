@@ -2762,8 +2762,19 @@ void runAgentLoopTests() {
 
     // ---------- P0：argumentsError 不派发也不误命中 {} 缓存 ----------
     {
+        class ImmediateOkToolEngine : public FakeToolEngine {
+        public:
+            AgentToolResult invoke(const Agent::ToolCall &) override {
+                invokeCount += 1;
+                AgentToolResult result;
+                result.status = AgentToolResult::Status::Ok;
+                result.summary = QStringLiteral("目录元数据");
+                result.data = QJsonObject{{QStringLiteral("entries"), 2}};
+                return result;
+            }
+        };
         FakeModelClient client;
-        FakeToolEngine engine;
+        ImmediateOkToolEngine engine;
         AgentLoop loop(&client);
         loop.setToolEngine(&engine);
         AgentLoop::Config config;
@@ -2805,7 +2816,10 @@ void runAgentLoopTests() {
                   badToolContent.contains(QStringLiteral("unterminated object")) &&
                   !badToolContent.contains(QStringLiteral("reusedRepeat")),
               "P0：argumentsError 在 AgentLoop 直接回 invalid_arguments，不复用 {} 缓存也不派发",
-              badToolContent);
+              QStringLiteral("done=%1 invokes=%2 content=%3")
+                  .arg(done)
+                  .arg(engine.invokeCount)
+                  .arg(badToolContent));
     }
 }
 
