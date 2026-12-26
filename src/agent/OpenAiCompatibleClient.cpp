@@ -451,6 +451,60 @@ QString bodySummary(const QByteArray &body) {
     return AgentRedaction::redact(QString::fromUtf8(body.left(300))).text;
 }
 
+void mergeToolCallName(QString *existing, const QString &incoming) {
+    if (existing == nullptr || incoming.isEmpty()) return;
+    if (existing->isEmpty()) {
+        *existing = incoming;
+    } else if (*existing == incoming) {
+        // 部分兼容网关会在后续分片里重复下发完整函数名，跳过避免拼成 fs_readfs_read。
+        return;
+    } else if (incoming.startsWith(*existing)) {
+        // 兼容累积式下发完整函数名（例如 "fs_" → "fs_read"）。
+        *existing = incoming;
+    } else {
+        *existing += incoming;
+    }
+}
+
+void appendToolArguments(Agent::ToolCall *accumulated, const QJsonValue &argsValue,
+                         bool streaming) {
+    if (accumulated == nullptr) return;
+    static const QString key = QStringLiteral("__raw");
+    if (argsValue.isObject()) {
+        const QString serialized = QString::fromUtf8(
+            QJsonDocument(argsValue.toObject()).toJson(QJsonDocument::Compact));
+        const QString existing = accumulated->arguments.value(key).toString();
+        if (streaming && existing == serialized) return;
+        accumulated->arguments.insert(key, serialized);
+        return;
+    }
+    if (argsValue.isString()) {
+        const QString fragment = argsValue.toString();
+        if (fragment.isEmpty()) return;
+        if (!streaming) {
+            accumulated->arguments.insert(key, fragment);
+            return;
+        }
+        accumulated->arguments.insert(key, accumulated->arguments.value(key).toString() + fragment);
+    }
+}
+
+int nextToolCallSlot(const QHash<int, Agent::ToolCall> &toolCalls) {
+    int next = 0;
+    for (auto it = toolCalls.cbegin(); it != toolCalls.cend(); ++it) {
+        next = qMax(next, it.key() + 1);
+    }
+    return next;
+}
+
+bool hasCompleteJsonObject(const Agent::ToolCall &call) {
+    const QString raw = call.arguments.value(QStringLiteral("__raw")).toString().trimmed();
+    if (raw.isEmpty()) return false;
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw.toUtf8(), &err);
+    return err.error == QJsonParseError::NoError && doc.isObject();
+}
+
 }  // namespace
 
 OpenAiCompatibleClient::OpenAiCompatibleClient(QObject *parent)
@@ -908,20 +962,37 @@ void OpenAiCompatibleClient::processStreamJson(const QString &requestId, ActiveR
     }
     for (const QJsonValue &value : delta.value(QStringLiteral("tool_calls")).toArray()) {
         const QJsonObject call = value.toObject();
-        const int index = call.value(QStringLiteral("index")).toInt(request->toolCalls.size());
-        Agent::ToolCall accumulated = request->toolCalls.value(index);
         const QString id = call.value(QStringLiteral("id")).toString();
-        if (!id.isEmpty()) accumulated.id = id;
         const QJsonObject function = call.value(QStringLiteral("function")).toObject();
         const QString name = function.value(QStringLiteral("name")).toString();
-        if (!name.isEmpty()) accumulated.name += name;  // 分片可能把函数名拆开
-        const QString arguments = function.value(QStringLiteral("arguments")).toString();
-        if (!arguments.isEmpty()) {
-            static const QString key = QStringLiteral("__raw");
-            const QString raw = accumulated.arguments.value(key).toString() + arguments;
-            accumulated.arguments.insert(key, raw);
+        int index = -1;
+        if (call.value(QStringLiteral("index")).isDouble()) {
+            index = call.value(QStringLiteral("index")).toInt();
+        } else if (!id.isEmpty()) {
+            for (auto it = request->toolCalls.cbegin(); it != request->toolCalls.cend(); ++it) {
+                if (it.value().id == id) {
+                    index = it.key();
+                    break;
+                }
+            }
+            if (index < 0) index = nextToolCallSlot(request->toolCalls);
+        } else if (request->lastToolCallIndex >= 0) {
+            const Agent::ToolCall current = request->toolCalls.value(request->lastToolCallIndex);
+            const bool startsDifferentCall =
+                !name.isEmpty() && !current.name.isEmpty() && current.name != name &&
+                !name.startsWith(current.name) && hasCompleteJsonObject(current);
+            index = startsDifferentCall ? nextToolCallSlot(request->toolCalls)
+                                        : request->lastToolCallIndex;
+        } else {
+            index = 0;
         }
+        Agent::ToolCall accumulated = request->toolCalls.value(index);
+        if (!id.isEmpty()) accumulated.id = id;
+        mergeToolCallName(&accumulated.name, name);
+        appendToolArguments(&accumulated, function.value(QStringLiteral("arguments")),
+                            /*streaming=*/true);
         request->toolCalls.insert(index, accumulated);
+        request->lastToolCallIndex = index;
     }
 }
 
@@ -968,8 +1039,8 @@ void OpenAiCompatibleClient::processNonStreamBody(const QString &requestId, Acti
         toolCall.id = call.value(QStringLiteral("id")).toString();
         const QJsonObject function = call.value(QStringLiteral("function")).toObject();
         toolCall.name = function.value(QStringLiteral("name")).toString();
-        toolCall.arguments.insert(QStringLiteral("__raw"),
-                                  function.value(QStringLiteral("arguments")).toString());
+        appendToolArguments(&toolCall, function.value(QStringLiteral("arguments")),
+                            /*streaming=*/false);
         request->toolCalls.insert(index++, toolCall);
     }
     request->finishReason = choice.value(QStringLiteral("finish_reason")).toString();
@@ -991,11 +1062,59 @@ Agent::ModelReply OpenAiCompatibleClient::replyFromActive(const ActiveRequest &r
         Agent::ToolCall call = request.toolCalls.value(index);
         const QString raw = call.arguments.value(QStringLiteral("__raw")).toString();
         call.arguments.remove(QStringLiteral("__raw"));
-        if (!raw.isEmpty()) {
-            const QJsonDocument document = QJsonDocument::fromJson(raw.toUtf8());
-            if (document.isObject()) call.arguments = document.object();
+        const QString trimmed = raw.trimmed();
+        if (!trimmed.isEmpty()) {
+            QJsonParseError parseError;
+            const QJsonDocument document = QJsonDocument::fromJson(trimmed.toUtf8(), &parseError);
+            if (parseError.error == QJsonParseError::NoError && document.isObject()) {
+                call.arguments = document.object();
+            } else if (parseError.error == QJsonParseError::NoError && document.isArray()) {
+                call.arguments = QJsonObject{};
+                call.rawArguments = trimmed.left(500);
+                call.argumentsError = QStringLiteral("Expected a JSON object for tool arguments, got an array.");
+            } else if (trimmed.startsWith(QLatin1Char('"')) &&
+                       trimmed.endsWith(QLatin1Char('"'))) {
+                // 兼容双重 JSON 编码字符串：例如 "\"{\\\"path\\\":\\\"a\\\"}\""。
+                // Qt 的 QJsonDocument::fromJson 只接受顶层 object/array，所以外包一层对象解包。
+                QJsonParseError wrapperError;
+                const QJsonDocument wrapper = QJsonDocument::fromJson(
+                    QByteArrayLiteral("{\"v\":") + trimmed.toUtf8() + QByteArrayLiteral("}"),
+                    &wrapperError);
+                const QJsonValue inner = wrapper.object().value(QStringLiteral("v"));
+                if (wrapperError.error == QJsonParseError::NoError && inner.isString()) {
+                    QJsonParseError innerError;
+                    const QJsonDocument innerDoc =
+                        QJsonDocument::fromJson(inner.toString().toUtf8(), &innerError);
+                    if (innerError.error == QJsonParseError::NoError && innerDoc.isObject()) {
+                        call.arguments = innerDoc.object();
+                    } else {
+                        call.arguments = QJsonObject{};
+                        call.rawArguments = trimmed.left(500);
+                        call.argumentsError = innerError.error == QJsonParseError::NoError
+                                                  ? QStringLiteral("Double-encoded tool arguments did not decode to a JSON object.")
+                                                  : innerError.errorString();
+                    }
+                } else {
+                    call.arguments = QJsonObject{};
+                    call.rawArguments = trimmed.left(500);
+                    call.argumentsError = wrapperError.error != QJsonParseError::NoError
+                                              ? wrapperError.errorString()
+                                              : QStringLiteral("Expected a JSON object for tool arguments.");
+                }
+            } else {
+                call.arguments = QJsonObject{};
+                call.rawArguments = trimmed.left(500);
+                call.argumentsError = parseError.errorString();
+            }
         }
-        if (!call.name.isEmpty()) reply.message.toolCalls.append(call);
+        if (!call.name.isEmpty()) {
+            if (call.id.isEmpty()) {
+                call.id = QStringLiteral("call_%1_%2")
+                              .arg(index)
+                              .arg(QUuid::createUuid().toString(QUuid::Id128).left(8));
+            }
+            reply.message.toolCalls.append(call);
+        }
     }
     return reply;
 }

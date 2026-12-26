@@ -108,7 +108,7 @@ bool AgentTestLaunchToolEngine::parseOptions(const QJsonObject &arguments,
     *options = AgentTestLaunchOptions{};
 
     const QJsonValue timeoutValue = arguments.value(QStringLiteral("timeoutSeconds"));
-    if (!timeoutValue.isUndefined()) {
+    if (!timeoutValue.isUndefined() && !timeoutValue.isNull()) {
         if (!timeoutValue.isDouble()) {
             if (problem != nullptr) *problem = QStringLiteral("timeoutSeconds must be an integer.");
             return false;
@@ -123,7 +123,7 @@ bool AgentTestLaunchToolEngine::parseOptions(const QJsonObject &arguments,
     }
 
     const QJsonValue settleValue = arguments.value(QStringLiteral("settleSeconds"));
-    if (!settleValue.isUndefined()) {
+    if (!settleValue.isUndefined() && !settleValue.isNull()) {
         if (!settleValue.isDouble()) {
             if (problem != nullptr) *problem = QStringLiteral("settleSeconds must be an integer.");
             return false;
@@ -138,7 +138,7 @@ bool AgentTestLaunchToolEngine::parseOptions(const QJsonObject &arguments,
     }
 
     const QJsonValue repeatValue = arguments.value(QStringLiteral("repeat"));
-    if (!repeatValue.isUndefined()) {
+    if (!repeatValue.isUndefined() && !repeatValue.isNull()) {
         if (!repeatValue.isDouble()) {
             if (problem != nullptr) *problem = QStringLiteral("repeat must be an integer.");
             return false;
@@ -167,7 +167,7 @@ bool AgentTestLaunchToolEngine::parseOptions(const QJsonObject &arguments,
     options->expectCrash = expect == QStringLiteral("crash");
 
     const QJsonValue capture = arguments.value(QStringLiteral("captureLogs"));
-    if (!capture.isUndefined()) {
+    if (!capture.isUndefined() && !capture.isNull()) {
         if (!capture.isBool()) {
             if (problem != nullptr) *problem = QStringLiteral("captureLogs must be a boolean.");
             return false;
@@ -176,7 +176,7 @@ bool AgentTestLaunchToolEngine::parseOptions(const QJsonObject &arguments,
     }
 
     const QJsonValue keepWorkspace = arguments.value(QStringLiteral("keepWorkspace"));
-    if (!keepWorkspace.isUndefined()) {
+    if (!keepWorkspace.isUndefined() && !keepWorkspace.isNull()) {
         if (!keepWorkspace.isBool()) {
             if (problem != nullptr) *problem = QStringLiteral("keepWorkspace must be a boolean.");
             return false;

@@ -165,6 +165,12 @@ public:
     /// `data.argumentNotes`），已经给了正名时别名丢弃并记一条。
     static QJsonObject canonicalArguments(const AgentToolSpec &spec, const QJsonObject &arguments,
                                           QJsonArray *notes);
+    /// 递归剥离非必填、且 schema 认识（或允许额外字段）的 `null` 字段：模型常对不用的可选参数
+    /// 传 `null`，剥离后与省略等效；必填字段的 `null` 保留，交由校验拒绝。
+    static QJsonObject stripNullOptionals(const QJsonObject &schema, const QJsonObject &arguments);
+    /// 安全的入参归一化（例如 `settings.set` 的布尔/整数 `value` 转为字符串）。
+    static QJsonObject normalizeToolArguments(const QString &internalName,
+                                              const QJsonObject &arguments);
 
     /// 发给模型的那一份 schema（#317 工具定义压缩）：去掉只用于本地校验的长度与下限约束
     /// （`maxLength` / `minLength`、值为 0 或 1 的 `minimum`、值为 1 的 `minItems`）。

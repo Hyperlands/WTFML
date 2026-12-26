@@ -50,6 +50,9 @@ struct ToolCall {
     QString id;
     QString name;
     QJsonObject arguments;
+    /// 模型返回的参数 JSON 解析失败时的原因（空 = 正常）；原始文本截断保存在 `rawArguments`。
+    QString argumentsError{};
+    QString rawArguments{};
 
     QJsonObject toJson() const {
         return QJsonObject{{QStringLiteral("id"), id},

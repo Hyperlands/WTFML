@@ -2691,5 +2691,97 @@ void runAgentExecutionControllerTests() {
               "M7 注入：活动事务夹具收尾", txProblem);
     }
 
+    // ---------------------------------------------------------------- P0：$from 先解析再校验 + repair.diff/mods.bisect 自动注入 + argumentsError 防御
+    {
+        AgentRepairTransactionStore store;
+        AgentRepairTransactionRecord tx;
+        tx.id = AgentRepairTransactionStore::newId();
+        tx.instanceId = QStringLiteral("p0-ctx-") +
+                        QUuid::createUuid().toString(QUuid::WithoutBraces);
+        tx.workspaceId = QStringLiteral("ws-p0-ctx");
+        tx.state = QStringLiteral("ready");
+        tx.baseline = QJsonObject{{QStringLiteral("mods/a.jar"), QStringLiteral("hash")}};
+        QString txProblem;
+        check(store.create(tx, &txProblem), "P0：活动事务夹具创建", txProblem);
+
+        FakeInnerEngine inner;
+        inner.tools.append(QStringLiteral("repair.diff"));
+        inner.tools.append(QStringLiteral("loader.install"));
+        inner.tools.append(QStringLiteral("loader.attach"));
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        workflow.setInstanceId(tx.instanceId);
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+
+        // 1. repair.diff 省略 transactionId、mods.bisect 省略 workspaceId 均自动注入。
+        const AgentToolResult diffRes = controller.invoke(callFor(QStringLiteral("repair.diff")));
+        check(diffRes.status == AgentToolResult::Status::Ok &&
+                  inner.lastCall.arguments.value(QStringLiteral("transactionId")).toString() ==
+                      tx.id,
+              "P0：repair.diff 省略 transactionId 自动注入活动事务",
+              diffRes.summary);
+        const AgentToolResult bisectRes =
+            controller.invoke(callFor(QStringLiteral("mods.bisect")));
+        check(bisectRes.status == AgentToolResult::Status::Ok &&
+                  inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString() ==
+                      tx.workspaceId,
+              "P0：mods.bisect 省略 workspaceId 自动注入活动工作区",
+              bisectRes.summary);
+
+        // 2. 计划中非 workspaceId/transactionId 必填字段（loader.attach.loaderId）使用 $from，
+        //    调用时省略 loaderId 应先解析再校验通过。
+        AgentPlanStep installStep;
+        installStep.tool = QStringLiteral("loader.install");
+        installStep.arguments = QJsonObject{{QStringLiteral("loaderVersion"), QStringLiteral("0.16.0")}};
+        installStep.reason = QStringLiteral("安装加载器");
+        AgentPlanStep attachStep;
+        attachStep.tool = QStringLiteral("loader.attach");
+        attachStep.arguments = QJsonObject{
+            {QStringLiteral("loaderId"),
+             QJsonObject{{QStringLiteral("$from"), QStringLiteral("step:0.result.data.loaderId")}}}};
+        attachStep.reason = QStringLiteral("切换加载器");
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("instance.context");
+        verifyStep.arguments = QJsonObject{};
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        QString planProblem;
+        check(workflow.submitPlan(QStringLiteral("P0 $from 顺序测试"),
+                                  {installStep, attachStep, verifyStep}, &planProblem),
+              "P0：$from 必填字段计划提交", planProblem);
+        workflow.approvePlan(true);
+        inner.extraData = QJsonObject{{QStringLiteral("loaderId"), QStringLiteral("fabric-0.16.0")}};
+        const AgentToolResult installed =
+            controller.invoke(callFor(QStringLiteral("loader_install"), installStep.arguments));
+        check(installed.status == AgentToolResult::Status::Ok && workflow.nextStepIndex() == 1,
+              "P0：loader_install（线上名）推进计划第 0 步", installed.summary);
+        const AgentToolResult attached =
+            controller.invoke(callFor(QStringLiteral("loader_attach"), QJsonObject{}));
+        check(attached.status == AgentToolResult::Status::Ok &&
+                  inner.lastCall.arguments.value(QStringLiteral("loaderId")).toString() ==
+                      QStringLiteral("fabric-0.16.0") &&
+                  workflow.nextStepIndex() == 2,
+              "P0：loader_attach 省略 $from 必填字段时先解析再校验通过", attached.summary);
+
+        // 3. argumentsError 防御：不派发给内层引擎，返回 invalid_arguments 且不封口。
+        Agent::ToolCall badCall = callFor(QStringLiteral("instance.context"));
+        badCall.argumentsError = QStringLiteral("unterminated object");
+        const int beforeBad = inner.invokes;
+        const AgentToolResult badRes = controller.invoke(badCall);
+        check(badRes.status == AgentToolResult::Status::Error &&
+                  badRes.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  inner.invokes == beforeBad,
+              "P0：控制器直接拒收 argumentsError 调用且不派发", badRes.summary);
+
+        check(store.updateState(tx.id, QStringLiteral("rolled_back"), QString(), &txProblem),
+              "P0：活动事务夹具收尾", txProblem);
+    }
 
 }

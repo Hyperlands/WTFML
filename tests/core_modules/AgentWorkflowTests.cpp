@@ -1461,4 +1461,51 @@ void runAgentWorkflowTests() {
         check(wf.planPreview().contains(QStringLiteral("repair.finish rollback")),
               "回退方式：计划预览里显示每步的回退", wf.planPreview());
     }
+
+    // ---------- P0：线上名对齐 m_touchedTools/步骤推进 + 默认参数等价匹配 ----------
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        wf.setCrashKey(QStringLiteral("crash-p0"));
+        QString p;
+        const QJsonObject fixArgs{{QStringLiteral("projectId"), QStringLiteral("sodium")},
+                                  {QStringLiteral("workspaceId"), QStringLiteral("ws-p0")}};
+        const QJsonObject verifyArgs{{QStringLiteral("transactionId"), QStringLiteral("tx-p0")}};
+        check(wf.submitPlan(
+                  QStringLiteral("P0 对齐测试"),
+                  {stepFor(QStringLiteral("mods.installFix"), fixArgs),
+                   stepFor(QStringLiteral("repair.verify"), verifyArgs, QStringLiteral("验证"), true)},
+                  &p),
+              "P0：提交对齐测试计划", p);
+        wf.approvePlan(true);
+
+        // 线上下划线名调用 diagnostics_crashSnapshot 应计入 m_touchedTools（满足崩溃现场闸）。
+        wf.recordResult(callFor(QStringLiteral("diagnostics_crashSnapshot")),
+                        okResultWithEvidence(QStringLiteral("E1")));
+
+        // 显式多传等价默认值（source=modrinth, installDependencies=true）仍命中 planCovers 并推进步数。
+        QJsonObject fixWithDefaults = fixArgs;
+        fixWithDefaults.insert(QStringLiteral("source"), QStringLiteral("modrinth"));
+        fixWithDefaults.insert(QStringLiteral("installDependencies"), true);
+        check(wf.planCovers(QStringLiteral("mods.installFix"), fixWithDefaults),
+              "P0：多传等价默认值仍命中 planCovers");
+        QJsonObject fixNonDefault = fixArgs;
+        fixNonDefault.insert(QStringLiteral("source"), QStringLiteral("curseforge"));
+        check(!wf.planCovers(QStringLiteral("mods.installFix"), fixNonDefault),
+              "P0：非默认值不命中 planCovers");
+        wf.recordResult(callFor(QStringLiteral("mods_installFix"), fixWithDefaults),
+                        okResultWithEvidence(QStringLiteral("E2")));
+        check(wf.nextStepIndex() == 1,
+              "P0：线上名 + 等价默认值成功推进计划第 1 步",
+              QString::number(wf.nextStepIndex()));
+
+        // 验证步也传等价默认值（milestone=main_menu）且用线上名调用，完成后可通过 canFinish。
+        QJsonObject verifyWithDefault = verifyArgs;
+        verifyWithDefault.insert(QStringLiteral("milestone"), QStringLiteral("main_menu"));
+        wf.recordResult(callFor(QStringLiteral("repair_verify"), verifyWithDefault),
+                        okResultWithEvidence(QStringLiteral("E3")));
+        QString finishProblem;
+        check(wf.nextStepIndex() == 2 && wf.canFinish(&finishProblem),
+              "P0：线上名记录的崩溃快照与验证步可通过完成闸", finishProblem);
+    }
 }

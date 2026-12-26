@@ -675,7 +675,8 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     }
     const QJsonValue keepWorkspaceValue =
         call.arguments.value(QStringLiteral("keepWorkspaceOnFailure"));
-    if (!keepWorkspaceValue.isUndefined() && !keepWorkspaceValue.isBool()) {
+    if (!keepWorkspaceValue.isUndefined() && !keepWorkspaceValue.isNull() &&
+        !keepWorkspaceValue.isBool()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QStringLiteral("keepWorkspaceOnFailure 必须是布尔值。"),  // i18n-ignore
                            QStringLiteral("invalid_arguments"));
