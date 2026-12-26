@@ -683,7 +683,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         // **放在弹审批之前**：找不到的文件不该先让用户确认一次再报错。
         // 先扫顶层声明；按 modId 查不到时再强制展开嵌套 JAR（即使 mods/ 里没有缺前置，
         // `gca` 这类嵌在 `gca_wrapper` 里的 id 也要找得到）。
-        LocalScan scan = scanMods(pending.modsDir, pending.mods, pending.target, 5000, false);
+        LocalScan scan =
+            scanMods(pending.modsDir, pending.mods, pending.target, 5000, false, context.sessionId);
         // 认领顺序：顶层 modId → 嵌套 JAR 的 id（embedded）→ 声明的 provides。
         // 以前只比顶层 modId，于是嵌套在别的模组里的 id（如 `gca`）永远找不到。
         struct Match {
@@ -740,7 +741,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         };
         collectMatches();
         if (matches.isEmpty() && wantFileName.isEmpty() && !wantModId.isEmpty()) {
-            expandNestedIfNeeded(&scan, pending.target, /*forceExpand=*/true);
+            expandNestedIfNeeded(&scan, pending.target, /*forceExpand=*/true, context.sessionId);
             collectMatches();
         }
         if (matches.isEmpty()) {

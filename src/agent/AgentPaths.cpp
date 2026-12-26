@@ -62,6 +62,8 @@ QString attachmentsRootDir() { return dataDir() + QStringLiteral("/attachments")
 QString attachmentDir(const QString &sessionId) {
     return attachmentsRootDir() + QLatin1Char('/') + sessionId;
 }
+QString cacheRootDir() { return dataDir() + QStringLiteral("/cache"); }
+QString cacheDir(const QString &sessionId) { return cacheRootDir() + QLatin1Char('/') + sessionId; }
 QString recoveryRootDir() { return sessionsDir() + QStringLiteral("/.recovery"); }
 QString recoveryDir(const QString &sessionId) { return recoveryRootDir() + QLatin1Char('/') + sessionId; }
 QString maintenanceBackupDir() { return dataDir() + QStringLiteral("/backups/maintenance"); }

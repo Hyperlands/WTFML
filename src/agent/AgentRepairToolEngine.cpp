@@ -448,6 +448,8 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
     // 预算：模型给的 `diskBudgetMb` 只作参考，实测范围才是依据。宿主能预检就先判一次：
     // 硬上限之外直接拒（不必先弹一张批不了的卡），超过自动上限的那一档要用户点头。
     AgentRepairBudgetRequest budget;
+    budget.sessionId = context.sessionId;
+    budget.sessionTitle = context.sessionTitle;
     const QJsonValue budgetValue = call.arguments.value(QStringLiteral("diskBudgetMb"));
     if (budgetValue.isDouble()) budget.requestedMb = static_cast<qint64>(budgetValue.toDouble());
     QString measureProblem;
@@ -1277,18 +1279,21 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
         // 这张卡是预算确认卡时，放行就等于用户已经对超上限的预算点过头。
         AgentRepairBudgetRequest budget = pending.budget;
         budget.userConfirmed = pending.requiresBudgetConfirm;
+        budget.sessionId = pending.context.sessionId;
+        budget.sessionTitle = pending.context.sessionTitle;
         const bool started = m_repairHost->beginTransaction(
             pending.context.instanceId, pending.scopes, budget,
             [this, activeCall, symptomKey, sessionId = pending.context.sessionId,
              sessionTitle = pending.context.sessionTitle](const AgentRepairBeginResult &begin) {
                 if (!m_active) return;
-                if (begin.ok) {
-                    // 会话写进事务记录：提交时那份「修复前备份」要标明来自哪次会话。
+                if (!begin.transactionId.isEmpty()) {
+                    // 会话写进事务记录（失败/取消的事务也绑会话，删会话时一并清理）：
+                    // 提交时那份「修复前备份」也靠它标明来自哪次会话。
                     AgentRepairTransactionRecord created;
                     if (m_store.load(begin.transactionId, &created, nullptr)) {
-                        if (!symptomKey.isEmpty()) created.symptomKey = symptomKey;
-                        created.sessionId = sessionId;
-                        created.sessionTitle = sessionTitle;
+                        if (begin.ok && !symptomKey.isEmpty()) created.symptomKey = symptomKey;
+                        if (!sessionId.isEmpty()) created.sessionId = sessionId;
+                        if (!sessionTitle.isEmpty()) created.sessionTitle = sessionTitle;
                         m_store.save(created, nullptr);
                     }
                 }

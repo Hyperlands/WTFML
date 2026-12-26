@@ -31,6 +31,8 @@ struct AgentRepairBeginResult {
 struct AgentRepairBudgetRequest {
     qint64 requestedMb = 0;    ///< 模型显式给的 `diskBudgetMb`；0 = 省略，按实测自动批
     bool userConfirmed = false; ///< 超过自动上限的预算已经过一张用户确认卡
+    QString sessionId;         ///< 归属智能体会话；创建事务与工作区时即刻写入
+    QString sessionTitle;      ///< 归属智能体会话标题；提交备份清单用
 };
 
 struct AgentRepairFinishResult {

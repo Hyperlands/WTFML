@@ -806,7 +806,7 @@ bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
     QString prepareProblem;
     if (!AgentLoaderTransaction::prepare(instanceId, relative, original, existed, extras,
                                          oldLoaderId, pending.loaderId, &record,
-                                         &prepareProblem)) {
+                                         &prepareProblem, pending.context.sessionId)) {
         if (problem != nullptr) *problem = prepareProblem;
         return false;
     }

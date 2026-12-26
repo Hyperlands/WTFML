@@ -47,6 +47,9 @@ public:
                           QString *stageOut = nullptr);
     /// 启动时收尾：所有 pending/deleting 的会话继续删。
     bool finalizePendingDeletions(QStringList *problems = nullptr);
+    /// 启动时清理已删除会话留下的孤立残留（artifacts、attachments、cache、transactions、
+    /// workspaces、logs、恢复快照、处置状态及旧版共享 `cache/nested`）。
+    bool pruneOrphanedSessionData(QStringList *problems = nullptr);
 
 private:
     QString bodyPath(const AgentSessionMeta &meta) const;
@@ -57,6 +60,11 @@ private:
     QString artifactDir(const QString &id) const;
     /// #389：用户显式附加的图片与文本（`<root>/attachments/<id>`），删会话一起删。
     QString attachmentDir(const QString &id) const;
+    QString cacheDir(const QString &id) const;
+    QString transactionsDir() const;
+    QString workspacesDir() const;
+    QString stagingDir() const;
+    QString logsDir() const;
     bool writeAtomic(const QString &path, const QByteArray &bytes, QString *problem) const;
     bool writeMeta(const AgentSessionMeta &meta, QString *problem) const;
     bool readMeta(const QString &path, AgentSessionMeta *meta, QString *problem) const;

@@ -84,12 +84,15 @@ public:
     /// @p forceExpand 为真时无视「有没有缺失依赖」，直接展开所有声明了 `jars` 的模组
     /// （`mods.resolveProject` 按嵌套 mod id 如 `gca` 反查外层 JAR 时用）。
     static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target,
-                                     bool forceExpand = false);
+                                     bool forceExpand = false,
+                                     const QString &sessionId = QString());
     /// @param hashBudgetMs 算 SHA-1 的时间上限；超过后剩下的文件不带哈希（平台查询跳过它们）。
     /// @param expandNested 是否读声明里的嵌套 JAR（会起一个 PowerShell 进程，命中缓存后不再起）。
+    /// @param sessionId 归属会话 ID；非空且合法时按会话写入 `agent/cache/<sessionId>/nested/`。
     static LocalScan scanMods(const QString &modsDir, const QList<AgentHostModFile> &mods,
                               const AgentModCompat::Target &target, int hashBudgetMs = 60000,
-                              bool expandNested = false);
+                              bool expandNested = false,
+                              const QString &sessionId = QString());
 
     /// 平台查询一次最多多少个哈希（和 `Modrinth` 的分批上限一致）。
     static int platformHashLimit();

@@ -812,7 +812,7 @@ void AgentModToolEngine::solveSet(const Run &run) {
         run.setCandidates ? *run.setCandidates : QList<AgentModSolve::Candidate>{};
     // 本地清单：从盘上读声明（不联网），再交给纯函数求解。
     const LocalScan scan = scanMods(run.pending.modsDir, run.pending.mods, run.pending.target,
-                                    15000, true);
+                                    15000, true, run.pending.context.sessionId);
 
     // 项目号 → mod id 的映射表：先收 targets（模型经 `mods.resolveProject` 认领来的），
     // 再收候选自己的 `projectId` / `modId`；已装模组的 mod id 与 provides 算已知。

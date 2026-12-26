@@ -21,6 +21,7 @@
 struct AgentWorkspaceRecord {
     QString id;
     QString sourceInstanceId;
+    QString sessionId;      ///< 归属智能体会话；删会话时一并清理
     QString versionId;      ///< 工作区里那份实例目录名（ASCII，`agent-test-…`）
     QString rootPath;       ///< 物理工作区根（绝对路径，只在本机用）
     QString status;         ///< preparing / copying / ready / failed / cleaned

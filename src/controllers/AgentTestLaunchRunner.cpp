@@ -686,6 +686,7 @@ bool AgentTestLaunchRunner::start(const QString &instanceId, const QString &work
         AgentWorkspaceRecord record;
         record.id = m_workspaceId;
         record.sourceInstanceId = instanceId;
+        record.sessionId = m_sessionId;
         record.versionId = m_versionId;
         record.rootPath = m_store.workspaceRoot(m_workspaceId);
         record.status = QStringLiteral("copying");

@@ -157,6 +157,7 @@ bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scop
     AgentWorkspaceRecord workspace;
     workspace.id = m_beginWorkspaceId;
     workspace.sourceInstanceId = instanceId;
+    workspace.sessionId = budget.sessionId;
     workspace.versionId = m_beginVersionId;
     workspace.rootPath = m_beginWorkspaceRoot;
     workspace.status = QStringLiteral("copying");
@@ -169,6 +170,8 @@ bool AgentRepairRunner::begin(const QString &instanceId, const QStringList &scop
     transaction.id = m_beginTransactionId;
     transaction.instanceId = instanceId;
     transaction.workspaceId = m_beginWorkspaceId;
+    transaction.sessionId = budget.sessionId;
+    transaction.sessionTitle = budget.sessionTitle;
     transaction.state = QStringLiteral("preparing");
     transaction.scopes = scopes;
     QString transactionProblem;

@@ -741,7 +741,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         }();
         if (!AgentLoaderInstall::prepare(pending.context.instanceId, pending.loaderKind,
                                          pending.loaderVersion, pending.minecraftVersion,
-                                         expectedId, {}, &record, &problem)) {
+                                         expectedId, {}, &record, &problem,
+                                         pending.context.sessionId)) {
             // 记录都没落下来就不开始下载：否则失败之后无处可查。
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("invalid_arguments"));
