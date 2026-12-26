@@ -4098,6 +4098,27 @@ version="1.0.0"
                   notWired.summary == targetHost.projectInfoStartProblem,
               "项目号查询：平台没接上时照实回宿主的原因", notWired.summary);
         targetHost.projectInfoStarts = true;
+
+        // P2：mods.projectInfo 纳入 isPlatformJob()，本会话允许后同会话同实例不再二次弹卡。
+        targetCollector.done = false;
+        targetCollector.result = {};
+        const AgentToolResult sessionAsked = targetEngine.invoke(callFor(
+            QStringLiteral("mods.projectInfo"),
+            QJsonObject{{QStringLiteral("projectIds"), QJsonArray{QStringLiteral("eXts2L7r")}}}));
+        check(sessionAsked.status == AgentToolResult::Status::ApprovalRequired,
+              "P2：mods.projectInfo 首次调用仍弹审批卡", sessionAsked.summary);
+        const AgentToolResult sessionStarted =
+            targetEngine.resolveSessionApproval(approvalIdOf(sessionAsked));
+        check(sessionStarted.status == AgentToolResult::Status::Pending && waitFor(targetCollector),
+              "P2：mods.projectInfo 本会话允许后正常执行", sessionStarted.summary);
+        targetCollector.done = false;
+        targetCollector.result = {};
+        const AgentToolResult secondAllowed = targetEngine.invoke(callFor(
+            QStringLiteral("mods.projectInfo"),
+            QJsonObject{{QStringLiteral("projectIds"), QJsonArray{QStringLiteral("eXts2L7r")}}}));
+        check(secondAllowed.status == AgentToolResult::Status::Pending && waitFor(targetCollector),
+              "P2：mods.projectInfo 本会话允许后再次调用直接放行不二次弹卡",
+              secondAllowed.summary);
     }
 
     // ---------------------------------------------------------------- Maven 推荐版本、依赖图区间与判据来源

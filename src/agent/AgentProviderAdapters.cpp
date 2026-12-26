@@ -4,6 +4,7 @@
  */
 
 #include "AgentProviderAdapters.hpp"
+#include "AgentTool.hpp"
 #include "AgentWebPolicy.hpp"
 
 #include <QCoreApplication>
@@ -197,7 +198,7 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
                         {QStringLiteral("id"), call.id},
                         {QStringLiteral("type"), QStringLiteral("function")},
                         {QStringLiteral("function"),
-                         QJsonObject{{QStringLiteral("name"), call.name},
+                         QJsonObject{{QStringLiteral("name"), AgentToolRegistry::wireName(call.name)},
                                      {QStringLiteral("arguments"),
                                       QString::fromUtf8(
                                           QJsonDocument(call.arguments).toJson(QJsonDocument::Compact))}}}});
@@ -211,7 +212,7 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
         case Agent::Role::Tool:
             result.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("tool")},
                                       {QStringLiteral("tool_call_id"), message.toolCallId},
-                                      {QStringLiteral("name"), message.toolName},
+                                      {QStringLiteral("name"), AgentToolRegistry::wireName(message.toolName)},
                                       {QStringLiteral("content"), message.content}});
             break;
         }

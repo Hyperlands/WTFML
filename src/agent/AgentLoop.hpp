@@ -111,6 +111,12 @@ public:
 
     /// 本轮内相同参数的只读工具可以复用最近的成功结果。连续整轮只复用达到此次数时停止循环。
     static constexpr int kRepeatReuseWindow = 3;
+    /// 连续整轮全部调用失败达到此次数时触发收尾轮并停止重试。
+    static constexpr int kMaxConsecutiveFailedRounds = 4;
+    /// 连续多轮未获得任何一条新的有效（Ok 且非复用）工具结果时触发收尾轮。
+    static constexpr int kMaxNoProgressRounds = 4;
+    /// 同一工具连续真实失败达到此次数（期间未成功）时触发收尾轮。
+    static constexpr int kMaxSameToolFailures = 4;
 
     /// 在线校准记最近几次「服务端实际输入 token / 本机估算」的比值。
     static constexpr int kEstimateRatioWindow = 5;
@@ -254,6 +260,12 @@ private:
     QList<QPair<QString, AgentToolResult>> m_recentResults;
     int m_reusedToolRounds = 0;
     bool m_invokedToolThisRound = false;
+    int m_consecutiveFailedRounds = 0;
+    int m_noProgressRounds = 0;
+    bool m_hadOkThisRound = false;
+    bool m_hadFreshOkThisRound = false;
+    QHash<QString, int> m_toolFailureStreak;
+    QString m_trippedFailureTool;
     int m_nextToolCall = 0;
     QList<Agent::ToolCall> m_toolQueue;
     QString m_approvalId;

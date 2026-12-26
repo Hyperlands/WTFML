@@ -1547,4 +1547,42 @@ void runAgentWorkflowTests() {
                   amended.data.value(QStringLiteral("remainingSteps")).toInt() == 2,
               "P1：workflow.amendPlan 直接接受 steps 别名", amended.summary);
     }
+
+    // ---------- P2：含 $from 引用的已批准计划重复提交可命中复用 ----------
+    {
+        AgentWorkflow wf;
+        wf.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        wf.setInstanceId(QStringLiteral("inst-p2-reuse"));
+        AgentWorkflowEngine engine(&wf);
+        const QJsonArray stepsWithFrom{
+            QJsonObject{{QStringLiteral("tool"), QStringLiteral("repair.begin")},
+                        {QStringLiteral("arguments"),
+                         QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}},
+                        {QStringLiteral("reason"), QStringLiteral("开启事务")}},
+            QJsonObject{{QStringLiteral("tool"), QStringLiteral("fs.write")},
+                        {QStringLiteral("arguments"),
+                         QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                                     {QStringLiteral("content"), QStringLiteral("x=1")},
+                                     {QStringLiteral("workspaceId"),
+                                      QJsonObject{{QStringLiteral("$from"),
+                                                   QStringLiteral("step:0.result.data.workspaceId")}}}}},
+                        {QStringLiteral("reason"), QStringLiteral("修改配置")}},
+            QJsonObject{{QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
+                        {QStringLiteral("arguments"), QJsonObject{}},
+                        {QStringLiteral("reason"), QStringLiteral("验证")},
+                        {QStringLiteral("verify"), true}}};
+        const QJsonObject submitArgs{{QStringLiteral("goal"), QStringLiteral("P2 $from 复用测试")},
+                                     {QStringLiteral("steps"), stepsWithFrom}};
+        const AgentToolResult firstCard =
+            engine.invoke(callFor(QStringLiteral("workflow.submitPlan"), submitArgs));
+        check(firstCard.status == AgentToolResult::Status::ApprovalRequired,
+              "P2：含 $from 计划首次提交出审批卡", firstCard.summary);
+        engine.resolveApproval(firstCard.approval.value(QStringLiteral("approvalId")).toString(),
+                               true);
+        const AgentToolResult reused =
+            engine.invoke(callFor(QStringLiteral("workflow.submitPlan"), submitArgs));
+        check(reused.status == AgentToolResult::Status::Ok &&
+                  reused.data.value(QStringLiteral("reusedRepeat")).toBool(),
+              "P2：含 $from 的已批准计划重复提交直接复用不重复出卡", reused.summary);
+    }
 }
