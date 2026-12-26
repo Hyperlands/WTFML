@@ -2801,6 +2801,7 @@ void runAgentExecutionControllerTests() {
                 QStringLiteral("mods.analyzeCompatibility"),
                 {{QStringLiteral("offline"), true}});
             const AgentToolResult first = controller.invoke(call);
+            controller.beginToolBatch();
             const AgentToolResult second = controller.invoke(call);
             check(first.status == AgentToolResult::Status::Error &&
                       second.status == AgentToolResult::Status::Error &&
@@ -2893,6 +2894,7 @@ void runAgentExecutionControllerTests() {
                   QString::fromUtf8(QJsonDocument(failedSnap.data.value(QStringLiteral("budget")).toObject())
                                         .toJson(QJsonDocument::Compact)));
             inner.failureCode.clear();
+            controller.beginToolBatch();
             const AgentToolResult okSnap =
                 controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
             check(okSnap.status == AgentToolResult::Status::Ok &&
@@ -2915,8 +2917,11 @@ void runAgentExecutionControllerTests() {
                       denied.data.value(QStringLiteral("budget")).toObject()
                               .value(QStringLiteral("used")).toInt(-1) == 0,
                   "P1：审批拒绝不扣预算", denied.summary);
+            controller.beginToolBatch();
             const AgentToolResult card2 = controller.invoke(searchCall);
             const QString id2 = card2.approval.value(QStringLiteral("approvalId")).toString();
+            check(card2.status == AgentToolResult::Status::ApprovalRequired && !id2.isEmpty(),
+                  "P1：审批拒绝后下一批可重新发起审批", card2.summary);
             const AgentToolResult approved = controller.resolveApproval(id2, true);
             check(approved.status == AgentToolResult::Status::Ok &&
                       approved.data.value(QStringLiteral("budget")).toObject()
