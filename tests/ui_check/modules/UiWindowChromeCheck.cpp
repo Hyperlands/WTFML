@@ -14,7 +14,9 @@
  *    另钉住系统材质模型的合成色 = 本机量的那几个数（纯黑 / 纯白 / 棋盘，见 SystemBackdrop.cpp）。
  * 6. 主页风景进出主页时淡入 / 淡出（`Glass::Backdrop::heroOpacity()`）：中途 0<α<1 且单调，终值恰为 0 / 1，
  *    动效关着时直接落到终值。
- * offscreen 下 2~5 跳过并明说，1、6 和配方照量。
+ * 7. 窗口边（Win11）：客户区铺满窗口矩形（留着非客户区就有 1px 亮边）、Qt 几何对账、三边能拖着缩放、
+ *    重开和最大化往返不漂。
+ * offscreen 下 2~5、7 跳过并明说，1、6 和配方照量。
  */
 
 #include "Support.hpp"
@@ -33,6 +35,7 @@
 #include "UpgradeHistoryDialog.hpp"
 #include "UpgradeReportDialog.hpp"
 #include "WindowChrome.hpp"
+#include "WindowEdge.hpp"
 #include "chrome_native.hpp"
 
 #include <QAbstractSlider>
@@ -210,6 +213,56 @@ void checkRecipes() {
     check(darkest, "WC 背板区间含背后纯黑那一档（浅色亚克力 #878787，不是旧估计的 #b4）");
 }
 
+/// 7) 窗口边：Win11 上客户区铺满整个窗口矩形（留着非客户区，系统就在外面画 1px 没着色的背板 = 亚克力下那圈亮边），
+/// Qt 记的几何和 Win32 对得上（对不上内容就错位）。
+void checkEdge(const QString &name, QWidget *window, const QString &when) {
+    if (!WindowEdge::enabled()) return;
+    const QMargins frame = chromeNativeFrame(window);
+    const int error = chromeNativeGeometryError(window);
+    check(frame.isNull() && error >= 0 && error <= 1,
+          QStringLiteral("★ WC %1 %2：客户区铺满窗口矩形，Qt 几何对得上").arg(name, when),
+          QStringLiteral("缩进 %1,%2,%3,%4 / 差 %5").arg(frame.left()).arg(frame.top()).arg(frame.right()).arg(frame.bottom()).arg(error));
+}
+
+/// 左右下三边和两个下角自己认成缩放边（系统那圈边框没有了）；往里 12px 就还给控件。
+void checkEdgeHits(const QString &name, QWidget *window) {
+    if (!WindowEdge::enabled()) return;
+    const int w = window->width(), h = window->height();
+    const QList<int> got{chromeNativeHitTest(window, QPoint(1, h / 2)), chromeNativeHitTest(window, QPoint(w - 2, h / 2)),
+                         chromeNativeHitTest(window, QPoint(w / 2, h - 2)), chromeNativeHitTest(window, QPoint(1, h - 2)),
+                         chromeNativeHitTest(window, QPoint(w - 2, h - 2))};
+    QStringList text;
+    for (int ht : got) text << QString::number(ht);
+    check(got == chromeHtSides() && chromeNativeHitTest(window, QPoint(12, h / 2)) == chromeHtClient(),
+          QStringLiteral("★ WC %1 左 / 右 / 下 / 左下 / 右下都是缩放边，往里 12px 是客户区").arg(name), text.join(QLatin1Char(',')));
+}
+
+/// 最大化往返（会在屏幕上闪一下，只挑一扇窗做）：最大化时内容不出屏，还原后几何原样回来。
+void checkMaximizeRoundTrip(const QString &name, QWidget *window) {
+    if (!chromeNativeAvailable()) return;
+    // 摆进屏内、缩到最小宽：整个在屏外的窗口还原时系统会挪回来；最小宽才量得出「还原被顶宽一圈边框」。
+    const QPoint home = window->pos();
+    window->move(window->screen()->availableGeometry().topLeft() + QPoint(40, 60));
+    window->resize(window->minimumSizeHint().expandedTo(window->minimumSize()));
+    settle();
+    const QRect before = chromeNativeWindowRect(window);
+    window->showMaximized();
+    settle();
+    const int error = chromeNativeGeometryError(window);
+    const QSize available = window->screen()->availableGeometry().size();
+    check(error >= 0 && error <= 1 && window->size() == available, QStringLiteral("★ WC %1 最大化：客户区正好是可用区，Qt 几何对得上").arg(name),
+          QStringLiteral("差 %1，窗 %2x%3 / 可用区 %4x%5").arg(error).arg(window->width()).arg(window->height())
+              .arg(available.width()).arg(available.height()));
+    window->showNormal();
+    settle();
+    checkEdge(name, window, QStringLiteral("最大化再还原"));
+    const QRect after = chromeNativeWindowRect(window);
+    check(after == before, QStringLiteral("★ WC %1 最大化再还原：位置大小原样").arg(name),
+          QStringLiteral("%1,%2 %3x%4 → %5,%6 %7x%8").arg(before.x()).arg(before.y()).arg(before.width()).arg(before.height())
+              .arg(after.x()).arg(after.y()).arg(after.width()).arg(after.height()));
+    window->move(home);
+}
+
 /// @p ownMove 自己拖窗的窗口（主窗口）：顶部条和导航轨一格都不回 HTCAPTION（回了就进系统移动循环、带出贴靠）。
 void checkWindow(const QString &name, QWidget *window, bool cycleByClose = true, bool ownMove = false) {
     showQuiet(window);
@@ -249,6 +302,9 @@ void checkWindow(const QString &name, QWidget *window, bool cycleByClose = true,
     check(chromeNativeCaptionHeight(window) == 0, QStringLiteral("WC %1 第一次显示没有系统标题栏").arg(name),
           QString::number(chromeNativeCaptionHeight(window)));
     checkBackdrop(name, window, QStringLiteral("第一次显示"));
+    checkEdge(name, window, QStringLiteral("第一次显示"));
+    checkEdgeHits(name, window);
+    const QRect firstRect = chromeNativeWindowRect(window);
     for (int round = 2; round <= 3; ++round) {
         // 对话框关窗口走 close / reject：Qt 会销毁平台窗口，再 show 时 HWND 是新建的。
         // 主窗口 close 会走产品的 closeEvent 一整套，这里的 HostWindow 只是壳，用 hide。
@@ -260,6 +316,11 @@ void checkWindow(const QString &name, QWidget *window, bool cycleByClose = true,
         check(chromeNativeCaptionHeight(window) == 0, QStringLiteral("WC %1 第 %2 次显示没有系统标题栏").arg(name).arg(round),
               QString::number(chromeNativeCaptionHeight(window)));
         checkBackdrop(name, window, QStringLiteral("第 %1 次显示").arg(round));
+        checkEdge(name, window, QStringLiteral("第 %1 次显示").arg(round));
+        const QRect rect = chromeNativeWindowRect(window);
+        check(rect == firstRect, QStringLiteral("★ WC %1 第 %2 次显示位置大小不漂").arg(name).arg(round),
+              QStringLiteral("%1,%2 %3x%4 → %5,%6 %7x%8").arg(firstRect.x()).arg(firstRect.y()).arg(firstRect.width()).arg(firstRect.height())
+                  .arg(rect.x()).arg(rect.y()).arg(rect.width()).arg(rect.height()));
     }
 }
 
@@ -492,6 +553,7 @@ int UiWindowChromeCheck(QApplication &) {
     {
         GameLogWindow log(QStringLiteral("check"), &window);
         checkWindow(QStringLiteral("游戏日志窗"), &log, false);
+        checkMaximizeRoundTrip(QStringLiteral("游戏日志窗"), &log);
     }
     {
         InstanceUpdateWizard wizard(new QWidget, new QWidget, new QWidget, new QWidget);
