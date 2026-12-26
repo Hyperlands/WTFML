@@ -4414,7 +4414,7 @@ version="1.0.0"
         info.gameVersions = {QStringLiteral("1.21.11")};
         info.clientSide = QStringLiteral("required");
         info.serverSide = QStringLiteral("optional");
-        info.body = QStringLiteral("See C:\\Users\\alice\\secret.txt token=sk-1234567890abcdefghijklmno ") +
+        info.body = QStringLiteral("See C:\\Users\\alice\\secret.txt\ntoken=sk-1234567890abcdefghijklmno\n") +
                     QString(1600, QLatin1Char('A'));
         pr2Host.projectInfos.insert(QStringLiteral("proj-pr2"), info);
         AgentModToolEngine pr2Engine(&pr2Launcher, &pr2Host,

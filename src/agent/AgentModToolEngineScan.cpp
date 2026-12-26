@@ -323,13 +323,9 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
         if (!loadWorkspaceModEntries(workspaceId, context, &entries, &modsDir, &wsError)) {
             return wsError;
         }
-    } else {
-        if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem,
-                               QStringLiteral("missing_required_context"));
-        }
-        QString modsProblem;
-        m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+    } else if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
     }
     AgentModCompat::Target target;
     target.gameVersion = facts.minecraftVersion;
@@ -340,6 +336,10 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
         context.instanceId, workspaceId, listingFingerprint(entries), target.gameVersion,
         target.loader, target.loaderVersion, target.javaMajor}).toJson(QJsonDocument::Compact));
     if (m_graphCacheKey != cacheKey) {
+        if (workspaceId.isEmpty()) {
+            QString modsProblem;
+            m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+        }
         QList<AgentHostModFile> modFiles;
         for (const AgentHostModEntry &entry : entries) {
             if (modFiles.size() >= kMaxModFiles) break;

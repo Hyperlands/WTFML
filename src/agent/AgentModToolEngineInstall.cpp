@@ -392,59 +392,66 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
         // 2) 遇到工作区已启用的同 mod id 文件且版本满足主目标要求且不低于平台目标：保留已有文件（already_installed）。
         // 模型点名要删的旧文件（replace）不在此列。
         if (index > 0 && !modId.isEmpty()) {
+            const QString expectedTargetSha1 = target.sha1.trimmed().toLower();
+            const QString sameNamePath = modsDir + QLatin1Char('/') + target.fileName;
+            const bool exactSameInstalled =
+                !expectedTargetSha1.isEmpty() && QFileInfo(sameNamePath).isFile() &&
+                sha1OfFile(sameNamePath).toLower() == expectedTargetSha1;
             QString kept;
             QString keptReason;
             const QString targetVersion =
                 !stagedDeclarations.value(staged.second).version.trimmed().isEmpty()
                     ? stagedDeclarations.value(staged.second).version.trimmed()
                     : target.versionNumber.trimmed();
-            for (const QString &name : existingNames) {
-                if (run.pending.replaceFiles.contains(name, Qt::CaseInsensitive)) continue;
-                const bool isEnabled = name.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive);
-                const ModDeclarations::Mod existingDecl =
-                    existingDeclarations.value(modsDir + QLatin1Char('/') + name);
-                // 先按内存里的声明筛同 mod id，再算哈希：只有真撞上的那几个文件才读盘。
-                if (!declarationHasModId(existingDecl, modId)) continue;
-                if (changedByTransaction(name)) {
-                    kept = name;
-                    keptReason = QStringLiteral("changed_by_transaction");
-                    break;
-                }
-                if (!isEnabled) continue;
-                const QString existingVersion =
-                    existingDecl.providedVersions.contains(modId.toLower())
-                        ? existingDecl.providedVersions.value(modId.toLower()).trimmed()
-                        : existingDecl.version.trimmed();
-                bool blockedByMainRange = false;
-                for (const ModDeclarations::RequiredDependency &req :
-                     mainDeclaration.requiredDependencies) {
-                    if (req.id.compare(modId, Qt::CaseInsensitive) != 0) continue;
-                    const QString range = req.range.trimmed();
-                    if (range.isEmpty() || range == QStringLiteral("*") ||
-                        existingVersion.isEmpty()) {
-                        continue;
-                    }
-                    const ModDeclarations::Declaration *mainChoice =
-                        mainDeclaration.declarations.isEmpty()
-                            ? nullptr
-                            : &mainDeclaration.declarations.constFirst();
-                    const auto syntax = ModVersionDeclaration::declarationSyntax(
-                        mainChoice != nullptr && mainChoice->mavenRanges,
-                        mainChoice != nullptr &&
-                            (mainChoice->loader == ModDeclarations::Loader::Fabric ||
-                             mainChoice->loader == ModDeclarations::Loader::Quilt));
-                    if (ModVersionDeclaration::matches(QJsonValue(range), existingVersion, syntax) ==
-                        ModVersionDeclaration::Match::No) {
-                        blockedByMainRange = true;
+            if (!exactSameInstalled) {
+                for (const QString &name : existingNames) {
+                    if (run.pending.replaceFiles.contains(name, Qt::CaseInsensitive)) continue;
+                    const bool isEnabled = name.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive);
+                    const ModDeclarations::Mod existingDecl =
+                        existingDeclarations.value(modsDir + QLatin1Char('/') + name);
+                    // 先按内存里的声明筛同 mod id，再算哈希：只有真撞上的那几个文件才读盘。
+                    if (!declarationHasModId(existingDecl, modId)) continue;
+                    if (changedByTransaction(name)) {
+                        kept = name;
+                        keptReason = QStringLiteral("changed_by_transaction");
                         break;
                     }
-                }
-                if (blockedByMainRange) continue;
-                int cmp = 0;
-                if (compareDeclaredVersion(existingVersion, targetVersion, &cmp) && cmp >= 0) {
-                    kept = name;
-                    keptReason = QStringLiteral("already_installed");
-                    break;
+                    if (!isEnabled) continue;
+                    const QString existingVersion =
+                        existingDecl.providedVersions.contains(modId.toLower())
+                            ? existingDecl.providedVersions.value(modId.toLower()).trimmed()
+                            : existingDecl.version.trimmed();
+                    bool blockedByMainRange = false;
+                    for (const ModDeclarations::RequiredDependency &req :
+                         mainDeclaration.requiredDependencies) {
+                        if (req.id.compare(modId, Qt::CaseInsensitive) != 0) continue;
+                        const QString range = req.range.trimmed();
+                        if (range.isEmpty() || range == QStringLiteral("*") ||
+                            existingVersion.isEmpty()) {
+                            continue;
+                        }
+                        const ModDeclarations::Declaration *mainChoice =
+                            mainDeclaration.declarations.isEmpty()
+                                ? nullptr
+                                : &mainDeclaration.declarations.constFirst();
+                        const auto syntax = ModVersionDeclaration::declarationSyntax(
+                            mainChoice != nullptr && mainChoice->mavenRanges,
+                            mainChoice != nullptr &&
+                                (mainChoice->loader == ModDeclarations::Loader::Fabric ||
+                                 mainChoice->loader == ModDeclarations::Loader::Quilt));
+                        if (ModVersionDeclaration::matches(QJsonValue(range), existingVersion, syntax) ==
+                            ModVersionDeclaration::Match::No) {
+                            blockedByMainRange = true;
+                            break;
+                        }
+                    }
+                    if (blockedByMainRange) continue;
+                    int cmp = 0;
+                    if (compareDeclaredVersion(existingVersion, targetVersion, &cmp) && cmp >= 0) {
+                        kept = name;
+                        keptReason = QStringLiteral("already_installed");
+                        break;
+                    }
                 }
             }
             if (!kept.isEmpty()) {
