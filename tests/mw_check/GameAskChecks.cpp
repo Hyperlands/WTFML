@@ -180,16 +180,29 @@ void checkCardFace() {
     for (int i = 0; i < 20 && overlay.scrollBody(1); ++i) {}
     check(next().isEmpty(), "游戏内提问：滚到头、下一步还没写时右键不可用");
     QWidget *card = overlay.cardWindow();
-    // 描边会在字边上留一整圈 180 以上的黑（量过是 5603 个像素）；只有投影时零星几十个。
-    const QImage still = card->grab().toImage();
-    int rim = 0;
-    for (int y = 0; y < still.height(); ++y) {
-        for (int x = 0; x < still.width(); ++x) {
+    // 字体和缩放会改变笔画总长度。只比较紧邻亮字的黑色像素，柔和投影应占多数；
+    // 一圈不透明描边和完全没有投影都应失败。
+    const QImage still = card->grab().toImage().scaled(card->size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const auto touchesInk = [&](int x, int y) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const QColor neighbor = still.pixelColor(x + dx, y + dy);
+                if (neighbor.alpha() >= 128 && neighbor.value() >= 160) return true;
+            }
+        }
+        return false;
+    };
+    int rim = 0, shadow = 0;
+    for (int y = 1; y + 1 < still.height(); ++y) {
+        for (int x = 1; x + 1 < still.width(); ++x) {
             const QColor c = still.pixelColor(x, y);
-            if (c.alpha() >= 180 && c.value() <= 40) ++rim;
+            if (c.alpha() < 10 || c.value() > 40 || !touchesInk(x, y)) continue;
+            if (c.alpha() >= 180) ++rim;
+            else ++shadow;
         }
     }
-    check(rim < 500, "游戏内提问：字外面只有投影，没有黑描边", QString::number(rim));
+    check(shadow > 2 * rim, "游戏内提问：字外面只有投影，没有黑描边",
+          QStringLiteral("投影 %1，深色边缘 %2").arg(shadow).arg(rim));
     const auto backing = [&] {  // 左缘中间那一点只有底色
         const QRect face = overlay.cardRect().translated(-card->pos());
         const QImage shot = card->grab().toImage();
