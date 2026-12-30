@@ -152,8 +152,8 @@ int runLiveProbeMode(int argc, char *argv[]) {
         }
         QStringList entries;
         const bool listed = ZipUtil::listEntries(zip, &entries, &error) == ZipUtil::EntryStatus::Ok;
-        std::printf("%s 转换出 zip：%s（%d 个条目）\n", listed && !entries.isEmpty() ? "PASS" : "FAIL",
-                    qPrintable(zip), entries.size());
+        std::printf("%s 转换出 zip：%s（%lld 个条目）\n", listed && !entries.isEmpty() ? "PASS" : "FAIL",
+                    qPrintable(zip), static_cast<long long>(entries.size()));
         bool hasConfig = false;
         for (const QString &entry : entries) if (entry.contains(QStringLiteral("config/"))) hasConfig = true;
         std::printf("%s 内容认得出（含 config/）\n", hasConfig ? "PASS" : "FAIL");

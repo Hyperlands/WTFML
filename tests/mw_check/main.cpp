@@ -980,7 +980,7 @@ int main(int argc, char *argv[]) {
             return 3;
         }
         ModpackImport::Pack pack = parsed.pack;
-        std::printf("要问的：%d 个号，接口：%s\n", pack.pendingRefs.size(),
+        std::printf("要问的：%lld 个号，接口：%s\n", static_cast<long long>(pack.pendingRefs.size()),
                     qPrintable(ModpackImport::curseForgeApiBase(QString())));
 
         VersionManager manager;
@@ -998,7 +998,8 @@ int main(int argc, char *argv[]) {
                         qPrintable(problem));
             return 1;
         }
-        std::printf("换成了（%lld ms）：%d 条\n", static_cast<long long>(tookMs), pack.files.size());
+        std::printf("换成了（%lld ms）：%lld 条\n", static_cast<long long>(tookMs),
+                    static_cast<long long>(pack.files.size()));
         for (const ModpackImport::PackFile &file : pack.files) {
             std::printf("  %s\n    地址 %s\n    sha1 %s  字节 %lld\n", qPrintable(file.path),
                         qPrintable(file.urls.value(0)), qPrintable(file.sha1),

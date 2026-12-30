@@ -3035,7 +3035,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
             std::printf("  任务中心：全部任务入口 %s，面板 %s (%d,%d) %dx%d，行 %d，%d 件任务\n",
                         opened ? "点到了" : "没找到",
                         panel != nullptr && panel->isVisible() ? "可见" : "没开", at.x(), at.y(), at.width(),
-                        at.height(), rows, siteTaskItems().size());
+                        at.height(), rows, int(siteTaskItems().size()));
             shot(QStringLiteral("install-tasks"));
             if (QWidget *open = window.findChild<QWidget *>(QStringLiteral("activityPopover"));
                 open != nullptr && open->isVisible())
@@ -3103,7 +3103,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
                         qUtf8Printable(box.findChild<QLabel *>(InlineMessageBox::titleLabelName()) != nullptr
                                        ? box.findChild<QLabel *>(InlineMessageBox::titleLabelName())->text()
                                        : QStringLiteral("?")),
-                        box.width(), box.height(), box.noteText().size());
+                        box.width(), box.height(), int(box.noteText().size()));
             if (QTreeWidget *packs = ui.getDownloadResourceTree(QStringLiteral("modpack")))
                 std::printf("  pack-import 底页：整合包表可见 %d，%d 行\n", int(packs->isVisible()),
                             packs->topLevelItemCount());
@@ -3415,7 +3415,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
                                    MainWindowUI::instancesTabIndex())) {
             pump();
             std::printf("  server.properties：常用字段 %d 项，原文 %d 字符，页 (%d,%d) %dx%d\n",
-                        ServerPropertiesForm::commonFields().size(), settingsPage.rawText().size(),
+                        int(ServerPropertiesForm::commonFields().size()), int(settingsPage.rawText().size()),
                         inWindow(&settingsPage).x(), inWindow(&settingsPage).y(), settingsPage.width(),
                         settingsPage.height());
             shot(QStringLiteral("server-props"));
