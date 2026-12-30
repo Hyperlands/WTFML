@@ -67,7 +67,9 @@ int UiDailyQuoteCheck(QApplication &app) {
     app.processEvents();
     check(quote->isVisible() && quote->text() == QStringLiteral("长河千嶂，大荒孤城，历历在目。"),
           "DQ-UI7 有句子时显示出来，文字就是那一句");
-    check(quote->font().families().value(0).contains(QStringLiteral("WenKai")),
+    // 同一份内嵌字体在不同平台可能注册为「LXGW WenKai」「霞鹜文楷」或「霞鶩文楷」。
+    const QString kaiLight = Theme::handFamily(Theme::HandFont::KaiLight);
+    check(!kaiLight.isEmpty() && quote->font().families().value(0) == kaiLight,
           "DQ-UI8 中文选的是文楷（family 列表第一档）", quote->font().families().join(QStringLiteral(" / ")));
     check(sizeOk(MainWindowPageLayout::kHomeQuoteMinPixelSize, MainWindowPageLayout::kHomeQuoteMaxPixelSize),
           "DQ-UI9 宽窗字号在 18–24 里，是放得下整句的最大一号", sizeDetail());
@@ -110,7 +112,7 @@ int UiDailyQuoteCheck(QApplication &app) {
     check(jp.value(0) == QStringLiteral("Yu Mincho") && jp.contains(QStringLiteral("Meiryo UI")),
           "DQ-UI13 日文排的是 Yu Mincho → Yu Gothic UI → Meiryo UI", jp.join(QStringLiteral(" / ")));
 #endif
-    check(!quote->font().families().value(0).contains(QStringLiteral("WenKai")),
+    check(!jp.value(0).isEmpty() && jp.value(0) != kaiLight && jp.value(0) != Theme::handFamily(Theme::HandFont::Kai),
           "DQ-UI14 日文不把文楷排第一（文楷没有假名，混排会一行两种字形）");
     check(!quote->property("wtfmlDisplay").toBool(),
           "DQ-UI15 日文不挂 wtfmlDisplay（系统字体不算手写体）");
@@ -221,7 +223,7 @@ int UiDailyQuoteCheck(QApplication &app) {
         app.processEvents();
         check(!title->wordWrap(), "HG-UI1 大标题不折行（单行）");
         const QStringList families = title->font().families();
-        check(families.value(0).contains(QStringLiteral("WenKai")) && families.value(1) == QStringLiteral("KaiTi"),
+        check(!kaiLight.isEmpty() && families.value(0) == kaiLight && families.value(1) == QStringLiteral("KaiTi"),
               "HG-UI2 文楷 Light 打头，文楷没有的字先落系统楷体", families.join(QStringLiteral(" / ")));
         // 名字字体按整段判：纯英文 → Dancing Script ×1.2、字距 0；带中文（纯中文或中英混）→ 整段文楷。
         const auto nameFontIs = [&](const QString &name) {

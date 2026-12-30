@@ -46,6 +46,18 @@ void runAgentOpenAiClientTests() {
         const qsizetype boundary = http.indexOf("\r\n\r\n");
         return boundary < 0 ? QJsonObject() : QJsonDocument::fromJson(http.mid(boundary + 4)).object();
     };
+    // HTTP 字段名不区分大小写，Qt 6.8 会发送小写字段名。令牌仍须逐字匹配且只出现一次。
+    const auto authorizationHeaders = [](const QByteArray &http) {
+        QList<QByteArray> values;
+        const qsizetype boundary = http.indexOf("\r\n\r\n");
+        if (boundary < 0) return values;
+        for (const QByteArray &line : http.left(boundary).split('\n')) {
+            const qsizetype colon = line.indexOf(':');
+            if (colon > 0 && line.left(colon).compare("Authorization", Qt::CaseInsensitive) == 0)
+                values.append(line.mid(colon + 1).trimmed());
+        }
+        return values;
+    };
     prepareResponse("400 Bad Request", "application/json",
         R"({"error":{"message":"Invalid 'tools[0].function.name': string does not match pattern. Expected a string that matches the pattern '^[a-zA-Z0-9_-]+$'.","type":"invalid_request_error"}})");
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
@@ -716,14 +728,15 @@ void runAgentOpenAiClientTests() {
               summary + QStringLiteral(" / ") + listedIds(models).join(QLatin1Char(',')));
         check(requestBody.startsWith("GET /v1/models HTTP/1.1"),
               "#456 列模型：请求路径为 <接口地址>/models，末尾斜杠不重复", QString::fromLatin1(requestBody.left(40)));
-        check(!requestBody.toLower().contains("authorization:"), "#456 列模型：没有密钥时不带认证头");
+        check(authorizationHeaders(requestBody).isEmpty(), "#456 列模型：没有密钥时不带认证头");
         check(requestBody.toLower().contains("user-agent: wtfml-agent/1"),
               "#456 列模型：请求带 User-Agent: WTFML-Agent/1",
               QString::fromLatin1(requestBody.left(400)));
     }
     {
         [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-key"), QStringLiteral("sk-test-123"));
-        check(ok && requestBody.contains("Authorization: Bearer sk-test-123"), "#456 列模型：有密钥时带 Bearer 头");
+        check(ok && authorizationHeaders(requestBody) == QList<QByteArray>{"Bearer sk-test-123"},
+              "#456 列模型：有密钥时带 Bearer 头");
     }
     prepareResponse("401 Unauthorized", "application/json", R"({"error":{"message":"bad key"}})");
     {
@@ -902,7 +915,7 @@ void runAgentOpenAiClientTests() {
                           .value(QStringLiteral("url")).toString().startsWith(QStringLiteral("data:image/png;base64,")),
               "#389 图片实测：接口收下图片就算支持，请求里确实带了一张图", summary);
         check(requestBody.startsWith("POST /v1/chat/completions HTTP/1.1") &&
-                  requestBody.contains("Authorization: Bearer sk-probe"),
+                  authorizationHeaders(requestBody) == QList<QByteArray>{"Bearer sk-probe"},
               "#389 图片实测：走 chat/completions 并带认证头", QString::fromLatin1(requestBody.left(40)));
     }
     prepareResponse("400 Bad Request", "application/json",
