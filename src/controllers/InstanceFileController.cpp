@@ -17,6 +17,7 @@
 #include <QScopeGuard>
 #include <QSet>
 #include <QSaveFile>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -36,6 +37,7 @@ bool plainLifecyclePath(const QString &path) {
     for (QString cursor = path;;) {
         const QFileInfo info(cursor);
         if (!info.exists() || isLinkEntry(info)) return false;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         const auto native = QDir::toNativeSeparators(cursor);
         const DWORD attributes = GetFileAttributesW(reinterpret_cast<LPCWSTR>(native.utf16()));
@@ -465,6 +467,7 @@ InstanceFileController::LifecycleResult InstanceFileController::applyLifecycleBa
                     break;
                 }
             } else {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
                 const QString from = QDir::toNativeSeparators(path);
                 const QString to = QDir::toNativeSeparators(target);

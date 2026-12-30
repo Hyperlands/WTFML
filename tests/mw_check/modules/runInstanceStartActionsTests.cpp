@@ -159,10 +159,7 @@ void runInstanceStartActionsTests() {
     check(!QFile::exists(libPath), "T19.0 那个库先不在盘上（缺的那一类）");
 
     // 身份：一个**新加的离线账号**（离线 ⇒ 这一节一个请求都不发，而且导出那条路不用令牌）。
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T19User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -520,6 +517,18 @@ void runInstanceStartActionsTests() {
             }
             const QByteArray scriptBytes = readBytesAt(scriptPath);
             const QString scriptText = QString::fromLocal8Bit(scriptBytes);
+#ifdef Q_OS_LINUX
+            check(scriptText.startsWith(QStringLiteral("#!/bin/sh\n")) &&
+                      QFileInfo(scriptPath).isExecutable(),
+                  "T19.10 写出可执行的 shell 脚本");
+            check(scriptText.contains(QStringLiteral("cd -- '") + root.path() + QLatin1Char('\'')) &&
+                      scriptText.contains(QStringLiteral("'--accessToken' '0'")) &&
+                      scriptText.contains(QStringLiteral("'--username' '%1'").arg(accountName)),
+                  "T19.10 Linux 脚本切换工作目录并使用离线身份");
+            check(scriptText.contains(QStringLiteral("'-cp'")) &&
+                      scriptText.contains(QStringLiteral("'net.minecraft.client.main.Main'")),
+                  "T19.10 Linux 脚本保留 classpath 与主类");
+#else
             check(!scriptBytes.isEmpty(), "T19.10 .bat 写出来了");
             check(scriptText.startsWith(QStringLiteral("@echo off\r\n")),
                   "T19.10 第一句是 @echo off（否则每一行都要回显出来）",
@@ -557,6 +566,7 @@ void runInstanceStartActionsTests() {
             check(scriptText.count(QStringLiteral("\r\n")) == 4,
                   "T19.10 整份脚本就 4 行：@echo off / rem / cd / 命令行一条（都在一行上）",
                   QString::number(scriptText.count(QStringLiteral("\r\n"))));
+#endif
 
             // 再导一遍：同一个落点、逐字节一样（QSaveFile 覆盖写，脚本本身没有随机成分）。
             {
@@ -731,6 +741,10 @@ void runInstanceStartActionsTests() {
                                         {QStringLiteral("uuid"), QStringLiteral("12345678901234567890123456789012")}};
                 check(TokenStore::writeJson(TokenStore::minecraftKey(), token),
                       "写入隔离的在线脚本测试身份");
+#ifdef Q_OS_LINUX
+                check(AccountStore::selectOnlineSlot(token.value(QStringLiteral("uuid")).toString()),
+                      "选择隔离的在线脚本测试身份");
+#endif
                 PromptAnswerer answerer({0});
                 answerer.start();
                 QMetaObject::invokeMethod(&w, "exportLaunchScript", Qt::DirectConnection,
@@ -741,18 +755,20 @@ void runInstanceStartActionsTests() {
                 const bool opened = exported.open(QIODevice::ReadOnly);
                 const QString body = opened ? QString::fromUtf8(exported.readAll()) : QString();
                 check(opened && !body.contains(secret) &&
+#ifdef Q_OS_LINUX
+                          body.contains(QStringLiteral("${WTFML_MC_ACCESS_TOKEN}")) &&
+                          body.contains(QStringLiteral("WTFML_MC_ACCESS_TOKEN:-")) &&
+#else
                           body.contains(QStringLiteral("%WTFML_MC_ACCESS_TOKEN%")) &&
                           body.contains(QStringLiteral("if not defined WTFML_MC_ACCESS_TOKEN")) &&
+#endif
                           !body.contains(QStringLiteral("__WTFML_RUNTIME_MC_TOKEN_7E41__")),
                       "真实在线脚本导出不落盘令牌并提供缺失凭据门禁");
             }
         }
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T19.13 这一节加的账号清干净了（后面不该知道它存在过）");
 

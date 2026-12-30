@@ -2,12 +2,39 @@
 
 给改代码的人看：怎么在本机跑测试、CI 怎么分片、测试代码放哪、新增用例守什么约定。前半（到「新增测试约定」）是操作手册，后半是专项说明和已知问题。逐轮的通过数流水在 [TEST_RUN_HISTORY.md](../archive/TEST_RUN_HISTORY.md)，性能基线在 [PERFORMANCE.md](PERFORMANCE.md)。
 
+## Linux 回归入口
+
+在 Ubuntu 24.04 终端运行下列命令。Qt 安装位置按本机填写，运行测试前先构建对应目标。
+
+```bash
+cmake --preset linux-verification -DCMAKE_PREFIX_PATH=/opt/Qt/6.10.1/gcc_64
+cmake --build --preset linux-verification --target verify_activity ui_check_ui_refresh ui_check_daily_quote --parallel
+ctest --preset linux-verification -R '^wtfml\.(core-activity|ui-refresh|ui-daily-quote)$'
+```
+
+进行发布前全量验证时，先构建验证目录的全部目标，再通过 PowerShell 7 运行非视觉套件。账号及智能体加密回归需要独立 D-Bus 会话与测试密钥环。Linux CI 在 Ubuntu 24.04 上创建隔离目录并运行全套测试。
+
+```bash
+cmake --build --preset linux-verification --parallel
+test_root="$(mktemp -d "$PWD/build/tmp-WTFML-linux-tests.XXXXXXXX")"
+export HOME="$test_root/home" XDG_CONFIG_HOME="$test_root/config" XDG_DATA_HOME="$test_root/data"
+export XDG_CACHE_HOME="$test_root/cache" XDG_RUNTIME_DIR="$test_root/runtime"
+export TMPDIR="$test_root/tmp" WTFML_TEST_TEMP="$test_root/tmp" QT_QPA_PLATFORM=offscreen
+install -d -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
+dbus-run-session -- bash -ec '
+  printf "temporary-test-keyring\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+  pwsh -NoProfile -File tools/test.ps1 -BuildDir build/linux-verification -Suite full -NoBuild
+'
+```
+
+Windows 原生窗口探针和 DPAPI 测试在 Windows 上运行。Linux 的 UI 测试覆盖自绘标题栏按钮、缩放热区及字体回退。Linux 桌面首启使用仓库 `build/` 下的隔离验收配置，分别验证 `offscreen`、`xcb` 和 `wayland` 平台插件。
+
 ## 五分钟上手
 
 环境：Windows、PowerShell 7、CMake、MinGW 13.1 和 Qt 6.10.1 的 `bin` 在 `PATH` 里。新建构建目录时脚本会按本机 Qt 布局自己补编译器和 Qt 前缀（见 [BUILDING](BUILDING.md)「两台机器的 Qt 布局」）。在仓库根目录运行：
 
 ```powershell
-./tools/test.ps1 -BaseRef origin/dev               # 按改动选模块：比较 origin/dev...HEAD，并合并未提交/未跟踪文件（平时往 dev 提交用这条）
+./tools/test.ps1 -BaseRef origin/Linux             # 按改动选模块：比较 origin/Linux...HEAD，并合并未提交/未跟踪文件（平时往 Linux 提交用这条）
 ./tools/test.ps1 -Suite quick                      # 固定的快速专项（16 项）
 ./tools/test.ps1 -Suite full                       # 全部非 visual 测试（推 main 之前跑）
 ./tools/test.ps1 -Suite full -ListOnly             # 只列测试，不构建、不执行

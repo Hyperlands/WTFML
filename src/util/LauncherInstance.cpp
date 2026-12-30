@@ -100,7 +100,8 @@ QByteArray shownFrame() {
 } // namespace
 
 QString endpointFor(const QString &root) {
-    return QStringLiteral("wtfml-launcher-v1-") + DirectorySessionLock::keyFor(root);
+    const QString name = QStringLiteral("wtfml-launcher-v1-") + DirectorySessionLock::keyFor(root);
+    return DirectorySessionLock::socketEndpoint(name);
 }
 
 Owner lockOwner(const QString &root) {

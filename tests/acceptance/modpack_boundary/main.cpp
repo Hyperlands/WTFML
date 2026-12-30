@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QProcess>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -90,6 +91,7 @@ int importRestricted(const QString &root, int cancelAfter, bool crash) {
                 {"importing", QFileInfo::exists(instance + "/wtfml.importing")},
                 {"meta", QFileInfo::exists(instance + "/wtfml.meta")}}).toJson());
             std::printf("IMPORT abrupt exit in active production download\n"); std::fflush(stdout);
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
             TerminateProcess(GetCurrentProcess(), 86);
 #endif

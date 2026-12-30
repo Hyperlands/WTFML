@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "TextMarks.hpp"
 
 void runTransferPlannerTests() {
@@ -249,12 +250,7 @@ void runTransferPlannerTests() {
     {
         const QString link = source + QStringLiteral("/mods/linked-saves");
         const bool madeLink =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"),
-                               QStringLiteral("/J"), QDir::toNativeSeparators(link),
-                               QDir::toNativeSeparators(source + QStringLiteral("/saves"))})
-                == 0
-            && QFileInfo(link).isJunction();
+            createTestDirectoryLink(link, source + QStringLiteral("/saves"));
         check(madeLink, "★ TR5 先造出一根真 junction：`mods/linked-saves` → `saves`");
         if (madeLink) {
             const TransferPlanner::Plan plan = TransferPlanner::plan(baseInputs());
@@ -275,7 +271,7 @@ void runTransferPlannerTests() {
 
             // 收尾：junction 只能 rmdir（删链接本体，不跟着删那一头）——
             // QTemporaryDir 的清理会跟着 junction 往下走。
-            QDir().rmdir(link);
+            check(removeTestDirectoryLink(link), "TR5 清理链接本体");
         }
     }
 

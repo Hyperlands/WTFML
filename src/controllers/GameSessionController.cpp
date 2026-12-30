@@ -33,11 +33,13 @@
 #include <QUrl>
 #include <QtConcurrent>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
 
 namespace {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 struct WindowProbe {
     DWORD pid = 0;
@@ -60,6 +62,7 @@ BOOL CALLBACK probeGameWindow(HWND hwnd, LPARAM param) {
 /// shortcut: 只认进程自己的窗口（游戏 JVM 是启动器直接拉起的），不追子进程；套壳启动的整合包出现了再补。
 /// 非 Windows 不探，直接当已出现（首条输出即算成功，同改之前）。
 bool gameWindowShown(qint64 pid) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     WindowProbe probe;
     probe.pid = static_cast<DWORD>(pid);

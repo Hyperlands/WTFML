@@ -24,6 +24,7 @@
 
 #include "../util/AppPaths.hpp"
 #include "../net/ControlGet.hpp"
+#include "../auth/SkinApi.hpp"
 
 namespace {
 
@@ -384,10 +385,42 @@ QUrl PlayerSkinStore::profileRequestUrl(const QString &key) {
                      : withTrailingSlash(g_profileBaseOverride)) + key);
 }
 
-void PlayerSkinStore::refreshForUuid(const QString &uuid) {
+bool PlayerSkinStore::applyAuthenticatedProfile(const QString &uuid, const QByteArray &body) {
+    const QString key = uuidKey(uuid);
+    const auto object = QJsonDocument::fromJson(body).object();
+    if (key.isEmpty() || uuidKey(object.value(QStringLiteral("id")).toString()) != key) return false;
+    const SkinSummary skin = SkinApi::parseCurrentSkin(body);
+    if (skin.url.isEmpty()) return false;
+    QString capeUrl;
+    for (const OwnedCape &cape : SkinApi::parseCapes(body)) {
+        if (cape.active) {
+            capeUrl = cape.url;
+            break;
+        }
+    }
+    emit profileReady(key, {skin.url, capeUrl, skin.variant});
+    return true;
+}
+
+void PlayerSkinStore::refreshForUuid(const QString &uuid, const QString &accessToken) {
     const QString key = uuidKey(uuid);
     if (key.isEmpty()) {
         // 没有 uuid 就是"没登录"。那不是错误，连日志都不该写（没登录的人是多数）。
+        return;
+    }
+
+    if (!accessToken.isEmpty()) {
+        QNetworkRequest request(QUrl(SkinApi::baseUrl() + SkinApi::profilePath()));
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+        request.setRawHeader("Authorization", QByteArrayLiteral("Bearer ") + accessToken.toUtf8());
+        RequestBudget::ControlGet::start(this, m_network, request, kTransferTimeoutMs,
+            [this, key](QNetworkReply *reply, const QString &) {
+                if (reply != nullptr && reply->error() == QNetworkReply::NoError &&
+                    reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
+                    if (applyAuthenticatedProfile(key, reply->readAll())) return;
+                }
+                refreshForUuid(key);
+            });
         return;
     }
 

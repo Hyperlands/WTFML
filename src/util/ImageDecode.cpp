@@ -10,6 +10,7 @@
 #include <QString>
 
 #include <string>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  ifndef NOMINMAX
 #    define NOMINMAX
@@ -21,6 +22,7 @@
 
 namespace ImageDecode {
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 
 namespace {
@@ -207,6 +209,7 @@ QImage decode(const QByteArray &bytes, const Limits &limits) {
         return image;
     }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // 剩下的就是 Qt 不认的。只有确信这台机器解得了才把它递过去 —— 省一次必然失败的
     // COM 往返，也让"能不能解"这件事只有一个判据（见头文件）。

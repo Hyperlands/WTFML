@@ -140,6 +140,10 @@
             <translation>Sign in with an account on a third-party auth server (Yggdrasil / authlib-injector).</translation>
         </message>
         <message>
+            <source>解锁已保存账号</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>皮肤</source>
             <translation>Skin</translation>
         </message>
@@ -150,6 +154,10 @@
         <message>
             <source>登录于 %1</source>
             <translation>Signed in %1</translation>
+        </message>
+        <message>
+            <source>正在等待系统密钥环解锁…</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>离线账号（需先验证微软账号）</source>
@@ -213,6 +221,38 @@
         <message>
             <source>未能保存当前账号设置（%1）。</source>
             <translation>Couldn't save current account settings (%1).</translation>
+        </message>
+        <message>
+            <source>无法解密已保存的微软账号。请在原设备上解锁系统密钥环后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>切换离线账号时保存设置失败：</source>
+            <translation>Couldn't save settings when switching to an offline account:</translation>
+        </message>
+        <message>
+            <source>账号已添加到列表。%1
+
+请重新选择该账号。若仍失败，请检查启动器设置的写入权限。</source>
+            <translation>Account added to the list. %1
+
+Select the account again. If it still fails, check write permissions for launcher settings.</translation>
+        </message>
+        <message>
+            <source>无法保存恢复的账号，原有备份已保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仍有已保存的微软账号无法解密。请使用保存这些账号时的系统用户和密钥环。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保护本次微软登录凭据，原有账号已保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法写入启动器设置，登录信息未保存。</source>
+            <translation type="unfinished">Can't write launcher settings; sign-in info wasn't saved.</translation>
         </message>
         <message>
             <source>未找到可保存的登录凭据。</source>
@@ -964,6 +1004,14 @@ Sign in again on this device.</translation>
 可将游戏目录改到本机 NTFS 磁盘上的文件夹，或关闭启动器后以管理员身份重新运行。</source>
             <translation>The launcher can't write to %1, and this disk doesn't support per-folder permissions.
 Move the game folder to a folder on a local NTFS disk, or close the launcher and open it with Run as administrator.</translation>
+        </message>
+        <message>
+            <source>目录写不进去</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」现在写不进去。请检查这个目录的属主与读写权限，或换一个可写的游戏目录。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>「%1」当前仅有读取权限，启动器无法创建目录或写入文件。
@@ -6482,6 +6530,22 @@ Start a new chat for each separate problem.</translation>
             <translation>Windows Credential Manager isn't available on this platform.</translation>
         </message>
         <message>
+            <source>加密凭据写入失败（%1）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存凭据。请启动并解锁系统密钥环后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法解密凭据。请检查当前账户的密钥存储。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加密凭据清除失败（%1）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>DPAPI 后备凭据写入磁盘失败（%1）。</source>
             <translation>DPAPI fallback write failed (%1).</translation>
         </message>
@@ -6498,16 +6562,8 @@ Start a new chat for each separate problem.</translation>
             <translation>Profile ID is empty.</translation>
         </message>
         <message>
-            <source>DPAPI 后备凭据无法解密（账户变更、设备变更或内容损坏）。</source>
-            <translation>Can't decrypt DPAPI fallback credential (account or device changed, or data corrupted).</translation>
-        </message>
-        <message>
             <source>无可用凭据，需重新输入 API Key。</source>
             <translation>No usable credential found; re-enter API key.</translation>
-        </message>
-        <message>
-            <source>DPAPI 后备清除失败（%1）。</source>
-            <translation>Couldn't clear DPAPI fallback (%1).</translation>
         </message>
     </context>
     <context>
@@ -7184,6 +7240,10 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>发送输入的文字，以及关联实例的日志末尾、最新崩溃报告和版本信息。发送前移除账号信息。读取配置及其他文件前须确认。</source>
             <translation>Sends text you type along with the linked instance's log tail, latest crash report, and version info (account info is stripped). Reading configs or other files requires approval.</translation>
+        </message>
+        <message>
+            <source>密钥已加密保存，由当前账户的系统密钥环保护。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>从列表选择</source>
@@ -9826,6 +9886,14 @@ Have the app administrator submit the application (client) ID at https://aka.ms/
         <message>
             <source>无法连接微软登录服务：%1</source>
             <translation>Can't connect to the Microsoft sign-in service: %1</translation>
+        </message>
+        <message>
+            <source>微软登录服务未返回完整的令牌。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>微软授权已完成，但无法保存本次登录凭据。%1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法写入启动器设置，登录信息未保存。</source>
@@ -17272,8 +17340,16 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Open with…</translation>
         </message>
         <message>
+            <source>用默认应用打开</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>在资源管理器中显示</source>
             <translation>Show in File Explorer</translation>
+        </message>
+        <message>
+            <source>在文件管理器中显示</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>删除选中文件，执行前确认。</source>
@@ -18598,6 +18674,10 @@ Use a different instance name to keep the existing progress. To resume that impo
         <message>
             <source>关闭后使用指定 Java，不再提示版本不符。</source>
             <translation>When off, uses the specified Java without mismatch warnings.</translation>
+        </message>
+        <message>
+            <source>Shell 脚本 (*.sh)</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>批处理文件 (*.bat)</source>
@@ -21188,8 +21268,12 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>assets folder is missing</translation>
         </message>
         <message>
-            <source>该版本需要 natives 组件，但 %1 里没有解压出 DLL。</source>
-            <translation>Version requires natives, but no DLLs were extracted in %1.</translation>
+            <source>该版本需要原生库，但 %1 中没有找到解压后的文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>解压后未找到原生库：%1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>natives 组件尚未下载，请先重新下载该版本。缺少：%1</source>
@@ -21198,10 +21282,6 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>解压 natives 失败：%1</source>
             <translation>Couldn't extract natives: %1</translation>
-        </message>
-        <message>
-            <source>natives 解压后未找到 DLL：%1</source>
-            <translation>No DLL found after extracting natives: %1</translation>
         </message>
         <message>
             <source>同时运行的游戏已有 %1 个（上限 %2），请关闭部分游戏后再启动。</source>
@@ -23373,6 +23453,10 @@ The rollback point is kept so you can retry.</translation>
         <message>
             <source>无法打开账号与皮肤页：界面已被另一页占用。</source>
             <translation>Can't open Accounts and skins while another page is open.</translation>
+        </message>
+        <message>
+            <source>无法解锁已保存账号</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>获取披风列表失败：%1</source>
@@ -39057,6 +39141,25 @@ Wait a minute or two and retry.</translation>
         </message>
     </context>
     <context>
+        <name>SecretProtector</name>
+        <message>
+            <source>无法连接当前 Linux 用户会话的 D-Bus。请从已登录的桌面启动 WTFML，再重试微软登录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前用户会话没有可用的系统密钥环。请启动 Secret Service 密钥环服务后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前密钥环中找不到 WTFML 原有的加密密钥。请使用保存账号时的系统用户和密钥环。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法解锁或写入系统密钥环。若系统未弹出解锁窗口，请在系统的密码和密钥管理器中解锁密钥环后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>SentenceJoin</name>
         <message>
             <source>%1%2</source>
@@ -42015,6 +42118,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>关闭</source>
             <translation>Close</translation>
+        </message>
+        <message>
+            <source>还原</source>
+            <translation type="unfinished">Restore</translation>
+        </message>
+        <message>
+            <source>最大化</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>收起导航</source>
@@ -45901,6 +46012,66 @@ This world can only be viewed and backed up because its save data couldn't be re
         <message>
             <source>打包失败</source>
             <translation>Couldn't create archive</translation>
+        </message>
+        <message>
+            <source>条目超过读取上限：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>解压已取消或超时。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>条目解压后的大小与声明不符。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法准备解压目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取压缩包：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>压缩包解压大小或压缩比超过上限：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法写入文件：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>压缩包的条目数超过上限。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标文件无效或已经存在：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建压缩包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打包条目：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>源文件不是 gzip。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打开 gzip。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>gzip 解压大小超过上限。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>gzip 文件损坏或写入失败。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>读取压缩包条目</source>

@@ -11,6 +11,7 @@
 
 #include <QElapsedTimer>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QThread>
 
 namespace {
@@ -72,9 +73,29 @@ void runAgentCommandToolsTests() {
         sinkResult = value;
         sinkCalled = true;
     });
-    result = tools.invoke(commandCall(QStringLiteral("where-java")));
+#ifdef Q_OS_WIN
+    const QString localCommand = QStringLiteral("where-java");
+#else
+    QTemporaryDir commands;
+    QFile java(commands.filePath(QStringLiteral("java")));
+    check(commands.isValid() && java.open(QIODevice::WriteOnly),
+          "诊断命令：准备 Java 可执行文件夹具");
+    const QByteArray response = QByteArrayLiteral("#!/bin/sh\nprintf 'test java version\\n'\n");
+    const bool fixtureReady = java.write(response) == response.size() &&
+        java.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    java.close();
+    check(fixtureReady, "诊断命令：夹具可执行");
+    const QByteArray originalPath = qgetenv("PATH");
+    qputenv("PATH", QFile::encodeName(commands.path()) + ':' + originalPath);
+    const auto restorePath = qScopeGuard([&] {
+        if (originalPath.isNull()) qunsetenv("PATH");
+        else qputenv("PATH", originalPath);
+    });
+    const QString localCommand = QStringLiteral("java-version");
+#endif
+    result = tools.invoke(commandCall(localCommand));
     check(result.status == AgentToolResult::Status::ApprovalRequired,
-          "诊断命令：每次执行都要审批");
+          "诊断命令：每次执行都要审批", result.summary);
     check(result.approval.value(QStringLiteral("egress"))
                   .toObject()
                   .value(QStringLiteral("reason"))
@@ -86,9 +107,8 @@ void runAgentCommandToolsTests() {
     check(denied.error.kind == Agent::ErrorKind::ApprovalDenied, "诊断命令：拒绝后不执行");
     check(!sinkCalled, "诊断命令：拒绝后没有结果回调");
 
-    // ---------- 真跑一条（where java） ----------
-    // 机器上没有 where / java 时也允许，只要结果以错误结束，不崩、不挂。
-    result = tools.invoke(commandCall(QStringLiteral("where-java")));
+    // ---------- 执行获批的本机诊断命令 ----------
+    result = tools.invoke(commandCall(localCommand));
     if (result.status == AgentToolResult::Status::ApprovalRequired) {
         const AgentToolResult pending =
             tools.resolveApproval(result.approval.value(QStringLiteral("approvalId")).toString(),
@@ -104,7 +124,7 @@ void runAgentCommandToolsTests() {
               "诊断命令：结果标成不可信");
     } else {
         check(result.status == AgentToolResult::Status::Error,
-              "诊断命令：找不到 where 时给出错误");
+              "诊断命令：找不到可执行文件时给出错误");
     }
 
     // ---------- 超时与清理走同一条路（用一个短超时的命令很难稳定复现，这里只验取消）----------

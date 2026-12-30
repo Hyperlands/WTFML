@@ -89,10 +89,7 @@ void runIntegrityScanTests() {
     check(!QFile::exists(libPath), "T33.0 那个库先不在盘上（「缺」的那一类）");
 
     // 身份：离线账号（体检一个请求都不发；顺带让构造末尾那次皮肤加载走本地）。
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T33User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -293,10 +290,7 @@ void runIntegrityScanTests() {
         }
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T33.6 这一节加的账号清干净了");
 

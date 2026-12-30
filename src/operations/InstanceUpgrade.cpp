@@ -28,6 +28,7 @@
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QLibrary>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #include <restartmanager.h>
@@ -41,6 +42,7 @@ namespace InstanceUpgrade {
 namespace {
 QString originalDir(const Request &r) { return QDir(r.gameDir).filePath("versions/" + r.instanceId); }
 QString journalPath(const Request &r) { return transactionDir(r) + "/journal.json"; }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 // Failure-only diagnostics. Never stop another application or treat an owner
 // lookup failure as permission to publish. Bound both traversal and result size.
@@ -88,6 +90,7 @@ QString directoryLockOwners(const QString &source) {
 }
 #endif
 bool retainDirectory(const QString &source, const QString &target, QString *problem) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     const auto nativePath = [](const QString &path) {
         const QString full = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());

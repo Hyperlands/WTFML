@@ -148,10 +148,7 @@ void runInstanceUpdateFilterTests() {
                  QCryptographicHash::hash(newJar, QCryptographicHash::Sha1).toHex())
         .replace("\"size\":10", "\"size\":" + QByteArray::number(newJar.size()));
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T28User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),

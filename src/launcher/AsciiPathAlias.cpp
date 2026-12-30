@@ -19,6 +19,7 @@
 #include "../util/AppPaths.hpp"
 #include "../util/WriteDirectoryGuard.hpp"
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: 放在所有 Qt 头之后 —— windows.h 定义的东西太多（min/max 宏……），先于 Qt 包含
 // 容易撞名。和 TokenStore.cpp / LauncherManager.cpp 里那一套同一个写法。
@@ -28,13 +29,16 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 // FSCTL_SET_REPARSE_POINT 在 winioctl.h 里，而 WIN32_LEAN_AND_MEAN 不会把它拉进来。
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <winioctl.h>
 #endif
 
 namespace {
 
+#ifdef Q_OS_WIN
 /// 目录联接（junction）那条 reparse 数据的头部。
 ///
 /// 自己声明，不用 `REPARSE_DATA_BUFFER` / `MountPointReparseBuffer`：那两个在 mingw 的
@@ -72,7 +76,6 @@ void removeAliasJars(const QString &jarsDir) {
     QDir().rmdir(jarsDir);
 }
 
-#if defined(Q_OS_WIN)
 /// 把 GetLastError() 变成一句人话（拿不到系统文案时退回错误码本身）。
 ///
 /// NOTE: 一定要在**失败之后立刻**调用：中间插一个会改 last error 的调用（哪怕是一次
@@ -322,8 +325,6 @@ QString liveTargetOfAlias(const QString &aliasRoot) {
     const QString target = targetOfAlias(game);
     return QFileInfo(target).isDir() ? target : QString();
 }
-#else
-bool isLiveDir(const QString &path) { return QFileInfo(path).isDir(); }
 #endif
 
 }  // namespace
@@ -362,6 +363,7 @@ AsciiPathAlias::Paths AsciiPathAlias::pathsFor(const QString &versionId) {
 }
 
 bool AsciiPathAlias::needed(int javaMajorVersion, const QStringList &realPaths) {
+#ifdef Q_OS_WIN
     // 0 = 调用方没探到 Java 版本：维持原样。判错的另一边代价不对称 —— "Java 9+ 也换了别名"
     // 只是多一层没用的目录，而"Java 8 该换没换"就是启动失败，可"该换的判据本身依赖
     // javaMajorVersion"，所以这里只能按"不换"处理，让 JVM 报错照旧。
@@ -373,20 +375,30 @@ bool AsciiPathAlias::needed(int javaMajorVersion, const QStringList &realPaths) 
             return true;
         }
     }
+#else
+    Q_UNUSED(javaMajorVersion);
+    Q_UNUSED(realPaths);
+#endif
     return false;
 }
 
 bool AsciiPathAlias::isReady(const Paths &paths) {
+#ifdef Q_OS_WIN
     // jars/ 里至少要有一个 jar —— "这个目录在"不算数（空目录是建到一半留下的形状，
     // 那上面拼出来的 classpath 是"没有任何来自 versions/ 的 jar"）。
     const bool jarsReady =
         !QDir(paths.jarsDir).entryList(QStringList() << QStringLiteral("*.jar"), QDir::Files)
              .isEmpty();
     return isLiveDir(paths.gameDir) && jarsReady;
+#else
+    Q_UNUSED(paths);
+    return false;
+#endif
 }
 
 QString AsciiPathAlias::ensure(const Paths &paths, const QString &versionId,
                                const QString &realNativesPath) {
+#ifdef Q_OS_WIN
     const QString realGameDir = AppPaths::versionDir(versionId);
     QString lockProblem;
     if (!WriteDirectoryGuard::acquire(realGameDir, &lockProblem)) return lockProblem;
@@ -506,5 +518,10 @@ QString AsciiPathAlias::ensure(const Paths &paths, const QString &versionId,
         }
     }
 
+#else
+    Q_UNUSED(paths);
+    Q_UNUSED(versionId);
+    Q_UNUSED(realNativesPath);
+#endif
     return QString();
 }

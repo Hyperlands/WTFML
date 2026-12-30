@@ -1,3 +1,4 @@
+# Linux 移植：网络诊断工具的打包构建前置依赖 Windows Qt 和 MinGW。
 param([string]$BuildDirectory = '')
 $ErrorActionPreference = 'Stop'
 # Qt / MinGW 路径按本机布局现探（两台开发机分别是 D:/Qt 与 D:/Qt/Qt，见 tools/qt-layout.ps1）。

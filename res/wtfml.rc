@@ -6,6 +6,7 @@
 // 路径按 windres 的规矩相对这个 .rc 所在目录解析（下面 wtfml.manifest 就是这么写的）。
 // NOTE: windres 只看 .rc、不看它引用的 .ico —— 换图标后靠 CMakeLists.txt 里那条
 //       OBJECT_DEPENDS 让这份 .rc 重编，不然 exe 里还是旧图标。
+// Linux 移植：Windows 资源编译器使用此文件嵌入图标和应用清单。
 IDI_ICON1 ICON "../assets/app/wtfml.ico"
 
 // 只做一件事：把 res/wtfml.manifest 绑到 exe 上（资源类型 24 = RT_MANIFEST，

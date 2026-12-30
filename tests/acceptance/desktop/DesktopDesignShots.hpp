@@ -96,6 +96,7 @@
 #include <QVBoxLayout>
 #include <functional>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  ifndef NOMINMAX
 #    define NOMINMAX
@@ -110,6 +111,7 @@ namespace DesignShots {
 /// 三者一比就知道左右下各有几像素是系统非客户区条带。
 inline QJsonObject frameNumbers(QWidget &window) {
     QJsonObject out;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     const HWND hwnd = reinterpret_cast<HWND>(window.winId());
     const auto rect = [](const RECT &r) { return QJsonArray{int(r.left), int(r.top), int(r.right), int(r.bottom)}; };

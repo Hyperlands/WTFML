@@ -23,6 +23,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=45)
     parser.add_argument('--keep', action='store_true', help='compatibility flag; evidence is always retained')
     args = parser.parse_args()
+    # Linux 移植：该目录边界验收使用 Windows 路径和权限行为。
     if os.name != 'nt' or not 1 <= args.timeout <= 60:
         raise SystemExit('Windows required; timeout must be 1..60 seconds')
     exe = Path(args.exe).resolve()

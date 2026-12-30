@@ -18,7 +18,7 @@
 
 | 这一句长什么样 | family 列表 |
 | --- | --- |
-| 含假名（平假名 / 片假名 / 长音符「ー」/「々」） | `Yu Mincho` → `Yu Gothic UI` → `Meiryo UI` → 应用字体 |
+| 含假名（平假名 / 片假名 / 长音符「ー」/「々」） | Windows 优先 Yu Mincho，Linux 优先 Noto Serif CJK JP、Noto Sans CJK JP |
 | 含汉字、无假名 | 文楷 Light（和主页大标题同一支）→ 应用字体 |
 | 纯拉丁 | Dancing Script（品牌手写体）→ 应用字体 |
 

@@ -134,10 +134,7 @@ void runUpdateCheckSameProjectFallbackTests() {
             QByteArrayLiteral("\"}],"
                               "\"downloadUrl\":\"https://edge.forgecdn.net/files/same-b.jar\"}]}"));
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T32bUser");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),

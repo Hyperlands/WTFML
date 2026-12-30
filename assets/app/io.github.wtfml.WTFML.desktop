@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=WTFML
+Comment=Minecraft Launcher
+Comment[zh_CN]=Minecraft 启动器
+Exec=wtfml
+Icon=io.github.wtfml.WTFML
+Categories=Game;
+Terminal=false
+StartupWMClass=WTFML

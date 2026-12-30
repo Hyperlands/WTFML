@@ -305,14 +305,20 @@ void runLocalFileReuseTests() {
 
     section("LF8. 允许的来源只有那两处");
     {
-        const QString appData = qEnvironmentVariable("APPDATA");
         const QString official = FolderManager::officialLauncherFolder();
+#ifdef Q_OS_LINUX
+        check(official == QDir::home().filePath(QStringLiteral(".minecraft")),
+              "LF8 Linux 识别家目录下的官方 .minecraft", official);
+#else
+        const QString appData = qEnvironmentVariable("APPDATA");
         if (appData.isEmpty()) {
             check(official.isEmpty(), "LF8 没有 APPDATA ⇒ 说没有这一份（不猜别的位置）");
         } else {
             check(official == QDir::cleanPath(appData + QStringLiteral("/.minecraft")),
                   "★ LF8 官方启动器那份 = %APPDATA%\\.minecraft", official);
         }
+
+#endif
 
         // 用 nullptr 的 LauncherSettings：只看"允许的来源"这一条，不碰用户的设置。
         const FolderManager manager(nullptr);

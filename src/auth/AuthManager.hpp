@@ -339,12 +339,14 @@ private:
     /// 这一趟登录的失败收尾（清换人留下的微软槽、把内存退回与盘一致、发 loginFailed()）。
     void finishLoginFailure(const QString &failureMessage);
 
+#ifndef Q_OS_LINUX
     /// 微软令牌响应 → 落盘。成功时把 access_token 交给 *accessToken。
     ///
     /// 设备代码这一版和原来回调那一版**这一段是同一个做法**：覆盖微软槽之前先把当前账号
     /// 收进列表（凭据留一份），再把 minecraft 槽清掉（两个槽不再可能错配），然后写微软槽。
     bool adoptMicrosoftToken(const QJsonObject &tokenData, QString *accessToken,
                              QString *errorMessage);
+#endif
 
     /// 微软令牌过期时用 refresh_token 换一份新的。写回盘上时保住旧的 refresh_token
     /// （响应里没带新的那种情况）。**不会**顺手把 Minecraft 那条链也走一遍。
@@ -362,7 +364,7 @@ private:
     /// （是"下次续期用的凭据"、不是"已登录"），但盘上确实有它。
     bool runMinecraftChain(const QString &microsoftAccessToken, QString *errorMessage,
                            const QString &expectedActiveUuid = QString(),
-                           RefreshFailureKind *failureKind = nullptr);
+                           RefreshFailureKind *failureKind = nullptr, QJsonObject *fetched = nullptr);
     bool requestXboxLiveToken(const QString &microsoftAccessToken, QString *xblToken,
                               QString *userHash, QString *errorMessage,
                               RefreshFailureKind *failureKind = nullptr);

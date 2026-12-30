@@ -481,7 +481,7 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
     }
 }
 
-TitleBar::TitleBar(QWidget *parent) : QWidget(parent) {
+TitleBar::TitleBar(QWidget *parent, bool withMaximize) : QWidget(parent) {
     setObjectName(QStringLiteral("titleBar"));
     setFixedWidth(kRailMiniWidth);  // 每次启动都从图标轨开始（m_userCollapsed 默认 true）
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
@@ -505,7 +505,7 @@ TitleBar::TitleBar(QWidget *parent) : QWidget(parent) {
         layoutForWidth(value.toInt());
     });
 
-    // 右上那条：透明，两颗窗口按钮（最小化、关闭）贴顶贴右（调用方把它摆进右栏顶上）。
+    // 调用方把按钮条摆到右栏顶部。支持最大化的窗口在最小化和关闭之间加一颗。
     m_caption = new QWidget(this);
     m_caption->setObjectName(QStringLiteral("titleBarCaption"));
     m_caption->setFixedHeight(kCaptionHeight);
@@ -525,6 +525,15 @@ TitleBar::TitleBar(QWidget *parent) : QWidget(parent) {
     m_close->setToolTip(tr("关闭"));
     captionLayout->addWidget(m_hud, 0, Qt::AlignTop);
     captionLayout->addWidget(m_minimize, 0, Qt::AlignTop);
+    if (withMaximize) {
+        m_maximize = new TitleBarButton(TitleBarButton::Glyph::Maximize, QColor(), QColor(), m_caption);
+        m_maximize->setObjectName(QStringLiteral("titleBarMaximize"));
+        captionLayout->addWidget(m_maximize, 0, Qt::AlignTop);
+        connect(m_maximize, &QAbstractButton::clicked, this, &TitleBar::maximizeRequested);
+        syncMaximizeButton();
+        m_minimize->setAccessibleName(m_minimize->toolTip());
+        m_close->setAccessibleName(m_close->toolTip());
+    }
     captionLayout->addWidget(m_close, 0, Qt::AlignTop);
     connect(m_hud, &QAbstractButton::clicked, this, &TitleBar::hudRequested);
     connect(m_minimize, &QAbstractButton::clicked, this, &TitleBar::minimizeRequested);
@@ -569,6 +578,7 @@ void TitleBar::applyColors() {
     setPalette(railPalette);
     setAutoFillBackground(false);
     styleCaptionButtons(m_minimize, m_hud, m_close, m_heroOpacity);
+    if (m_maximize != nullptr) styleCaptionButtons(nullptr, m_maximize, nullptr, m_heroOpacity);
     // 品牌标补对比度时往这一处的字色挪：固定正文色，不随主页换（换页不变色）。
     if (auto *logo = qobject_cast<TitleBarButton *>(m_logo)) logo->setInkColor(t.text);
     for (int i = 0; i < m_navButtons.size(); ++i) {
@@ -595,8 +605,18 @@ void TitleBar::changeEvent(QEvent *event) {
     QWidget::changeEvent(event);
 }
 
+void TitleBar::syncMaximizeButton() {
+    if (m_maximize == nullptr) return;
+    const bool maximized = window()->isMaximized();
+    const QString label = maximized ? tr("还原") : tr("最大化");
+    m_maximize->setRestoreGlyph(maximized);
+    m_maximize->setToolTip(label);
+    m_maximize->setAccessibleName(label);
+}
+
 void TitleBar::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
+    syncMaximizeButton();
     if (!m_watchingWindow && window() != this) {
         m_watchingWindow = true;
         window()->installEventFilter(this);
@@ -612,6 +632,7 @@ void TitleBar::showEvent(QShowEvent *event) {
 
 bool TitleBar::eventFilter(QObject *watched, QEvent *event) {
     if (watched == window()) {
+        if (event->type() == QEvent::WindowStateChange) syncMaximizeButton();
         if (event->type() == QEvent::Resize) {
             const bool narrow = window()->width() < kNarrowBreakpoint;
             if (narrow != m_narrow) {
@@ -667,6 +688,7 @@ void TitleBar::setHeroOpacity(qreal opacity) {
     if (m_heroOpacity == opacity) return;
     m_heroOpacity = opacity;
     styleCaptionButtons(m_minimize, m_hud, m_close, m_heroOpacity);
+    if (m_maximize != nullptr) styleCaptionButtons(nullptr, m_maximize, nullptr, m_heroOpacity);
 }
 
 void TitleBar::setNavItems(const QStringList &labels) {

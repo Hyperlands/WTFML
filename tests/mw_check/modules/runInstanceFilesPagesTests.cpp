@@ -9,6 +9,7 @@
 #include <QScrollBar>
 #include <QTableWidget>
 #include <QThread>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <qt_windows.h>  // T20.13：占住一份假截图（允许读写共享、不允许删除共享）
 #endif
@@ -266,6 +267,7 @@ void runInstanceFilesPagesTests() {
             check(QFile::remove(target + QStringLiteral("/a.nbt")) && QFile::remove(target + QStringLiteral("/b.nbt")),
                   "remove the isolated nested copies");
         }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         if (!qEnvironmentVariableIsSet("WTFML_SKIP_JUNCTION")) {
             const QString alias = root.filePath(QStringLiteral("lifecycle-batch/target-link"));
@@ -291,10 +293,7 @@ void runInstanceFilesPagesTests() {
 #endif
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T20User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -3480,6 +3479,7 @@ void runInstanceFilesPagesTests() {
 
                 // ⑤ 删不动的那一份：仍然在盘上、而且仍然选着。
                 selectOnly(list, {shotNames.value(2)});  // shot-03
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
                 const QString held = shotDir + QLatin1Char('/') + shotNames.value(2);
                 const HANDLE lock = CreateFileW(
@@ -3569,10 +3569,7 @@ void runInstanceFilesPagesTests() {
         }
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T20.9 这一节加的账号清干净了");
 

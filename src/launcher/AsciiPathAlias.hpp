@@ -120,7 +120,7 @@ Paths pathsFor(const QString &versionId);
  * @brief 这几种情况下要不要给 Java 换别名。
  * @param javaMajorVersion 这次启动用的 Java 大版本（0 = 调用方没探到）。
  * @param realPaths 这次**本来会递给 Java** 的那几条路径（gameDir / jar / natives）。
- * @return 只有"Java ≤ 8 且至少有一条路径带非 ASCII 字符"才是 true。
+ * @return 在 Windows 上使用 Java 8 或更早版本且路径含非 ASCII 字符时返回 true。
  *
  * NOTE: 传进来的必须是**真正会出现在命令行上的**那几条路径。libraries/ 和 assets/ 不在此列
  * —— 它们在数据根目录底下，和数据根目录自己是 ASCII 还是不是**同一条判据**（那一种

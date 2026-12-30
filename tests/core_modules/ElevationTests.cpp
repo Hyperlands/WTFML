@@ -17,6 +17,7 @@
 
 namespace {
 
+#ifdef Q_OS_WIN
 /// 本机确实不存在的盘符（找不到就返回空，调用方跳过那两条）。
 QString missingVolumeRoot() {
     for (int letter = 'Z'; letter >= 'D'; --letter) {
@@ -25,6 +26,7 @@ QString missingVolumeRoot() {
     }
     return {};
 }
+#endif
 
 }  // namespace
 
@@ -52,6 +54,7 @@ void runElevationTests() {
               QFileInfo(fixture.path()).absoluteFilePath(),
           "EV2 最近的已存在上级就是夹具根", Elevation::nearestExistingDir(pending));
 
+#ifdef Q_OS_WIN
     // 一个普通用户肯定建不了目录的位置：`%SystemRoot%/System32`（Users 只有 RX）。
     // 不用盘根 —— `C:\` 默认给 Authenticated Users 开了「创建文件夹」，盘根反而是可写的。
     const QString systemOnly = qEnvironmentVariable("SystemRoot") + QStringLiteral("/System32");
@@ -85,11 +88,31 @@ void runElevationTests() {
     // 授权要用当前用户的 SID 作为受托人：取不到 SID 就等于弹了 UAC 也没法授权。
     const QString sid = Elevation::currentUserSid();
     check(sid.startsWith(QStringLiteral("S-1-")), "EV5 取到当前用户 SID", sid);
-#ifdef Q_OS_WIN
     check(Elevation::runGrantAclChild(fixture.path(), QStringLiteral("S-1-1-0")) == 14,
           "EV6 提权子进程拒绝不是当前用户的 SID");
     check(Elevation::runGrantAclChild(qEnvironmentVariable("SystemRoot") +
                                           QStringLiteral("/System32"), sid) == 15,
           "EV6 提权子进程拒绝未配置为游戏根目录的系统目录");
+#else
+    // Linux：根目录不是普通用户能写的（以 root 跑测试时按可写跳过）。
+    const Elevation::WriteAccess rootAccess = Elevation::probeWrite(QStringLiteral("/"));
+    if (rootAccess == Elevation::WriteAccess::Writable) {
+        out() << "EV3 跳过：当前进程能在根目录建目录（本机权限与常规不同）\n";
+    } else {
+        check(rootAccess == Elevation::WriteAccess::Denied,
+              "EV3 根目录判没权限（不是「其它错误」）");
+        QString detail;
+        Elevation::probeWrite(QStringLiteral("/"), &detail);
+        check(!detail.isEmpty(), "EV3 没权限时带一句原因", detail);
+    }
+    out() << "EV4 跳过：Linux 的路径根总是存在，造不出「盘不在」的路径\n";
+
+    // Linux 文件系统没有 Windows ACL：改权那一套如实报不支持。
+    check(!Elevation::supportsAcl(fixture.path()), "EV5 Linux 文件系统不支持 Windows ACL");
+    QString aclProblem;
+    check(!Elevation::grantWriteAcl(fixture.path(), &aclProblem) &&
+              aclProblem == QStringLiteral("unsupported"),
+          "EV5 Linux 上不提供改权授权", aclProblem);
+    check(Elevation::currentUserSid().isEmpty(), "EV5 Linux 上没有 Windows SID");
 #endif
 }

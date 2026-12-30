@@ -168,7 +168,9 @@ void JavaSettingsController::refreshList() {
     const QString root = AppPaths::javaDir();
     const auto provider = m_host.scanJava;
     queueDiscovery([root, provider] {
-        return provider ? provider(root) : GlobalJavaSettings::scanLocalJavaVersions(root);
+        if (provider) return provider(root);
+        return root == AppPaths::javaDir() ? GlobalJavaSettings::scanLocalJavaVersions()
+                                           : GlobalJavaSettings::scanLocalJavaVersions(root);
     });
 }
 
@@ -323,7 +325,13 @@ void JavaSettingsController::browseManualJava() {
 void JavaSettingsController::addJava(const QString &path) {
     const QFileInfo info(path.trimmed());
     if (info.fileName().isEmpty() || m_adding || m_runtime->isBusy()) return;
-    if (!info.isFile() || info.fileName().compare(QStringLiteral("java.exe"), Qt::CaseInsensitive)) {
+    // Linux 的 Java 可执行文件叫 `java`，Windows 叫 `java.exe`。
+#ifdef Q_OS_LINUX
+    const QString javaExecName = QStringLiteral("java");
+#else
+    const QString javaExecName = QStringLiteral("java.exe");
+#endif
+    if (!info.isFile() || info.fileName().compare(javaExecName, Qt::CaseInsensitive)) {
         log(tr("未找到手动指定的 Java：%1").arg(QDir::toNativeSeparators(info.filePath())));
         InlineMessage::warning(
             m_ui->overlay(), tr("未选择 java.exe"),

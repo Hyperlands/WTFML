@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "ListRowDelegate.hpp"
 int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
     // ------------------------------------------------------------------
@@ -486,28 +487,18 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
             QDir().mkpath(holder);
             writeFileAt(targetFile, QByteArrayLiteral("链接那一头的东西一个字节都不许动"));
 
-            const auto makeJunction = [](const QString &link, const QString &target,
-                                         const QString &kind = QStringLiteral("/J")) {
-                QProcess proc;
-                proc.start(QStringLiteral("cmd"),
-                           {QStringLiteral("/c"), QStringLiteral("mklink"), kind,
-                            QDir::toNativeSeparators(link),
-                            QDir::toNativeSeparators(target)});
-                proc.waitForFinished(10000);
-                // 认的是 isJunction()（不是 exists()）：link 不存在时 exists() 也是 false，
-                // 那样这条会"绿着"跳过整节。
-                return QFileInfo(link).isJunction() || QFileInfo(link).isSymLink();
-            };
-            const bool madeA = makeJunction(linkAsFolder, realDir);
-            const bool madeB = makeJunction(innerLink, realDir);
+            const bool madeA = createTestDirectoryLink(linkAsFolder, realDir);
+            const bool madeB = createTestDirectoryLink(innerLink, realDir);
             check(madeA && madeB,
-                  "先造出两个真 junction（mklink /J，不要管理员权限的那一种）",
+                  "创建两个目录链接夹具",
                   QStringLiteral("A=%1 B=%2").arg(madeA ? 1 : 0).arg(madeB ? 1 : 0));
+#ifdef Q_OS_WIN
             check(madeA && !QFileInfo(linkAsFolder).isSymLink(),
                   "★ 且它不是 isSymLink() 认的那种（只判 isSymLink 的写法对这一类完全没设防）",
                   QStringLiteral("isSymLink=%1 isJunction=%2")
                       .arg(QFileInfo(linkAsFolder).isSymLink() ? 1 : 0)
                       .arg(QFileInfo(linkAsFolder).isJunction() ? 1 : 0));
+#endif
 
             {
                 LauncherSettings seed;
@@ -559,7 +550,7 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
             // "删除这一份"删的是那边 —— 上面那个 guard 一辈子看不到它。所以这一格验的是
             // `normalized()` 那条新分支：**加进来之后列表里还是用户加的那条路径**。
             const QString symLinkAsFolder = root.filePath(QStringLiteral("symlink-as-folder"));
-            const bool madeSym = makeJunction(symLinkAsFolder, realDir, QStringLiteral("/D"));
+            const bool madeSym = createTestDirectoryLink(symLinkAsFolder, realDir, QStringLiteral("/D"));
             if (madeSym) {
                 check(QFileInfo(symLinkAsFolder).isSymLink(),
                       "③ 造出来的确实是 isSymLink() 认的那一种（junction 那一类 isSymLink 是 0）",
@@ -1108,15 +1099,20 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
 
         // ---- issue #403：官方启动器目录默认名称 ----
         {
-            const bool hadAppData = qEnvironmentVariableIsSet("APPDATA");
-            const QString savedAppData = qEnvironmentVariable("APPDATA");
-            const QString fakeAppData = root.filePath(QStringLiteral("official-appdata"));
-            const QString fakeOfficial = fakeAppData + QStringLiteral("/.minecraft");
+#ifdef Q_OS_LINUX
+            constexpr auto officialRootEnv = "HOME";
+#else
+            constexpr auto officialRootEnv = "APPDATA";
+#endif
+            const bool hadOfficialRoot = qEnvironmentVariableIsSet(officialRootEnv);
+            const QByteArray savedOfficialRoot = qgetenv(officialRootEnv);
+            const QString fakeOfficialRoot = root.filePath(QStringLiteral("official-launcher-root"));
+            const QString fakeOfficial = fakeOfficialRoot + QStringLiteral("/.minecraft");
             QDir().mkpath(fakeOfficial);
-            qputenv("APPDATA", fakeAppData.toUtf8());
+            qputenv(officialRootEnv, fakeOfficialRoot.toUtf8());
             const QString official = FolderManager::officialLauncherFolder();
             check(official.compare(QDir::cleanPath(fakeOfficial), Qt::CaseInsensitive) == 0,
-                  "P2c 临时 APPDATA 下算出来的官方启动器目录就是那一份", official);
+                  "P2c 隔离环境中的官方启动器目录与夹具一致", official);
             {
                 LauncherSettings seed;
                 FolderManager folders(&seed);
@@ -1146,10 +1142,10 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 FolderManager folders(&seed);
                 check(folders.removeFolder(official), "P2c 收尾：把官方启动器目录从列表里拿掉");
             }
-            if (hadAppData) {
-                qputenv("APPDATA", savedAppData.toUtf8());
+            if (hadOfficialRoot) {
+                qputenv(officialRootEnv, savedOfficialRoot);
             } else {
-                qunsetenv("APPDATA");
+                qunsetenv(officialRootEnv);
             }
         }
 

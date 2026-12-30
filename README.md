@@ -7,10 +7,10 @@
 <p align="center">An elegant, easy-to-use, all-in-one, modern Minecraft launcher.</p>
 
 <p align="center">
-  <a href="https://github.com/Hyperlands/WTFML/releases/latest"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
+  <a href="https://github.com/Hyperlands/WTFML/releases"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
 </p>
 
-<p align="center"><sub>A single exe — download and run, nothing to install. Available for Windows x64.</sub></p>
+Windows x64 and Ubuntu 24.04 x86-64 preview. On Linux, download the AppImage, mark it executable and run it. If FUSE is unavailable, launch with `--appimage-extract-and-run`. This Linux port is based on [WTFML](https://github.com/Hyperlands/WTFML).
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
@@ -81,11 +81,13 @@
 
 **Where is my data stored?**
 
-Game files stay in the game folder you selected (default: `.minecraft` next to the exe). The launcher keeps its logs, downloaded Java, skin cache, task history, download recovery records, instance groups and favorites, recent launches, and update ignore/pin records in `WTFML/` next to the exe; per-game presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
+Game files stay in the game folder you selected (default: `~/.local/share/WTFML/.minecraft`). The launcher keeps its logs, downloaded Java, skin cache, task history, download recovery records, instance groups and favorites, recent launches, and update ignore/pin records in `~/.local/share/WTFML`; per-game launcher settings, presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list follow `XDG_CONFIG_HOME` and default to `~/.config/WTFML`; sign-in tokens go into the system keyring, which must be unlocked.
 
 **Where is the log?**
 
-`WTFML/logs/wtfml.log` sits next to the launcher. Each start rotates the log and keeps up to 10 previous files. The log records game error categories and exit codes and may include instance names, paths and addresses. See the game log window and the instance’s `logs/` folder for game output.
+On Linux the log is at `~/.local/share/WTFML/logs/wtfml.log`.
+
+On Windows, `WTFML/logs/wtfml.log` sits next to the launcher. Each start rotates the log and keeps up to 10 previous files. The log records game error categories and exit codes and may include instance names, paths and addresses. See the game log window and the instance’s `logs/` folder for game output.
 
 **How do I clean up old backups and caches?**
 
@@ -97,7 +99,9 @@ One window per copy of the launcher and per game folder; opening the exe again b
 
 **Where are agent conversations stored?**
 
-`%LOCALAPPDATA%\WTFML\agent` is independent of the game folder. Enabling storage encryption uses Windows DPAPI for the current conversation body and new attachments. Titles and timestamps remain in plain text. Use **Storage and migration** to encrypt earlier attachments and recovery snapshots and optionally delete old logs.
+On Linux, agent data is under `WTFML/agent` in the XDG data directory. Conversation text can be encrypted with a key protected by the system keyring.
+
+On Windows, `%LOCALAPPDATA%\WTFML\agent` is independent of the game folder. Enabling storage encryption uses Windows DPAPI for the current conversation body and new attachments. Titles and timestamps remain in plain text. Use **Storage and migration** to encrypt earlier attachments and recovery snapshots and optionally delete old logs.
 
 </details>
 

@@ -1,5 +1,6 @@
 #Requires -Version 7.0
 #Requires -RunAsAdministrator
+# Linux 移植：测试使用 Windows VHD、磁盘和卷命令。
 [CmdletBinding()]
 param([ValidateSet('Create', 'Status', 'Detach')][string]$Action = 'Status')
 

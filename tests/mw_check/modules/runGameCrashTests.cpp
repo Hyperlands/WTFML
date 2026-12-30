@@ -54,10 +54,7 @@ void runGameCrashTests() {
     check(QFileInfo::exists(javaPath), "T34.0 那个假 Java 摆在盘上了");
 
     // 离线身份：MainWindow 构造末尾那次皮肤加载要走本地，这一节一个请求都不发。
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T34User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -237,15 +234,16 @@ void runGameCrashTests() {
         const QString reportCrashDir =
             AppPaths::versionDir(reportInstance) + QStringLiteral("/crash-reports");
         QDir().mkpath(reportCrashDir);
-        const qint64 sessionStartMs = QDateTime::currentMSecsSinceEpoch();
+        const qint64 sessionStartMs = QDateTime::currentMSecsSinceEpoch() - 60000;
         const QString oldCrashPath =
             reportCrashDir + QStringLiteral("/crash-2020-01-01_00.00.00-client.txt");
         {
             QFile f(oldCrashPath);
             if (f.open(QIODevice::WriteOnly)) {
                 f.write("---- Minecraft Crash Report ----\n");
-                f.setFileTime(QDateTime::fromMSecsSinceEpoch(sessionStartMs - 60000),
-                                    QFileDevice::FileModificationTime);
+                check(f.flush() && f.setFileTime(QDateTime::fromMSecsSinceEpoch(sessionStartMs - 60000),
+                                                  QFileDevice::FileModificationTime),
+                      "T34.8 写入旧报告的修改时间");
                 f.close();
             }
         }
@@ -266,13 +264,14 @@ void runGameCrashTests() {
             reportCrashDir + QStringLiteral("/crash-2026-11-27_00.00.00-client.txt");
         {
             QFile f(newCrashPath);
-            if (f.open(QIODevice::WriteOnly)) {
-                f.write("---- Minecraft Crash Report ----\n");
-                f.setFileTime(QDateTime::fromMSecsSinceEpoch(sessionStartMs + 1000),
-                                    QFileDevice::FileModificationTime);
-                f.close();
-            }
+            const QByteArray report("---- Minecraft Crash Report ----\n");
+            check(f.open(QIODevice::WriteOnly) && f.write(report) == report.size() &&
+                      f.flush() && f.setFileTime(QDateTime::fromMSecsSinceEpoch(sessionStartMs + 30000),
+                                                QFileDevice::FileModificationTime),
+                  "T34.8b 写入本次启动之后的崩溃报告");
+            f.close();
         }
+        const QSet<quint64> beforeNewReport = crashIds();
         const int newReportSession = 4249;
         w.seedSessionFactsForTest(newReportSession, reportInstance,
                                   QStringLiteral("T34新崩溃报告"), 17, javaPath, 0, 0,
@@ -281,16 +280,15 @@ void runGameCrashTests() {
         QMetaObject::invokeMethod(&w, "onGameFinished", Qt::DirectConnection,
                                   Q_ARG(int, newReportSession), Q_ARG(int, 0),
                                   Q_ARG(QProcess::ExitStatus, QProcess::NormalExit));
-        check(crashTasks().size() == baseline + 6,
+        // 历史保留上限可能同时淘汰一条旧记录，按新增任务的身份判断。
+        const Tasks::TaskSnapshot reportTask = newCrash(beforeNewReport);
+        check(reportTask.id != Tasks::invalidTaskId() && reportTask.targetId == reportInstance,
               "★ T34.8b 退出码 0 但本次启动后新生成了崩溃报告 ⇒ 判为异常退出",
-              QString::number(crashTasks().size()));
+              reportTask.title + QStringLiteral(" / ") + reportTask.errorSummary);
         QDir(AppPaths::versionDir(reportInstance)).removeRecursively();
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T34.9 这一节加的账号清干净了");
 }

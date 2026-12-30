@@ -1,9 +1,6 @@
 /**
  * @file ZipUtil.hpp
- * @brief 通过 PowerShell 压缩/解压压缩包的通用工具。
- * @note 项目没有引入 zlib/QuaZip 之类的解压库，沿用 GlobalJavaSettings 里
- * 已有的"调用 PowerShell"方案。这里改用 .NET 的 ZipFile，因为
- * Expand-Archive 既不能排除 META-INF/，对 .jar 扩展名也不可靠。
+ * @brief ZIP、JAR 和 gzip 读写，Windows 使用 PowerShell，Linux 使用 libzip 与 zlib。
  * @note **写**那一侧只有一个口（createZip）：压缩级别、条目名的分隔符、失败时删半成品
  * 这三件事都由它一处管 —— 散到调用点去做，迟早会有一处忘了删（用户下次看到的是
  * "我明明失败了，盘上却躺着一个能打开的坏包"）。
@@ -28,7 +25,7 @@ struct ArchiveMetadata {
     QHash<QString, QString> entryProblems;
     QString problem;
 };
-/// One bounded worker process for the whole batch; never extracts to archive paths.
+/// Bounded batch reads, without extracting entries onto disk.
 QHash<QString, ArchiveMetadata> readMetadataBatch(const QStringList &archives,
     const QStringList &entryNames, QString *problem = nullptr,
     const std::function<bool()> &cancelled = {});

@@ -22,6 +22,9 @@
 #include <QProcess>
 #include <QString>
 #include <QTemporaryDir>
+#ifdef Q_OS_LINUX
+#include <zip.h>
+#endif
 
 /// 单引号字符串里再嵌单引号要写成两个（PS 的规矩）。这里的路径是调用方自己拼的 ASCII
 /// 路径，正常情况下一个都不用转，但拼进去的字面量按规矩来 —— 哪天临时目录换了形状，
@@ -38,6 +41,28 @@ inline QString psQuote(const QString &value) {
 /// 的东西必须是**同一条路读得出来的那种 zip**；而这两个工程连 zlib 都没有（见
 /// src/util/ZipUtil.hpp 文件头），本来就只能这么造。
 inline bool makeFakeJar(const QString &jarPath, const QMap<QString, QByteArray> &entries) {
+#ifdef Q_OS_LINUX
+    if (!QDir().mkpath(QFileInfo(jarPath).absolutePath())) return false;
+    if (entries.isEmpty()) {
+        const QByteArray emptyArchive = QByteArray::fromHex("504b0506000000000000000000000000000000000000");
+        QFile file(jarPath);
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+               file.write(emptyArchive) == emptyArchive.size() && file.flush();
+    }
+    auto *archive = zip_open(QFile::encodeName(jarPath).constData(), ZIP_CREATE | ZIP_TRUNCATE, nullptr);
+    if (!archive) return false;
+    for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+        auto *source = zip_source_buffer(archive, it.value().constData(), zip_uint64_t(it.value().size()), 0);
+        if (!source || zip_file_add(archive, it.key().toUtf8().constData(), source, ZIP_FL_ENC_UTF_8) < 0) {
+            if (source) zip_source_free(source);
+            zip_discard(archive);
+            return false;
+        }
+    }
+    if (zip_close(archive) == 0) return true;
+    zip_discard(archive);
+    return false;
+#else
     QTemporaryDir srcDir;
     if (!srcDir.isValid()) {
         return false;
@@ -90,6 +115,7 @@ inline bool makeFakeJar(const QString &jarPath, const QMap<QString, QByteArray> 
     }
     return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
            QFile::exists(jarPath);
+#endif
 }
 
 /// 一张 64×64 的真 PNG（写进假 JAR 里当皮肤用）。

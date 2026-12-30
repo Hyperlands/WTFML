@@ -14,6 +14,7 @@
 
 #include "chrome_messages.hpp"
 
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>   // 必须在 Qt 头之前（这个 TU 里没有别的 Qt 头，正是故意的）
 
 #include "WindowChrome.hpp"

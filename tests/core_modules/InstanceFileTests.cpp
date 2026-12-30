@@ -56,6 +56,32 @@ int runInstanceFileTests(const QString &sandbox) {
         check(r.jsonName == QStringLiteral("1.20.1.json"), "N1 json 也精确匹配", r.jsonName);
     }
     {
+        const auto resolved = InstanceFiles::resolve(
+            listing(QStringLiteral("MyPack"),
+                    {QStringLiteral("mypack.jar"), QStringLiteral("MyPack.jar")},
+                    {QStringLiteral("mypack.json"), QStringLiteral("MyPack.json")}));
+        check(resolved.jarName == QStringLiteral("MyPack.jar") &&
+                  resolved.jsonName == QStringLiteral("MyPack.json"),
+              "N1 大小写不同的同名候选中优先选择拼写精确相同的文件");
+    }
+#ifdef Q_OS_LINUX
+    {
+        QTemporaryDir fixture;
+        check(fixture.isValid(), "N1 Linux 路径使用独立沙盒");
+        const QString before = fixture.filePath(QStringLiteral("空 格"));
+        const QString sibling = fixture.filePath(QStringLiteral("空 格\\子目录"));
+        const QString child = before + QStringLiteral("/目录");
+        const QString link = fixture.filePath(QStringLiteral("同目录链接"));
+        const bool ready = fixture.isValid() && QDir().mkpath(child) && QDir().mkpath(sibling)
+            && QFile::link(before, link);
+        check(ready &&
+                  InstanceFiles::pathIsSameOrInside(QStringLiteral("/"), before) &&
+                  InstanceFiles::pathIsSameOrInside(link, child) &&
+                  !InstanceFiles::pathIsSameOrInside(before, sibling),
+              "N1 Linux 识别根目录、符号链接和文件名中的反斜杠");
+    }
+#endif
+    {
         // ② 顶层恰好一个 jar —— 用户自己在资源管理器里改过目录名的那类。
         const auto r = InstanceFiles::resolve(
             listing(QStringLiteral("名字对不上"), {QStringLiteral("旧名字.jar")},

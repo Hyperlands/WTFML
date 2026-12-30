@@ -16,6 +16,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(Q_OS_LINUX)
+#include <iconv.h>
+#include <limits>
 #endif
 
 namespace {
@@ -189,13 +192,14 @@ bool contentTypeAllowed(const QString &contentType) {
 }
 
 QString decodeText(const QByteArray &body, const QString &contentType) {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     static const QRegularExpression charset(QStringLiteral("charset\\s*=\\s*[\"']?\\s*([\\w-]+)"),
                                             QRegularExpression::CaseInsensitiveOption);
     // 响应头写了就以它为准；没写再看网页开头的 meta。
     QRegularExpressionMatch match = charset.match(contentType);
     if (!match.hasMatch()) match = charset.match(QString::fromLatin1(body.left(4096)));
     if (match.captured(1).startsWith(QLatin1String("gb"), Qt::CaseInsensitive)) {
+#ifdef Q_OS_WIN
         constexpr UINT kGb18030 = 54936;  // 包含 gbk 与 gb2312
         const int length = MultiByteToWideChar(kGb18030, 0, body.constData(), int(body.size()), nullptr, 0);
         if (length > 0) {
@@ -204,6 +208,21 @@ QString decodeText(const QByteArray &body, const QString &contentType) {
                                 reinterpret_cast<wchar_t *>(text.data()), length);
             return text;
         }
+#elif defined(Q_OS_LINUX)
+        if (!body.isEmpty() && body.size() <= (std::numeric_limits<qsizetype>::max)() / 3) {
+            const iconv_t converter = iconv_open("UTF-8", "GB18030");
+            if (converter != reinterpret_cast<iconv_t>(-1)) {
+                QByteArray utf8(body.size() * 3, Qt::Uninitialized);
+                char *input = const_cast<char *>(body.constData());
+                char *output = utf8.data();
+                size_t inputLeft = size_t(body.size());
+                size_t outputLeft = size_t(utf8.size());
+                const size_t status = iconv(converter, &input, &inputLeft, &output, &outputLeft);
+                iconv_close(converter);
+                if (status != size_t(-1)) return QString::fromUtf8(utf8.constData(), output - utf8.data());
+            }
+        }
+#endif
     }
 #else
     Q_UNUSED(contentType);

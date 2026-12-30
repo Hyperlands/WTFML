@@ -118,6 +118,10 @@ int runPresetDependencyChecks() {
         task->start({ref}, root.path(), "1.20.1", "fabric", {}, [] { return false; },
             [&](auto value) { result = value; completed = true; loop.quit(); });
         if (!completed) loop.exec();
+        if (action == 3 && (!completed || result.ok || !injected)) {
+            std::printf("publish fixture: completed=%d ok=%d injected=%d installed=%d reviews=%d\n",
+                        int(completed), int(result.ok), int(injected), result.installed, reviews);
+        }
         check(completed && (action == 0 ? result.ok && result.installed == 2 && reviews == 2
             : action == 3 ? !result.ok && injected && !QFile::exists(root.path() + "/mods/alt.jar")
             : !result.ok && downloads == before && !QFile::exists(root.path() + "/mods/alt.jar")),

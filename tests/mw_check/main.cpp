@@ -15,9 +15,9 @@
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QThread>
+#ifdef Q_OS_WIN
 #include <windows.h>
-#include <tlhelp32.h>
-#include <psapi.h>
+#endif
 #include <QSet>
 #include <QEventLoop>
 #include <QNetworkProxy>
@@ -39,7 +39,7 @@ int main(int argc, char *argv[]) {
         std::fwrite(secret.data(), 1, half, stdout);
         std::fwrite(secret.data(), 1, half, stderr);
         std::fflush(stdout); std::fflush(stderr);
-        Sleep(60);
+        QThread::msleep(60);
         std::fwrite(secret.data() + half, 1, secret.size() - half, stdout);
         std::fwrite(secret.data() + half, 1, secret.size() - half, stderr);
         std::fputs("\n", stdout); std::fputs("\n", stderr);
@@ -91,7 +91,7 @@ int main(int argc, char *argv[]) {
                 return 0;
             }
         }
-        Sleep(4 * 60 * 1000);
+        QThread::msleep(4 * 60 * 1000);
         return 0;
     }
 
@@ -106,7 +106,7 @@ int main(int argc, char *argv[]) {
             const QString sentinel = argc >= 5 ? QString::fromLocal8Bit(argv[4]) : QString();
             for (int attempt = 0; attempt < 24000; ++attempt) {
                 if (!sentinel.isEmpty() && QFileInfo::exists(sentinel)) return code;
-                Sleep(10);
+                QThread::msleep(10);
             }
             return code;
         }
@@ -117,14 +117,14 @@ int main(int argc, char *argv[]) {
                     std::fputs("game stderr after launcher closes\n", stderr);
                     std::fflush(stdout);
                     std::fflush(stderr);
-                    Sleep(30 * 1000);
+                    QThread::msleep(30 * 1000);
                     return 0;
                 }
-                Sleep(10);
+                QThread::msleep(10);
             }
             return 2;
         }
-        Sleep(4 * 60 * 1000);
+        QThread::msleep(4 * 60 * 1000);
         return 0;
     }
 
@@ -153,12 +153,19 @@ int main(int argc, char *argv[]) {
         std::setvbuf(stderr, nullptr, _IONBF, 0);
         const std::string mode = launchedAsServerJava ? "startup-wait" : argv[2];
         if (mode == "native-console-check") {
+#ifdef Q_OS_WIN
             DWORD consoleMode = 0;
             const bool attached = GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &consoleMode)
                 && GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &consoleMode)
                 && GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &consoleMode);
             std::fputs("Native console check\n", stdout);
             return attached ? 0 : 23;
+#else
+            // Linux 没有原生命令行窗口：把子进程的 stdin/stdout/stderr 接回终端是
+            // ServerProcess 那一层的事，这里如实回答「没有附着控制台」。
+            std::fputs("Native console check\n", stdout);
+            return 23;
+#endif
         }
         std::fprintf(stdout, "[12:00:00] [Server thread/INFO]: Starting minecraft server\n");
         std::fprintf(stdout, "[12:00:01] [Server thread/INFO]: Preparing level \"world\"\n");
@@ -3047,6 +3054,7 @@ int main(int argc, char *argv[]) {
               "盘上没令牌时又回到占位的 Player（上面几条不是恒真）", cleared.playerName());
     }
 
+#ifdef Q_OS_WIN
     header("R2. 令牌存盘往返（新格式）：DPAPI 密文读得回来，坏值不会读成垃圾");
     // ------------------------------------------------------------------
     // R 节钉的是**旧**格式（XOR 混淆）还读得出来 —— 那是向后兼容，老用户盘上躺着的那份不能废。
@@ -3112,6 +3120,8 @@ int main(int argc, char *argv[]) {
         raw.remove(kTokenKey);
         raw.sync();
     }
+
+#endif
 
     header("S. 实例重命名：真改目录名 + 那些「跟着走」的状态");
     if (const int result = MwRenameStateChecks(versionsDir); result != 0) return result;

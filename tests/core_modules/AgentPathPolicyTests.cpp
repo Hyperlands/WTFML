@@ -6,10 +6,10 @@
 #include "Support.hpp"
 
 #include "agent/AgentWinPath.hpp"
+#include "support/DirectoryLink.hpp"
 
 #include <QDir>
 #include <QFile>
-#include <QProcess>
 #include <QTemporaryDir>
 
 void runAgentPathPolicyTests() {
@@ -92,19 +92,17 @@ void runAgentPathPolicyTests() {
     check(secret.open(QIODevice::WriteOnly), "路径：沙盒外放一个文件", secret.fileName());
     secret.write("outside");
     secret.close();
-    QProcess mklink;
-    mklink.start(QStringLiteral("cmd"),
-                 {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                  QDir::toNativeSeparators(root + QStringLiteral("/link")),
-                  QDir::toNativeSeparators(outside.path())});
-    const bool linked = mklink.waitForFinished(10000) && mklink.exitStatus() == QProcess::NormalExit &&
-                        mklink.exitCode() == 0;
+    const QString linkPath = root + QStringLiteral("/link");
+    const bool linked = createTestDirectoryLink(linkPath, outside.path());
+#ifdef Q_OS_LINUX
+    check(linked, "路径：创建目录符号链接夹具");
+#endif
     if (linked) {
         check(!AgentWinPath::resolveExisting(root, QStringLiteral("link/secret.txt"), false, &info,
                                              &problem),
-              "路径：junction 逃逸被最终路径校验拒绝");
-    } else {
-        std::printf("  SKIP  junction 夹具无法创建（%s）\n",
-                    mklink.readAllStandardError().constData());
+              "路径：拒绝经目录链接访问沙盒以外的文件");
+        check(!AgentWinPath::resolveParent(root, QStringLiteral("link/new.txt"), &info, &problem),
+              "路径：拒绝向链接所指的目录写入");
+        check(removeTestDirectoryLink(linkPath), "路径：移除链接夹具");
     }
 }

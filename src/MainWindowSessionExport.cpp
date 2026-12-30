@@ -26,9 +26,10 @@
 #include "DiagnosticExport.hpp"
 
 #include "TextMarks.hpp"
-#include "..\ui\GameLogWindow.hpp"
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\MainWindowUI.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
+#include "../ui/GameLogWindow.hpp"
+#include "../ui/InlineMessage.hpp"
+#include "../ui/MainWindowUI.hpp"
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "controllers/AgentController.hpp"
@@ -444,9 +445,18 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
 
     // QSaveFile：写不下去时**不会留下一个半截的 .bat**（那个东西双击起来的行为是随机的，
     // 而用户会以为"导出的就是用不了的"）。和写版本 json 那边同一个理由。
+#ifdef Q_OS_LINUX
+    const QByteArray bytes = script.toUtf8();
+#else
     const QByteArray bytes = script.toLocal8Bit();
+#endif
     QSaveFile file(path);
     bool written = file.open(QIODevice::WriteOnly | QIODevice::Truncate);
+#ifdef Q_OS_LINUX
+    if (written) {
+        written = file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+#endif
     if (written) {
         written = file.write(bytes) == bytes.size() && file.commit();
     }

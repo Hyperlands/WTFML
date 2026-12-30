@@ -229,7 +229,7 @@ void runLoaderInheritanceTests(const QString &sandbox) {
 
         const int cpIndex = args.indexOf(QStringLiteral("-cp"));
         const QStringList cp = cpIndex >= 0
-                                   ? args.at(cpIndex + 1).split(QLatin1Char(';'), Qt::SkipEmptyParts)
+                                   ? args.at(cpIndex + 1).split(QDir::listSeparator(), Qt::SkipEmptyParts)
                                    : QStringList();
         check(cpIndex >= 0 && cpIndex + 2 < args.size(), "U3 参数里有 -cp 和主类");
         check(cpIndex + 2 < args.size() &&
@@ -468,7 +468,7 @@ void runLoaderInheritanceTests(const QString &sandbox) {
                 QString(), childId, QStringLiteral("1"), diskMerged, s, true, 17);
             const int cpIndex = args.indexOf(QStringLiteral("-cp"));
             const QStringList cp =
-                cpIndex >= 0 ? args.at(cpIndex + 1).split(QLatin1Char(';'), Qt::SkipEmptyParts)
+                cpIndex >= 0 ? args.at(cpIndex + 1).split(QDir::listSeparator(), Qt::SkipEmptyParts)
                              : QStringList();
             check(!cp.isEmpty() &&
                       cp.first() == absoluteMcPath(InstanceFiles::jarRelativePath(childId)),
@@ -718,7 +718,7 @@ void runLoaderInheritanceTests(const QString &sandbox) {
                 return p;
             }
             p.jvmArgs = args.mid(0, cpIdx);
-            p.cp = args.at(cpIdx + 1).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+            p.cp = args.at(cpIdx + 1).split(QDir::listSeparator(), Qt::SkipEmptyParts);
             p.mainClass = args.at(cpIdx + 2);
             p.gameArgs = args.mid(cpIdx + 3);
             return p;

@@ -358,7 +358,7 @@ set(SOURCE_FILES
     # 少这一个文件链接期报的是一串 `StorageAvailability::…` 的 undefined reference。
     ${REPO_ROOT}/src/util/StorageAvailability.cpp
     ${REPO_ROOT}/src/util/StorageAvailability.hpp
-    ${REPO_ROOT}/src/util/ZipUtil.cpp
+    ${WTFML_ZIP_SOURCE}
     # 实例设置「文件管理」里的服务器列表读 servers.dat。MainWindow.cpp 直接
     # 调 NbtUtil::readServerList()。
     ${REPO_ROOT}/src/util/NbtUtil.cpp
@@ -596,6 +596,7 @@ add_executable(wtfml_server_boundary EXCLUDE_FROM_ALL ${REPO_ROOT}/tests/accepta
 target_sources(wtfml_server_boundary PRIVATE ${REPO_ROOT}/tests/acceptance/server_boundary/ui.cpp)
 target_link_libraries(wtfml_server_boundary PRIVATE wtfml_mw_runtime wtfml_core_runtime Qt6::Network)
 
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW)
     target_compile_options(wtfml_mw_runtime PRIVATE -Wa,-mbig-obj)
 endif()
@@ -610,7 +611,9 @@ endif()
 # 后面三个是 ImageDecode.cpp 要的（起 COM / SHCreateMemStream / WIC 本体），
 # 见主工程 CMakeLists.txt 里同一段。
 # advapi32 / shell32 是 FileAssociations.cpp 的注册表读写与 SHChangeNotify。
-target_link_libraries(wtfml_mw_runtime PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32)
+if(WIN32)
+    target_link_libraries(wtfml_mw_runtime PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32)
+endif()
 
 
 # Production code is shared by independently buildable test executables.
@@ -642,7 +645,10 @@ function(add_mw_module target source)
   add_library(${target}_case OBJECT ${source})
   target_link_libraries(${target}_case PRIVATE wtfml_mw_fixture)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-   target_compile_options(${target}_case PRIVATE -O0 -Wa,-mbig-obj)
+   target_compile_options(${target}_case PRIVATE -O0)
+  endif()
+  if(MINGW)
+   target_compile_options(${target}_case PRIVATE -Wa,-mbig-obj)
   endif()
   if(WTFML_COMPACT_TEST_RUNNERS)
    wtfml_compact_module(${target} ${ARGN} mw_check_modules)
@@ -688,7 +694,12 @@ add_mw_module(mw_check_non_interactive_install modules/MwNonInteractiveInstallCh
 wtfml_write_compact_entries()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  foreach(_target wtfml_mw_fixture mw_legacy_cases mw_check)
-  target_compile_options(${_target} PRIVATE -O0 -Wa,-mbig-obj)
+  target_compile_options(${_target} PRIVATE -O0)
+ endforeach()
+endif()
+if(MINGW)
+ foreach(_target wtfml_mw_fixture mw_legacy_cases mw_check)
+  target_compile_options(${_target} PRIVATE -Wa,-mbig-obj)
  endforeach()
 endif()
 

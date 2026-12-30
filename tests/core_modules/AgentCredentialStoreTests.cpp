@@ -22,7 +22,11 @@ void runAgentCredentialStoreTests() {
     check(AgentSecretStore::write(profileId, QStringLiteral("sk-test-1234567890abcdef"), &backend,
                                   &problem),
           "凭据：DPAPI 后备可写入", problem);
+#ifdef Q_OS_LINUX
+    check(backend == AgentSecretStore::Backend::LinuxKeyring, "凭据：报告 Linux 密钥环后端");
+#else
     check(backend == AgentSecretStore::Backend::DpapiFallback, "凭据：报 DPAPI 后备");
+#endif
     const AgentSecretStore::ReadResult read = AgentSecretStore::read(profileId);
     check(read.ok && read.secret == QStringLiteral("sk-test-1234567890abcdef"),
           "凭据：后备往返一致", read.problem);

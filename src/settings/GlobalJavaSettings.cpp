@@ -7,6 +7,10 @@
 #include "net/DownloadRequest.hpp"
 #include "util/RegionPolicy.hpp"
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QTemporaryDir>
+#include <QSysInfo>
+#include <QTimer>
 
 #include <QMutex>
 #include <QMutexLocker>
@@ -43,7 +47,20 @@
 #include "../util/ZipUtil.hpp"
 
 namespace {
+#ifdef Q_OS_LINUX
+constexpr auto kJavaExe = "java";
+constexpr auto kJavaBin = "bin/java";
+#else
+constexpr auto kJavaExe = "java.exe";
+constexpr auto kJavaBin = "bin/java.exe";
+#endif
+
 static constexpr const char kAddedPaths[] = "Java/AddedPaths";
+
+QString javaExecutablePath(const QString &path) {
+    if (path.isEmpty() || !QFileInfo(path).isDir()) return path;
+    return QDir(path).absoluteFilePath(QLatin1String(kJavaBin));
+}
 static constexpr const char kJavaPath[] = "Java/Path";
 static constexpr const char kXmx[] = "Java/Xmx";
 static constexpr const char kXms[] = "Java/Xms";
@@ -75,9 +92,7 @@ static constexpr int kBuiltinXmsMb = 1024;
 ///
 /// 步长和界面那两个数字框**是**一份：MainWindowUI::memoryStepMb() 也是 256（数字框里的值
 /// 必须是它的整数倍，否则用户会看到一个 3071）。
-/// NOTE: **上限不是**。自动档自己封在 12 GiB（那是个刻意的天花板：自动算出来的数不该比
-/// 用户手动能填的更激进），而界面手动档的上限是 MainWindowUI::memoryLimitMaxMb()
-/// = 65536。
+/// 启动器自行估算的目标最多 12 GiB。作者声明的整合包目标使用独立上限。
 static constexpr int kAutoXmxMinMb = 1024;
 static constexpr int kAutoXmxMaxMb = 12288;
 static constexpr int kAutoXmsMinMb = 512;
@@ -92,6 +107,23 @@ static constexpr int kPackFitMbPerMod = 10;
 /// 向下取整到步长的整数倍。
 int roundDownToStep(qint64 valueMb) {
     return static_cast<int>(valueMb / kAutoStepMb * kAutoStepMb);
+}
+
+/// 这个文件看起来像不像本平台能跑的可执行映像：Windows 看 PE 头，Linux 看 ELF 头。
+///
+/// NOTE: 上游的 PE 预检原本无条件调用，Linux 上会把每份 `bin/java` 都判成"不是映像"，
+/// 于是所有运行时都验证不过。这里按平台分派，Linux 用同一眼读 ELF 魔数。
+bool looksLikeExecutableImage(const QString &path) {
+#ifdef Q_OS_WIN
+    return GlobalJavaSettings::looksLikeWindowsExecutableImage(path);
+#else
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const QByteArray magic = file.read(5);
+    // 0x7F 'E' 'L' 'F' 之后再一个 1（32 位）或 2（64 位）。
+    return magic.size() == 5 && magic.at(0) == '\x7f' && magic.mid(1, 3) == QByteArrayLiteral("ELF") &&
+           (magic.at(4) == '\x01' || magic.at(4) == '\x02');
+#endif
 }
 
 QString normalizeJavaDownloadSource(const QString &source) {
@@ -236,21 +268,17 @@ bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr,
         return false;
     }
 
-    QString execPath = path;
-    QFileInfo info(execPath);
-    if (info.isDir()) {
-        execPath = QDir(execPath).absoluteFilePath("bin/java.exe");
-    }
+    const QString execPath = javaExecutablePath(path);
 
     if (!QFileInfo(execPath).exists()) {
         return false;
     }
 
-    // 先看一眼文件头，不是 PE 映像就别交给 Windows 去试：它在那种文件上的表现跟着机器走
-    // （本机立刻失败、CI 上挂住），而"一份坏掉的 java.exe"在玩家机器上同样存在。
+    // 先看一眼文件头，不是可执行映像就别交给系统去试：它在那种文件上的表现跟着机器走
+    // （本机立刻失败、CI 上挂住），而"一份坏掉的 java"在玩家机器上同样存在。
     // 这一眼读两小段头，比让系统去试一趟便宜，也不会把界面拖住。
-    if (!GlobalJavaSettings::looksLikeWindowsExecutableImage(execPath)) {
-        qWarning().noquote() << "不是有效的 Windows 可执行文件，不起进程：" << execPath;  // i18n-ignore
+    if (!looksLikeExecutableImage(execPath)) {
+        qWarning().noquote() << "不是有效的可执行文件，不起进程：" << execPath;  // i18n-ignore
         return false;
     }
 
@@ -350,7 +378,7 @@ QString findJavaInEnvironment(int requiredMajor = -1) {
         if (home.isEmpty()) {
             continue;
         }
-        const QString candidate = QDir(home).absoluteFilePath("bin/java.exe");
+        const QString candidate = QDir(home).absoluteFilePath(QLatin1String(kJavaBin));
         if (javaMatchesMajor(candidate, requiredMajor)) {
             return candidate;
         }
@@ -366,8 +394,12 @@ QString findJavaInEnvironment(int requiredMajor = -1) {
  * 而在 findJavaInRoots() 里按 canonical path 去重。
  */
 QStringList commonJavaRoots() {
+#ifdef Q_OS_LINUX
+    return {QStringLiteral("/usr/lib/jvm"), QStringLiteral("/usr/local/lib/jvm")};
+#else
     return {qEnvironmentVariable("ProgramFiles"), qEnvironmentVariable("ProgramFiles(x86)"),
             qEnvironmentVariable("ProgramW6432")};
+#endif
 }
 
 /**
@@ -399,7 +431,7 @@ QStringList javaPathsInRuntimeDir(const QString &root) {
     QDir dir(root);
     QStringList paths;
     for (const QString &subdir : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        paths.append(dir.absoluteFilePath(subdir + QStringLiteral("/bin/java.exe")));
+        paths.append(dir.absoluteFilePath(subdir + QLatin1Char('/') + QLatin1String(kJavaBin)));
     }
     return paths;
 }
@@ -500,7 +532,11 @@ QMap<QString, VanillaRuntime> scanVanillaRuntimeComponents() {
         return components;
     }
 
+    #ifdef Q_OS_LINUX
+    QDir runtimeRoot(QDir::home().absoluteFilePath(".minecraft/runtime"));
+#else
     QDir runtimeRoot(QDir(appData).absoluteFilePath(".minecraft/runtime"));
+#endif
     if (!runtimeRoot.exists()) {
         return components;
     }
@@ -509,16 +545,22 @@ QMap<QString, VanillaRuntime> scanVanillaRuntimeComponents() {
     // 留在表里还要调用方自己再过滤一遍。
     const QStringList subdirs = runtimeRoot.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString &subdir : subdirs) {
-        const QString exe =
-            QDir(runtimeRoot.absoluteFilePath(subdir)).absoluteFilePath("bin/java.exe");
-        const int majorVersion = GlobalJavaSettings::probeJavaMajorVersion(exe);
-        if (majorVersion > 0) {
-            components[subdir] = VanillaRuntime{exe, majorVersion};
+        const QDir component(runtimeRoot.absoluteFilePath(subdir));
+        QString exe = component.absoluteFilePath(QLatin1String(kJavaBin));
+#ifdef Q_OS_LINUX
+        if (!QFileInfo::exists(exe)) {
+            exe = component.absoluteFilePath(QStringLiteral("linux/") + subdir +
+                                             QLatin1Char('/') + QLatin1String(kJavaBin));
         }
+#endif
+        const int majorVersion = GlobalJavaSettings::probeJavaMajorVersion(exe);
+        if (majorVersion > 0) components[subdir] = VanillaRuntime{exe, majorVersion};
     }
     return components;
 }
 
+// Linux 移植：以下查找与压平只用于 Windows 的 zip 运行时，Linux 走 installLinuxRuntime。
+#ifndef Q_OS_LINUX
 QString findExtractedJava(const QString &rootDir) {
     QDirIterator it(rootDir, QStringList() << "java.exe", QDir::Files,
                     QDirIterator::Subdirectories);
@@ -581,6 +623,8 @@ bool flattenSingleRootDir(const QString &dir) {
     }
     return QDir().rmdir(onlyChild.absolutePath());
 }
+
+#endif
 
 QString userAgent() {
     const QString version = QCoreApplication::applicationVersion();
@@ -662,7 +706,14 @@ bool downloadFileToLocal(const QUrl &url, const QString &destinationPath,
         }
     });
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    loop.exec();
+    QTimer cancelCheck;
+    if (cancel != nullptr) {
+        QObject::connect(&cancelCheck, &QTimer::timeout, &loop, [&] {
+            if (cancelRequested(cancel) && !reply->isFinished()) reply->abort();
+        });
+        cancelCheck.start(100);
+    }
+    if (!reply->isFinished()) loop.exec();
 
     // 取消只查一次这一位：`abort()` 之后 finished 会带着 OperationCanceledError 回来，
     // 下面那条 `reply->error() != NoError` 分不出"用户取消"和"网络断了" —— 账本那边
@@ -671,7 +722,7 @@ bool downloadFileToLocal(const QUrl &url, const QString &destinationPath,
 
     // finished 前通常已经发过最后一次 readyRead；仍然把尾部读尽，避免依赖信号时序。
     // 已取消的那一份不再往盘上写（尾部也属于"半截文件"）。
-    if (!cancelled) {
+    if (!cancelled && reply->error() == QNetworkReply::NoError) {
         const QByteArray tail = reply->readAll();
         if (!tail.isEmpty() && file.write(tail) != tail.size()) {
             writeFailed = true;
@@ -713,6 +764,73 @@ bool downloadFileToLocal(const QUrl &url, const QString &destinationPath,
  * 解压成功但没找到 java.exe 的会继续试下一个 URL，全都如此就返回 false。
  */
 namespace {
+#ifdef Q_OS_LINUX
+// Linux 发行包使用 tar.gz，执行位与库链接由 tar 按归档恢复。
+bool installLinuxRuntime(const QUrl &url, const QByteArray &checksum, int major, QString *javaPathOut,
+                         const std::function<void(qint64, qint64)> &progress,
+                         const std::atomic_bool *cancel) {
+    const QString base = AppPaths::javaDir();
+    const QString target = AppPaths::javaVersionDir(major);
+    const QString tar = QStandardPaths::findExecutable(QStringLiteral("tar"));
+    if (url.scheme() != QLatin1String("https") || checksum.size() != 32 || tar.isEmpty() ||
+        cancelRequested(cancel) || !WriteDirectoryGuard::acquire(target) || !QDir().mkpath(base)) {
+        return false;
+    }
+    const QString existingJava = QDir(target).filePath(QLatin1String(kJavaBin));
+    if (javaMatchesMajor(existingJava, major)) {
+        if (javaPathOut) *javaPathOut = existingJava;
+        return true;
+    }
+    QTemporaryDir stage(QDir(base).filePath(QStringLiteral(".wtfml-java-XXXXXX")));
+    if (!stage.isValid()) return false;
+    const QString tarball = stage.filePath(QStringLiteral("runtime.tar.gz"));
+    const QString runtime = stage.filePath(QStringLiteral("runtime"));
+    if (!downloadFileToLocal(url, tarball, progress, cancel) || !QDir().mkdir(runtime)) return false;
+
+    if (progress) progress(0, 0);
+    {
+        QFile input(tarball);
+        if (!input.open(QIODevice::ReadOnly)) return false;
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        while (!input.atEnd() && !cancelRequested(cancel)) {
+            const QByteArray chunk = input.read(1024 * 1024);
+            if (chunk.isEmpty()) return false;
+            hash.addData(chunk);
+        }
+        if (cancelRequested(cancel) || hash.result() != checksum) {
+            if (!cancelRequested(cancel)) qWarning() << "Java runtime SHA-256 check failed";
+            return false;
+        }
+    }
+    QProcess extract;
+    extract.start(tar, {QStringLiteral("-xzf"), tarball, QStringLiteral("-C"), runtime,
+                        QStringLiteral("--strip-components=1"), QStringLiteral("--no-same-owner"),
+                        QStringLiteral("--no-same-permissions")});
+    QElapsedTimer deadline;
+    deadline.start();
+    while (!extract.waitForFinished(100) && extract.state() != QProcess::NotRunning) {
+        if (cancelRequested(cancel) || deadline.elapsed() >= 120000) {
+            extract.kill();
+            extract.waitForFinished();
+            return false;
+        }
+    }
+    if (extract.error() == QProcess::FailedToStart || extract.exitStatus() != QProcess::NormalExit ||
+        extract.exitCode() != 0) {
+        qWarning().noquote() << "Java runtime extraction failed:" << extract.readAllStandardError().trimmed();
+        return false;
+    }
+    const QString executable = QDir(runtime).filePath(QLatin1String(kJavaBin));
+    if (cancelRequested(cancel) || !javaMatchesMajor(executable, major)) return false;
+
+    // 已有目录可能包含用户安装的 Java；改用独立目录发布这一份。
+    const QString destination = QFileInfo::exists(target) || QFileInfo(target).isSymLink()
+        ? target + QLatin1Char('-') + QFileInfo(stage.path()).fileName().last(6) : target;
+    if (cancelRequested(cancel) || !QDir().rename(runtime, destination)) return false;
+    if (javaPathOut) *javaPathOut = QDir(destination).filePath(QLatin1String(kJavaBin));
+    return true;
+}
+#else
 QByteArray fetchSmallText(const QUrl &url);
 
 QString checksumFromText(const QByteArray &body) {
@@ -880,6 +998,7 @@ QByteArray fetchSmallText(const QUrl &url) {
 
 /// 清华 TUNA 的 Adoptium 镜像：列目录挑最新那个 `OpenJDK<major>U-jdk_x64_windows_hotspot_*.zip`。
 /// 国内网络通常只有镜像能通（Adoptium API 和 GitHub release 都可能被掐）。
+// Linux 移植：镜像目录与文件名筛选固定为 Windows x64 压缩包。
 QUrl tunaJdkUrl(int major) {
     if (RegionPolicy::restricted()) return {};
     const QString base = QStringLiteral("https://mirrors.tuna.tsinghua.edu.cn/Adoptium/%1/jdk/x64/windows/").arg(major);
@@ -906,6 +1025,7 @@ QUrl tunaJdkUrl(int major) {
     return QUrl(base + best);
 }
 
+// Linux 移植：这些 Microsoft OpenJDK 下载地址只提供 Windows x64 版本。
 QUrl microsoftJdkUrl(int major) {
     if (major == 25) return QUrl(QStringLiteral("https://aka.ms/download-jdk/microsoft-jdk-25-windows-x64.zip"));
     if (major == 21) return QUrl(QStringLiteral("https://aka.ms/download-jdk/microsoft-jdk-21-windows-x64.zip"));
@@ -933,7 +1053,6 @@ bool downloadMicrosoftRuntime(int major, QString *javaPathOut,
     return installZipRuntime(url, AppPaths::javaVersionDir(major), major, javaPathOut, progress,
                              cancel);
 }
-
 /// Azul Zulu：Metadata API 返回最新稳定 JDK 包，挑一个不带 CRaC/JavaFX 的常规包。
 QUrl zuluJdkUrl(int major, QString *sha256Out) {
     const QUrl api(QStringLiteral("https://api.azul.com/metadata/v1/zulu/packages/?java_version=%1&os=windows&arch=x64&archive_type=zip&java_package_type=jdk&javafx_bundled=false&release_status=ga&availability_types=CA&page_size=50").arg(major));
@@ -1015,7 +1134,10 @@ QUrl graalEnterpriseUrl(int major) {
     if (major != 17 && major != 21 && major != 25) return {};
     return QUrl(QStringLiteral("https://download.oracle.com/graalvm/%1/latest/graalvm-jdk-%1_windows-x64_bin.zip").arg(major));
 }
+#endif  // 以上几档下载源都是 Windows x64 的 zip 包
 }  // namespace
+#ifndef Q_OS_LINUX
+// 按 Minecraft component 选择的供应商包目前固定为 Windows 运行时。
 bool downloadJavaRuntime(const QString &destinationDir, const QString &component,
                          QString *javaPathOut,
                          const std::function<void(qint64 done, qint64 total)> &progress = {},
@@ -1086,6 +1208,7 @@ bool downloadJavaRuntime(const QString &destinationDir, const QString &component
     }
     return false;
 }
+#endif
 }  // namespace
 
 /**
@@ -1299,6 +1422,7 @@ QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int req
         if (key.isEmpty()) {
             key = info.absoluteFilePath();
         }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         key = key.toCaseFolded();
 #endif
@@ -1345,7 +1469,7 @@ QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int req
             return giveUpOverBudget();
         }
         // 根目录自己也看一眼（旧实现按文件枚举时，根下的散文件同样会被交出来）。
-        const QString atRoot = QDir(root).absoluteFilePath(QStringLiteral("java.exe"));
+        const QString atRoot = QDir(root).absoluteFilePath(QLatin1String(kJavaExe));
         ++counters.directories;
         if (QFileInfo::exists(atRoot) && accepts(atRoot)) {
             found = atRoot;
@@ -1363,7 +1487,7 @@ QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int req
             }
             const QString dir = it.next();
             ++counters.directories;
-            const QString candidate = QDir(dir).absoluteFilePath(QStringLiteral("java.exe"));
+            const QString candidate = QDir(dir).absoluteFilePath(QLatin1String(kJavaExe));
             if (!QFileInfo::exists(candidate)) {
                 continue;
             }
@@ -1385,9 +1509,9 @@ QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int req
     snapshot(clock.elapsed());
     if (options.collect) return {};
     if (found.isEmpty()) {
-        qDebug() << "扫描 Program Files 找 Java 结束：没找到（" << statsText() << "）";  // i18n-ignore
+        qDebug() << "扫描常见安装目录找 Java 结束：没找到（" << statsText() << "）";  // i18n-ignore
     } else {
-        qDebug() << "扫描 Program Files 找 Java 命中：" << found << "（" << statsText() << "）";  // i18n-ignore
+        qDebug() << "扫描常见安装目录找 Java 命中：" << found << "（" << statsText() << "）";  // i18n-ignore
     }
     return found;
 }
@@ -1428,7 +1552,7 @@ QStringList GlobalJavaSettings::javaExecutablesInRoots(const QStringList &rootDi
         const int depth = pending.at(i).second;
         const QDir current(dir);
         ++visited;
-        const QString candidate = current.absoluteFilePath(QStringLiteral("java.exe"));
+        const QString candidate = current.absoluteFilePath(QLatin1String(kJavaExe));
         if (QFileInfo::exists(candidate)) {
             QString key = QFileInfo(candidate).canonicalFilePath();
             if (key.isEmpty()) key = QFileInfo(candidate).absoluteFilePath();
@@ -1812,7 +1936,18 @@ int GlobalJavaSettings::majorVersionFromReleaseFile(const QString &releaseText) 
 }
 
 QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions() {
-    return scanLocalJavaVersions(AppPaths::javaDir());
+    QMap<int, QString> versions = scanLocalJavaVersions(AppPaths::javaDir());
+    // 升级前自管 Java 在游戏目录的 java/ 下；新版本统一到启动器目录后仍要能发现旧运行时。
+    for (const QString &legacy : AppPaths::legacyJavaDirs()) {
+        if (legacy == AppPaths::javaDir()) continue;
+        for (const QString &javaExe : javaPathsInRuntimeDir(legacy)) {
+            const int majorVersion = probeJavaMajorVersion(javaExe);
+            if (majorVersion > 0 && !versions.contains(majorVersion)) {
+                versions.insert(majorVersion, javaExe);
+            }
+        }
+    }
+    return versions;
 }
 
 QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions(const QString &javaDir) {
@@ -1856,7 +1991,7 @@ QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions(const QString &java
     }
     for (const char *variable : {"JAVA_HOME", "JDK_HOME"}) {
         const QString home = qEnvironmentVariable(variable);
-        if (!home.isEmpty()) addCandidate(QDir(home).absoluteFilePath(QStringLiteral("bin/java.exe")));
+        if (!home.isEmpty()) addCandidate(QDir(home).absoluteFilePath(QLatin1String(kJavaBin)));
     }
     addCandidate(QStandardPaths::findExecutable(QStringLiteral("java")));
     return versions;
@@ -1869,7 +2004,7 @@ QStringList GlobalJavaSettings::addedJavaPaths() {
 bool GlobalJavaSettings::setJavaRegistered(const QString &absolutePath, bool registered) {
     const QString path = QDir::cleanPath(QDir::fromNativeSeparators(absolutePath));
     if (!QDir::isAbsolutePath(path) || QFileInfo(path).fileName().compare(
-            QStringLiteral("java.exe"), Qt::CaseInsensitive) != 0) return false;
+            QLatin1String(kJavaExe), Qt::CaseInsensitive) != 0) return false;
     return SettingsSyncRetry::write([&](QSettings &settings) {
         const QString key = QLatin1String(kAddedPaths);
         QStringList paths = settings.value(key).toStringList();
@@ -1921,6 +2056,7 @@ QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString 
         const QFileInfo file(path);
         QString key = file.canonicalFilePath();
         if (key.isEmpty()) return;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         key = key.toCaseFolded();
 #endif
@@ -1932,12 +2068,18 @@ QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString 
     // 先收录用户登记的路径，避免它被同一文件的别名盖掉而无法移除。
     for (const QString &path : addedJavaPaths()) add(path);
     for (const QString &path : javaPathsInRuntimeDir(javaDir)) add(path);
+    if (javaDir == AppPaths::javaDir()) {
+        for (const QString &legacy : AppPaths::legacyJavaDirs()) {
+            if (legacy == javaDir) continue;
+            for (const QString &path : javaPathsInRuntimeDir(legacy)) add(path);
+        }
+    }
     const auto vanilla = scanVanillaRuntimeComponents();
     for (const VanillaRuntime &runtime : vanilla) add(runtime.exe, runtime.majorVersion);
     for (const QString &path : javaExecutablesInRoots(externalJavaScanRoots())) add(path);
     for (const char *variable : {"JAVA_HOME", "JDK_HOME"}) {
         const QString home = qEnvironmentVariable(variable);
-        if (!home.isEmpty()) add(QDir(home).absoluteFilePath(QStringLiteral("bin/java.exe")));
+        if (!home.isEmpty()) add(QDir(home).absoluteFilePath(QLatin1String(kJavaBin)));
     }
     add(QStandardPaths::findExecutable(QStringLiteral("java")));
     for (const QString &path : commonJavaPaths(refresh)) add(path);
@@ -1961,9 +2103,10 @@ QString GlobalJavaSettings::pickMinimalJavaAtLeast(int requiredMajor,
 bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &configuredPath,
                                           QString *javaPathOut, QString *reasonOut) {
     const int minimumMajor = qMax(1, requiredMajor);
-    const int configuredMajor = probeJavaMajorVersion(configuredPath);
+    const QString configuredExecutable = javaExecutablePath(configuredPath);
+    const int configuredMajor = probeJavaMajorVersion(configuredExecutable);
     if (configuredMajor >= minimumMajor) {
-        if (javaPathOut != nullptr) *javaPathOut = configuredPath;
+        if (javaPathOut != nullptr) *javaPathOut = configuredExecutable;
         return true;
     }
 
@@ -1978,10 +2121,15 @@ bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &conf
     for (const char *var : {"JAVA_HOME", "JDK_HOME"}) {
         const QString home = qEnvironmentVariable(var);
         if (!home.isEmpty()) {
-            addCandidate(QDir(home).absoluteFilePath(QStringLiteral("bin/java.exe")));
+            addCandidate(QDir(home).absoluteFilePath(QLatin1String(kJavaBin)));
         }
     }
 
+#ifdef Q_OS_LINUX
+    for (const QString &root : commonJavaRoots()) {
+        for (const QString &path : javaPathsInRuntimeDir(root)) addCandidate(path);
+    }
+#endif
     const QString picked = pickMinimalJavaAtLeast(minimumMajor, candidates);
     if (picked.isEmpty()) {
         int highest = 0;
@@ -2051,6 +2199,7 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
     const std::function<void(qint64 done, qint64 total)> &progress,
     const std::atomic_bool *cancel) {
     if (cancelRequested(cancel)) return false;
+#ifndef Q_OS_LINUX
     // 先试清华 TUNA 镜像：国内网络里 Adoptium API 也许能通，但 GitHub release 的下载
     // 十有八九被掐（`Connection closed`）；镜像里是同一批 Temurin 资产。
     if (const QUrl mirror = tunaJdkUrl(majorVersion); mirror.isValid()) {
@@ -2061,11 +2210,18 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
         }
         if (cancelRequested(cancel)) return false;
     }
+#endif
     qDebug() << "Starting Java download from Adoptium for version:" << majorVersion;
 
     // Use Adoptium API to download Java
+#ifdef Q_OS_LINUX
+    if (QSysInfo::currentCpuArchitecture() != QLatin1String("x86_64")) return false;
+    const QString apiUrl = QStringLiteral("https://api.adoptium.net/v3/assets/latest/%1/hotspot?os=linux&architecture=x64")
+                               .arg(majorVersion);
+#else
     const QString apiUrl =
         QString("https://api.adoptium.net/v3/assets/latest/%1/hotspot").arg(majorVersion);
+#endif
     qDebug() << "Fetching from Adoptium API:" << apiUrl;
 
     QNetworkAccessManager manager;
@@ -2093,9 +2249,56 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
                 }
                 loop.quit();
             });
-        loop.exec();
+        QTimer cancelCheck;
+        if (cancel != nullptr) {
+            QObject::connect(&cancelCheck, &QTimer::timeout, &loop, [&] {
+                if (cancelRequested(cancel)) loop.quit();
+            });
+            cancelCheck.start(100);
+        }
+        if (!cancelRequested(cancel)) loop.exec();
     }
+    if (cancelRequested(cancel)) return false;
 
+#ifdef Q_OS_LINUX
+    if (!problem.isEmpty()) {
+        qWarning().noquote() << "Adoptium metadata request failed:" << problem;
+        return false;
+    }
+    QJsonObject jdk;
+    QJsonObject jre;
+    const QJsonArray assets = QJsonDocument::fromJson(body).array();
+    for (const QJsonValue &item : assets) {
+        const QJsonObject binary = item.toObject().value(QStringLiteral("binary")).toObject();
+        if (binary.value(QStringLiteral("os")).toString() != QLatin1String("linux") ||
+            binary.value(QStringLiteral("architecture")).toString() != QLatin1String("x64")) continue;
+        const QJsonObject package = binary.value(QStringLiteral("package")).toObject();
+        const auto kind = binary.value(QStringLiteral("image_type")).toString();
+        if (kind == QLatin1String("jre") && jre.isEmpty()) jre = package;
+        if (kind == QLatin1String("jdk") && jdk.isEmpty()) jdk = package;
+    }
+    for (const auto &package : {jre, jdk}) {
+        const QUrl url(package.value(QStringLiteral("link")).toString());
+        const QString checksum = package.value(QStringLiteral("checksum")).toString();
+        static const QRegularExpression sha256(QStringLiteral("^[0-9A-Fa-f]{64}$"));
+        if (!url.path().endsWith(QLatin1String(".tar.gz")) || !sha256.match(checksum).hasMatch()) continue;
+        const QByteArray sha = QByteArray::fromHex(checksum.toLatin1());
+        static const QRegularExpression archiveName(QStringLiteral("^OpenJDK[0-9]+U-(jre|jdk)_x64_linux_hotspot_[A-Za-z0-9._-]+\\.tar\\.gz$"));
+        const auto name = url.fileName();
+        const auto match = archiveName.match(name);
+        if (match.hasMatch()) {
+            const QUrl mirror(QStringLiteral("https://mirrors.tuna.tsinghua.edu.cn/Adoptium/%1/%2/x64/linux/%3")
+                                  .arg(QString::number(majorVersion), match.captured(1), name));
+            qInfo() << "Downloading Linux Java runtime" << majorVersion << mirror;
+            if (installLinuxRuntime(mirror, sha, majorVersion, javaPathOut, progress, cancel)) return true;
+        }
+        if (cancelRequested(cancel)) return false;
+        qInfo() << "Downloading Linux Java runtime" << majorVersion << url;
+        if (installLinuxRuntime(url, sha, majorVersion, javaPathOut, progress, cancel)) return true;
+        if (cancelRequested(cancel)) return false;
+    }
+    return false;
+#else
     if (!problem.isEmpty()) {
         qDebug() << "Network error fetching from Adoptium API:" << problem;
         if (cancelRequested(cancel)) return false;
@@ -2127,6 +2330,7 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
         QString arch = binary["architecture"].toString();
         QString imageType = binary["image_type"].toString();
 
+        // Linux 移植：Adoptium 的二进制筛选固定为 Windows x64，平台与架构需要随宿主切换。
         if (os == "windows" && arch == "x64") {
             QJsonObject package = binary["package"].toObject();
             const QString link = package["link"].toString();
@@ -2163,6 +2367,7 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
     if (cancelRequested(cancel)) return false;
     qDebug() << "Adoptium ZIP install failed, trying Microsoft OpenJDK";
     return downloadMicrosoftRuntime(majorVersion, javaPathOut, progress, cancel);
+#endif
 }
 
 bool GlobalJavaSettings::downloadJavaRuntimeFrom(
@@ -2171,9 +2376,15 @@ bool GlobalJavaSettings::downloadJavaRuntimeFrom(
     const std::atomic_bool *cancel) {
     if (cancelRequested(cancel) || majorVersion <= 0) return false;
     const QString normalized = normalizeJavaDownloadSource(source);
-    if (normalized == QLatin1String("adoptium")) {
-        return downloadJavaFromMojang(majorVersion, javaPathOut, progress, cancel);
+    // Linux 版只从 Adoptium 取 x64 tar.gz：Zulu / GraalVM / Microsoft 那几档都是 Windows
+    // 的 zip 包，`installZipRuntime()` 在 Linux 上不参与编译，这里退回 Adoptium。
+#ifdef Q_OS_LINUX
+    if (normalized != QLatin1String("adoptium")) {
+        qWarning() << "Java download source" << normalized
+                   << "is not available on Linux; falling back to Adoptium";
     }
+    return downloadJavaFromMojang(majorVersion, javaPathOut, progress, cancel);
+#else
     if (normalized == QLatin1String("graalvm-ce") || normalized == QLatin1String("graalvm-ee")) {
         if (majorVersion != 17 && majorVersion != 21 && majorVersion != 25) {
             qWarning() << "Java" << majorVersion << "is not provided by" << normalized;
@@ -2196,6 +2407,7 @@ bool GlobalJavaSettings::downloadJavaRuntimeFrom(
     if (cancelRequested(cancel)) return false;
     return installZipRuntime(url, AppPaths::javaVersionDir(majorVersion), majorVersion, javaPathOut,
                              progress, cancel, checksum);
+#endif
 }
 /**
  * @brief Ensures the correct Java version is available for the specified Minecraft version.
@@ -2251,6 +2463,7 @@ bool GlobalJavaSettings::ensureJavaForVersion(
     qDebug() << "Ensuring Java for version:" << majorVersion << "component:" << component;
 
     // First, check if we already have the correct version configured
+    io.javaPath = javaExecutablePath(io.javaPath);
     if (!io.javaPath.isEmpty()) {
         // 用户在「Java 版本不符」那个框里点了「仍使用此 Java 启动」：他要的就是这条路径。
         // 判在 javaMatchesMajor() **之前**是有意的 —— 那个函数总是冷启一个 JVM，而这里
@@ -2320,6 +2533,7 @@ bool GlobalJavaSettings::ensureJavaForVersion(
                         .arg(majorVersion));
     }
 
+#ifndef Q_OS_LINUX
     // 按 version.json 声明的 component 下载对应运行时
     if (!component.isEmpty()) {
         qDebug() << "Downloading runtime component" << component << "for Java" << majorVersion;
@@ -2336,6 +2550,8 @@ bool GlobalJavaSettings::ensureJavaForVersion(
         }
         qDebug() << "Component" << component << "did not provide a matching Java, falling back";
     }
+
+#endif
 
     // Download from Adoptium as a last resort
     qDebug() << "No matching Java found, downloading version" << majorVersion << "from Adoptium...";

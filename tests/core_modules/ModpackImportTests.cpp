@@ -664,19 +664,15 @@ void runModpackImportTests(const QString &sandbox) {
         writeFileAt(src + "/README.txt", "不该被解出来");
 
         const QString archive = work + "/pack.zip";
-        const QString script =
-            QStringLiteral("$ProgressPreference='SilentlyContinue'; Compress-Archive -Path %1 -DestinationPath %2 -Force")
-                .arg(QStringLiteral("'") + QDir::toNativeSeparators(src) + QStringLiteral("\\*'"),
-                     QStringLiteral("'") + QDir::toNativeSeparators(archive) + QStringLiteral("'"));
-        QProcess ps;
-        ps.start(PowerShell::executable(),
-                 {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
-                  QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
-                  QStringLiteral("-Command"), script});
-        const bool compressed = ps.waitForFinished(180000) &&
-                                ps.exitStatus() == QProcess::NormalExit && ps.exitCode() == 0;
-        check(compressed, "V5 造出一个测试用的压缩包（Compress-Archive）",
-              QString::fromLocal8Bit(ps.readAllStandardError()).trimmed().left(200));
+        const bool compressed = makeFakeJar(archive, {
+            {QStringLiteral("overrides/config/a.txt"), QByteArray("来自 overrides")},
+            {QStringLiteral("client-overrides/config/a.txt"), QByteArray("来自 client-overrides")},
+            {QStringLiteral("overrides/config/b.txt"), QByteArray("只在 overrides 里")},
+            {QStringLiteral("overrides/mods/x.jar"), QByteArray("假的 mod")},
+            {QStringLiteral("modrinth.index.json"), QByteArray("{}")},
+            {QStringLiteral("README.txt"), QByteArray("不该被解出来")},
+        });
+        check(compressed, "V5 造出一个测试用的压缩包");
         if (!compressed) {
             QDir(work).removeRecursively();
             return;
@@ -762,38 +758,9 @@ void runModpackImportTests(const QString &sandbox) {
 
         const auto buildArchive = [&](const QString &archive,
                                       const QList<QPair<QString, QString>> &entries) {
-            // 条目名/正文**只能**自己包单引号：`psQuoted()` 会顺手 toNativeSeparators，
-            // 那会把条目名里的 `/` 全折成 `\` —— 造出来的就不再是我们要测的那个包了。
-            const auto psq = [](const QString &text) {
-                return QStringLiteral("'") + text + QStringLiteral("'");
-            };
-            QStringList lines;
-            lines << QStringLiteral("$ErrorActionPreference='Stop'")
-                  << QStringLiteral("Add-Type -AssemblyName System.IO.Compression.FileSystem")
-                  << QStringLiteral("$z=[System.IO.Compression.ZipFile]::Open(%1,'Create')")
-                         .arg(psQuoted(archive))
-                  << QStringLiteral("try{");
-            for (const QPair<QString, QString> &entry : entries) {
-                if (entry.second.isEmpty()) {
-                    // 空目录条目：名字以 `/` 结尾（zip 里合法，而且真有工具这么写）。
-                    lines << QStringLiteral("  $z.CreateEntry(%1)").arg(psq(entry.first));
-                } else {
-                    lines << QStringLiteral("  $e=$z.CreateEntry(%1)").arg(psq(entry.first))
-                          << QStringLiteral("  $s=$e.Open()")
-                          << QStringLiteral("  $b=[System.Text.Encoding]::UTF8.GetBytes(%1)")
-                                 .arg(psq(entry.second))
-                          << QStringLiteral("  $s.Write($b,0,$b.Length)")
-                          << QStringLiteral("  $s.Close()");
-                }
-            }
-            lines << QStringLiteral("} finally { $z.Dispose() }");
-            QProcess ps;
-            ps.start(PowerShell::executable(),
-                     {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
-                      QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
-                      QStringLiteral("-Command"), lines.join(QLatin1Char('\n'))});
-            return ps.waitForFinished(180000) && ps.exitStatus() == QProcess::NormalExit &&
-                   ps.exitCode() == 0;
+            QMap<QString, QByteArray> files;
+            for (const auto &[name, content] : entries) files.insert(name, content.toUtf8());
+            return makeFakeJar(archive, files);
         };
 
         const QString respack = work + "/respack.zip";
@@ -991,37 +958,14 @@ void runModpackImportTests(const QString &sandbox) {
         const QString driveRootEscape = QDir::rootPath() + QStringLiteral("abs.txt");
         const bool driveRootEscapeExisted = QFile::exists(driveRootEscape);
 
-        const QString script =
-            QStringLiteral("$ErrorActionPreference='Stop'\n"
-                           "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
-                           "$zip=[System.IO.Compression.ZipFile]::Open(%1,'Create')\n"
-                           "try{\n"
-                           "  $items=@(\n"
-                           "    @{n='ok.txt';c='正常条目'},\n"
-                           "    @{n='sub\\ok2.txt';c='反斜杠条目'},\n"
-                           "    @{n='../evil.txt';c='翻上去'},\n"
-                           "    @{n='/abs.txt';c='斜杠开头的绝对路径'},\n"
-                           "    @{n=%2;c='带盘符的绝对路径'},\n"
-                           "    @{n='META-INF/MANIFEST.MF';c='签名文件'}\n"
-                           "  )\n"
-                           "  foreach($it in $items){\n"
-                           "    $e=$zip.CreateEntry($it.n)\n"
-                           "    $w=New-Object System.IO.StreamWriter($e.Open())\n"
-                           "    $w.Write($it.c)\n"
-                           "    $w.Dispose()\n"
-                           "  }\n"
-                           "} finally { $zip.Dispose() }\n")
-                .arg(psQuoted(archive),
-                     QStringLiteral("'") + escapeTarget + QStringLiteral("'"));
-        QProcess ps;
-        ps.start(PowerShell::executable(),
-                 {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
-                  QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
-                  QStringLiteral("-Command"), script});
-        const bool madeZip = ps.waitForFinished(180000) &&
-                             ps.exitStatus() == QProcess::NormalExit && ps.exitCode() == 0;
-        check(madeZip, "V5c 造出一个带恶意条目名的压缩包（ZipArchive::Create 才造得出）",
-              QString::fromLocal8Bit(ps.readAllStandardError()).trimmed().left(200));
+        const bool madeZip = makeFakeJar(archive,
+            {{QStringLiteral("ok.txt"), QByteArrayLiteral("正常条目")},
+             {QStringLiteral("sub\\ok2.txt"), QByteArrayLiteral("反斜杠条目")},
+             {QStringLiteral("../evil.txt"), QByteArrayLiteral("翻上去")},
+             {QStringLiteral("/abs.txt"), QByteArrayLiteral("斜杠开头的绝对路径")},
+             {escapeTarget, QByteArrayLiteral("带盘符的绝对路径")},
+             {QStringLiteral("META-INF/MANIFEST.MF"), QByteArrayLiteral("签名文件")}});
+        check(madeZip, "V5c 造出测试路径边界的压缩包");
         if (!madeZip) {
             QDir(work).removeRecursively();
             return;

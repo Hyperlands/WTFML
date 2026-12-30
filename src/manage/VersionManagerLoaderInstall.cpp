@@ -1049,11 +1049,13 @@ bool VersionManager::switchInstallerSource() {
 }
 
 void VersionManager::runInstaller() {
+    // Linux 移植：OptiFine 的隔离依赖 Windows 对 APPDATA 的处理。Linux 保留拒绝路径，直到建立等效的隔离目录。
     const bool optifine = m_loaderInstall.kind == LoaderKind::OptiFine;
 
 // NOTE: OptiFine 靠换 APPDATA 指向隔离工作区，这一招**只在 Windows 上成立**。安装器按
 // os.name 分支算游戏目录：Windows 走 `%APPDATA%/.minecraft`，Linux 走 `user.home/.minecraft`
 // —— 后者改环境变量改不动，它会跑到用户真实的 ~/.minecraft 里动手。那种平台上宁可不装。
+// Linux 移植：此处明确区分 Windows 和其他平台，移植时核对非 Windows 的行为及回退。
 #ifndef Q_OS_WIN
     if (optifine) {
         failLoaderInstall(tr("OptiFine 的安装器需要 Windows 的 APPDATA 目录，当前平台暂不支持此安装方式。"));
@@ -1429,6 +1431,7 @@ void VersionManager::writeLegacyProfile(const QJsonObject &parentJson) {
 }
 
 void VersionManager::startInstallerProcess() {
+    // Linux 移植：OptiFine 的隔离依赖 Windows 对 APPDATA 的处理。Linux 保留拒绝路径，直到建立等效的隔离目录。
     const bool optifine = m_loaderInstall.kind == LoaderKind::OptiFine;
 
     QString workError;

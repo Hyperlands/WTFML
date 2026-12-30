@@ -112,7 +112,7 @@ enum class QuoteScript { Latin, Han, Kana };
 /// 三类文字各自的 family 列表（第一档是主字体，后面是回退）。
 /// - 拉丁：Dancing Script（品牌手写体）；
 /// - 汉字无假名：文楷 Light（和主页大标题同一支）；
-/// - 含假名：Windows 自带的日文字体（Yu Mincho → Yu Gothic UI → Meiryo UI）。
+/// - 含假名：平台日文字体，Linux 优先 Noto CJK JP，Windows 优先 Yu Mincho。
 ///   **文楷没有假名**：实测 assets/fonts 那两支文楷的 cmap 只有 3911 个码点，
 ///   0x3040–0x30FF（平假名 / 片假名 / 长音符「ー」）一个都没有，连「々」也没有；
 ///   把文楷排在前面只会让日文句子里汉字用文楷、假名落回系统字，一行两种字形。

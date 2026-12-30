@@ -44,57 +44,60 @@
 #include "operations/InstanceUpgrade.hpp"
 #include "operations/LauncherCacheJanitor.hpp"
 
-#include "..\ui\Animations.hpp"  // 换游戏文件夹时那一栏淡一下
-#include "..\ui\ConfigFileEditorPage.hpp"
-#include "..\ui\ConfigFileText.hpp"
-#include "..\ui\GroupDialog.hpp"
-#include "..\ui\InstanceGroupDelegate.hpp"
-#include "..\ui\InstanceFilesPage.hpp"
-#include "..\ui\InstanceSettingsDialog.hpp"
-#include "..\ui\IntegrityReportPage.hpp"  // 完整性检查报告页
-#include "..\ui\JavaMismatchDialog.hpp"
-#include "..\ui\JavaManageDialog.hpp"
-#include "..\ui\AccountSkinDialog.hpp"
-#include "..\ui\ResourceDetailPage.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
+#include "../ui/Animations.hpp"  // 换游戏文件夹时那一栏淡一下
+#include "../ui/ConfigFileEditorPage.hpp"
+#include "../ui/ConfigFileText.hpp"
+#include "../ui/GroupDialog.hpp"
+#include "../ui/InstanceGroupDelegate.hpp"
+#include "../ui/InstanceFilesPage.hpp"
+#include "../ui/InstanceSettingsDialog.hpp"
+#include "../ui/IntegrityReportPage.hpp"  // 完整性检查报告页
+#include "../ui/JavaMismatchDialog.hpp"
+#include "../ui/JavaManageDialog.hpp"
+#include "../ui/AccountSkinDialog.hpp"
+#include "../ui/ResourceDetailPage.hpp"
 // 轻量回滚点：`updateInstanceFiles()` 动手之前
 // 摆一份、`onUpdateCenterUndoRequested()` 照着它退回去。
 #include "manage/UpdateRollback.hpp"
-#include "..\ui\GameLogWindow.hpp"
-#include "..\ui\MainWindowUI.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
+#include "../ui/GameLogWindow.hpp"
+#include "../ui/MainWindowUI.hpp"
 // 任务中心面板：底栏中间那格点开之后向上弹出来的那块。
 // 这一边给它两样东西 —— 一行长什么样（`TaskCenter::Item`，那层是**纯显示**的 DTO）和
 // 「清除已完成」被点了怎么办（见 setupConnections() 里 setTaskCenterContent() 那一段）。
-#include "..\ui\TaskCenterPanel.hpp"
-#include "..\ui\TaskDetailPage.hpp"
+#include "../ui/TaskCenterPanel.hpp"
+#include "../ui/TaskDetailPage.hpp"
 // 那一页本身（存档那支笔点开的「世界设置」）。**它摆什么、怎么摆只有它自己知道**，
 // 这一边只负责把盘上读出来的东西翻译成 `WorldSettingsPage::WorldView`（见
 // worldViewOf() 那段），以及把页面上改过的翻译回去。
-#include "..\ui\WorldSettingsPage.hpp"
+#include "../ui/WorldSettingsPage.hpp"
 // 内容区上面那一层：设置界面和各种提示都开在它里面，不再另开独立窗口。
 // 见它的文件头 —— ui/ 那边只管"开在哪儿、长什么样"，不认识业务。
-#include "..\ui\OverlayHost.hpp"
+#include "../ui/OverlayHost.hpp"
 #include <QDialog>
 #include <QLayout>
 // 安装页「预设」那一行点开的紧凑弹窗：四类各挑一份、看一眼计划。
 // 它只画外面喂进去的值（`ui/` 不读盘），所以这一边负责把 controller 算好的东西递进去。
-#include "..\ui\PresetInstallPicker.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
+#include "../ui/PresetInstallPicker.hpp"
 // QMessageBox 的替身：`InlineMessage::warning(overlay, 标题, 正文)` 顶掉
 // `QMessageBox::warning(this, 标题, 正文)`。调用点一行一行对得上，
 // 语义一个字没变 —— 变的只是"这一句说在哪"。
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\SettingsPageParts.hpp"
+#include "../ui/InlineMessage.hpp"
+#include "../ui/SettingsPageParts.hpp"
 // 主页右栏那个小人怎么画：几何、投影、默认外观、头像裁切全在它里面（纯函数 + 值）。
-#include "..\ui\SkinModel.hpp"
-#include "..\ui\Theme.hpp"
+#include "../ui/SkinModel.hpp"
+#include "../ui/Theme.hpp"
 // 加载器那棵树底下每一条版本号前面挂的**它自己那个加载器的标志**（见
 // fillLoaderVersionItems()）：那几条是"Fabric 能装哪些版本"，前面顶个草方块会让人
 // 以为是原版号。树的顶层那五条由 MainWindowUI 那边给图标，这里只管子条目。
-#include "..\ui\VersionIcons.hpp"
-#include "..\ui\VersionTreeDelegate.hpp"
-#include "..\ui\WindowChrome.hpp"
+#include "../ui/VersionIcons.hpp"
+#include "../ui/VersionTreeDelegate.hpp"
+#include "../ui/WindowChrome.hpp"
 // 树上"这一行被激活了"的唯一接线口（鼠标单击 + 键盘回车，一次手势只进来一次）。
 // 三棵树（版本树 / 加载器树 / 下载页那几张资源表）都走它，见那个文件头。
-#include "..\ui\RowActivation.hpp"
+#include "../ui/RowActivation.hpp"
 
 // 「背景图」那一节挑回来的那张图：**拷进数据目录**再记路径（见那个文件头那段）。
 // `ui/` 那边不许 include `src/`，所以收图这一步只能在 MainWindow 这一层做

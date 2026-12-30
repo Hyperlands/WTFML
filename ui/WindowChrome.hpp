@@ -1,8 +1,10 @@
 /**
  * @file WindowChrome.hpp
- * @brief 外框：去掉系统标题栏、客户区铺满整窗，把 Win11 系统背板（亚克力 / 云母）贴上去。
+ * @brief 处理 Windows 原生外框和 Linux 无边框窗口交互。
  *
- * 【为什么不用 Qt::FramelessWindowHint】带这个标志、又要半透明的窗口，Qt 会给它加
+ * Linux 无边框窗口的空白区域和外沿分别交给 Qt 的系统拖动和缩放。
+ *
+ * 【Windows 为什么不用 Qt::FramelessWindowHint】带这个标志、又要半透明的窗口，Qt 会给它加
  * WS_EX_LAYERED，而分层窗口拿不到 DWM 系统背板（本机实测：只剩一块灰）。所以主窗口保持
  * 普通带框窗口（WS_CAPTION | WS_THICKFRAME），由 Qt 的 customMargins 把顶上那条标题栏
  * 收进客户区 —— Qt 自己知道这件事，几何账目（geometry / mapToGlobal）不会错位。

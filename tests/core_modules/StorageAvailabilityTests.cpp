@@ -33,6 +33,7 @@ void runStorageAvailabilityTests()
     check(reasonForPending.isEmpty(),
           "ZK1 路径还没建出来时按最近的上级卷判（下载落点就是这种形状）", reasonForPending);
 
+#ifdef Q_OS_WIN
     // 找一个本机确实不存在的盘符。A/B 是老式软驱，从 Z 往 D 找，正常机器不会 23 个字母全占满；
     // 万一真占满了就跳过下面两条，并把跳过原因打出来（不冒充通过）。
     QString missingRoot;
@@ -56,4 +57,5 @@ void runStorageAvailabilityTests()
     check(reasonForMissing.contains(QStringLiteral("磁盘")),
           "ZK1 那句话说的是磁盘，不是一句泛泛的失败（用户要知道去插线，不是去改设置）",
           reasonForMissing);
+#endif
 }

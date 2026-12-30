@@ -2,6 +2,7 @@
 #include "download/AssetNames.hpp"
 #include "support/SettingsIsolation.hpp"
 #include "util/MemoryBudget.hpp"
+#include "launcher/LibraryRules.hpp"
 
 #include <QElapsedTimer>
 #include <QThread>
@@ -33,7 +34,7 @@ void runLaunchOptionsTests(const QString &sandbox) {
           "MB2 已驻留内存计入系统读数，超出上限或无法读取时保守处理");
     check(MemoryBudget::lowMemory(2048, 0) && MemoryBudget::packHeapLimitMb(0, 1024) == 0,
           "MB2 可用量读到零时给出内存警告");
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     check(SystemMemory::processResidentMb(QCoreApplication::applicationPid()) >= 0 &&
               SystemMemory::processResidentMb(0) == -1,
           "MB2 系统可以读取当前进程的物理内存占用");
@@ -252,6 +253,22 @@ void runLaunchOptionsTests(const QString &sandbox) {
 
         const QJsonObject modern = loadJson(metaDir + "/1.19.json");
         check(!modern.isEmpty(), "ZD4 前提：读到了 1.19 那份夹具");
+#ifdef Q_OS_LINUX
+        check(LibraryRules::platformName() == QStringLiteral("linux"),
+              "ZD4 Linux 发行版匹配 Mojang 的 linux 平台规则");
+        QJsonObject platformFixture = modern;
+        QJsonObject arguments = modern.value(QStringLiteral("arguments")).toObject();
+        QJsonArray jvmArguments = arguments.value(QStringLiteral("jvm")).toArray();
+        jvmArguments.append(QStringLiteral("-Dtest.separator=${classpath_separator}"));
+        arguments.insert(QStringLiteral("jvm"), jvmArguments);
+        platformFixture.insert(QStringLiteral("arguments"), arguments);
+        const auto args = launcher.generateJvmArguments(
+            {}, QStringLiteral("1.19"), QStringLiteral("1"), platformFixture, jvm, true, 17);
+        const auto cp = valueOfFlag(args, QStringLiteral("-cp"));
+        check(cp.split(QDir::listSeparator()).size() > 1 && !cp.contains(QLatin1Char(';')) &&
+                  args.contains(QStringLiteral("-Dtest.separator=:")),
+              "ZD4 Linux classpath 及 classpath_separator 占位符都使用冒号");
+#endif
 
         {
             const QString indexId = QStringLiteral("34");
@@ -956,7 +973,7 @@ void runLaunchOptionsTests(const QString &sandbox) {
             {}, versionId, QStringLiteral("1"), json, jvm, true, 17);
         const int cpAt = args.lastIndexOf(QStringLiteral("-cp"));
         const QStringList onCommandLine =
-            cpAt >= 0 && cpAt + 1 < args.size() ? args.at(cpAt + 1).split(QLatin1Char(';'))
+            cpAt >= 0 && cpAt + 1 < args.size() ? args.at(cpAt + 1).split(QDir::listSeparator())
                                                 : QStringList();
         const QList<ClasspathEntry> entries =
             launcher.classpathEntries(versionId, json);

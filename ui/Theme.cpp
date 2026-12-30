@@ -210,12 +210,36 @@ QString handFamily(HandFont which) {
     return families[int(which)];
 }
 
+#ifdef Q_OS_LINUX
+static void applyLinuxHanFallback() {
+    static const bool configured = [] {
+        const QStringList installed = QFontDatabase::families(QFontDatabase::SimplifiedChinese);
+        QStringList fallback = QFontDatabase::applicationFallbackFontFamilies(QChar::Script_Han);
+        const QStringList preferred{QStringLiteral("Noto Sans CJK SC"), QStringLiteral("Source Han Sans SC"),
+                                    QStringLiteral("WenQuanYi Micro Hei"), QStringLiteral("WenQuanYi Zen Hei")};
+        for (auto family = preferred.crbegin(); family != preferred.crend(); ++family) {
+            if (!installed.contains(*family)) continue;
+            fallback.removeAll(*family);
+            fallback.prepend(*family);
+        }
+        QFontDatabase::setApplicationFallbackFontFamilies(QChar::Script_Han, fallback);
+        return true;
+    }();
+    Q_UNUSED(configured);
+}
+#endif
+
 QStringList quoteFamilies(QuoteScript script) {
     const QString base = QApplication::font().family();
     switch (script) {
     case QuoteScript::Kana:
+#ifdef Q_OS_LINUX
+        return {QStringLiteral("Noto Serif CJK JP"), QStringLiteral("Noto Sans CJK JP"),
+                QStringLiteral("Source Han Sans JP"), base};
+#else
         return {QStringLiteral("Yu Mincho"), QStringLiteral("Yu Gothic UI"),
                 QStringLiteral("Meiryo UI"), base};
+#endif
     case QuoteScript::Han: {
         const QString kai = handFamily(HandFont::KaiLight);
         return kai.isEmpty() ? QStringList{base} : QStringList{kai, base};
@@ -2687,7 +2711,10 @@ QString widgetStyleSheet() {
     // （字号一换就上下飘，"一行里两颗一样高"是碰巧的）。钉死之后它是个
     // **确定的数**，`Theme::actionHeight()` 那个常量也就是从这儿生效的。
     // 外高 34 而不是输入框的 36：两者看得见的底一样高（见 `actionHeight()` 那条）。
-    constexpr int kButtonChrome = 2 * 6 + 2 * 1;
+    // 上下 1px 边 + 上下 5px padding = 12。垂直 padding 从 6 收 1px、内容盒相应加 1px
+    // （20 → 22），外高仍是 34，但 CJK 回退字体的行高（14px 的 Noto Sans CJK 是 21px）
+    // 不再把按钮撑到 35 —— 字号一换就上下漂的毛病就是这么来的。
+    constexpr int kButtonChrome = 2 * 5 + 2 * 1;
     QString qss = QStringLiteral(
                       "QPushButton {"
                       " background-color: %2;"
@@ -2695,7 +2722,7 @@ QString widgetStyleSheet() {
                       " border: 1px solid transparent;"
                       " border-radius: %5px;"
                       " min-height: %6px;"
-                      " padding: 6px; }"
+                      " padding: 5px 6px; }"
                       // 默认那一颗（对话框里回车就按下去的那颗）：淡淡一层主题色的底。
                       // **不能跟悬停同色** —— 同色的话"鼠标停在哪儿"就看不出默认是哪一颗了。
                       "QPushButton:default:enabled { background-color: %3; }"
@@ -3628,6 +3655,9 @@ void apply(QApplication &app) {
         return;
     }
     applyingTheme() = true;
+#ifdef Q_OS_LINUX
+    applyLinuxHanFallback();
+#endif
     if (app.font().pixelSize() != textSize(TextRole::Body))
         app.setFont(textFont(app.font(), TextRole::Body));
     if (app.findChild<QObject *>(QStringLiteral("wtfmlControlFocusVisibility")) == nullptr)

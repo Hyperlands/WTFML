@@ -73,10 +73,7 @@ int MwAccountAppearanceChecks() {
 
         // 先把自己这一节要用的键清干净：前面 R / R2 两节也动过活动槽，不确认一下
         // "底栏为什么显示正版登录"就没法归因。
-        TokenStore::clear(TokenStore::microsoftKey());
-        TokenStore::clear(TokenStore::minecraftKey());
-        TokenStore::clear(TokenStore::accountsKey());
-        TokenStore::clear(TokenStore::currentUuidKey());
+        resetAccountFixture();
         check(!TokenStore::hasValue(TokenStore::minecraftKey()) &&
                   !TokenStore::hasValue(TokenStore::microsoftKey()),
               "Z 前提：沙盒活动槽是空的（前面几节都收拾干净了）");
@@ -95,8 +92,15 @@ int MwAccountAppearanceChecks() {
             minecraft.insert(QStringLiteral("name"), name);
             minecraft.insert(QStringLiteral("uuid"), uuid);
             if (verified) minecraft.insert(AccountStore::javaEntitlementField, true);
-            return TokenStore::writeJson(TokenStore::microsoftKey(), microsoft) &&
-                   TokenStore::writeJson(TokenStore::minecraftKey(), minecraft);
+            if (!TokenStore::writeJson(TokenStore::microsoftKey(), microsoft) ||
+                !TokenStore::writeJson(TokenStore::minecraftKey(), minecraft)) {
+                return false;
+            }
+#ifdef Q_OS_LINUX
+            return AccountStore::selectOnlineSlot(uuid);
+#else
+            return true;
+#endif
         };
 
         // ---- Z1 第二行三种取值里那两种"不发凭据就说得出来"的：未登录 ↔ 离线登录 ----
@@ -485,9 +489,16 @@ int MwAccountAppearanceChecks() {
                     check(accountType->text() == MainWindowUI::accountTypeOfflineText(),
                           "Z7 第二行从「正版登录」整行换成「离线登录」（只跟着账号走）",
                           accountType->text());
+#ifdef Q_OS_LINUX
+                    check(!AccountStore::onlineSlotSelected() &&
+                              TokenStore::hasValue(TokenStore::minecraftKey()) &&
+                              TokenStore::hasValue(TokenStore::microsoftKey()),
+                          "Z7 Linux suspends the previously saved online credentials");
+#else
                     check(!TokenStore::hasValue(TokenStore::minecraftKey()) &&
                               !TokenStore::hasValue(TokenStore::microsoftKey()),
                           "Z7 活动槽被清空了（离线身份没有凭据那一半）");
+#endif
 
                     // ---- Z8 切回在线账号：名字回来，第二行**也得**跟着换回来 ----
                     // NOTE: 这一行必须跟着账号走，钉的正好是"切到在线账号要换回来"。
@@ -772,10 +783,7 @@ int MwAccountAppearanceChecks() {
         }
 
         // ---- Z12 收拾自己写的东西 ----
-        TokenStore::clear(TokenStore::microsoftKey());
-        TokenStore::clear(TokenStore::minecraftKey());
-        TokenStore::clear(TokenStore::accountsKey());
-        TokenStore::clear(TokenStore::currentUuidKey());
+        resetAccountFixture();
         check(!AccountStore::accounts().isEmpty() == false,
               "Z12 沙盒里的账号列表清干净了（下一个人不会捡到 Bob）");
     }

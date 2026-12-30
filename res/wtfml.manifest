@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Linux 移植：Windows 应用清单声明本机进程属性。 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <!--
     Windows 的「长路径」开关：**这个进程**允许超过 260 个字符的路径。

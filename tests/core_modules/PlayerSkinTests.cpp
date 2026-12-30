@@ -1,6 +1,7 @@
 #include "Support.hpp"
 
 #include "net/RequestBudget.hpp"
+#include "auth/SkinApi.hpp"
 
 void runPlayerSkinTests(const QString &sandbox) {
     section("T. 玩家外观（档案解析 + 内容寻址缓存）");
@@ -356,6 +357,11 @@ void runPlayerSkinTests(const QString &sandbox) {
         const QByteArray listBody =
             QStringLiteral(R"JSON({"skins":[{"texture":"%1"}]})JSON").arg(hash).toUtf8();
 
+        const QString uuid = QStringLiteral("0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f");
+        SkinApi::setBaseUrlOverride(base);
+        int accountRequests = 0;
+        bool authenticated = false;
+        bool sameAccount = true;
         int profileRequests = 0;
         int textureRequests = 0;
         int listRequests = 0;
@@ -370,6 +376,11 @@ void runPlayerSkinTests(const QString &sandbox) {
                     if (request.startsWith("GET /profile/")) {
                         ++profileRequests;
                         body = profileBody;
+                    } else if (request.startsWith("GET /minecraft/profile ")) {
+                        ++accountRequests;
+                        authenticated = request.toLower().contains("authorization: bearer fixture-token");
+                        body = QStringLiteral(R"({"id":"%1","skins":[{"state":"ACTIVE","url":"%2","variant":"SLIM"}]})")
+                                   .arg(sameAccount ? uuid : QString(32, QLatin1Char('a')), textureUrl).toUtf8();
                     } else if (request.startsWith("GET /texture/")) {
                         ++textureRequests;
                         body = png;
@@ -404,7 +415,6 @@ void runPlayerSkinTests(const QString &sandbox) {
             return holds;
         };
         const int baseline = RequestBudget::snapshot().control;
-        const QString uuid = QStringLiteral("0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f");
         const QString cached = PlayerSkinStore::cachePathForUrl(textureUrl);
         QFile::remove(cached);
 
@@ -427,6 +437,16 @@ void runPlayerSkinTests(const QString &sandbox) {
             check(pumpUntil([&] { return profiles > 0; }, 2000) && profileRequests == 1 &&
                       profileSkinUrl == textureUrl,
                   "T8 名额回来这一发就发出去，档案照常到达", profileSkinUrl);
+
+            store.refreshForUuid(uuid, QStringLiteral("fixture-token"));
+            check(pumpUntil([&] { return profiles == 2; }, 2000) && profileRequests == 1 &&
+                      accountRequests == 1 && authenticated && profileSkinUrl == textureUrl,
+                  "T8 有有效登录凭据时可从 Minecraft 账号档案立即获取外观");
+            sameAccount = false;
+            store.refreshForUuid(uuid, QStringLiteral("fixture-token"));
+            check(pumpUntil([&] { return profiles == 3; }, 2000) && profileRequests == 2 &&
+                      accountRequests == 2 && profileSkinUrl == textureUrl,
+                  "T8 账号档案 UUID 不符时弃用该响应，改用指定 UUID 的公开档案");
 
             int textures = 0;
             QString gotPath;
@@ -464,6 +484,7 @@ void runPlayerSkinTests(const QString &sandbox) {
         }
 
         PlayerSkinStore::setEndpointOverrides({}, {});
+        SkinApi::setBaseUrlOverride({});
         QFile::remove(cached);
     }
 }

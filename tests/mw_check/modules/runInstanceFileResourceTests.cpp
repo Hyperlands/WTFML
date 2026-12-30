@@ -154,10 +154,7 @@ void runInstanceFileResourceTests() {
     api.curseForgeReply =
         QByteArrayLiteral("{\"data\":{\"exactMatches\":[],\"unmatchedFingerprints\":[]}}");
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T24User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -803,10 +800,7 @@ void runInstanceFileResourceTests() {
         }
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T24.6 这一节加的账号清干净了");
 

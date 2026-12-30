@@ -485,8 +485,8 @@ void runBridgeModTests() {
         const QStringList mergedFabric =
             BridgeMod::applyArguments(withFabric, QStringLiteral("fabric-loader"), fabricJar);
         check(mergedFabric.size() == withFabric.size() &&
-                  mergedFabric.contains(QStringLiteral("-Dfabric.addMods=D:/mods/other.jar;") + fabricJar),
-              "bridge 参数：已有同名 -D 参数时用分号并进那一条",
+                  mergedFabric.contains(QStringLiteral("-Dfabric.addMods=D:/mods/other.jar") + QDir::listSeparator() + fabricJar),
+              "bridge 参数：已有同名 -D 参数时用平台路径分隔符并进那一条",
               mergedFabric.join(QLatin1Char('|')));
 
         const QStringList quiltArgs =
@@ -498,7 +498,7 @@ void runBridgeModTests() {
 
         // 路径带中文：照 authlib-injector 的 -javaagent: 现有做法，整条一个参数、native 分隔符、不加引号。
         const QString chineseRoot = QDir::toNativeSeparators(
-            QStringLiteral("C:/Users/玩家/WTFML/bridge-mod"));
+            QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("玩家/WTFML/bridge-mod")));
         const QString forgeJar = QDir::toNativeSeparators(
             chineseRoot + QStringLiteral("/wtfml/wtfml-bridge-forge-1.20.1/1a2b3c4d/"
                                          "wtfml-bridge-forge-1.20.1-1a2b3c4d.jar"));
@@ -514,8 +514,8 @@ void runBridgeModTests() {
               forgeArgs.join(QLatin1Char('|')));
 
         const QString neoJar = QDir::toNativeSeparators(
-            QStringLiteral("D:/WTFML/bridge-mod/wtfml/wtfml-bridge-neoforge-1.21.1/9f8e7d6c/"
-                           "wtfml-bridge-neoforge-1.21.1-9f8e7d6c.jar"));
+            chineseRoot + QStringLiteral("/wtfml/wtfml-bridge-neoforge-1.21.1/9f8e7d6c/"
+                                         "wtfml-bridge-neoforge-1.21.1-9f8e7d6c.jar"));
         QStringList withFml = base;
         withFml << QStringLiteral("--fml.mavenRoots") << QStringLiteral("D:/other-root")
                 << QStringLiteral("--fml.mods") << QStringLiteral("other:mod:1.0");
@@ -523,7 +523,7 @@ void runBridgeModTests() {
             BridgeMod::applyArguments(withFml, QStringLiteral("neoforge"), neoJar);
         check(neoArgs.size() == withFml.size() &&
                   neoArgs.contains(QStringLiteral("D:/other-root,") +
-                                   QDir::toNativeSeparators(QStringLiteral("D:/WTFML/bridge-mod"))) &&
+                                   chineseRoot) &&
                   neoArgs.contains(QStringLiteral("other:mod:1.0,wtfml:"
                                                   "wtfml-bridge-neoforge-1.21.1:9f8e7d6c")),
               "bridge 参数：已有 --fml.mavenRoots / --fml.mods 时用逗号并进去",

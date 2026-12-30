@@ -88,6 +88,9 @@ void setTone(QLabel *label, Tone tone) {
 
 /// 已存密钥那一行的说明：存在哪、谁能读。
 QString storedKeyText(const QString &storageBackend) {
+    if (storageBackend == QLatin1String("linux-keyring")) {
+        return QCoreApplication::translate("AgentSettingsPage", "密钥已加密保存，由当前账户的系统密钥环保护。");
+    }
     return storageBackend == QLatin1String("dpapi-fallback")
                ? QCoreApplication::translate("AgentSettingsPage", "已加密保存在本机，"
                                                                   "仅当前 Windows "

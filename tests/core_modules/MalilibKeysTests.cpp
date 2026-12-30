@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include <QProcess>
 
 void runMalilibKeysTests() {
@@ -751,11 +752,7 @@ void runMalilibKeysTests() {
               "★ PF10 前提：链接那一头摆着一份真配置");
         const QString linkConfig = linkRoot + QStringLiteral("/config");
         const bool madeLink =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                               QDir::toNativeSeparators(linkConfig),
-                               QDir::toNativeSeparators(outside)}) == 0
-            && QFileInfo(linkConfig).isJunction();
+            createTestDirectoryLink(linkConfig, outside);
         check(madeLink, "★ PF10 前提：真造出一根 junction（`<实例>/config` → 外面，mklink /J）");
         if (madeLink) {
             QString linkProblem;
@@ -785,9 +782,7 @@ void runMalilibKeysTests() {
 
             // ③ 收尾：链接本体只能 rmdir（删除链接，不跟着删那一头）—— scratch 的
             // `removeRecursively()` 会顺着 junction 往下走（见 ZJ3 那条 NOTE）。
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("rmdir"),
-                               QDir::toNativeSeparators(linkConfig)});
+            removeTestDirectoryLink(linkConfig);
         }
     }
 }

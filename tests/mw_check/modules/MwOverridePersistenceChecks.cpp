@@ -243,8 +243,13 @@ int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, co
         // 所以「改用匹配的 Java」挑中的必然是 fake17 —— 那一次启动也就完全离线，
         // 而且不依赖这台机器上装了哪些 Java。
         const QString javaDir = root.filePath(QStringLiteral(".minecraft/java"));
-        const QString fake8Exe = javaDir + QStringLiteral("/fake8/bin/java.exe");
-        const QString fake17Exe = javaDir + QStringLiteral("/fake17/bin/java.exe");
+#ifdef Q_OS_LINUX
+        const QString javaBin = QStringLiteral("/bin/java");
+#else
+        const QString javaBin = QStringLiteral("/bin/java.exe");
+#endif
+        const QString fake8Exe = javaDir + QStringLiteral("/fake8") + javaBin;
+        const QString fake17Exe = javaDir + QStringLiteral("/fake17") + javaBin;
         writeFileAt(fake8Exe, QByteArray());
         writeFileAt(javaDir + QStringLiteral("/fake8/release"),
                     QByteArrayLiteral("JAVA_VERSION=\"1.8.0_301\"\n"));

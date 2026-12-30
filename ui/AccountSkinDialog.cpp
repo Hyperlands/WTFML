@@ -434,6 +434,14 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
         auto *addRow = new QHBoxLayout;
         addRow->setContentsMargins(0, 0, 0, 0);
         addRow->addWidget(m_addAccountButton, 0, Qt::AlignLeft);
+#ifdef Q_OS_LINUX
+        m_unlockKeyringButton = new QPushButton(tr("解锁已保存账号"), this);
+        m_unlockKeyringButton->setObjectName(QStringLiteral("accountSkinUnlockKeyring"));
+        Theme::markButton(m_unlockKeyringButton, Theme::ButtonKind::Neutral);
+        m_unlockKeyringButton->hide();
+        connect(m_unlockKeyringButton, &QPushButton::clicked, this, &AccountSkinDialog::keyringUnlockRequested);
+        addRow->addWidget(m_unlockKeyringButton);
+#endif
         addRow->addStretch(1);
         left->addLayout(addRow);
     }
@@ -915,6 +923,19 @@ void AccountSkinDialog::showOfflineAddRow() {
 
 bool AccountSkinDialog::offlineAddRowShown() const { return !m_offlineRow->isHidden(); }
 
+#ifdef Q_OS_LINUX
+void AccountSkinDialog::setSavedAccountsLocked(bool locked) {
+    m_unlockKeyringButton->setVisible(locked);
+}
+
+bool AccountSkinDialog::keyringUnlockPending() const { return m_keyringUnlockPending; }
+
+void AccountSkinDialog::setKeyringUnlockPending(bool pending) {
+    m_keyringUnlockPending = pending;
+    setBusy(pending, pending ? tr("正在等待系统密钥环解锁…") : QString());
+}
+#endif
+
 void AccountSkinDialog::setOfflineLoginUnavailable(const QString &reason) {
     m_offlineUnavailable = reason;
     m_addAccountButton->setToolTip(reason.isEmpty() ? loginHintNote() : reason);
@@ -1083,6 +1104,9 @@ void AccountSkinDialog::updatePreviewCape(bool wearing, bool turnToBack) {
 void AccountSkinDialog::setBusy(bool busy, const QString &what) {
     m_busy = busy;
     m_addAccountButton->setEnabled(!busy);
+#ifdef Q_OS_LINUX
+    m_unlockKeyringButton->setEnabled(!busy);
+#endif
     m_refreshButton->setEnabled(!busy);
     m_uploadButton->setEnabled(!busy);
     // 离线那一档的两颗一起灰（忙的时候下面 refreshButtonStates() 也会按 idle 重算一遍）。

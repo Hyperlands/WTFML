@@ -666,7 +666,7 @@ return runVersionManagerFetchFail(app);
             launcher.generateJvmArguments(QString(), v, QStringLiteral("1"), jsons[v], s, true, 21);
         const int cpIndex = args.indexOf(QStringLiteral("-cp"));
         const QStringList actual =
-            cpIndex >= 0 ? args.at(cpIndex + 1).split(QLatin1Char(';'), Qt::SkipEmptyParts)
+            cpIndex >= 0 ? args.at(cpIndex + 1).split(QDir::listSeparator(), Qt::SkipEmptyParts)
                          : QStringList();
         const QStringList expected = legacy::classpath(jsons[v], v);
 
@@ -756,7 +756,11 @@ return runVersionManagerFetchFail(app);
              {QStringLiteral("-XX:StackShadowPages=32"), QStringLiteral("--add-exports"),
               QStringLiteral("java.base/jdk.internal.misc=ALL-UNNAMED"),
               QStringLiteral("--enable-native-access=ALL-UNNAMED")},
-             {QStringLiteral("-XX:HeapDumpPath="), QStringLiteral("-Djava.library.path="),
+             {
+#ifdef Q_OS_WIN
+              QStringLiteral("-XX:HeapDumpPath="),
+#endif
+              QStringLiteral("-Djava.library.path="),
               QStringLiteral("-Djna.tmpdir="),
               QStringLiteral("-Dorg.lwjgl.system.SharedLibraryExtractPath="),
               QStringLiteral("-Dio.netty.native.workdir=")},
@@ -771,8 +775,13 @@ return runVersionManagerFetchFail(app);
             // 在 Win11 上会得到 "11"，这两条就会静默消失 —— 所以顺带把它断言住。
             {QStringLiteral("1.18.2"),
              17,
+#ifdef Q_OS_WIN
              {QStringLiteral("-Dos.name=Windows 10"), QStringLiteral("-Dos.version=10.0")},
              {QStringLiteral("-XX:HeapDumpPath="), QStringLiteral("-Djava.library.path=")},
+#else
+             {},
+             {QStringLiteral("-Djava.library.path=")},
+#endif
              {QStringLiteral("-XX:StackShadowPages=32"), QStringLiteral("-Xss1M")}},
             // 1.12.2 根本没有 arguments 字段（走旧版 minecraftArguments），展开结果为空，
             // 所以这里只断言"没有不该有的东西"；它兜底的 java.library.path 依赖 natives
@@ -1349,21 +1358,24 @@ return runVersionManagerFetchFail(app);
         QFile::copy(metaDir + "/" + v + ".json",
                     sandbox + "/versions/" + v + "/" + v + ".json");
 
-        // The former build/verify tree contained downloaded native JARs that
-        // were never source-controlled. Generate tiny but genuine JARs here
-        // so the extraction test is hermetic. The legacy case checks the
-        // exact DLL names, while the modern case only needs a real DLL entry.
+#ifdef Q_OS_LINUX
+        const QString extension = QStringLiteral(".so");
+        const QStringList legacyNames{QStringLiteral("liblwjgl.so"), QStringLiteral("liblwjgl64.so"),
+                                      QStringLiteral("libopenal.so"), QStringLiteral("libopenal64.so"),
+                                      QStringLiteral("libjinput-linux64.so")};
+#else
+        const QString extension = QStringLiteral(".dll");
+        const QStringList legacyNames{QStringLiteral("lwjgl.dll"), QStringLiteral("lwjgl64.dll"),
+                                      QStringLiteral("OpenAL32.dll"), QStringLiteral("OpenAL64.dll"),
+                                      QStringLiteral("jinput-dx8.dll")};
+#endif
         bool nativeFixturesReady = true;
         for (qsizetype i = 0; i < nativesOf[v].size(); ++i) {
             QMap<QString, QByteArray> entries;
             if (v == QLatin1String("1.12.2") && i == 0) {
-                entries.insert(QStringLiteral("lwjgl.dll"), QByteArrayLiteral("dll"));
-                entries.insert(QStringLiteral("lwjgl64.dll"), QByteArrayLiteral("dll64"));
-                entries.insert(QStringLiteral("OpenAL32.dll"), QByteArrayLiteral("openal32"));
-                entries.insert(QStringLiteral("OpenAL64.dll"), QByteArrayLiteral("openal64"));
-                entries.insert(QStringLiteral("jinput-dx8.dll"), QByteArrayLiteral("jinput"));
+                for (const QString &name : legacyNames) entries.insert(name, QByteArrayLiteral("native"));
             } else {
-                entries.insert(QStringLiteral("native-%1.dll").arg(i),
+                entries.insert(QStringLiteral("native-%1").arg(i) + extension,
                                QByteArrayLiteral("native"));
             }
             nativeFixturesReady =
@@ -1382,19 +1394,13 @@ return runVersionManagerFetchFail(app);
         check(QFileInfo(got).absoluteFilePath() == QFileInfo(nativesDir).absoluteFilePath(),
               QString("%1: 目录落在 versions/%1/natives").arg(v), got);
 
-        const QStringList dlls =
-            QDir(nativesDir).entryList(QStringList() << QStringLiteral("*.dll"), QDir::Files);
-        out() << "        " << dlls.size() << " 个 DLL: " << dlls.join(QStringLiteral(", "))
-              << "\n";
-        check(!dlls.isEmpty(), QString("%1: 解压出 DLL").arg(v));
-
+        const QStringList nativeLibraries =
+            QDir(nativesDir).entryList({QStringLiteral("*") + extension}, QDir::Files);
+        check(!nativeLibraries.isEmpty(), QString("%1: 解压出本机库").arg(v));
         if (v == QLatin1String("1.12.2")) {
-            check(dlls.contains(QStringLiteral("lwjgl.dll")) &&
-                      dlls.contains(QStringLiteral("lwjgl64.dll")) &&
-                      dlls.contains(QStringLiteral("OpenAL32.dll")) &&
-                      dlls.contains(QStringLiteral("OpenAL64.dll")) &&
-                      dlls.contains(QStringLiteral("jinput-dx8.dll")),
-                  "1.12.2: 关键 DLL 齐全");
+            check(std::ranges::all_of(legacyNames, [&nativeLibraries](const QString &name) {
+                      return nativeLibraries.contains(name);
+                  }), "1.12.2: 关键本机库齐全");
         }
 
         // 守卫：第二次调用不应重新解压（目录 mtime 不变）

@@ -25,12 +25,12 @@
 
 #include "MainWindow.hpp"
 
-#include "..\ui\AccountSkinDialog.hpp"
-#include "..\ui\AuthlibLoginPrompt.hpp"
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\MainWindowUI.hpp"
-#include "..\ui\MicrosoftLoginPrompt.hpp"
-#include "..\ui\OverlayHost.hpp"
+#include "../ui/AccountSkinDialog.hpp"
+#include "../ui/AuthlibLoginPrompt.hpp"
+#include "../ui/InlineMessage.hpp"
+#include "../ui/MainWindowUI.hpp"
+#include "../ui/MicrosoftLoginPrompt.hpp"
+#include "../ui/OverlayHost.hpp"
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "auth/SkinApi.hpp"
@@ -49,12 +49,15 @@
 
 #include <QClipboard>
 #include <utility>
-#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QScopedValueRollback>
+#ifdef Q_OS_LINUX
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
+#endif
 
 using namespace MainWindowViewData;
 
@@ -118,6 +121,28 @@ void MainWindow::setupAccountSkinDialog() {
             &MainWindow::onCapeSelectRequested);
     connect(m_accountSkinDialog, &AccountSkinDialog::hideCapeRequested, this,
             &MainWindow::onCapeHideRequested);
+#ifdef Q_OS_LINUX
+    connect(m_accountSkinDialog, &AccountSkinDialog::keyringUnlockRequested, this, [this] {
+        if (m_authManager->loginInFlight() || m_accountSkinDialog->keyringUnlockPending()) return;
+        m_accountSkinDialog->setKeyringUnlockPending(true);
+        auto *watcher = new QFutureWatcher<QString>(this);
+        connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher] {
+            QString error = watcher->result();
+            watcher->deleteLater();
+            m_accountSkinDialog->setKeyringUnlockPending(false);
+            if (error.isEmpty()) error = AccountStore::restoreSavedOnlineAccounts();
+            m_authManager->reloadStoredAccount();
+            updateBottomBar();
+            refreshAccountSkin();
+            if (!error.isEmpty()) {
+                InlineMessage::warning(m_ui->overlay(), tr("无法解锁已保存账号"), error);
+            }
+        });
+        watcher->setFuture(QtConcurrent::run([] { return AccountStore::unlockSavedOnlineAccounts(); }));
+    });
+    connect(m_skinApi, &SkinApi::authenticatedProfileReceived,
+            m_skinStore, &PlayerSkinStore::applyAuthenticatedProfile, Qt::UniqueConnection);
+#endif
     connect(m_skinApi, &SkinApi::ownedCapesFinished, this,
             [this](const QString &uuid, const QString &error) {
                 if (uuid != AccountStore::activeUuid() ||
@@ -190,6 +215,9 @@ void MainWindow::refreshAccountRows() {
     m_accountSkinDialog->setOnlineLoginUnavailable(AuthManager::loginConfigurationError());
     m_accountSkinDialog->setOfflineLoginUnavailable(AccountStore::offlineRestriction());
     m_accountSkinDialog->setAccounts(rows);
+#ifdef Q_OS_LINUX
+    m_accountSkinDialog->setSavedAccountsLocked(AccountStore::hasAccountsToUnlock());
+#endif
 }
 
 void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
@@ -205,6 +233,9 @@ void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
     if (m_authManager->loginInFlight()) {
         return;
     }
+#ifdef Q_OS_LINUX
+    if (m_accountSkinDialog->keyringUnlockPending()) return;
+#endif
 
     refreshAccountRows();
     const bool offline = offlineIdentity();
@@ -830,7 +861,7 @@ void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verifica
     }
     // 覆盖层被别的提示占着、卡片摆不上：退回只复制、开网页，流程照样走得通。
     QGuiApplication::clipboard()->setText(userCode);
-    if (!QDesktopServices::openUrl(verificationUri)) {
+    if (!MicrosoftLoginPrompt::openVerificationPage(verificationUri)) {
         m_authManager->cancelLogin();
         onLoginFailed(tr("无法打开默认浏览器。"));
     }
@@ -843,6 +874,7 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
     // 皮肤，是这一屏里最容易看出来"没跟上"的一处。这里走的是和开窗同一条路
     // （先默认外观兜底，再拿缓存，最后后台刷），所以离线勾着时也一样不联网。
     startPlayerSkinLoad();
+#ifndef Q_OS_LINUX
     // 这次登录的凭据要**收进多账号列表**（列表里就多一条，或者更新已有的那一条）：
     // 不收的话，用户切到别的账号之后就再也回不到这一个了 —— 那是这一整块功能最要紧的
     // 一步，而不是可选的记账。
@@ -852,11 +884,17 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
         // 但要说一声，否则用户下次开那个窗会发现"我刚登录的账号怎么不在列表里"。
         appendLog(tr("保存账号到列表失败：%1").arg(accountError));
     }
+#endif
     if (m_accountSkinDialog != nullptr) {
         m_skinApi->discardCapes(AccountStore::activeUuid());
         m_accountSkinDialog->clearCapes();
         refreshAccountSkin();
     }
+#ifdef Q_OS_LINUX
+    if (m_accountSkinDialog == nullptr || !m_accountSkinDialog->isVisible()) {
+        m_skinStore->refreshForUuid(m_authManager->playerUuid(), m_authManager->savedAccessToken());
+    }
+#endif
     if (m_loginPrompt != nullptr) m_loginPrompt->close();
     // 装好了、就等着登录的那一个（HUD 修复 #2）：HUD 那一行收掉，接着自动启动，只这一次。
     const bool installWaiting =

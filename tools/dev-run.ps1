@@ -21,6 +21,7 @@
 .PARAMETER DryRun
     只打印将要执行的命令，不启动程序。
 #>
+# Linux 移植：开发启动依赖 Windows Qt DLL、EXE 和插件加载方式。
 [CmdletBinding()]
 param(
     [string]$BuildDir = 'build/verification-mingw13',

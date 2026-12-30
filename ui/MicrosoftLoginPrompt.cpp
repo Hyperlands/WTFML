@@ -8,6 +8,11 @@
 #include <QLayout>
 #include <QPushButton>
 #include <QTimer>
+#ifdef Q_OS_LINUX
+#include <QProcess>
+#include <QStandardPaths>
+#include <QSysInfo>
+#endif
 #include <QVBoxLayout>
 
 #include "InlineMessage.hpp"
@@ -164,8 +169,24 @@ QString MicrosoftLoginPrompt::alternativeText(const QUrl &uri) {
     return tr("也可以在其他设备上打开 %1 并输入此代码。").arg(uri.toString());
 }
 
+bool MicrosoftLoginPrompt::openVerificationPage(const QUrl &uri) {
+#ifdef Q_OS_LINUX
+    if (uri.isValid() && uri.scheme() == QStringLiteral("https") && !uri.host().isEmpty() &&
+        QGuiApplication::platformName() != QStringLiteral("offscreen") &&
+        QSysInfo::kernelVersion().contains(QLatin1String("microsoft"), Qt::CaseInsensitive)) {
+        // WSLg 可借 Windows 的默认浏览器打开验证页。参数直接传给进程，避免 shell 解释网址。
+        const QString opener = QStandardPaths::findExecutable(QStringLiteral("rundll32.exe"));
+        if (!opener.isEmpty() && QProcess::startDetached(opener,
+                {QStringLiteral("url.dll,FileProtocolHandler"), uri.toString(QUrl::FullyEncoded)})) {
+            return true;
+        }
+    }
+#endif
+    return QDesktopServices::openUrl(uri);
+}
+
 void MicrosoftLoginPrompt::openPage() {
-    if (!QDesktopServices::openUrl(m_uri) && !m_failed) {
+    if (!openVerificationPage(m_uri) && !m_failed) {
         // 打不开也不停登录：代码和网址都在卡片上，换台设备照样能登。
         m_status->setText(tr("无法打开默认浏览器。"));
     }

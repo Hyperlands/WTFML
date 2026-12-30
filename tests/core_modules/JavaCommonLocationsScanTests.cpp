@@ -20,11 +20,18 @@
  */
 namespace {
 
+// Java 可执行文件的文件名按平台取：Linux 是 `bin/java`，Windows 是 `bin/java.exe`。
+#ifdef Q_OS_LINUX
+constexpr auto kJavaExeName = "java";
+#else
+constexpr auto kJavaExeName = "java.exe";
+#endif
+
 /// 造一份运行时：`<root>/<rel>/bin/java.exe`（+ 可选的 `<root>/<rel>/release`）。
 /// 不写 release 时返回的 exe 是文本文件，**不是**真可执行文件。
 QString makeTextRuntime(const QString &root, const QString &rel, const QByteArray &release) {
     const QString base = root + QLatin1Char('/') + rel;
-    const QString exe = base + QStringLiteral("/bin/java.exe");
+    const QString exe = base + QStringLiteral("/bin/") + QLatin1String(kJavaExeName);
     writeFileAt(exe, "fixture");
     if (!release.isEmpty()) {
         writeFileAt(base + QStringLiteral("/release"), release);
@@ -39,7 +46,7 @@ QString makeTextRuntime(const QString &root, const QString &rel, const QByteArra
 /// 用一份真的能过 PE 预检的文件才走得到那里。
 QString makePeRuntime(const QString &root, const QString &rel, const QByteArray &release) {
     const QString base = root + QLatin1Char('/') + rel;
-    const QString exe = base + QStringLiteral("/bin/java.exe");
+    const QString exe = base + QStringLiteral("/bin/") + QLatin1String(kJavaExeName);
     QDir().mkpath(QFileInfo(exe).absolutePath());
     if (!QFile::copy(QCoreApplication::applicationFilePath(), exe)) {
         // 拷不动就直接失败：这一节剩下的断言全都建立在"盘上确实有一份 PE 映像"之上。
@@ -54,7 +61,7 @@ QString makePeRuntime(const QString &root, const QString &rel, const QByteArray 
 }  // namespace
 
 void runJavaCommonLocationsScanTests() {
-    section("N. Program Files 兜底扫描（只枚举目录 / 根去重 / release 快路径 / 缓存 / PE 预检）");
+    section("N. 常见安装目录兜底扫描（只枚举目录 / 根去重 / release 快路径 / 缓存 / 文件头预检）");
 
     // ① 读得到 release 就不起进程，而且照样能找到。
     {
@@ -131,7 +138,8 @@ void runJavaCommonLocationsScanTests() {
         // Windows 可能为无效的 EXE 弹出系统错误框，阻塞创建进程。用可执行的夹具模拟探测失败。
         const bool created = fakeRoot.isValid() && QDir(fakeRoot.path()).mkpath(QStringLiteral("bin")) &&
                              QFile::copy(QCoreApplication::applicationFilePath(),
-                                         fakeRoot.filePath(QStringLiteral("bin/java.exe")));
+                                         fakeRoot.filePath(QStringLiteral("bin/") +
+                                                           QLatin1String(kJavaExeName)));
         check(created, QStringLiteral("创建退出失败的 Java 探测夹具"));
         if (!created) return;
 
@@ -154,6 +162,7 @@ void runJavaCommonLocationsScanTests() {
     // ⑤ 不是 PE 映像的 java.exe 一次进程都不起（PE 头预检）。
     //
     // 这一条对应 2026-12-05 ci-core 卡死的那个情形：交给 CreateProcess 的是一份**文本文件**。
+    // Linux 上同一份文本文件也不是 ELF，预检同样把它挡在起进程之前。
     // 同样这一趟，本机立刻返回 ERROR_EXE_MACHINE_TYPE_MISMATCH（0 ms），CI 的 Windows Server 上
     // 再没出过一行输出，直到阶段的 900 s 上限把进程杀掉 —— 那条路上能无限期等下去的就只有
     // `QProcess::start()` 里那条 `CreateProcess`。预检把它挡在起进程之前，这条断言撤掉预检
@@ -170,9 +179,9 @@ void runJavaCommonLocationsScanTests() {
         const QString found =
             GlobalJavaSettings::findJavaInRoots(QStringList{fakeRoot.path()}, 8, &stats);
         const qint64 spawns = GlobalJavaSettings::javaVersionProbeSpawnCount() - before;
-        check(found.isEmpty(), QStringLiteral("文本伪装的 java.exe 不会被当成可用运行时"), found);
+        check(found.isEmpty(), QStringLiteral("文本伪装的 java 不会被当成可用运行时"), found);
         check(spawns == 0 && stats.processSpawns == 0,
-              QStringLiteral("非 PE 的 java.exe 一次进程都不起（PE 头预检）"),
+              QStringLiteral("不是可执行映像的 java 一次进程都不起（文件头预检）"),
               QStringLiteral("起了 %1 次").arg(spawns));
 
         // 反过来：同一份文本文件旁边有 release 时照样认得出主版本 —— 预检只管"要不要起进程"，
@@ -235,8 +244,15 @@ void runJavaCommonLocationsScanTests() {
     {
         QTemporaryDir dir;
         const QString real = QCoreApplication::applicationFilePath();
+#ifdef Q_OS_WIN
         check(GlobalJavaSettings::looksLikeWindowsExecutableImage(real),
               QStringLiteral("真 exe（测试程序自己）认作 PE 映像"), real);
+#else
+        // Linux 上测试程序自己是 ELF，不是 PE：PE 判据如实回 false（产品那一侧用
+        // looksLikeExecutableImage 按平台分派）。
+        check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(real),
+              QStringLiteral("Linux 的 ELF 程序不算 PE 映像"), real);
+#endif
 
         const QString missing = dir.filePath(QStringLiteral("missing/bin/java.exe"));
         check(!GlobalJavaSettings::looksLikeWindowsExecutableImage(missing),

@@ -4,10 +4,12 @@
 #include "operations/TransferApply.hpp"
 #include "util/ZipUtil.hpp"
 #include "util/PowerShell.hpp"
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 namespace {
 bool writeFixture(const QString &path, const QByteArray &bytes) {
@@ -24,19 +26,23 @@ QByteArray readFixture(const QString &path) {
 #endif
 
 void runLongPathTests() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     section("P2 long paths: real file operations beyond MAX_PATH");
     {
         // 起 PowerShell 不许拿裸名：`CreateProcess` 找程序时会看**当前目录**和 PATH，
         // 便携版从下载目录里跑起来的时候，同目录放一个 powershell.exe 就会被我们执行。
         // SystemRoot 读不到（构造出来的环境）时才允许回退裸名 —— 判定和实现同一份。
+        // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
         const QFileInfo powerShell(PowerShell::executable());
         const bool systemCopy = qEnvironmentVariableIsEmpty("SystemRoot")
             || (powerShell.isAbsolute() && powerShell.isFile()
+                // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
                 && powerShell.fileName().compare(QStringLiteral("powershell.exe"),
                                                  Qt::CaseInsensitive) == 0);
         check(systemCopy,
               "PowerShell is resolved to the system copy, not a bare name searched in the working directory",
+              // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
               PowerShell::executable());
     }
     QTemporaryDir fixture;

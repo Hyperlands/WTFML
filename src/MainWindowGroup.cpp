@@ -19,11 +19,12 @@
 
 #include "MainWindow.hpp"
 
-#include "..\ui\GroupDialog.hpp"
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\InstanceGroupDelegate.hpp"
-#include "..\ui\MainWindowUI.hpp"
-#include "..\ui\OverlayHost.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
+#include "../ui/GroupDialog.hpp"
+#include "../ui/InlineMessage.hpp"
+#include "../ui/InstanceGroupDelegate.hpp"
+#include "../ui/MainWindowUI.hpp"
+#include "../ui/OverlayHost.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "manage/InstanceGroupStore.hpp"
 #include "manage/VersionManager.hpp"

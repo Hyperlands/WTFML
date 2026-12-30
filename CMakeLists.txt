@@ -6,12 +6,26 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
                         $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network Core Gui Concurrent GuiPrivate)
+set(WTFML_ZIP_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/util/ZipUtil.cpp")
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network Core Gui Concurrent)
+if(WIN32)
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6 REQUIRED COMPONENTS DBus)
+    find_package(ZLIB REQUIRED)
+    find_package(libzip 1.7 CONFIG REQUIRED)
+    find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WTFML_LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
+    set(WTFML_ZIP_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/util/ZipUtilLinux.cpp")
+    link_libraries(libzip::zip ZLIB::ZLIB OpenSSL::Crypto PkgConfig::WTFML_LIBSECRET)
+endif()
 
 # ---------------------------------------------------------------------------
 # 界面多语言（英文）：assets/i18n/wtfml_en.ts → lrelease → 编进资源
@@ -45,11 +59,12 @@ if(WTFML_I18N)
             if(_wtfml_qmake)
                 get_filename_component(_wtfml_qt_bin "${_wtfml_qmake}" DIRECTORY)
             endif()
-            find_program(_wtfml_lrelease_found NAMES lrelease lrelease.exe
+            if(WIN32)
+                set(_wtfml_lrelease_fallback "D:/Qt/6.10.1/mingw_64/bin" "D:/Qt/Qt/6.10.1/mingw_64/bin")
+            endif()
+            find_program(_wtfml_lrelease_found NAMES lrelease
                 HINTS "${_wtfml_qt_bin}" "${QT6_INSTALL_PREFIX}/bin" "$ENV{QTDIR}/bin"
-                # 兜底位置：两台开发机的 Qt 布局不同（D:/Qt 与 D:/Qt/Qt），两处都列上；
-                # 都对不上就用 -DWTFML_LRELEASE=<路径> 或把 Qt 的 bin 放进 PATH。
-                PATHS "D:/Qt/6.10.1/mingw_64/bin" "D:/Qt/Qt/6.10.1/mingw_64/bin")
+                PATHS ${_wtfml_lrelease_fallback})
             if(_wtfml_lrelease_found)
                 set(_wtfml_lrelease "${_wtfml_lrelease_found}")
             endif()
@@ -61,7 +76,7 @@ if(WTFML_I18N)
 "
             "  1. 装 Qt6 的 LinguistTools（动态 Qt 自带）；
 "
-            "  2. 用 -DWTFML_LRELEASE=<lrelease.exe 的完整路径> 指一个；
+            "  2. 用 -DWTFML_LRELEASE=<lrelease 的完整路径> 指一个；
 "
             "  3. 确实不要英文界面时显式 -DWTFML_I18N=OFF。")
     endif()
@@ -926,11 +941,12 @@ set(SOURCE_FILES
     src/util/StorageAvailability.cpp
     # 写权限判据与「向 Windows 要一次管理员授权」（见 src/util/Elevation.hpp）。
     src/util/Elevation.cpp
+    # Linux 移植：此源文件使用 Windows 注册表和 Shell，Linux 目标需要替代实现。
     src/util/FileAssociations.cpp
     # 启动器实例之间的本地通道（见 src/util/LauncherInstance.hpp）。
     src/util/LauncherInstance.cpp
     src/util/SevenZip.cpp
-    src/util/ZipUtil.cpp
+    ${WTFML_ZIP_SOURCE}
     src/util/NbtUtil.cpp
     src/util/NbtTree.cpp
     src/util/ServerPing.cpp
@@ -990,6 +1006,7 @@ set(SOURCE_FILES
     ui/InstanceUpgradePage.cpp
     ui/UpgradeReportDialog.cpp
     ui/UpgradeHistoryDialog.cpp
+    # Linux 移植：ShellOpenWith.cpp 和文件关联后端含 Windows 头文件，Linux 构建需提供平台实现。
     ui/ShellOpenWith.hpp
     ui/ShellOpenWith.cpp
     ui/SchematicInfoDialog.hpp
@@ -1071,6 +1088,7 @@ qt_add_executable(WTFMinecraftLauncher
     ${SOURCE_FILES}
     # 清单里只有一条：longPathAware（>260 字符的路径）。由资源编译器编成 RT_MANIFEST，
     # 见 res/wtfml.rc 与 res/wtfml.manifest 的注释。
+    # Linux 移植：此资源编译项使用 Windows RC 和应用清单。
     $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc>
 )
 
@@ -1108,6 +1126,7 @@ endif()
 #
 # 代价是"那些话没人看得见"，由 src/main.cpp 的 installFileLog() 补上：
 # <数据目录>/logs/wtfml.log，每次启动截断重写。
+# Linux 移植：此属性控制 Windows 下的 GUI 子系统。
 set_target_properties(WTFMinecraftLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
 
 # 还得把 Qt 自己那个入口（Qt6EntryPoint）关掉，否则 MinGW 这一套链不过去：
@@ -1118,8 +1137,10 @@ set_target_properties(WTFMinecraftLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
 # qt_no_entrypoint 是 Qt 自己认的那个开关（Qt6CoreTargets.cmake 里那段 genex 就是按它
 # 决定要不要链 EntryPointPrivate），链上 MinGW 自带的 WinMain 之后 `int main()` 照旧是
 # 入口，GUI 子系统这件事只由上面那条 WIN32_EXECUTABLE 决定。
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW)
     set_target_properties(WTFMinecraftLauncher PROPERTIES qt_no_entrypoint TRUE)
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 elseif(MSVC)
     # Qt 提供 WinMain，应用清单由 wtfml.rc 提供。
     target_link_options(WTFMinecraftLauncher PRIVATE /MANIFEST:NO)
@@ -1144,7 +1165,17 @@ endif()
 #     `-Dlauncher_version=`（盘上那一位空的时候回落到字面量 `1.0`）；
 #   * `src/MainWindow.cpp` 的错误报告（`facts.launcherVersion`）。
 # 两处必须都从这里取，不要再写第二份字面量。
-target_compile_definitions(WTFMinecraftLauncher PRIVATE WTFML_VERSION="${PROJECT_VERSION}")
+set(WTFML_RUNTIME_VERSION "${PROJECT_VERSION}")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(WTFML_LINUX_VERSION_SUFFIX "" CACHE STRING "Linux prerelease suffix, for example L1")
+    if(WTFML_LINUX_VERSION_SUFFIX)
+        if(NOT WTFML_LINUX_VERSION_SUFFIX MATCHES "^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*$")
+            message(FATAL_ERROR "Invalid Linux prerelease suffix: ${WTFML_LINUX_VERSION_SUFFIX}")
+        endif()
+        string(APPEND WTFML_RUNTIME_VERSION "-${WTFML_LINUX_VERSION_SUFFIX}")
+    endif()
+endif()
+target_compile_definitions(WTFMinecraftLauncher PRIVATE WTFML_VERSION="${WTFML_RUNTIME_VERSION}")
 
 # 预编译头（WTFML_USE_PCH，默认 ON）。
 #
@@ -1188,6 +1219,7 @@ endif()
 
 # MainWindow.cpp is still large while its controllers are being extracted.  A
 # debug build can exceed PE/COFF's default section count under MinGW.
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW)
     target_compile_options(WTFMinecraftLauncher PRIVATE -Wa,-mbig-obj)
 endif()
@@ -1203,8 +1235,6 @@ target_link_libraries(WTFMinecraftLauncher PRIVATE
     Qt6::Core
     Qt6::Gui
     Qt6::Concurrent
-    # ui/WindowChrome.cpp：QNativeInterface::Private::QWindowsWindow::setCustomMargins（去掉系统标题栏）。
-    Qt6::GuiPrivate
 )
 
 if(WIN32)
@@ -1213,6 +1243,7 @@ if(WIN32)
 endif()
 
 if(WTFML_STRICT_WARNINGS)
+    # Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
     if(MSVC)
         target_compile_options(WTFMinecraftLauncher PRIVATE /W4 /permissive-)
     else()
@@ -1220,6 +1251,7 @@ if(WTFML_STRICT_WARNINGS)
     endif()
 endif()
 if(WTFML_WARNINGS_AS_ERRORS)
+    # Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
     if(MSVC)
         target_compile_options(WTFMinecraftLauncher PRIVATE /WX)
     else()
@@ -1243,11 +1275,14 @@ endif()
 # shell32 + uuid 是「删除走回收站」那一份要的（FolderManager.cpp 的 moveToRecycleBin：
 # IFileOperation / SHCreateItemFromParsingName / IID_IFileOperation 这些符号）。
 # 两个都是系统库，**不发任何东西**。
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(WIN32)
-    target_link_libraries(WTFMinecraftLauncher PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 uuid winhttp)
+    target_link_libraries(WTFMinecraftLauncher PRIVATE Qt6::GuiPrivate crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 uuid winhttp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(WTFMinecraftLauncher PRIVATE Qt6::DBus)
 endif()
 
-if(WTFML_BUILD_TESTS)
+if(WTFML_BUILD_TESTS AND WIN32)
     # Windows 从 PATH 找 libstdc++/Qt DLL。测试和 tools/network_diag 是兄弟目录，
     # 这个 PATH 必须在顶层算好再各自取用，不能只在 tests/ 的作用域里设。
     get_filename_component(WTFML_TEST_COMPILER_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
@@ -1259,7 +1294,9 @@ if(WTFML_BUILD_TESTS)
     set(WTFML_TEST_PATH "${WTFML_TEST_COMPILER_BIN};${WTFML_TEST_QT_BIN};$ENV{PATH}")
     string(REPLACE ";" "\\;" WTFML_TEST_PATH "${WTFML_TEST_PATH}")
     set(WTFML_TEST_RUNTIME_ENVIRONMENT "PATH=${WTFML_TEST_PATH}")
+endif()
 
+if(WTFML_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()

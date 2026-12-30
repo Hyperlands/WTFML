@@ -334,10 +334,7 @@ void AgentController::openSettings() {
         // 已经开着/收着：把值重摆一遍再让它露头。
         const auto secret = AgentSecretStore::read(modelSecretId(m_profile));
         m_settingsPage->setProfile(viewProfile(m_profile), secret.ok,
-                                   secret.backend ==
-                                           AgentSecretStore::Backend::DpapiFallback
-                                       ? QStringLiteral("dpapi-fallback")
-                                       : QStringLiteral("credential-manager"));
+                                   AgentSecretStore::backendKey(secret.backend));
         m_settingsPage->setStrictEgress(AgentSettings::strictEgress());
         m_settingsPage->setImageSupportNote(imageSupportNote(
             m_profile.imageInput, m_profile.providerId, m_profile.baseUrl, m_profile.model,
@@ -355,9 +352,7 @@ void AgentController::openSettings() {
     m_settingsPage = page;
     const AgentSecretStore::ReadResult secret = AgentSecretStore::read(modelSecretId(m_profile));
     page->setProfile(viewProfile(m_profile), secret.ok,
-                     secret.backend == AgentSecretStore::Backend::DpapiFallback
-                         ? QStringLiteral("dpapi-fallback")
-                         : QStringLiteral("credential-manager"));
+                     AgentSecretStore::backendKey(secret.backend));
     page->setStrictEgress(AgentSettings::strictEgress());
     page->setImageSupportNote(imageSupportNote(m_profile.imageInput, m_profile.providerId,
                                                m_profile.baseUrl, m_profile.model,

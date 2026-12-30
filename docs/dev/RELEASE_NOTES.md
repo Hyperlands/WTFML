@@ -1,6 +1,6 @@
 # 发版说明与 Discord 更新
 
-WTFML 的更新会用英文自动发到 Discord，内容有两类：发版说明，以及 dev 分支每三天一份的更新汇总。推送由 `.github/workflows/discord.yml` 调 `tools/discord_post.py` 完成，不调任何付费接口。Discord 的 webhook 存在仓库 secret `DISCORD_WEBHOOK_URL` 里，不写进代码。
+WTFML 的更新会用英文自动发到 Discord，内容有两类：发版说明，以及 Linux 分支每三天一份的更新汇总。推送由 `.github/workflows/discord.yml` 调 `tools/discord_post.py` 完成，不调任何付费接口。Discord 的 webhook 存在仓库 secret `DISCORD_WEBHOOK_URL` 里，不写进代码。
 
 启动器的「设置 → 关于」通过 GitHub 读取标记为最新的正式版。标签采用 `v0.6.3` 这样的数字版本号；当前构建版本取自 `CMakeLists.txt`。用户可从检查结果打开对应发布页。
 
@@ -34,7 +34,7 @@ GitHub 发版页面上中英两段都显示，读者自己选着看。版本号�
 
 ## dev 更新汇总：每三天一份英文
 
-- 每三天由维护者写一份，放在 `.github/discord/YYYY-MM-DD.md`，推到 `dev` 后自动发到 Discord。其他贡献者不用写。
+- 每三天由维护者写一份，放在 `.github/discord/YYYY-MM-DD.md`，推到 `Linux` 后自动发到 Discord。其他贡献者不用写。
 - 只发这次推送里新增的文件。已经发出去的文件再改不会重发；要更正就另加一份 `YYYY-MM-DD-2.md`。
 - 只写用户看得见的新功能、改进和修复。测试、截图工具、译文刷新、CI 这类内部改动不写。这三天没有可写的就不写。
 - 全文用英文（CI 会拦中文字符），照 UI_COPY 第 3 节写。`#123` 会自动变成 issue 链接，只写真实存在的 issue 号。

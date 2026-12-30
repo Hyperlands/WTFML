@@ -1824,4 +1824,3 @@ void load(const QStringList &jarPaths, const QStringList &itemIds, int size,
 }
 
 }  // namespace ItemIcons
-

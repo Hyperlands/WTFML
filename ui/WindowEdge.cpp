@@ -12,6 +12,7 @@
 namespace WindowEdge {
 
 bool supported() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     return QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11;
 #else

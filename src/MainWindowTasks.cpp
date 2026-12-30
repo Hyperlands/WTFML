@@ -25,8 +25,9 @@
 #include "auth/AuthManager.hpp"
 #include "controllers/InstallPageController.hpp"
 
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\InstanceFilesPage.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
+#include "../ui/InlineMessage.hpp"
+#include "../ui/InstanceFilesPage.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/BackupController.hpp"

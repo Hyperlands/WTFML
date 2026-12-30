@@ -25,6 +25,7 @@
 #include "../util/AppPaths.hpp"
 #include "util/DirectorySessionLock.hpp"
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: 放在所有 Qt 头之后（windows.h 定义的东西太多，先于 Qt 包含容易撞名）。这一套和
 // LauncherManager.cpp 里那段同一个写法。
@@ -35,9 +36,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <objbase.h>
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <shellapi.h>  // FOF_ALLOWUNDO / FOF_SILENT 这一族（WIN32_LEAN_AND_MEAN 不自动拉）
 #include <shlobj.h>
 #include <shobjidl.h>
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #endif
 
@@ -79,6 +82,16 @@ bool removeFileAllowingReadOnly(const QString &path) {
     return QFile::remove(path);
 }
 
+/// 目录联接在 Windows 用 rmdir 摘除，Linux 的目录符号链接用 unlink 语义摘除。
+bool removeLinkEntry(const QString &path, const QFileInfo &info) {
+#ifdef Q_OS_WIN
+    return info.isDir() ? QDir().rmdir(path) : removeFileAllowingReadOnly(path);
+#else
+    Q_UNUSED(info);
+    return QFile::remove(path);
+#endif
+}
+
 }  // namespace
 
 /// 递归删掉 @p path 这一棵，但**一个链接都不追进去**：链接只把链接本身摘掉，那一头的东西
@@ -103,7 +116,7 @@ bool removeFileAllowingReadOnly(const QString &path) {
 bool removeTreeWithoutFollowingLinks(const QString &path) {
     const QFileInfo info(path);
     if (isLinkToElsewhere(info)) {
-        return info.isDir() ? QDir().rmdir(path) : removeFileAllowingReadOnly(path);
+        return removeLinkEntry(path, info);
     }
     if (!info.exists()) {
         return true;  // 已经不在了 = 这一步想要的结果已经达成
@@ -127,6 +140,7 @@ bool removeTreeWithoutFollowingLinks(const QString &path) {
         return false;
     }
     if (QDir().rmdir(path)) return true;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     // Windows 已接受 DeleteFile 的文件仍可能因其它共享句柄尚未关闭而处于
     // delete-pending；目录看起来已空，但第一次 RemoveDirectory 仍失败。
@@ -228,6 +242,7 @@ int cleanupStaleWorkDirs(const QString &baseRoot, qint64 maxAgeMs) {
     return cleaned;
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 namespace {
 
@@ -382,7 +397,7 @@ bool moveToRecycleBin(const QString &path, QString *error) {
 
     // 链接本身：只摘壳子（头文件里那条约定）。回收一个链接没有任何意义。
     if (isLinkToElsewhere(info)) {
-        const bool removed = info.isDir() ? QDir().rmdir(path) : removeFileAllowingReadOnly(path);
+        const bool removed = removeLinkEntry(path, info);
         return removed ? succeed()
                        : fail(FolderManager::tr("无法删除链接「%1」。请检查链接是否被其他程序占用。")
                                   .arg(QDir::toNativeSeparators(path)));
@@ -397,6 +412,7 @@ bool moveToRecycleBin(const QString &path, QString *error) {
         return fail(FolderManager::tr("「%1」为磁盘根目录，无法整体删除。").arg(target));
     }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     // shell 那一套只认反斜杠：`QDir::cleanPath()` 给的是正斜杠，直接喂
     // `SHCreateItemFromParsingName()` 会回 0x80070057（E_INVALIDARG，一句"参数错误"）。
@@ -541,6 +557,15 @@ bool moveToRecycleBin(const QString &path, QString *error) {
                         .arg(QDir::toNativeSeparators(target)));
     }
     return succeed();
+#elif defined(Q_OS_LINUX)
+    QFile item(target);
+    if (item.moveToTrash()) return succeed();
+    if (!QFileInfo::exists(target)) {
+        return fail(FolderManager::tr("「%1」未完全移入回收站。请核对回收站与原目录中的文件。")
+                        .arg(target));
+    }
+    return fail(FolderManager::tr("无法访问回收站：%1\n「%2」已保留。")
+                    .arg(item.errorString(), target));
 #else
     // 非 Windows 平台没有"回收站"这个概念。这里**不**退回永久删除（那就是这一整套要防的
     // 事）；调用方会看到一句明确的失败。当前产品只发 Windows 版。
@@ -766,6 +791,9 @@ bool FolderManager::isDefaultFolder(const QString &path) {
 }
 
 QString FolderManager::officialLauncherFolder() {
+#ifdef Q_OS_LINUX
+    return QDir::home().filePath(QStringLiteral(".minecraft"));
+#else
     // `%APPDATA%` 不存在 = 不是一台有用户配置的 Windows（服务账户 / 精简环境）。这时候
     // 返回空串，上层按"没有这一份"处理 —— 不要退到 QStandardPaths，它给的可能是另一个
     // 位置（甚至我们的沙盒），那就不是在说"官方启动器"了。
@@ -774,6 +802,7 @@ QString FolderManager::officialLauncherFolder() {
         return QString();
     }
     return QDir::cleanPath(appData + QStringLiteral("/.minecraft"));
+#endif
 }
 
 QStringList FolderManager::reuseSourceFolders() const {
@@ -784,7 +813,11 @@ QStringList FolderManager::reuseSourceFolders() const {
         }
         const QString clean = QDir::cleanPath(path);
         for (const QString &existing : roots) {
-            if (QDir::cleanPath(existing).compare(clean, Qt::CaseInsensitive) == 0) {
+#ifdef Q_OS_WIN
+            if (existing.compare(clean, Qt::CaseInsensitive) == 0) {
+#else
+            if (existing == clean) {
+#endif
                 return;
             }
         }

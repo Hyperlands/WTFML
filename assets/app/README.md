@@ -14,3 +14,5 @@
 - 自绘标题栏（`ui/TitleBar`）不挂窗口图标；左上角那枚 W 是上表 `wtfml-24.svg` 的路径重新着色画的，不读 PNG。
 - 换图标：盖掉同名的五个文件就行；`.ico` 换了之后 `res/wtfml.rc` 会自动重编（CMake 里挂了 `OBJECT_DEPENDS`，windres 不会自己盯 `.ico`）。
 - 来源：设计稿第二版 `W-script`（三个方向里选中的一）。换图时用设计稿的 `.ico` 原样覆盖 `wtfml.ico`，再用 Pillow 从 `.ico` 取 256/48/32/16 帧存成四张 PNG，`wtfml.svg` 用设计稿的矢量主图。
+
+Linux 安装包使用 `io.github.wtfml.WTFML` 作为桌面入口和系统主题图标的名称。Qt 在 Wayland 用同名应用标识匹配入口，X11 用窗口类 `WTFML`。Debian 安装包和通用 AppImage 都包含 hicolor 的四档 PNG 和 SVG，AppImage 根目录也有供桌面集成工具提取的图标。Minecraft 游戏是独立的窗口，使用游戏提供的图标及桌面标识。

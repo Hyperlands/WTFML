@@ -1,12 +1,12 @@
 #include "FileAssociations.hpp"
 
+#ifdef Q_OS_WIN
 #include <windows.h>
 #include <shlobj.h>
+#endif
 
 namespace FileAssociations {
 namespace {
-
-const QString kClassesRoot = QStringLiteral("Software\\Classes");
 
 QString normalizedExtension(const QString &extension) {
     QString ext = extension.trimmed().toLower();
@@ -19,6 +19,9 @@ QStringList mcOnlyExtensions() {
     return {QStringLiteral(".nbt"), QStringLiteral(".litematic"), QStringLiteral(".schematic"),
             QStringLiteral(".schem"), QStringLiteral(".mrpack")};
 }
+
+#ifdef Q_OS_WIN
+const QString kClassesRoot = QStringLiteral("Software\\Classes");
 
 /// 旧版真正写下的 ProgID 是 `WTFMLnbt`（没有点）；issue 里写作 `WTFML.nbt`。
 /// 两种都认，清理时两种都查一遍，免得按文档手改过的机器上留下残项。
@@ -215,6 +218,7 @@ int removeOpenWithValue(HKEY root, const QString &subKey, const QString &progId,
     return 1;
 }
 
+#endif
 }  // namespace
 
 QStringList openableExtensions() {
@@ -228,6 +232,7 @@ bool isOpenable(const QString &extension) {
 }
 
 int cleanupLegacyAssociations(QStringList *problems) {
+#ifdef Q_OS_WIN
     QStringList localProblems;
     int removed = 0;
     const QString classes = classesSubKey();
@@ -249,9 +254,14 @@ int cleanupLegacyAssociations(QStringList *problems) {
     }
     if (problems != nullptr) *problems = localProblems;
     return removed;
+#else
+    if (problems != nullptr) problems->clear();
+    return 0;
+#endif
 }
 
 QString runSelfTest() {
+#ifdef Q_OS_WIN
     QStringList problems;
     const QString configuredRoot = qEnvironmentVariable("WTFML_ASSOC_CLASSES_ROOT").trimmed();
     const QString rootKey = classesSubKey();
@@ -375,6 +385,9 @@ QString runSelfTest() {
     expect(!keyExists(HKEY_CURRENT_USER, rootKey),
            QStringLiteral("收尾：测试子键没删掉：%1").arg(rootKey));
     return problems.join(QLatin1Char('\n'));
+#else
+    return QStringLiteral("Windows file-association self-test requires Windows.");
+#endif
 }
 
 }  // namespace FileAssociations

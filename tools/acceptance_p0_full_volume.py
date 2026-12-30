@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--mid-write-only', action='store_true', help='exhaust after the first real snapshot chunk')
     parser.add_argument('--zip-write-only', action='store_true', help='exhaust only after observing partial ZIP bytes')
     args = parser.parse_args()
+    # Linux 移植：该验收读取 Windows 卷属性，Linux 需要单独的磁盘空间夹具。
     if os.name != 'nt' or not 0 < args.timeout <= 900:
         parser.error('Windows and timeout in (0,900] required')
     repo = Path(__file__).resolve().parent.parent
@@ -35,6 +36,7 @@ def main():
     volume = Path(record['volumeRoot'])
     if volume != Path(volume.anchor) or len(volume.drive) != 2:
         raise RuntimeError('Expected a local drive root')
+    # Linux 移植：此处直接加载 Windows kernel32。
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
 
     def verify_volume():

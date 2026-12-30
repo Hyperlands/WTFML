@@ -44,6 +44,7 @@
     # 它只动一个键：`-Theme` 时临时写 Theme/Preset，结束时逐字还原（原来没有就删掉）；
     # 别在这台机器上用别的自动化和它抢同一个注册表。
 #>
+# Linux 移植：窗口失焦探针使用 Windows 桌面行为。
 [CmdletBinding()]
 param(
     [string]$Exe = 'build/verification-mingw13/WTFMinecraftLauncher.exe',

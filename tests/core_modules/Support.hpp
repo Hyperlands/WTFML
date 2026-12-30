@@ -343,6 +343,11 @@ static QString absoluteMcPath(const QString &relative) {
 }
 
 namespace legacy {
+#ifdef Q_OS_LINUX
+constexpr auto platform = QLatin1String("linux");
+#else
+constexpr auto platform = QLatin1String("windows");
+#endif
 
 static bool allowed(const QJsonObject &libObj) {
     const QJsonArray rules = libObj[QStringLiteral("rules")].toArray();
@@ -361,7 +366,7 @@ static bool allowed(const QJsonObject &libObj) {
         if (!matches) {
             const QString ruleName = osObj[QStringLiteral("name")].toString().toLower();
             if (!ruleName.isEmpty()) {
-                matches = (ruleName == QStringLiteral("windows"));
+                matches = (ruleName == platform);
             }
         }
         if (!matches) {
@@ -399,7 +404,7 @@ static QStringList classpath(const QJsonObject &versionJson, const QString &vers
             add(QDir::toNativeSeparators(QStringLiteral("libraries/%1").arg(artifactPath)));
         }
         const QString classifierKey =
-            libObj[QStringLiteral("natives")].toObject()[QStringLiteral("windows")].toString();
+            libObj[QStringLiteral("natives")].toObject()[platform].toString();
         if (!classifierKey.isEmpty()) {
             const QString classifierPath = downloads[QStringLiteral("classifiers")]
                                                .toObject()[classifierKey]

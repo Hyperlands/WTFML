@@ -1,3 +1,4 @@
+# Linux 移植：这里部署的是 Windows EXE、DLL 和平台插件。
 param([string]$BuildDirectory = '')
 $ErrorActionPreference = 'Stop'
 $taskRepo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path

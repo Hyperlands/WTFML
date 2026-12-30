@@ -248,7 +248,34 @@ void markInterrupted(QList<TaskSnapshot> &tasks) {
 }
 
 QList<TaskSnapshot> load(const QString &path) {
-    QFile file(path);
+    QString readPath = path;
+    // 升级前任务账本放在默认游戏目录；新版先看启动器目录。新位置还没有账本时
+    // 把旧账本原子复制过来，之后 save() 才能接着写同一份，也不会把旧任务丢掉。
+    if (path == defaultHistoryPath()) {
+        const QString legacy = AppPaths::legacyTaskHistoryPath();
+        const QFileInfo targetInfo(path);
+        if (legacy != path && QFileInfo(legacy).isFile() &&
+            (!targetInfo.exists() || targetInfo.size() == 0)) {
+            QFile legacyFile(legacy);
+            if (legacyFile.open(QIODevice::ReadOnly)) {
+                const QByteArray legacyBytes = legacyFile.readAll();
+                legacyFile.close();
+                if (!targetInfo.absoluteDir().exists()) {
+                    QDir().mkpath(targetInfo.absolutePath());
+                }
+                QSaveFile migrated(path);
+                if (migrated.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+                    migrated.write(legacyBytes) == legacyBytes.size() &&
+                    migrated.commit()) {
+                    readPath = path;
+                } else {
+                    migrated.cancelWriting();
+                    readPath = legacy;
+                }
+            }
+        }
+    }
+    QFile file(readPath);
     if (!file.open(QIODevice::ReadOnly)) {
         return QList<TaskSnapshot>();
     }

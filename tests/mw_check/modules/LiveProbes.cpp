@@ -37,6 +37,7 @@
 
 #include <atomic>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  ifndef NOMINMAX
 #    define NOMINMAX
@@ -371,6 +372,7 @@ if (argc >= 5 && QString::fromLocal8Bit(argv[1]) == QLatin1String("instance-file
 
 // ---------- launch-many-live：一次起 N 个真实实例（压测） ----------
 // mw_check.exe launch-many-live <root> <id1,id2,...> [观察秒数]
+#ifdef Q_OS_WIN
 if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("launch-many-live")) {
     QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
     QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
@@ -575,6 +577,8 @@ if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("launch-live")
 // ---------- install-live：**真网络**装一个原版版本（产品自己的 VersionManager） ----------
 // mw_check.exe install-live <版本号> <root> [mirror=1]
 // 设置与游戏根都落在 root 下；用 BMCLAPI 镜像（默认）避免官方源慢。
+#endif
+
 if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("install-live")) {
     QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
     QCoreApplication::setApplicationName(QStringLiteral("WTFML"));

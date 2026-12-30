@@ -12,8 +12,10 @@ bool RegionPolicy::restricted() {
         if (GetUserDefaultGeoName(country, 8) > 0) {
             return restrictedFor(QStringView(country));
         }
-#endif
         return true;
+#else
+        return false;
+#endif
     }();
     return restrictedRegion;
 }

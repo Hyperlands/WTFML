@@ -242,9 +242,16 @@ void testReviewFixes() {
     // 固定运行时版本与校验值写在后端。
     const Network::RuntimePackage pkg = Network::NetworkRuntimeManager::defaultPackage();
     QString pkgProblem;
+#ifdef Q_OS_LINUX
+    const bool platformMatches = pkg.archiveUrl.fileName() == QStringLiteral("easytier-linux-x86_64-v2.6.4.zip") &&
+                                 pkg.sizeBytes == 25506523;
+#else
+    const bool platformMatches = pkg.archiveUrl.fileName() == QStringLiteral("easytier-windows-x86_64-v2.6.4.zip") &&
+                                 pkg.sizeBytes == 32657720;
+#endif
     check(Network::NetworkRuntimeManager::packageLooksTrusted(pkg, &pkgProblem) &&
               pkg.version == QStringLiteral("v2.6.4") &&
-              pkg.sha256.size() == 64 && pkg.sizeBytes == 32657720,
+              pkg.sha256.size() == 64 && platformMatches,
           "N31 内置 EasyTier 2.6.4 包（地址、校验值与大小）", pkgProblem);
 }
 

@@ -5,8 +5,8 @@
 
 #include <QCoreApplication>
 #include <QDir>
-#include <QFile>
 #include <QEventLoop>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -29,12 +29,16 @@ constexpr int kMaxLineChars = 32 * 1024;
 constexpr int kMaxQueuedBytes = 4 * 1024 * 1024;
 constexpr int kMaxCommandChars = 32 * 1024;
 
-QString endpoint(const QString &directory) {
+QString endpointName(const QString &directory) {
     return QStringLiteral("wtfml-server-v1-") + DirectorySessionLock::keyFor(directory);
 }
 
+QString endpoint(const QString &directory) {
+    return DirectorySessionLock::socketEndpoint(endpointName(directory));
+}
+
 QString leasePath(const QString &directory) {
-    return QDir(DirectorySessionLock::lockDirectory()).filePath(endpoint(directory) + QStringLiteral(".lock"));
+    return QDir(DirectorySessionLock::lockDirectory()).filePath(endpointName(directory) + QStringLiteral(".lock"));
 }
 
 bool activeLease(const QString &directory) {

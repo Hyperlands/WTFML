@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "util/WriteDirectoryGuard.hpp"
 #include "tasks/TaskHistory.hpp"
 #include "manage/LaunchHistory.hpp"
@@ -9,13 +10,16 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileDevice>
+#ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>  // ZJ6：拿一个 `FileShare = 0` 的句柄当「游戏还开着」（QFile 做不到）
+#endif
 
 void runCopyInstanceAndWorldTests() {
     const QString originalDir = AppPaths::minecraftDir();
@@ -221,9 +225,13 @@ void runCopyInstanceAndWorldTests() {
         // 大小写与盘符写法：Windows 上这就是同一个目录，别名不能变成第二把锁。
         // （canonicalFilePath 解不解得掉大小写都不影响这一条：解不掉时 keyFor 自己
         // 还会 toCaseFolded()。）
+#ifdef Q_OS_WIN
         check(keyFor(saves.toUpper()) == key,
               "★ ZJ3 全大写写法（盘符 + 路径）也是同一把锁",
               keyFor(saves.toUpper()));
+#else
+        check(keyFor(saves.toUpper()) != key, "ZJ3 Linux 的目录锁区分路径大小写");
+#endif
         // junction：一根指着数据目录的目录联接。`canonicalFilePath()` **不**解 junction
         // （见 ZJ5 的前置事实），keyFor 靠 InstanceFiles::canonicalPath() 里那一轮
         // resolveJunctions() 才认得出"这是同一条路径"—— 否则从链接那头进来的第二份
@@ -232,11 +240,7 @@ void runCopyInstanceAndWorldTests() {
         QDir().mkpath(lockAliasHost);
         const QString lockAlias = lockAliasHost + QStringLiteral("/指到存档");
         const bool madeLockAlias =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                               QDir::toNativeSeparators(lockAlias),
-                               QDir::toNativeSeparators(saves)}) == 0
-            && QFileInfo(lockAlias).isJunction();
+            createTestDirectoryLink(lockAlias, saves);
         check(madeLockAlias, "★ ZJ3 先造出一根真 junction 指着数据目录（mklink /J）");
         if (madeLockAlias) {
             check(keyFor(lockAlias) == key,
@@ -244,9 +248,7 @@ void runCopyInstanceAndWorldTests() {
                   keyFor(lockAlias));
             // 链接本体必须用 rmdir 删：scratch 的 removeRecursively() 会**跟着**链接
             // 往下删，那会把 saves 里刚造的世界也删掉（见 ZJ5 那条 NOTE）。
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("rmdir"),
-                               QDir::toNativeSeparators(lockAlias)});
+            removeTestDirectoryLink(lockAlias);
         }
         held.remove(key);
         check(contender.tryLock(0), "ZJ3 释放后目录锁可重新取得");
@@ -379,6 +381,7 @@ void runCopyInstanceAndWorldTests() {
               QDir(scratch.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).join(QLatin1Char(',')));
     }
 
+#ifdef Q_OS_WIN
     section("ZJ6. 文件被别的进程占着（共享冲突）：照实失败，不留半截、不动旧的那一份");
     {
         // ★ 「文件被占用」那条话术（见 docs/features/DIRECTORY_SESSION_LOCK.md）背后得有这一条：
@@ -557,6 +560,8 @@ void runCopyInstanceAndWorldTests() {
         icacls({nativeBlocked, QStringLiteral("/remove:d"), user});  // 兜底
     }
 
+#endif
+
     section("ZJ5. VersionManager::copyInstance：多出一份实例");
     AppPaths::setMinecraftDir(sourceRoot.path());
     const QString srcId = QStringLiteral("源实例");
@@ -643,11 +648,7 @@ void runCopyInstanceAndWorldTests() {
         writeFileAt(outside + QStringLiteral("/keep.txt"), QByteArrayLiteral("KEEP"));
         const QString linkPath = badDir + QStringLiteral("/link");
         const bool madeLink =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"),
-                               QStringLiteral("/J"), QDir::toNativeSeparators(linkPath),
-                               QDir::toNativeSeparators(outside)}) == 0
-            && QFileInfo(linkPath).isJunction();
+            createTestDirectoryLink(linkPath, outside);
         check(madeLink, "ZJ5 夹具：在坏源里造一根真 junction（mklink /J）");
         if (madeLink) {
             QString error;
@@ -662,9 +663,7 @@ void runCopyInstanceAndWorldTests() {
             QFile keep(outside + QStringLiteral("/keep.txt"));
             check(keep.open(QIODevice::ReadOnly) && keep.readAll() == QByteArrayLiteral("KEEP"),
                   "★★ ZJ5 链接那一头一个字节都没动");
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("rmdir"),
-                               QDir::toNativeSeparators(linkPath)});
+            removeTestDirectoryLink(linkPath);
             QDir().rmdir(badDir);
         }
     }
@@ -799,28 +798,27 @@ void runCopyInstanceAndWorldTests() {
         QDir().mkpath(aliasHost);
         const QString aliasDir = aliasHost + QStringLiteral("/指到源实例");
         const bool madeAlias =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                               QDir::toNativeSeparators(aliasDir),
-                               QDir::toNativeSeparators(srcDir)}) == 0
-            && QFileInfo(aliasDir).isJunction();
+            createTestDirectoryLink(aliasDir, srcDir);
         check(madeAlias, "★ ZJ5 先造出一个真 junction 指着源实例目录（mklink /J）");
         if (madeAlias) {
             // NOTE: 前置事实 —— canonicalFilePath **不**解 junction。这一条要是红了，
             // 说明 Qt 那边换了实现（那时候 resolveJunctions 可以删，但先得有人复核）。
+#ifdef Q_OS_WIN
             check(QDir::cleanPath(QFileInfo(aliasDir).canonicalFilePath())
                       != QDir::cleanPath(QFileInfo(srcDir).canonicalFilePath()),
                   "★ ZJ5 前置事实：canonicalFilePath 解不掉 junction（这一位就是那个洞的出处）",
                   QFileInfo(aliasDir).canonicalFilePath());
+#else
+            check(QFileInfo(aliasDir).canonicalFilePath() == QFileInfo(srcDir).canonicalFilePath(),
+                  "ZJ5 Linux 夹具符号链接指向源");
+#endif
             check(!vm.copyInstance(srcId, aliasDir, QStringLiteral("别名副本"), &error),
                   "★★ ZJ5 目标是**指着源实例目录的 junction** 也拒（判的是它真指着哪儿）", error);
             check(error.contains(QStringLiteral("目录相同，或位于该目录内")),
                   "★ ZJ5 而且拒的是那一道闸，不是「跑下去撞了墙才失败」", error);
             check(!existsAt(srcDir + QStringLiteral("/versions")),
                   "★★ ZJ5 拒绝之后源实例目录里还是没多出东西来（假绿的出处就在这一格）");
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("rmdir"),
-                               QDir::toNativeSeparators(aliasDir)});
+            removeTestDirectoryLink(aliasDir);
         }
 
         check(!vm.copyInstance(srcId, destRootPath, QStringLiteral("a/b"), &error),
@@ -2637,6 +2635,7 @@ void runCopyInstanceAndWorldTests() {
                   rawBack.info.levelName == QStringLiteral("不压缩的世界改过"),
               "ZL6 再把不压缩的那份读回来，改的地方在");
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     {
         // 2.1.2 补失败证据：发布那一步被占用（杀毒实时扫描 / 游戏开着这个世界）。

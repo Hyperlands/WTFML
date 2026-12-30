@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "launcher/LibraryRules.hpp"
 #include "util/ImageDecode.hpp"
 #include <QProcess>
@@ -89,11 +90,7 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
         QDir().mkpath(outside);
         const QString linkLibraries = linkRoot + QStringLiteral("/libraries");
         const bool madeLink =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                               QDir::toNativeSeparators(linkLibraries),
-                               QDir::toNativeSeparators(outside)}) == 0
-            && QFileInfo(linkLibraries).isJunction();
+            createTestDirectoryLink(linkLibraries, outside);
         check(madeLink, "Bundled library: a real junction is in place (`<root>/libraries` → outside)");
         if (madeLink) {
             QString linkError;
@@ -103,9 +100,7 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
             check(!QFileInfo::exists(outside + QStringLiteral("/test/runtime/1/runtime-1.jar")),
                   "The junction target received nothing");
             // 链接本体只能 rmdir（删除链接，不跟着删那一头）。
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("rmdir"),
-                               QDir::toNativeSeparators(linkLibraries)});
+            removeTestDirectoryLink(linkLibraries);
         }
     }
 

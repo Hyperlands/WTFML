@@ -1,6 +1,6 @@
 /**
  * @file SecretProtector.hpp
- * @brief DPAPI 加解密的**唯一**实现：带自描述前缀、失败返回空、绝不降级成明文。
+ * @brief Windows DPAPI 和 Linux Secret Service 加密存储，失败返回空。
  *
  * 登录凭据（`TokenStore`）和智能体会话/密钥（`AgentSessionCrypto`、
  * `AgentSecretStore`）都要用 DPAPI，但它们的盘上格式各有各的前缀。把
@@ -14,8 +14,14 @@
 #pragma once
 
 #include <QByteArray>
+#include <QString>
 
 namespace SecretProtector {
+
+#ifdef Q_OS_LINUX
+/// 主动登录前打开密钥环，必要时请求系统解锁。成功时返回空字符串。
+QString prepareKeyring(bool allowCreate);
+#endif
 
 /// 在 @p blob 前面拼上 @p magic。只做字节拼接，不做校验。
 QByteArray withMagic(const QByteArray &blob, const QByteArray &magic);
@@ -34,10 +40,10 @@ QByteArray protect(const QByteArray &plain, const QByteArray &magic);
 
 /**
  * @brief 解开 `magic + 密文`。
- * @return 不是这个前缀、DPAPI 失败、内容为空 ⇒ 返回空 QByteArray。
+ * @param allowUnlock Linux 密钥环尚未解锁时，是否允许系统发起解锁。
  *
  * NOTE: 调用方**不能**在空返回值上尝试明文/旧格式回退 —— 那等于把加密边界拆掉。
  */
-QByteArray unprotect(const QByteArray &stored, const QByteArray &magic);
+QByteArray unprotect(const QByteArray &stored, const QByteArray &magic, bool allowUnlock = true);
 
 }  // namespace SecretProtector

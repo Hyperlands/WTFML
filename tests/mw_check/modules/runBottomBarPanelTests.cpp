@@ -54,10 +54,7 @@ void runBottomBarPanelTests() {
     // "最近三个"这件事就没法验了）。Bob 那一项走产品的写方（putCredentials +
     // captureActive），拿的是**真的两份凭据副本** —— 后面点他那一行的「登录」要真的
     // 切过去，副本是假的就切不动。
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
 
     const QString aliceUuid = QStringLiteral("11111111111111111111111111111111");
     const QString carolUuid = QStringLiteral("22222222222222222222222222222222");
@@ -168,6 +165,12 @@ void runBottomBarPanelTests() {
         rootObject.insert(QStringLiteral("accounts"), array);
         check(TokenStore::writeJson(TokenStore::accountsKey(), rootObject),
               "AH0 五个账号按挑好的时间写进列表");
+#ifdef Q_OS_LINUX
+        clearOfflineAccountFixture();
+        TokenStore::clear(TokenStore::microsoftKey());
+        TokenStore::clear(TokenStore::minecraftKey());
+        check(AccountStore::activate(alexUuid), "AH0 选择从旧列表导入的 Alex");
+#endif
         check(AccountStore::accounts().size() == 5 &&
                   AccountStore::activeUuid() == alexUuid,
               "AH0 列表里五个账号，当前还是 Alex（重写列表没把身份搅掉）",
@@ -1388,6 +1391,9 @@ void runBottomBarPanelTests() {
         check(TokenStore::writeJson(TokenStore::minecraftKey(), shortMinecraft) &&
                   TokenStore::writeJson(TokenStore::microsoftKey(), noRefreshMicrosoft),
               "AH11 活动槽换成「Bob 的令牌只剩不到 6 小时」（微软那份没有 refresh_token）");
+#ifdef Q_OS_LINUX
+        check(AccountStore::selectOnlineSlot(bobUuid), "AH11 选择刚写入的 Bob 活动槽");
+#endif
         // 内存里那一份也得跟着换 —— tokenSecondsLeft() 读的是它，不是盘上。
         // 用 reloadStoredAccount() 纯本地读盘，不触发网络刷新。
         auth->reloadStoredAccount();
@@ -1425,8 +1431,9 @@ void runBottomBarPanelTests() {
             array.append(bobEntry);
             QJsonObject rootObject;
             rootObject.insert(QStringLiteral("accounts"), array);
-            check(!bobEntry.isEmpty() && TokenStore::writeJson(TokenStore::accountsKey(), rootObject) &&
-                      AccountStore::accounts().size() == 2 &&
+            const bool wroteAccounts = !bobEntry.isEmpty() && TokenStore::writeJson(TokenStore::accountsKey(), rootObject);
+            clearOfflineAccountFixture();
+            check(wroteAccounts && AccountStore::accounts().size() == 2 &&
                       AccountStore::activeUuid() == bobUuid,
                   "AH11 列表换成两项：Dave（副本不完整）在前 + Bob（当前）在后",
                   QStringLiteral("%1 个 / 当前 %2")
@@ -1651,6 +1658,7 @@ void runBottomBarPanelTests() {
                       "AH12b 那句话也跟着换成离线自定义皮肤那一档", hint->text());
             }
         }
+        check(AccountStore::remove(lenaUuid), "AH12b 测试离线账号已移除");
     }
 
     // ---- AH13 切号/开页不刷新 + 嵌套循环界面响应实测 + 启动网络失败三选（#67） ----
@@ -1759,8 +1767,9 @@ void runBottomBarPanelTests() {
             QAbstractButton *bobBtn = bobRow >= 0 ? accountRow(panel, bobRow) : nullptr;
             check(bobBtn != nullptr, "AH13 账号弹层找得到 Bob");
             if (bobBtn != nullptr) {
-                dismissNextPrompt();
+                dismissNextPrompt();  // 意外出现同步警告时，先让测试从点击中返回。
                 clickRow(bobBtn);
+                ++g_modalHandlerGeneration;  // 正常切换没有提示，结束本次探测。
             }
         }
         check(AccountStore::activeUuid() == bobUuid && tokenHits == 0,
@@ -2218,10 +2227,7 @@ void runBottomBarPanelTests() {
     // NOTE: "会话全停之后那一格点不开"这条钉在 AH6（最后一份会话停下来的那一刻就量），
     // 这里不再抄一遍 —— 同一个判据写两处，改一处忘一处就只剩一条是绿的。
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "AH12 这一节写的那些账号清干净了（后面不该知道它们存在过）");
 

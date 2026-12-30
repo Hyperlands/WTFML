@@ -825,7 +825,11 @@ QImage completeLegacySkin(const QImage &skin) {
         for (Face face : allFaces()) {
             const QRect src = faceRect(limb.right, 4, 12, 4, mirrorFace(face));
             const QRect dst = faceRect(limb.left, 4, 12, 4, face);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
             const QImage piece = skin.copy(src).flipped(Qt::Horizontal);
+#else
+            const QImage piece = skin.copy(src).mirrored(true, false);
+#endif
             if (!piece.isNull()) {
                 painter.drawImage(dst.topLeft(), piece);
             }

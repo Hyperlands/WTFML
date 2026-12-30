@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+# Linux 移植：桌面走查使用 Windows 进程与窗口环境。
 [CmdletBinding()]
 param(
     [string]$Exe = 'build/verification-mingw13/tests/mw_check/wtfml_desktop_acceptance.exe',

@@ -1,12 +1,15 @@
 /**
  * @file PlayerSkinStore.hpp
- * @brief 免鉴权地向官方要玩家的皮肤/披风，并把贴图缓存下来。
+ * @brief 异步读取官方玩家外观档案并缓存贴图。
  * @note 只用 QtCore + QtNetwork，**一个 QtGui 类都不碰**（它发出去的是"文件路径"，
  * 不是 QImage）—— 主 verify 工程只链 Core/Network，这些解析和缓存判断
  * （哪一段该取什么、缓存命中要不要发请求）**没有一行能靠肉眼看截图验准**，
  * 拆成纯函数就是为了能在那里逐条钉住。
  *
- * 【为什么走 sessionserver 而不是登录链】
+ * 【档案来源】
+ *
+ * 有有效 Minecraft 令牌时可以直接查账户档案，回复的 UUID 必须与请求一致。
+ * 账户档案不可用时使用公开的 sessionserver 查询。两条外观路径都不续期令牌。
  *
  * `https://sessionserver.mojang.com/session/minecraft/profile/<uuid>` 是**免鉴权**的：
  * 知道 uuid 就能问。走它就不必碰 AuthManager 那条同步登录链 —— 那条链在 token 过期时会
@@ -197,7 +200,9 @@ public:
      *
      * @param uuid 带不带横线都行（见 uuidKey()）。认不出来直接不发请求。
      */
-    void refreshForUuid(const QString &uuid);
+    /// 同时用于独立档案请求与账号管理的披风列表响应。
+    bool applyAuthenticatedProfile(const QString &uuid, const QByteArray &body);
+    void refreshForUuid(const QString &uuid, const QString &accessToken = {});
 
     /**
      * @brief 异步要一张贴图，回来发 textureReady()。

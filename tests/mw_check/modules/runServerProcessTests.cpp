@@ -49,6 +49,10 @@ void runServerProcessTests() {
               "T41.0c 启动中主动停止并干净退出，不误报启动失败");
     }
 
+#ifdef Q_OS_WIN
+    // Windows 的原生命令行窗口：子进程共用当前控制台，日志不经过 QProcess 管道。
+    // Linux 版不提供 nativeConsole（ServerProcess 只接了 Windows 的修饰器），这条断言
+    // 只在 Windows 跑。
     {
         ServerRun::ServerProcess process;
         int exitCode = -1;
@@ -66,6 +70,7 @@ void runServerProcessTests() {
                   process.requestStop() && pumpUntil([&] { return !process.isRunning(); }, 5000),
               "T41 changing native mode back restores captured I/O and graceful stop");
     }
+#endif
 
     // ---- T41.1 起 → 读到 `Done (` → 运行中 ----
     {

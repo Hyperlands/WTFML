@@ -15,6 +15,7 @@
 
 namespace SevenZip {
 namespace {
+// Linux 移植：注册表仅能发现 Windows 上安装的 7-Zip。
 QString fromRegistry() {
     for (const auto &root : {QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\7-Zip"),
                              QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\7-Zip")}) {
@@ -30,6 +31,7 @@ QString fromRegistry() {
 }
 }  // namespace
 
+// Linux 移植：Windows 盘符和 7z.exe 是候选项，现有 PATH 查找可作为 Linux 入口。
 QString executable() {
     static const QString cached = [] {
         for (const QString &candidate : {

@@ -4,6 +4,7 @@
 #include "download/DownloadCheckpoint.hpp"
 #include "auth/TokenStore.hpp"
 #include "DownloadToolPanel.hpp"
+#include "util/AppPaths.hpp"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -43,6 +44,7 @@ bool DirectDownloadController::saveRecovery() {
         jobs.append(QJsonObject{{"task", QString::number(it.key())}, {"token", it->token},
             {"url", it->request.url.toString(QUrl::FullyEncoded)}, {"path", it->request.path}, {"original", it->original}});
     const auto bytes = TokenStore::protect(QJsonDocument(QJsonObject{{"format", 1}, {"jobs", jobs}}).toJson());
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // Signed URLs may contain credentials. Refuse the legacy obfuscation fallback.
     if (!bytes.startsWith("WTFML-PROTECTED-1\n")) return false;
@@ -54,12 +56,39 @@ bool DirectDownloadController::saveRecovery() {
 void DirectDownloadController::loadRecovery() {
     if (!m_activity || m_stopping || m_recoveryLoaded) return;
     m_recoveryLoaded = true;
-    QFile file(m_recoveryPath);
+    QString readPath = m_recoveryPath;
+    // 升级前恢复记录放在默认游戏目录。新位置还没有记录时先复制旧文件，
+    // 之后 saveRecovery() 才会写在新位置，也能继续恢复升级前的下载。
+    if (m_recoveryPath == AppPaths::downloadRecoveryPath()) {
+        const QString legacy = AppPaths::legacyDownloadRecoveryPath();
+        const QFileInfo targetInfo(m_recoveryPath);
+        if (legacy != m_recoveryPath && QFileInfo(legacy).isFile() &&
+            (!targetInfo.exists() || targetInfo.size() == 0)) {
+            QFile legacyFile(legacy);
+            if (legacyFile.open(QIODevice::ReadOnly) && legacyFile.size() <= limit) {
+                const QByteArray legacyBytes = legacyFile.readAll();
+                legacyFile.close();
+                if (!targetInfo.absoluteDir().exists()) {
+                    QDir().mkpath(targetInfo.absolutePath());
+                }
+                QSaveFile migrated(m_recoveryPath);
+                if (migrated.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+                    migrated.write(legacyBytes) == legacyBytes.size() &&
+                    migrated.commit()) {
+                    readPath = m_recoveryPath;
+                } else {
+                    migrated.cancelWriting();
+                    readPath = legacy;
+                }
+            }
+        }
+    }
+    QFile file(readPath);
     if (!file.exists()) return;
-    auto lock = std::make_unique<QLockFile>(m_recoveryPath + ".lock"); lock->setStaleLockTime(0);
+    auto lock = std::make_unique<QLockFile>(readPath + ".lock"); lock->setStaleLockTime(0);
     if (!lock->tryLock(0)) { m_recoveryReadable = false; return; }
     m_recoveryLock = std::move(lock);
-    if (!safeParent(m_recoveryPath) || QFileInfo(m_recoveryPath).isSymLink() ||
+    if (!safeParent(readPath) || QFileInfo(readPath).isSymLink() ||
         !file.open(QIODevice::ReadOnly) || file.size() > limit) { m_recoveryReadable = false; return; }
     const auto doc = QJsonDocument::fromJson(TokenStore::unprotect(file.readAll()));
     const auto object = doc.object();

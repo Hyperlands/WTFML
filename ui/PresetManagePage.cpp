@@ -86,9 +86,16 @@ public:
     }
 
     void setQuery(const QString &text) {
+        // Qt 6.10 才稳定提供 begin/endFilterChange(Direction)；通用包仍用 Qt 6.8，
+        // 那条构建必须走旧接口，否则在 Ubuntu 20.04 的编译环境里直接编不过。
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
         beginFilterChange();
         m_tokens = text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
         endFilterChange(Direction::Rows);
+#else
+        m_tokens = text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        invalidateRowsFilter();
+#endif
     }
 
 protected:

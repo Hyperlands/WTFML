@@ -44,6 +44,7 @@ QString psQuote(const QString &value) {
 // Use an absolute device path for filesystem I/O, never for ZIP entry names.
 QString processIoPath(const QString &path) {
     const QString native = QDir::toNativeSeparators(path);
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (native.startsWith(QStringLiteral("\\\\?\\"))) return native;
     const QString full = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
@@ -264,6 +265,7 @@ bool runPowershell(const QString &script, int timeoutMs, QByteArray *stdoutOut,
         return false;
     }
     QProcess process;
+    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     process.start(PowerShell::executable(),
                   {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                    QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
@@ -1162,6 +1164,7 @@ ZipUtil::EntryStatus ZipUtil::readEntry(const QString &archive, const QString &e
                  psFilePath(QFile::decodeName(temp)), QString::number(maximumBytes));
 
     QProcess process;
+    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     process.start(PowerShell::executable(),
                   {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                    QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
@@ -1267,6 +1270,7 @@ ZipUtil::EntryStatus ZipUtil::extractEntryToFile(const QString &archive, const Q
             .arg(psQuote(entryName), psFilePath(archive), psFilePath(targetPath));
 
     QProcess process;
+    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     process.start(PowerShell::executable(),
                   {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                    QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
@@ -1349,6 +1353,7 @@ ZipUtil::EntryStatus ZipUtil::listEntries(const QString &archive, QStringList *o
             .arg(psFilePath(archive), psFilePath(QFile::decodeName(temp)));
 
     QProcess process;
+    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     process.start(PowerShell::executable(),
                   {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                    QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),

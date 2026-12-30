@@ -17,7 +17,11 @@ void runAsciiAliasTests() {
     check(!AsciiPathAlias::hasNonAscii(QString()), "ZM1 空串不算");
 
     const QString uniPath = QStringLiteral("D:/MC/versions/20w14∞");
+#ifdef Q_OS_WIN
     check(AsciiPathAlias::needed(8, {uniPath}), "ZM2 Java 8 + 非 ASCII ⇒ 要换");
+#else
+    check(!AsciiPathAlias::needed(8, {uniPath}), "ZM2 非 Windows 平台保留原始 Java 8 路径");
+#endif
     check(!AsciiPathAlias::needed(17, {uniPath}), "ZM2 Java 17 ⇒ 不换（它本来就认得 UTF-8）");
     check(!AsciiPathAlias::needed(0, {uniPath}),
           "ZM2 ★ 没探到 Java 版本 ⇒ **不换**（判错的代价不对称，见 .hpp）");
@@ -50,6 +54,7 @@ void runAsciiAliasTests() {
     check(alias.jarFor(QStringLiteral("x.jar")) == alias.jarsDir + QStringLiteral("/x.jar"),
           "ZM3 jarFor() 就是 jarsDir + 文件名");
 
+#ifdef Q_OS_WIN
     // --- ZM4. 真建一遍：联接通不通、硬链接是不是同一份 ----------------------
     const QString instanceDir = AppPaths::versionDir(unicodeId);
     const QString realJar = instanceDir + QLatin1Char('/') + unicodeId + QStringLiteral(".jar");
@@ -195,6 +200,13 @@ void runAsciiAliasTests() {
           "没用的别名", refusal);
     check(!QFileInfo(impossible.root).exists(),
           "ZM7 而且一个字节都没往盘上写");
+
+#else
+    check(!AsciiPathAlias::isReady(alias) &&
+              AsciiPathAlias::ensure(alias, unicodeId, QString()).isEmpty() &&
+              !QFileInfo::exists(alias.root),
+          "ZM4 非 Windows 平台不创建 ASCII 别名缓存");
+#endif
 
     AppPaths::setMinecraftDir(originalDir);  // 收摊：后面那些节读的还是原来那一份
 }

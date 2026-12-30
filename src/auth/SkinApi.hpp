@@ -171,6 +171,7 @@ public:
     static QString profilePath() { return QStringLiteral("/minecraft/profile"); }
 
 signals:
+    void authenticatedProfileReceived(const QString &uuid, const QByteArray &profile);
     void ownedCapesFinished(const QString &uuid, const QString &error);
 
 private:

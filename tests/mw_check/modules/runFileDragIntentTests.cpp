@@ -36,6 +36,7 @@ void runFileDragIntentTests() {
               && !SevenZip::isArchive(QStringLiteral("a.zip")) && !SevenZip::isArchive(QStringLiteral("a.mrpack")),
           "FA4 只有 .rar/.7z 需要 7-Zip（zip/mrpack 走内建）");
 
+#ifdef Q_OS_WIN
     // 清理的断言在 `FileAssociations::runSelfTest()` 里（造旧版注册的样子、混一条别人的、
     // 跑两遍）。这一发只把测试根指到本进程专用的子键：**不进真实的 HKCU\Software\Classes**。
     const QByteArray previousRoot = qgetenv("WTFML_ASSOC_CLASSES_ROOT");
@@ -51,4 +52,5 @@ void runFileDragIntentTests() {
     }
     check(report.isEmpty(),
           "★★ FA5 旧版关联清理：只清本程序的、别人的原样留着、重复跑没有副作用", report);
+#endif
 }

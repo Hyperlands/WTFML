@@ -25,11 +25,12 @@
 
 #include "MainWindow.hpp"
 
-#include "..\ui\InstanceGroupDelegate.hpp"
-#include "..\ui\MainWindowUI.hpp"
-#include "..\ui\OverlayHost.hpp"
-#include "..\ui\Theme.hpp"
-#include "..\ui\VersionTreeDelegate.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
+#include "../ui/InstanceGroupDelegate.hpp"
+#include "../ui/MainWindowUI.hpp"
+#include "../ui/OverlayHost.hpp"
+#include "../ui/Theme.hpp"
+#include "../ui/VersionTreeDelegate.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "download/ResourceCatalog.hpp"

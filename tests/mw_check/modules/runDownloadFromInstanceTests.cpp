@@ -66,10 +66,7 @@ void runDownloadFromInstanceTests() {
                                       "\"loaderVersion\":\"0.15.11\"}"));
     rememberLastVersion(idV);
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T25User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -664,10 +661,7 @@ void runDownloadFromInstanceTests() {
                         .arg(backBar != nullptr ? backBar->value() : -1));
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T25.6 这一节加的账号清干净了");
 

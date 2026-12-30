@@ -8,7 +8,11 @@ set(CMAKE_AUTOMOC ON)
 # 编译链接全都过，只是 `:/assets/loader/*.png` 全是空图（症状见下面那行的注释）。
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets GuiPrivate)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+# Qt 6.8 的 Gui 包已导出私有目标，新版 Qt 使用独立的 GuiPrivate 包。
+if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+endif()
 
 set(REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 get_filename_component(REPO_ROOT ${REPO_ROOT} REALPATH)
@@ -219,8 +223,8 @@ endif()
 # 那个 class 文件的头 6、7 字节来判这个主类编给哪个 Java）。少了它链接期报的是
 # `undefined reference to ZipUtil::readEntry(QString const&, QString const&, …)` ——
 # 一行看着和界面毫无关系的错。
-if(EXISTS ${REPO_ROOT}/src/util/ZipUtil.cpp)
-    target_sources(wtfml_ui_runtime PRIVATE ${REPO_ROOT}/src/util/ZipUtil.cpp
+if(EXISTS ${WTFML_ZIP_SOURCE})
+    target_sources(wtfml_ui_runtime PRIVATE ${WTFML_ZIP_SOURCE}
                                     ${REPO_ROOT}/src/util/ZipUtil.hpp)
 endif()
 
@@ -233,7 +237,11 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 # dwmapi 是 ui/WindowChrome.cpp 要的（DwmSetWindowAttribute，把圆角明说一遍），
 # 见主工程 CMakeLists.txt 里同一段。少了它会在链接那一步报 undefined reference。
-target_link_libraries(wtfml_ui_runtime PRIVATE dwmapi Qt6::GuiPrivate)
+if(WIN32)
+    target_link_libraries(wtfml_ui_runtime PRIVATE dwmapi Qt6::GuiPrivate)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(wtfml_ui_runtime PRIVATE Qt6::DBus)
+endif()
 
 
 # Production code is shared by independently buildable test executables.
@@ -257,7 +265,10 @@ target_link_libraries(wtfml_toolbox_runtime PRIVATE wtfml_ui_runtime Qt6::Widget
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(wtfml_toolbox_runtime PRIVATE -O0)
 endif()
-add_library(wtfml_ui_fixture STATIC modules/Support.cpp modules/Support.hpp chrome_messages.cpp chrome_native.cpp)
+add_library(wtfml_ui_fixture STATIC modules/Support.cpp modules/Support.hpp)
+if(WIN32)
+    target_sources(wtfml_ui_fixture PRIVATE chrome_messages.cpp chrome_native.cpp)
+endif()
 # 模组代码里只有 ui_check_review_shots（--site）用到工具箱控制器；静态库按用到的成员链接。
 target_link_libraries(wtfml_ui_fixture PUBLIC wtfml_toolbox_runtime)
 # ccache 的 `CCACHE_BASEDIR` 会把 `__FILE__` 改写成相对路径 —— 那几个"扫源码"的断言
@@ -296,7 +307,10 @@ function(add_ui_module target source)
   add_library(${target}_case OBJECT ${source})
   target_link_libraries(${target}_case PRIVATE wtfml_ui_fixture)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-   target_compile_options(${target}_case PRIVATE -O0 -Wa,-mbig-obj)
+   target_compile_options(${target}_case PRIVATE -O0)
+  endif()
+  if(MINGW)
+   target_compile_options(${target}_case PRIVATE -Wa,-mbig-obj)
   endif()
   if(WTFML_COMPACT_TEST_RUNNERS)
    wtfml_compact_module(${target} ${ARGN} ui_check_modules)
@@ -369,7 +383,9 @@ add_ui_module(ui_check_home_greeting_shots modules/UiHomeGreetingShots.cpp UiHom
 add_ui_module(ui_check_account_kind_shots modules/UiAccountKindShots.cpp UiAccountKindShots)  # 样张，不进 ctest
 add_ui_module(ui_check_account_fix_shots modules/UiAccountFixShots.cpp UiAccountFixShots)  # 样张，不进 ctest
 add_ui_module(ui_check_popups modules/UiPopupCheck.cpp UiPopupCheck)
-add_ui_module(ui_check_window_chrome modules/UiWindowChromeCheck.cpp UiWindowChromeCheck)
+if(WIN32)
+    add_ui_module(ui_check_window_chrome modules/UiWindowChromeCheck.cpp UiWindowChromeCheck)
+endif()
 add_ui_module(ui_check_window_motion modules/UiWindowMotionCheck.cpp UiWindowMotionCheck)
 add_ui_module(ui_check_armor_trim ArmorTrimChecks.cpp runArmorTrimChecks)
 add_ui_module(ui_check_background_shots modules/UiBackgroundShots.cpp UiBackgroundShots)  # 背景图样张，不进 ctest
@@ -381,7 +397,12 @@ endif()
 wtfml_write_compact_entries()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  foreach(_target wtfml_ui_fixture ui_legacy_cases ui_check)
-  target_compile_options(${_target} PRIVATE -O0 -Wa,-mbig-obj)
+  target_compile_options(${_target} PRIVATE -O0)
+ endforeach()
+endif()
+if(MINGW)
+ foreach(_target wtfml_ui_fixture ui_legacy_cases ui_check)
+  target_compile_options(${_target} PRIVATE -Wa,-mbig-obj)
  endforeach()
 endif()
 
@@ -520,12 +541,14 @@ set_tests_properties(wtfml.ui-refresh PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 # 真 windows 平台插件：窗口摆到屏外、不激活，量真 HWND 上的 WM_NCHITTEST / 标题栏 / 原生子窗口。
-wtfml_add_test(NAME wtfml.window-chrome COMMAND ui_check_window_chrome)
-set_tests_properties(wtfml.window-chrome PROPERTIES
-    LABELS "ui;window"
-    TIMEOUT 120
-    ENVIRONMENT "QT_QPA_PLATFORM=windows;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
-)
+if(WIN32)
+    wtfml_add_test(NAME wtfml.window-chrome COMMAND ui_check_window_chrome)
+    set_tests_properties(wtfml.window-chrome PROPERTIES
+        LABELS "ui;window"
+        TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=windows;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+    )
+endif()
 wtfml_add_test(NAME wtfml.fold-motion COMMAND ui_check_fold_motion)
 set_tests_properties(wtfml.fold-motion PROPERTIES
     LABELS "ui;settings"

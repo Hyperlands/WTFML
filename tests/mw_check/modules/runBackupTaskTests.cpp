@@ -57,10 +57,7 @@ void runBackupTaskTests() {
     const QString instanceZipDir = BackupFiles::backupDir(BackupFiles::Kind::Instance);
 
     // 身份：离线账号（这一节一个请求都不发；顺带让构造末尾那次皮肤加载走本地）。
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T35User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -465,10 +462,7 @@ void runBackupTaskTests() {
     }
 
     // ---------- 收摊：账号、设置键、数据根目录都还回去 ----------
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T35.9 这一节加的账号清干净了");
 

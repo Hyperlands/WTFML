@@ -27,17 +27,13 @@ namespace LibraryRules {
  * @return "windows" / "osx" / "linux"，无法判定时按 "windows" 处理。
  */
 inline QString platformName() {
-    const QString product = QSysInfo::productType().toLower();
-    if (product.contains("windows")) {
-        return QStringLiteral("windows");
-    }
-    if (product.contains("mac") || product.contains("osx") || product.contains("darwin")) {
-        return QStringLiteral("osx");
-    }
-    if (product.contains("linux")) {
-        return QStringLiteral("linux");
-    }
+#if defined(Q_OS_LINUX)
+    return QStringLiteral("linux");
+#elif defined(Q_OS_MACOS)
+    return QStringLiteral("osx");
+#else
     return QStringLiteral("windows");
+#endif
 }
 
 /**
@@ -70,8 +66,12 @@ inline QString platformArch() {
  * 这条规则上）。用 productVersion() 会让这条规则在 Win11 上静默失效。
  */
 inline QString osVersion() {
+#ifdef Q_OS_LINUX
+    return QSysInfo::kernelVersion();
+#else
     const QOperatingSystemVersion current = QOperatingSystemVersion::current();
     return QStringLiteral("%1.%2").arg(current.majorVersion()).arg(current.minorVersion());
+#endif
 }
 
 /**

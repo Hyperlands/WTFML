@@ -27,6 +27,10 @@
 
 #include <algorithm>
 #include <limits>
+
+#ifndef Q_OS_WIN
+#  include <sys/stat.h>
+#endif
 #include <QScopeGuard>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -1432,7 +1436,14 @@ QByteArray removalIdentity(const QString &path) {
     const auto close = qScopeGuard([handle] { CloseHandle(handle); });
     return removalIdentity(handle);
 #else
-    return QFileInfo(path).canonicalFilePath().toUtf8();
+    // Linux 上「同一个文件」的判据是设备号 + inode：路径没变、文件被换掉（改名走再新建
+    // 一份同名文件）时路径相同而 inode 不同，正好是 Windows 那一支 nFileIndex 的意思。
+    if (path.isEmpty()) return {};
+    struct stat info {};
+    if (::stat(QFile::encodeName(path).constData(), &info) != 0) return {};
+    if (S_ISDIR(info.st_mode)) return {};
+    return QByteArray::number(qulonglong(info.st_dev)) + ':' +
+           QByteArray::number(qulonglong(info.st_ino));
 #endif
 }
 

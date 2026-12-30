@@ -160,10 +160,7 @@ void runDependencyAndBatchTests() {
     api.curseForgeReply =
         QByteArrayLiteral("{\"data\":{\"exactMatches\":[],\"unmatchedFingerprints\":[]}}");
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T31User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -837,10 +834,7 @@ void runDependencyAndBatchTests() {
                        batch.nestedSaid ? QStringLiteral("是") : QStringLiteral("**不是**")));
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T31.4 这一节加的账号清干净了");
 

@@ -1,6 +1,6 @@
 /**
  * @file AgentSecretStore.cpp
- * @brief 凭据管理器 / DPAPI 后备两条路（见 .hpp 的边界）。
+ * @brief Windows 凭据管理器与各平台加密凭据存储。
  */
 
 #include "AgentSecretStore.hpp"
@@ -12,6 +12,7 @@
 #include <QSettings>
 #include <QString>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -43,6 +44,7 @@ QString fallbackKey(const QString &profileId) {
     return QStringLiteral("Agent/Secrets/") + profileId;
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 bool credRead(const QString &target, QByteArray *out) {
     PCREDENTIALW credential = nullptr;
@@ -91,12 +93,19 @@ bool credDelete(const QString &target, QString *problem) {
 }
 #endif
 
+#ifdef Q_OS_LINUX
+constexpr Backend kEncryptedBackend = Backend::LinuxKeyring;
+#else
+constexpr Backend kEncryptedBackend = Backend::DpapiFallback;
+#endif
+
 }  // namespace
 
 QString backendKey(Backend backend) {
     switch (backend) {
     case Backend::CredentialManager: return QStringLiteral("credential-manager");
     case Backend::DpapiFallback: return QStringLiteral("dpapi-fallback");
+    case Backend::LinuxKeyring: return QStringLiteral("linux-keyring");
     case Backend::Unavailable: return QStringLiteral("unavailable");
     }
     return QStringLiteral("unavailable");
@@ -126,6 +135,7 @@ bool write(const QString &profileId, const QString &secret, Backend *backendOut,
 
     const QString target = credentialTarget(profileId);
     QString credProblem;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (credentialManagerAvailable() &&
         credWrite(target, secret.toUtf8(), &credProblem)) {
@@ -152,7 +162,7 @@ bool write(const QString &profileId, const QString &secret, Backend *backendOut,
             if (problem != nullptr && credentialManagerAvailable()) {
                 *problem = credProblem;
             }
-            if (backendOut != nullptr) *backendOut = Backend::DpapiFallback;
+            if (backendOut != nullptr) *backendOut = kEncryptedBackend;
             return true;
         }
         if (problem != nullptr) {
@@ -162,9 +172,13 @@ bool write(const QString &profileId, const QString &secret, Backend *backendOut,
     }
 
     if (problem != nullptr) {
+#ifdef Q_OS_LINUX
+        *problem = QCoreApplication::translate("AgentSecretStore", "无法保存凭据。请启动并解锁系统密钥环后重试。");
+#else
         *problem = credProblem.isEmpty()
                        ? QCoreApplication::translate("AgentSecretStore", "DPAPI 保护失败，拒绝保存凭据（不降级为明文）。")
                        : QCoreApplication::translate("AgentSecretStore", "%1 DPAPI 后备同样不可用，拒绝保存。").arg(credProblem);
+#endif
     }
     return false;
 }
@@ -178,6 +192,7 @@ ReadResult read(const QString &profileId) {
 
     const QString target = credentialTarget(profileId);
     QByteArray blob;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (credentialManagerAvailable() && credRead(target, &blob)) {
         result.secret = QString::fromUtf8(blob);
@@ -193,14 +208,15 @@ ReadResult read(const QString &profileId) {
         const QByteArray decrypted =
             SecretProtector::unprotect(QByteArray::fromBase64(stored.toLatin1()), secretMagic());
         if (decrypted.isEmpty()) {
-            result.problem = QCoreApplication::translate("AgentSecretStore", "DPAPI 后备凭据无法解密（账户变更、设备变更或内容损坏）。");
+            result.problem = QCoreApplication::translate("AgentSecretStore", "无法解密凭据。请检查当前账户的密钥存储。");
             return result;
         }
         result.secret = QString::fromUtf8(decrypted);
-        result.backend = Backend::DpapiFallback;
+        result.backend = kEncryptedBackend;
         result.ok = true;
 
         // 有主路径就迁过去；迁移失败保留旧值，不丢 key。
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
         if (credentialManagerAvailable()) {
             QString ignored;
@@ -225,6 +241,7 @@ bool clear(const QString &profileId, QString *problem) {
     }
     bool ok = true;
     QString firstProblem;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     QString credProblem;
     if (credentialManagerAvailable() && !credDelete(credentialTarget(profileId), &credProblem)) {
@@ -238,7 +255,7 @@ bool clear(const QString &profileId, QString *problem) {
     if (fallback.status() != QSettings::NoError) {
         ok = false;
         if (firstProblem.isEmpty()) {
-            firstProblem = QCoreApplication::translate("AgentSecretStore", "DPAPI 后备清除失败（%1）。").arg(fallback.fileName());
+            firstProblem = QCoreApplication::translate("AgentSecretStore", "加密凭据清除失败（%1）。").arg(fallback.fileName());
         }
     }
     if (!ok && problem != nullptr) {

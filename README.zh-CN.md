@@ -7,10 +7,10 @@
 <p align="center">优雅、易用、一站式的现代 Minecraft 启动器。</p>
 
 <p align="center">
-  <a href="https://github.com/Hyperlands/WTFML/releases/latest"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
+  <a href="https://github.com/Hyperlands/WTFML/releases"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
 </p>
 
-<p align="center"><sub>单文件 exe，下载即用，不用安装。支持 Windows x64。</sub></p>
+支持 Windows x64 与 Ubuntu 24.04 x86-64 预览版。Linux 上下载 AppImage，赋予执行权限后运行。没有 FUSE 时，可加 `--appimage-extract-and-run` 启动。本项目基于 [WTFML](https://github.com/Hyperlands/WTFML) 进行 Linux 移植。
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="许可：GPL-3.0"></a>
@@ -81,11 +81,13 @@
 
 **数据放在哪里**
 
-游戏文件在选中的游戏文件夹里（默认是 exe 旁的 `.minecraft`）。启动器的日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录和跨游戏文件夹共用的分组与收藏、最近游玩、更新忽略/固定账本在 exe 旁的 `WTFML/`；按游戏文件夹保存的预设、缓存、备份与事务记录在 `<游戏文件夹>/versions/.wtfml/`。完整路径见 [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md)。启动器自己的设置和账号表在注册表 `HKCU\Software\WTFML`，登录令牌经 Windows DPAPI 加密后才落盘。
+游戏文件在选中的游戏文件夹里（默认 `~/.local/share/WTFML/.minecraft`）。启动器的日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录和跨游戏文件夹共用的分组与收藏、最近游玩、更新忽略/固定账本在 `~/.local/share/WTFML`；按游戏文件夹保存的启动器配置、预设、缓存、备份与事务记录在 `<游戏文件夹>/versions/.wtfml/`。完整路径见 [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md)。启动器自己的设置和账号表遵循 `XDG_CONFIG_HOME`，默认在 `~/.config/WTFML`；登录令牌进系统密钥环，需要先解锁。
 
 **日志在哪里**
 
-`WTFML/logs/wtfml.log` 在启动器旁边，每次启动时轮转，保留最近 10 份旧档。主日志记录游戏错误类别和退出码，也可能包含实例名、路径和地址。完整游戏输出可在实例的 `logs/` 和游戏日志窗口查看。
+Linux 日志位于 `~/.local/share/WTFML/logs/wtfml.log`。
+
+Windows 上，`WTFML/logs/wtfml.log` 在启动器旁边，每次启动时轮转，保留最近 10 份旧档。主日志记录游戏错误类别和退出码，也可能包含实例名、路径和地址。完整游戏输出可在实例的 `logs/` 和游戏日志窗口查看。
 
 **旧备份和缓存怎么清理**
 
@@ -97,7 +99,9 @@
 
 **智能体的对话存在哪里**
 
-`%LOCALAPPDATA%\WTFML\agent` 独立于游戏文件夹。会话菜单中的「加密存储」用 DPAPI 加密当前正文和新附件。标题和时间仍为明文。可在「存储范围与迁移」中加密旧附件和恢复快照，并选择是否清除旧日志。
+Linux 的智能体数据保存在 XDG 数据目录的 `WTFML/agent` 下。会话正文可加密，密钥由系统密钥环保护。
+
+Windows 上，`%LOCALAPPDATA%\WTFML\agent` 独立于游戏文件夹。会话菜单中的「加密存储」用 DPAPI 加密当前正文和新附件。标题和时间仍为明文。可在「存储范围与迁移」中加密旧附件和恢复快照，并选择是否清除旧日志。
 
 </details>
 

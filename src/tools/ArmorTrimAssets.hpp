@@ -124,7 +124,9 @@ try {
     QByteArray encoded;
     for (QChar ch : script) { encoded.append(char(ch.unicode() & 255)); encoded.append(char(ch.unicode() >> 8)); }
     QProcess process;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
+    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) { args->flags |= 0x08000000; });
 #endif
     process.start(PowerShell::executable(), {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),

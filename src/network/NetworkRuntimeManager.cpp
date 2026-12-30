@@ -218,16 +218,24 @@ QString NetworkRuntimeManager::displayVersion() const {
 }
 
 RuntimePackage NetworkRuntimeManager::defaultPackage() {
-    // EasyTier 2.6.4（Windows x64）。压缩包 SHA-256 来自官方 release 资产
-    // easytier-windows-x86_64-v2.6.4.zip（32,657,720 字节）。
+    // EasyTier 2.6.4 的压缩包 SHA-256 和大小取自对应平台的官方发布附件。
     RuntimePackage package;
     package.version = QStringLiteral("v2.6.4");
+#ifdef Q_OS_LINUX
+    package.archiveUrl = QUrl(QStringLiteral(
+        "https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/"
+        "easytier-linux-x86_64-v2.6.4.zip"));
+    package.sha256 = QStringLiteral(
+        "61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6");
+    package.sizeBytes = 25506523;
+#else
     package.archiveUrl = QUrl(QStringLiteral(
         "https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/"
         "easytier-windows-x86_64-v2.6.4.zip"));
     package.sha256 = QStringLiteral(
         "27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84");
     package.sizeBytes = 32657720;
+#endif
     return package;
 }
 

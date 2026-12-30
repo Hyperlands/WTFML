@@ -53,15 +53,17 @@ void runGameExitDiagnosisTests() {
     check(crashDirTemp.isValid(), "ZP2 临时崩溃目录建出来了");
     if (crashDirTemp.isValid()) {
         const QString crashDir = crashDirTemp.path();
-        const qint64 startedAtMs = QDateTime::currentMSecsSinceEpoch();
+        const qint64 startedAtMs = QDateTime::currentMSecsSinceEpoch() - 60000;
         const QString oldReportPath =
             crashDir + QStringLiteral("/crash-2020-01-01_00.00.00-client.txt");
         QFile oldFile(oldReportPath);
         check(oldFile.open(QIODevice::WriteOnly), "ZP2 写出旧崩溃报告夹具");
         if (oldFile.isOpen()) {
             oldFile.write("---- Minecraft Crash Report ----\n");
-            oldFile.setFileTime(QDateTime::fromMSecsSinceEpoch(startedAtMs - 60000),
-                                QFileDevice::FileModificationTime);
+            oldFile.flush();
+            check(oldFile.setFileTime(QDateTime::fromMSecsSinceEpoch(startedAtMs - 60000),
+                                      QFileDevice::FileModificationTime),
+                  "ZP2 写入旧报告的修改时间");
             oldFile.close();
         }
         check(!GameExitDiagnosis::hasNewCrashReport({crashDir}, 0),
@@ -82,8 +84,8 @@ void runGameExitDiagnosisTests() {
         check(newFile.open(QIODevice::WriteOnly), "ZP2 写出新崩溃报告夹具");
         if (newFile.isOpen()) {
             newFile.write("---- Minecraft Crash Report ----\n");
-            newFile.setFileTime(QDateTime::fromMSecsSinceEpoch(startedAtMs + 1000),
-                                QFileDevice::FileModificationTime);
+            newFile.flush();
+
             newFile.close();
         }
         check(GameExitDiagnosis::hasNewCrashReport({crashDir}, startedAtMs),

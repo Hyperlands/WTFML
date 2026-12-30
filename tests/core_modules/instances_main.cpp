@@ -17,13 +17,16 @@
 #include <QSaveFile>
 #include <QTimer>
 #include <QSettings>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #endif
+#ifdef Q_OS_WIN
 #include "P0AcceptanceProbes.hpp"
+#endif
 
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -69,6 +72,7 @@ InstanceUpgrade::Core acceptanceCore(const QString &clientJar) {
 }
 
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 namespace {
 struct WindowSearch {
@@ -233,6 +237,7 @@ int runLaunchProbeIfRequested(const QStringList &arguments) {
             loop.quit();
             return;
         }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         if (!windowFound && gamePid > 0 && gameWindowFor(static_cast<DWORD>(gamePid))) {
             windowFound = true;
@@ -523,7 +528,9 @@ int runAcceptanceProbeIfRequested(const QStringList &arguments) {
 int main(int argc, char **argv) {
  QCoreApplication app(argc, argv);
  app.setProperty("wtfml.testLegacyLauncherPaths", true);
+#ifdef Q_OS_WIN
  if (const int probe = runP0AcceptanceProbe(app.arguments()); probe >= 0) return probe;
+#endif
  if (const int probe = runDirectoryLockProbeIfRequested(app.arguments()); probe >= 0) return probe;
  if (const int probe = runUpgradeProbeIfRequested(app.arguments()); probe >= 0) return probe;
  if (const int probe = runLaunchProbeIfRequested(app.arguments()); probe >= 0) return probe;

@@ -27,12 +27,13 @@
 class QHBoxLayout;
 class QVBoxLayout;
 class QVariantAnimation;
+class TitleBarButton;
 
 class TitleBar : public QWidget {
     Q_OBJECT
 
 public:
-    explicit TitleBar(QWidget *parent = nullptr);
+    explicit TitleBar(QWidget *parent = nullptr, bool withMaximize = false);
 
     /// 展开时的轨宽（逻辑像素）。
     static int railWidth();
@@ -90,6 +91,7 @@ public:
 
 signals:
     void minimizeRequested();
+    void maximizeRequested();
     void hudRequested();
     void closeRequested();
     void navRequested(int index);
@@ -106,6 +108,7 @@ protected:
 
 private:
     void applyColors();
+    void syncMaximizeButton();
     void applyWidth(bool animate);
     void layoutForWidth(int width);
 
@@ -114,6 +117,7 @@ private:
     QWidget *m_caption = nullptr;
     QWidget *m_footer = nullptr;
     QAbstractButton *m_minimize = nullptr;
+    TitleBarButton *m_maximize = nullptr;
     QAbstractButton *m_close = nullptr;
     QAbstractButton *m_hud = nullptr;
     QAbstractButton *m_logo = nullptr;

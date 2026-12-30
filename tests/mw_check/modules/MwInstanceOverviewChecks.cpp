@@ -3,6 +3,7 @@
 #include "InstanceUpgradePage.hpp"
 #include "manage/VersionManager.hpp"
 #include <QTemporaryFile>
+#include <QScopeGuard>
 int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
     // ------------------------------------------------------------------
     // 要求：「第一行 图标 名称 / 第二行 更改图标 分组… / 第三行 显示在置顶组
@@ -673,21 +674,33 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
     // 这是"页面 → 请求"那条线唯一能验的地方：页面上的九类勾选必须实时落到
     // `upgradeCopyRoots` 上（执行时 `upgradeToCopy(..., copyRoots)` 就取它）。
     {
-        MainWindow w;
-        w.show();
-        QApplication::processEvents();
-        auto *versions = w.findChild<VersionManager *>();
         QTemporaryFile manifest(root.filePath(QStringLiteral("client-upgrade-manifest-XXXXXX")));
         const QByteArray data = R"({"versions":[
           {"id":"client-preview-fixture","type":"snapshot","url":"https://example.invalid/upgrade-preview.json"},
           {"id":"1.20.1","type":"release","url":"https://example.invalid/upgrade-current.json"}
         ]})";
-        const bool manifestReady = manifest.open() && manifest.write(data) == data.size();
+        const bool manifestReady = manifest.open() && !manifest.fileName().isEmpty() &&
+            manifest.write(data) == data.size() && manifest.flush();
         manifest.close();
-        if (versions && manifestReady) {
-            versions->setVersionManifestUrlOverride(QUrl::fromLocalFile(manifest.fileName()).toString());
-            versions->fetchAvailableVersions();
+        QSettings settings;
+        const auto key = QStringLiteral("Launcher/VersionManifestUrl");
+        const auto saved = settings.value(key);
+        const auto restore = qScopeGuard([&] {
+            if (saved.isValid()) settings.setValue(key, saved);
+            else settings.remove(key);
+            settings.sync();
+        });
+        if (manifestReady) {
+            settings.setValue(key, QUrl::fromLocalFile(manifest.fileName()).toString());
+            settings.sync();
         }
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        auto *versions = w.findChild<VersionManager *>();
+        const auto preview = QStringLiteral("client-preview-fixture");
+        const bool catalogReady = versions && manifestReady &&
+            pumpUntil([&] { return versions->availableVersions().contains(preview); }, 15000);
         QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
                                   Q_ARG(QString, QStringLiteral("1.20.1")));
         QApplication::processEvents();
@@ -703,12 +716,7 @@ int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir) {
         check(upgrade != nullptr, "UG6 维护页里有新版升级页（不是只剩旧向导入口）");
         auto *game = upgrade ? upgrade->findChild<QComboBox *>(InstanceUpgradePage::targetVersionName()) : nullptr;
         auto *snapshots = upgrade ? upgrade->findChild<QAbstractButton *>(QStringLiteral("upgradeShowSnapshots")) : nullptr;
-        const auto preview = QStringLiteral("client-preview-fixture");
-        check(versions && manifestReady && game && snapshots &&
-                  // CI 上那一发版本清单是慢的（4 秒在本地够，在共享 runner 上偶发不够 ——
-                  // 这一格红了会连带后面三条快照断言一起红）。放宽到 15 秒，只影响这一处。
-                  pumpUntil([&] { return versions->availableVersions().contains(preview); }, 15000),
-              "Client upgrade receives a fixture catalog with a snapshot");
+        check(catalogReady && game && snapshots, "Client upgrade receives a fixture catalog with a snapshot");
         if (game && snapshots) {
             check(!snapshots->isChecked() && game->findText(preview) == -1,
                   "Client upgrade hides manifest snapshots by default");

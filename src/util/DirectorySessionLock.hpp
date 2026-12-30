@@ -14,6 +14,10 @@
 #include <QThread>
 #include <memory>
 
+#ifdef Q_OS_LINUX
+#include <sys/un.h>
+#endif
+
 /// 只在产品 main 中启用。持有到进程退出，避免切目录后仍在收尾的任务失去保护。
 namespace DirectorySessionLock {
 inline bool enabled = false;
@@ -65,10 +69,22 @@ inline QString lockFilePath(const QString &key) {
 
 inline QString keyFor(const QString &root) {
     QString path = QDir::fromNativeSeparators(InstanceFiles::canonicalPath(root));
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     path = path.toCaseFolded();
 #endif
     return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+/// Qt 将相对端点名拼进临时目录。地址过长时使用短路径，锁文件位置照旧。
+inline QString socketEndpoint(const QString &name) {
+#ifdef Q_OS_LINUX
+    const QString address = QDir(QDir::tempPath()).filePath(name);
+    if (QFile::encodeName(address).size() >= static_cast<qsizetype>(sizeof(sockaddr_un::sun_path))) {
+        return QDir(QStringLiteral("/tmp")).filePath(name);
+    }
+#endif
+    return name;
 }
 
 /// 删掉某个数据目录对应的锁文件。只在用户确认“没有另一份启动器在跑”后调用；

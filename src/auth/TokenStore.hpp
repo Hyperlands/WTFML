@@ -26,6 +26,7 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QString>
+#include <QVariantMap>
 
 class TokenStore {
 public:
@@ -43,7 +44,12 @@ public:
 
     /// @param stored 从盘上读回来的数据
     /// @brief 自动区分新格式和旧的混淆值。解不开返回空。
-    static QByteArray unprotect(const QByteArray &stored);
+    static QByteArray unprotect(const QByteArray &stored, bool allowUnlock = true);
+
+    /// 供账号事务预先编码凭据，或读取单独保留的旧凭据。
+    static QByteArray encodeJson(const QJsonObject &json);
+    static QJsonObject decodeJson(const QByteArray &stored, bool *readableOut,
+                                  bool allowUnlock = true);
 
     /// @brief 把一份 JSON 按上面那个格式写进 QSettings 的某个键。写完 sync 一次并检查状态。
     /// @param errorOut 写失败的原因，默认空。
@@ -54,6 +60,9 @@ public:
                                   const QString &uuid, QString *errorOut,
                                   const QJsonObject &accounts = {});
 
+    /// 同步提交账号设置并在失败时整组恢复。凭据必须预先加密，空 QVariant 表示删除。
+    static bool writeAccountSettings(const QVariantMap &values, QString *errorOut);
+
     /// @brief 读回一份 JSON。
     /// @return QJsonObject() 空对象表示键不存在/无法解析/解析出来不是对象。
     static QJsonObject readJson(const QString &key);
@@ -62,7 +71,8 @@ public:
     /// @param readableOut 盘上数据确实不存在而不是无法解析 → true，否则false
     /// @note 为什么非要分：AccountStore 写方拿空对象当底子写回去，
     ///     覆盖掉整格，只要没登录/没数据的 reader 继续用 readJson() 就行。
-    static QJsonObject readJsonChecked(const QString &key, bool *readableOut);
+    static QJsonObject readJsonChecked(const QString &key, bool *readableOut,
+                                       bool allowUnlock = true);
 
     /// @brief 盘上有没有这个键（空字节也算没有）。
     static bool hasValue(const QString &key);

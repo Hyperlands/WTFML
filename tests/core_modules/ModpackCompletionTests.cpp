@@ -1,7 +1,9 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "manage/InstanceMetaFile.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "manage/ModpackInstallReport.hpp"
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -174,6 +176,7 @@ void runModpackCompletionTests(const QString &sandbox) {
                           !QJsonDocument::fromJson(cancelledReport.readAll()).object().value("complete").toBool(),
                       "ZG9 发布边界取消将报告恢复为未完成");
             }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
             // 允许读取凭据绑定，但拒绝删除：模拟杀毒软件占住最后发布标记。
             const HANDLE heldMarker = CreateFileW(reinterpret_cast<LPCWSTR>(markerPath.utf16()),
@@ -600,12 +603,7 @@ void runModpackCompletionTests(const QString &sandbox) {
                         {"url", QUrl::fromLocalFile(linkRoot + "/base.json").toString()}}}}}).toJson());
         // 造联接：`mklink /J` 不需要管理员权限。
         QDir().mkpath(sharedRoot + "/indexes");
-        QProcess mklink;
-        mklink.start(QStringLiteral("cmd"),
-                     {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                      QDir::toNativeSeparators(linkRoot + "/assets"),
-                      QDir::toNativeSeparators(sharedRoot)});
-        mklink.waitForFinished(15000);
+        createTestDirectoryLink(linkRoot + "/assets", sharedRoot);
         const QFileInfo assetsLink(linkRoot + "/assets");
         check(assetsLink.isJunction() || assetsLink.isSymLink(), "ZG14 造出 assets 目录联接");
         const QString linkArchive = linkRoot + "/pack.zip";
@@ -678,12 +676,7 @@ void runModpackCompletionTests(const QString &sandbox) {
         writeFileAt(partRoot + "/index.json", QJsonDocument(QJsonObject{{"versions", QJsonArray{
             QJsonObject{{"id", "1.99.83"}, {"type", "release"},
                         {"url", QUrl::fromLocalFile(partRoot + "/base.json").toString()}}}}}).toJson());
-        QProcess partLink;
-        partLink.start(QStringLiteral("cmd"),
-                       {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                        QDir::toNativeSeparators(partRoot + "/assets"),
-                        QDir::toNativeSeparators(partShared)});
-        partLink.waitForFinished(15000);
+        createTestDirectoryLink(partRoot + "/assets", partShared);
         const QFileInfo partAssets(partRoot + "/assets");
         check(partAssets.isJunction() || partAssets.isSymLink(), "ZG15 造出 assets 目录联接");
         const QString partArchive = partRoot + "/pack.zip";

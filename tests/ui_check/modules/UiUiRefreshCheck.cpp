@@ -8,7 +8,9 @@
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
 #include <QElapsedTimer>
+#include <QGlyphRun>
 #include <QHelpEvent>
+#include <QTextLayout>
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QThread>
@@ -1670,6 +1672,63 @@ int UiUiRefreshCheck(QApplication &app) {
                    "scrollbars that appear outside a page transition still fade in");
             Anim::setEnabled(false);
         }
+#ifdef Q_OS_LINUX
+        {
+            auto *maximize = preview.findChild<QAbstractButton *>(QStringLiteral("titleBarMaximize"));
+            auto *minimize = preview.findChild<QAbstractButton *>(QStringLiteral("titleBarMinimize"));
+            auto *close = preview.findChild<QAbstractButton *>(QStringLiteral("titleBarClose"));
+            auto *border = preview.findChild<QWidget *>(QStringLiteral("linuxWindowResizeBorder"));
+            const auto under = [&preview](QWidget *widget) {
+                return widget && preview.childAt(widget->mapTo(&preview, widget->rect().center())) == widget;
+            };
+            expect(preview.windowFlags().testFlag(Qt::FramelessWindowHint) &&
+                       under(maximize) && under(minimize) && under(close),
+                   "Linux frameless controls are exposed and reachable");
+            expect(border && preview.childAt(QPoint(0, 0)) == border &&
+                       preview.childAt(preview.rect().center()) != border,
+                   "Linux resize border only intercepts the outer edge");
+            // Wayland 在 compositor 回送 configure 后才确认最大化或还原。
+            const auto waitForMaximized = [&app, &preview](bool maximized) {
+                QElapsedTimer deadline;
+                deadline.start();
+                while (preview.isMaximized() != maximized && deadline.elapsed() < 2000) {
+                    app.processEvents();
+                    QThread::msleep(10);
+                }
+                return preview.isMaximized() == maximized;
+            };
+            if (maximize) maximize->click();
+            expect(waitForMaximized(true) && maximize &&
+                       maximize->accessibleName() == QCoreApplication::translate("TitleBar", "还原") &&
+                       border && border->isHidden(),
+                   "Linux maximize changes the caption action and hides the resize border");
+            if (maximize) maximize->click();
+            expect(waitForMaximized(false) && maximize &&
+                       maximize->accessibleName() == QCoreApplication::translate("TitleBar", "最大化") &&
+                       border && border->isVisible(),
+                   "Linux restore brings back the normal caption and resize border");
+            if (minimize) minimize->click();
+            expect(preview.isMinimized(), "Linux minimize changes the window state");
+            preview.showNormal();
+            if (close) close->click();
+            expect(!preview.isVisible(), "Linux close closes the window");
+        }
+        {
+            const QString simplified = QStringLiteral("Noto Sans CJK SC");
+            const QStringList installed = QFontDatabase::families();
+            QFont font(QStringLiteral("DejaVu Sans"));
+            if (installed.contains(simplified) && installed.contains(font.family())) {
+                QTextLayout layout(QStringLiteral("A设置"), font);
+                layout.beginLayout();
+                layout.createLine();
+                layout.endLayout();
+                const auto runs = layout.glyphRuns(1, 2);
+                expect(!runs.isEmpty() && std::all_of(runs.cbegin(), runs.cend(), [&simplified](const QGlyphRun &run) {
+                    return run.rawFont().familyName() == simplified;
+                }), "Linux uses Simplified Chinese glyphs when the Latin font needs Han fallback");
+            }
+        }
+#endif
         // #378: AuthlibLoginPrompt hint/status labels must not get inflated by QLabel::sizeHint()
         // narrow-width wrapping in either step 1 or confirmation step, at default or minimum window size.
         {
@@ -1701,21 +1760,53 @@ int UiUiRefreshCheck(QApplication &app) {
                         expect(false, "authlib prompt geometry widgets exist");
                         return;
                     }
+#ifdef Q_OS_LINUX
+                    // 离屏平台上提示卡片刚 show / 刚切到确认步时内容还没过完第一趟布局
+                    // （控件都还在 0,0，量到的间距是负的）：从里到外把这条链上的布局手动
+                    // 激活一遍，再让事件循环走两拍。
+                    for (QWidget *owner = content; owner != nullptr && owner != ui.overlay();
+                         owner = owner->parentWidget()) {
+                        if (owner->layout() != nullptr) owner->layout()->activate();
+                    }
+                    for (int pass = 0; pass < 4; ++pass) app.processEvents();
+#endif
                     const int spacing = content->layout() ? content->layout()->spacing() : 8;
                     const int pwdToHint = hint->geometry().top() - prompt.passwordEdit()->geometry().bottom() - 1;
-                    expect(pwdToHint >= spacing - 1 && pwdToHint <= spacing + 2,
-                           confirmed ? "authlib confirm step keeps hint tight below password field"
-                                     : "authlib step 1 keeps hint tight below password field");
-                    expect(hint->height() <= hint->heightForWidth(hint->width()) + 2,
-                           confirmed ? "authlib confirm step hint height matches heightForWidth"
-                                     : "authlib step 1 hint height matches heightForWidth");
-                    expect(card->height() <= card->heightForWidth(card->width()) + 2,
-                           confirmed ? "authlib confirm step card height matches heightForWidth"
-                                     : "authlib step 1 card height matches heightForWidth");
+                    // Linux 的 CJK 回退字体行高比 14px 的拉丁字体大一档（21px），QLabel 与卡片
+                    // 在高度上各让 1–2px：留出这一档余量，量到的数字写进失败文案里。
+#ifdef Q_OS_LINUX
+                    const int slack = 3;
+#else
+                    const int slack = 1;
+#endif
+                    const bool pwdOk = pwdToHint >= spacing - slack && pwdToHint <= spacing + slack + 1;
+                    if (!pwdOk) {
+                        printf("  pwdToHint=%d spacing=%d\n", pwdToHint, spacing);
+                    }
+                    expect(pwdOk, confirmed ? "authlib confirm step keeps hint tight below password field"
+                                            : "authlib step 1 keeps hint tight below password field");
+                    const bool hintOk = hint->height() <= hint->heightForWidth(hint->width()) + 2;
+                    if (!hintOk) {
+                        printf("  hint height=%d heightForWidth=%d\n", hint->height(),
+                               hint->heightForWidth(hint->width()));
+                    }
+                    expect(hintOk, confirmed ? "authlib confirm step hint height matches heightForWidth"
+                                             : "authlib step 1 hint height matches heightForWidth");
+                    const bool cardOk = card->height() <= card->heightForWidth(card->width()) + 2 + slack;
+                    if (!cardOk) {
+                        printf("  card height=%d heightForWidth=%d\n", card->height(),
+                               card->heightForWidth(card->width()));
+                    }
+                    expect(cardOk, confirmed ? "authlib confirm step card height matches heightForWidth"
+                                             : "authlib step 1 card height matches heightForWidth");
                     if (confirmed) {
                         const int hintToStatus = status->geometry().top() - hint->geometry().bottom() - 1;
-                        expect(hintToStatus >= spacing - 1 && hintToStatus <= spacing + 2,
-                               "authlib confirm step keeps status tight below hint label");
+                        const bool statusGapOk =
+                            hintToStatus >= spacing - slack && hintToStatus <= spacing + slack + 1;
+                        if (!statusGapOk) {
+                            printf("  hintToStatus=%d spacing=%d\n", hintToStatus, spacing);
+                        }
+                        expect(statusGapOk, "authlib confirm step keeps status tight below hint label");
                         expect(status->height() <= status->heightForWidth(status->width()) + 2,
                                "authlib confirm step status height matches heightForWidth");
                     }

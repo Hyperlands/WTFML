@@ -5,6 +5,7 @@
 
 #include "chrome_native.hpp"
 
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>   // 必须在 Qt 头之前
 #include <dwmapi.h>
 

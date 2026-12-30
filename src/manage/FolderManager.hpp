@@ -148,7 +148,7 @@ public:
 
     /**
      * @brief 官方启动器（Mojang 那个）默认用的那一份 .minecraft。
-     * @return `%APPDATA%\.minecraft`；APPDATA 没定义时返回空串。
+     * @return Windows 使用 %APPDATA% 下的 .minecraft，Linux 使用用户家目录下的 .minecraft。
      *
      * NOTE: 只看**这一个**约定位置，不看盘上还有没有别的（更不扫盘）。存在与否由
      * `reuseSourceFolders()` 判 —— 这个函数只负责把路径说出来。

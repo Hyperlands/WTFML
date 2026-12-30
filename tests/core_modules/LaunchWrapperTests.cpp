@@ -102,7 +102,12 @@ void runLaunchWrapperTests(const QString &sandbox) {
               "LW4 只填了参数、没有程序 ⇒ 拒绝并说明", error);
 
         LaunchWrapper::Command missing;
+        // 绝对路径按平台取：Linux 上 `C:/…` 是相对路径，走不到「盘上没有」那一支。
+#ifdef Q_OS_LINUX
+        missing.program = QStringLiteral("/definitely/not/here/wrapper");
+#else
         missing.program = QStringLiteral("C:/definitely/not/here/wrapper.exe");
+#endif
         LaunchWrapper::resolve(missing, QStringLiteral("java"), {}, &error);
         check(!error.isEmpty() && error.contains(QStringLiteral("包装器不存在")),
               "LW4 绝对路径但盘上没有 ⇒ 拒绝并指出是哪一条", error);

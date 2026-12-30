@@ -844,6 +844,7 @@ void AgentController::ensureGameRootWritable(const QString &root, std::function<
         return;
     }
     if (!Elevation::supportsAcl(root)) {
+#ifdef Q_OS_WIN
         // 非 NTFS（exFAT / FAT32 / 网络盘）：改权跟没有意义。这里**不去**提权重启：新进程会
         // 撞上当前进程持有的目录锁，而目录锁必须在拉起新进程之前手动释放，那一步不在这一层。
         // 给两个真的能走的路，比一个按下去只会弹错的路强。
@@ -857,6 +858,18 @@ void AgentController::ensureGameRootWritable(const QString &root, std::function<
                 .arg(shown));
         AgentSessionLog::append(m_session.meta.id, QStringLiteral("elevation"),
                                 QStringLiteral("unsupported-volume root=%1").arg(shown));
+#else
+        // Linux 上没有 Windows ACL 授权，也没有提权重启这条路：目录写不进去只能改权限或换目录。
+        InlineMessage::warning(
+            m_overlay,
+            QCoreApplication::translate("AgentController", "目录写不进去"),
+            QCoreApplication::translate(
+                "AgentController",
+                "「%1」现在写不进去。请检查这个目录的属主与读写权限，或换一个可写的游戏目录。")
+                .arg(shown));
+        AgentSessionLog::append(m_session.meta.id, QStringLiteral("elevation"),
+                                QStringLiteral("unwritable-root root=%1").arg(shown));
+#endif
         if (done) done(false);
         return;
     }

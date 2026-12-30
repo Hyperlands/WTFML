@@ -329,6 +329,19 @@ void runAuthlibTests() {
         check(AccountStore::addOffline(QStringLiteral("Alex"), &error), "ZP5 添加一个离线账号");
         check(!AccountStore::activeUuid().isEmpty() && AccountStore::isOffline(AccountStore::activeUuid()),
               "ZP6 当前账号换成离线那个");
+        // 选中离线账号时再登录一个新第三方账号：登录成功必须切到新的在线账号，
+        // 不能只写活动槽、当前仍停在离线记录上。
+        AuthlibSession secondSession = sampleSession();
+        secondSession.name = QStringLiteral("Second");
+        secondSession.uuid = QStringLiteral("abcdef0123456789abcdef0123456789");
+        const QJsonObject secondPayload = AuthlibClient::payload(sampleServer(), secondSession);
+        const QString secondUuid = secondPayload.value(QStringLiteral("uuid")).toString();
+        check(AccountStore::addAuthlib(secondPayload, &error),
+              "ZP6a 离线账号选中时可以保存新的第三方登录");
+        check(AccountStore::activeUuid() == secondUuid && AccountStore::isAuthlib(secondUuid) &&
+                  !AccountStore::isOffline(secondUuid),
+              "ZP6b 从离线账号发起第三方登录后当前账号切到新账号",
+              AccountStore::activeUuid());
         check(AccountStore::contains(uuid), "ZP7 列表里那条第三方账号还在");
         check(AccountStore::activate(uuid, &error), "ZP8 切回第三方账号");
         check(AccountStore::activeUuid() == uuid && AccountStore::isAuthlib(uuid),
@@ -349,6 +362,14 @@ void runAuthlibTests() {
         check(!AccountStore::addAuthlib(other, &error) && !error.isEmpty() &&
                   !AccountStore::acceptsIdentity(uuid, {}, &error),
               "ZP14 第三方和不同服务器、微软账号之间都不共用 UUID");
+#ifdef Q_OS_LINUX
+        check(!AccountStore::saveMicrosoftLogin(stubMicrosoftPayload(QStringLiteral("rt-collision")),
+                                               stubMinecraftPayload(uuid, QStringLiteral("Alice")), &error) &&
+                  !error.isEmpty() && AccountStore::activeUuid() == uuid &&
+                  TokenStore::rawValue(TokenStore::accountsKey()) == oldList &&
+                  TokenStore::rawValue(TokenStore::minecraftKey()) == oldToken,
+              "ZP14a Linux 微软新登录无法替换同 UUID 的第三方账号");
+#endif
         other.insert("uuid", AccountStore::offlineUuidFor(QStringLiteral("Alex")));
         check(!AccountStore::addAuthlib(other, &error) &&
                   TokenStore::rawValue(TokenStore::accountsKey()) == oldList &&
@@ -361,8 +382,9 @@ void runAuthlibTests() {
                   TokenStore::readJson(TokenStore::minecraftKey()) == other,
               "ZP16 同一服务器登录同一账号仍可更新令牌");
 
-        // 删掉两个账号，别把状态留给后面的用例。
+        // 删掉三个账号，别把状态留给后面的用例。
         AccountStore::remove(AccountStore::offlineUuidFor(QStringLiteral("Alex")));
+        AccountStore::remove(secondUuid);
         AccountStore::remove(uuid);
         check(AccountStore::activeUuid().isEmpty(), "ZP13 删掉当前账号后活动槽跟着清空");
 

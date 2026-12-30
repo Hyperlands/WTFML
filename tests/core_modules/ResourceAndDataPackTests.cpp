@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include <QProcess>
 
 void runResourceAndDataPackTests() {
@@ -544,11 +545,7 @@ void runResourceAndDataPackTests() {
         QDir().mkpath(outside);
         const QString linkPath = linkInstance + QStringLiteral("/saves/W1/datapacks");
         const bool madeLink =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                               QDir::toNativeSeparators(linkPath),
-                               QDir::toNativeSeparators(outside)}) == 0
-            && QFileInfo(linkPath).isJunction();
+            createTestDirectoryLink(linkPath, outside);
         check(madeLink, "★ PL10 前提：真造出一根 junction（`saves/W1/datapacks` → 外面）");
         if (madeLink) {
             QList<Presets::DataPackItem> linkedWanted;
@@ -575,9 +572,7 @@ void runResourceAndDataPackTests() {
                                      QStringLiteral("/datapacks-pending/W1/pack1.zip")),
                   "★★ PL10 也没有改落到 `datapacks-pending/W1/`（世界是在的，那不是「待应用」）");
             // 链接本体只能 rmdir（删除链接，不跟着删那一头）。
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("rmdir"),
-                               QDir::toNativeSeparators(linkPath)});
+            removeTestDirectoryLink(linkPath);
         }
     }
 }

@@ -52,6 +52,7 @@ public:
     static QString openText() { return tr("打开网页"); }
     static QString cancelText() { return tr("取消"); }
     static QString alternativeText(const QUrl &uri);
+    static bool openVerificationPage(const QUrl &uri);
 
 signals:
     /// 用户点了取消 / 按了 Esc。卡片已收起，调用方去 `cancelLogin()`。

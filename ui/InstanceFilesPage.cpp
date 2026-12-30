@@ -5,10 +5,8 @@
 #include "InstanceFilesPage.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "ItemViewContextMenu.hpp"
-#include "../ui/ShellOpenWith.hpp"
-#include <QFileInfo>
+#include "ShellOpenWith.hpp"
 #include <QMenu>
-#include <QProcess>
 
 #include "InstanceFilesPageInternals.hpp"
 #include "MainWindowUI.hpp"  // WheelGuard：状态下拉框不许被滚轮改
@@ -16,7 +14,6 @@
 
 #include <QComboBox>
 #include <QDateTime>
-#include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include "FlowLayout.hpp"
@@ -301,22 +298,29 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
         const QFileInfo info(path);
         const bool exists = !path.isEmpty() && info.exists();
         QMenu menu(this);
-        // Windows 的「打开方式」只对文件有意义；目录上点它什么都不会弹（世界/存档那一页
-        // 右键正好是目录）。目录只保留「在资源管理器中显示」。
+        // 「打开方式」只对文件有意义；目录上点它什么都不会弹（世界/存档那一页右键正好是目录）。
+        // 目录只保留「在文件管理器中显示」。
         QAction *openWith = nullptr;
         if (!path.isEmpty() && !info.isDir()) {
+#ifdef Q_OS_WIN
             openWith = menu.addAction(tr("打开方式…"));
+#else
+            openWith = menu.addAction(tr("用默认应用打开"));
+#endif
             openWith->setEnabled(exists);
         }
+#ifdef Q_OS_WIN
         QAction *reveal = menu.addAction(tr("在资源管理器中显示"));
+#else
+        QAction *reveal = menu.addAction(tr("在文件管理器中显示"));
+#endif
         reveal->setEnabled(exists);
         QAction *chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
         if (chosen == nullptr || path.isEmpty()) return;
         if (openWith != nullptr && chosen == openWith) {
             ShellOpenWith::openWithDialog(this, path);
         } else if (chosen == reveal) {
-            QProcess::startDetached(QStringLiteral("explorer.exe"),
-                                    {QStringLiteral("/select,") + QDir::toNativeSeparators(path)});
+            ShellOpenWith::revealPath(path);
         }
     });
     }

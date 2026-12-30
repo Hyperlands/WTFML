@@ -1112,8 +1112,12 @@ void runLoaderInstallTests() {
             ruled[QStringLiteral("arguments")] = ruledArguments;
             const QStringList ruledOut =
                 VersionArguments::extraGameArguments(ruled, QStringList(), placeholders);
-            check(ruledOut == QStringList{QStringLiteral("--launchTarget"),
-                                          QStringLiteral("forgeclient")},
+#ifdef Q_OS_LINUX
+            const QString expectedPlatformArg = QStringLiteral("--fml.linuxOnly");
+#else
+            const QString expectedPlatformArg = QStringLiteral("--launchTarget");
+#endif
+            check(ruledOut == QStringList{expectedPlatformArg, QStringLiteral("forgeclient")},
                   "V6h 规则命中的留下、不命中的丢掉（复用 LibraryRules，没有第二份规则逻辑）",
                   ruledOut.join(QLatin1Char(' ')));
 

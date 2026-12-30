@@ -23,9 +23,9 @@
 
 #include "MainWindow.hpp"
 
-#include "..\ui\JavaMismatchDialog.hpp"
-#include "..\ui\MainWindowUI.hpp"
-#include "..\ui\OverlayHost.hpp"
+#include "../ui/JavaMismatchDialog.hpp"
+#include "../ui/MainWindowUI.hpp"
+#include "../ui/OverlayHost.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "manage/ModpackImport.hpp"
 #include "manage/VersionManager.hpp"

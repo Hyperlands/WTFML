@@ -25,9 +25,14 @@ void runUpdatePolicyTests() {
           UpdatePolicy::storeKey(instanceDir, instanceDir + QStringLiteral("/mods/jei.jar")));
     // 大小写 / 反斜杠：产品给的路径是 QFileInfo 出来的（在 Windows 上就是 `/`），但别的
     // 调用点万一塞了个反斜杠进来，键不能变成两个。
+#ifdef Q_OS_WIN
     check(UpdatePolicy::storeKey(instanceDir, instanceDir + QStringLiteral("/mods/jei.jar")) ==
               UpdatePolicy::storeKey(instanceDir, instanceDir + QStringLiteral("\\mods\\jei.jar")),
           "ZT1 反斜杠进来的那一条拼出**同一把**钥匙（不许一个文件记成两条）");
+#else
+    check(UpdatePolicy::storeKey(instanceDir, instanceDir + QStringLiteral("/mods/JEI.jar")) ==
+              QStringLiteral("mods/JEI.jar"), "ZT1 Linux 保留文件名的大小写");
+#endif
     // 不在这个实例底下的路径：回空串、调用方必须跳过（空键会把不相干的记录混成一条）。
     check(UpdatePolicy::storeKey(instanceDir, temp.path() + QStringLiteral("/other/mod.jar"))
               .isEmpty(),

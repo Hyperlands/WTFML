@@ -479,6 +479,13 @@ void runAccountSkinTests(const QString &sandbox) {
     {
         const QString offlineUuid = AccountStore::offlineUuidFor(QStringLiteral("Steve"));
         const int before = AccountStore::accounts().size();
+#ifdef Q_OS_LINUX
+        putActiveCredentials(QStringLiteral("W14"), uuidA, QStringLiteral("Alice"),
+                             QStringLiteral("rt-newest"));
+        const QByteArray previousMs = TokenStore::rawValue(TokenStore::microsoftKey());
+        const QByteArray previousMc = TokenStore::rawValue(TokenStore::minecraftKey());
+        const QByteArray previousList = TokenStore::rawValue(TokenStore::accountsKey());
+#endif
 
         QString error;
         check(AccountStore::addOffline(QStringLiteral("Steve"), &error),
@@ -498,9 +505,15 @@ void runAccountSkinTests(const QString &sandbox) {
 
         // 盘上那一项**真的没有**凭据副本 —— 这是"离线账号"这句话的字面意思。
         // 走原始 JSON 看（SavedAccount 里不带副本，从 find() 看不出来）。
-        QJsonArray raw = TokenStore::readJson(TokenStore::accountsKey())
+#ifdef Q_OS_LINUX
+        const QJsonArray raw = QJsonDocument::fromJson(
+            QSettings().value(QStringLiteral("OfflineAccounts")).toByteArray())
+            .object().value(QStringLiteral("accounts")).toArray();
+#else
+        const QJsonArray raw = TokenStore::readJson(TokenStore::accountsKey())
                              .value(QStringLiteral("accounts"))
                              .toArray();
+#endif
         bool sawOffline = false;
         for (const QJsonValue &value : raw) {
             const QJsonObject item = value.toObject();
@@ -516,10 +529,17 @@ void runAccountSkinTests(const QString &sandbox) {
         }
         check(sawOffline, "W14 原始列表里确实有这一项（上面那两条才有东西可验）");
 
+#ifdef Q_OS_LINUX
+        check(TokenStore::rawValue(TokenStore::microsoftKey()) == previousMs &&
+                  TokenStore::rawValue(TokenStore::minecraftKey()) == previousMc &&
+                  TokenStore::rawValue(TokenStore::accountsKey()) == previousList,
+              "W14 Linux keeps the protected online slots and list byte-for-byte");
+#else
         // 加完 = 离开在线身份：活动槽两份都空掉。
         check(!TokenStore::hasValue(TokenStore::microsoftKey()) &&
                   !TokenStore::hasValue(TokenStore::minecraftKey()),
               "W14 活动槽被清空了（离线身份没有凭据那一半）");
+#endif
         // 这一条钉的就是 activeUuid() 的这个点：活动槽空着、而当前是离线账号。
         check(AccountStore::activeUuid() == offlineUuid,
               "W14 活动槽空着也认得出当前是谁（离线账号的第二档）",
@@ -555,8 +575,15 @@ void runAccountSkinTests(const QString &sandbox) {
         check(AccountStore::activate(offlineUuid, &error), "W15 再切到离线账号 Steve", error);
         check(AccountStore::activeUuid() == offlineUuid, "W15 当前账号换成 Steve",
               AccountStore::activeUuid());
+#ifdef Q_OS_LINUX
+        check(TokenStore::readJson(TokenStore::microsoftKey()).value(QStringLiteral("refresh_token"))
+                  == QStringLiteral("rt-newest"),
+              "W15 switching back uses the newest parked refresh token");
+        check(AccountStore::selectOnlineSlot(uuidA), "W15 restore online selection for legacy checks");
+#else
         check(!TokenStore::hasValue(TokenStore::minecraftKey()),
               "W15 活动槽又被清空了");
+#endif
 
         // ① 活动槽空着 + 记录键指向一个**在线**账号 → 必须是"没登录"。
         // 不卡这一条的话，删掉当前账号之后界面还会说"当前是某某"（记录键上写着它）。
@@ -589,6 +616,29 @@ void runAccountSkinTests(const QString &sandbox) {
         check(!QSettings().contains(TokenStore::currentUuidKey()),
               "W15 记录键也一并清掉，不留孤儿");
     }
+
+#ifdef Q_OS_LINUX
+    {
+        const QString oldName = QStringLiteral("LegacySteve");
+        const QString oldUuid = AccountStore::offlineUuidFor(oldName);
+        const QJsonObject legacy{{QStringLiteral("uuid"), oldUuid}, {QStringLiteral("name"), oldName},
+                                 {QStringLiteral("offline"), true}, {QStringLiteral("microsoft"), "ignored"}};
+        const QString removedName = QStringLiteral("Steve");
+        const QJsonObject removed{{QStringLiteral("uuid"), AccountStore::offlineUuidFor(removedName)},
+                                  {QStringLiteral("name"), removedName}, {QStringLiteral("offline"), true}};
+        check(TokenStore::writeJson(TokenStore::accountsKey(), {{QStringLiteral("accounts"), QJsonArray{legacy, removed}}}),
+              "Linux installs a legacy protected offline list including a previously removed account");
+        const QByteArray beforeMigration = TokenStore::rawValue(TokenStore::accountsKey());
+        check(AccountStore::accounts().size() == 1 && AccountStore::nameOf(oldUuid) == oldName &&
+                  AccountStore::activate(oldUuid),
+              "Linux imports and activates a readable legacy offline account");
+        check(!QSettings().value(QStringLiteral("OfflineAccounts")).toByteArray().contains("ignored"),
+              "Linux migration copies only account display fields");
+        check(AccountStore::remove(oldUuid) && AccountStore::accounts().isEmpty() &&
+                  TokenStore::rawValue(TokenStore::accountsKey()) == beforeMigration,
+              "Linux removal does not resurrect the legacy copy or rewrite protected data");
+    }
+#endif
 
     // ---- W16 边界：16 个字符收得下（17 个在 W13 已经拒了） ----
     {

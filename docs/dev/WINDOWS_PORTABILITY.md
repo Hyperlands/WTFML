@@ -1,0 +1,625 @@
+# Windows 平台依赖与 Linux 移植记录
+
+本页给维护 WTFML-Linux 的开发者记录复制时发现的平台依赖、优先处理位置及复查索引。
+
+基准为 Windows 仓库 `dev` 的 `7d337376`，共 1565 个 Git 跟踪文件。
+文字扫描记录 563 个文件、3968 个位置，见下方索引。 在 119 个文件加入 264 处 `Linux 移植：` 注释。
+另有 35 个二进制或非 UTF-8 文件按原样复制。
+
+## 移植入口
+
+| 范围 | 现状和需要复查的边界 |
+| --- | --- |
+| 构建与分发 | [主工程](../../CMakeLists.txt) 仍无条件编译 Windows Shell 打开方式及文件关联后端。测试还有无条件链接 Windows 系统库的目标。 [现有预设](../../CMakePresets.json) 和 [Windows CI](../../.github/workflows/windows-ci.yml) 保留用于原有验证。 |
+| 主窗口与控件 | 页面主要是 Qt Widgets。 [WindowChrome](../../ui/WindowChrome.cpp) 的 HWND、命中测试和自绘拖动依赖 Win32，[Glass](../../ui/Glass.cpp) 与 [Popups](../../ui/Popups.cpp) 的系统背板依赖 DWM。主窗口主动选择 Win32 拖动。实例文件打开方式和定位分别调用系统对话框及 Explorer。 |
+| Java 与游戏启动 | [Java 检测和下载](../../src/settings/GlobalJavaSettings.cpp) 使用 java.exe、Program Files、APPDATA 和 Windows 二进制包。 [库规则](../../src/launcher/LibraryRules.hpp) 的平台判断可能把 Linux 发行版误归到 Windows。 [启动参数](../../src/launcher/LauncherManager.cpp) 的 classpath 分隔符写死为分号。OptiFine 在非 Windows 上有明确的隔离限制。 |
+| ZIP、JAR、gzip 与第三方压缩工具 | [ZipUtil](../../src/util/ZipUtil.cpp) 多处依赖同一个 Windows PowerShell 调用，关联整合包、旧版原生库、存档和模组图标。 [SevenZip](../../src/util/SevenZip.cpp) 同时有 PATH 查找、注册表和 Windows 路径。 |
+| 设置、凭据与智能体 | [账号令牌](../../src/auth/TokenStore.cpp) 的非 Windows 分支使用旧混淆。 [智能体密钥](../../src/agent/AgentSecretStore.cpp) 依赖 Windows 安全存储，[句柄级校验](../../src/agent/AgentWinPath.cpp) 在非 Windows 返回不支持。移植时要保持现有凭据和文件边界。 |
+| 文件系统与进程 | 核对默认游戏目录、官方启动器目录、反斜杠头文件路径、大小写比较、UNC 长路径、文件锁和进程清理。 [系统内存](../../src/util/SystemMemory.cpp) 在非 Windows 上目前没有实际读数。 |
+| 测试和资源 | 测试含 Win32 路径与进程夹具、Minecraft Windows 原生库样本。翻译、文档、上游测试数据中的命中一并登记。JSON、翻译文件和固定测试数据沿用原格式。 |
+
+## 索引怎么读
+
+每项链接到复制后的文件。行号对应上述基准提交，插入注释后的行号可能后移。
+索引覆盖操作系统宏、原生 API、系统库、PowerShell、Windows 可执行文件与目录、构建工具链及反斜杠头文件引用等标记，并收录核对时手动定位的代码边界。其中也包括文档说明、数据样本和已有回退。实际功能依赖以上表及代码注释为准。
+
+## Windows 引用索引
+
+### 构建与 CI
+
+- [`.github/discord/2026-11-29.md`](../../.github/discord/2026-11-29.md) · 33
+- [`.github/discord/2026-12-02.md`](../../.github/discord/2026-12-02.md) · 24
+- [`.github/workflows/windows-ci.yml`](../../.github/workflows/windows-ci.yml) · 1, 54, 80, 88, 100
+- [`CMakeLists.txt`](../../CMakeLists.txt) · 9, 42, 48, 50, 52, 64, 139, 188, 378, 436, 494–495, 497, 503, 514, 772, 821, 876, 956, 982–983, 990, 992–993, 998–1000, 1002–1003, 1009–1010, 1014, 1069–1070, 1085–1086, 1090, 1097, 1104, 1106–1109, 1112, 1115, 1118–1119, 1123
+- [`CMakePresets.json`](../../CMakePresets.json) · 12–13, 15–16, 25–26, 28–29, 36–37, 39, 49–50, 52–53, 88–89
+
+### src
+
+- [`src/MainWindow.cpp`](../../src/MainWindow.cpp) · 39–50, 54–55, 59–60, 64, 67, 72, 76–77, 79–80, 84–86, 89, 1125–1135, 1604, 1727, 1747
+- [`src/MainWindow.hpp`](../../src/MainWindow.hpp) · 36–39, 55–56, 58, 61, 493, 654, 656–657, 662, 673, 795, 1186, 1252, 1376, 1378, 1925, 1934, 2024, 2027, 2031, 2033, 3160
+- [`src/MainWindowAccount.cpp`](../../src/MainWindowAccount.cpp) · 10, 23, 28–32, 66
+- [`src/MainWindowBottomBar.cpp`](../../src/MainWindowBottomBar.cpp) · 27–29, 321
+- [`src/MainWindowDownloadOrigin.cpp`](../../src/MainWindowDownloadOrigin.cpp) · 27–28
+- [`src/MainWindowDropImport.cpp`](../../src/MainWindowDropImport.cpp) · 23
+- [`src/MainWindowEventFilter.cpp`](../../src/MainWindowEventFilter.cpp) · 28–32
+- [`src/MainWindowFileResource.cpp`](../../src/MainWindowFileResource.cpp) · 21–22
+- [`src/MainWindowFolderColumn.cpp`](../../src/MainWindowFolderColumn.cpp) · 21, 50
+- [`src/MainWindowGroup.cpp`](../../src/MainWindowGroup.cpp) · 22–26
+- [`src/MainWindowHud.cpp`](../../src/MainWindowHud.cpp) · 25–30, 241
+- [`src/MainWindowInstanceActions.cpp`](../../src/MainWindowInstanceActions.cpp) · 26, 186
+- [`src/MainWindowInstanceEntry.cpp`](../../src/MainWindowInstanceEntry.cpp) · 22–25
+- [`src/MainWindowInstanceFiles.cpp`](../../src/MainWindowInstanceFiles.cpp) · 22–24
+- [`src/MainWindowInstanceSettingsWiring.cpp`](../../src/MainWindowInstanceSettingsWiring.cpp) · 22–23, 56
+- [`src/MainWindowInstanceTree.cpp`](../../src/MainWindowInstanceTree.cpp) · 22–23
+- [`src/MainWindowIntegrityBackup.cpp`](../../src/MainWindowIntegrityBackup.cpp) · 27–29, 110
+- [`src/MainWindowLaunch.cpp`](../../src/MainWindowLaunch.cpp) · 22–23
+- [`src/MainWindowLaunchJava.cpp`](../../src/MainWindowLaunchJava.cpp) · 26–27
+- [`src/MainWindowLifecycle.cpp`](../../src/MainWindowLifecycle.cpp) · 22–24, 28, 56, 102, 106, 118–119, 209, 211
+- [`src/MainWindowOverlayGate.cpp`](../../src/MainWindowOverlayGate.cpp) · 24–26
+- [`src/MainWindowRepair.cpp`](../../src/MainWindowRepair.cpp) · 20–21
+- [`src/MainWindowResourceDependency.cpp`](../../src/MainWindowResourceDependency.cpp) · 24
+- [`src/MainWindowServer.cpp`](../../src/MainWindowServer.cpp) · 2, 30–35, 821
+- [`src/MainWindowSessionEvents.cpp`](../../src/MainWindowSessionEvents.cpp) · 2, 20
+- [`src/MainWindowSessionExport.cpp`](../../src/MainWindowSessionExport.cpp) · 2, 28–30, 94, 185, 345
+- [`src/MainWindowSettings.cpp`](../../src/MainWindowSettings.cpp) · 2, 23–25, 214, 228, 569–570, 577–578
+- [`src/MainWindowSkin.cpp`](../../src/MainWindowSkin.cpp) · 2, 29–30, 153
+- [`src/MainWindowTasks.cpp`](../../src/MainWindowTasks.cpp) · 26–27
+- [`src/MainWindowUpdateCenter.cpp`](../../src/MainWindowUpdateCenter.cpp) · 28–32, 132, 142
+- [`src/agent/AgentApprovalPolicy.cpp`](../../src/agent/AgentApprovalPolicy.cpp) · 172, 221, 295
+- [`src/agent/AgentArtifactStore.cpp`](../../src/agent/AgentArtifactStore.cpp) · 168
+- [`src/agent/AgentArtifactStore.hpp`](../../src/agent/AgentArtifactStore.hpp) · 5–6
+- [`src/agent/AgentBackupIndex.cpp`](../../src/agent/AgentBackupIndex.cpp) · 114, 173
+- [`src/agent/AgentBackupIndex.hpp`](../../src/agent/AgentBackupIndex.hpp) · 5, 52
+- [`src/agent/AgentCommandTools.cpp`](../../src/agent/AgentCommandTools.cpp) · 20, 24, 56, 231, 235–236, 246, 332
+- [`src/agent/AgentDiagnosticProjection.hpp`](../../src/agent/AgentDiagnosticProjection.hpp) · 87
+- [`src/agent/AgentExecutionController.cpp`](../../src/agent/AgentExecutionController.cpp) · 43, 635
+- [`src/agent/AgentExecutionController.hpp`](../../src/agent/AgentExecutionController.hpp) · 17
+- [`src/agent/AgentLoaderTransaction.cpp`](../../src/agent/AgentLoaderTransaction.cpp) · 194
+- [`src/agent/AgentMcpToolEngine.cpp`](../../src/agent/AgentMcpToolEngine.cpp) · 139
+- [`src/agent/AgentMixinOwnership.hpp`](../../src/agent/AgentMixinOwnership.hpp) · 11
+- [`src/agent/AgentModToolEngine.hpp`](../../src/agent/AgentModToolEngine.hpp) · 82
+- [`src/agent/AgentModToolEngineScan.cpp`](../../src/agent/AgentModToolEngineScan.cpp) · 492
+- [`src/agent/AgentPaths.cpp`](../../src/agent/AgentPaths.cpp) · 24
+- [`src/agent/AgentPaths.hpp`](../../src/agent/AgentPaths.hpp) · 5, 8, 18–19
+- [`src/agent/AgentRepairCases.hpp`](../../src/agent/AgentRepairCases.hpp) · 5
+- [`src/agent/AgentRepairState.cpp`](../../src/agent/AgentRepairState.cpp) · 269, 478
+- [`src/agent/AgentRepairTransaction.hpp`](../../src/agent/AgentRepairTransaction.hpp) · 8
+- [`src/agent/AgentSecretStore.cpp`](../../src/agent/AgentSecretStore.cpp) · 3, 15, 19, 46, 71, 86, 99, 129, 141, 159, 166–167, 181, 196, 204, 224, 237
+- [`src/agent/AgentSecretStore.hpp`](../../src/agent/AgentSecretStore.hpp) · 3, 12, 39
+- [`src/agent/AgentSessionCrypto.cpp`](../../src/agent/AgentSessionCrypto.cpp) · 3
+- [`src/agent/AgentSessionCrypto.hpp`](../../src/agent/AgentSessionCrypto.hpp) · 3, 5, 20
+- [`src/agent/AgentSessionStore.hpp`](../../src/agent/AgentSessionStore.hpp) · 6
+- [`src/agent/AgentSettings.hpp`](../../src/agent/AgentSettings.hpp) · 49
+- [`src/agent/AgentSkill.cpp`](../../src/agent/AgentSkill.cpp) · 18–19
+- [`src/agent/AgentSkill.hpp`](../../src/agent/AgentSkill.hpp) · 3
+- [`src/agent/AgentTool.hpp`](../../src/agent/AgentTool.hpp) · 3
+- [`src/agent/AgentWinPath.cpp`](../../src/agent/AgentWinPath.cpp) · 3, 14, 18, 61, 66, 72, 96, 234, 238, 249, 260, 274, 277
+- [`src/agent/AgentWinPath.hpp`](../../src/agent/AgentWinPath.hpp) · 3, 9
+- [`src/agent/AgentWorkspaceStore.hpp`](../../src/agent/AgentWorkspaceStore.hpp) · 6
+- [`src/agent/McpClient.cpp`](../../src/agent/McpClient.cpp) · 17, 21, 65, 67, 90
+- [`src/agent/McpClient.hpp`](../../src/agent/McpClient.hpp) · 106
+- [`src/agent/McpTrustStore.cpp`](../../src/agent/McpTrustStore.cpp) · 22, 26, 47
+- [`src/auth/AccountStore.cpp`](../../src/auth/AccountStore.cpp) · 36, 60, 119
+- [`src/auth/AccountStore.hpp`](../../src/auth/AccountStore.hpp) · 17
+- [`src/auth/AuthManager.cpp`](../../src/auth/AuthManager.cpp) · 216, 612, 1182–1183
+- [`src/auth/AuthManager.hpp`](../../src/auth/AuthManager.hpp) · 102, 139
+- [`src/auth/TokenStore.cpp`](../../src/auth/TokenStore.cpp) · 21, 30, 35, 38, 62, 67, 71, 80, 129–130
+- [`src/auth/TokenStore.hpp`](../../src/auth/TokenStore.hpp) · 17, 40–41
+- [`src/controllers/AgentControllerInstances.cpp`](../../src/controllers/AgentControllerInstances.cpp) · 401
+- [`src/controllers/AgentControllerInternals.hpp`](../../src/controllers/AgentControllerInternals.hpp) · 69
+- [`src/controllers/AgentControllerMcp.cpp`](../../src/controllers/AgentControllerMcp.cpp) · 107
+- [`src/controllers/AgentControllerModel.cpp`](../../src/controllers/AgentControllerModel.cpp) · 155, 166
+- [`src/controllers/AgentControllerSessions.cpp`](../../src/controllers/AgentControllerSessions.cpp) · 431
+- [`src/controllers/AgentTestLaunchRunner.cpp`](../../src/controllers/AgentTestLaunchRunner.cpp) · 19, 43, 47–48, 50, 272, 279, 309, 313, 363–364, 408, 717
+- [`src/controllers/ConnectionsController.cpp`](../../src/controllers/ConnectionsController.cpp) · 239, 493, 960, 966, 968
+- [`src/controllers/DirectDownloadRecovery.cpp`](../../src/controllers/DirectDownloadRecovery.cpp) · 46
+- [`src/controllers/GameSessionController.cpp`](../../src/controllers/GameSessionController.cpp) · 36–37, 41, 47, 50–51, 53, 61–63, 66, 110, 112, 114–116, 119–121, 127, 136–138, 221, 229, 234, 240, 265, 268, 286, 352, 370, 373, 376–377, 400, 431, 449, 461, 480, 512, 585, 664
+- [`src/controllers/GameSessionController.hpp`](../../src/controllers/GameSessionController.hpp) · 131, 146, 149, 153, 226, 257, 259
+- [`src/controllers/ImportController.cpp`](../../src/controllers/ImportController.cpp) · 126, 264, 766, 831, 865, 881–882, 2002
+- [`src/controllers/InstallPageController.cpp`](../../src/controllers/InstallPageController.cpp) · 1572, 1593–1594, 1618
+- [`src/controllers/InstallPageController.hpp`](../../src/controllers/InstallPageController.hpp) · 158
+- [`src/controllers/InstanceDialogController.cpp`](../../src/controllers/InstanceDialogController.cpp) · 67, 378, 566, 1311, 1690
+- [`src/controllers/InstanceEditorController.cpp`](../../src/controllers/InstanceEditorController.cpp) · 678
+- [`src/controllers/InstanceFileController.cpp`](../../src/controllers/InstanceFileController.cpp) · 20–21, 39, 41, 427, 468, 476
+- [`src/controllers/InstanceSettingsController.cpp`](../../src/controllers/InstanceSettingsController.cpp) · 96
+- [`src/controllers/InstanceSettingsController.hpp`](../../src/controllers/InstanceSettingsController.hpp) · 49, 69
+- [`src/controllers/InstanceUpdateFlow.cpp`](../../src/controllers/InstanceUpdateFlow.cpp) · 170
+- [`src/controllers/JavaSettingsController.cpp`](../../src/controllers/JavaSettingsController.cpp) · 261–262, 272–273, 295, 384
+- [`src/controllers/JavaSettingsController.hpp`](../../src/controllers/JavaSettingsController.hpp) · 37, 59
+- [`src/controllers/LaunchController.cpp`](../../src/controllers/LaunchController.cpp) · 235–236, 640, 748
+- [`src/controllers/LauncherPreferencesController.cpp`](../../src/controllers/LauncherPreferencesController.cpp) · 149–150, 157, 160, 164, 166
+- [`src/controllers/LauncherPreferencesController.hpp`](../../src/controllers/LauncherPreferencesController.hpp) · 40, 42
+- [`src/controllers/MainWindowViewData.cpp`](../../src/controllers/MainWindowViewData.cpp) · 629
+- [`src/controllers/MainWindowViewData.hpp`](../../src/controllers/MainWindowViewData.hpp) · 50
+- [`src/controllers/ServerConsoleController.cpp`](../../src/controllers/ServerConsoleController.cpp) · 144
+- [`src/controllers/ServerManagementActions.cpp`](../../src/controllers/ServerManagementActions.cpp) · 705
+- [`src/controllers/UpgradeAssessment.cpp`](../../src/controllers/UpgradeAssessment.cpp) · 271
+- [`src/controllers/UpgradeAssessment.hpp`](../../src/controllers/UpgradeAssessment.hpp) · 62
+- [`src/diag/GameExitDiagnosis.cpp`](../../src/diag/GameExitDiagnosis.cpp) · 21
+- [`src/diag/GameExitDiagnosis.hpp`](../../src/diag/GameExitDiagnosis.hpp) · 46, 130
+- [`src/diagnose/StartupDiagnosis.cpp`](../../src/diagnose/StartupDiagnosis.cpp) · 84, 273, 281
+- [`src/download/DownloadCache.hpp`](../../src/download/DownloadCache.hpp) · 15
+- [`src/download/DownloadCheckpoint.hpp`](../../src/download/DownloadCheckpoint.hpp) · 38–39, 64, 71, 150, 166, 172–173, 175, 190
+- [`src/download/DownloadManager.hpp`](../../src/download/DownloadManager.hpp) · 189, 324
+- [`src/download/DownloadProxy.hpp`](../../src/download/DownloadProxy.hpp) · 10
+- [`src/download/DownloadSpeedLimit.hpp`](../../src/download/DownloadSpeedLimit.hpp) · 82
+- [`src/download/FabricApi.hpp`](../../src/download/FabricApi.hpp) · 50
+- [`src/download/LoaderMeta.hpp`](../../src/download/LoaderMeta.hpp) · 861, 868–869
+- [`src/download/LocalFileReuse.cpp`](../../src/download/LocalFileReuse.cpp) · 19–20, 25–26, 28, 150, 264
+- [`src/download/LocalFileReuse.hpp`](../../src/download/LocalFileReuse.hpp) · 15
+- [`src/download/ResourceStore.cpp`](../../src/download/ResourceStore.cpp) · 75
+- [`src/download/ServerInstall.hpp`](../../src/download/ServerInstall.hpp) · 166, 827
+- [`src/download/VersionCategory.hpp`](../../src/download/VersionCategory.hpp) · 12
+- [`src/launcher/AsciiPathAlias.cpp`](../../src/launcher/AsciiPathAlias.cpp) · 22–23, 28–29, 31–33, 40–41, 79, 100, 105, 114, 119, 205, 263, 276, 295, 318, 396, 402, 406
+- [`src/launcher/AsciiPathAlias.hpp`](../../src/launcher/AsciiPathAlias.hpp) · 13
+- [`src/launcher/LaunchScriptExport.hpp`](../../src/launcher/LaunchScriptExport.hpp) · 3, 9, 33, 36, 87, 89
+- [`src/launcher/LauncherManager.cpp`](../../src/launcher/LauncherManager.cpp) · 33–36, 38, 42–43, 45, 94, 120, 123, 128, 181–182, 216–217, 220, 229, 237–238, 397, 504, 586, 599, 602, 637, 736, 799, 841, 850, 1132, 1197, 1229, 1301–1302, 1429, 1462
+- [`src/launcher/LauncherManager.hpp`](../../src/launcher/LauncherManager.hpp) · 21, 33, 105, 129, 163, 185, 201, 262–263, 277
+- [`src/launcher/LibraryRules.hpp`](../../src/launcher/LibraryRules.hpp) · 26, 28, 30–31, 39, 66, 68, 179, 243, 252, 405, 417–419, 428
+- [`src/launcher/ProcessPathLimit.cpp`](../../src/launcher/ProcessPathLimit.cpp) · 12, 31, 33
+- [`src/launcher/ProcessPathLimit.hpp`](../../src/launcher/ProcessPathLimit.hpp) · 3, 7, 9, 18–21, 40
+- [`src/launcher/ProcessPriority.hpp`](../../src/launcher/ProcessPriority.hpp) · 3, 9, 15
+- [`src/launcher/VersionInheritance.cpp`](../../src/launcher/VersionInheritance.cpp) · 72, 94, 96, 98
+- [`src/launcher/VersionInheritance.hpp`](../../src/launcher/VersionInheritance.hpp) · 60
+- [`src/main.cpp`](../../src/main.cpp) · 202, 218, 287, 367–368
+- [`src/manage/BackupFiles.cpp`](../../src/manage/BackupFiles.cpp) · 125, 176, 244, 701–702, 707, 799
+- [`src/manage/BackupFiles.hpp`](../../src/manage/BackupFiles.hpp) · 8, 56, 138, 181
+- [`src/manage/DefaultSkin.cpp`](../../src/manage/DefaultSkin.cpp) · 291
+- [`src/manage/DroppedResource.cpp`](../../src/manage/DroppedResource.cpp) · 91
+- [`src/manage/DroppedResource.hpp`](../../src/manage/DroppedResource.hpp) · 55
+- [`src/manage/FolderManager.cpp`](../../src/manage/FolderManager.cpp) · 28–29, 34–35, 38, 41, 46, 51, 62, 130–131, 231, 288, 320, 339, 400, 536–537, 663–664, 679–680, 713–715, 732, 759–760, 763–764, 767
+- [`src/manage/FolderManager.hpp`](../../src/manage/FolderManager.hpp) · 58, 72, 79, 151, 291
+- [`src/manage/InstanceFiles.cpp`](../../src/manage/InstanceFiles.cpp) · 29–31, 35–36, 38, 46, 120, 148, 162, 168, 178, 435, 717, 725, 730, 732, 736–738, 758, 762, 792, 824, 889, 893, 929
+- [`src/manage/InstanceFiles.hpp`](../../src/manage/InstanceFiles.hpp) · 10, 104, 195, 224, 238, 242, 244, 277, 298, 307–308, 319–320, 323, 349–350
+- [`src/manage/InstanceGroupStore.hpp`](../../src/manage/InstanceGroupStore.hpp) · 16
+- [`src/manage/ManualRecovery.hpp`](../../src/manage/ManualRecovery.hpp) · 9
+- [`src/manage/ModpackCompletion.cpp`](../../src/manage/ModpackCompletion.cpp) · 104
+- [`src/manage/ModpackExport.cpp`](../../src/manage/ModpackExport.cpp) · 536, 540, 1195
+- [`src/manage/ModpackImport.cpp`](../../src/manage/ModpackImport.cpp) · 77, 82, 113, 116, 118, 121, 171, 190, 199, 1292, 1864
+- [`src/manage/ModpackImport.hpp`](../../src/manage/ModpackImport.hpp) · 511, 513, 516, 525
+- [`src/manage/MultiMCPatchImport.cpp`](../../src/manage/MultiMCPatchImport.cpp) · 117, 226
+- [`src/manage/UpdatePolicy.cpp`](../../src/manage/UpdatePolicy.cpp) · 144
+- [`src/manage/UpdateRollback.cpp`](../../src/manage/UpdateRollback.cpp) · 40, 69
+- [`src/manage/UpdateRollback.hpp`](../../src/manage/UpdateRollback.hpp) · 9
+- [`src/manage/VersionManager.cpp`](../../src/manage/VersionManager.cpp) · 210, 1305, 1308, 1723, 1825, 1920, 1932, 2734
+- [`src/manage/VersionManager.hpp`](../../src/manage/VersionManager.hpp) · 50, 381, 450, 1218, 1287, 1796, 1837
+- [`src/manage/VersionManagerInternals.hpp`](../../src/manage/VersionManagerInternals.hpp) · 162, 246–247
+- [`src/manage/VersionManagerLoaderInstall.cpp`](../../src/manage/VersionManagerLoaderInstall.cpp) · 20, 969, 1001, 1026, 1028–1029, 1031, 1033, 1097, 1406, 1440–1441, 1444, 1451–1452, 1779, 1782–1783
+- [`src/manage/WorldFiles.cpp`](../../src/manage/WorldFiles.cpp) · 900
+- [`src/manage/WorldFiles.hpp`](../../src/manage/WorldFiles.hpp) · 52–53, 157–158
+- [`src/operations/InstanceUpgrade.cpp`](../../src/operations/InstanceUpgrade.cpp) · 30–31, 43, 90, 108, 112, 170
+- [`src/perf/StallSampler.cpp`](../../src/perf/StallSampler.cpp) · 22
+- [`src/perf/StallSampler.hpp`](../../src/perf/StallSampler.hpp) · 14
+- [`src/presets/DataPackPreset.cpp`](../../src/presets/DataPackPreset.cpp) · 679
+- [`src/presets/GenericFiles.cpp`](../../src/presets/GenericFiles.cpp) · 165, 388, 396
+- [`src/presets/GenericFiles.hpp`](../../src/presets/GenericFiles.hpp) · 35, 41, 48
+- [`src/presets/MalilibKeys.cpp`](../../src/presets/MalilibKeys.cpp) · 672
+- [`src/presets/PresetModDeployment.cpp`](../../src/presets/PresetModDeployment.cpp) · 70
+- [`src/presets/PresetStore.cpp`](../../src/presets/PresetStore.cpp) · 391, 394, 402, 478
+- [`src/presets/PresetStore.hpp`](../../src/presets/PresetStore.hpp) · 16, 106
+- [`src/presets/PresetWriteLock.hpp`](../../src/presets/PresetWriteLock.hpp) · 12
+- [`src/replay/ReplayInfo.hpp`](../../src/replay/ReplayInfo.hpp) · 22
+- [`src/schematic/SchematicInfo.hpp`](../../src/schematic/SchematicInfo.hpp) · 29
+- [`src/server/ServerModel.hpp`](../../src/server/ServerModel.hpp) · 395
+- [`src/server/ServerPortCheck.hpp`](../../src/server/ServerPortCheck.hpp) · 8
+- [`src/server/ServerProcess.cpp`](../../src/server/ServerProcess.cpp) · 196
+- [`src/server/ServerPropertiesForm.cpp`](../../src/server/ServerPropertiesForm.cpp) · 36
+- [`src/server/ServerPropertiesForm.hpp`](../../src/server/ServerPropertiesForm.hpp) · 86
+- [`src/server/ServerRegistry.cpp`](../../src/server/ServerRegistry.cpp) · 406, 417, 424
+- [`src/server/ServerRegistry.hpp`](../../src/server/ServerRegistry.hpp) · 137
+- [`src/server/ServerResourcePack.cpp`](../../src/server/ServerResourcePack.cpp) · 99
+- [`src/server/ServerResourcePack.hpp`](../../src/server/ServerResourcePack.hpp) · 11, 85
+- [`src/server/ServerRun.hpp`](../../src/server/ServerRun.hpp) · 141
+- [`src/settings/EffectiveJavaSettings.hpp`](../../src/settings/EffectiveJavaSettings.hpp) · 59
+- [`src/settings/GameWindowSettings.cpp`](../../src/settings/GameWindowSettings.cpp) · 2, 4, 8, 60, 62, 159, 202, 214
+- [`src/settings/GameWindowSettings.hpp`](../../src/settings/GameWindowSettings.hpp) · 2, 47, 84, 114, 122
+- [`src/settings/GlobalJavaSettings.cpp`](../../src/settings/GlobalJavaSettings.cpp) · 22, 90, 99–100, 107, 109, 128, 198, 220, 222, 229, 238, 240, 244–246, 252, 274, 278, 287, 295, 298–300, 302, 306, 316, 325, 328, 335, 341, 356–357, 374, 545–547, 554, 576, 609, 611–612, 615, 636–640, 664, 680–681, 685–686, 690, 692, 696–697, 701–702, 706–707, 757, 761, 785–786, 788, 811, 843, 845–846, 848, 851–852, 859, 872, 896, 912, 936, 943, 959, 1026, 1030, 1045, 1068, 1100, 1278, 1285, 1293, 1303, 1306, 1326, 1346, 1370, 1447, 1459, 1477, 1527, 1690
+- [`src/settings/GlobalJavaSettings.hpp`](../../src/settings/GlobalJavaSettings.hpp) · 82, 121, 153, 210–211, 250, 252–253, 256, 306, 321, 461
+- [`src/settings/LauncherSettings.cpp`](../../src/settings/LauncherSettings.cpp) · 20, 62, 106, 120, 357, 376–377, 399–401, 404, 448, 461, 585–586, 614, 668–669, 700
+- [`src/settings/LauncherSettings.hpp`](../../src/settings/LauncherSettings.hpp) · 21, 61, 145–146, 168, 173, 331, 346, 365, 372, 397–398, 400, 509–510
+- [`src/tools/AnvilPlanner.cpp`](../../src/tools/AnvilPlanner.cpp) · 148
+- [`src/tools/ArmorTrimAssets.hpp`](../../src/tools/ArmorTrimAssets.hpp) · 125–126, 128
+- [`src/tools/BannerTextures.hpp`](../../src/tools/BannerTextures.hpp) · 44–45, 47
+- [`src/util/AppPaths.hpp`](../../src/util/AppPaths.hpp) · 34, 39, 47, 49, 51–52, 54, 64, 67, 75, 111, 129, 251, 290, 329, 451
+- [`src/util/DirectorySessionLock.hpp`](../../src/util/DirectorySessionLock.hpp) · 50–51, 68
+- [`src/util/ErrorReport.cpp`](../../src/util/ErrorReport.cpp) · 20, 29, 53
+- [`src/util/ErrorReport.hpp`](../../src/util/ErrorReport.hpp) · 64, 73
+- [`src/util/FileAssociations.cpp`](../../src/util/FileAssociations.cpp) · 3, 34, 39–40, 236, 239, 244, 259, 262, 274, 283, 291–292, 300, 312, 328, 330, 333, 341, 346, 351, 354, 367, 374–375
+- [`src/util/FileAssociations.hpp`](../../src/util/FileAssociations.hpp) · 8–11, 15–16, 33–34
+- [`src/util/ImageDecode.cpp`](../../src/util/ImageDecode.cpp) · 3, 13, 17–19, 24, 28, 33, 48, 67–68, 86, 114, 169, 210
+- [`src/util/ImageDecode.hpp`](../../src/util/ImageDecode.hpp) · 3–4, 35, 42
+- [`src/util/IsolatedProfile.hpp`](../../src/util/IsolatedProfile.hpp) · 65
+- [`src/util/LaunchScriptCredentials.hpp`](../../src/util/LaunchScriptCredentials.hpp) · 4, 14
+- [`src/util/LogFileReader.hpp`](../../src/util/LogFileReader.hpp) · 6
+- [`src/util/MemoryBudget.hpp`](../../src/util/MemoryBudget.hpp) · 23, 27–28, 30, 50, 53
+- [`src/util/NbtTree.hpp`](../../src/util/NbtTree.hpp) · 28
+- [`src/util/NbtUtil.hpp`](../../src/util/NbtUtil.hpp) · 19–20, 67
+- [`src/util/PowerShell.hpp`](../../src/util/PowerShell.hpp) · 2–3, 5–6, 8, 11, 13, 27, 29–30, 33, 36, 41, 46
+- [`src/util/SecretProtector.cpp`](../../src/util/SecretProtector.cpp) · 3, 10–11, 15–16, 29, 31, 43, 45, 48, 64, 71, 80
+- [`src/util/SecretProtector.hpp`](../../src/util/SecretProtector.hpp) · 3, 6–7, 10, 27–28, 31, 37
+- [`src/util/ServerPing.cpp`](../../src/util/ServerPing.cpp) · 422
+- [`src/util/SevenZip.cpp`](../../src/util/SevenZip.cpp) · 18–20, 25, 33, 36–38, 62, 79
+- [`src/util/SevenZip.hpp`](../../src/util/SevenZip.hpp) · 5, 14
+- [`src/util/StartupAcceptance.hpp`](../../src/util/StartupAcceptance.hpp) · 117
+- [`src/util/StorageAvailability.cpp`](../../src/util/StorageAvailability.cpp) · 24
+- [`src/util/SystemMemory.cpp`](../../src/util/SystemMemory.cpp) · 3, 8–9, 21–22, 27, 35
+- [`src/util/SystemMemory.hpp`](../../src/util/SystemMemory.hpp) · 19
+- [`src/util/ThemeImage.cpp`](../../src/util/ThemeImage.cpp) · 81, 87
+- [`src/util/ThemeImage.hpp`](../../src/util/ThemeImage.hpp) · 25
+- [`src/util/ZipUtil.cpp`](../../src/util/ZipUtil.cpp) · 4, 6, 21, 31, 33, 37, 42, 46, 66, 107, 124, 138, 160, 177, 185, 190, 197, 256, 259, 266, 304–305, 330–331, 367, 370, 578, 619, 640, 724, 740, 777, 781–782, 806, 827, 934, 945, 947, 969, 999, 1030, 1041, 1076, 1094, 1133, 1161, 1198, 1201, 1205, 1226
+- [`src/util/ZipUtil.hpp`](../../src/util/ZipUtil.hpp) · 3, 5, 52, 59–60, 140, 174
+
+### ui
+
+- [`ui/AccountSkinDialog.cpp`](../../ui/AccountSkinDialog.cpp) · 1104
+- [`ui/AgentMcpPage.cpp`](../../ui/AgentMcpPage.cpp) · 71, 226
+- [`ui/AgentPageParts.cpp`](../../ui/AgentPageParts.cpp) · 178
+- [`ui/AgentSettingsPage.cpp`](../../ui/AgentSettingsPage.cpp) · 269, 545, 547, 550
+- [`ui/Animations.cpp`](../../ui/Animations.cpp) · 349, 374, 403, 1448, 1693
+- [`ui/Animations.hpp`](../../ui/Animations.hpp) · 133
+- [`ui/AppIcon.hpp`](../../ui/AppIcon.hpp) · 6
+- [`ui/ChromeDialog.cpp`](../../ui/ChromeDialog.cpp) · 70
+- [`ui/ConfigEntries.cpp`](../../ui/ConfigEntries.cpp) · 704
+- [`ui/ConfigFileText.cpp`](../../ui/ConfigFileText.cpp) · 114
+- [`ui/ConfigFileText.hpp`](../../ui/ConfigFileText.hpp) · 36
+- [`ui/GameLogWindow.cpp`](../../ui/GameLogWindow.cpp) · 580, 971, 983, 1184, 1195, 1197, 1204, 1209, 1217, 1219
+- [`ui/GameLogWindow.hpp`](../../ui/GameLogWindow.hpp) · 150, 196, 206, 466
+- [`ui/Glass.cpp`](../../ui/Glass.cpp) · 27–28, 57, 68, 70, 78–80, 86, 322, 850–851, 873, 879
+- [`ui/Glass.hpp`](../../ui/Glass.hpp) · 7, 10, 13, 72
+- [`ui/HudWindow.cpp`](../../ui/HudWindow.cpp) · 362, 487–488, 490, 709, 712, 715, 1066
+- [`ui/HudWindow.hpp`](../../ui/HudWindow.hpp) · 10, 121
+- [`ui/InstanceFilesPage.cpp`](../../ui/InstanceFilesPage.cpp) · 322, 337, 342, 344, 391
+- [`ui/InstanceFilesPage.hpp`](../../ui/InstanceFilesPage.hpp) · 1373
+- [`ui/InstanceFilesPageDirectoryStats.cpp`](../../ui/InstanceFilesPageDirectoryStats.cpp) · 14, 42, 55, 76
+- [`ui/InstanceFilesPageEventFilter.cpp`](../../ui/InstanceFilesPageEventFilter.cpp) · 183
+- [`ui/InstanceFilesPageRefresh.cpp`](../../ui/InstanceFilesPageRefresh.cpp) · 50
+- [`ui/InstanceFilesPageRows.cpp`](../../ui/InstanceFilesPageRows.cpp) · 99, 574
+- [`ui/InstanceSettingsDialog.cpp`](../../ui/InstanceSettingsDialog.cpp) · 797, 2100, 2136, 2298
+- [`ui/InstanceSettingsDialog.hpp`](../../ui/InstanceSettingsDialog.hpp) · 99, 117, 970, 996, 1032, 1049, 1164, 1654, 1656, 1662, 1667
+- [`ui/InstanceSettingsLaunchPage.cpp`](../../ui/InstanceSettingsLaunchPage.cpp) · 88, 139, 142–143, 160–161, 316–317, 322, 329–330, 491–492, 497
+- [`ui/InstanceSettingsLifecycle.cpp`](../../ui/InstanceSettingsLifecycle.cpp) · 88
+- [`ui/InstanceSettingsOverviewPage.cpp`](../../ui/InstanceSettingsOverviewPage.cpp) · 310–311, 410, 417
+- [`ui/JavaManageDialog.cpp`](../../ui/JavaManageDialog.cpp) · 72, 190
+- [`ui/JavaManageDialog.hpp`](../../ui/JavaManageDialog.hpp) · 30, 80, 155
+- [`ui/JavaMismatchDialog.cpp`](../../ui/JavaMismatchDialog.cpp) · 61
+- [`ui/MainWindowDownloadPage.cpp`](../../ui/MainWindowDownloadPage.cpp) · 147, 394
+- [`ui/MainWindowPageLayout.hpp`](../../ui/MainWindowPageLayout.hpp) · 154, 157
+- [`ui/MainWindowPages.cmake`](../../ui/MainWindowPages.cmake) · 7
+- [`ui/MainWindowPanels.cpp`](../../ui/MainWindowPanels.cpp) · 289, 390, 430, 711, 808, 1132, 1643
+- [`ui/MainWindowSettingsPage.cpp`](../../ui/MainWindowSettingsPage.cpp) · 217, 316–317, 330, 334–335, 338, 341–342, 345, 375, 385, 390, 394, 399, 401, 403–404, 408, 410, 414–416, 418, 420, 424–425, 428–433, 437, 441–442, 445, 449–450, 453, 456, 470–471, 473–474, 476–478, 480–481, 491, 494, 498, 501, 503, 507, 517, 522, 525, 528, 582, 607–610, 664–665, 673, 680, 683, 688, 690–695, 700–701, 703, 717, 722, 725, 730–731, 736, 738–739, 749, 754–755, 759, 763–764, 767, 770, 804, 807, 822–823, 844, 848–850, 855, 860, 876, 886, 890, 900, 906, 908, 917, 924–925, 928, 933–934
+- [`ui/MainWindowUI.cpp`](../../ui/MainWindowUI.cpp) · 73–74, 76, 82, 1078, 1317–1318, 1321–1323, 1325, 1328, 1333, 1335, 1338, 1340, 1343, 1345, 1355, 1357, 1360–1361, 1370
+- [`ui/MainWindowUI.hpp`](../../ui/MainWindowUI.hpp) · 2011, 2013, 2015, 2017, 2019, 2021–2024, 2026, 2626, 3078, 3148, 3157–3158, 3207, 3775, 3779, 3782, 4167, 4169, 4172–4174, 4260–4261
+- [`ui/MemorySlider.cpp`](../../ui/MemorySlider.cpp) · 25
+- [`ui/MicrosoftLoginPrompt.cpp`](../../ui/MicrosoftLoginPrompt.cpp) · 67
+- [`ui/OverlayHost.cpp`](../../ui/OverlayHost.cpp) · 1030
+- [`ui/Popups.cpp`](../../ui/Popups.cpp) · 7, 49–50, 77, 81–83, 85, 87–88, 91, 97, 101, 105–106, 109–112, 153, 246, 248–249, 688, 1018, 1021, 1082, 1130, 1138, 1140, 1159
+- [`ui/Popups.hpp`](../../ui/Popups.hpp) · 20, 23, 48–49
+- [`ui/PresetManagePage.cpp`](../../ui/PresetManagePage.cpp) · 77
+- [`ui/PresetOptionsEditor.cpp`](../../ui/PresetOptionsEditor.cpp) · 398
+- [`ui/RowActivation.hpp`](../../ui/RowActivation.hpp) · 7, 15, 29
+- [`ui/ServerSettingsPage.hpp`](../../ui/ServerSettingsPage.hpp) · 168
+- [`ui/SettingsPageParts.hpp`](../../ui/SettingsPageParts.hpp) · 5
+- [`ui/ShellOpenWith.cpp`](../../ui/ShellOpenWith.cpp) · 5, 19–20
+- [`ui/ShellOpenWith.hpp`](../../ui/ShellOpenWith.hpp) · 3, 5–6, 16–17
+- [`ui/SystemBackdrop.cpp`](../../ui/SystemBackdrop.cpp) · 8
+- [`ui/SystemBackdrop.hpp`](../../ui/SystemBackdrop.hpp) · 3, 7, 10, 18–19
+- [`ui/TaskCenterPanel.cpp`](../../ui/TaskCenterPanel.cpp) · 1664
+- [`ui/Theme.cpp`](../../ui/Theme.cpp) · 944, 3568–3569, 3614, 3776, 3782
+- [`ui/Theme.hpp`](../../ui/Theme.hpp) · 45, 114, 230, 912, 942
+- [`ui/VersionTreeDelegate.cpp`](../../ui/VersionTreeDelegate.cpp) · 321
+- [`ui/WindowChrome.cpp`](../../ui/WindowChrome.cpp) · 3, 37, 39–44, 46–47, 58, 75, 77, 88–89, 91, 105, 113–117, 128–131, 134, 136, 138–140, 143, 150–153, 156–157, 160, 166–167, 169, 171, 175–176, 183, 185, 187, 193, 197, 201–202, 204, 206, 210, 213–214, 218, 221, 224, 231, 235, 242, 244, 246, 249, 342–344, 347, 350, 352, 363–365, 370, 375, 381–382, 395, 409, 413
+- [`ui/WindowChrome.hpp`](../../ui/WindowChrome.hpp) · 6, 10, 14–16, 20, 22, 30, 38, 70, 74, 101
+- [`ui/WindowEdge.cpp`](../../ui/WindowEdge.cpp) · 15–16
+- [`ui/WindowEdge.hpp`](../../ui/WindowEdge.hpp) · 5–7, 16
+- [`ui/WindowMotion.hpp`](../../ui/WindowMotion.hpp) · 3
+
+### tests
+
+- [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) · 90, 485–486, 574, 635–636, 764, 769, 771, 773–774, 776–777, 801, 810–811, 844, 846
+- [`tests/acceptance/desktop/DesktopDesignShots.hpp`](../../tests/acceptance/desktop/DesktopDesignShots.hpp) · 98, 102, 108, 112–113, 116–117, 119–120, 123–127, 129, 774, 1025, 1102, 2115, 2147
+- [`tests/acceptance/desktop/DesktopHudShots.hpp`](../../tests/acceptance/desktop/DesktopHudShots.hpp) · 165–166, 207, 239, 245–246, 249, 404, 433
+- [`tests/acceptance/desktop/DesktopLogAcceptance.hpp`](../../tests/acceptance/desktop/DesktopLogAcceptance.hpp) · 75, 79
+- [`tests/acceptance/desktop/DesktopPageShots.hpp`](../../tests/acceptance/desktop/DesktopPageShots.hpp) · 75, 393
+- [`tests/acceptance/desktop/desktop_acceptance.cpp`](../../tests/acceptance/desktop/desktop_acceptance.cpp) · 55, 60, 75, 91, 110
+- [`tests/acceptance/modpack_boundary/README.md`](../../tests/acceptance/modpack_boundary/README.md) · 4, 6–8, 23–26
+- [`tests/acceptance/modpack_boundary/main.cpp`](../../tests/acceptance/modpack_boundary/main.cpp) · 21–22, 93
+- [`tests/acceptance/server_boundary/README.md`](../../tests/acceptance/server_boundary/README.md) · 7–9
+- [`tests/core_modules.cmake`](../../tests/core_modules.cmake) · 5
+- [`tests/core_modules/AccountSkinTests.cpp`](../../tests/core_modules/AccountSkinTests.cpp) · 11, 241
+- [`tests/core_modules/AgentApprovalMatrixTests.cpp`](../../tests/core_modules/AgentApprovalMatrixTests.cpp) · 279, 873
+- [`tests/core_modules/AgentCredentialStoreTests.cpp`](../../tests/core_modules/AgentCredentialStoreTests.cpp) · 3, 5, 24–25, 31, 37
+- [`tests/core_modules/AgentDiagnosticProjectionTests.cpp`](../../tests/core_modules/AgentDiagnosticProjectionTests.cpp) · 54, 76–77, 92, 99, 125, 134, 148, 156–157, 165, 180, 193–194
+- [`tests/core_modules/AgentLauncherToolsTests.cpp`](../../tests/core_modules/AgentLauncherToolsTests.cpp) · 45, 69, 101, 145, 506, 779, 835, 846
+- [`tests/core_modules/AgentMcpProtocolTests.cpp`](../../tests/core_modules/AgentMcpProtocolTests.cpp) · 102, 109
+- [`tests/core_modules/AgentMcpTrustTests.cpp`](../../tests/core_modules/AgentMcpTrustTests.cpp) · 45, 57, 64, 107, 124
+- [`tests/core_modules/AgentPathLayoutTests.cpp`](../../tests/core_modules/AgentPathLayoutTests.cpp) · 3, 48
+- [`tests/core_modules/AgentPathPolicyTests.cpp`](../../tests/core_modules/AgentPathPolicyTests.cpp) · 19, 67, 95–97, 100–101, 108
+- [`tests/core_modules/AgentSessionLogTests.cpp`](../../tests/core_modules/AgentSessionLogTests.cpp) · 150
+- [`tests/core_modules/AgentSkillsTests.cpp`](../../tests/core_modules/AgentSkillsTests.cpp) · 331
+- [`tests/core_modules/AgentToolTests.cpp`](../../tests/core_modules/AgentToolTests.cpp) · 144, 173
+- [`tests/core_modules/AgentWebPolicyTests.cpp`](../../tests/core_modules/AgentWebPolicyTests.cpp) · 21
+- [`tests/core_modules/AgentWebToolsTests.cpp`](../../tests/core_modules/AgentWebToolsTests.cpp) · 211
+- [`tests/core_modules/AgentWorkflowTests.cpp`](../../tests/core_modules/AgentWorkflowTests.cpp) · 270
+- [`tests/core_modules/AsciiAliasTests.cpp`](../../tests/core_modules/AsciiAliasTests.cpp) · 19, 24, 58, 69, 71, 129, 153–154, 175
+- [`tests/core_modules/AssetDirectorKnownSetTests.cpp`](../../tests/core_modules/AssetDirectorKnownSetTests.cpp) · 174
+- [`tests/core_modules/AssetNamesTests.cpp`](../../tests/core_modules/AssetNamesTests.cpp) · 50
+- [`tests/core_modules/BackupTests.cpp`](../../tests/core_modules/BackupTests.cpp) · 112, 122, 248, 525, 529, 704, 1304, 1365
+- [`tests/core_modules/CopyInstanceAndWorldTests.cpp`](../../tests/core_modules/CopyInstanceAndWorldTests.cpp) · 15–16, 18, 108, 121, 203, 221, 236, 240, 367, 386, 388, 403, 440–441, 443, 445, 456, 485, 494, 503, 505, 518, 520, 546, 557, 647, 651, 790, 803, 807, 1330, 2640
+- [`tests/core_modules/DownloadProxyTests.cpp`](../../tests/core_modules/DownloadProxyTests.cpp) · 141
+- [`tests/core_modules/DownloadReceiptScaleTests.cpp`](../../tests/core_modules/DownloadReceiptScaleTests.cpp) · 8, 13, 107, 121–122, 133, 251, 286, 299
+- [`tests/core_modules/EffectiveJavaSettingsTests.cpp`](../../tests/core_modules/EffectiveJavaSettingsTests.cpp) · 10, 52, 297, 303
+- [`tests/core_modules/ErrorReportTests.cpp`](../../tests/core_modules/ErrorReportTests.cpp) · 235, 243
+- [`tests/core_modules/FabricApiTests.cpp`](../../tests/core_modules/FabricApiTests.cpp) · 46, 78
+- [`tests/core_modules/FolderRemovalTests.cpp`](../../tests/core_modules/FolderRemovalTests.cpp) · 7–8, 10, 115, 120, 171, 191, 195, 228, 233, 253, 268, 283, 313, 324, 326, 331, 333, 350, 359, 364, 366, 380, 382, 385, 403–404, 411–412, 425, 427, 439–440, 446–447
+- [`tests/core_modules/GameExitDiagnosisTests.cpp`](../../tests/core_modules/GameExitDiagnosisTests.cpp) · 174, 192, 196
+- [`tests/core_modules/GenericFilesTests.cpp`](../../tests/core_modules/GenericFilesTests.cpp) · 56, 61, 71, 283, 287, 320, 346
+- [`tests/core_modules/ImageDecodeTests.cpp`](../../tests/core_modules/ImageDecodeTests.cpp) · 60, 65–66, 73
+- [`tests/core_modules/InstanceFileTests.cpp`](../../tests/core_modules/InstanceFileTests.cpp) · 13, 59, 68
+- [`tests/core_modules/InstanceGroupTests.cpp`](../../tests/core_modules/InstanceGroupTests.cpp) · 20
+- [`tests/core_modules/JavaCommonLocationsScanTests.cpp`](../../tests/core_modules/JavaCommonLocationsScanTests.cpp) · 15, 19, 95, 98
+- [`tests/core_modules/JavaReleaseParseTests.cpp`](../../tests/core_modules/JavaReleaseParseTests.cpp) · 44–45
+- [`tests/core_modules/JavaWarnMismatchTests.cpp`](../../tests/core_modules/JavaWarnMismatchTests.cpp) · 24, 118, 126
+- [`tests/core_modules/LaunchOptionsTests.cpp`](../../tests/core_modules/LaunchOptionsTests.cpp) · 90, 124, 131, 151–153, 155–156, 160–161, 169, 171, 179–180, 266, 304, 337, 363, 383, 410, 519, 524, 532, 542, 554, 561, 573, 583, 587, 609, 613–616, 632, 664, 679, 714, 786
+- [`tests/core_modules/LaunchScriptExportTests.cpp`](../../tests/core_modules/LaunchScriptExportTests.cpp) · 5, 11, 42–43, 49, 51, 54, 57
+- [`tests/core_modules/LoaderInheritanceTests.cpp`](../../tests/core_modules/LoaderInheritanceTests.cpp) · 347–348, 820
+- [`tests/core_modules/LoaderInstallLive.cpp`](../../tests/core_modules/LoaderInstallLive.cpp) · 65, 291
+- [`tests/core_modules/LoaderInstallTests.cpp`](../../tests/core_modules/LoaderInstallTests.cpp) · 546, 548, 551, 562, 568, 576, 650, 652, 657, 930–931, 1044–1045, 1049–1050, 1052, 1819
+- [`tests/core_modules/LocalFileReuseTests.cpp`](../../tests/core_modules/LocalFileReuseTests.cpp) · 6, 9, 12, 15–17, 19, 21, 24–25, 31, 33, 39–40, 42–43, 47–48, 50–51, 56, 59–60, 63–64, 306, 308–309, 311–312
+- [`tests/core_modules/LogFileReaderTests.cpp`](../../tests/core_modules/LogFileReaderTests.cpp) · 76
+- [`tests/core_modules/LongPathTests.cpp`](../../tests/core_modules/LongPathTests.cpp) · 6–8, 11, 27, 30–36, 39–40, 79, 149, 152
+- [`tests/core_modules/MalilibKeysTests.cpp`](../../tests/core_modules/MalilibKeysTests.cpp) · 661, 739, 755, 759
+- [`tests/core_modules/MemorySuggestionTests.cpp`](../../tests/core_modules/MemorySuggestionTests.cpp) · 160, 287, 300, 307
+- [`tests/core_modules/MicrosoftLoginTests.cpp`](../../tests/core_modules/MicrosoftLoginTests.cpp) · 342, 352
+- [`tests/core_modules/ModpackCompletionTests.cpp`](../../tests/core_modules/ModpackCompletionTests.cpp) · 5, 9, 177, 567, 598, 600–602, 605, 679
+- [`tests/core_modules/ModpackExportFormatTests.cpp`](../../tests/core_modules/ModpackExportFormatTests.cpp) · 9, 340, 364
+- [`tests/core_modules/ModpackExportPipelineTests.cpp`](../../tests/core_modules/ModpackExportPipelineTests.cpp) · 809, 886, 888, 952
+- [`tests/core_modules/ModpackImportTests.cpp`](../../tests/core_modules/ModpackImportTests.cpp) · 5, 25, 307, 309, 315, 317, 330, 351, 651, 672, 751, 791, 1017
+- [`tests/core_modules/MultiMCPatchImportTests.cpp`](../../tests/core_modules/MultiMCPatchImportTests.cpp) · 10, 26, 41, 93, 224, 228, 230–231
+- [`tests/core_modules/NativesMarkerTests.cpp`](../../tests/core_modules/NativesMarkerTests.cpp) · 2, 30, 33, 50, 65, 72, 80, 83, 87
+- [`tests/core_modules/OperationReportTests.cpp`](../../tests/core_modules/OperationReportTests.cpp) · 26–28, 37
+- [`tests/core_modules/P0AcceptanceProbes.hpp`](../../tests/core_modules/P0AcceptanceProbes.hpp) · 13
+- [`tests/core_modules/PlayerSkinTests.cpp`](../../tests/core_modules/PlayerSkinTests.cpp) · 223, 291
+- [`tests/core_modules/PresetStoreTests.cpp`](../../tests/core_modules/PresetStoreTests.cpp) · 177, 188, 212, 233
+- [`tests/core_modules/ProcessPathLimitTests.cpp`](../../tests/core_modules/ProcessPathLimitTests.cpp) · 8, 17, 24, 31, 36, 38, 46, 49
+- [`tests/core_modules/QuickPlayTests.cpp`](../../tests/core_modules/QuickPlayTests.cpp) · 160
+- [`tests/core_modules/RenameInstanceTests.cpp`](../../tests/core_modules/RenameInstanceTests.cpp) · 49, 59, 100
+- [`tests/core_modules/ResourceAndDataPackTests.cpp`](../../tests/core_modules/ResourceAndDataPackTests.cpp) · 548
+- [`tests/core_modules/ResourceCatalogTests.cpp`](../../tests/core_modules/ResourceCatalogTests.cpp) · 344, 1111, 1276
+- [`tests/core_modules/ServerInstallRunTests.cpp`](../../tests/core_modules/ServerInstallRunTests.cpp) · 256
+- [`tests/core_modules/ServerRegistryTests.cpp`](../../tests/core_modules/ServerRegistryTests.cpp) · 154, 308
+- [`tests/core_modules/ServerRunTests.cpp`](../../tests/core_modules/ServerRunTests.cpp) · 353, 363, 417
+- [`tests/core_modules/ServerSettingsTests.cpp`](../../tests/core_modules/ServerSettingsTests.cpp) · 287, 614
+- [`tests/core_modules/StartupDiagnosisTests.cpp`](../../tests/core_modules/StartupDiagnosisTests.cpp) · 79
+- [`tests/core_modules/Support.hpp`](../../tests/core_modules/Support.hpp) · 78, 192, 284, 298, 362, 400, 547, 604, 640, 744–745, 748–751, 1132, 1143–1144, 1146, 1753, 1765, 1811, 1844, 2258
+- [`tests/core_modules/ThemeImageTests.cpp`](../../tests/core_modules/ThemeImageTests.cpp) · 150, 165, 170
+- [`tests/core_modules/ToolboxExtraTests.cpp`](../../tests/core_modules/ToolboxExtraTests.cpp) · 974–977
+- [`tests/core_modules/TransferPlannerTests.cpp`](../../tests/core_modules/TransferPlannerTests.cpp) · 253
+- [`tests/core_modules/UpdatePolicyTests.cpp`](../../tests/core_modules/UpdatePolicyTests.cpp) · 26
+- [`tests/core_modules/UpdateRollbackTests.cpp`](../../tests/core_modules/UpdateRollbackTests.cpp) · 165
+- [`tests/core_modules/VersionIntegrityTests.cpp`](../../tests/core_modules/VersionIntegrityTests.cpp) · 323, 388, 392–393
+- [`tests/core_modules/VersionMetaWriteTests.cpp`](../../tests/core_modules/VersionMetaWriteTests.cpp) · 267
+- [`tests/core_modules/VersionNameTests.cpp`](../../tests/core_modules/VersionNameTests.cpp) · 290
+- [`tests/core_modules/instances_main.cpp`](../../tests/core_modules/instances_main.cpp) · 8, 20, 24, 72, 74, 79–80, 99, 101, 161, 173, 236, 239, 241
+- [`tests/fakejar.hpp`](../../tests/fakejar.hpp) · 7, 37, 47, 83
+- [`tests/main.cpp`](../../tests/main.cpp) · 9, 73, 161, 645, 717, 772, 1101, 1358–1362, 1364, 1384, 1390–1394, 1556, 1619–1620
+- [`tests/meta/1.12.2.json`](../../tests/meta/1.12.2.json) · 1
+- [`tests/meta/1.18.2.json`](../../tests/meta/1.18.2.json) · 1
+- [`tests/meta/1.19.json`](../../tests/meta/1.19.json) · 1
+- [`tests/meta/26.1.json`](../../tests/meta/26.1.json) · 1
+- [`tests/meta/26.2-snapshot-1.json`](../../tests/meta/26.2-snapshot-1.json) · 1
+- [`tests/meta/26.2.json`](../../tests/meta/26.2.json) · 1
+- [`tests/meta/26.3.json`](../../tests/meta/26.3.json) · 30, 46, 187, 191, 467, 470, 473, 478, 938, 941, 944, 949, 957, 960, 963, 968, 1044, 1047, 1050, 1055, 1063, 1066, 1069, 1074, 1150, 1153, 1156, 1161, 1169, 1172, 1175, 1180, 1256, 1259, 1262, 1267, 1275, 1278, 1281, 1286, 1362, 1365, 1368, 1373, 1381, 1384, 1387, 1392, 1468, 1471, 1474, 1479, 1487, 1490, 1493, 1498, 1574, 1577, 1580, 1585, 1593, 1596, 1599, 1604, 1680, 1683, 1686, 1691, 1699, 1702, 1705, 1710, 1786, 1789, 1792, 1797, 1805, 1808, 1811, 1816, 1941, 1944, 1947, 1952, 1960, 1963, 1966, 1971
+- [`tests/meta/agent/fabric-heap-oom.txt`](../../tests/meta/agent/fabric-heap-oom.txt) · 25
+- [`tests/meta/agent/forge-mixin-crash.txt`](../../tests/meta/agent/forge-mixin-crash.txt) · 31
+- [`tests/meta/agent/hs-err-access-violation.log.txt`](../../tests/meta/agent/hs-err-access-violation.log.txt) · 7, 9, 11, 21, 31–33
+- [`tests/meta/installer-help-legacy-1.8.9.txt`](../../tests/meta/installer-help-legacy-1.8.9.txt) · 1
+- [`tests/meta/installer-help-neoforge-26.2.txt`](../../tests/meta/installer-help-neoforge-26.2.txt) · 10, 25
+- [`tests/mw_check/CMakeLists.txt`](../../tests/mw_check/CMakeLists.txt) · 95, 107–108, 110, 116, 127, 307, 328, 551, 572, 582–583, 585–586
+- [`tests/mw_check/InstanceUpgradeChecks.cpp`](../../tests/mw_check/InstanceUpgradeChecks.cpp) · 43–44, 422, 534, 538, 1504, 1516, 2132
+- [`tests/mw_check/JavaManageChecks.cpp`](../../tests/mw_check/JavaManageChecks.cpp) · 33, 49, 67
+- [`tests/mw_check/ModActionPanelChecks.cpp`](../../tests/mw_check/ModActionPanelChecks.cpp) · 44, 47
+- [`tests/mw_check/PresetInstallChecks.cpp`](../../tests/mw_check/PresetInstallChecks.cpp) · 1920
+- [`tests/mw_check/ToolFeatureChecks.cpp`](../../tests/mw_check/ToolFeatureChecks.cpp) · 42
+- [`tests/mw_check/main.cpp`](../../tests/mw_check/main.cpp) · 18, 48, 59, 157, 172, 174, 366, 372, 559, 687, 689, 692, 699, 714, 722, 789, 861, 944, 962, 984, 1423, 1436, 1853, 1862, 1948, 2624, 2848, 2851–2852, 2861–2862, 2977, 2980–2981, 2984, 2986, 2992, 2994, 3006, 3008, 3018, 3022, 3026, 3029, 3344
+- [`tests/mw_check/modules/LiveProbes.cpp`](../../tests/mw_check/modules/LiveProbes.cpp) · 40, 44, 51, 55, 141, 144, 164, 167, 177, 231, 320, 373, 391, 405, 484, 493, 524, 534, 576, 639–640, 658, 662
+- [`tests/mw_check/modules/MwFolderSwitchingChecks.cpp`](../../tests/mw_check/modules/MwFolderSwitchingChecks.cpp) · 419, 441, 452, 502, 549, 765
+- [`tests/mw_check/modules/MwGameLogLifecycleChecks.cpp`](../../tests/mw_check/modules/MwGameLogLifecycleChecks.cpp) · 2, 117, 137, 188, 192, 201, 203, 219, 221, 230–231, 240, 244, 295, 297, 310, 312, 318, 320, 325, 327, 330, 335, 337, 360–361, 482, 484, 506–507, 518, 523, 525, 530, 532–533, 544, 546, 559, 564, 570, 572, 574, 579, 581, 590, 592, 597
+- [`tests/mw_check/modules/MwHighSpeedDownloadCheck.cpp`](../../tests/mw_check/modules/MwHighSpeedDownloadCheck.cpp) · 42, 49
+- [`tests/mw_check/modules/MwHudChecks.cpp`](../../tests/mw_check/modules/MwHudChecks.cpp) · 261, 263, 267, 271, 273
+- [`tests/mw_check/modules/MwInstalledVersionsChecks.cpp`](../../tests/mw_check/modules/MwInstalledVersionsChecks.cpp) · 192, 1034, 1057, 1112
+- [`tests/mw_check/modules/MwInstanceFiltersChecks.cpp`](../../tests/mw_check/modules/MwInstanceFiltersChecks.cpp) · 205
+- [`tests/mw_check/modules/MwInstanceOverviewChecks.cpp`](../../tests/mw_check/modules/MwInstanceOverviewChecks.cpp) · 32, 378
+- [`tests/mw_check/modules/MwInstanceRenameChecks.cpp`](../../tests/mw_check/modules/MwInstanceRenameChecks.cpp) · 36–38, 134, 136
+- [`tests/mw_check/modules/MwJavaPreferencesChecks.cpp`](../../tests/mw_check/modules/MwJavaPreferencesChecks.cpp) · 139
+- [`tests/mw_check/modules/MwJavaSelectionChecks.cpp`](../../tests/mw_check/modules/MwJavaSelectionChecks.cpp) · 8
+- [`tests/mw_check/modules/MwMemoryPreferencesChecks.cpp`](../../tests/mw_check/modules/MwMemoryPreferencesChecks.cpp) · 38
+- [`tests/mw_check/modules/MwModpackImportChecks.cpp`](../../tests/mw_check/modules/MwModpackImportChecks.cpp) · 27, 123, 177, 310, 313, 537, 674, 692, 1114, 1163–1165, 1167–1169, 1244, 1246, 1260–1262
+- [`tests/mw_check/modules/MwNonInteractiveInstallCheck.cpp`](../../tests/mw_check/modules/MwNonInteractiveInstallCheck.cpp) · 834, 3659
+- [`tests/mw_check/modules/MwOverridePersistenceChecks.cpp`](../../tests/mw_check/modules/MwOverridePersistenceChecks.cpp) · 49, 144, 155–156, 221–222, 229, 271, 292
+- [`tests/mw_check/modules/MwRapidRowActivationChecks.cpp`](../../tests/mw_check/modules/MwRapidRowActivationChecks.cpp) · 5, 121
+- [`tests/mw_check/modules/MwRunStateLifecycleChecks.cpp`](../../tests/mw_check/modules/MwRunStateLifecycleChecks.cpp) · 32, 35
+- [`tests/mw_check/modules/Support.hpp`](../../tests/mw_check/modules/Support.hpp) · 16, 22–23, 26–27, 29, 153, 357–358, 470, 683, 693, 772, 1076, 1127
+- [`tests/mw_check/modules/SupportCore.hpp`](../../tests/mw_check/modules/SupportCore.hpp) · 38, 105, 109–110, 171, 346, 410
+- [`tests/mw_check/modules/runBottomBarPanelTests.cpp`](../../tests/mw_check/modules/runBottomBarPanelTests.cpp) · 589, 598–599, 606–607, 623, 649, 651, 657–658, 664, 666, 670, 912, 921–922, 942, 969, 1158, 1317, 1321, 1332, 1360, 1367
+- [`tests/mw_check/modules/runCopyAndSavePageTests.cpp`](../../tests/mw_check/modules/runCopyAndSavePageTests.cpp) · 253, 262, 266, 391, 394
+- [`tests/mw_check/modules/runDownloadQueueTests.cpp`](../../tests/mw_check/modules/runDownloadQueueTests.cpp) · 780
+- [`tests/mw_check/modules/runFileDragIntentTests.cpp`](../../tests/mw_check/modules/runFileDragIntentTests.cpp) · 40, 43
+- [`tests/mw_check/modules/runGameCrashTests.cpp`](../../tests/mw_check/modules/runGameCrashTests.cpp) · 42, 50, 53, 174
+- [`tests/mw_check/modules/runHomeRecentCardTests.cpp`](../../tests/mw_check/modules/runHomeRecentCardTests.cpp) · 40
+- [`tests/mw_check/modules/runInstanceFilesPagesTests.cpp`](../../tests/mw_check/modules/runInstanceFilesPagesTests.cpp) · 7–8, 262, 266, 378, 1234, 1951, 2053, 3342, 3364
+- [`tests/mw_check/modules/runInstanceIconLookupTests.cpp`](../../tests/mw_check/modules/runInstanceIconLookupTests.cpp) · 118
+- [`tests/mw_check/modules/runInstanceStartActionsTests.cpp`](../../tests/mw_check/modules/runInstanceStartActionsTests.cpp) · 34, 469–470, 497, 501, 570, 596, 615, 627
+- [`tests/mw_check/modules/runJavaManageTests.cpp`](../../tests/mw_check/modules/runJavaManageTests.cpp) · 98, 104, 117, 120, 292, 435, 442, 454, 468, 500, 506
+- [`tests/mw_check/modules/runLaunchGuardTests.cpp`](../../tests/mw_check/modules/runLaunchGuardTests.cpp) · 33, 36
+- [`tests/mw_check/modules/runServerProcessTests.cpp`](../../tests/mw_check/modules/runServerProcessTests.cpp) · 87, 254
+- [`tests/mw_check/modules/runServerSettingsPageTests.cpp`](../../tests/mw_check/modules/runServerSettingsPageTests.cpp) · 634
+- [`tests/mw_check/modules/runServerStatusCacheTests.cpp`](../../tests/mw_check/modules/runServerStatusCacheTests.cpp) · 18
+- [`tests/mw_check/modules/runThemeControlsTests.cpp`](../../tests/mw_check/modules/runThemeControlsTests.cpp) · 120
+- [`tests/support/SettingsIsolation.hpp`](../../tests/support/SettingsIsolation.hpp) · 6, 8, 22, 42, 83, 88, 120, 137, 150, 163, 185
+- [`tests/token_protection_fault/main.cpp`](../../tests/token_protection_fault/main.cpp) · 1, 14–15, 19, 23–24, 56
+- [`tests/ui_check/ArmorTrimChecks.cpp`](../../tests/ui_check/ArmorTrimChecks.cpp) · 18
+- [`tests/ui_check/CMakeLists.txt`](../../tests/ui_check/CMakeLists.txt) · 20, 224, 226, 306, 474, 479, 529
+- [`tests/ui_check/chrome_messages.cpp`](../../tests/ui_check/chrome_messages.cpp) · 3, 6, 10, 12, 17, 21–22, 25, 27, 35, 45, 47, 54–55, 58, 60, 63–64, 67
+- [`tests/ui_check/chrome_messages.hpp`](../../tests/ui_check/chrome_messages.hpp) · 5, 16, 22, 29, 33, 36
+- [`tests/ui_check/chrome_native.cpp`](../../tests/ui_check/chrome_native.cpp) · 3, 8–9, 16, 18, 20, 33–34, 36, 40–41, 44–45, 50–51, 53–54, 59–60, 62, 66–67, 70–71, 75, 79–80, 83–84
+- [`tests/ui_check/chrome_native.hpp`](../../tests/ui_check/chrome_native.hpp) · 3, 5–6, 15, 18–19, 22, 25, 28–29, 32, 35–36, 38
+- [`tests/ui_check/main.cpp`](../../tests/ui_check/main.cpp) · 90, 1385, 1482, 2246, 2264, 2270, 2295, 2306, 2313, 2628
+- [`tests/ui_check/modules/ModuleMain.cpp`](../../tests/ui_check/modules/ModuleMain.cpp) · 8
+- [`tests/ui_check/modules/Support.hpp`](../../tests/ui_check/modules/Support.hpp) · 11, 23, 71, 148, 228, 465, 589
+- [`tests/ui_check/modules/UiAccessibilityChecks.cpp`](../../tests/ui_check/modules/UiAccessibilityChecks.cpp) · 193
+- [`tests/ui_check/modules/UiAccountKindShots.cpp`](../../tests/ui_check/modules/UiAccountKindShots.cpp) · 36
+- [`tests/ui_check/modules/UiAccountSkinChecks.cpp`](../../tests/ui_check/modules/UiAccountSkinChecks.cpp) · 3, 29
+- [`tests/ui_check/modules/UiAgentCheck.cpp`](../../tests/ui_check/modules/UiAgentCheck.cpp) · 892, 901, 961, 1007
+- [`tests/ui_check/modules/UiAnimationsChecks.cpp`](../../tests/ui_check/modules/UiAnimationsChecks.cpp) · 47, 49–50, 74, 356
+- [`tests/ui_check/modules/UiBackgroundShots.cpp`](../../tests/ui_check/modules/UiBackgroundShots.cpp) · 37
+- [`tests/ui_check/modules/UiBatchManagementChecks.cpp`](../../tests/ui_check/modules/UiBatchManagementChecks.cpp) · 145
+- [`tests/ui_check/modules/UiBottomBarPopoversChecks.cpp`](../../tests/ui_check/modules/UiBottomBarPopoversChecks.cpp) · 335
+- [`tests/ui_check/modules/UiConfigEditorChecks.cpp`](../../tests/ui_check/modules/UiConfigEditorChecks.cpp) · 129, 131, 149, 175, 179, 226, 246, 518, 1083–1084, 1086–1087, 1089, 1091–1093, 1096–1097, 1100–1101, 1162, 1294, 1313, 1315, 1423–1424, 1428, 1436, 1438, 1466, 1515
+- [`tests/ui_check/modules/UiContentPagesChecks.cpp`](../../tests/ui_check/modules/UiContentPagesChecks.cpp) · 12, 41
+- [`tests/ui_check/modules/UiContentRowsChecks.cpp`](../../tests/ui_check/modules/UiContentRowsChecks.cpp) · 67, 72
+- [`tests/ui_check/modules/UiDailyQuoteShots.cpp`](../../tests/ui_check/modules/UiDailyQuoteShots.cpp) · 30
+- [`tests/ui_check/modules/UiDetailChipShots.cpp`](../../tests/ui_check/modules/UiDetailChipShots.cpp) · 51
+- [`tests/ui_check/modules/UiElidedNameChecks.cpp`](../../tests/ui_check/modules/UiElidedNameChecks.cpp) · 35
+- [`tests/ui_check/modules/UiFolderDisplayChecks.cpp`](../../tests/ui_check/modules/UiFolderDisplayChecks.cpp) · 132–133, 204
+- [`tests/ui_check/modules/UiGameLogActionsChecks.cpp`](../../tests/ui_check/modules/UiGameLogActionsChecks.cpp) · 211, 229
+- [`tests/ui_check/modules/UiGameLogPlacementChecks.cpp`](../../tests/ui_check/modules/UiGameLogPlacementChecks.cpp) · 110
+- [`tests/ui_check/modules/UiHomeGreetingShots.cpp`](../../tests/ui_check/modules/UiHomeGreetingShots.cpp) · 27
+- [`tests/ui_check/modules/UiHudChecks.cpp`](../../tests/ui_check/modules/UiHudChecks.cpp) · 137, 139, 158, 161, 165, 1039, 1414
+- [`tests/ui_check/modules/UiInputWidthCheck.cpp`](../../tests/ui_check/modules/UiInputWidthCheck.cpp) · 135, 279
+- [`tests/ui_check/modules/UiInstallLayoutCheck.cpp`](../../tests/ui_check/modules/UiInstallLayoutCheck.cpp) · 24
+- [`tests/ui_check/modules/UiInstanceOverridesChecks.cpp`](../../tests/ui_check/modules/UiInstanceOverridesChecks.cpp) · 23, 1022, 1322, 1342, 1386, 1391, 1654, 1670, 1802, 2068, 2078, 2122
+- [`tests/ui_check/modules/UiIntegrityReportChecks.cpp`](../../tests/ui_check/modules/UiIntegrityReportChecks.cpp) · 17, 25
+- [`tests/ui_check/modules/UiLifecycleCheck.cpp`](../../tests/ui_check/modules/UiLifecycleCheck.cpp) · 8
+- [`tests/ui_check/modules/UiLoadingStateShots.cpp`](../../tests/ui_check/modules/UiLoadingStateShots.cpp) · 48, 252
+- [`tests/ui_check/modules/UiLongInstanceNameShots.cpp`](../../tests/ui_check/modules/UiLongInstanceNameShots.cpp) · 17
+- [`tests/ui_check/modules/UiMediumPagesChecks.cpp`](../../tests/ui_check/modules/UiMediumPagesChecks.cpp) · 129, 146, 150, 166
+- [`tests/ui_check/modules/UiPopupCheck.cpp`](../../tests/ui_check/modules/UiPopupCheck.cpp) · 25, 67, 314, 801–802, 905, 1024
+- [`tests/ui_check/modules/UiResourcePacksCheck.cpp`](../../tests/ui_check/modules/UiResourcePacksCheck.cpp) · 7
+- [`tests/ui_check/modules/UiReviewShotsCheck.cpp`](../../tests/ui_check/modules/UiReviewShotsCheck.cpp) · 10, 25, 151, 154, 159, 311, 559, 815, 827, 1122, 1430, 1961–1962, 1966, 2186, 2421, 2455, 2599, 2717–2719, 2751, 2754, 2779, 2782–2783, 2790, 2948–2950, 3205–3207, 3463
+- [`tests/ui_check/modules/UiServerModeChecks.cpp`](../../tests/ui_check/modules/UiServerModeChecks.cpp) · 96–98, 104–107, 321, 340
+- [`tests/ui_check/modules/UiServerSettingsChecks.cpp`](../../tests/ui_check/modules/UiServerSettingsChecks.cpp) · 464, 469
+- [`tests/ui_check/modules/UiSettingsShotsCheck.cpp`](../../tests/ui_check/modules/UiSettingsShotsCheck.cpp) · 27
+- [`tests/ui_check/modules/UiSurfaceSweepCheck.cpp`](../../tests/ui_check/modules/UiSurfaceSweepCheck.cpp) · 274, 397, 450, 456, 565–568, 649–650, 658, 738, 759, 761, 766, 873, 897, 1204, 1240
+- [`tests/ui_check/modules/UiThemeCheck.cpp`](../../tests/ui_check/modules/UiThemeCheck.cpp) · 23, 44, 64, 587, 593, 959
+- [`tests/ui_check/modules/UiThemePaletteChecks.cpp`](../../tests/ui_check/modules/UiThemePaletteChecks.cpp) · 327, 350, 450, 473, 479, 635, 648, 653, 655, 657, 675, 681, 1523, 1536, 1907, 2021
+- [`tests/ui_check/modules/UiTitleBarChecks.cpp`](../../tests/ui_check/modules/UiTitleBarChecks.cpp) · 8, 325, 327, 330
+- [`tests/ui_check/modules/UiToolboxLayoutCheck.cpp`](../../tests/ui_check/modules/UiToolboxLayoutCheck.cpp) · 104
+- [`tests/ui_check/modules/UiToolboxPolishCheck.cpp`](../../tests/ui_check/modules/UiToolboxPolishCheck.cpp) · 5
+- [`tests/ui_check/modules/UiTopLevelDialogChecks.cpp`](../../tests/ui_check/modules/UiTopLevelDialogChecks.cpp) · 39
+- [`tests/ui_check/modules/UiUiRefreshCheck.cpp`](../../tests/ui_check/modules/UiUiRefreshCheck.cpp) · 15, 96, 107, 385–386
+- [`tests/ui_check/modules/UiUpdateCenterChecks.cpp`](../../tests/ui_check/modules/UiUpdateCenterChecks.cpp) · 14–17
+- [`tests/ui_check/modules/UiUpgradeReportChecks.cpp`](../../tests/ui_check/modules/UiUpgradeReportChecks.cpp) · 120
+- [`tests/ui_check/modules/UiWindowChromeCheck.cpp`](../../tests/ui_check/modules/UiWindowChromeCheck.cpp) · 3, 5, 8, 10–12, 120, 167, 172, 174, 193, 219, 253, 270, 312, 513
+- [`tests/ui_check/modules/UiWindowPreferencesChecks.cpp`](../../tests/ui_check/modules/UiWindowPreferencesChecks.cpp) · 98–100, 155, 242, 258, 276, 308, 318
+- [`tests/ui_check/modules/UiWindowSizeCheck.cpp`](../../tests/ui_check/modules/UiWindowSizeCheck.cpp) · 10, 23–29, 35, 41, 43, 45, 51, 57–61, 68, 81, 83, 91
+
+### tools
+
+- [`tools/acceptance_desktop.ps1`](../../tools/acceptance_desktop.ps1) · 2, 4, 21, 32, 48, 50
+- [`tools/acceptance_directory_boundary.py`](../../tools/acceptance_directory_boundary.py) · 4, 26–28, 34, 98, 100, 113–114, 120, 124–125
+- [`tools/acceptance_download_recovery.ps1`](../../tools/acceptance_download_recovery.ps1) · 5, 16, 27
+- [`tools/acceptance_large_instance.py`](../../tools/acceptance_large_instance.py) · 66, 116, 162–163, 167, 276, 278
+- [`tools/acceptance_p0_final.py`](../../tools/acceptance_p0_final.py) · 27, 30, 33–34, 40–43
+- [`tools/acceptance_p0_full_volume.py`](../../tools/acceptance_p0_full_volume.py) · 27–28, 38, 67
+- [`tools/acceptance_p0_permissions.py`](../../tools/acceptance_p0_permissions.py) · 24–25, 30, 81, 111, 124
+- [`tools/acceptance_p0_transactions.py`](../../tools/acceptance_p0_transactions.py) · 28
+- [`tools/acceptance_public_downloads.py`](../../tools/acceptance_public_downloads.py) · 20, 49
+- [`tools/audit_login_outputs.py`](../../tools/audit_login_outputs.py) · 67
+- [`tools/check-agent-release.ps1`](../../tools/check-agent-release.ps1) · 15, 247
+- [`tools/check-ci-partitions.ps1`](../../tools/check-ci-partitions.ps1) · 3, 15
+- [`tools/check-repo-layout.ps1`](../../tools/check-repo-layout.ps1) · 15, 92
+- [`tools/check-test-modules.ps1`](../../tools/check-test-modules.ps1) · 31–32, 67, 69, 75, 81, 90, 121, 129, 131
+- [`tools/defocus-glass.ps1`](../../tools/defocus-glass.ps1) · 27, 45, 47, 49, 55, 64–68, 74, 78–93, 96, 104, 192, 202, 205, 214, 216, 219, 222, 233, 251, 256–257, 259–261, 265, 268, 272–274, 276, 286, 293, 304, 314, 325, 327
+- [`tools/dev-build.ps1`](../../tools/dev-build.ps1) · 4, 11, 24, 26, 35, 42–43, 47, 53, 57, 59, 62, 65, 77, 95
+- [`tools/dev-run.ps1`](../../tools/dev-run.ps1) · 7–8, 16, 24, 26, 28, 37, 43–44, 47, 59–60, 62, 65, 70, 74, 78, 81, 94, 98, 102
+- [`tools/discord_post.py`](../../tools/discord_post.py) · 138, 216, 219, 228
+- [`tools/i18n-update.ps1`](../../tools/i18n-update.ps1) · 15, 18, 139, 143, 155
+- [`tools/measure-release-size.ps1`](../../tools/measure-release-size.ps1) · 3, 7, 11, 28, 35, 37
+- [`tools/network_diag/CMakeLists.txt`](../../tools/network_diag/CMakeLists.txt) · 25–26, 28, 31, 33
+- [`tools/network_diag/build.ps1`](../../tools/network_diag/build.ps1) · 1, 3, 10, 14, 24
+- [`tools/network_diag/main.cpp`](../../tools/network_diag/main.cpp) · 583
+- [`tools/network_diag/package.ps1`](../../tools/network_diag/package.ps1) · 1, 6, 12–13
+- [`tools/perf-build.ps1`](../../tools/perf-build.ps1) · 32, 42, 122–125, 138, 183, 202
+- [`tools/perf-download.ps1`](../../tools/perf-download.ps1) · 7, 15, 32
+- [`tools/perf-startup.ps1`](../../tools/perf-startup.ps1) · 8, 11, 14, 21–22, 27, 48, 63, 85, 125–132, 134–135, 141, 154–155, 158, 164, 168, 261, 270, 282, 285, 288, 293, 297–298, 302, 311, 319, 370, 380, 396, 436, 442, 449, 471–473, 504, 531
+- [`tools/perf-test-links.ps1`](../../tools/perf-test-links.ps1) · 4, 31, 73
+- [`tools/perf_download/CMakeLists.txt`](../../tools/perf_download/CMakeLists.txt) · 29–30, 36
+- [`tools/player_stress.ps1`](../../tools/player_stress.ps1) · 14, 18, 31, 37, 45, 70–71, 73
+- [`tools/prepare-p0-vhd.ps1`](../../tools/prepare-p0-vhd.ps1) · 3, 59–60, 79
+- [`tools/prepare-release-copy.ps1`](../../tools/prepare-release-copy.ps1) · 14, 26, 37, 45, 52, 78, 87, 91, 102, 104
+- [`tools/qt-layout.ps1`](../../tools/qt-layout.ps1) · 7, 9–10, 16, 22–23, 26, 31–32, 34, 46, 51–55, 99
+- [`tools/stress-ui-offscreen.ps1`](../../tools/stress-ui-offscreen.ps1) · 8, 12, 23, 26, 45
+- [`tools/symbolize-stalls.ps1`](../../tools/symbolize-stalls.ps1) · 1, 8–9, 21, 48
+- [`tools/test-impact.ps1`](../../tools/test-impact.ps1) · 59
+- [`tools/test-runner-check.ps1`](../../tools/test-runner-check.ps1) · 117, 132
+- [`tools/test.ps1`](../../tools/test.ps1) · 11, 48, 50, 110, 172, 182, 211
+
+### res
+
+- [`res/wtfml.manifest`](../../res/wtfml.manifest) · 4, 8, 18–20
+- [`res/wtfml.rc`](../../res/wtfml.rc) · 3, 9, 12
+
+### assets
+
+- [`assets/app/README.md`](../../assets/app/README.md) · 7
+- [`assets/i18n/wtfml_en.ts`](../../assets/i18n/wtfml_en.ts) · 178–179, 565–566, 838–839, 985, 993, 2787–2788, 2835–2836, 2898–2899, 4475–4476, 4479–4480, 4495–4496, 4499–4500, 4503–4504, 4507–4508, 4515–4516, 4523–4524, 4610, 4823–4824, 4827–4828, 5520–5521, 5596–5597, 9518–9519, 10019, 10810, 10814, 10817–10818, 10824–10825, 11158–11159, 11162–11163, 11512–11513, 12018–12019, 12026–12027, 12030–12031, 13319, 13335–13336, 13370–13371, 13433, 14541–14542, 14549–14550, 14553–14554, 14613–14614, 15469–15470, 16167–16168, 16207–16208, 16332–16333, 16336–16337, 16344–16345, 16351, 16355, 16379, 16381, 20364, 20550–20551, 20647, 20929, 28569–28570, 28572–28573, 32387–32388, 33641–33642, 33649–33650, 33946–33947, 33954–33955, 36984–36985, 38179–38180, 38183–38184, 38219–38220
+- [`assets/i18n/wtfml_zh-CN.ts`](../../assets/i18n/wtfml_zh-CN.ts) · 178, 553, 826, 967, 2756, 2804, 2867, 4442, 4446, 4462, 4466, 4470, 4474, 4482, 4490, 4790, 4794, 5487, 5563, 9411, 10681, 10688, 11012, 11016, 11349, 11831, 11839, 11843, 13052, 13068, 13103, 13164, 14270, 14278, 14282, 14342, 15176, 15867, 15907, 16026, 16030, 16038, 16045, 16070, 19907, 20093, 20472, 28067–28068, 31810, 33062, 33070, 33367, 33375, 36325, 37480, 37484, 37520
+- [`assets/loader/README.md`](../../assets/loader/README.md) · 13
+
+### docs
+
+- [`docs/FEATURES.md`](../../docs/FEATURES.md) · 23, 28, 41, 43–44, 77, 82, 88, 106, 146, 244, 280, 293, 370, 402, 468, 477, 482, 485, 502, 524, 532, 540, 561–562, 599, 604
+- [`docs/README.md`](../../docs/README.md) · 47
+- [`docs/ROADMAP.md`](../../docs/ROADMAP.md) · 9, 28
+- [`docs/archive/ACCEPTANCE_LOG.md`](../../docs/archive/ACCEPTANCE_LOG.md) · 9, 17, 21, 45, 59, 61, 64, 73, 79–80, 89, 91, 110, 115, 160, 162, 165, 174, 180, 182, 186–187, 190, 192, 197, 219, 221, 224, 227, 233, 235, 242, 246, 249–251, 254, 259, 263, 281–286, 288–290, 292–294, 301, 303–306, 308, 318, 322, 324, 326, 341, 345–347, 349–350, 352, 355, 387–388, 393, 398, 406, 409, 411, 421–428, 432
+- [`docs/archive/NAV_AND_META_AUDIT.md`](../../docs/archive/NAV_AND_META_AUDIT.md) · 35, 37
+- [`docs/archive/PLAYER_SIMULATION_PLAN.md`](../../docs/archive/PLAYER_SIMULATION_PLAN.md) · 3, 7, 16, 19
+- [`docs/archive/REVIEW_LOG.md`](../../docs/archive/REVIEW_LOG.md) · 19, 30–31, 44, 92, 100–101
+- [`docs/archive/ROADMAP_ARCHIVE_20261105.md`](../../docs/archive/ROADMAP_ARCHIVE_20261105.md) · 27, 34, 47, 72
+- [`docs/archive/ROADMAP_ARCHIVE_20261201.md`](../../docs/archive/ROADMAP_ARCHIVE_20261201.md) · 26, 110
+- [`docs/archive/TEST_RUN_HISTORY.md`](../../docs/archive/TEST_RUN_HISTORY.md) · 27, 29, 34–35, 38, 41, 80
+- [`docs/dev/AGENT_AUTONOMY.md`](../../docs/dev/AGENT_AUTONOMY.md) · 36, 59, 64–67, 71
+- [`docs/dev/BUILDING.md`](../../docs/dev/BUILDING.md) · 7, 10–12, 17, 19, 22–24, 27, 29, 35, 37–38, 40, 42, 44, 57–58, 61–62, 66, 68–69, 71–72, 77–78, 83, 108, 111–113, 126, 163, 170, 173–174, 178
+- [`docs/dev/COMMENT_STYLE.md`](../../docs/dev/COMMENT_STYLE.md) · 14
+- [`docs/dev/I18N.md`](../../docs/dev/I18N.md) · 44, 47, 50, 70, 102, 166
+- [`docs/dev/NETWORK_DIAGNOSTICS.md`](../../docs/dev/NETWORK_DIAGNOSTICS.md) · 3, 9, 69, 71
+- [`docs/dev/PERFORMANCE.md`](../../docs/dev/PERFORMANCE.md) · 14, 20, 45–48, 53, 130, 140, 153, 167, 204, 215, 220, 349, 353, 369–372, 392–394, 449, 451, 453, 455, 462, 477, 510–511, 551, 598, 604, 653–654, 656–657, 714, 727, 733
+- [`docs/dev/REFACTORING.md`](../../docs/dev/REFACTORING.md) · 25–27, 44, 52, 69, 97, 99, 119, 156–157, 159, 165, 176
+- [`docs/dev/RELEASE_NOTES.md`](../../docs/dev/RELEASE_NOTES.md) · 57
+- [`docs/dev/TESTING.md`](../../docs/dev/TESTING.md) · 7, 9, 17, 23–24, 28, 40, 52, 65, 80–82, 85, 96, 110, 121–123, 131, 145, 157, 171, 253, 259, 268, 270, 276–279, 295–297, 317, 319, 328–329, 331, 338–339, 341–342, 350–352, 360, 371, 373, 375, 380, 382–383, 387, 401, 403, 416–417, 426, 428, 430, 434–435, 440
+- [`docs/dev/UI_COPY.md`](../../docs/dev/UI_COPY.md) · 44, 91, 95, 182, 386, 399
+- [`docs/dev/UI_MODERNIZE.md`](../../docs/dev/UI_MODERNIZE.md) · 11, 30
+- [`docs/dev/perf-notes/AGENT_CRASH_RESCUE.md`](../../docs/dev/perf-notes/AGENT_CRASH_RESCUE.md) · 7, 20, 52
+- [`docs/dev/perf-notes/AGENT_CRASH_RESCUE_BASELINE.json`](../../docs/dev/perf-notes/AGENT_CRASH_RESCUE_BASELINE.json) · 5
+- [`docs/dev/perf-notes/AGENT_STAGE4.md`](../../docs/dev/perf-notes/AGENT_STAGE4.md) · 7, 13, 20–21, 38, 57
+- [`docs/dev/perf-notes/LIST_PAINT.md`](../../docs/dev/perf-notes/LIST_PAINT.md) · 16, 20, 22, 110
+- [`docs/dev/perf-notes/MAIN_THREAD_STALLS.md`](../../docs/dev/perf-notes/MAIN_THREAD_STALLS.md) · 14, 23, 25, 27–28, 32, 34, 41, 51, 92–93, 139, 145, 150, 152, 207
+- [`docs/dev/perf-notes/PRESET_LIST_IO.md`](../../docs/dev/perf-notes/PRESET_LIST_IO.md) · 74–75, 84, 86–87, 93
+- [`docs/dev/perf-notes/RECOVERY_PERFORMANCE.md`](../../docs/dev/perf-notes/RECOVERY_PERFORMANCE.md) · 57, 60–61
+- [`docs/dev/perf-notes/RELEASE_SIZE.md`](../../docs/dev/perf-notes/RELEASE_SIZE.md) · 13, 15, 17–20, 26, 28, 45, 65, 73, 83, 87, 94
+- [`docs/features/AGENT.md`](../../docs/features/AGENT.md) · 18, 82, 103, 109, 120, 137, 157, 202, 213, 313, 315, 348, 415, 474, 620, 656, 746–749, 758, 780
+- [`docs/features/DAILY_QUOTE.md`](../../docs/features/DAILY_QUOTE.md) · 58
+- [`docs/features/DIRECTORY_SESSION_LOCK.md`](../../docs/features/DIRECTORY_SESSION_LOCK.md) · 18, 32, 42, 49, 51–52, 54, 72
+- [`docs/features/HIGH_SPEED_DOWNLOAD.md`](../../docs/features/HIGH_SPEED_DOWNLOAD.md) · 26, 44, 48, 63, 95
+- [`docs/features/INSTANCE_UPGRADE.md`](../../docs/features/INSTANCE_UPGRADE.md) · 21, 135
+- [`docs/features/MANUAL_RECOVERY.md`](../../docs/features/MANUAL_RECOVERY.md) · 42–43
+- [`docs/features/MODPACK_IMPORT.md`](../../docs/features/MODPACK_IMPORT.md) · 17, 43, 73, 121, 135–136, 157
+- [`docs/features/PRESETS.md`](../../docs/features/PRESETS.md) · 154, 167
+- [`docs/features/SECURITY_BOUNDARIES.md`](../../docs/features/SECURITY_BOUNDARIES.md) · 20, 30, 50, 52, 64–65, 80, 82–83, 103, 145
+- [`docs/features/UPGRADE_ACCEPTANCE.md`](../../docs/features/UPGRADE_ACCEPTANCE.md) · 3, 9, 44
+
+### .gitignore
+
+- [`.gitignore`](../../.gitignore) · 21–22, 33, 39
+
+### AGENTS.md
+
+- [`AGENTS.md`](../../AGENTS.md) · 3, 54, 70
+
+### README.md
+
+- [`README.md`](../../README.md) · 13, 75, 81, 87
+
+### README.zh-CN.md
+
+- [`README.zh-CN.md`](../../README.zh-CN.md) · 13, 75, 87

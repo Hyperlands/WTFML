@@ -652,7 +652,7 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/ui/ConfigFileText.cpp
     ${REPO_ROOT}/ui/ConfigFileText.hpp
     ${REPO_ROOT}/src/launcher/QuickPlay.hpp
-    ${REPO_ROOT}/src/util/ZipUtil.cpp
+    ${WTFML_ZIP_SOURCE}
     ${REPO_ROOT}/src/util/ZipUtil.hpp
     ${REPO_ROOT}/src/util/NbtUtil.cpp
     ${REPO_ROOT}/src/util/NbtUtil.hpp
@@ -881,6 +881,8 @@ target_include_directories(verify PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/ui)
 target_link_libraries(verify PRIVATE Qt6::Core Qt6::Network Qt6::Gui Qt6::Concurrent)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(verify PRIVATE -O0)
+endif()
+if(MINGW)
     # Keep MinGW's large-object support for template-heavy assertion modules.
     # verify is a compatibility driver; routine CI builds independent domains.
     target_compile_options(verify PRIVATE -Wa,-mbig-obj)
@@ -888,13 +890,12 @@ endif()
 
 # TokenStore 的 DPAPI（CryptProtectData）在这个库里；Gui 是 AuthManager.cpp 里的
 # QDesktopServices（verify 自己不构造 AuthManager，只是把它的一个静态函数链进来）。
-target_link_libraries(verify PRIVATE crypt32 advapi32)
-
 # ImageDecode.cpp 那三个（见主工程 CMakeLists.txt 里同一段）：ole32 起 COM、shlwapi 要
 # SHCreateMemStream、windowscodecs 是 WIC 本体。MinGW 上这一句不加的话，链接期报的是一串
 # `undefined reference to IID_IWICImagingFactory` 之类 —— 不是运行期，别指望跑起来才发现。
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(WIN32)
-    target_link_libraries(verify PRIVATE ole32 shlwapi windowscodecs)
+    target_link_libraries(verify PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs)
 endif()
 
 # 验证代码按仓库根定位 tests/meta。
@@ -964,6 +965,7 @@ set_property(TEST wtfml.core-accounts wtfml.core-activity wtfml.core-toolbox
     APPEND PROPERTY LABELS isolated-parallel)
 
 # Override a single import in this test process only; the production binary has no fault hook.
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW AND WIN32)
     add_executable(token_protection_fault token_protection_fault/main.cpp)
     target_link_libraries(token_protection_fault PRIVATE wtfml_core_runtime crypt32)

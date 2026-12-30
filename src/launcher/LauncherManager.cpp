@@ -35,6 +35,7 @@
 
 #include <algorithm>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: 放在所有 Qt 头之后 —— windows.h 定义的东西太多（min/max 宏、`interface`……），
 // 先于 Qt 包含容易撞名。NOMINMAX 是给 std::min/std::max 让路（windows.h 会定义
@@ -47,6 +48,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #endif
 
@@ -121,15 +123,18 @@ QString nativesDirectory(const QString &versionId) {
 }
 
 /**
- * @brief 判断目录里是否已经有解压出来的 DLL。
- * @param dir 待检查的目录。
- * @return 若目录存在且至少含一个 .dll 则返回 true.
+ * @brief 判断目录里是否已有当前平台的原生库。
  */
 bool hasNativeLibraries(const QString &dir) {
+#ifdef Q_OS_LINUX
+    const QStringList filters{QStringLiteral("*.so"), QStringLiteral("*.so.*")};
+#else
+    const QStringList filters{QStringLiteral("*.dll")};
+#endif
     // 只问有没有。找到第一个匹配文件就停，不收集或排序整个目录，也不跨启动缓存。
     using Flag = QDirListing::IteratorFlag;
-    const QDirListing dlls(dir, {QStringLiteral("*.dll")}, Flag::FilesOnly | Flag::ResolveSymlinks);
-    return dlls.begin() != dlls.end();
+    const QDirListing libraries(dir, filters, Flag::FilesOnly | Flag::ResolveSymlinks);
+    return libraries.begin() != libraries.end();
 }
 
 /// "这一份 natives 是**整套**解出来的"那个标记文件（写在 natives 目录里）。
@@ -189,6 +194,7 @@ void ensureInitialOptions(const QString &gameDir) {
     qDebug() << "Created initial options.txt with lang" << lang;
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 /// ProcessPriority → Windows 的 priority class 常量。一一对应，没有别的换算。
 DWORD priorityClassOf(ProcessPriority priority) {
@@ -228,6 +234,7 @@ DWORD priorityClassOf(ProcessPriority priority) {
  * 根本对不上（POSIX 是 nice 值，Windows 是调度类），凑出来的东西没人验证过。
  */
 void applyProcessPriority(QProcess *process, ProcessPriority priority) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (process == nullptr) {
         return;
@@ -300,6 +307,7 @@ struct SessionRecord {
     QString agentConversation;
 };
 
+#ifdef Q_OS_WIN
 /// 环境变量表 → 账上那一栏。**加密失败就回空串**（调用方不存这一栏，游戏照常启动），
 /// 不退回明文、也不退回混淆；加密用的是 `TokenStore`（登录凭据那一层封装），因为这一栏
 /// 装着桥接令牌，和登录令牌同一条边界：当前 Windows 用户 + 这台机器。
@@ -339,6 +347,8 @@ QMap<QString, QString> unprotectEnvironment(const QString &stored) {
     }
     return environment;
 }
+
+#endif
 
 QJsonObject sessionRecordToJson(const SessionRecord &record) {
     QJsonObject object{{QStringLiteral("processId"), record.processId},
@@ -612,7 +622,7 @@ bool LauncherManager::checkPreLaunch(const QString &versionId, QStringList *erro
 
         if (needsNatives && !hasNativeLibraries(nativesDirectory(versionId))) {
             if (errors) {
-                errors->append(tr("该版本需要 natives 组件，但 %1 里没有解压出 DLL。")
+                errors->append(tr("该版本需要原生库，但 %1 中没有找到解压后的文件。")
                                    .arg(nativesDirectory(versionId)));
             }
             return false;
@@ -723,7 +733,7 @@ QString LauncherManager::prepareNatives(const QJsonObject &versionJson, const QS
     if (!hasNativeLibraries(nativesDir)) {
         removeTreeWithoutFollowingLinks(nativesDir);
         if (errors) {
-            errors->append(tr("natives 解压后未找到 DLL：%1").arg(nativesDir));
+            errors->append(tr("解压后未找到原生库：%1").arg(nativesDir));
         }
         return QString();
     }
@@ -952,7 +962,8 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         }
     }
 
-    const QString classpathStr = classpath.join(";");
+    const QChar classpathSeparator = QDir::listSeparator();
+    const QString classpathStr = classpath.join(classpathSeparator);
     qDebug() << "Classpath:" << classpathStr;
 
     // ------------------------------------------------------------------
@@ -979,7 +990,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
             ? QStringLiteral("1.0")
             : QCoreApplication::applicationVersion();
     placeholders[QStringLiteral("classpath")] = classpathStr;
-    placeholders[QStringLiteral("classpath_separator")] = QStringLiteral(";");
+    placeholders[QStringLiteral("classpath_separator")] = QString(classpathSeparator);
     placeholders[QStringLiteral("version_name")] = versionId;
 
     const QJsonObject versionArguments = versionJson.value(QStringLiteral("arguments")).toObject();

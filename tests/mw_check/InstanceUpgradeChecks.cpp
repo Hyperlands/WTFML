@@ -40,6 +40,7 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QDir>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -1932,6 +1933,11 @@ int runInstanceUpgradeChecks() {
         const bool wholeOk = ZipUtil::extractArchivesWithOptions(
             {archive}, scratch.path() + "/illegal-entry-name-out", ZipUtil::ExtractOptions{},
             &wholeProblem, &wholeFailure);
+#ifdef Q_OS_LINUX
+        check(wholeOk && wholeFailure == ZipUtil::ExtractFailure::None &&
+                  read(scratch.path() + "/illegal-entry-name-out/a|b.txt") == "x",
+              "★★ Linux extraction preserves a filename containing a vertical bar");
+#else
         if (wholeOk || wholeFailure != ZipUtil::ExtractFailure::Other ||
             !wholeProblem.contains(QStringLiteral("时出错"))) {
             std::printf("  illegal entry (extractArchives): ok=%d failure=%d problem=%s\n", int(wholeOk),
@@ -1940,16 +1946,22 @@ int runInstanceUpgradeChecks() {
         check(!wholeOk && wholeFailure == ZipUtil::ExtractFailure::Other &&
                   wholeProblem.contains(QStringLiteral("时出错")),
               "★★ extraction reports failure instead of a silent no-op success on the illegal entry name");
+#endif
         QString subtreeProblem;
         const bool subtreeOk = ZipUtil::extractSubtrees(
             {archive}, scratch.path() + "/illegal-entry-name-subtree", {QString()}, nullptr,
             &subtreeProblem);
+#ifdef Q_OS_LINUX
+        check(subtreeOk && read(scratch.path() + "/illegal-entry-name-subtree/a|b.txt") == "x",
+              "★★ Linux subtree extraction preserves the same valid filename");
+#else
         if (subtreeOk || !subtreeProblem.contains(QStringLiteral("时出错"))) {
             std::printf("  illegal entry (extractSubtrees): ok=%d problem=%s\n", int(subtreeOk),
                         subtreeProblem.toUtf8().constData());
         }
         check(!subtreeOk && subtreeProblem.contains(QStringLiteral("时出错")),
               "★★ subtree extraction reports the same failure for the same archive");
+#endif
     }
     {
         // #468：校验没过时按真实原因说话，盘上不留孤儿快照。
@@ -2352,6 +2364,7 @@ int runInstanceUpgradeChecks() {
                   write(nonUuidCore + QStringLiteral("/c.tmp"), QByteArrayLiteral("keep")) &&
                   write(staleLoader + QStringLiteral("/d.tmp"), QByteArrayLiteral("old-loader")),
               "stale work directory fixtures prepared for recoverInterrupted");
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         const auto backdate = [](const QString &path) {
             const HANDLE h = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()),

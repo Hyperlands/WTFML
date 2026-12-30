@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "manage/ManualRecovery.hpp"
 #include "manage/RecoveryReview.hpp"
 #include "manage/RestoreJournal.hpp"
@@ -563,11 +564,7 @@ void runBackupTests() {
         writeFileAt(outside + QStringLiteral("/外面的.txt"), QByteArrayLiteral("OUTSIDE"));
         const QString linkPath = linkedWorld + QStringLiteral("/共享目录");
         const bool madeLink =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"),
-                               QStringLiteral("/J"), QDir::toNativeSeparators(linkPath),
-                               QDir::toNativeSeparators(outside)}) == 0
-            && QFileInfo(linkPath).isJunction();
+            createTestDirectoryLink(linkPath, outside);
         check(madeLink, "★ ZQ4' 先在落点里造一根真 junction（mklink /J）");
         if (madeLink) {
             const BackupFiles::RestoreResult refusedLink =
@@ -581,10 +578,10 @@ void runBackupTests() {
                   refusedLink.problem);
             check(readAll(linkedWorld + QStringLiteral("/level.dat"))
                           == QByteArrayLiteral("KEEP-LINKED") &&
-                      QFileInfo(linkPath).isJunction() &&
+                      (QFileInfo(linkPath).isJunction() || QFileInfo(linkPath).isSymLink()) &&
                       QFileInfo(outside + QStringLiteral("/外面的.txt")).isFile(),
                   "★★ ZQ4' 拒绝之后旧数据 / 链接本身 / 链接那一头全都原样");
-            check(QDir().rmdir(linkPath), "★ ZQ4' 清理 junction（只摘链接本体）");
+            check(removeTestDirectoryLink(linkPath), "★ ZQ4' 清理链接本体");
         }
     }
 

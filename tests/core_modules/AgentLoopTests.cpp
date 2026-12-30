@@ -3600,4 +3600,3 @@ void runAgentLoopTests() {
                   .arg(cards).arg(engine.resolvedCount).arg(batchApplied));
     }
 }
-

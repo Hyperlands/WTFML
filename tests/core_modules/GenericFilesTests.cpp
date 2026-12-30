@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 
 void runGenericFilesTests() {
     section("PD. 通用文件组：config / defaultconfigs / 资源包 / 光影");
@@ -279,11 +280,7 @@ void runGenericFilesTests() {
         // ① 源侧：`config/链接` 是一根真 junction 指着外面。
         const QString sourceLink = sourceRoot + QStringLiteral("/config/链接");
         const bool madeSourceLink =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                               QDir::toNativeSeparators(sourceLink),
-                               QDir::toNativeSeparators(outsideDir)}) == 0 &&
-            QFileInfo(sourceLink).isJunction();
+            createTestDirectoryLink(sourceLink, outsideDir);
         check(madeSourceLink, "★ PD7 先造出一根真 junction：源侧 `config/链接` → 外面（mklink /J）");
         if (madeSourceLink) {
             QList<Presets::GenericItem> scanned;
@@ -316,11 +313,7 @@ void runGenericFilesTests() {
             QDir().mkpath(target3 + QStringLiteral("/config"));
             const QString targetLink = target3 + QStringLiteral("/config/b.txt");
             const bool madeTargetLink =
-                QProcess::execute(QStringLiteral("cmd"),
-                                  {QStringLiteral("/c"), QStringLiteral("mklink"),
-                                   QStringLiteral("/J"), QDir::toNativeSeparators(targetLink),
-                                   QDir::toNativeSeparators(outsideDir)}) == 0 &&
-                QFileInfo(targetLink).isJunction();
+                createTestDirectoryLink(targetLink, outsideDir);
             check(madeTargetLink, "★ PD7 再造一根：目标侧 `config/b.txt` → 外面");
             if (madeTargetLink) {
                 const Presets::GenericReport hit = Presets::applyFileGroup(
@@ -342,11 +335,7 @@ void runGenericFilesTests() {
             QDir().mkpath(target4 + QStringLiteral("/config"));
             const QString targetDirLink = target4 + QStringLiteral("/config/子目录");
             const bool madeDirLink =
-                QProcess::execute(QStringLiteral("cmd"),
-                                  {QStringLiteral("/c"), QStringLiteral("mklink"),
-                                   QStringLiteral("/J"), QDir::toNativeSeparators(targetDirLink),
-                                   QDir::toNativeSeparators(outsideDir)}) == 0 &&
-                QFileInfo(targetDirLink).isJunction();
+                createTestDirectoryLink(targetDirLink, outsideDir);
             check(madeDirLink, "★ PD7 第三根：目标侧 `config/子目录`（**目录那一层**）→ 外面");
             if (madeDirLink) {
                 const Presets::GenericReport through = Presets::applyFileGroup(
@@ -357,12 +346,12 @@ void runGenericFilesTests() {
                     through.problem);
                 check(!QFileInfo::exists(outsideDir + QStringLiteral("/深.txt")),
                     "★★ PD7 外面那个目录里确实没多出 `深.txt`");
-                check(QDir().rmdir(targetDirLink), "PD7 第三根也摘掉了");
+                check(removeTestDirectoryLink(targetDirLink), "PD7 第三根也摘掉了");
             }
 
             // 清掉那两根链接（**只摘链接本体**，不动它那一头）—— 见 ZJ5 那条 NOTE：
             // `QTemporaryDir::removeRecursively()` 是会跟着 junction 往下删的。
-            check(QDir().rmdir(sourceLink) && QDir().rmdir(targetLink),
+            check(removeTestDirectoryLink(sourceLink) && removeTestDirectoryLink(targetLink),
                   "PD7 两根链接都摘掉了（rmdir 只摘链接本体）");
         }
     }

@@ -34,6 +34,7 @@
     跑完还要**真的启动一次**这份精简副本再发布（`tools/perf-startup.ps1 -Exe <副本>`），
     导入清单相同不等于跑得起来。本脚本不启动任何程序。
 #>
+# Linux 移植：发布副本流程假定 PE EXE 和 Windows 导入表。
 [CmdletBinding()]
 param(
     [string]$BuildDir = 'build/static-release',

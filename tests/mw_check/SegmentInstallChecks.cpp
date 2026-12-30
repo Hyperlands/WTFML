@@ -46,6 +46,7 @@ int runSegmentInstallChecks() {
     // 「持续低速换源」那一节要分清两条腿：主地址上有几条分段、备用地址上取了几次样本。
     int slowProbes = 0, slowParts = 0, officialProbes = 0, officialParts = 0, officialSamples = 0;
     int partDelayMs = 0;
+    bool slowTailOnly = false;
     // 有个别场景要连着看门狗一起等（失速那两跳各 5 秒），截止线单独放宽。
     int deadlineMs = 30000;
     // /flaky：第一条**分段**请求回 404（延迟 300 ms 才回，让同批其它分段先落地），
@@ -64,6 +65,7 @@ int runSegmentInstallChecks() {
         probes = parts = full = redirects = signedHits = badSigned = 0;
         slowProbes = slowParts = officialProbes = officialParts = officialSamples = 0;
         partDelayMs = 0;
+        slowTailOnly = false;
         flakyFailed = false;
         stallTriggered = false;
         silentTriggered = false;
@@ -170,10 +172,8 @@ int runSegmentInstallChecks() {
                             trickleOpen = true;
                             payload = payload.left(4096);
                         }
-                        if (ranged && path == "/slow") {
-                            // 主地址上**每一条**分段都只有几百字节/秒：合计速率也远低于
-                            // 持续低速那条线，而且永远下不完。协调器要在看门狗之前拿
-                            // 备用地址的样本比一比，然后整条换过去。
+                        if (ranged && path == "/slow" && (!slowTailOnly || end == data.size() - 1)) {
+                            // 低速夹具可以拖住全部分段，也可以只拖住最后一段。
                             trickleOpen = true;
                             payload = payload.left(4096);
                         }
@@ -537,6 +537,18 @@ int runSegmentInstallChecks() {
                "switching re-probes the faster source and runs the missing parts there");
         expect(full == 0 && out.stats.total == 1 && out.stats.done == 1 && out.stats.failed == 0,
                "a source switch is neither a whole-file re-download nor a counted failure");
+    }
+
+    {
+        resetCounters();
+        slowTailOnly = true;
+        ResumableDownload::setLowSpeedWindowForTest(3000);
+        const auto out = runOne(QStringLiteral("slow-tail.bin"), QStringLiteral("/slow"),
+                                QStringLiteral("/official"), cache, false);
+        ResumableDownload::setLowSpeedWindowForTest(0);
+        expect(out.deadlineHeld && out.bytes == body && out.stats.failed == 0 &&
+                   slowProbes == 1 && slowParts == 4 && officialSamples == 1 && officialProbes == 1,
+               "the final 2 MiB part switches to a measured faster source and passes the whole-file digest");
     }
 
     return failures ? 1 : 0;

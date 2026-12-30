@@ -299,6 +299,7 @@ void runAgentToolTests() {
               "#294-5 路径归一：根带尾斜杠时照旧剥前缀",
               AgentFileTools::relativeToInstanceRoot(rootWithSlash,
                                                      QStringLiteral("versions/instance/config/a.toml")));
+#ifdef Q_OS_WIN
         check(AgentFileTools::relativeToInstanceRoot(root,
                                                      QStringLiteral("versions/INSTANCE/config/a.toml")) ==
                   QStringLiteral("config/a.toml"),
@@ -308,6 +309,13 @@ void runAgentToolTests() {
         check(AgentFileTools::relativeToInstanceRoot(root + QStringLiteral("\\"),
                                                      QStringLiteral("versions/instance")) == QString(),
               "#294-5 路径归一：根带反斜杠尾分隔符时同样认");
+#else
+        // Linux 的实例名区分大小写：不同大小写的 `versions/INSTANCE/…` 不算同一个实例。
+        const QString differentCase = QStringLiteral("versions/INSTANCE/config/a.toml");
+        check(AgentFileTools::relativeToInstanceRoot(root, differentCase) == differentCase &&
+                  !files.read(root, differentCase, 0).ok,
+              "Linux 路径归一：大小写不同的实例名保留原路径");
+#endif
     }
 
     // #303：fs.listNames / fs.list / fs.read 共用一套解析。以前 listNames 自己走一条，

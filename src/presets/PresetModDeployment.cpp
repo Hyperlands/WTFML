@@ -66,7 +66,8 @@ void PresetModInstaller::deployOne(int index) {
             finish(tr("模组写入失败：%1").arg(row.file.filename)); return;
         }
     }
-    if (input.error() != QFile::NoError || !output.flush()) {
+    // 发布前给临时文件分配目录项。Linux 可以在匿名临时 inode 中完成前面的写入。
+    if (input.error() != QFile::NoError || !output.flush() || output.fileName().isEmpty()) {
         output.close(); input.close();
         addStageFailure(row, tr("无法提交完整模组文件。"));
         finish(tr("无法提交完整模组文件：%1").arg(row.file.filename)); return;

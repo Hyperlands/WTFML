@@ -972,11 +972,16 @@ void runToolboxExtraTests() {
                   && !ArmorTrim::patternSource(17).contains(QStringLiteral("不祥")),
               "★★ ZAJ3 镶铆在普通宝库，涡流才在不祥宝库",
               ArmorTrim::patternSource(17));
+#ifdef Q_OS_WIN
+        const auto sameJar = QStringLiteral("C:\\MC\\versions\\1.21.4\\1.21.4.jar");
+#else
+        const auto sameJar = QStringLiteral("C:/mc/versions/1.21.4/1.21.4.jar");
+#endif
         const auto ranked = ArmorTrimAssets::newestFirst(
             {{QStringLiteral("1.12.2-Forge"), QStringLiteral("C:/mc/versions/1.12.2/1.12.2.jar"), 100},
              {QStringLiteral("26.3"), QStringLiteral("C:/mc/versions/26.3/26.3.jar"), 900},
              {QStringLiteral("1.21.4-Fabric"), QStringLiteral("C:/mc/versions/1.21.4/1.21.4.jar"), 500},
-             {QStringLiteral("1.21.4-副本"), QStringLiteral("C:\\MC\\versions\\1.21.4\\1.21.4.jar"), 500}});
+             {QStringLiteral("1.21.4-副本"), sameJar, 500}});
         check(ranked.size() == 3 && ranked[0].id == QStringLiteral("26.3")
                   && ranked[1].id == QStringLiteral("1.21.4-Fabric")
                   && ranked[2].id == QStringLiteral("1.12.2-Forge"),

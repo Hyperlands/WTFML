@@ -16,6 +16,7 @@
 
 #include <memory>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: 放在所有 Qt 头之后 —— windows.h 定义的东西太多（min/max 宏……），先于 Qt 包含
 // 容易撞名。和 AsciiPathAlias.cpp / TokenStore.cpp 里那一套同一个写法。
@@ -25,7 +26,10 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
+#elif defined(Q_OS_UNIX)
+#include <unistd.h>
 #endif
 
 namespace {
@@ -260,6 +264,7 @@ Method materialize(const QString &source, const QString &destination,
     }
     QDir().mkpath(QFileInfo(destination).absolutePath());
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (allowHardLink) {
         const std::wstring linkWide =
@@ -274,6 +279,14 @@ Method materialize(const QString &source, const QString &destination,
         // · ERROR_ALREADY_EXISTS —— 目标已经在了（另一个作业刚写完，或者上一个是
         // 0 字节的残骸），QSaveFile 会原子改名覆盖它。
         // 真正两种都不行时，下面那条路会把原因写进 errorOut。
+    }
+#elif defined(Q_OS_UNIX)
+    if (allowHardLink && !QFileInfo(source).isSymLink()) {
+        const QByteArray sourceName = QFile::encodeName(source);
+        const QByteArray destinationName = QFile::encodeName(destination);
+        if (::link(sourceName.constData(), destinationName.constData()) == 0) {
+            return Method::HardLink;
+        }
     }
 #endif
 

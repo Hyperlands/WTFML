@@ -15,6 +15,7 @@
 #include <QProcess>
 #include <QTimer>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -63,6 +64,7 @@ void McpClient::setState(State state, const QString &detail) {
 }
 
 void McpClient::setupJobObject() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (m_jobHandle != 0) return;
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -88,6 +90,7 @@ void McpClient::setupJobObject() {
 }
 
 void McpClient::killProcessTree() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (m_jobHandle != 0) {
         TerminateJobObject(HANDLE(m_jobHandle), 1);

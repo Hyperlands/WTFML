@@ -21,6 +21,7 @@
 .PARAMETER Force
     有测试进程在跑也继续构建。
 #>
+# Linux 移植：默认构建目录和工具链探测面向 MinGW。
 [CmdletBinding()]
 param(
     [string]$BuildDir = 'build/verification-mingw13',

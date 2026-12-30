@@ -45,6 +45,7 @@
     pwsh -File tools/perf-startup.ps1 -Runs 6 -Instances 0
     pwsh -File tools/perf-startup.ps1 -Runs 6 -Instances 40
 #>
+# Linux 移植：采集当前 Windows 启动产物及其启动指标。
 [CmdletBinding()]
 param(
     [string]$Exe = '',

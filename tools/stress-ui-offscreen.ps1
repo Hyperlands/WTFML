@@ -9,6 +9,7 @@
 # tools/../tests/ui_check/main.cpp); the stress loop makes that evidence cheap
 # to reproduce after a Qt or test-harness change.
 
+# Linux 移植：该运行入口按 Windows EXE 和 Qt 插件目录准备环境。
 [CmdletBinding()]
 param(
     [int]$Runs = 50,

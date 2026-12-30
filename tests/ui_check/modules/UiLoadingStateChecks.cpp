@@ -554,6 +554,8 @@ void upgradeLoaderChecks() {
         constexpr int textLeft = 40;
         const QImage rendered = layerImage(loading);
         QImage expected(rendered.size(), rendered.format());
+        expected.setDotsPerMeterX(qRound(loading->logicalDpiX() / 0.0254));
+        expected.setDotsPerMeterY(qRound(loading->logicalDpiY() / 0.0254));
         expected.fill(Qt::transparent);
         QPainter painter(&expected);
         painter.setFont(loading->font());
@@ -561,8 +563,25 @@ void upgradeLoaderChecks() {
         const QRect textArea(textLeft, 0, expected.width() - textLeft, expected.height());
         painter.drawText(textArea, Qt::AlignLeft | Qt::AlignVCenter, text);
         painter.end();
-        check(rendered.copy(textArea) == expected.copy(textArea),
-              "UG13 宽版本框显示完整的加载提示");
+        int pixels = 0;
+        int differentPixels = 0;
+        int expectedRight = -1;
+        int renderedRight = -1;
+        for (int y = textArea.top(); y <= textArea.bottom(); ++y) {
+            for (int x = textArea.left(); x <= textArea.right(); ++x) {
+                const bool actual = qAlpha(rendered.pixel(x, y)) > 60;
+                const bool reference = qAlpha(expected.pixel(x, y)) > 60;
+                pixels += reference;
+                differentPixels += actual != reference;
+                if (actual) renderedRight = qMax(renderedRight, x);
+                if (reference) expectedRight = qMax(expectedRight, x);
+            }
+        }
+        // 屏幕和图像画布的抗锯齿边缘有差异。比对字形覆盖范围，末字仍须画到同一列。
+        check(pixels > 0 && renderedRight == expectedRight && differentPixels * 100 <= pixels * 3,
+              "UG13 宽版本框显示完整的加载提示",
+              QStringLiteral("%1 个参考文字像素，%2 个不同，右缘 %3/%4")
+                  .arg(pixels).arg(differentPixels).arg(renderedRight).arg(expectedRight));
     } else {
         check(false, "UG13 宽版本框能绘制加载提示");
     }

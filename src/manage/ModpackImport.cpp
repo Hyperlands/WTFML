@@ -121,6 +121,7 @@ bool isModrinthCdnUrl(const QString &url) {
 /// NOTE: toLower() 不是 Windows 那套精确的大小写折叠（它认的是 UpCaseTable），但对整合包
 /// 里这种 ASCII 路径足够了 —— 目标是"认得出这是同一个文件"，不是逐字符等价。
 QString pathDedupKey(const QString &path) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     return path.toLower();
 #else

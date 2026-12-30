@@ -46,6 +46,7 @@ def main():
                 route='system',h2=True,segmented=False,concurrency=1,requests=1,timeout_s=60,budget=16*1024*1024)
             env = os.environ.copy()
             env['QT_QPA_PLATFORM']='offscreen'
+            # Linux 移植：CREATE_NO_WINDOW 是 Windows 子进程标记，其他系统使用默认启动方式。
             flags = subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
             with (directory/'stdout.jsonl').open('wb') as out, (directory/'stderr.log').open('wb') as err:
                 child=subprocess.Popen([str(exe),'--worker'],stdin=subprocess.PIPE,stdout=out,stderr=err,env=env,creationflags=flags)

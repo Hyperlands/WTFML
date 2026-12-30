@@ -1,0 +1,105 @@
+name: Linux CI
+
+on:
+  push:
+    branches: [Linux]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: '6.10.1'
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          cache: true
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-13 ninja-build libzip-dev zipcmp zipmerge ziptool zlib1g-dev libssl-dev libsecret-1-dev \
+            dbus-daemon gnome-keyring openjdk-17-jre-headless fonts-noto-cjk
+      - name: Check repository rules
+        shell: pwsh
+        run: |
+          ./tools/check-doc-links.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tools/check-repo-layout.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tools/check-i18n.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tools/check-test-modules.ps1
+          exit $LASTEXITCODE
+      - name: Build
+        run: |
+          cmake -S . -B build/linux-ci -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DWTFML_BUILD_TESTS=ON -DWTFML_STRICT_WARNINGS=ON
+          cmake --build build/linux-ci --parallel "$(nproc)"
+      - name: Smoke-test launcher startup
+        run: |
+          profile="$(mktemp -d "$PWD/build/tmp-WTFML-linux-smoke.XXXXXXXX")"
+          printf '%s\n' '{"format":"wtfml-startup-acceptance/1","closeAfterMs":4000,"stressRows":0}' \
+            > "$profile/acceptance-profile.json"
+          QT_QPA_PLATFORM=offscreen timeout 30s build/linux-ci/WTFMinecraftLauncher \
+            --acceptance-profile "$profile"
+          python3 -c 'import json, pathlib, sys; report, = pathlib.Path(sys.argv[1]).glob("startup-*.json"); assert json.loads(report.read_text())["mainWindowShown"]' "$profile"
+      - name: Run isolated nonvisual tests
+        run: |
+          root="$(mktemp -d "$PWD/build/tmp-WTFML-linux-ci.XXXXXXXX")"
+          export HOME="$root/home" XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
+          export XDG_CACHE_HOME="$root/cache" XDG_RUNTIME_DIR="$root/runtime"
+          export TMPDIR="$root/tmp" WTFML_TEST_TEMP="$root/tmp" LANG=C.UTF-8 QT_QPA_PLATFORM=offscreen
+          install -d -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
+          dbus-run-session -- bash -ec '
+            printf "temporary-test-keyring\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            pwsh -NoProfile -File tools/test.ps1 -BuildDir build/linux-ci -Suite full -NoBuild \
+              -ReportRoot build/linux-ci/test-runs
+          '
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-test-logs
+          path: build/linux-ci/test-runs
+          if-no-files-found: ignore
+
+  qt68-compat:
+    # 通用包使用 Qt 6.8.3；这里只验证 Qt 6.8 头文件/API 兼容编译。
+    # Ubuntu 20.04 的运行库基线仍由通用包发布环境负责。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Qt 6.8
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: '6.8.3'
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          archives: 'qtbase qttools icu'
+          cache: true
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-13 ninja-build libzip-dev zipcmp zipmerge ziptool zlib1g-dev libssl-dev libsecret-1-dev
+      - name: Build with Qt 6.8
+        run: |
+          cmake -S . -B build/qt68-compat -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DWTFML_BUILD_TESTS=OFF -DWTFML_STRICT_WARNINGS=ON
+          cmake --build build/qt68-compat --target WTFMinecraftLauncher --parallel "$(nproc)"

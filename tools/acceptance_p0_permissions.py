@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--timeout", type=float, default=240)
     args = parser.parse_args()
+    # Linux 移植：该权限验收依赖 Windows 目录权限工具。
     if os.name != "nt" or not 0 < args.timeout <= 900:
         parser.error("Windows required; timeout must be in (0, 900]")
     root = Path(args.work_dir).resolve()

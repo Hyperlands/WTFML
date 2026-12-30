@@ -5,6 +5,8 @@
 #include "Theme.hpp"
 
 #include <QFontMetrics>
+#include <QGlyphRun>
+#include <QTextLayout>
 
 // 主页「每日一言」那一行：在有 / 没有之间来回摆，量的是**版面和字体**，不是网络。
 //
@@ -90,8 +92,24 @@ int UiDailyQuoteCheck(QApplication &app) {
                         QStringLiteral("— 大森元貴《Brand New》"), Theme::QuoteScript::Kana);
     app.processEvents();
     const QStringList jp = quote->font().families();
+#ifdef Q_OS_LINUX
+    check(jp.value(0) == QStringLiteral("Noto Serif CJK JP") && jp.contains(QStringLiteral("Noto Sans CJK JP")),
+          "DQ-UI13 Linux 优先使用 Noto CJK JP", jp.join(QStringLiteral(" / ")));
+    const auto installed = QFontDatabase::families();
+    if (installed.contains(jp.at(0)) || installed.contains(jp.at(1))) {
+        QTextLayout text(QStringLiteral("日本語のことば"), quote->font());
+        text.beginLayout();
+        text.createLine();
+        text.endLayout();
+        const auto runs = text.glyphRuns();
+        check(!runs.isEmpty() && std::all_of(runs.cbegin(), runs.cend(), [](const QGlyphRun &run) {
+            return run.rawFont().familyName().endsWith(QLatin1String("CJK JP"));
+        }), "DQ-UI13a Linux 的日文汉字和假名使用同一地区的字形");
+    }
+#else
     check(jp.value(0) == QStringLiteral("Yu Mincho") && jp.contains(QStringLiteral("Meiryo UI")),
           "DQ-UI13 日文排的是 Yu Mincho → Yu Gothic UI → Meiryo UI", jp.join(QStringLiteral(" / ")));
+#endif
     check(!quote->font().families().value(0).contains(QStringLiteral("WenKai")),
           "DQ-UI14 日文不把文楷排第一（文楷没有假名，混排会一行两种字形）");
     check(!quote->property("wtfmlDisplay").toBool(),

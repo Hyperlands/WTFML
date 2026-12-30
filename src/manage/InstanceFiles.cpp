@@ -26,6 +26,7 @@
 #include "../util/WriteDirectoryGuard.hpp"
 #include "../util/ZipUtil.hpp"
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // 放在所有 Qt 头之后（windows.h 定义的东西太多，先于 Qt 包含容易撞名 —— 和 FolderManager.cpp
 // 同一个写法）。这里只用 CreateFileW / GetFinalPathNameByHandleW / CloseHandle 三个。
@@ -35,18 +36,20 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #endif
 
 namespace InstanceFiles {
 namespace {
 
-/// 在清单里找一个名字，**不区分大小写**，返回它在磁盘上的**真实**拼写（找不到返回空串）。
+/// 在清单里优先找完全相同的名字，再忽略大小写查找，返回磁盘上的真实拼写。
 ///
 /// 为什么不区分大小写：Windows 的文件系统本来就不区分。用户把目录从 `MyPack` 改成 `mypack`
 /// 之后，里面的 `MyPack.jar` 是**同一个文件**，用区分大小写的比较会认不出来。返回值必须是
 /// 磁盘上那个真实拼写 —— 它要拿去拼路径。
 QString findNamed(const QStringList &names, const QString &wanted) {
+    if (names.contains(wanted)) return wanted;
     for (const QString &name : names) {
         if (name.compare(wanted, Qt::CaseInsensitive) == 0) {
             return name;
@@ -740,6 +743,7 @@ int mainClassJavaMajor(const QString &versionId, const QString &mainClass) {
 // 互相指的环（A 指着 B、B 指着 A）：撞上限就返回当时那串，判据**退化成字面量比较**，
 // 不会死循环（这一层宁可漏判也不能挂住界面）。
 // NOTE: `static` 是有意的 —— 它只是这一条判据的实现细节，不进 .hpp、不给外面用。
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 /**
  * @brief Windows 上**唯一**可靠的"这条路径最终指向哪儿"：开一个句柄，让文件系统自己回答。
@@ -802,6 +806,7 @@ static QString resolveJunctions(const QString &absPath, int guard) {
         const QFileInfo info(prefix);
         if (info.isJunction()) {
             QString target;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
             // 先问文件系统（见 finalPathByHandle 的块注释）；拿不到才退回 Qt 那一条。
             target = finalPathByHandle(prefix);
@@ -834,6 +839,7 @@ QString resolveLinkTarget(const QString &path) {
     if (path.isEmpty()) {
         return QString();
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     // 句柄这一路对普通目录也会成功（回它自己的路径），所以先确认"它是个链接"，
     // 否则调用方拿到"目标 = 自己"会以为链接指着自己（死循环那种判据）。
@@ -888,8 +894,8 @@ bool pathIsSameOrInside(const QString &parent, const QString &candidate) {
         return false;  // 空串不比（"没给路径"不是"包含"）
     }
     // 分隔符统一 + 尾随分隔符削掉：Qt 自己一律用 `/`，但调用方可能从别处拿到 `\`。
-    a.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    b.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    a = QDir::fromNativeSeparators(a);
+    b = QDir::fromNativeSeparators(b);
     while (a.endsWith(QLatin1Char('/')) && a.size() > 1) {
         a.chop(1);
     }
@@ -905,7 +911,7 @@ bool pathIsSameOrInside(const QString &parent, const QString &candidate) {
     // 都经过它，正常情况下写法一定一致；放宽反而会在"盘上真有两个只差大小写的目录"
     // 那种情况下把不相干的路径判成包含（Windows 上那种目录同源目录里是建不出来的，
     // 但网络盘/挂载点上未必）。
-    return b.startsWith(a + QLatin1Char('/'));
+    return b.startsWith(a.endsWith(QLatin1Char('/')) ? a : a + QLatin1Char('/'));
 }
 
 QStringList migrateInstanceCacheDirs(const QString &oldId, const QString &newId,

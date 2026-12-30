@@ -1057,9 +1057,14 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     parent->resize(fittedWindowSize(parent, QSize(kMainWindowDefaultWidth, kMainWindowDefaultHeight)));
     parent->setMinimumSize(kMainWindowMinWidth, kMainWindowMinHeight);
 
+#ifdef Q_OS_WIN
     // 不给最大化：去掉这个标志，系统就没有 WS_MAXIMIZEBOX，Win+↑、拖到屏顶、双击标题栏都不会最大化
     // （左右半屏贴靠不受影响）。窗口大小只靠拖边缩放，最小尺寸见 kMainWindowMinWidth。
-    parent->setWindowFlags(parent->windowFlags() & ~Qt::WindowMaximizeButtonHint);
+    parent->setWindowFlag(Qt::WindowMaximizeButtonHint, false);
+#elif defined(Q_OS_LINUX)
+    parent->setWindowFlag(Qt::FramelessWindowHint);
+    parent->setWindowFlag(Qt::WindowMaximizeButtonHint);
+#endif
 
     // 中央控件就是整窗那一层底（系统背板 / 风景预模糊底 / 纯色，见 ui/Glass.hpp）。
     // 去套娃：底只有这一层，导航轨和页面都直接铺在它上面，不再各自垫面板。
@@ -1085,7 +1090,15 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     // NOTE: 覆盖层（OverlayHost）挂在 tabWidget 上、条在 tabWidget 上面那一行，所以开设置页
     // 时这条**不会被盖住** —— 和"底下那一条不用覆盖"是同一条规矩；
     // "顶上四个选项卡也不覆盖"由"四个功能在条上、条不被覆盖"接手。
+#ifdef Q_OS_LINUX
+    bar = new TitleBar(centralWidget, true);
+    QObject::connect(bar, &TitleBar::maximizeRequested, parent, [parent] {
+        if (parent->isMaximized()) parent->showNormal();
+        else parent->showMaximized();
+    });
+#else
     bar = new TitleBar(centralWidget);
+#endif
     shellLayout->addWidget(bar);
     shellLayout->addLayout(mainLayout, 1);
     bar->captionStrip()->setParent(centralWidget);
@@ -1300,7 +1313,9 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     windowChrome = new WindowChrome(parent, bar->captionStrip(), parent);
     windowChrome->addDragStrip(bar);
     // 主窗口不要 Windows 的贴靠：拖窗自己搬、不进系统移动循环（见 WindowChrome.hpp【自己拖窗】）。
+#ifdef Q_OS_WIN
     windowChrome->setOwnMove(true);
+#endif
 
     // 窗口大小一变：刷新「恢复默认」的置灰，并把该记的大小交给 MainWindow 落盘。
     new WindowSizeWatcher(parent, [this, parent] {

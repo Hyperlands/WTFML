@@ -58,6 +58,32 @@
       }
     },
     {
+      "name": "linux-dev",
+      "displayName": "Linux developer build",
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "binaryDir": "${sourceDir}/build/linux-dev",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "WTFML_BUILD_TESTS": "OFF",
+        "WTFML_STRICT_WARNINGS": "ON"
+      }
+    },
+    {
+      "name": "linux-verification",
+      "displayName": "Linux build with regression tests",
+      "inherits": "linux-dev",
+      "binaryDir": "${sourceDir}/build/linux-verification",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "WTFML_BUILD_TESTS": "ON"
+      }
+    },
+    {
       "name": "ci-verification",
       "displayName": "CI verification (toolchain from PATH)",
       "generator": "Ninja",
@@ -74,6 +100,14 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "linux-dev",
+      "configurePreset": "linux-dev"
+    },
+    {
+      "name": "linux-verification",
+      "configurePreset": "linux-verification"
+    },
     {
       "name": "dev-debug",
       "configurePreset": "dev-debug",
@@ -101,6 +135,21 @@
     }
   ],
   "testPresets": [
+    {
+      "name": "linux-verification",
+      "configurePreset": "linux-verification",
+      "filter": {
+        "exclude": {
+          "label": "visual"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
     {
       "name": "verification",
       "configurePreset": "verification",

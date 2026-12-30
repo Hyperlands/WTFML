@@ -86,10 +86,7 @@ void runHomeRecentCardTests() {
           "T36.0 夹具：那一份实例的 servers.dat 里有「朋友的服」这一条", serverProblem);
 
     // 身份：离线账号（这一节一个请求都不发）。
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T36User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -426,10 +423,7 @@ void runHomeRecentCardTests() {
     }
 
     // ---------- 收摊：账号、设置键、数据根目录都还回去 ----------
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T36.9 这一节加的账号清干净了");
 

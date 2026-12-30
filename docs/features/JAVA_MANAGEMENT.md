@@ -8,7 +8,7 @@
 
 「Java 管理」页与启动前的自动选择共用 `GlobalJavaSettings::scanLocalJavaVersions()`：
 
-- 先扫启动器目录的 `WTFML/java/<主版本>`，再扫原版启动器的 `runtime/<组件>`，这两处保持 first-wins。
+- 先扫启动器目录的 `WTFML/java/<主版本>`；旧版留在默认/当前游戏目录 `java/` 下的运行时也会补扫，已找到的主版本不覆盖；原版启动器的 `runtime/<组件>` 同样复用。
 - 接着扫额外扫描目录、常见安装位置、`JAVA_HOME` / `JDK_HOME` 和 `PATH`。常见安装位置包括
   `ProgramFiles`、`ProgramFiles(x86)`、`ProgramW6432`、`LocalAppData/Programs`、用户目录下的
   `.jdks` / `.gradle/jdks` / `.sdkman/candidates/java`，以及各磁盘根目录下名字含 Java/JDK/GraalVM/Zulu 等关键词的顶层目录。

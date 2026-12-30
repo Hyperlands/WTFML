@@ -43,7 +43,7 @@ int runLaunchScriptExportTests() {
     offline.program = QStringLiteral("C:/Program Files/Java/bin/java.exe");
     offline.args = {QStringLiteral("-Xmx2G"), QStringLiteral("-Dfoo=a b")};
     offline.offlineMode = true;
-    const QString offlineScript = LaunchScriptExport::compose(offline);
+    const QString offlineScript = LaunchScriptExport::composeBatch(offline);
     check(offlineScript.startsWith(QStringLiteral("@echo off\r\n")),
           "LX2 第一句是 @echo off");
     const QString cdLine = QStringLiteral("cd /d \"C:\\My Games\\mc\"\r\n");
@@ -62,7 +62,7 @@ int runLaunchScriptExportTests() {
     paths.args = {QStringLiteral("--folder"), QStringLiteral(R"(D:\Game Files\)"),
                  QStringLiteral(R"(D:\Game Files\\)"), QStringLiteral(R"(D:\Game\)"),
                  QStringLiteral("--last")};
-    check(LaunchScriptExport::compose(paths).contains(
+    check(LaunchScriptExport::composeBatch(paths).contains(
               QStringLiteral(R"(--folder "D:\Game Files\\" "D:\Game Files\\\\" D:\Game\ --last)")),
           "LX2 带空格的目录在闭引号前保留末尾反斜杠，后续游戏参数保持独立");
 
@@ -70,7 +70,7 @@ int runLaunchScriptExportTests() {
     LaunchScriptExport::Input noJava = offline;
     noJava.program = QString();
     noJava.args = {QStringLiteral("-version")};
-    const QString noJavaScript = LaunchScriptExport::compose(noJava);
+    const QString noJavaScript = LaunchScriptExport::composeBatch(noJava);
     check(noJavaScript.contains(QStringLiteral("\r\njava -version\r\n")),
           "LX3 还没挑过 Java 的实例导出来的脚本写裸 java（从 PATH 找）",
           noJavaScript.right(60));
@@ -83,7 +83,7 @@ int runLaunchScriptExportTests() {
     online.offlineMode = false;
     online.token = token;
     online.args = {QStringLiteral("-Dminecraft.accessToken=") + token, QStringLiteral("-Xmx2G")};
-    const QString onlineScript = LaunchScriptExport::compose(online);
+    const QString onlineScript = LaunchScriptExport::composeBatch(online);
     check(onlineScript.contains(QStringLiteral("if not defined WTFML_MC_ACCESS_TOKEN")),
           "LX4 正版那一份开头有话术：没给令牌就不跑");
     check(onlineScript.contains(
@@ -101,9 +101,38 @@ int runLaunchScriptExportTests() {
     SecretRedactor::remember(secret);
     LaunchScriptExport::Input leaking = offline;
     leaking.args = {QStringLiteral("-Dcustom=") + secret};
-    check(LaunchScriptExport::compose(leaking).isEmpty(),
+    check(LaunchScriptExport::composeBatch(leaking).isEmpty(),
           "LX5 参数里带着已知凭据 ⇒ 正文一整个不写");
-    check(!LaunchScriptExport::compose(offline).isEmpty(),
+    check(!LaunchScriptExport::composeBatch(offline).isEmpty(),
           "LX5 同一份输入去掉那一条之后照常拼得出来（闸只挡那一条，不是整条路关了）");
+#ifdef Q_OS_LINUX
+    // 通过本地 shell 读回参数，确认引号、空格和变量展开的边界。
+    LaunchScriptExport::Input shell;
+    shell.dataDir = QDir::tempPath();
+    shell.program = QStringLiteral("/usr/bin/printf");
+    shell.wrapperProgram = QStringLiteral("/bin/sh");
+    shell.wrapperArgs = {QStringLiteral("-c"), QStringLiteral("printf 'wrapped\\n'; exec \"$@\""),
+                         QStringLiteral("fixture-wrapper")};
+    shell.token = token;
+    const QString literal = QStringLiteral("a'b $HOME `literal` %");
+    shell.args = {QStringLiteral("%s\n"), literal, QStringLiteral("token=") + token};
+    const QString shellScript = LaunchScriptExport::compose(shell);
+    check(shellScript.startsWith(QStringLiteral("#!/bin/sh\n")) && !shellScript.contains(token),
+          "LX6 Linux 脚本包含解释器声明，令牌不落盘");
+    QProcess process;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("WTFML_MC_ACCESS_TOKEN"), token);
+    process.setProcessEnvironment(environment);
+    process.start(QStringLiteral("/bin/sh"), {QStringLiteral("-s")});
+    if (process.waitForStarted(5000)) {
+        process.write(shellScript.toUtf8());
+        process.closeWriteChannel();
+    }
+    check(process.waitForFinished(5000) && process.exitCode() == 0 &&
+              process.readAllStandardOutput() == (QStringLiteral("wrapped\n") + literal + QLatin1Char('\n') + QStringLiteral("token=") +
+                                                     token + QLatin1Char('\n')).toUtf8(),
+          "LX6 shell 通过包装器启动并保留参数字面量", QString::fromUtf8(process.readAllStandardError()));
+    check(LaunchScriptExport::compose(leaking).isEmpty(), "LX6 Linux 脚本拒绝写出已知凭据");
+#endif
     return 0;
 }

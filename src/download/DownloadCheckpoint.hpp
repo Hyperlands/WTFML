@@ -68,7 +68,8 @@ public:
     ///
     /// 压不小（很小的清单）就照老样子写明文那一档，绝不为了"格式统一"去写一份更大的。
     static QByteArray encodeReceipt(const QByteArray &plain) {
-#ifdef Q_OS_WIN
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
         const auto squeezed = qCompress(plain, 1);
         if (squeezed.size() + 1024 < plain.size()) {
             const auto blob = TokenStore::protect(squeezed);
@@ -147,7 +148,8 @@ public:
         const auto plain = QJsonDocument(QJsonObject{{"format", 1}, {"context", context}, {"files", rows}}).toJson(QJsonDocument::Compact);
         if (plain.size() > maximumBytes) return false;
         const auto bytes = encodeReceipt(plain);
-#ifdef Q_OS_WIN
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
         if (!bytes.startsWith(plainMagic) && !bytes.startsWith(compressedMagic)) return false;
 #endif
         QSaveFile output(path); output.setDirectWriteFallback(false);
@@ -163,7 +165,8 @@ public:
         if (!input.open(QIODevice::ReadOnly) || input.size() > maximumBytes) return false;
         const auto bytes = input.readAll();
         QByteArray decoded;
-#ifdef Q_OS_WIN
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
         if (bytes.startsWith(compressedMagic)) {
             // 解不开（截断 / 投毒 / 不是这一台加密的）就是空的那一份，下面按"格式不对"拒掉 ——
             // **原件一个字节都不动**，用户那一份还是出事之后唯一能拿来对的东西。
@@ -184,10 +187,14 @@ public:
         } else if (bytes.startsWith(plainMagic)) {
             decoded = TokenStore::unprotect(bytes);  // 老那一档：盘上还留着的暂停批次
         } else {
+#ifdef Q_OS_LINUX
+            decoded = TokenStore::unprotect(bytes);
+#else
             return false;
+#endif
         }
 #else
-        decoded = TokenStore::unprotect(bytes);  // 非 Windows 走旧混淆，没有魔术
+        decoded = TokenStore::unprotect(bytes);
 #endif
         const auto document = QJsonDocument::fromJson(decoded);
         const auto object = document.object();

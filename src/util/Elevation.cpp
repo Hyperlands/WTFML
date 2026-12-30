@@ -27,6 +27,8 @@
 #include <QStorageInfo>
 #include <QUuid>
 
+#include <cerrno>
+#include <cstring>
 #include <string>
 
 namespace {
@@ -140,9 +142,36 @@ WriteAccess probeWrite(const QString &path, QString *detail) {
             return WriteAccess::Unknown;
     }
 #else
-    Q_UNUSED(path);
-    if (detail != nullptr) *detail = QString();
-    return WriteAccess::Unknown;
+    // 没有 Windows ACL 那套「向管理员要一次授权」，但「现在能不能写」照样要答：和 Windows
+    // 那一支一样真建一个临时目录再删掉，失败时按 errno 归类。
+    const QString base = nearestExistingDir(path);
+    if (base.isEmpty() || !QFileInfo::exists(base)) {
+        if (detail != nullptr) {
+            *detail = QCoreApplication::translate("Elevation", "路径与它的所有上级目录都不存在。");
+        }
+        return WriteAccess::Missing;
+    }
+    const QString probe = QDir(base).filePath(QStringLiteral(".wtfml-write-probe-") +
+                                              QUuid::createUuid().toString(QUuid::WithoutBraces));
+    if (QDir().mkdir(probe)) {
+        QDir().rmdir(probe);
+        return WriteAccess::Writable;
+    }
+    const int code = errno;
+    if (code == EEXIST) return WriteAccess::Writable;
+    if (detail != nullptr) *detail = QString::fromLocal8Bit(std::strerror(code));
+    switch (code) {
+        case EACCES:
+        case EPERM:
+        case EROFS:
+            return WriteAccess::Denied;
+        case ENOENT:
+        case ENOTDIR:
+        case ENODEV:
+            return WriteAccess::Missing;
+        default:
+            return WriteAccess::Unknown;
+    }
 #endif
 }
 
@@ -356,6 +385,7 @@ int runGrantAclChild(const QString &rootText, const QString &sidText, quint32 pa
 #else
     Q_UNUSED(rootText);
     Q_UNUSED(sidText);
+    Q_UNUSED(parentPid);
     return 13;
 #endif
 }

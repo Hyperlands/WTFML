@@ -28,6 +28,7 @@
 #>
 
 # 版本与子目录只在这两行里；换 Qt 版本时改这里（和 CMakePresets.json 里那三套保持一致）。
+# Linux 移植：Qt 探测只覆盖 Windows 这两套目录与 MinGW。
 $script:WtfmlQtVersionDir = '6.10.1/mingw_64'
 $script:WtfmlQtMinGwDir = 'Tools/mingw1310_64/bin'
 # 已知的安装根，按顺序试。

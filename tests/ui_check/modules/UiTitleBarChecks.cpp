@@ -14,8 +14,10 @@ int UiTitleBarChecks(QMainWindow &window, MainWindowUI &ui) {
     if (rail == nullptr || chrome == nullptr) return 0;
     // 拖窗区两条：右上那条窗口按钮条（主条）+ 导航轨的空白处（addDragStrip）。
     check(chrome->strip() == rail->captionStrip(), "Z11 外框认的主拖窗条就是右上那条窗口按钮条");
+#ifdef Q_OS_WIN
     check((window.windowFlags() & Qt::WindowMaximizeButtonHint) == 0,
           "★ UI问题 #2 主窗口不给最大化（没有 WS_MAXIMIZEBOX：Win+↑、拖到屏顶、双击标题栏都最大化不了）");
+#endif
     check(window.findChild<QWidget *>(QStringLiteral("titleBarMaximize")) == nullptr,
           "★ UI问题 #2 标题栏上没有最大化按钮");
     check(window.minimumSize() == QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight) &&
@@ -322,6 +324,7 @@ int UiTitleBarChecks(QMainWindow &window, MainWindowUI &ui) {
     QApplication::processEvents();
     check(captureWidget(rail) == brandShot, "Z11 品牌那行字固定画商标，换窗口标题也不变");
 
+#ifdef Q_OS_WIN
     // ---------- 外框认领的原生消息（系统背板那一版只认 WM_NCHITTEST，非客户区交给系统） ----------
     qintptr ncResult = -1;
     check(!chromeHandlesNcCalcsize(chrome, &ncResult), "Z11 WM_NCCALCSIZE 交给系统（系统背板要它）");
@@ -343,6 +346,7 @@ int UiTitleBarChecks(QMainWindow &window, MainWindowUI &ui) {
         chromeHandlesPlainMessage(chrome, chromeExitSizeMoveMessage(), &ignored);
         check((chromeWindowPosChangingFlags(chrome, 0x180040) & hold) == hold, "UI问题 #2 缩放循环结束后又拦");
     }
+#endif
     {
         GameLogWindow log(QStringLiteral("例外那一扇"));
         check((log.windowFlags() & Qt::FramelessWindowHint) == 0, "★ Z11 「游戏日志」窗照旧带系统标题栏");

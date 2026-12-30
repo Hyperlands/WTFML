@@ -19,7 +19,7 @@
 
 namespace AgentSecretStore {
 
-enum class Backend { CredentialManager, DpapiFallback, Unavailable };
+enum class Backend { CredentialManager, DpapiFallback, LinuxKeyring, Unavailable };
 
 QString backendKey(Backend backend);
 

@@ -25,6 +25,7 @@
 #include <cmath>
 #include <optional>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  include <windows.h>
 #endif
@@ -55,6 +56,7 @@ Mode parseMode(const QString &key, Mode fallback) {
 }
 
 bool highContrast() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     HIGHCONTRASTW hc{};
     hc.cbSize = sizeof(hc);
@@ -66,6 +68,7 @@ bool highContrast() {
 
 /// 系统「透明效果」开关（设置 → 个性化 → 颜色）。
 bool transparencyOff() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     const QSettings personalize(
         QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
@@ -76,6 +79,7 @@ bool transparencyOff() {
 #endif
 }
 
+// Linux 移植：系统亚克力和云母依赖 Windows DWM。其他平台由现有背景档位回退。
 bool systemBackdropSupported() {
     return QGuiApplication::platformName() == QLatin1String("windows") &&
            QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11_22H2;

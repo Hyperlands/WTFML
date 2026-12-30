@@ -138,7 +138,7 @@ void appendJvmProperty(QStringList *arguments, const QString &prefix, const QStr
     for (int i = arguments->size() - 1; i >= 0; --i) {
         if (!arguments->at(i).startsWith(prefix)) continue;
         QString &current = (*arguments)[i];
-        if (current.size() > prefix.size()) current += QLatin1Char(';');
+        if (current.size() > prefix.size()) current += QDir::listSeparator();
         current += value;
         return;
     }

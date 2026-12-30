@@ -1,10 +1,11 @@
 /**
  * @file AgentWinPath.hpp
- * @brief Windows 路径/对象身份校验：字符串归一化 + 句柄级最终路径/文件 ID/reparse。
+ * @brief 实例路径与文件身份校验。
  *
- * 边界（docs/features/AGENT.md §9.3）：字符串检查只做快速拒绝，**不能单独当安全结论**。已存在的路径
- * 必须再用 `CreateFileW`（目录加 `FILE_FLAG_BACKUP_SEMANTICS`，最终组件加
+ * 边界（docs/features/AGENT.md §9.3）：字符串检查只做快速拒绝，**不能单独当安全结论**。Windows 上已存在的路径
+ * 再用 `CreateFileW`（目录加 `FILE_FLAG_BACKUP_SEMANTICS`，最终组件加
  * `FILE_FLAG_OPEN_REPARSE_POINT`）打开，核对最终路径、卷序列 + 文件 ID、reparse 属性。
+ * Linux 逐层用 openat 拒绝符号链接，使用 fstat 读取设备号、inode、大小和修改时间。
  *
  * NOTE: 本文与实现都**不宣称彻底解决 TOCTOU**。Windows 没有等价的 `openat`；
  * 句柄校验 + 写后身份比对只能缩小竞态窗口。失败时明确报错，不假装成功。

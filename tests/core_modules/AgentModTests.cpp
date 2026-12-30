@@ -5,6 +5,7 @@
 
 #include "Support.hpp"
 #include "fakejar.hpp"
+#include "support/NestedJarFixtures.hpp"
 
 #include "agent/AgentApprovalPolicy.hpp"
 #include "agent/AgentArtifactStore.hpp"
@@ -66,116 +67,6 @@ void writeFile(const QString &path, const QByteArray &bytes) {
 
 QString sha1Of(const QByteArray &bytes) {
     return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
-}
-
-/// 一个 PowerShell 进程造出“带嵌套 JAR 的外层包”：内层包在内存里拼好再写进外层条目。
-///
-/// 逐个起进程（`makeFakeJar` 调 24 次）会把这条用例拖到几十秒，所以自己拼一个脚本。
-bool makeNestedFakeJar(const QString &jarPath, const QString &outerDeclaration,
-                       const QStringList &innerEntries, const QStringList &innerDeclarations) {
-    if (innerEntries.size() != innerDeclarations.size()) return false;
-    QString quotedNames;
-    QString quotedJson;
-    for (int index = 0; index < innerEntries.size(); ++index) {
-        if (index > 0) {
-            quotedNames += QLatin1Char(',');
-            quotedJson += QLatin1Char(',');
-        }
-        quotedNames += QLatin1Char('\'') + innerEntries.at(index) + QLatin1Char('\'');
-        quotedJson += QLatin1Char('\'') + innerDeclarations.at(index) + QLatin1Char('\'');
-    }
-    const QString scriptText = QStringLiteral(R"PS($ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.File]::Delete('%1')
-$outer=[IO.Compression.ZipFile]::Open('%1','Create')
-$innerNames=@(%2)
-$innerJsons=@(%3)
-for($i=0;$i -lt $innerNames.Count;$i++){
- $ms=[IO.MemoryStream]::new()
- $z=[IO.Compression.ZipArchive]::new($ms,[IO.Compression.ZipArchiveMode]::Create,$true)
- $e=$z.CreateEntry('fabric.mod.json'); $s=$e.Open()
- $b=[Text.Encoding]::UTF8.GetBytes($innerJsons[$i]); $s.Write($b,0,$b.Length); $s.Close()
- $z.Dispose(); $data=$ms.ToArray(); $ms.Dispose()
- $entry=$outer.CreateEntry($innerNames[$i]); $stream=$entry.Open()
- $stream.Write($data,0,$data.Length); $stream.Close()
-}
-$decl=[Text.Encoding]::UTF8.GetBytes('%4')
-$entry=$outer.CreateEntry('fabric.mod.json'); $stream=$entry.Open()
-$stream.Write($decl,0,$decl.Length); $stream.Close()
-$outer.Dispose()
-)PS")
-                                  .arg(psQuote(QDir::toNativeSeparators(jarPath)), quotedNames,
-                                       quotedJson, outerDeclaration);
-    QTemporaryDir scriptDir;
-    if (!scriptDir.isValid()) return false;
-    const QString scriptPath = scriptDir.filePath(QStringLiteral("mk-nested.ps1"));
-    QFile script(scriptPath);
-    if (!script.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
-    script.write(scriptText.toUtf8());
-    script.close();
-    QDir().mkpath(QFileInfo(jarPath).absolutePath());
-    QProcess process;
-    process.start(QStringLiteral("powershell"),
-                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
-                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
-                   QStringLiteral("-File"), QDir::toNativeSeparators(scriptPath)});
-    if (!process.waitForFinished(120000)) {
-        process.kill();
-        return false;
-    }
-    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
-           QFile::exists(jarPath);
-}
-
-/// 一个 PowerShell 进程造出**两层嵌套**的包：外层声明 `mid.jar`，`mid.jar` 自己再声明 `deep.jar`。
-/// 深度 2 那条路以前把更深一层的条目排进队列、随后把上一层 `ZipArchive` Dispose 掉，
-/// 于是更深一层永远读不出来（异常被吞掉）—— 嵌套提供表停在第一层。
-bool makeDeepNestedFakeJar(const QString &jarPath) {
-    const QString scriptText = QStringLiteral(R"PS($ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.File]::Delete('%1')
-function New-ZipBytes([string]$decl,[string]$entryName,[byte[]]$payload){
- $ms=[IO.MemoryStream]::new()
- $z=[IO.Compression.ZipArchive]::new($ms,[IO.Compression.ZipArchiveMode]::Create,$true)
- $e=$z.CreateEntry('fabric.mod.json'); $s=$e.Open()
- $b=[Text.Encoding]::UTF8.GetBytes($decl); $s.Write($b,0,$b.Length); $s.Close()
- if($entryName -and $payload){
-  $e2=$z.CreateEntry($entryName); $s2=$e2.Open(); $s2.Write($payload,0,$payload.Length); $s2.Close()
- }
- $z.Dispose(); $data=$ms.ToArray(); $ms.Dispose(); return $data
-}
-$deep=New-ZipBytes '{"id":"deep-module","version":"1.0.0"}' '' $null
-$mid=New-ZipBytes '{"id":"mid-module","version":"1.0.0","jars":[{"file":"META-INF/jars/deep.jar"}]}' 'META-INF/jars/deep.jar' $deep
-$outer=[IO.Compression.ZipFile]::Open('%1','Create')
-$entry=$outer.CreateEntry('META-INF/jars/mid.jar'); $stream=$entry.Open()
-$stream.Write($mid,0,$mid.Length); $stream.Close()
-$decl=[Text.Encoding]::UTF8.GetBytes('{"id":"outer-deep","version":"1.0.0","jars":[{"file":"META-INF/jars/mid.jar"}]}')
-$entry=$outer.CreateEntry('fabric.mod.json'); $stream=$entry.Open()
-$stream.Write($decl,0,$decl.Length); $stream.Close()
-$outer.Dispose()
-)PS")
-                                  .arg(psQuote(QDir::toNativeSeparators(jarPath)));
-    QTemporaryDir scriptDir;
-    if (!scriptDir.isValid()) return false;
-    const QString scriptPath = scriptDir.filePath(QStringLiteral("mk-deep-nested.ps1"));
-    QFile script(scriptPath);
-    if (!script.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
-    script.write(scriptText.toUtf8());
-    script.close();
-    QDir().mkpath(QFileInfo(jarPath).absolutePath());
-    QProcess process;
-    process.start(QStringLiteral("powershell"),
-                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
-                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
-                   QStringLiteral("-File"), QDir::toNativeSeparators(scriptPath)});
-    if (!process.waitForFinished(120000)) {
-        process.kill();
-        return false;
-    }
-    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 &&
-           QFile::exists(jarPath);
 }
 
 ModDeclarations::Declaration fabricDeclaration(const QString &game, const QString &java = QString()) {
@@ -3555,7 +3446,7 @@ version="1.0.0"
                                                         {QStringLiteral("jars"), declaredJars}})
                                   .toJson(QJsonDocument::Compact));
         const QString outerJar = nestedModsDir + QStringLiteral("/outer-api-1.0.0.jar");
-        check(makeNestedFakeJar(outerJar, outerDeclaration, innerEntries, innerDeclarations),
+        check(NestedJarFixtures::makeNestedFakeJar(outerJar, outerDeclaration, innerEntries, innerDeclarations),
               "嵌套夹具：一个进程造出带 24 个嵌套 JAR 的外层包");
 
         const QString consumerJar = nestedModsDir + QStringLiteral("/consumer-1.0.0.jar");
@@ -3663,7 +3554,7 @@ version="1.0.0"
             const QString deepModsDir = deepTemp.filePath(QStringLiteral("mods"));
             QDir().mkpath(deepModsDir);
             const QString outerJar = deepModsDir + QStringLiteral("/outer-deep-1.0.0.jar");
-            check(makeDeepNestedFakeJar(outerJar), "深嵌套夹具：造出两层嵌套的外层包");
+            check(NestedJarFixtures::makeDeepNestedFakeJar(outerJar), "深嵌套夹具：造出两层嵌套的外层包");
             const QString consumerJar = deepModsDir + QStringLiteral("/deep-consumer-1.0.0.jar");
             check(makeFakeJar(
                       consumerJar,
@@ -3713,6 +3604,42 @@ version="1.0.0"
         }
     }
 
+#ifdef Q_OS_LINUX
+    // ---------------------------------------------------------------- 嵌套 JAR：同路径的两份库都要读到
+    {
+        QTemporaryDir twinTemp;
+        check(twinTemp.isValid(), "双分支嵌套夹具：临时目录可建");
+        if (twinTemp.isValid()) {
+            const QByteArray libraryA = NestedJarFixtures::zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-library-a","version":"1.0.0"})")}});
+            const QByteArray libraryB = NestedJarFixtures::zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-library-b","version":"1.0.0"})")}});
+            const QByteArray childA = NestedJarFixtures::zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-child-a","version":"1.0.0","jars":[{"file":"META-INF/jars/library.jar"}]})")},
+                 {QByteArrayLiteral("META-INF/jars/library.jar"), libraryA}});
+            const QByteArray childB = NestedJarFixtures::zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-child-b","version":"1.0.0","jars":[{"file":"META-INF/jars/library.jar"}]})")},
+                 {QByteArrayLiteral("META-INF/jars/library.jar"), libraryB}});
+            const QByteArray outer = NestedJarFixtures::zipBytesOf(
+                {{QByteArrayLiteral("fabric.mod.json"),
+                  QByteArrayLiteral(R"({"id":"twin-outer","version":"1.0.0","jars":[{"file":"META-INF/jars/child-a.jar"},{"file":"META-INF/jars/child-b.jar"}]})")},
+                 {QByteArrayLiteral("META-INF/jars/child-a.jar"), childA},
+                 {QByteArrayLiteral("META-INF/jars/child-b.jar"), childB}});
+            const QString outerPath = twinTemp.filePath(QStringLiteral("twin-outer.jar"));
+            check(NestedJarFixtures::writeJarBytes(outerPath, outer), "双分支嵌套夹具：外层包可写");
+            const auto rows = ZipUtil::readNestedModIdsBatch({outerPath}, 100, 1024 * 1024, nullptr);
+            const ZipUtil::NestedModIds row = rows.value(outerPath);
+            check(row.ids.contains(QStringLiteral("twin-library-a")) &&
+                      row.ids.contains(QStringLiteral("twin-library-b")),
+                  "双分支嵌套 JAR：两个子包里的同名 META-INF/jars/library.jar 都要读到",
+                  row.ids.join(QLatin1Char(',')));
+        }
+    }
+#endif
     // ---------------------------------------------------------------- Forge Jar-in-Jar、双加载器隔离、模组间版本约束与 CF 指纹回退
     {
         // 1) ModVersionDeclaration 同前缀 Forge 版本区间
@@ -4614,7 +4541,7 @@ version="1.0.0"
             R"({"id":"gca_wrapper","version":"1.0.0","jars":[{"file":"META-INF/jars/gca-inner.jar"}]})");
         const QString wrapInner = QStringLiteral(
             R"({"id":"gca","version":"2.0.0","depends":{"minecraft":">=26.3-","missing-dep":"*"},"breaks":{"bad-mod":"*"}})");
-        check(makeNestedFakeJar(wrapJar, wrapOuter,
+        check(NestedJarFixtures::makeNestedFakeJar(wrapJar, wrapOuter,
                                 {QStringLiteral("META-INF/jars/gca-inner.jar")},
                                 {wrapInner}),
               "PR2 嵌套依赖夹具：造包装器 JAR");

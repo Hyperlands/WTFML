@@ -27,6 +27,7 @@
 namespace PowerShell {
 
 /// 系统那份 `powershell.exe` 的绝对路径（拿不到时才回退成裸名 `powershell`）。
+// Linux 移植：此函数寻找系统 Windows PowerShell，Linux 压缩和工具链应提供单独的实现。
 inline QString executable() {
     // 只解析一次：这个值在进程活着的这段时间里不会变，而起进程的地方有五处。
     static const QString path = []() -> QString {

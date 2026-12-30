@@ -243,6 +243,7 @@ void SkinApi::requestOwnedCapes(const QString &uuid, const QString &token) {
                 return;
             }
             m_capeCache.insert(uuid, {parseCapes(reply.raw), QDeadlineTimer(kCapeFreshnessMs)});
+            emit authenticatedProfileReceived(uuid, reply.raw);
             emit ownedCapesFinished(uuid, {});
         });
     m_capeRequests.insert(uuid, job);

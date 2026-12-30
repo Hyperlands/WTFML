@@ -4,6 +4,43 @@
 
 ## 构建
 
+### Linux 移植验证
+
+在 Ubuntu 24.04 x86_64 使用 GCC 13、CMake 3.28、Ninja 和 Qt 6.10.1。Qt 套件需含 D-Bus 与 LinguistTools。系统依赖用 apt 安装。
+
+```bash
+sudo apt install g++-13 ninja-build libzip-dev zipcmp zipmerge ziptool zlib1g-dev libssl-dev libsecret-1-dev
+```
+
+```bash
+cmake --preset linux-dev -DCMAKE_PREFIX_PATH=/opt/Qt/6.10.1/gcc_64
+cmake --build --preset linux-dev --target WTFMinecraftLauncher --parallel
+```
+
+Linux 版客户端启动按版本清单的 Linux 规则选择库，并使用当前操作系统的 JVM 路径分隔符。已有实例可通过启动前文件检查补齐 Linux 原生库。设置 `-DWTFML_LINUX_VERSION_SUFFIX=L1` 可将版本标识设为 `0.6.3-L1`。
+
+测试配置用 `linux-verification` 预设。当前的移植进度见 [Linux 开发计划](CODING_PLAN_FULL.md)。
+
+#### Linux 安装包
+
+Ubuntu 22.04 x86_64 的兼容包在 22.04 环境中链接。Qt 6.10.1 套件可以复用，部署时仍需核对 Qt 插件及各 ELF 的依赖。AppImage 的构建基线由整个运行时决定，把 24.04 的可执行文件放进 AppImage 或 Debian 包不会降低其 glibc 要求。
+
+通用 x86_64 AppImage 以 Ubuntu 20.04 为构建基线，适用于 Ubuntu 20.04、22.04 和 24.04。使用 Qt 6.8.3，随包部署 OpenSSL 3、C++ 运行库和 Wayland 1.20 客户端库。Debian 打包命令的第六个参数指向存放私有共享库的目录。Ubuntu 22.04 以上的 Debian 包使用系统提供的 OpenSSL 和 C++ 运行库。
+
+AppImage 在目标基线环境用 linuxdeploy 和 Qt 插件生成 AppDir。部署时使用 [桌面入口](../../assets/app/io.github.wtfml.WTFML.desktop)，将 AppImage 副本的 `Exec` 设为 `WTFMinecraftLauncher`，并以同名桌面 ID 部署 16、32、48、256 像素 PNG 和 SVG 图标。应用菜单及 Wayland 任务栏的图标由桌面集成后的入口提供。保留 X11、Wayland、离屏和 OpenSSL 插件，构建 AppImage 前将项目及随包库的许可证写入 `usr/share/doc/wtfml/`。
+
+在同一基线环境用 [Debian 打包脚本](../../tools/package-linux-deb.sh) 处理 AppDir。需要安装 `dpkg-dev`，并准备包含 Qt 与 ICU 许可证和对应源码地址的目录。
+
+```bash
+tools/package-linux-deb.sh "$appdir" "$output_deb" "0.6.3~L1+ubuntu22.04.1" "$work_dir" "$licenses_dir"
+```
+
+脚本打包 Qt、插件和桌面图标，按 ELF 符号生成系统库依赖。用 `apt install ./软件包.deb` 安装可以补齐依赖。验收需在目标系统安装后通过 `wtfml` 启动，并核对 X11 的 `WM_CLASS` 或 Wayland 的 `app_id` 与桌面入口是否对应。
+
+Linux 默认游戏目录为 `$XDG_DATA_HOME/WTFML/.minecraft`，未设置时使用 `~/.local/share/WTFML/.minecraft`。启动器独立缓存位于 `$XDG_CACHE_HOME/WTFML`，未设置时使用 `~/.cache/WTFML`。配置位于 `$XDG_CONFIG_HOME/WTFML`，未设置时使用 `~/.config/WTFML`。
+
+### 使用 MinGW 构建 Windows x64 版
+
 默认使用 **Qt 6.10 + MinGW 13.1**。下面的命令按 `D:/Qt` 布局构建动态版，MSVC 构建见下文。
 
 ```bash

@@ -1,6 +1,7 @@
 #pragma once
 #include <QString>
 
+// Linux 移植：这里生成 Windows 批处理命令，Linux 需要单独的脚本格式与参数引用规则。
 namespace LaunchScriptCredentials {
 inline QString placeholder() { return QStringLiteral("__WTFML_RUNTIME_MC_TOKEN_7E41__"); }
 inline QString preamble() {

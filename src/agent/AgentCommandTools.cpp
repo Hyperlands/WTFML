@@ -17,6 +17,7 @@
 #include <QTimer>
 #include <QUuid>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -232,6 +233,7 @@ AgentToolResult AgentCommandTools::resolveApproval(const QString &approvalId, bo
     m_process->setWorkingDirectory(QDir::currentPath());
     m_process->setProcessChannelMode(QProcess::MergedChannels);
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     if (job != nullptr) {
@@ -243,6 +245,7 @@ AgentToolResult AgentCommandTools::resolveApproval(const QString &approvalId, bo
 #endif
 
     connect(m_process, &QProcess::started, this, [this] {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
         if (m_jobHandle != 0) {
             HANDLE process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE,
@@ -329,6 +332,7 @@ void AgentCommandTools::killTree() {
         m_timer->deleteLater();
         m_timer = nullptr;
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (m_jobHandle != 0) {
         TerminateJobObject(HANDLE(m_jobHandle), 1);

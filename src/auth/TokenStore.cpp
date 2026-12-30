@@ -18,7 +18,7 @@
 #include <QSettings>
 
 namespace {
-// 旧格式（XOR 混淆）的密钥。只为了还能把老值读出来 —— 新写的一律走 DPAPI。
+// 旧格式（XOR 混淆）的密钥。只为了还能把老值读出来 —— 新写的由 SecretProtector 加密。
 static constexpr const char kEncryptionKey[] = "WTFMLSecretKey2026";
 
 // ───────────────────────── 令牌落盘的加解密 ─────────────────────────
@@ -35,7 +35,7 @@ static constexpr const char kEncryptionKey[] = "WTFMLSecretKey2026";
 // 却会多出一个"两边必须一模一样"的失配点。真正的边界是"同一个 Windows 用户"。
 //
 // 盘上的格式是自描述的，为的是兼容已经存在的旧值：
-// 以 kTokenMagic 开头 → 后面是 DPAPI 密文
+// 以 kTokenMagic 开头 → 后面是受系统密钥保护的密文
 // 其它 → 旧的 XOR 混淆（读得出来；下次写盘就自动升级成新格式）
 //
 // NOTE: 这一层**只管"当前用户 + 这台机器"这一条边界**。多账号列表里那些副本用的是同一个
@@ -59,12 +59,13 @@ QByteArray legacyXor(const QByteArray &data) {
 }  // namespace
 
 QByteArray TokenStore::protect(const QByteArray &plain) {
-#if defined(Q_OS_WIN)
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     const QByteArray stored =
         SecretProtector::protect(plain, QByteArray(kTokenMagic, kTokenMagicLen));
     if (stored.isEmpty()) {
         // Encryption failure must never downgrade saved credentials to legacy obfuscation.
-        qWarning() << "DPAPI 加密失败，拒绝写入凭据，原数据保留。";
+        qWarning() << "Credential protection unavailable; keeping the previously saved value.";
     }
     return stored;
 #else
@@ -73,23 +74,27 @@ QByteArray TokenStore::protect(const QByteArray &plain) {
 #endif
 }
 
-QByteArray TokenStore::unprotect(const QByteArray &stored) {
+QByteArray TokenStore::unprotect(const QByteArray &stored, [[maybe_unused]] bool allowUnlock) {
     if (stored.isEmpty()) {
         return QByteArray();
     }
-#if defined(Q_OS_WIN)
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     if (SecretProtector::hasMagic(stored, QByteArray(kTokenMagic, kTokenMagicLen))) {
-        return SecretProtector::unprotect(stored, QByteArray(kTokenMagic, kTokenMagicLen));
+        return SecretProtector::unprotect(stored, QByteArray(kTokenMagic, kTokenMagicLen), allowUnlock);
     }
 #endif
     return legacyXor(stored);
 }
 
+QByteArray TokenStore::encodeJson(const QJsonObject &json) {
+    SecretRedactor::rememberCredentialFields(json);
+    return protect(QJsonDocument(json).toJson(QJsonDocument::Compact).toBase64());
+}
+
 namespace {
 QByteArray protectJson(const QJsonObject &json, QString *errorOut) {
-    SecretRedactor::rememberCredentialFields(json);
-    const QByteArray rawData = QJsonDocument(json).toJson(QJsonDocument::Compact);
-    const QByteArray stored = TokenStore::protect(rawData.toBase64());
+    const QByteArray stored = TokenStore::encodeJson(json);
     if (stored.isEmpty()) {
         if (errorOut) *errorOut = QCoreApplication::translate("TokenStore", "无法保护登录凭据，未写入，原数据保留。");
     }
@@ -133,6 +138,22 @@ bool TokenStore::writeAccountState(const QJsonObject &microsoft, const QJsonObje
     if (!stage(microsoftKey(), microsoft) || !stage(minecraftKey(), minecraft) ||
         (!accounts.isEmpty() && !stage(accountsKey(), accounts))) return false;
     next.insert(currentUuidKey(), uuid.isEmpty() ? QVariant() : QVariant(uuid));
+#ifdef Q_OS_LINUX
+    // 切回在线账号时一并撤销离线选择。清空暂存的在线凭据时不改变离线选择。
+    if (!minecraft.isEmpty()) {
+        const QString key = QStringLiteral("OfflineAccounts");
+        auto local = QJsonDocument::fromJson(rawValue(key)).object();
+        if (local.contains(QStringLiteral("current"))) {
+            local.remove(QStringLiteral("current"));
+            next.insert(key, QJsonDocument(local).toJson(QJsonDocument::Compact));
+        }
+    }
+#endif
+    return writeAccountSettings(next, errorOut);
+}
+
+bool TokenStore::writeAccountSettings(const QVariantMap &next, QString *errorOut) {
+    if (!DirectorySessionLock::acquire(AppPaths::defaultMinecraftDir(), errorOut)) return false;
     QVariantMap previous;
     const QSettings settings;
     for (auto it = next.cbegin(); it != next.cend(); ++it) {
@@ -159,39 +180,27 @@ bool TokenStore::writeAccountState(const QJsonObject &microsoft, const QJsonObje
 }
 
 QJsonObject TokenStore::readJson(const QString &key) {
-    return readJsonChecked(key, nullptr);
+    return readJsonChecked(key, nullptr, false);
 }
 
-QJsonObject TokenStore::readJsonChecked(const QString &key, bool *readableOut) {
-    QSettings settings;
-    const QByteArray encrypted = settings.value(key).toByteArray();
-    if (encrypted.isEmpty()) {
-        // 盘上没有这一格：这是"真的什么都没有"，不是"读不出来"。
-        if (readableOut != nullptr) {
-            *readableOut = true;
-        }
-        return QJsonObject();
-    }
+QJsonObject TokenStore::decodeJson(const QByteArray &stored, bool *readableOut, bool allowUnlock) {
+    if (readableOut) *readableOut = stored.isEmpty();
+    if (stored.isEmpty()) return {};
+    const QByteArray rawData = QByteArray::fromBase64(unprotect(stored, allowUnlock));
+    const QJsonDocument document = QJsonDocument::fromJson(rawData);
+    if (!document.isObject()) return {};
+    if (readableOut) *readableOut = true;
+    const QJsonObject result = document.object();
+    SecretRedactor::rememberCredentialFields(result);
+    return result;
+}
 
-    const QByteArray rawData = QByteArray::fromBase64(unprotect(encrypted));
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(rawData, &parseError);
-    if (!document.isObject()) {
-        // 这一格在，但解不开。最常见的原因：这份密文不是这台机器/这个 Windows 账户加密的
-        // （DPAPI 的密文绑定到加密它的那个账户），换账户或换机器之后一定解不开 —— 它本来
-        // 也没有"空"的意思。**专门留一行日志**：这种事从界面上看只会是"账号都没了"。
-        if (readableOut != nullptr) {
-            *readableOut = false;
-        }
-        qWarning() << "凭据读不出来（在，但解不开）：" << key << parseError.errorString();
-        return QJsonObject();
-    }
-
-    if (readableOut != nullptr) {
-        *readableOut = true;
-    }
-    SecretRedactor::rememberCredentialFields(document.object());
-    return document.object();
+QJsonObject TokenStore::readJsonChecked(const QString &key, bool *readableOut, bool allowUnlock) {
+    bool readable = false;
+    const QJsonObject result = decodeJson(rawValue(key), &readable, allowUnlock);
+    if (!readable && allowUnlock) qWarning() << "凭据读不出来（在，但解不开）：" << key;
+    if (readableOut) *readableOut = readable;
+    return result;
 }
 
 bool TokenStore::hasValue(const QString &key) {

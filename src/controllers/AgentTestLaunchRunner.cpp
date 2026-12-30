@@ -44,6 +44,7 @@
 #include <QScopeGuard>
 #include <QtConcurrent>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  ifndef NOMINMAX
 #    define NOMINMAX
@@ -51,6 +52,7 @@
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #  include <windows.h>
 #endif
 
@@ -312,6 +314,7 @@ void AgentTestLaunchRunner::beginRun() {
     m_logPath = workspaceVersionDir() + QStringLiteral("/logs/latest.log");
     m_logOffset = QFileInfo(m_logPath).size();
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     const auto reportJobFailure = [this] {
         const DWORD error = GetLastError();
@@ -349,10 +352,12 @@ void AgentTestLaunchRunner::beginRun() {
     m_process->setArguments(m_args);
     m_process->setWorkingDirectory(workspaceVersionDir());
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // 在 Java 执行任何代码之前加入 Job，覆盖刚启动就创建的子进程。
     STARTUPINFOEXW startup{};
     startup.lpAttributeList = attributes;
+    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     m_process->setCreateProcessArgumentsModifier([&startup](QProcess::CreateProcessArguments *arguments) {
         startup.StartupInfo = *arguments->startupInfo;
         startup.StartupInfo.cb = sizeof(startup);
@@ -404,7 +409,9 @@ void AgentTestLaunchRunner::beginRun() {
     m_timeoutTimer->start(m_options.timeoutSeconds * 1000);
     QPointer<QProcess> process(m_process);
     process->start();
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
+    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     if (process != nullptr) process->setCreateProcessArgumentsModifier({});
 #endif
 }
@@ -450,6 +457,7 @@ void AgentTestLaunchRunner::stopProcess(const std::function<void()> &done) {
     QProcess *process = m_process;
     m_process = nullptr;
     if (process != nullptr) process->disconnect(this);
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (m_jobHandle != nullptr) {
         TerminateJobObject(HANDLE(m_jobHandle), 1);

@@ -1,6 +1,6 @@
 /**
  * @file WindowChrome.cpp
- * @brief WindowChrome 的实现（Win32 / DWM 那一层）。
+ * @brief Windows 原生外框与 Linux 无边框窗口的移动和缩放。
  */
 
 #include "WindowChrome.hpp"
@@ -22,6 +22,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QRegion>
 #include <QSet>
 #include <QString>
 #include <QTabBar>
@@ -34,6 +35,7 @@
 
 #include <algorithm>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  include <QtGui/qpa/qplatformwindow_p.h>
 #  include <dwmapi.h>
@@ -55,6 +57,7 @@
 
 namespace {
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 /// 缩放边（看不见的那圈 + 1px 可见边）有多宽，物理像素。按窗口所在那块屏的 DPI 取，
 /// 和 AdjustWindowRectExForDpi 用同一个 DPI（混用系统 DPI 会在非 100% 屏上差 1px）。
@@ -179,17 +182,95 @@ RECT safeDpiSuggestedRect(const QWidget *window, HWND hwnd, UINT newDpi, const R
 }
 #endif
 
+#ifdef Q_OS_LINUX
+constexpr int kLinuxResizeBorder = 6;
+
+/// 用遮罩把鼠标热区限制在外沿，中央仍由正常控件处理。
+class LinuxResizeBorder final : public QWidget {
+public:
+    explicit LinuxResizeBorder(QWidget *window) : QWidget(window) {
+        setObjectName(QStringLiteral("linuxWindowResizeBorder"));
+        setMouseTracking(true);
+        window->installEventFilter(this);
+        syncGeometry();
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == parentWidget() &&
+            (event->type() == QEvent::Resize || event->type() == QEvent::WindowStateChange ||
+             event->type() == QEvent::Show)) {
+            syncGeometry();
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override {
+        const Qt::Edges edges = edgesAt(event->position().toPoint());
+        const bool horizontal = edges.testAnyFlags(Qt::LeftEdge | Qt::RightEdge);
+        const bool vertical = edges.testAnyFlags(Qt::TopEdge | Qt::BottomEdge);
+        if (horizontal && vertical) {
+            setCursor(edges.testFlag(Qt::LeftEdge) == edges.testFlag(Qt::TopEdge)
+                          ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+        } else if (horizontal) {
+            setCursor(Qt::SizeHorCursor);
+        } else if (vertical) {
+            setCursor(Qt::SizeVerCursor);
+        }
+    }
+
+    void mousePressEvent(QMouseEvent *event) override {
+        QWindow *handle = parentWidget()->windowHandle();
+        const Qt::Edges edges = edgesAt(event->position().toPoint());
+        if (event->button() != Qt::LeftButton || edges == Qt::Edges{}) {
+            event->ignore();
+            return;
+        }
+        if (handle != nullptr) handle->startSystemResize(edges);
+        event->accept();
+    }
+
+private:
+    void syncGeometry() {
+        QWidget *target = parentWidget();
+        setGeometry(target->rect());
+        setMask(QRegion(rect()) - QRegion(rect().adjusted(kLinuxResizeBorder, kLinuxResizeBorder,
+                                                         -kLinuxResizeBorder, -kLinuxResizeBorder)));
+        setVisible(!target->isMaximized() && !target->isFullScreen());
+        raise();
+    }
+
+    Qt::Edges edgesAt(const QPoint &point) const {
+        const bool top = point.y() < kLinuxResizeBorder;
+        const bool bottom = point.y() >= height() - kLinuxResizeBorder;
+        const bool left = point.x() < kLinuxResizeBorder;
+        const bool right = point.x() >= width() - kLinuxResizeBorder;
+        Qt::Edges edges;
+        const int corner = kLinuxResizeBorder * 2;
+        if (left || ((top || bottom) && point.x() < corner)) edges |= Qt::LeftEdge;
+        if (right || ((top || bottom) && point.x() >= width() - corner)) edges |= Qt::RightEdge;
+        if (top || ((left || right) && point.y() < corner)) edges |= Qt::TopEdge;
+        if (bottom || ((left || right) && point.y() >= height() - corner)) edges |= Qt::BottomEdge;
+        return edges;
+    }
+};
+#endif
+
 }  // namespace
 
 WindowChrome::WindowChrome(QWidget *window, QWidget *strip, QObject *parent)
     : QObject(parent), m_window(window), m_strip(strip) {
     if (m_window == nullptr) return;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // 半透明必须在 HWND 出来之前说：系统背板要透过客户区露出来。纯色 / 风景底那几档整窗
     // 都画不透明像素，开着它也没有区别。
     if (realWindowsPlatform()) m_window->setAttribute(Qt::WA_TranslucentBackground, true);
 #endif
     m_window->installEventFilter(this);
+#ifdef Q_OS_LINUX
+    if (m_window->windowFlags().testFlag(Qt::FramelessWindowHint)) new LinuxResizeBorder(m_window);
+#endif
     // 换档、换深浅：重贴背板类型和深色标题区。
     Theme::follow(m_window, [this] { applyFrame(); });
 }
@@ -201,6 +282,7 @@ void WindowChrome::addDragStrip(QWidget *strip) {
 }
 
 int WindowChrome::resizeBorder() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     return qCeil(resizeBorderPhysical(GetDpiForSystem()) / systemDpr());
 #else
@@ -209,6 +291,7 @@ int WindowChrome::resizeBorder() {
 }
 
 void WindowChrome::applyFrame() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // offscreen 平台给的 winId() 是个非空假句柄，整层只在真 windows 平台上做。
     if (m_window == nullptr || !realWindowsPlatform() || m_window->windowHandle() == nullptr) return;
@@ -305,6 +388,7 @@ void WindowChrome::applyFrame() {
 }
 
 bool WindowChrome::handleNativeEvent(void *message, qintptr *result) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (m_window == nullptr || message == nullptr || result == nullptr) return false;
     MSG *msg = static_cast<MSG *>(message);
@@ -496,11 +580,19 @@ bool WindowChrome::handleBlankPress(QEvent *event) {
     const auto *me = static_cast<QMouseEvent *>(event);
     if (me->button() != Qt::LeftButton || m_window->isFullScreen() || m_window->windowHandle() == nullptr) return false;
     const QPoint global = me->globalPosition().toPoint();
+#ifdef Q_OS_LINUX
+    // Wayland 不提供跨窗口的全局坐标，按当前窗口内的事件位置查找子控件。
+    const QWidget *under = m_window->childAt(me->position().toPoint());
+    if (under == nullptr) under = m_window;
+    const bool handleStrips = m_window->windowFlags().testFlag(Qt::FramelessWindowHint);
+#else
     const QWidget *under = QApplication::widgetAt(global);
     if (under == nullptr || under->window() != m_window) return false;
-    // 自己拖窗时，拖拽区本身（窗口按钮条、导航轨的空白）也算空白：它们不再靠 HTCAPTION 拖。
-    const bool onStrip = m_ownMove && (under == m_strip || std::any_of(m_extraStrips.cbegin(), m_extraStrips.cend(),
-                                                  [under](const QPointer<QWidget> &strip) { return strip.data() == under; }));
+    const bool handleStrips = m_ownMove;
+#endif
+    const bool onStrip = handleStrips && (under == m_strip ||
+        std::any_of(m_extraStrips.cbegin(), m_extraStrips.cend(),
+                    [under](const QPointer<QWidget> &strip) { return strip.data() == under; }));
     if (!onStrip && !isDragBlank(under, m_window)) return false;
     // 双击只在窗口能最大化时有意义；不能最大化的窗口里，第二下照样是一次拖窗的开始。
     const bool canMaximize = m_window->windowFlags() & Qt::WindowMaximizeButtonHint;
@@ -526,6 +618,7 @@ bool WindowChrome::handleBlankPress(QEvent *event) {
 }
 
 void WindowChrome::beginOwnMove() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (!realWindowsPlatform()) {
         m_window->windowHandle()->startSystemMove();  // offscreen 没有真 HWND 可搬
@@ -547,6 +640,7 @@ void WindowChrome::beginOwnMove() {
 }
 
 void WindowChrome::stepOwnMove() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     const HWND hwnd = m_window != nullptr && m_window->windowHandle() != nullptr
                           ? reinterpret_cast<HWND>(m_window->windowHandle()->winId())
@@ -596,6 +690,7 @@ bool WindowChrome::eventFilter(QObject *watched, QEvent *event) {
 }
 
 QPoint WindowChrome::hitTestPoint(void *message) const {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     const MSG *msg = static_cast<const MSG *>(message);
     QWindow *win = m_window->windowHandle();

@@ -534,14 +534,15 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
             if (dir.isEmpty()) {
                 dir = QDir::homePath();
             }
-            const QString suggested =
-                dir + QLatin1Char('/') + m_instanceId + QStringLiteral(".bat");
-            // 开的是 **Windows 自己的保存框**（和上面「浏览…」选 java.exe 同一档：全项目
-            // 就剩这几处独立窗，理由见 MainWindow.cpp 里 onAddFolderClicked() 上面那段）。
-            // 那个框上的「取消」= 什么都不做（**不是"取消这一页的设置"** —— 这一页没有
-            // 那种东西，改过的值早就写进盘里了，见文件头那一段）。
-            const QString picked = QFileDialog::getSaveFileName(
-                this, exportScriptText(), suggested, tr("批处理文件 (*.bat)"));
+#ifdef Q_OS_LINUX
+            const QString extension = QStringLiteral(".sh");
+            const QString fileType = tr("Shell 脚本 (*.sh)");
+#else
+            const QString extension = QStringLiteral(".bat");
+            const QString fileType = tr("批处理文件 (*.bat)");
+#endif
+            const QString suggested = QDir(dir).filePath(m_instanceId + extension);
+            const QString picked = QFileDialog::getSaveFileName(this, exportScriptText(), suggested, fileType);
             if (picked.isEmpty()) {
                 return;
             }

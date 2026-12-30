@@ -1,5 +1,7 @@
 #include "Support.hpp"
 #include "controllers/InstallPageController.hpp"
+#include "controllers/ActivityCenterController.hpp"
+#include "controllers/TaskDetailController.hpp"
 #include <QScopeGuard>
 int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava, FakeNetwork &fakeNet) {
     {
@@ -820,11 +822,16 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                 javaPrompt.stop();
                 QApplication::processEvents();
                 const auto javaPromptInfo = javaPrompt.answered.value(0);
+#ifdef Q_OS_LINUX
+                const QString chooseJavaLabel = QStringLiteral("选择 Java…");
+#else
+                const QString chooseJavaLabel = QStringLiteral("选择 java.exe…");
+#endif
                 check(javaPrompt.answered.size() == 1 &&
                           javaPromptInfo.title == QStringLiteral("安装需要 Java") &&
                           javaPromptInfo.text.contains(QStringLiteral("Java 99")) &&
                           javaPromptInfo.buttons == QStringList({QStringLiteral("下载 Java 并继续"),
-                              QStringLiteral("选择 java.exe…"), QStringLiteral("取消")}),
+                              chooseJavaLabel, QStringLiteral("取消")}),
                       "Y3 安装前可下载、手选 Java 或取消", javaPromptInfo.text);
                 check(installBtn->isEnabled() && installNameEdit->isEnabled(),
                       "界面没进忙态（「安装」按钮和名称框还是亮的）");
@@ -843,6 +850,35 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                 check(countOccurrences(messagesSnapshot(),
                                        QStringLiteral("无法获取此版本所需的 Java")) >= 1,
                       "日志里也留了一句");
+
+                auto *activity = window.findChild<ActivityCenterController *>();
+                auto *taskDetail = window.findChild<TaskDetailController *>();
+                check(activity && taskDetail, "Y3 下载 Java 可由任务中心追踪");
+                if (activity && taskDetail) {
+                    auto *tasks = activity->tasks();
+                    Tasks::TaskId javaTask = Tasks::invalidTaskId();
+                    bool wasVisible = false;
+                    const auto taskChanged = QObject::connect(tasks, &Tasks::TaskManager::taskChanged, &window,
+                        [&](Tasks::TaskId id) {
+                            const auto task = tasks->snapshot(id);
+                            if (task.kind != Tasks::TaskKind::Java || javaTask != Tasks::invalidTaskId() ||
+                                !window.taskCancelWouldWorkForTest(task)) return;
+                            javaTask = id;
+                            for (const auto &item : window.taskCenterItemsForTest()) {
+                                if (item.key == QString::number(id)) wasVisible = true;
+                            }
+                            taskDetail->action(QString::number(id), TaskDetailPage::Action::Cancel);
+                        });
+                    PromptAnswerer downloadPrompt({0, 2});
+                    downloadPrompt.start();
+                    installBtn->click();
+                    downloadPrompt.stop();
+                    QObject::disconnect(taskChanged);
+                    check(wasVisible && javaTask != Tasks::invalidTaskId() &&
+                              tasks->snapshot(javaTask).state == Tasks::TaskState::Cancelled &&
+                              downloadPrompt.answered.size() == 1,
+                          "Y3 下载 Java 登记为独立任务，任务中心取消后终止原安装");
+                }
 
                 auto *manager = window.findChild<VersionManager *>();
                 auto *downloads = manager ? manager->findChild<DownloadManager *>() : nullptr;

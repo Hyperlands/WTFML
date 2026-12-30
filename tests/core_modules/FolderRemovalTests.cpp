@@ -1,4 +1,6 @@
 #include "Support.hpp"
+
+#ifdef Q_OS_WIN
 #include <thread>
 #include <chrono>
 #ifndef NOMINMAX
@@ -7,6 +9,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>  // ZAO6：拿一个 `FileShare = 0` 的句柄当「游戏还开着」
 
 void runFolderRemovalTests() {
@@ -450,3 +453,48 @@ void runFolderRemovalTests() {
     }
 }
 
+#elif defined(Q_OS_LINUX)
+
+#include <QScopeGuard>
+
+void runFolderRemovalTests() {
+    QTemporaryDir fixture;
+    check(fixture.isValid(), "Linux 回收站和链接测试使用独立目录");
+    if (!fixture.isValid()) return;
+
+    const QByteArray oldDataHome = qgetenv("XDG_DATA_HOME");
+    const auto restoreDataHome = qScopeGuard([&] {
+        if (oldDataHome.isNull()) qunsetenv("XDG_DATA_HOME");
+        else qputenv("XDG_DATA_HOME", oldDataHome);
+    });
+    const QString dataHome = fixture.filePath(QStringLiteral("data"));
+    QDir().mkpath(dataHome);
+    qputenv("XDG_DATA_HOME", QFile::encodeName(dataHome));
+
+    const QString target = fixture.filePath(QStringLiteral("中文 模组.jar"));
+    const QByteArray content("test payload");
+    writeFileAt(target, content);
+    QString problem;
+    const bool moved = moveToRecycleBin(target, &problem);
+    QFile trashed(QDir(dataHome).filePath(QStringLiteral("Trash/files/中文 模组.jar")));
+    check(moved && !QFileInfo::exists(target) && trashed.open(QIODevice::ReadOnly)
+              && trashed.readAll() == content,
+          "Linux 将文件移入隔离回收站且内容可读", problem);
+
+    const QString outside = fixture.filePath(QStringLiteral("outside"));
+    const QString marker = outside + QStringLiteral("/keep.txt");
+    writeFileAt(marker, content);
+    const QString firstLink = fixture.filePath(QStringLiteral("trash-link"));
+    const QString secondLink = fixture.filePath(QStringLiteral("remove-link"));
+    const bool linked = QFile::link(outside, firstLink) && QFile::link(outside, secondLink);
+    check(linked && moveToRecycleBin(firstLink) && removeTreeWithoutFollowingLinks(secondLink)
+              && !QFileInfo(firstLink).isSymLink() && !QFileInfo(secondLink).isSymLink()
+              && QFileInfo(marker).isFile(),
+          "Linux 删除目录链接时保留链接目标");
+}
+
+#else
+
+void runFolderRemovalTests() {}
+
+#endif

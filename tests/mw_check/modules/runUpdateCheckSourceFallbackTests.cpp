@@ -166,10 +166,7 @@ void runUpdateCheckSourceFallbackTests() {
                                                      "\"downloadUrl\":\"https://edge.forgecdn."
                                                      "net/files/cfonly-1.0.jar\"}]}"));
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T32User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -473,10 +470,11 @@ void runUpdateCheckSourceFallbackTests() {
                 };
                 // 转一会儿事件循环再断言"没有发起"（自动检查是 `singleShot(0)`，下一轮就跑）。
                 const auto settle = [] { pumpUntil([] { return false; }, 500); };
-                // 某个 sha1 有没有被哪一发请求带出去过（只看这一趟新发的那几发）。
+                // 查询版本更新的请求不应带资源包哈希。页面独立的名称与图标补全允许查询哈希。
                 const auto askedFor = [&](int from, const QByteArray &sha) {
                     for (int i = from; i < api.requests.size() && i < api.bodies.size(); ++i) {
-                        if (api.bodies.at(i).toLower().contains(sha.toLower())) return true;
+                        if (api.requests.at(i).contains(QStringLiteral("/version_files/update")) &&
+                            api.bodies.at(i).toLower().contains(sha.toLower())) return true;
                     }
                     return false;
                 };
@@ -804,6 +802,46 @@ void runUpdateCheckSourceFallbackTests() {
                       log.contains(QStringLiteral("认不出目标的模组.jar")),
                   "★★ T32.7 报告写清「无法确定实例的游戏版本和加载器」，并且列出那个模组",
                   log.right(800));
+#ifdef Q_OS_LINUX
+            // Linux 上开页时 InstanceIconController 的身份反查（sha1 + CF 指纹）是异步起的，
+            // 可能落在这一趟空目标检查之前：等盘上的身份反查静下来，再点一次「检查更新」，
+            // 这一趟目标同样认不出来，三条计数都不该动。
+            int quiet = 0;
+            while (quiet < 3) {
+                const int l = api.count(QStringLiteral("modrinth-version-files"));
+                const int c = api.count(QStringLiteral("curseforge-fingerprints"));
+                const int b = api.count(QStringLiteral("modrinth-version-files-update"));
+                QApplication::processEvents();
+                QThread::msleep(120);
+                const bool same = l == api.count(QStringLiteral("modrinth-version-files")) &&
+                                  c == api.count(QStringLiteral("curseforge-fingerprints")) &&
+                                  b == api.count(QStringLiteral("modrinth-version-files-update"));
+                quiet = same ? quiet + 1 : 0;
+            }
+            const int lookupsAgain = api.count(QStringLiteral("modrinth-version-files"));
+            const int batchesAgain = api.count(QStringLiteral("modrinth-version-files-update"));
+            const int curseForgeAgain = api.count(QStringLiteral("curseforge-fingerprints"));
+            const int checksAgain =
+                countOccurrences(messagesSnapshot(), QStringLiteral("更新检测（"));
+            QMetaObject::invokeMethod(page, "checkUpdatesRequested", Qt::DirectConnection);
+            const bool againDone = pumpUntil(
+                [&] {
+                    return countOccurrences(messagesSnapshot(), QStringLiteral("更新检测（")) > checksAgain;
+                },
+                5000);
+            QApplication::processEvents();
+            check(againDone && api.count(QStringLiteral("modrinth-version-files")) == lookupsAgain &&
+                      api.count(QStringLiteral("modrinth-version-files-update")) == batchesAgain &&
+                      api.count(QStringLiteral("curseforge-fingerprints")) == curseForgeAgain,
+                  "★★ T32.7 空目标**一条更新检查请求都不发**（反查 / 批量 / CurseForge 都不发）",
+                  QStringLiteral("反查 %1→%2，批量 %3→%4，CF %5→%6")
+                      .arg(lookupsAgain)
+                      .arg(api.count(QStringLiteral("modrinth-version-files")))
+                      .arg(batchesAgain)
+                      .arg(api.count(QStringLiteral("modrinth-version-files-update")))
+                      .arg(curseForgeAgain)
+                      .arg(api.count(QStringLiteral("curseforge-fingerprints"))));
+#else
             check(api.count(QStringLiteral("modrinth-version-files")) == lookupsBefore &&
                       api.count(QStringLiteral("modrinth-version-files-update")) == batchesBefore &&
                       api.count(QStringLiteral("curseforge-fingerprints")) == curseForgeBefore,
@@ -815,6 +853,7 @@ void runUpdateCheckSourceFallbackTests() {
                       .arg(api.count(QStringLiteral("modrinth-version-files-update")))
                       .arg(curseForgeBefore)
                       .arg(api.count(QStringLiteral("curseforge-fingerprints"))));
+#endif
             const auto records = activity->tasks()->finished();
             check(records.size() == 1 && records.first().state == Tasks::TaskState::Failed,
                   "T32.7 整批说不清仍在任务中心记一条失败（原因就在详情里）",

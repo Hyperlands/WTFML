@@ -47,7 +47,9 @@ function Invoke-Stage([string]$Name, [string]$Program, [string[]]$Arguments, [in
     Write-Host "[$Name] starting; limit ${Timeout}s; logs: $run"
     # Start-Process joins ArgumentList on Windows; quote every argument, including paths with spaces.
     $quoted = @($Arguments | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' })
-    $process = Start-Process -FilePath $Program -ArgumentList $quoted -WorkingDirectory $repo -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $windowOptions = @{}
+    if ($IsWindows) { $windowOptions.WindowStyle = 'Hidden' }
+    $process = Start-Process @windowOptions -FilePath $Program -ArgumentList $quoted -WorkingDirectory $repo -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     $timedOut = $false
     try {
         $nextNotice = 30

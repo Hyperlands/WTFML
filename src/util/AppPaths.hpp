@@ -42,22 +42,7 @@
 
 namespace AppPaths {
 
-/// 启动器**自带**的数据根目录：<exe 所在目录>/.minecraft
-///
-/// 放在 exe 旁边（而不是 %APPDATA%）是刻意的：整个启动器连带游戏数据可以整体拷走。
-/// 代价是必须用绝对路径，因为工作目录可能被改动。
-///
-/// 它是「游戏文件夹」列表里永远排第一、也删不掉的那一项（见 FolderManager）：别的
-/// 目录被挪走、U 盘被拔掉的时候，启动器总得有一个能落的根目录。
-inline QString defaultMinecraftDir() {
-    // 测试入口在创建控制器之前注入独立根目录。
-    const auto app = QCoreApplication::instance();
-    const QString isolated = app ? app->property("wtfml.testDefaultMinecraftDir").toString() : QString();
-    if (!isolated.isEmpty()) return isolated;
-    return QCoreApplication::applicationDirPath() + QStringLiteral("/.minecraft");
-}
-
-/// 启动器自己的**本地数据根**：`%LOCALAPPDATA%\WTFML`。唯一出处。
+/// 启动器本地数据根。Windows 取 LOCALAPPDATA，Linux 取 XDG_DATA_HOME。
 ///
 /// 之前智能体数据用 `QStandardPaths::AppLocalDataLocation`（= `<LOCALAPPDATA>/<组织>/<程序>`）
 /// 再拼一层 `/WTFML`，而组织名和程序名都叫 WTFML —— 于是变成
@@ -77,16 +62,45 @@ inline void setLocalDataRootOverride(const QString &dir) {
 inline QString localDataRoot() {
     const QString override = localDataRootOverride();
     if (!override.isEmpty()) return override;
-    QString base = qEnvironmentVariable("LOCALAPPDATA");
+    QString base;
+#ifdef Q_OS_WIN
+    base = qEnvironmentVariable("LOCALAPPDATA");
+#endif
     if (base.isEmpty()) {
         base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     }
+#ifdef Q_OS_LINUX
+    if (base.isEmpty()) base = QDir::home().filePath(QStringLiteral(".local/share"));
+#else
     if (base.isEmpty()) base = QCoreApplication::applicationDirPath();
+#endif
     return QDir::cleanPath(base + QStringLiteral("/WTFML"));
 }
 
-/// 启动器自己的本地缓存根：`%LOCALAPPDATA%\WTFML\cache`（断点续传的 range-downloads 在这里）。
-inline QString localCacheRoot() { return localDataRoot() + QStringLiteral("/cache"); }
+/// 启动器缓存根。Linux 使用 XDG_CACHE_HOME，测试覆盖数据根时将缓存留在同一个沙盒。
+inline QString localCacheRoot() {
+#ifdef Q_OS_LINUX
+    if (localDataRootOverride().isEmpty()) {
+        const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+        if (!base.isEmpty()) return QDir(base).filePath(QStringLiteral("WTFML"));
+    }
+#endif
+    return localDataRoot() + QStringLiteral("/cache");
+}
+
+/// 默认游戏根目录。Windows 便携版使用程序同级的 .minecraft，Linux 使用 XDG 数据目录。
+/// 这是游戏文件夹列表中固定保留的一项，测试可在构造任何控制器之前注入独立根目录。
+inline QString defaultMinecraftDir() {
+    // 测试入口在创建控制器之前注入独立根目录。
+    const auto app = QCoreApplication::instance();
+    const QString isolated = app ? app->property("wtfml.testDefaultMinecraftDir").toString() : QString();
+    if (!isolated.isEmpty()) return isolated;
+#ifdef Q_OS_LINUX
+    return localDataRoot() + QStringLiteral("/.minecraft");
+#else
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/.minecraft");
+#endif
+}
 
 /// 旧版（三层 WTFML）里智能体数据与缓存的位置。**只给一次性迁移用**，别在新代码里用。
 inline QString legacyLocalDataRoot() { return localDataRoot() + QStringLiteral("/WTFML"); }
@@ -119,10 +133,17 @@ inline QString minecraftDir() {
     return custom.isEmpty() ? defaultMinecraftDir() : custom;
 }
 
-/// 启动器目录：`<exe 所在目录>/WTFML`。日志、下载的 Java、皮肤缓存、任务账本和下载恢复记录
-/// 的唯一根。不带 override 时只看 exe 所在目录，不跟随当前游戏目录切换。
+/// 启动器目录：Windows 是 `<exe 所在目录>/WTFML`，Linux 是 XDG 数据根下的 `WTFML`。
+/// 日志、下载的 Java、皮肤缓存、任务账本和下载恢复记录的唯一根。不带 override 时不跟随
+/// 当前游戏目录切换。
+///
+/// NOTE: Linux 不能取 exe 所在目录 —— AppImage 的挂载点和发行版装的 `/usr/bin` 都只读。
 inline QString defaultLauncherDataDir() {
+#ifdef Q_OS_LINUX
+    return localDataRoot();
+#else
     return QCoreApplication::applicationDirPath() + QStringLiteral("/WTFML");
+#endif
 }
 
 /// 测试用的启动器目录覆盖（空串 = 用默认）。测试里需要核对新的启动器目录布局时显式注入；
@@ -385,9 +406,30 @@ inline QString taskHistoryPath() {
     return launcherDataDir() + QStringLiteral("/wtfml.tasks");
 }
 
+/// 旧布局的任务账本：升级前放在 `<默认游戏目录>/wtfml.tasks`，只用于首次读取迁移。
+inline QString legacyTaskHistoryPath() {
+    return defaultMinecraftDir() + QStringLiteral("/wtfml.tasks");
+}
+
 /// 直链下载恢复记录：`<启动器目录>/WTFML/wtfml.download-recovery`（和任务账本同目录）。
 inline QString downloadRecoveryPath() {
     return launcherDataDir() + QStringLiteral("/wtfml.download-recovery");
+}
+
+/// 旧布局的直链下载恢复记录：升级前放在 `<默认游戏目录>/wtfml.download-recovery`。
+inline QString legacyDownloadRecoveryPath() {
+    return defaultMinecraftDir() + QStringLiteral("/wtfml.download-recovery");
+}
+
+/// 旧布局的自管 Java 目录。旧版按当前游戏目录存，升级后启动器目录统一管理；
+/// 扫描时把默认游戏目录与当前游戏目录都找一遍，不移动用户已有的运行时。
+inline QStringList legacyJavaDirs() {
+    QStringList dirs;
+    for (const QString &gameDir : {defaultMinecraftDir(), minecraftDir()}) {
+        const QString dir = QDir(gameDir).filePath(QStringLiteral("java"));
+        if (!dirs.contains(dir)) dirs.append(dir);
+    }
+    return dirs;
 }
 
 /// 下载下来的第三方安装器 jar 的落脚处：

@@ -19,6 +19,7 @@
 #include <QSaveFile>
 #include <QUuid>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -44,6 +45,7 @@ QString sha256OfFile(const QString &path, QString *problem) {
 
 /// 卷序列 + 文件 ID：能取到就取，取不到留空（§10.1 允许"能取到时"）。
 void fillFileIdentity(const QString &path, McpExecutableIdentity *identity) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), FILE_READ_ATTRIBUTES,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,

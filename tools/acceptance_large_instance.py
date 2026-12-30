@@ -63,6 +63,7 @@ RECOVER_RE = re.compile(r"UPGRADE_RECOVER count=(\d+)")
 
 
 def hold_without_sharing(path: Path):
+    # Linux 移植：此探针直接读取 Windows 的计算机或文件属性 API。
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateFileW.argtypes = [
         wintypes.LPCWSTR,
@@ -113,6 +114,7 @@ def volume_info(path: Path) -> dict:
     if not root:
         return info
     try:
+        # Linux 移植：此探针直接读取 Windows 的计算机或文件属性 API。
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
         kernel32.GetDriveTypeW.restype = wintypes.UINT
@@ -159,6 +161,7 @@ def volume_info(path: Path) -> dict:
 
 def defender_realtime() -> str:
     """Best-effort record; antivirus intervention is only evidence if this says True."""
+    # Linux 移植：该验收入口要求 Windows 运行环境。
     if os.name != "nt":
         return "not-windows"
     try:

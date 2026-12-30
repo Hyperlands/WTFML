@@ -90,6 +90,7 @@
 ### 5.3 凭据
 
 模型密钥由 Windows 凭据管理器保存，凭据名使用配置 ID 与规范化接口地址的 SHA-256。主机名忽略大小写，路径区分大小写，默认端口和末尾斜杠按同一地址处理。旧密钥只迁移到已保存的接口地址。切换地址清空输入框，并重置图片外发确认。主路径失败用 DPAPI 后备，两条都失败拒绝保存并保留旧值。密钥不回显，不进日志、会话、错误、导出或 URL。
+Linux 用系统密钥环保存主密钥，通过 AES-256-GCM 保护凭据、加密会话正文与附件。模型密钥同样按配置和接口地址隔离，密钥环不可用时拒绝保存并保留旧值。
 
 ### 5.4 网络边界
 
@@ -826,7 +827,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 **通信只在本机回环**：启动器只监听 `127.0.0.1` 随机端口，每次启动发一条 32 字节十六进制令牌（环境变量 `WTFML_BRIDGE_PORT` / `WTFML_BRIDGE_TOKEN`，不进命令行），会话结束令牌作废并断开；模组主动来连，令牌不对就断开。
 
-**重开启动器之后**：启动器关掉时游戏还在跑的，重开之后由 `LauncherManager::adoptRecordedSessions()` 接回来（见 `docs/FEATURES.md`「重开启动器后接回游戏」）。那一局当初的环境变量表跟着会话账走：`startGame()` 收到的 `extraEnvironment` 用 `TokenStore::protect()`（DPAPI，当前 Windows 用户 + 这台机器）加密后存进 `SessionRecord.environment` 一栏（明文令牌不进账文件、日志与报错；加密失败就不存这一栏，游戏照常启动）。接回时 `LauncherManager` 把它解到会话上（`adoptedEnvironment()`），发 `adoptedSessionRestored`，`MainWindow::restoreGameAsk()` 调 `GameBridge::restoreSession()`：端口与现在听的一样就直接加一个已绑定的槽位，不一样且一个槽位都没有就关掉当前监听改听记录的那个端口（听不上就退回随机端口），已经别的槽位在用就不动现有的 —— 所以一次只监听一个端口，接回之后新启动的游戏也用这一个。恢复成功的会话走和启动时同一条路（`GameAskController::gameStarted()`），小方、步骤卡片、翻页与 `/wtf` 照常；开关关着（`AgentSettings::gameAskEnabled()`）时不恢复，恢复不了也不弹提示，只写一行不带令牌的日志。那一局上次用的对话也在账上（`agentConversation` 一栏，明文，缺了这一栏的旧账照读）：`MainWindow::restoreGameAsk()` 恢复成功之后把它交回 `AgentController::rememberGameSession()`，所以接着问落在同一条对话里；那条对话已经删了、归档了、打不开时照旧另起一条并把新 id 记回账上。接回的那一局退出时走 `adoptedSessionFinished`，`MainWindow::onAdoptedSessionFinished()` 一样结束桥上的会话，`GameSessionController::onAdoptedSessionFinished()` 另外按**当初的启动时刻**（随信号带过来，那时会话已经从会话表里摘掉）往「上一次启动」那本账上写这一趟的结局与时长：用户从运行面板停掉的按正常退出记，非 0 的退出码都算异常（`GameExitDiagnosis::isAbnormal()`，负数 -1 / -2 与 0xC0000005 这类 NTSTATUS 也算 —— 那正是 Minecraft 崩溃时会出现的退出码）。累计游玩时长仍不给接回来的会话计（那一段启动器不在场），运行面板那一行照旧写「已运行」。
+**Windows 重开启动器之后**：启动器关掉时游戏还在跑的，重开之后由 `LauncherManager::adoptRecordedSessions()` 接回来（见 `docs/FEATURES.md`「重开启动器后接回游戏」）。那一局当初的环境变量表跟着会话账走：`startGame()` 收到的 `extraEnvironment` 用 `TokenStore::protect()`（DPAPI，当前 Windows 用户及设备）加密后存进 `SessionRecord.environment` 一栏（明文令牌不进账文件、日志与报错；加密失败就不存这一栏，游戏照常启动）。接回时 `LauncherManager` 把它解到会话上（`adoptedEnvironment()`），发 `adoptedSessionRestored`，`MainWindow::restoreGameAsk()` 调 `GameBridge::restoreSession()`：端口与现在听的一样就直接加一个已绑定的槽位，不一样且一个槽位都没有就关掉当前监听改听记录的那个端口（听不上就退回随机端口），已经别的槽位在用就不动现有的 —— 所以一次只监听一个端口，接回之后新启动的游戏也用这一个。恢复成功的会话走和启动时同一条路（`GameAskController::gameStarted()`），小方、步骤卡片、翻页与 `/wtf` 照常；开关关着（`AgentSettings::gameAskEnabled()`）时不恢复，恢复不了也不弹提示，只写一行不带令牌的日志。那一局上次用的对话也在账上（`agentConversation` 一栏，明文，缺了这一栏的旧账照读）：`MainWindow::restoreGameAsk()` 恢复成功之后把它交回 `AgentController::rememberGameSession()`，所以接着问落在同一条对话里；那条对话已经删了、归档了、打不开时照旧另起一条并把新 id 记回账上。接回的那一局退出时走 `adoptedSessionFinished`，`MainWindow::onAdoptedSessionFinished()` 一样结束桥上的会话，`GameSessionController::onAdoptedSessionFinished()` 另外按**当初的启动时刻**（随信号带过来，那时会话已经从会话表里摘掉）往「上一次启动」那本账上写这一趟的结局与时长：用户从运行面板停掉的按正常退出记，非 0 的退出码都算异常（`GameExitDiagnosis::isAbnormal()`，负数 -1 / -2 与 0xC0000005 这类 NTSTATUS 也算 —— 那正是 Minecraft 崩溃时会出现的退出码）。累计游玩时长仍不给接回来的会话计（那一段启动器不在场），运行面板那一行照旧写「已运行」。
 
 **多人游戏**：Forge 1.20.1 及更早会把模组名单报给服务器（Fabric、Quilt 与 NeoForge 不报），可在设置里关闭「游戏内提问」；关闭后启动器一条参数、一个环境变量都不加，也不下发 `game.*`。
 

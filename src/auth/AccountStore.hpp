@@ -10,6 +10,9 @@
  * （`CurrentAccountUuid` 只是把这个事实记下来给界面看，读的时候以活动槽为准）。
  * 这样启动路径上没有任何新东西要读 —— 换账号不会给"能不能启动"这件事引入新的失败点。
  *
+ * Linux 的离线账号另外保存在本地设置。选择离线账号时暂停使用活动槽，
+ * 切回微软账号或完成新的微软登录后恢复使用活动槽。
+ *
  * 【为什么副本必须用 TokenStore 那套格式】
  *
  * 换账号 = 把那两个键换成另一个账号的那份字节。所以列表里的副本和活动槽里那份**本来就是
@@ -184,6 +187,21 @@ public:
     /// 这一项是不是离线账号。不在列表里也返回 false。
     static bool isOffline(const QString &uuid);
 
+#ifdef Q_OS_LINUX
+    /// 账号页被动检测是否有需要打开的旧账号。
+    static bool hasAccountsToUnlock();
+    /// 用户主动恢复时请求系统解锁。后台执行，不改设置。
+    static QString unlockSavedOnlineAccounts();
+    /// 密钥环解锁后合并可恢复的账号，保留其余密文。
+    static QString restoreSavedOnlineAccounts();
+    /// 授权和游戏档案均成功后，一起保存新凭据和原密文备份。
+    static bool saveMicrosoftLogin(const QJsonObject &microsoft, const QJsonObject &minecraft,
+                                   QString *errorOut);
+    /// 离线账号选中或退出后，活动槽里的微软凭据保留到下次主动切换。
+    static bool onlineSlotSelected();
+    static bool selectOnlineSlot(const QString &uuid, QString *errorOut = nullptr);
+    static bool preserveParkedAccount(QString *errorOut);
+#endif
     /// 这一项是不是第三方认证账号。不在列表里也返回 false。
     static bool isAuthlib(const QString &uuid);
 

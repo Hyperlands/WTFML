@@ -1,3 +1,4 @@
+# Linux 移植：符号化入口按现有 Windows 构建产物及 MinGW 工具查找。
 ﻿#Requires -Version 7.0
 <#
 .SYNOPSIS

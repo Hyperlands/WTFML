@@ -29,6 +29,7 @@
 .EXAMPLE
     pwsh -File tools/perf-build.ps1 -Jobs 8
 #>
+# Linux 移植：性能探针的构建预设面向 Windows 工具链。
 [CmdletBinding()]
 param(
     [string]$BuildDir,
