@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "ModpackDomainChecks.hpp"
 #include "manage/InstanceExport.hpp"
 #include <QUuid>
@@ -459,11 +460,8 @@ void runModpackExportFormatTests(const QString &sandbox) {
             const QString outside = work.filePath("external");
             writeFileAt(outside + "/private.txt", "private");
             const QString shared = tree + "/shared";
-            const bool junction = QProcess::execute(QStringLiteral("cmd"),
-                {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                 QDir::toNativeSeparators(shared), QDir::toNativeSeparators(outside)}) == 0 &&
-                QFileInfo(shared).isJunction();
-            check(junction, "V5f 创建实例外目录联接");
+            const bool linked = createTestDirectoryLink(shared, outside);
+            check(linked, "V5f 创建指向实例外的目录链接");
             std::error_code ec;
             std::filesystem::create_symlink(QFileInfo(outside + "/private.txt").filesystemFilePath(),
                                             QFileInfo(tree + "/config/link.txt").filesystemFilePath(), ec);
@@ -486,7 +484,8 @@ void runModpackExportFormatTests(const QString &sandbox) {
             wanted.sort();
             check(listed && entries == wanted, "V5f Prism 保留补丁和游戏内容，排除个人数据与链接",
                   result.problem + error + entries.join(','));
-            if (junction) check(QDir().rmdir(shared), "V5f 清理测试联接");
+            if (linked) check(removeTestDirectoryLink(shared), "V5f 清理测试目录链接");
+            check(readBytesAt(outside + "/private.txt") == "private", "V5f 外部文件原样保留");
             AppPaths::setMinecraftDir(originalDir);
         }
     }
