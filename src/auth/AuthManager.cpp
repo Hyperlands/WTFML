@@ -480,14 +480,15 @@ void AuthManager::handlePollReply(QNetworkReply *reply, quint64 generation) {
 
     const QString oauthCode = json.value(QStringLiteral("error")).toString();
     if (!oauthCode.isEmpty()) {
-        // 服务端明确答了一句 OAuth 的话：连续失败那笔账到此为止（它说的不是"连不上"）。
-        m_consecutivePollFailures = 0;
+        // 仅正常等待授权时重置退避。未知错误需要累计，否则服务端一直报错也不会停止重试。
         const QString code = oauthCode.trimmed().toLower();
         if (code == QLatin1String("authorization_pending")) {
+            m_consecutivePollFailures = 0;
             schedulePoll(m_pollIntervalMs);
             return;
         }
         if (code == QLatin1String("slow_down")) {
+            m_consecutivePollFailures = 0;
             // RFC 8628 §3.5：把间隔加上去再继续 —— 不是失败，手里那组代码照旧有效。
             m_pollIntervalMs += slowDownStepMs();
             schedulePoll(m_pollIntervalMs);

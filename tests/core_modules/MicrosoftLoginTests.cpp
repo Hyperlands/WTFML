@@ -1036,11 +1036,10 @@ void runMicrosoftLoginTests() {
                   "ZC8 重复取消是安全的，也不补发任何信号");
         }
 
-        // 6) 网络错误：连续 3 次以内退避重试，第 4 次失败
+        // 6) 断开复用连接时 Qt 可能在传输层自动重发。用完整的 503 响应精确计数应用层重试。
         {
             mock.tokenHits = 0;
-            mock.setTokenScript({QByteArray(), QByteArray(), QByteArray(), QByteArray(),
-                                 successBody("rt-never")});
+            setRepeatedTokenScript(mock, QByteArrayLiteral("{}"), 503, 5);
             AuthManager::setEndpointOverridesForTest(mock.overrides(30, 30));
             AuthManager auth;
             LoginProbe probe;
@@ -1054,6 +1053,18 @@ void runMicrosoftLoginTests() {
                   "ZC9 第四次仍失败就发 loginFailed 并说明连不上",
                   probe.failed.join(QLatin1Char(',')));
             check(!auth.loginInFlight(), "ZC9 放弃之后不再是等待状态");
+        }
+        {
+            mock.tokenHits = 0;
+            setRepeatedTokenScript(mock, oauthErrorBody("unexpected_error", "temporarily unavailable"), 400, 5);
+            AuthManager auth;
+            LoginProbe probe;
+            probe.attach(auth);
+            check(auth.loginMicrosoft(), "ZC9a 未知 OAuth 错误轮询开始");
+            waitOneRound(auth, probe);
+            check(mock.tokenHits == 4 && !auth.loginInFlight() && probe.succeeded.isEmpty() &&
+                      probe.failed.size() == 1 && probe.failed.first().contains(QStringLiteral("temporarily unavailable")),
+                  "ZC9a 未知 OAuth 错误连续出现时最多重试三次", QString::number(mock.tokenHits));
         }
 
         // 7) 登录中再调一次：只留新的一轮
