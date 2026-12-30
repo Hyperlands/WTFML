@@ -2387,6 +2387,13 @@ bool GlobalJavaSettings::downloadJavaRuntimeFrom(
     const std::atomic_bool *cancel) {
     if (cancelRequested(cancel) || majorVersion <= 0) return false;
     const QString normalized = normalizeJavaDownloadSource(source);
+    // 先验证所选来源的版本范围，避免 Linux 回退时为不支持的版本发起下载。
+    if (normalized == QLatin1String("graalvm-ce") || normalized == QLatin1String("graalvm-ee")) {
+        if (majorVersion != 17 && majorVersion != 21 && majorVersion != 25) {
+            qWarning() << "Java" << majorVersion << "is not provided by" << normalized;
+            return false;
+        }
+    }
     // Linux 版只从 Adoptium 取 x64 tar.gz：Zulu / GraalVM / Microsoft 那几档都是 Windows
     // 的 zip 包，`installZipRuntime()` 在 Linux 上不参与编译，这里退回 Adoptium。
 #ifdef Q_OS_LINUX
@@ -2396,12 +2403,8 @@ bool GlobalJavaSettings::downloadJavaRuntimeFrom(
     }
     return downloadJavaFromMojang(majorVersion, javaPathOut, progress, cancel);
 #else
-    if (normalized == QLatin1String("graalvm-ce") || normalized == QLatin1String("graalvm-ee")) {
-        if (majorVersion != 17 && majorVersion != 21 && majorVersion != 25) {
-            qWarning() << "Java" << majorVersion << "is not provided by" << normalized;
-            return false;
-        }
-    }
+    if (normalized == QLatin1String("adoptium"))
+        return downloadJavaFromMojang(majorVersion, javaPathOut, progress, cancel);
     QUrl url;
     QString checksum;
     if (normalized == QLatin1String("zulu")) {
