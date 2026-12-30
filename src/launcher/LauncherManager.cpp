@@ -31,7 +31,6 @@
 #include <QRegularExpression>
 
 #include "util/StorageAvailability.hpp"
-#include "util/ErrorReport.hpp"
 
 #include <algorithm>
 
@@ -2249,18 +2248,6 @@ void LauncherManager::discardSession(int sessionId, bool abandoned) {
     emit sessionDiscarded(sessionId);
 }
 
-namespace {
-// 保留启动诊断需要的错误标记和类别，输出正文只传给对应的游戏日志窗口。
-void logGameCategories(const QString &text, bool standardError) {
-    const QStringList categories = ErrorReport::errorCategories(text);
-    if (standardError) {
-        qWarning().noquote() << "[Game Error]" << categories.join(QLatin1Char(' '));
-    } else if (!categories.isEmpty()) {
-        qDebug().noquote() << "[Game Output]" << categories.join(QLatin1Char(' '));
-    }
-}
-}  // namespace
-
 void LauncherManager::handleReadyReadStandardOutput(int sessionId) {
     // NOTE: find() 不是 constFind() —— 解码器是会话自己的一份状态，解一段就动一次。
     const auto it = m_sessions.find(sessionId);
@@ -2275,7 +2262,7 @@ void LauncherManager::handleReadyReadStandardOutput(int sessionId) {
     const QString output = it->stdoutSecrets.push(decodeGameOutput(it->outputIsUtf8, it->stdoutDecoder,
                                             it->process->readAllStandardOutput()));
     if (!output.isEmpty()) {
-        logGameCategories(output, false);
+        qDebug().noquote() << "[Game Output]" << it->info.displayName << output;
         emit processOutput(sessionId, output);
     }
 }
@@ -2289,7 +2276,7 @@ void LauncherManager::handleReadyReadStandardError(int sessionId) {
     const QString error = it->stderrSecrets.push(decodeGameOutput(it->outputIsUtf8, it->stderrDecoder,
                                            it->process->readAllStandardError()));
     if (!error.isEmpty()) {
-        logGameCategories(error, true);
+        qWarning().noquote() << "[Game Error]" << it->info.displayName << error;
         emit processError(sessionId, error);
     }
 }
@@ -2321,7 +2308,7 @@ void LauncherManager::handleProcessFinished(int sessionId, int exitCode,
         const QString output =
             it->stdoutSecrets.push(decodeGameOutput(outputIsUtf8, it->stdoutDecoder, remainingOutput), true);
         if (!output.isEmpty()) {
-            logGameCategories(output, false);
+            qDebug() << "Remaining output:" << output;
             emit processOutput(sessionId, output);
         }
     }
@@ -2330,7 +2317,7 @@ void LauncherManager::handleProcessFinished(int sessionId, int exitCode,
         const QString error =
             it->stderrSecrets.push(decodeGameOutput(outputIsUtf8, it->stderrDecoder, remainingError), true);
         if (!error.isEmpty()) {
-            logGameCategories(error, true);
+            qDebug() << "Remaining error:" << error;
             emit processError(sessionId, error);
         }
     }

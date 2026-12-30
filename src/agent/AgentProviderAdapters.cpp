@@ -191,9 +191,10 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
                         {QStringLiteral("image_url"),
                          QJsonObject{{QStringLiteral("url"), payload}}}});
                 } else {
-                    // 读取失败时，文件名只用于本地提示，不能随占位文本外发。
-                    content += attachment.isText() ? QStringLiteral("\n\n[Text attachment unavailable]")
-                                                   : QStringLiteral("\n\n[Image attachment unavailable]");
+                    content += QStringLiteral("\n\n[%1 not sent: %2]")
+                                   .arg(attachment.isText() ? QStringLiteral("Text attachment")
+                                                            : QStringLiteral("Image attachment"),
+                                        attachment.fileName);
                 }
             }
             QJsonObject object{{QStringLiteral("role"), QStringLiteral("user")}};

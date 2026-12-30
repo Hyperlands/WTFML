@@ -12051,41 +12051,6 @@
         </message>
     </context>
     <context>
-        <name>DiagnosticExport</name>
-        <message>
-            <source>预览导出内容</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>导出完整诊断，仅供本地排障</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>取消</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>完整内容可能包含玩家名、账号标识、地址、路径和日志正文。请勿直接公开。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source> 这里只预览末尾部分。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>保存完整内容…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>分享副本只包含下方字段。请检查后再分享，保存不会上传文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>保存分享副本…</source>
-            <translation type="unfinished"></translation>
-        </message>
-    </context>
-    <context>
         <name>DirectDownloadController</name>
         <message>
             <source>清空闲置续传缓存</source>
@@ -12823,38 +12788,6 @@
         </message>
         <message>
             <source>生成时间</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>错误类别</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未识别</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>WTFML · 单次游戏会话</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>（异常终止）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>WTFML · 下载诊断日志末尾</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>WTFML · 最近一次游戏启动以来的主日志</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>WTFML · 启动器主日志末尾</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>代理类型</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13741,6 +13674,14 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>将全部游戏输出保存为文本文件（含已筛除的级别，最多 %1 行）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>导出可直接发送的报告，含启动器版本、系统、当前实例、退出码、错误行与完整日志。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>搜索日志</source>
             <translation type="unfinished"></translation>
         </message>
@@ -13762,14 +13703,6 @@
         </message>
         <message>
             <source>等待游戏输出…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>默认预览分享副本。完整日志含筛除的级别，最多 %1 行。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>默认分享错误类别、时间和退出码。完整报告可能含账号、路径和游戏输出。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23921,15 +23854,15 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选择要预览的日志。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>启动器主日志</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>下载诊断</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择要导出的日志。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24855,6 +24788,14 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>导出日志…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>反馈问题时请附上此文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>清理智能体工作区副本、过期暂存和旧报告；实例快照与智能体备份会单独询问。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -24967,15 +24908,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>预览并导出…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>启动器日志</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>反馈问题时请先检查分享副本。完整日志可能包含个人信息。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25004,14 +24937,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>每日一言</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>仅使用本地图标与缓存</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>关闭后，打开实例设置时可向 Modrinth 发送文件 SHA-1，向 CurseForge 或其镜像发送文件指纹，并联网下载图标。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -62,7 +62,6 @@ static constexpr const char kServerConsoleBehavior[] = "Launcher/ServerConsoleBe
 // 主页「每日一言」的开关（默认开）。和 ShowGameLog 同一个前缀：都是「启动器自己的一次
 // 动作要不要做」，不是某个游戏实例的属性。
 static constexpr const char kDailyQuote[] = "Launcher/DailyQuote";
-static constexpr const char kLocalInstanceIconsOnly[] = "Launcher/LocalInstanceIconsOnly";
 // 上次打开启动器的本地日期（ISO 串，主页问候判「首次 / 好久不见」用）。
 static constexpr const char kLastOpenedDate[] = "Launcher/LastOpenedDate";
 static constexpr const char kGameWindowWidth[] = "Launcher/WindowWidth";
@@ -413,12 +412,6 @@ void LauncherSettings::setServerConsoleBehavior(ServerConsoleBehavior behavior) 
     save();
 }
 
-void LauncherSettings::setLocalInstanceIconsOnly(bool enabled) {
-    if (m_localInstanceIconsOnly == enabled) return;
-    m_localInstanceIconsOnly = enabled;
-    save();
-}
-
 void LauncherSettings::setDailyQuote(bool enabled) {
     if (m_dailyQuote == enabled) {
         return;
@@ -731,7 +724,6 @@ void LauncherSettings::load() {
     // 默认值取当前成员（构造时是 true）：盘上认不出来的值给 false = 关掉那一行，
     // 方向安全 —— 关着就没有任何外发请求。
     m_dailyQuote = settings.value(kDailyQuote, m_dailyQuote).toBool();
-    m_localInstanceIconsOnly = settings.value(kLocalInstanceIconsOnly, true).toBool();
     // 认不出来的串读成无效日期 = 没记录，最坏是多说一次「欢迎」。
     m_lastOpenedDate = QDate::fromString(settings.value(kLastOpenedDate).toString(), Qt::ISODate);
     // 宽高**读回来就钳位**：这两个数会原样进游戏命令行，盘上那份不能当成可信的。
@@ -856,7 +848,6 @@ QVariantMap LauncherSettings::persistedValues() const {
     values.insert(QString::fromLatin1(kServerConsoleBehavior),
                   serverConsoleBehaviorKey(m_serverConsoleBehavior));
     values.insert(QString::fromLatin1(kDailyQuote), QVariant(m_dailyQuote));
-    values.insert(QString::fromLatin1(kLocalInstanceIconsOnly), QVariant(m_localInstanceIconsOnly));
     values.insert(QString::fromLatin1(kLastOpenedDate),
                   m_lastOpenedDate.isValid() ? m_lastOpenedDate.toString(Qt::ISODate) : QString());
     values.insert(QString::fromLatin1(kGameWindowWidth), QVariant(clampWindowWidth(m_gameWindowWidth)));

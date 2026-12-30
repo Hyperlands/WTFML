@@ -77,37 +77,6 @@ void runErrorReportTests() {
     full.crashed = false;
     full.exitCode = 0;
 
-    {
-        ErrorReport::Facts sensitive = full;
-        sensitive.instanceName = QStringLiteral("PrivatePack");
-        sensitive.accountName = QStringLiteral("LocalPlayer");
-        sensitive.instanceId = QStringLiteral("private-id");
-        sensitive.javaVersion = QStringLiteral("C:/Users/Personal/java.exe");
-        sensitive.hints = QStringList{QStringLiteral("PrivateHint")};
-        sensitive.finished = true;
-        sensitive.exitCode = -7;
-        const QString raw = QStringLiteral("OutOfMemoryError PrivatePack LocalPlayer 192.168.1.2 "
-                                           "C:/Users/Personal 12345678-1234-1234-1234-123456789abc");
-        const QString share = ErrorReport::gameShareText(sensitive, now, raw);
-        check(share.contains("OutOfMemoryError") && share.contains("-7") &&
-                  !share.contains("Private") && !share.contains("LocalPlayer") && !share.contains("192.168.") &&
-                  !share.contains("Users") && !share.contains("12345678") && !share.contains("private-id"),
-              "#521 分享报告仅含固定类别、时间和退出码", share);
-        const QString launcher = ErrorReport::logShareText(
-            ErrorReport::LogSource::Launcher, now,
-            QStringLiteral("Exit code: 987\nZipException\n=== Game Launch Started ===\n") +
-                raw + QStringLiteral("\nExit code: -42\n"));
-        check(launcher.contains("-42") && launcher.contains("OutOfMemoryError") &&
-                  !launcher.contains("Private") && !launcher.contains("987") && !launcher.contains("ZipException"),
-              "#521 主日志聚焦最近一次启动，排除无关正文", launcher);
-        const QString download = ErrorReport::logShareText(
-            ErrorReport::LogSource::Download, now,
-            QStringLiteral("proxy-application: socks5 internal.example:8080 user=alice\n") + raw);
-        check(download.contains("socks5") && !download.contains("alice") &&
-                  !download.contains("internal") && !download.contains("LocalPlayer"),
-              "#521 下载诊断仅展示代理类型", download);
-    }
-
     const QString fullHeader = ErrorReport::header(full, now);
     const QStringList fullLines = fullHeader.split(QLatin1Char('\n'));
     check(fullLines.size() == 10, "ZI1 该写的行一行不多一行不少（标题 + 9 个字段）",

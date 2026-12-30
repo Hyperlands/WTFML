@@ -972,7 +972,6 @@ set(SOURCE_FILES
     ui/AccountSkinDialog.cpp
     ui/AuthlibLoginPrompt.cpp
     ui/GameLogWindow.cpp
-    ui/DiagnosticExport.cpp
     # 运行输出共用模型：上面那一窗和 ServerConsolePage 都直接用它。
     ui/RuntimeOutputModel.cpp
     ui/MainWindowUI.cpp

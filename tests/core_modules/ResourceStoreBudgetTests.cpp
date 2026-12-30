@@ -297,10 +297,6 @@ void runResourceStoreBudgetTests() {
                              }
                          });
 
-        // 保持下载队列有空位，避免把仍在排队的请求误判为没有发出。
-        store.requestIcon(hit, /*cacheOnly=*/true);
-        pump(100);
-        check(api.matching("/icon.png").isEmpty() && !got, "#521 仅本地模式不下载缺少的图标");
         auto holds = fillControlLane();
         store.requestIcon(hit);
         pump(150);

@@ -12161,41 +12161,6 @@ Reports may not exist if the process was force-stopped or exited before generati
         </message>
     </context>
     <context>
-        <name>DiagnosticExport</name>
-        <message>
-            <source>预览导出内容</source>
-            <translation>Preview export</translation>
-        </message>
-        <message>
-            <source>导出完整诊断，仅供本地排障</source>
-            <translation>Export full diagnostics for local troubleshooting</translation>
-        </message>
-        <message>
-            <source>取消</source>
-            <translation>Cancel</translation>
-        </message>
-        <message>
-            <source>完整内容可能包含玩家名、账号标识、地址、路径和日志正文。请勿直接公开。</source>
-            <translation>Full diagnostics may include player names, account IDs, addresses, paths, and log text. Keep this file private.</translation>
-        </message>
-        <message>
-            <source> 这里只预览末尾部分。</source>
-            <translation> Only the end is shown here.</translation>
-        </message>
-        <message>
-            <source>保存完整内容…</source>
-            <translation>Save full details…</translation>
-        </message>
-        <message>
-            <source>分享副本只包含下方字段。请检查后再分享，保存不会上传文件。</source>
-            <translation>The share copy contains only the fields below. Review them before sharing. Saving does not upload the file.</translation>
-        </message>
-        <message>
-            <source>保存分享副本…</source>
-            <translation>Save share copy…</translation>
-        </message>
-    </context>
-    <context>
         <name>DirectDownloadController</name>
         <message>
             <source>清空闲置续传缓存</source>
@@ -12946,38 +12911,6 @@ Instance is ready; preset partially applied:
         <message>
             <source>生成时间</source>
             <translation>Generated</translation>
-        </message>
-        <message>
-            <source>错误类别</source>
-            <translation>Error categories</translation>
-        </message>
-        <message>
-            <source>未识别</source>
-            <translation>Unknown</translation>
-        </message>
-        <message>
-            <source>WTFML · 单次游戏会话</source>
-            <translation>WTFML · One game session</translation>
-        </message>
-        <message>
-            <source>（异常终止）</source>
-            <translation> (abnormal exit)</translation>
-        </message>
-        <message>
-            <source>WTFML · 下载诊断日志末尾</source>
-            <translation>WTFML · End of download diagnostics</translation>
-        </message>
-        <message>
-            <source>WTFML · 最近一次游戏启动以来的主日志</source>
-            <translation>WTFML · Launcher log since the latest game launch</translation>
-        </message>
-        <message>
-            <source>WTFML · 启动器主日志末尾</source>
-            <translation>WTFML · End of launcher log</translation>
-        </message>
-        <message>
-            <source>代理类型</source>
-            <translation>Proxy type</translation>
         </message>
         <message>
             <source>启动器版本</source>
@@ -13884,6 +13817,14 @@ Files already moved can be restored from the Recycle Bin.</translation>
             <translation>Export error report…</translation>
         </message>
         <message>
+            <source>将全部游戏输出保存为文本文件（含已筛除的级别，最多 %1 行）。</source>
+            <translation>Save all game output to a text file (including hidden log levels, up to %1 lines).</translation>
+        </message>
+        <message>
+            <source>导出可直接发送的报告，含启动器版本、系统、当前实例、退出码、错误行与完整日志。</source>
+            <translation>Save a shareable report with the launcher version, system info, instance, exit code, error lines, and full log.</translation>
+        </message>
+        <message>
             <source>搜索日志</source>
             <translation>Search logs…</translation>
         </message>
@@ -13906,14 +13847,6 @@ Files already moved can be restored from the Recycle Bin.</translation>
         <message>
             <source>等待游戏输出…</source>
             <translation>Waiting for game output…</translation>
-        </message>
-        <message>
-            <source>默认预览分享副本。完整日志含筛除的级别，最多 %1 行。</source>
-            <translation>Preview a share copy by default. The full log includes filtered levels, up to %1 lines.</translation>
-        </message>
-        <message>
-            <source>默认分享错误类别、时间和退出码。完整报告可能含账号、路径和游戏输出。</source>
-            <translation>The default copy lists error categories, timestamps, and the exit code. Full reports may include accounts, paths, and game output.</translation>
         </message>
         <message>
             <source>当前筛选无日志。勾选要查看的日志级别。</source>
@@ -24385,16 +24318,16 @@ Path: %5</translation>
             <translation>Couldn't export</translation>
         </message>
         <message>
-            <source>选择要预览的日志。</source>
-            <translation>Choose a log to preview.</translation>
-        </message>
-        <message>
             <source>启动器主日志</source>
             <translation>Launcher log</translation>
         </message>
         <message>
             <source>下载诊断</source>
             <translation>Download diagnostics</translation>
+        </message>
+        <message>
+            <source>选择要导出的日志。</source>
+            <translation>Choose the log to export.</translation>
         </message>
         <message>
             <source>无法读取日志</source>
@@ -25348,6 +25281,14 @@ Exit details: %4
             <translation>Theme</translation>
         </message>
         <message>
+            <source>导出日志…</source>
+            <translation>Export log…</translation>
+        </message>
+        <message>
+            <source>反馈问题时请附上此文件。</source>
+            <translation>Attach this file when you report a problem.</translation>
+        </message>
+        <message>
             <source>清理智能体工作区副本、过期暂存和旧报告；实例快照与智能体备份会单独询问。</source>
             <translation>Clears Agent workspace copies, expired temp files and old reports; instance snapshots and Agent backups are asked about separately.</translation>
         </message>
@@ -25460,16 +25401,8 @@ Exit details: %4
             <translation>Log colors</translation>
         </message>
         <message>
-            <source>预览并导出…</source>
-            <translation>Preview and export…</translation>
-        </message>
-        <message>
             <source>启动器日志</source>
             <translation>Launcher log</translation>
-        </message>
-        <message>
-            <source>反馈问题时请先检查分享副本。完整日志可能包含个人信息。</source>
-            <translation>Review the share copy before reporting an issue. Full logs may contain personal information.</translation>
         </message>
         <message>
             <source>清理缓存…</source>
@@ -25498,14 +25431,6 @@ Exit details: %4
         <message>
             <source>每日一言</source>
             <translation>Daily quote</translation>
-        </message>
-        <message>
-            <source>仅使用本地图标与缓存</source>
-            <translation>Use only local and cached icons</translation>
-        </message>
-        <message>
-            <source>关闭后，打开实例设置时可向 Modrinth 发送文件 SHA-1，向 CurseForge 或其镜像发送文件指纹，并联网下载图标。</source>
-            <translation>When off, opening instance settings may send file SHA-1 hashes to Modrinth and file fingerprints to CurseForge or its mirror, and download icons.</translation>
         </message>
         <message>
             <source>主页快速启动</source>

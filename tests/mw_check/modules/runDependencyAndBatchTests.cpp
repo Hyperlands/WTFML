@@ -20,8 +20,6 @@ void runDependencyAndBatchTests() {
     check(api.start(), "T31.0 假接口服务器起来了");
 
     QSettings sandbox;
-    const QString iconsKey = QStringLiteral("Launcher/LocalInstanceIconsOnly");
-    const QVariant iconsBefore = sandbox.value(iconsKey);
     const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
     const QVariant currentBefore = sandbox.value(QStringLiteral("Launcher/CurrentFolder"));
     const QVariant sourceBefore = sandbox.value(QStringLiteral("Download/Source"));
@@ -30,8 +28,6 @@ void runDependencyAndBatchTests() {
     const QVariant autoIntoBefore = sandbox.value(kAutoIntoKey);
     const QVariant warnBefore = sandbox.value(kWarnKey);
     const auto restoreSettings = [&] {
-        if (iconsBefore.isValid()) sandbox.setValue(iconsKey, iconsBefore);
-        else sandbox.remove(iconsKey);
         sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
         sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
         sandbox.setValue(QStringLiteral("Download/Source"), sourceBefore);
@@ -48,8 +44,6 @@ void runDependencyAndBatchTests() {
                      LauncherSettings::downloadSourceKey(DownloadSource::Official));
     sandbox.setValue(QStringLiteral("Launcher/ModrinthApiBase"), api.modrinthBase());
     sandbox.setValue(QStringLiteral("Launcher/CurseForgeApiBase"), api.curseForgeBase());
-    // 从实例进入依赖详情需要已知的项目身份，仅在本机模拟接口上启用识别。
-    sandbox.setValue(iconsKey, false);
     // 两个开关都**清掉**：这一节第一趟要的就是"从没配过的用户"看到的那一档
     // （「缺失前置提醒」默认**开着**，见 verify 的 I5；这里的第二趟再手动关掉它）。
     sandbox.remove(kAutoIntoKey);

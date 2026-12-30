@@ -121,7 +121,7 @@ private:
     void startInstanceFileIconLookup();
 
     /// 后台那一趟回来了。见 .cpp 里那一段。
-    void onInstanceIconLookupFinished(const InstanceIconLookup::Result &result, bool cacheOnly);
+    void onInstanceIconLookupFinished(const InstanceIconLookup::Result &result);
 
     /// 把**现在知道的**那些图标摆到正开着的那一页上（没开着就什么都不做）。
     /// 「图标到手」和「新开了一页」两条路都走它 —— 两处各摆一遍的话，两边的判据迟早漂开。

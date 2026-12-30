@@ -47,8 +47,6 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 | `InstanceFilesPage::directoryThumbnail`（存档卡片） | 存档目录内的 `icon.png` | 1024 / 1 MP |
 | `InstanceSettingsLifecycle`（截图缩略图） | `screenshots/` 目录内的截图 | 16384 / 64 MP |
 
-打开实例设置时，自动识别默认只读取包内图标和已有缓存，过期图标也不联网核对。关闭「仅使用本地图标与缓存」后，未命中的文件可按 SHA-1 向 Modrinth 查询，再按文件指纹向 CurseForge 或配置的镜像查询。
-
 ---
 
 ## 3. 基础执行与归档安全
@@ -84,7 +82,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 - 逐次确认：配置文件、完整文件名清单、其他文本、全局实例完整列表；没有会话级目录放行。
 - 硬阻断：凭据文件、凭据存储、二进制内容。
 - 严格模式把自动读取类别改为逐次确认，硬阻断不变。
-- 严格模式的首条消息默认不附实例概况。通过实例菜单预览并加入输入框的字段作为用户草稿发送。无法读取的附件只留类型与不可用状态，文件名仅在本机提示。
+- 严格模式的首条消息默认不附实例概况。通过实例菜单预览并加入输入框的字段作为用户草稿发送。
 - `AgentRedaction` 当前方案：键名按 `_`、`-`、`.` 和小写/数字后接大写切词根；命中 `password/passwd/pwd/secret/token/credential(s)/cookie/csrf/session/apikey` 或相邻 `api/key`、`private/key`、`access/key` 时遮值；值少于 6 字符不遮；固定形态覆盖 Bearer、`sk-`、JWT、`AKIA…`、PEM 私钥块。完整说明见 [AGENT.md](AGENT.md) §5.6.2.1。
 - 凭据文件名按 dotenv 家族（`.env`、`*.env`、`*.env.*`）、证书后缀（`pem/key/p12/pfx/jks`）和 `credential`/`secret`/`token`/`apikey`/`api_key`/`api-key` 词根判定；不命中的文件名进入普通文本审批。
 

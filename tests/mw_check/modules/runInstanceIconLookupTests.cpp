@@ -1,23 +1,6 @@
 #include "Support.hpp"
-#include "settings/LauncherSettings.hpp"
 
 void runInstanceIconLookupTests() {
-    {
-        QSettings storage;
-        const QString key = QStringLiteral("Launcher/LocalInstanceIconsOnly");
-        const QVariant previous = storage.value(key);
-        storage.remove(key);
-        storage.sync();
-        LauncherSettings settings;
-        check(settings.localInstanceIconsOnly(), "#521 首次打开实例设置只使用本地图标和缓存");
-        settings.setLocalInstanceIconsOnly(false);
-        check(!LauncherSettings().localInstanceIconsOnly(), "#521 用户允许联网后保存选择");
-        settings.setLocalInstanceIconsOnly(true);
-        check(LauncherSettings().localInstanceIconsOnly(), "#521 切回仅本地模式后保存选择");
-        if (previous.isValid()) storage.setValue(key, previous);
-        else storage.remove(key);
-        storage.sync();
-    }
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
     check(root.isValid(), "T22.0 临时数据根目录建出来了");

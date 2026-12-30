@@ -23,7 +23,6 @@
  */
 
 #include "MainWindow.hpp"
-#include "DiagnosticExport.hpp"
 
 #include "TextMarks.hpp"
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
@@ -180,7 +179,7 @@ void MainWindow::exportLauncherLog() {
     bool download = false;
     if (!DownloadDiag::logFilePath().isEmpty()) {
         const int choice = InlineMessage::ask(m_ui->overlay(), MessageKind::Question, tr("导出日志"),
-            tr("选择要预览的日志。"), {tr("启动器主日志"), tr("下载诊断"), tr("取消")}, 0);
+            tr("选择要导出的日志。"), {tr("启动器主日志"), tr("下载诊断"), tr("取消")}, 0);
         if (choice != 0 && choice != 1) return;
         download = choice == 1;
     }
@@ -190,24 +189,8 @@ void MainWindow::exportLauncherLog() {
         InlineMessage::warning(m_ui->overlay(), tr("无法读取日志"), tr("当前没有可导出的日志。"));
         return;
     }
-
-    // 主日志可能很大。预览只读末尾，选择完整导出才从头复制，固定长度避免混入预览后的新记录。
-    const qint64 size = file.size();
-    constexpr qint64 kTailBytes = 2 * 1024 * 1024;
-    if (!file.seek(qMax<qint64>(0, size - kTailBytes))) {
-        InlineMessage::warning(m_ui->overlay(), tr("无法读取日志"), file.errorString());
-        return;
-    }
-    const QString tail = QString::fromUtf8(file.read(qMin(size, kTailBytes)));
-    const QDateTime now = QDateTime::currentDateTime();
-    const auto kind = download ? ErrorReport::LogSource::Download : ErrorReport::LogSource::Launcher;
-    const QString share = ErrorReport::logShareText(kind, now, tail);
-    const auto choice = DiagnosticExport::preview(this, share, tail);
-    if (choice == DiagnosticExport::Choice::Cancel) return;
-    const bool full = choice == DiagnosticExport::Choice::Full;
-    const QString name = full ? (download ? QStringLiteral("WTFML-download-local.log")
-                                          : QStringLiteral("WTFML-launcher-local.log"))
-                              : ErrorReport::shareFileName(now);
+    const QString name = download ? QStringLiteral("WTFML-download.log")
+                                  : QStringLiteral("WTFML-launcher.log");
     const QString path = QFileDialog::getSaveFileName(this, tr("导出日志"),
         QDir(exportDefaultDirectory()).filePath(name), tr("文本文件 (*.log *.txt);;所有文件 (*)"));
     if (path.isEmpty()) return;
@@ -216,24 +199,20 @@ void MainWindow::exportLauncherLog() {
         return;
     }
     QString error;
-    if (!full) {
-        error = writeExportFile(path, share);
+    QSaveFile copy(path);
+    if (!file.seek(0) || !copy.open(QIODevice::WriteOnly)) {
+        error = tr("无法打开日志或目标文件。");
     } else {
-        QSaveFile copy(path);
-        if (!file.seek(0) || !copy.open(QIODevice::WriteOnly)) {
-            error = tr("无法打开日志或目标文件。");
-        } else {
-            qint64 remaining = size;
-            while (remaining > 0) {
-                const QByteArray bytes = file.read(qMin<qint64>(remaining, 65536));
-                if (bytes.isEmpty() || copy.write(bytes) != bytes.size()) {
-                    error = tr("无法完整复制日志。");
-                    break;
-                }
-                remaining -= bytes.size();
+        qint64 remaining = file.size();
+        while (remaining > 0) {
+            const QByteArray bytes = file.read(qMin<qint64>(remaining, 65536));
+            if (bytes.isEmpty() || copy.write(bytes) != bytes.size()) {
+                error = tr("无法完整复制日志。");
+                break;
             }
-            if (error.isEmpty() && !copy.commit()) error = copy.errorString();
+            remaining -= bytes.size();
         }
+        if (error.isEmpty() && !copy.commit()) error = copy.errorString();
     }
     if (!error.isEmpty()) InlineMessage::warning(m_ui->overlay(), tr("导出失败"), error);
 }
@@ -253,25 +232,21 @@ void MainWindow::exportGameLog(int sessionId) {
     const QString instanceName = window->instanceName();
     const QString logText = window->allLogText();
     QPointer<GameLogWindow> windowGuard(window);
-    const auto saved = m_gameSessionController->logFacts(sessionId);
-    ErrorReport::Facts facts;
-    if (saved.startedAtMs > 0) facts.startedAt = QDateTime::fromMSecsSinceEpoch(saved.startedAtMs);
-    facts.finished = saved.finished;
-    facts.crashed = saved.crashed;
-    facts.exitCode = saved.exitCode;
-    const QString share = ErrorReport::gameShareText(facts, now, logText);
-    const auto choice = DiagnosticExport::preview(window, share, logText);
-    if (choice == DiagnosticExport::Choice::Cancel || !windowGuard) return;
-    const bool full = choice == DiagnosticExport::Choice::Full;
-    const QString suggested = QDir(exportDefaultDirectory()).filePath(
-        full ? ErrorReport::suggestedLogFileName(instanceName, now) : ErrorReport::shareFileName(now));
+    const QString suggested =
+        QDir(exportDefaultDirectory())
+            .filePath(ErrorReport::suggestedLogFileName(instanceName, now));
+    // 保存框**挂在那个日志窗上**（不是主窗）：它是用户刚点过的那扇窗，弹出来的框该压着它，
+    // 而不是被它盖住（日志窗没有父窗，是独立的顶层窗口，见它的文件头）。
+    // NOTE: 不用 `DontUseNativeDialog` —— 这一颗是**导出到哪儿**，要的是那个熟悉的
+    // Windows 框（四处 QFileDialog 里另外那几处也是这么留的，见 setupConnections 里
+    // 那一段说明）。
     const QString path = QFileDialog::getSaveFileName(
         window, tr("导出日志"), suggested,
         tr("文本文件 (*.log *.txt);;所有文件 (*)"));
     if (path.isEmpty()) {
         return;  // 用户取消
     }
-    const QString writeError = writeExportFile(path, full ? logText : share);
+    const QString writeError = writeExportFile(path, logText);
     if (!writeError.isEmpty()) {
         appendLog(tr("导出日志失败：%1").arg(writeError));
         // 错误要弹窗（这一条是产品的硬约束）—— 弹的是启动器那一层，日志窗这时还在旁边
@@ -328,13 +303,9 @@ void MainWindow::exportGameErrorReport(int sessionId) {
     facts.errorTruncated = droppedErrors > 0;
     facts.logTruncated = droppedAll > 0;
 
-    const QString share = ErrorReport::gameShareText(facts, now, errors + QLatin1Char('\n') + log);
-    const QString report = ErrorReport::text(facts, now, errors, log);
-    const auto choice = DiagnosticExport::preview(window, share, report);
-    if (choice == DiagnosticExport::Choice::Cancel || !windowGuard) return;
-    const bool full = choice == DiagnosticExport::Choice::Full;
-    const QString suggested = QDir(exportDefaultDirectory()).filePath(
-        full ? ErrorReport::suggestedFileName(facts.instanceName, now) : ErrorReport::shareFileName(now));
+    const QString suggested =
+        QDir(exportDefaultDirectory())
+            .filePath(ErrorReport::suggestedFileName(window->instanceName(), now));
     const QString path = QFileDialog::getSaveFileName(
         window, tr("导出错误报告"), suggested,
         tr("文本文件 (*.txt);;所有文件 (*)"));
@@ -342,7 +313,7 @@ void MainWindow::exportGameErrorReport(int sessionId) {
         return;
     }
     const QString writeError =
-        writeExportFile(path, full ? report : share);
+        writeExportFile(path, ErrorReport::text(facts, now, errors, log));
     if (!writeError.isEmpty()) {
         appendLog(tr("导出错误报告失败：%1").arg(writeError));
         InlineMessage::warning(m_ui->overlay(), tr("导出失败"),

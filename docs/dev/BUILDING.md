@@ -141,7 +141,7 @@ Windows 系统 DLL。
 
 | 什么 | 在哪 |
 | --- | --- |
-| 日志 | `<exe 目录>/WTFML/logs/wtfml.log`，**每次启动重写**；上一份轮转为 `wtfml-*.log`，下载明细 `wtfml-download.log` |
+| 日志 | `<exe 目录>/WTFML/logs/wtfml.log`，每次启动时轮转，保留最近 10 份旧档（`wtfml-*.log`）；下载明细 `wtfml-download.log` |
 | 启动器状态、账户表 | `HKCU\Software\WTFML`（令牌是 DPAPI 加密后落盘的） |
 | 下载的 Java / 皮肤缓存 | `<exe 目录>/WTFML/java/<主版本>/`、`<exe 目录>/WTFML/skins/` |
 | 任务账本 / 下载恢复 / 批次回执 | `<exe 目录>/WTFML/wtfml.tasks`、`wtfml.download-recovery`、`download-batches/` |

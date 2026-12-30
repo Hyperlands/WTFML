@@ -62,7 +62,6 @@ schematic-block-counts | ChromeDialog#schematicDetailsDialog | 原理图·方块
 preset-reasons | ChromeDialog#presetCompatibilityDetails | 实例预设·兼容性详情
 world-settings | WorldSettingsPage | 存档设置
 game-log | GameLogWindow | 游戏日志窗
-diagnostic-export-* | QDialog#diagnosticExportPreview | 诊断导出·分享副本与完整内容
 instance-update-wizard-* | InstanceUpdateWizard | 更新向导各步
 theme-advanced | ThemeAdvancedEditor | 个性化·高级编辑
 resource-pack-page | ResourcePackPage | 资源包页

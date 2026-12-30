@@ -85,13 +85,6 @@ QString sectionDivider(const QString &title);
  */
 QString text(const Facts &facts, const QDateTime &now, const QString &errors, const QString &log);
 
-/// 分享副本只拼固定字段和分类，日志、提示、路径和账号等自由文本都不写入。
-QStringList errorCategories(const QString &log);
-QString gameShareText(const Facts &facts, const QDateTime &now, const QString &log);
-enum class LogSource { Launcher, Download };
-QString logShareText(LogSource source, const QDateTime &now, const QString &tail);
-QString shareFileName(const QDateTime &now);
-
 /// NOTE: 实例名里可能有文件名不允许的字符（冒号、斜杠…），这里**换成下划线**：
 /// 存不下的时候用户的感受是"导出失败了"，而原因只是一个名字里有冒号。
 QString suggestedFileName(const QString &instanceName, const QDateTime &now);

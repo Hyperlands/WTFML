@@ -16,7 +16,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `logs/wtfml.log` | 启动器本次启动日志，保留游戏错误类别和退出码。原文件可能含个人路径等信息，公开反馈时用设置页生成的分享副本 |
+| `logs/wtfml.log` | 启动器本次启动日志，每次启动时轮转，保留最近 10 份旧档 |
 | `logs/wtfml-YYYYMMDD-HHmmss.log` | 上一次启动日志轮转存档，保留最近 10 份 |
 | `logs/wtfml-download.log` | 下载诊断明细（`WTFML_DIAG_DOWNLOAD` 构建或 `WTFML_DOWNLOAD_DEBUG=1` 时启用，每次启动截断） |
 | `java/<主版本>/` | 启动器下载或管理的 Java 运行时 |

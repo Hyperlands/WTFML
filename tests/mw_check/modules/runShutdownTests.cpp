@@ -114,14 +114,10 @@ void runShutdownTests() {
           "T43.0 第二台假接口（只 listen、一个字节都不发）也起来了");
 
     QSettings sandbox;
-    const QString iconsKey = QStringLiteral("Launcher/LocalInstanceIconsOnly");
-    const QVariant iconsBefore = sandbox.value(iconsKey);
     const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
     const QVariant currentBefore = sandbox.value(QStringLiteral("Launcher/CurrentFolder"));
     const QVariant modrinthBefore = sandbox.value(QStringLiteral("Launcher/ModrinthApiBase"));
     const auto restoreSettings = [&] {
-        if (iconsBefore.isValid()) sandbox.setValue(iconsKey, iconsBefore);
-        else sandbox.remove(iconsKey);
         sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
         sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
         sandbox.setValue(QStringLiteral("Launcher/ModrinthApiBase"), modrinthBefore);
@@ -134,8 +130,6 @@ void runShutdownTests() {
     sandbox.setValue(QStringLiteral("Launcher/Folders"), QStringList({root.path()}));
     sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), root.path());
     sandbox.setValue(QStringLiteral("Launcher/ModrinthApiBase"), api.base());
-    // T43.3 要让识别请求停在本机假接口上，再验证关窗时等待后台线程。
-    sandbox.setValue(iconsKey, false);
     sandbox.sync();
     AppPaths::setMinecraftDir(root.path());
 

@@ -14,17 +14,12 @@ void runInstanceFileResourceTests() {
     check(api.start(), "T24.0 假接口服务器起来了");
 
     QSettings sandbox;
-    const QString iconsKey = QStringLiteral("Launcher/LocalInstanceIconsOnly");
-    const QVariant iconsBefore = sandbox.value(iconsKey);
-    sandbox.remove(iconsKey);
     const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
     const QVariant currentBefore = sandbox.value(QStringLiteral("Launcher/CurrentFolder"));
     const QVariant sourceBefore = sandbox.value(QStringLiteral("Download/Source"));
     const QVariant modrinthBefore = sandbox.value(QStringLiteral("Launcher/ModrinthApiBase"));
     const QVariant curseForgeBefore = sandbox.value(QStringLiteral("Launcher/CurseForgeApiBase"));
     const auto restoreSettings = [&] {
-        if (iconsBefore.isValid()) sandbox.setValue(iconsKey, iconsBefore);
-        else sandbox.remove(iconsKey);
         sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
         sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
         sandbox.setValue(QStringLiteral("Download/Source"), sourceBefore);
@@ -331,21 +326,6 @@ void runInstanceFileResourceTests() {
                 }
             }
         };
-
-        // 同一批文件先按默认设置打开，再由用户显式允许识别。只有第二次能访问假接口。
-        auto *localOnly = w.ui() ? w.ui()->getLocalInstanceIconsCheck() : nullptr;
-        check(localOnly && localOnly->isChecked(), "#521 新设置默认只使用本地图标与缓存");
-        if (localOnly && overlay) {
-            QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
-                                      Q_ARG(QString, idV));
-            const bool queried = pumpUntil([&] { return !api.requests.isEmpty(); }, 650);
-            check(overlay->pageOpen() && !queried, "#521 首次打开实例设置未向资源平台查询");
-            if (auto *back = overlay->findChild<QPushButton *>(OverlayHost::overlayBackButtonName()))
-                back->click();
-            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-            localOnly->setChecked(false);
-            check(!LauncherSettings().localInstanceIconsOnly(), "#521 允许联网识别后再查询这批资源");
-        }
 
         QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
                                   Q_ARG(QString, idV));

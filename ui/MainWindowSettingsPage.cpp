@@ -481,12 +481,12 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
                                        "在 Java 命令前插入。含空格的路径要加双引号，留空表示不包装。"));
 
     SettingsGroup *data = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动器数据"));
-    exportLauncherLogButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "预览并导出…"), form);
+    exportLauncherLogButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "导出日志…"), form);
     exportLauncherLogButton->setObjectName(QStringLiteral("exportLauncherLogButton"));
     Theme::markButton(exportLauncherLogButton, Theme::ButtonKind::Accent);
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "启动器日志"), exportLauncherLogButton,
            Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage",
-               "反馈问题时请先检查分享副本。完整日志可能包含个人信息。"));
+               "反馈问题时请附上此文件。"));
     clearLauncherCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清除缓存…"), form);
     clearLauncherCacheButton->setObjectName(QStringLiteral("clearLauncherCacheButton"));
     Theme::markButton(clearLauncherCacheButton, Theme::ButtonKind::Accent);
@@ -749,15 +749,6 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
                                                                         "ZenQuotes（zenquotes.io）获取一句，"
                                                                         "不附带个人信息；关闭后不发起请求。"));
         dailyQuoteCheck = quote;
-    }
-    {
-        const QString label = QCoreApplication::translate("MainWindowSettingsPage", "仅使用本地图标与缓存");
-        localInstanceIconsCheck = new QCheckBox(label, form);
-        localInstanceIconsCheck->setObjectName(QStringLiteral("localInstanceIconsCheck"));
-        localInstanceIconsCheck->setChecked(true);
-        addSwitch(look, localInstanceIconsCheck, label,
-                  QCoreApplication::translate("MainWindowSettingsPage",
-                      "关闭后，打开实例设置时可向 Modrinth 发送文件 SHA-1，向 CurseForge 或其镜像发送文件指纹，并联网下载图标。"));
     }
 
     // NOTE: 「版本名格式」那一组（自定义名 / 版本名 / 加载器名 / 加载器版本四个开关）在

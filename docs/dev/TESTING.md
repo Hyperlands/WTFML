@@ -270,7 +270,7 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 ### 表面巡检（sweep）
 
-`wtfml.surface-sweep`（`tests/ui_check/modules/UiSurfaceSweepCheck.cpp`，判据在 `SurfaceScan.hpp`）逐个打开登记的界面，检查仍使用 Qt 默认样式的控件。诊断导出会在同一窗口依次检查默认分享副本和主动选择的完整内容。它现在是守卫：计入的残留不为 0 就退出码 1，输出逐条点名表面键、类别、控件类名和 objectName。
+`wtfml.surface-sweep`（`tests/ui_check/modules/UiSurfaceSweepCheck.cpp`，判据在 `SurfaceScan.hpp`）逐个打开登记的界面，检查仍使用 Qt 默认样式的控件。它现在是守卫：计入的残留不为 0 就退出码 1，输出逐条点名表面键、类别、控件类名和 objectName。
 
 例外不另开白名单文件，只写在 `SurfaceScan.hpp` 的 `checkBoxException()`：键是控件 objectName，值是一句理由，扫到记 `exempt`、不计数。加例外等于承认这里就要原生样子，人看过再写。
 

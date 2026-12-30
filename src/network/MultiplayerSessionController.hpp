@@ -27,7 +27,7 @@
  * | Reconnecting                  | reconnectNow；房主 closeRoom，房客 leaveRoom |
  * | Error                         | retry resetToIdle installCore importCore，也可以直接重新建房或加入 |
  * | Ended                         | resetToIdle installCore importCore，也可以直接重新建房或加入 |
- * checkCoreStatus probeNetwork diagnosticsSummary exportLogs 任何状态都能用。
+ * checkCoreStatus probeNetwork diagnosticsSummary diagnosticDetails writeDiagnosticLog 任何状态都能用。
  */
 #pragma once
 
@@ -163,8 +163,10 @@ public:
     /// 房客切换局域网广播名称时立即生效。
     void setBroadcastWorldName(bool enabled);
 
-    /// 分享和复制只输出当前会话的时间、状态、错误类别和计数。
+    /// 诊断摘要：时间范围、状态、角色、错误类别、引擎版本、端口、计数、地址和成员 NAT，遮盖
+    /// 邀请码与公网 IPv4，供「复制摘要」。
     QString diagnosticsSummary() const;
+    /// 诊断摘要加上本房间日志，遮盖邀请码与公网 IPv4，供导出日志。
     QString diagnosticDetails() const;
     static bool writeDiagnosticLog(const QString &path, const QString &snapshot, QString *problem = nullptr);
 

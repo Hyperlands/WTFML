@@ -87,7 +87,7 @@
 
 Linux 日志位于 `~/.local/share/WTFML/logs/wtfml.log`。
 
-Windows 上，`WTFML/logs/wtfml.log` 在启动器旁边，每次启动时轮转，保留最近 10 份旧档。主日志记录游戏错误类别和退出码，也可能包含实例名、路径和地址。完整游戏输出可在实例的 `logs/` 和游戏日志窗口查看。
+Windows 上，`WTFML/logs/wtfml.log` 在启动器旁边，每次启动时轮转，保留最近 10 份旧档。游戏自己的日志在实例的 `logs/` 中。
 
 **旧备份和缓存怎么清理**
 
@@ -107,7 +107,7 @@ Windows 上，`%LOCALAPPDATA%\WTFML\agent` 独立于游戏文件夹。会话菜�
 
 ## <img src="assets/readme/h-contributing.svg" alt="参与开发" height="40">
 
-欢迎提 Issue 和 PR。反馈问题时，打开设置中的「启动器数据 → 启动器日志 → 预览并导出」，检查分享副本后再附到 Issue。游戏日志窗口和崩溃报告也提供分享副本。完整日志可能含个人信息，请留在本机排障。
+欢迎提 Issue 和 PR。反馈问题时，请在设置的「启动器数据 → 启动器日志」中导出日志，附到 Issue 中。游戏崩溃时，请一并附上崩溃报告中导出的错误报告。
 
 - 构建、运行与目录结构：[docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - 测试怎么跑：[docs/dev/TESTING.md](docs/dev/TESTING.md)

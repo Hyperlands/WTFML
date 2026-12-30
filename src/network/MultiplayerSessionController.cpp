@@ -1141,37 +1141,34 @@ void MultiplayerSessionController::probeNetwork() {
 }
 
 QString MultiplayerSessionController::diagnosticsSummary() const {
-    const auto snapshot = m_manager->snapshot();
+    const NetworkSnapshot snapshot = m_manager->snapshot();
     const QString scope = m_logStartedAt.isValid()
                               ? tr("单个房间，从 %1 至 %2")
                                     .arg(m_logStartedAt.toString(Qt::ISODate),
                                          QDateTime::currentDateTimeUtc().toString(Qt::ISODate))
                               : tr("未进入房间，生成于 %1").arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    return QStringLiteral("WTFML · %1\nstate=%2 role=%3 error=%4\nmembers=%5 p2p=%6 relay=%7 nodes=%8\n")
-        .arg(scope, SessionStateMachine::stateKey(state()), roleKey(m_room.role),
-             SessionStateMachine::errorKey(m_error.code))
-        .arg(m_members.size()).arg(snapshot.p2pPeers).arg(snapshot.relayActive ? 1 : 0).arg(snapshot.peers.size());
-}
-
-QString MultiplayerSessionController::diagnosticDetails() const {
-    const NetworkSnapshot snapshot = m_manager->snapshot();
     QString summary;
-    summary += QStringLiteral("state=%1 role=%2 engine=easytier version=%3\n")
-                   .arg(SessionStateMachine::stateKey(state()), roleKey(m_room.role), checkCoreStatus().version);
-    summary += QStringLiteral("gamePort=%1 members=%2 p2p=%3 relay=%4\n")
+    summary += QStringLiteral("WTFML · %1\n").arg(scope);
+    summary += QStringLiteral("state=%1 role=%2 error=%3 engine=easytier version=%4\n")
+                   .arg(SessionStateMachine::stateKey(state()), roleKey(m_room.role),
+                        SessionStateMachine::errorKey(m_error.code), checkCoreStatus().version);
+    summary += QStringLiteral("gamePort=%1 members=%2 p2p=%3 relay=%4 nodes=%5\n")
                    .arg(m_room.gamePort)
                    .arg(m_members.size())
                    .arg(snapshot.p2pPeers)
-                   .arg(snapshot.relayActive ? QStringLiteral("yes") : QStringLiteral("no"));
-    // 节点表行数（不含本机）：0 表示一个发现节点都没连上。
-    summary += QStringLiteral("nodes=%1\n").arg(snapshot.peers.size());
+                   .arg(snapshot.relayActive ? QStringLiteral("yes") : QStringLiteral("no"))
+                   .arg(snapshot.peers.size());
     summary += QStringLiteral("address=%1\n").arg(m_room.localAddress);
     for (const MemberInfo &member : m_members) {
         if (!member.natType.isEmpty()) {
             summary += QStringLiteral("nat=%1(%2)\n").arg(member.virtualIp, member.natType);
         }
     }
-    return masked(summary + QStringLiteral("\n--- log ---\n") + m_log.join(QLatin1Char('\n')));
+    return masked(summary);
+}
+
+QString MultiplayerSessionController::diagnosticDetails() const {
+    return masked(diagnosticsSummary() + QStringLiteral("\n--- log ---\n") + m_log.join(QLatin1Char('\n')));
 }
 
 void MultiplayerSessionController::appendLog(const QString &line) {

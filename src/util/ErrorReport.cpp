@@ -9,7 +9,6 @@
 #include "SecretRedactor.hpp"
 
 #include <QStringList>
-#include <QRegularExpression>
 #include <QSysInfo>
 
 namespace {
@@ -49,85 +48,6 @@ int lineCountOf(const QString &text) {
 }  // namespace
 
 namespace ErrorReport {
-
-QStringList errorCategories(const QString &log) {
-    QStringList result;
-    // 只返回常量。异常名之后经常跟着文件名、玩家名或地址。
-    for (const char *category : {"OutOfMemoryError", "UnsupportedClassVersionError",
-                                 "ClassNotFoundException", "NoClassDefFoundError", "UnsatisfiedLinkError",
-                                 "AccessDeniedException", "FileNotFoundException", "ZipException",
-                                 "UnknownHostException", "ConnectException", "SocketTimeoutException",
-                                 "SSLHandshakeException", "EXCEPTION_ACCESS_VIOLATION"}) {
-        if (log.contains(QLatin1String(category))) result.append(QString::fromLatin1(category));
-    }
-    if (result.isEmpty() && log.contains(QLatin1String("[Game Error]"))) {
-        result.append(QStringLiteral("Game Error"));
-    }
-    return result;
-}
-
-namespace {
-QString shareSummary(const QString &scope, const QDateTime &now, const QString &log) {
-    const QStringList categories = errorCategories(log);
-    return QStringList{
-        scope,
-        field(QCoreApplication::translate("ErrorReport", "生成时间"), now.toString(Qt::ISODate)),
-        field(QCoreApplication::translate("ErrorReport", "错误类别"),
-              categories.isEmpty() ? QCoreApplication::translate("ErrorReport", "未识别")
-                                   : categories.join(QStringLiteral(", ")))
-    }.join(QLatin1Char('\n'));
-}
-
-QString exitField(int code) {
-    return field(QCoreApplication::translate("ErrorReport", "退出码"), QString::number(code));
-}
-}  // namespace
-
-QString gameShareText(const Facts &facts, const QDateTime &now, const QString &log) {
-    QString summary = shareSummary(QCoreApplication::translate("ErrorReport", "WTFML · 单次游戏会话"), now, log);
-    if (facts.startedAt.isValid())
-        summary += QLatin1Char('\n') + field(QCoreApplication::translate("ErrorReport", "启动时间"),
-                                             facts.startedAt.toString(Qt::ISODate));
-    if (facts.finished) {
-        summary += QLatin1Char('\n') + exitField(facts.exitCode);
-        if (facts.crashed) summary += QCoreApplication::translate("ErrorReport", "（异常终止）");
-    }
-    return summary;
-}
-
-QString logShareText(LogSource source, const QDateTime &now, const QString &tail) {
-    const bool launcher = source == LogSource::Launcher;
-    const qsizetype start = launcher ? tail.lastIndexOf(QLatin1String("=== Game Launch Started ===")) : -1;
-    const QString log = start >= 0 ? tail.mid(start) : tail;
-    const QString scope = !launcher ? QCoreApplication::translate("ErrorReport", "WTFML · 下载诊断日志末尾")
-                          : start >= 0 ? QCoreApplication::translate("ErrorReport", "WTFML · 最近一次游戏启动以来的主日志")
-                                       : QCoreApplication::translate("ErrorReport", "WTFML · 启动器主日志末尾");
-    QString summary = shareSummary(scope, now, log);
-    if (launcher) {
-        static const QRegularExpression pattern(QStringLiteral(R"(Exit code:\s*(-?\d+)\s*$)"),
-                                                QRegularExpression::MultilineOption);
-        auto it = pattern.globalMatch(log);
-        QString exit;
-        while (it.hasNext()) {
-            bool ok = false;
-            const int code = it.next().captured(1).toInt(&ok);
-            if (ok) exit = exitField(code);
-        }
-        if (!exit.isEmpty()) summary += QLatin1Char('\n') + exit;
-    } else {
-        static const QRegularExpression proxy(QStringLiteral(
-            R"(proxy-application:\s*(none|default|socks5|http-caching|http|ftp-caching)(?:\s|$))"));
-        const auto match = proxy.match(log);
-        if (match.hasMatch())
-            summary += QLatin1Char('\n') + field(QCoreApplication::translate("ErrorReport", "代理类型"),
-                                                match.captured(1));
-    }
-    return summary;
-}
-
-QString shareFileName(const QDateTime &now) {
-    return QStringLiteral("WTFML-share-%1.txt").arg(stampForName(now));
-}
 
 QString systemDescription() {
     // `prettyProductName()` 是"Windows 11 Home China"这种给人看的名字，内核版本号在

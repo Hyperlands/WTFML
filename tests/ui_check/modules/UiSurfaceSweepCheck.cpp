@@ -33,7 +33,6 @@
 #include "ConfigFileEditorPage.hpp"
 #include "GlassPopover.hpp"
 #include "GroupDialog.hpp"
-#include "DiagnosticExport.hpp"
 #include "GameLogWindow.hpp"
 #include "HudWindow.hpp"
 #include "InlineMessage.hpp"
@@ -1262,34 +1261,6 @@ int UiSurfaceSweepCheck(QApplication &app) {
                      QStringLiteral("ui/GameLogWindow.cpp"), QString(), &page, &page);
         page.hide();
         pump();
-    }
-    {
-        // 在实际的模态对话框里分别检查默认分享副本和主动选择的完整内容。
-        const QString share = QStringLiteral("Exit code: 1");
-        const QString full = QStringLiteral("Local diagnostic details");
-        bool scanned = false;
-        QTimer::singleShot(0, &window, [&] {
-            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dialog) return;
-            auto *details = dialog->findChild<QCheckBox *>(QStringLiteral("diagnosticFullCheck"));
-            auto *body = dialog->findChild<QPlainTextEdit *>(QStringLiteral("diagnosticPreviewText"));
-            if (dialog->objectName() == QLatin1String("diagnosticExportPreview") &&
-                details && !details->isChecked() && body && body->isReadOnly() && body->toPlainText() == share) {
-                sweep.record(QStringLiteral("diagnostic-export-share"), QStringLiteral("诊断导出·分享副本"),
-                             QStringLiteral("启动器日志 → 预览并导出"), QStringLiteral("ui/DiagnosticExport.cpp"),
-                             QString(), dialog);
-                details->click();
-                sweep.record(QStringLiteral("diagnostic-export-full"), QStringLiteral("诊断导出·完整内容"),
-                             QStringLiteral("预览并导出 → 导出完整诊断"), QStringLiteral("ui/DiagnosticExport.cpp"),
-                             QString(), dialog);
-                scanned = details->isChecked() && body->toPlainText() == full;
-            }
-            dialog->reject();
-        });
-        if (DiagnosticExport::preview(&window, share, full) != DiagnosticExport::Choice::Cancel || !scanned) {
-            qCritical("Diagnostic export preview did not show both modes");
-            return 1;
-        }
     }
     {
         // 更新向导：四步各是一个真页面，这里按产品的形状把四块拼进去。

@@ -3,7 +3,6 @@
  * @brief 「联机」页的控制器（见 .hpp）。
  */
 #include "MultiplayerController.hpp"
-#include "DiagnosticExport.hpp"
 
 #include "InlineMessage.hpp"
 #include "MainWindow.hpp"
@@ -677,19 +676,14 @@ void MultiplayerController::syncDetail() {
 }
 
 void MultiplayerController::exportLogs() {
-    const QString share = m_session->diagnosticsSummary();
-    const QString details = share + QLatin1Char('\n') + m_session->diagnosticDetails();
-    const auto choice = DiagnosticExport::preview(&m_owner, share, details);
-    if (choice == DiagnosticExport::Choice::Cancel) return;
-    const bool full = choice == DiagnosticExport::Choice::Full;
-    const QString name = full ? QStringLiteral("multiplayer-local.log") : QStringLiteral("multiplayer-share.txt");
     const QString path = QFileDialog::getSaveFileName(
         &m_owner, tr("导出联机日志"),
-        QDir(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)).filePath(name),
+        QDir(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation))
+            .filePath(QStringLiteral("multiplayer.log")),
         tr("文本文件 (*.log *.txt);;所有文件 (*)"));
     if (path.isEmpty()) return;
     QString problem;
-    const bool ok = m_session->writeDiagnosticLog(path, full ? details : share, &problem);
+    const bool ok = m_session->writeDiagnosticLog(path, m_session->diagnosticDetails(), &problem);
     const QString text = ok ? tr("已保存至 %1。").arg(QDir::toNativeSeparators(path)) : problem;
     if (m_detail != nullptr) m_detail->setNote(text);
     else if (ok) InlineMessage::information(m_owner.m_ui->overlay(), tr("日志已导出"), text);

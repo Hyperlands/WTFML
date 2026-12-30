@@ -9,7 +9,6 @@
 #include "SignalWiring.hpp"
 
 #include "InlineMessage.hpp"
-#include "DiagnosticExport.hpp"
 #include "MultiplayerPage.hpp"
 #include "MultiplayerSettingsPage.hpp"
 #include "OverlayHost.hpp"
@@ -25,8 +24,6 @@
 #include "util/ZipUtil.hpp"
 
 #include <QClipboard>
-#include <QDialogButtonBox>
-#include <QPlainTextEdit>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -171,35 +168,6 @@ int MwMultiplayerCheck(QApplication &) {
     window.resize(1280, 800);
     window.show();
     settle();
-
-    {
-        const QString summary = QStringLiteral("state=active role=guest");
-        const QString local = QStringLiteral("local diagnostic details");
-        QTimer::singleShot(0, &window, [&] {
-            auto *dialog = window.findChild<QDialog *>(QStringLiteral("diagnosticExportPreview"));
-            if (!dialog) return;
-            auto *box = dialog->findChild<QCheckBox *>(QStringLiteral("diagnosticFullCheck"));
-            auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("diagnosticPreviewText"));
-            check(box && !box->isChecked() && text && text->isReadOnly() && text->toPlainText() == summary,
-                  "#521 导出默认只预览分享字段");
-            if (box && text) {
-                box->setChecked(true);
-                check(text->toPlainText() == local, "#521 明确选择完整诊断后才显示正文");
-                box->setChecked(false);
-                check(text->toPlainText() == summary, "#521 切回分享版移除正文");
-            }
-            dialog->accept();
-        });
-        check(DiagnosticExport::preview(&window, summary, local) == DiagnosticExport::Choice::Share,
-              "#521 预览结果与选择一致");
-        QTimer::singleShot(0, &window, [&] {
-            if (auto *dialog = window.findChild<QDialog *>(QStringLiteral("diagnosticExportPreview")))
-                dialog->reject();
-        });
-        check(DiagnosticExport::preview(&window, summary, local) == DiagnosticExport::Choice::Cancel,
-              "#521 取消预览不保存");
-    }
-
 
     auto *controller = window.findChild<MultiplayerController *>();
     auto *page = window.findChild<MultiplayerPage *>();

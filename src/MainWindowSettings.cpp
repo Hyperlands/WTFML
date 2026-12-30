@@ -140,7 +140,6 @@ void MainWindow::applySettingsToUi() {
     const QSignalBlocker blockConsoleStyle(m_ui->getServerConsoleStyleCombo());
     const QSignalBlocker blockConsoleBehavior(m_ui->getServerConsoleBehaviorCombo());
     const QSignalBlocker blockDailyQuote(m_ui->getDailyQuoteCheck());
-    const QSignalBlocker blockIcons(m_ui->getLocalInstanceIconsCheck());
     const QSignalBlocker blockWarnDuplicate(m_ui->getWarnDuplicateLaunchCheck());
     const QSignalBlocker blockWarnWorldLoss(m_ui->getWarnWorldLossCheck());
     const QSignalBlocker blockDownloadInto(
@@ -253,7 +252,6 @@ void MainWindow::applySettingsToUi() {
         selectByEnumData(behaviorCombo, m_settings->serverConsoleBehavior());
     }
     m_ui->getDailyQuoteCheck()->setChecked(m_settings->dailyQuote());
-    m_ui->getLocalInstanceIconsCheck()->setChecked(m_settings->localInstanceIconsOnly());
     // 两条启动提醒（上面那两个 blocker 已经挡上了）。这里**不能**顺手把值抄成
     // "界面 = 盘上"以外的任何默认：默认开这件事只有 LauncherSettings 一处出处。
     m_ui->getWarnDuplicateLaunchCheck()->setChecked(m_settings->warnDuplicateLaunch());

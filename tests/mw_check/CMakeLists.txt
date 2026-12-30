@@ -406,7 +406,6 @@ set(SOURCE_FILES
     # 「游戏日志」窗由 MainWindow.cpp 直接 new —— 少了这一个文件，
     # mw_check 会在链接那一步报"undefined reference to GameLogWindow::…"。
     ${REPO_ROOT}/ui/GameLogWindow.cpp
-    ${REPO_ROOT}/ui/DiagnosticExport.cpp
     # 运行输出共用模型：GameLogWindow / ServerConsolePage 都直接用它。
     ${REPO_ROOT}/ui/RuntimeOutputModel.cpp
     ${REPO_ROOT}/ui/MainWindowUI.cpp

@@ -149,7 +149,6 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 # 见它的文件头），所以归这一层验最合适：给它几行字，看它
                                 # 写没写上去、跟不跟到底、清空/关闭两颗钮管不管用。
                                 ${REPO_ROOT}/ui/GameLogWindow.cpp
-                                ${REPO_ROOT}/ui/DiagnosticExport.cpp
                                 # 运行输出共用模型：GameLogWindow 和
                                 # ServerConsolePage 都直接用它。
                                 ${REPO_ROOT}/ui/RuntimeOutputModel.cpp

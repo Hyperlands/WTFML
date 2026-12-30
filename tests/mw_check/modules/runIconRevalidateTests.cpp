@@ -83,21 +83,6 @@ void runIconRevalidateTests() {
         // 这一份凭据是"很久以前核过的"（1998 年）⇒ 这一趟该核一遍。
         stampIconMeta(cacheId, 900000000000LL);
 
-        if (caseNo == 1) {
-            ResourceStore local;
-            bool shown = false;
-            QObject::connect(&local, &ResourceStore::iconReady, &local,
-                             [&](const QString &key, const QPixmap &icon) {
-                                 if (key == cacheId && !icon.isNull()) shown = true;
-                             });
-            local.requestIcon(hit, /*cacheOnly=*/true);
-            QEventLoop settle;
-            QTimer::singleShot(150, &settle, &QEventLoop::quit);
-            settle.exec();
-            check(shown && fake.requests == 0,
-                  "#521 仅本地模式显示过期缓存图标，不向服务器发条件请求");
-        }
-
         // 一个**新的** store = 一趟新的运行（内存里没有它）。
         ResourceStore store;
         QList<QPixmap> arrived;

@@ -620,7 +620,7 @@ void runAgentCompactionTests() {
               "★ 状态块：空输入也出固定格式，不再有 `- mode:` 行", empty);
     }
 
-    // ---------- #521：压缩转录只保留附件类型 ----------
+    // ---------- #389：压缩转录里留附件元数据 ----------
     {
         Agent::Message withImage = msg(QStringLiteral("u-img"), Agent::Role::User, QStringLiteral("看图"));
         Agent::Attachment image;
@@ -640,10 +640,9 @@ void runAgentCompactionTests() {
         const QList<Agent::Message> request = AgentContextCompactor::requestMessages(
             {withImage, withText}, AgentContextCompactor::State{}, 2, 8000, &problem);
         const QString record = request.isEmpty() ? QString() : request.constFirst().content;
-        check(record.contains(QStringLiteral("[Image attachment omitted]")) &&
-                  record.contains(QStringLiteral("[Text attachment omitted]")) &&
-                  !record.contains(image.fileName) && !record.contains(file.fileName),
-              "#521 压缩：转录只记录附件类型，省略文件名", problem.isEmpty() ? record : problem);
+        check(record.contains(QStringLiteral("[image: shot.png (1200x800)]")) &&
+                  record.contains(QStringLiteral("[text file: pasted-text-1.txt (4096 bytes)]")),
+              "#389 压缩：转录里出现图片与文本附件的元数据", problem.isEmpty() ? record : problem);
     }
 
     {

@@ -9,8 +9,6 @@
 #include "agent/AgentContextCompactor.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 
-#include <QJsonDocument>
-
 void runAgentProviderAdapterTests() {
     AgentProviderProfile first;
     first.baseUrl = QStringLiteral("https://API.example.com:443/V1/");
@@ -324,22 +322,14 @@ void runAgentProviderAdapterTests() {
               "#389 附件：只带文本附件时 content 仍是字符串");
 
         Agent::Message unresolved = bare;
-        unresolved.attachments = {image, file};
+        unresolved.attachments = {image};
         const QJsonArray fallback =
             AgentProviderAdapters::buildMessages(plain, {unresolved}, QStringLiteral("sys"));
         const QJsonValue fallbackContent = fallback.at(1).toObject().value(QStringLiteral("content"));
         check(fallbackContent.isString() &&
-                  fallbackContent.toString().contains(QStringLiteral("[Image attachment unavailable]")) &&
-                  fallbackContent.toString().contains(QStringLiteral("[Text attachment unavailable]")) &&
-                  !fallbackContent.toString().contains(image.fileName) &&
-                  !fallbackContent.toString().contains(file.fileName),
-              "#521 附件：缺少载荷时占位文本只说明类型，不带文件名");
-        unresolved.inlinePayloads = {QString(), QString()};
-        const QJsonObject missingRequest = AgentProviderAdapters::buildRequest(
-            plain, {unresolved}, QStringLiteral("sys"), {});
-        const QByteArray serialized = QJsonDocument(missingRequest).toJson(QJsonDocument::Compact);
-        check(!serialized.contains(image.fileName.toUtf8()) && !serialized.contains(file.fileName.toUtf8()),
-              "#521 附件：逐项读取失败的请求也不含文件名");
+                  fallbackContent.toString().contains(
+                      QStringLiteral("[Image attachment not sent: %1]").arg(image.fileName)),
+              "#389 附件：inlinePayloads 尺寸不齐时降级成带文件名的占位文本");
 
         // 前缀诊断：data URL 换成摘要后哈希稳定，换一张图哈希跟着变（摘要对内容敏感）。
         const QJsonObject payload = AgentProviderAdapters::buildRequest(

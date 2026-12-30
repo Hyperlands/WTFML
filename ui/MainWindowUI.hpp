@@ -3876,7 +3876,6 @@ public:
     QFont homeHeroTitleNameFont() const;
     /// 设置页「外观」组里「每日一言」那个开关。
     QCheckBox *getDailyQuoteCheck() const { return dailyQuoteCheck; }
-    QCheckBox *getLocalInstanceIconsCheck() const { return localInstanceIconsCheck; }
     /// 换这一行：空句子 = 隐藏；@p tooltip 是悬停时那句署名（空串 = 不设提示）。
     /// 字体按 @p script 选（见 `Theme::quoteFamilies()`），字号随窄窗收一号。
     void setHomeHeroQuote(const QString &text, const QString &tooltip,
@@ -4215,7 +4214,6 @@ private:
     QComboBox *languageCombo = nullptr;
     QComboBox *startupViewCombo = nullptr;
     QCheckBox *dailyQuoteCheck = nullptr;
-    QCheckBox *localInstanceIconsCheck = nullptr;
     /// 「背景图」那一节的各行控件，按 `ThemeImageRow::partKey` 认（见这一节在头文件里那段）。
     QVector<ThemeImageRow> m_themeImageRows;
     ThemeAdvancedEditor *m_themeAdvancedEditor = nullptr;

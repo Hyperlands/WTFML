@@ -1440,16 +1440,19 @@ void testSessionController() {
     check(controller.members().size() == 1, "N24 发现节点和还没进房间的节点都不算成员");
     check(controller.members().first().natType == QStringLiteral("FullCone"), "N24 自己的 NAT 类型");
 
-    check(controller.diagnosticsSummary().contains(QStringLiteral("role=host")), "N24 诊断带角色");
-    const QString exportPath = f.dir.filePath("multiplayer-share.txt");
     const QString share = controller.diagnosticsSummary();
-    check(!share.contains(QStringLiteral("10.144.")) && !share.contains(QStringLiteral("周末房间")) &&
-              !share.contains(QStringLiteral("FullCone")) && share.contains(QStringLiteral("error=")),
-          "#521 分享副本不带地址、房名或 NAT 详情");
-    check(controller.diagnosticDetails().contains(QStringLiteral("FullCone")), "#521 本地诊断保留 NAT 详情");
-    check(controller.writeDiagnosticLog(exportPath, share, &problem), "N24 导出日志", problem);
+    check(share.contains(QStringLiteral("role=host")) && share.contains(QStringLiteral("error=")) &&
+              share.contains(QStringLiteral("FullCone")),
+          "N24 诊断摘要带角色、错误类别和 NAT 类型");
+    const QString details = controller.diagnosticDetails();
+    check(details.contains(share) && details.contains(QStringLiteral("--- log ---")) &&
+              !details.contains(controller.roomInfo().inviteCode),
+          "N24 导出内容含摘要与本房间日志，遮盖邀请码");
+    const QString exportPath = f.dir.filePath("multiplayer.log");
+    check(controller.writeDiagnosticLog(exportPath, details, &problem), "N24 导出日志", problem);
     QFile exported(exportPath);
-    check(exported.open(QIODevice::ReadOnly) && exported.readAll() == share.toUtf8(), "N24 日志落盘与预览一致");
+    check(exported.open(QIODevice::ReadOnly) && exported.readAll() == details.toUtf8(),
+          "N24 写出的文件与导出内容一致");
 
     controller.resetToIdle();
     check(controller.state() == SessionState::HostActive, "N24 运行中不能直接回空闲");
