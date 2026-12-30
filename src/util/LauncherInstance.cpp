@@ -8,13 +8,13 @@
 #include "util/DirectorySessionLock.hpp"
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QDebug>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
-#include <QPointer>
 #include <QSet>
 #include <QTimer>
 
@@ -143,44 +143,39 @@ bool listen(const QStringList &roots, std::function<void(const QString &file)> o
         QObject::connect(server, &QLocalServer::newConnection, server, [server, onShow] {
             while (QLocalSocket *socket = server->nextPendingConnection()) {
                 socket->setReadBufferSize(kFrameMaxBytes);
-                const QPointer<QLocalSocket> guard(socket);
+                QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+                // 由读到回执的客户端先关连接。Windows 命名管道若由服务端抢先断开，未读的回执可能丢失。
+                // 只发半帧或一直不读回执的客户端也不能长期占用连接。
+                QTimer::singleShot(5000, socket, &QLocalSocket::abort);
                 // 线上只认一个动作；认不出的帧、没换行的帧、超长的帧一律掐掉这条连接。
-                const auto consume = [guard, onShow](const QByteArray &line) {
+                const auto consume = [socket, onShow] {
+                    if (!socket->canReadLine()) {
+                        if (socket->bytesAvailable() >= kFrameMaxBytes) socket->abort();
+                        return;
+                    }
+                    // 每条连接只受理一次，等待客户端断开时忽略后续帧。
+                    QObject::disconnect(socket, &QLocalSocket::readyRead, socket, nullptr);
+                    const QByteArray line = socket->readLine(kFrameMaxBytes + 1);
                     const QJsonDocument doc = QJsonDocument::fromJson(line);
                     if (!doc.isObject() || !line.endsWith('\n')) {
-                        if (guard) guard->abort();
+                        socket->abort();
                         return;
                     }
                     const QJsonObject frame = doc.object();
                     if (frame.value(QStringLiteral("action")).toString() != QLatin1String(kShowAction)) {
                         // 认不出的动作：不答话、立刻掐掉，对方那一头照旧走拒开提示。
-                        if (guard) guard->abort();
+                        socket->abort();
                         return;
                     }
                     const QString file = frame.value(QStringLiteral("file")).toString();
                     // 摆窗口这件事排到下一轮事件循环：别在对方的读事件里直接开窗。
                     QTimer::singleShot(0, QCoreApplication::instance(), [onShow, file] { onShow(file); });
-                    if (guard) {
-                        guard->write(shownFrame());
-                        guard->flush();
-                        guard->disconnectFromServer();
-                    }
+                    socket->write(shownFrame());
+                    socket->flush();
                 };
-                QObject::connect(socket, &QLocalSocket::readyRead, socket, [guard, consume] {
-                    if (!guard) return;
-                    if (guard->canReadLine()) {
-                        consume(guard->readLine(kFrameMaxBytes + 1));
-                        return;
-                    }
-                    if (guard->bytesAvailable() >= kFrameMaxBytes) guard->abort();
-                });
-                QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+                QObject::connect(socket, &QLocalSocket::readyRead, socket, consume);
                 // 帧可能已经在我们接上之前就到了：接完立刻收一次。
-                if (socket->bytesAvailable() > 0) {
-                    QMetaObject::invokeMethod(socket, [guard, consume] {
-                        if (guard && guard->canReadLine()) consume(guard->readLine(kFrameMaxBytes + 1));
-                    }, Qt::QueuedConnection);
-                }
+                if (socket->bytesAvailable() > 0) consume();
             }
         });
     }
@@ -191,23 +186,29 @@ bool requestShow(const QString &root, const QString &file, int timeoutMs, int at
     if (root.trimmed().isEmpty()) return false;
     const QString name = endpointFor(root);
     const QByteArray frame = showFrame(file);
+    if (frame.size() > kFrameMaxBytes) return false;
     const int rounds = attempts > 0 ? attempts : 1;
     for (int attempt = 0; attempt < rounds; ++attempt) {
         QLocalSocket socket;
+        socket.setReadBufferSize(kFrameMaxBytes);
         socket.connectToServer(name);
         if (!socket.waitForConnected(timeoutMs)) continue;
-        if (socket.write(frame) != frame.size() || !socket.waitForBytesWritten(timeoutMs)) {
+        if (socket.write(frame) != frame.size() ||
+            (socket.bytesToWrite() > 0 && !socket.waitForBytesWritten(timeoutMs) && socket.bytesToWrite() > 0)) {
             socket.abort();
             continue;
         }
         // 对方答一句才算数：连得上却不答话（主线程卡死）不能当成"转交成功"。
-        QByteArray reply;
-        while (socket.state() == QLocalSocket::ConnectedState && !reply.endsWith('\n')) {
-            if (!socket.waitForReadyRead(timeoutMs)) break;
-            reply += socket.readAll();
-            if (reply.size() > kFrameMaxBytes) break;
+        // 等待写完成时回执可能已经到达。先读缓冲，分段应答也共用同一份超时预算。
+        const QDeadlineTimer deadline(timeoutMs);
+        while (!socket.canReadLine() && socket.bytesAvailable() < kFrameMaxBytes &&
+               socket.state() == QLocalSocket::ConnectedState && !deadline.hasExpired()) {
+            if (!socket.waitForReadyRead(int(deadline.remainingTime()))) break;
         }
+        if (!socket.canReadLine()) continue;
+        const QByteArray reply = socket.readLine(kFrameMaxBytes + 1);
         socket.abort();
+        if (!reply.endsWith('\n')) continue;
         const QJsonDocument doc = QJsonDocument::fromJson(reply);
         if (doc.isObject() && doc.object().value(QStringLiteral("type")).toString() == QLatin1String(kShownReply))
             return true;

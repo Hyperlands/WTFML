@@ -9,8 +9,65 @@
 #include "presets/PresetTargetSnapshot.hpp"
 #include "server/ServerInstallController.hpp"
 #include "server/ServerRegistry.hpp"
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QScopeGuard>
 #include <QThread>
+#include <cstring>
+
+// #193 只模拟发布方的摘要响应。下载器仍须用它验证本地安装器，不能请求公网。
+class LoaderChecksumFixture final : public QNetworkAccessManager {
+public:
+    LoaderChecksumFixture(VersionManager &manager, QUrl checksumUrl, const QByteArray &jar)
+        : QNetworkAccessManager(&manager), m_url(std::move(checksumUrl)),
+          m_digest(QCryptographicHash::hash(jar, QCryptographicHash::Sha1).toHex()) {
+        Q_ASSERT(!manager.loaderNetwork);
+        manager.loaderNetwork = this;
+    }
+    QList<QUrl> requests;
+    bool verifiedOnce() const { return requests == QList<QUrl>{m_url}; }
+
+private:
+    class Reply final : public QNetworkReply {
+    public:
+        Reply(QObject *owner, const QNetworkRequest &request, QByteArray digest)
+            : QNetworkReply(owner), m_body(std::move(digest)) {
+            setRequest(request);
+            setUrl(request.url());
+            setOperation(QNetworkAccessManager::GetOperation);
+            setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
+            open(QIODevice::ReadOnly);
+            QTimer::singleShot(0, this, [this] {
+                if (isFinished()) return;
+                setFinished(true);
+                emit readyRead();
+                emit finished();
+            });
+        }
+        void abort() override {
+            if (isFinished()) return;
+            setError(OperationCanceledError, QStringLiteral("cancelled"));
+            setFinished(true);
+            emit finished();
+        }
+        qint64 bytesAvailable() const override { return m_body.size() + QNetworkReply::bytesAvailable(); }
+        qint64 readData(char *data, qint64 size) override {
+            if (m_body.isEmpty()) return -1;
+            const auto n = qMin<qint64>(size, m_body.size());
+            std::memcpy(data, m_body.constData(), size_t(n));
+            m_body.remove(0, n);
+            return n;
+        }
+    private:
+        QByteArray m_body;
+    };
+    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request, QIODevice *) override {
+        requests.append(op == GetOperation ? request.url() : QUrl());
+        return new Reply(this, request, m_digest);
+    }
+    QUrl m_url;
+    QByteArray m_digest;
+};
 
 int runDownloadBatchChecks(QApplication &app) {
     const auto childAt = app.arguments().indexOf("--batch-resume-root");
@@ -910,6 +967,8 @@ int runDownloadBatchChecks(QApplication &app) {
                     {"id", game}, {"url", metaUrl}, {"type", "release"}}}}}).toJson();
 
                 VersionManager named;
+                auto *checksum = new LoaderChecksumFixture(named,
+                    QUrl(LoaderMeta::neoforgeInstallerUrl(loader) + QStringLiteral(".sha1")), read(jarPath));
                 named.downloads()->setSegmentedDownloadEnabled(false);
                 named.downloads()->setUseMirror(false);
                 named.downloads()->setVersionManifestUrlOverride(
@@ -935,6 +994,7 @@ int runDownloadBatchChecks(QApplication &app) {
                                              loader, QCoreApplication::applicationFilePath());
                     const bool finished = wait([&] { return completions > 0; });
                     if (!installed) std::fprintf(stderr, "#193 install result: %s\n", qUtf8Printable(message));
+                    expect(checksum->verifiedOnce(), "#193 verifies the cached installer against its official SHA-1 URL");
                     expect(finished && completions == 1 && installed && named.installedVersions().contains(target),
                            "#193 named NeoForge install publishes one successful completion");
                     expect(message == QStringLiteral("实例「26.3-NeoForge」安装完成（基于 26.3 NeoForge 26.3.0.118）。"),

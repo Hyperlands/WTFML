@@ -329,19 +329,22 @@ void runShutdownTests() {
         check(LauncherInstance::listen({channelRoot}, [](const QString &) {}),
               "T43.2c 同一把锁重复起通道算成功（不撞上自己）");
 
-        std::atomic<bool> finished{false};
-        bool answered = false;
         // 客户端那一头是**阻塞**的（waitForConnected / waitForReadyRead），所以放在工作线程里，
         // 主线程继续转事件循环 —— 服务端那头（同一个进程里的 QLocalServer）要靠它接连接。
-        ShowRequestThread client(channelRoot, QStringLiteral("D:/probe.mrpack"), &finished, &answered);
-        client.start();
-        pumpUntil([&] { return finished.load(); }, 10000);
-        client.wait();
-        pumpUntil([&] { return shownCount > 0; }, 3000);
-        check(answered && shownCount == 1 && shownFile == QStringLiteral("D:/probe.mrpack"),
-              "T43.2c 第二份进程请第一份把界面摆出来：对方应答，并收到转过来的关联文件",
-              QStringLiteral("answered=%1 count=%2 file=%3")
-                  .arg(answered).arg(shownCount).arg(shownFile));
+        for (int i = 1; i <= 8; ++i) {
+            std::atomic<bool> finished{false};
+            bool answered = false;
+            const QString path = QStringLiteral("D:/probe-%1.mrpack").arg(i);
+            ShowRequestThread client(channelRoot, path, &finished, &answered);
+            client.start();
+            pumpUntil([&] { return finished.load(); }, 10000);
+            client.wait();
+            pumpUntil([&] { return shownCount >= i; }, 3000);
+            check(answered && shownCount == i && shownFile == path,
+                  "T43.2c 每次转交关联文件都应收到回执，且只打开一次",
+                  QStringLiteral("round=%1 answered=%2 count=%3 file=%4")
+                      .arg(i).arg(answered).arg(shownCount).arg(shownFile));
+        }
         check(!LauncherInstance::requestShow(
                   QDir::temp().filePath(QStringLiteral("wtfml-instance-channel-none-%1")
                                             .arg(QCoreApplication::applicationPid())),

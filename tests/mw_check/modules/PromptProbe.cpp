@@ -100,8 +100,9 @@ InlineMessageBox *currentPrompt() {
     // first open overlay and miss the actual prompt in another window.
     for (QWidget *widget : QApplication::allWidgets()) {
         auto *host = qobject_cast<OverlayHost *>(widget);
-        if (host == nullptr || !host->promptOpen()) continue;
-        for (auto *box : host->findChildren<InlineMessageBox *>()) {
+        if (host == nullptr || !host->promptOpen() || host->promptCardWidget() == nullptr) continue;
+        // 旧卡片还可能在覆盖层的寄存区等待删除，只在当前提示卡片里找。
+        for (auto *box : host->promptCardWidget()->findChildren<InlineMessageBox *>()) {
             if (!box->isHidden()) return box;
         }
     }

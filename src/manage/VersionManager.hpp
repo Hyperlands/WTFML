@@ -39,6 +39,7 @@ class QTimer;
 
 class VersionManager : public QObject {
     Q_OBJECT
+    friend class LoaderChecksumFixture;
 
 public:
     struct ResourceFile;  ///< 定义在下面（downloadResourceFiles() 那一段）
