@@ -223,6 +223,8 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     });
     m_statusLine = new ElidedLabel(m_flow);
     m_statusLine->setObjectName(QStringLiteral("hudStatusLine"));
+    // ElidedLabel 直接按前景角色绘制。Qt 6.8 换主题后可能把 WindowText 还原为正文色。
+    m_statusLine->setForegroundRole(QPalette::PlaceholderText);
     m_statusLine->setTextFormat(Qt::PlainText);
     m_statusLine->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_statusLine->hide();
@@ -331,7 +333,6 @@ void HudConversation::restyle() {
     tone(m_progressTitle, t.text);
     tone(m_progressStep, t.secondary);
     tone(m_loginText, t.secondary);
-    tone(m_statusLine, t.secondary);
     tone(m_endText, static_cast<EndRow *>(m_endRow)->failure ? Theme::textTone(t.dangerInk, t.danger) : t.secondary);
     for (QLabel *bubble : std::as_const(m_bubbles)) tone(bubble, t.text);
     update();

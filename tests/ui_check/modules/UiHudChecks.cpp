@@ -1893,6 +1893,13 @@ int UiHudChecks(QApplication &app) {
         hud.showToolStatus(QStringLiteral("正在读取 mcmod.cn"), false, true);
         pump();
         inkCheck(conv->statusLine(), t.secondary, t.text, QStringLiteral("联网状态画成次要字色"));
+        // Qt 6.8 重新套用样式时，隐藏过的标签可能恢复成应用默认的 WindowText。
+        const QPalette savedStatusPalette = conv->statusLine()->palette();
+        QPalette restored = savedStatusPalette;
+        restored.setColor(QPalette::WindowText, t.text);
+        conv->statusLine()->setPalette(restored);
+        inkCheck(conv->statusLine(), t.secondary, t.text, QStringLiteral("恢复默认正文色后，联网状态仍使用次要字色"));
+        conv->statusLine()->setPalette(savedStatusPalette);
         conv->markStopRequested();
         hud.setAgentStreaming(false);
         hud.showNotice(QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。"));
