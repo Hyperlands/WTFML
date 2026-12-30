@@ -248,34 +248,27 @@ void markInterrupted(QList<TaskSnapshot> &tasks) {
 }
 
 QList<TaskSnapshot> load(const QString &path) {
-    QString readPath = path;
-    // 升级前任务账本放在默认游戏目录；新版先看启动器目录。新位置还没有账本时
-    // 把旧账本原子复制过来，之后 save() 才能接着写同一份，也不会把旧任务丢掉。
-    if (path == defaultHistoryPath()) {
+    if (path == defaultHistoryPath() && !QFileInfo::exists(path)) {
         const QString legacy = AppPaths::legacyTaskHistoryPath();
-        const QFileInfo targetInfo(path);
-        if (legacy != path && QFileInfo(legacy).isFile() &&
-            (!targetInfo.exists() || targetInfo.size() == 0)) {
-            QFile legacyFile(legacy);
-            if (legacyFile.open(QIODevice::ReadOnly)) {
-                const QByteArray legacyBytes = legacyFile.readAll();
-                legacyFile.close();
-                if (!targetInfo.absoluteDir().exists()) {
-                    QDir().mkpath(targetInfo.absolutePath());
-                }
-                QSaveFile migrated(path);
-                if (migrated.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
-                    migrated.write(legacyBytes) == legacyBytes.size() &&
-                    migrated.commit()) {
-                    readPath = path;
-                } else {
-                    migrated.cancelWriting();
-                    readPath = legacy;
+        constexpr qint64 limit = 4 * 1024 * 1024;
+        QFile source(legacy);
+        if (legacy != path && QFileInfo(legacy).isFile() && AppPaths::ordinaryMigrationPath(legacy) &&
+            AppPaths::ordinaryMigrationPath(path) && source.open(QIODevice::ReadOnly) &&
+            source.size() <= limit) {
+            const auto bytes = source.read(limit + 1);
+            bool valid = false;
+            auto tasks = fromJson(bytes, &valid);
+            // 只迁移任务模型能读回的字段。持有写锁后复查，避免覆盖其他进程刚保存的新账本。
+            if (valid && !tasks.isEmpty() && bytes.size() <= limit && source.error() == QFile::NoError &&
+                WriteDirectoryGuard::acquire(path) && !QFileInfo::exists(path)) {
+                if (save(path, tasks)) {
+                    markInterrupted(tasks);
+                    return tasks;
                 }
             }
         }
     }
-    QFile file(readPath);
+    QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return QList<TaskSnapshot>();
     }

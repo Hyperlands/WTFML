@@ -130,6 +130,12 @@ void runServerSettingsPageTests() {
         check(QFile::rename(movedJar, jarPath), "restore server launch fixture");
     }
     check(jarMoved, "move fixture JAR out of the server launch candidates");
+    {
+        QFile script(QDir(serverDir).filePath(QStringLiteral("start.bat")));
+        const QByteArray body = QByteArrayLiteral("runtime/bin/java.exe -jar server.jar nogui\r\n");
+        check(script.open(QIODevice::WriteOnly) && script.write(body) == body.size(),
+              "T42 写入带独立 Java 路径的服务端脚本");
+    }
     if (runningFilter) runningFilter->click();
     check(runningFilter && runningFilter->isChecked() && serverRow() && serverRow()->isHidden(),
           "运行中筛选会隐藏已停止的服务端");
@@ -198,6 +204,14 @@ void runServerSettingsPageTests() {
                   stack->count() == static_cast<int>(Section::Count) && page->section() == Section::Overview,
               "★ T42.1 顶上那行字是**用户认得的那一个名字**，左栏四页摆齐了",
               title->text());
+        const QString scriptJava = QDir::toNativeSeparators(QStringLiteral("runtime/bin/java.exe"));
+        bool showsScriptJava = false;
+        for (const auto *label : page->findChildren<QLabel *>()) {
+            if (label->textFormat() == Qt::PlainText && label->text() == scriptJava) showsScriptJava = true;
+        }
+        check(showsScriptJava && page->launchSettings().javaPath == QCoreApplication::applicationFilePath()
+                  && ServerRegistry::readMeta(serverId).javaPath == QCoreApplication::applicationFilePath(),
+              "T42.1 概览以纯文本展示脚本中的 Java 路径，保留原有启动设置");
         check(textFieldOf(QStringLiteral("motd"))->text() == QStringLiteral("欢迎来到我的服务端")
                   && numberFieldOf(QStringLiteral("server-port"))->value() == 25565,
               "★★ T42.1 表单起手摆的就是盘上那份 `server.properties` 里写的（不是表的缺省值）",

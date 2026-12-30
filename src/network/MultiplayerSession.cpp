@@ -23,11 +23,11 @@ QList<SessionState> allowedTargets(SessionState from) {
         return {SessionState::HostScanning, SessionState::HostActive, SessionState::Idle,
                 SessionState::Error, SessionState::Ended};
     case SessionState::HostScanning:
-        return {SessionState::HostActive, SessionState::Reconnecting, SessionState::Idle,
-                SessionState::Error, SessionState::Ended};
+        return {SessionState::HostPreparing, SessionState::HostActive, SessionState::Reconnecting,
+                SessionState::Idle, SessionState::Error, SessionState::Ended};
     case SessionState::HostActive:
-        return {SessionState::HostScanning, SessionState::Reconnecting, SessionState::Ended,
-                SessionState::Error};
+        return {SessionState::HostPreparing, SessionState::HostScanning, SessionState::Reconnecting,
+                SessionState::Ended, SessionState::Error};
     case SessionState::GuestConnecting:
         return {SessionState::GuestActive, SessionState::Idle, SessionState::Error,
                 SessionState::Ended};

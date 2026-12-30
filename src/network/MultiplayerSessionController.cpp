@@ -430,12 +430,11 @@ bool MultiplayerSessionController::createHostRoom(const HostRoomRequest &request
     m_room.accessMode = m_manager->accessMode();
     m_room.maxPlayers = request.maxPlayers;
     m_room.game = request.game;
-    enter(SessionState::HostPreparing, ConnectStep::HostPrepareNetwork);
+    prepareHostNetwork(QStringLiteral("create"));
     emit membersUpdated(m_members);
     if (request.source == HostSource::LanWorld) watchLanWorlds();
     else bindSource(HostSource::Port, request.port, {});
 
-    m_nodeTimer->start();
     QString reason;
     const QScopedValueRollback guard(m_startingEngine, true);
     if (!m_manager->start(m_roomId, &reason)) {
@@ -537,6 +536,16 @@ void MultiplayerSessionController::shareRoom() {
     m_manager->setSharedRoom(room);
 }
 
+void MultiplayerSessionController::prepareHostNetwork(const QString &stage) {
+    // 换邀请码会换网络，旧网络上见过的节点和本机地址都不能沿用。
+    m_networkUp = false;
+    m_nodeSeen = false;
+    m_ownIps.clear();
+    m_hostPrepareStage = stage;
+    m_nodeTimer->start();
+    enter(SessionState::HostPreparing, ConnectStep::HostPrepareNetwork);
+}
+
 void MultiplayerSessionController::settleHost() {
     // 没连上任何节点时停在准备网络：邀请码已经生成，但别人找不到这里。
     if (m_room.role != SessionRole::Host || !m_networkUp || !m_nodeSeen || !sessionLive()) return;
@@ -605,15 +614,18 @@ bool MultiplayerSessionController::resetInviteCode(QString *problem) {
                    reason.isEmpty() ? tr("重置邀请码失败") : reason);
         return true;
     }
+    m_room.inviteCode = code;
+    m_members = {selfMember()};
+    clearRequests();
+    prepareHostNetwork(QStringLiteral("reset"));
     if (!m_manager->start(m_roomId, &reason)) {
         raiseError(engineFailureCode(), QStringLiteral("reset"),
                    reason.isEmpty() ? tr("重置邀请码失败") : reason);
         return true;
     }
     shareRoom();
-    m_room.inviteCode = code;
-    m_members = {selfMember()};
-    clearRequests();
+    // 进入 HostPreparing 时页面会清空列表，仍在监听的局域网世界要补回去。
+    if (!m_worlds.isEmpty()) emit lanWorldsUpdated(m_worlds);
     emit roomInfoUpdated(m_room);
     emit membersUpdated(m_members);
     return true;
@@ -719,7 +731,7 @@ void MultiplayerSessionController::onJoinTimeout() {
 
 void MultiplayerSessionController::onHostNodeTimeout() {
     if (m_room.role != SessionRole::Host || state() != SessionState::HostPreparing || m_nodeSeen) return;
-    raiseError(MultiplayerErrorCode::RelayUnreachable, QStringLiteral("create"), tr("30 秒内未连上任何发现节点"));
+    raiseError(MultiplayerErrorCode::RelayUnreachable, m_hostPrepareStage, tr("30 秒内未连上任何发现节点"));
 }
 
 void MultiplayerSessionController::onGuestAccess(GuestAccess access) {
@@ -987,7 +999,7 @@ void MultiplayerSessionController::onManagerFailed(const QString &reason) {
     m_networkUp = false;
     switch (state()) {
     case SessionState::HostPreparing:
-        raiseError(engineFailureCode(), QStringLiteral("create"), reason);
+        raiseError(engineFailureCode(), m_hostPrepareStage, reason);
         break;
     case SessionState::GuestConnecting:
         raiseError(engineFailureCode(), QStringLiteral("join"), reason);
@@ -1135,10 +1147,10 @@ QString MultiplayerSessionController::diagnosticsSummary() const {
                                     .arg(m_logStartedAt.toString(Qt::ISODate),
                                          QDateTime::currentDateTimeUtc().toString(Qt::ISODate))
                               : tr("未进入房间，生成于 %1").arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    return QStringLiteral("WTFML · %1\nstate=%2 role=%3 error=%4\nmembers=%5 p2p=%6 relay=%7\n")
+    return QStringLiteral("WTFML · %1\nstate=%2 role=%3 error=%4\nmembers=%5 p2p=%6 relay=%7 nodes=%8\n")
         .arg(scope, SessionStateMachine::stateKey(state()), roleKey(m_room.role),
              SessionStateMachine::errorKey(m_error.code))
-        .arg(m_members.size()).arg(snapshot.p2pPeers).arg(snapshot.relayActive ? 1 : 0);
+        .arg(m_members.size()).arg(snapshot.p2pPeers).arg(snapshot.relayActive ? 1 : 0).arg(snapshot.peers.size());
 }
 
 QString MultiplayerSessionController::diagnosticDetails() const {

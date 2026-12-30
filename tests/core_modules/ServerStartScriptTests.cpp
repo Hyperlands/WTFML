@@ -246,4 +246,46 @@ void runServerStartScriptTests() {
         check(closed.ok && closed.programArgs == QStringList{QStringLiteral("a!b")},
               "★ ZS10 endlocal 之后双引号里的 ! 是字面量", closed.problem);
     }
+
+    // ---------- ZS11. 以 java 行当时的变量表和延迟展开开关为准 ----------
+    {
+        const auto local = ServerStartScript::parse(
+            QStringLiteral("set RAM=2G\nsetlocal\nset RAM=3G\nsetlocal\nset RAM=4G\nendlocal\n"
+                           "java -Xmx%RAM% -jar server.jar\nendlocal\nset RAM=5G\n"), noArgFiles());
+        check(local.ok && local.memoryMb == 3072, "ZS11 内层退出后恢复外层变量，后续赋值不影响 java 行",
+              local.problem);
+        const auto late = ServerStartScript::parse(
+            QStringLiteral("java -jar %JAR%\nset JAR=server.jar\n"), noArgFiles());
+        check(!late.ok && !late.problem.isEmpty(), "ZS11 后续赋值不能补定义前面缺失的变量");
+        const auto escaped = ServerStartScript::parse(
+            QStringLiteral("setlocal\nset JAR=server.jar\nendlocal\njava -jar %JAR%\n"), noArgFiles());
+        check(!escaped.ok && !escaped.problem.isEmpty(), "ZS11 endlocal 后局部变量不可见");
+        const auto delayed = ServerStartScript::parse(
+            QStringLiteral("setlocal enabledelayedexpansion\nsetlocal disabledelayedexpansion\n"
+                           "endlocal\njava -jar server.jar \"!ARGS!\"\nendlocal\n"), noArgFiles());
+        check(!delayed.ok && !delayed.problem.isEmpty(), "ZS11 后置 endlocal 不能取消 java 行的延迟展开");
+        const auto literal = ServerStartScript::parse(
+            QStringLiteral("setlocal enabledelayedexpansion\nsetlocal disabledelayedexpansion\n"
+                           "java -jar server.jar \"a!b\"\nendlocal\n"), noArgFiles());
+        check(literal.ok && literal.programArgs == QStringList{QStringLiteral("a!b")},
+              "ZS11 局部关闭延迟展开时保留字面感叹号", literal.problem);
+    }
+
+    // ---------- ZS12. 每个参数都在长度限制内，展开后的整条命令仍有上限 ----------
+    {
+        const QString value(4095, QLatin1Char('a'));
+        const QString prefix = QStringLiteral("java -jar server.jar");
+        const QString assignment = QStringLiteral("set ARG=") + value + QLatin1Char('\n');
+        const QString ref = QStringLiteral(" %ARG%");
+        const int repeat = ServerStartScript::kMaxTextChars / (value.size() + 1);
+        const auto large = ServerStartScript::parse(assignment + prefix + ref.repeated(repeat), noArgFiles());
+        check(!large.ok && !large.problem.isEmpty(), "ZS12 多次展开同一变量超限时拒绝");
+        const int tail = ServerStartScript::kMaxTextChars - prefix.size() - (repeat - 1) * (value.size() + 1);
+        const QString exact = assignment + prefix + ref.repeated(repeat - 1) + QLatin1Char(' ')
+                              + QString(tail - 1, QLatin1Char('b'));
+        const auto atLimit = ServerStartScript::parse(exact, noArgFiles());
+        check(atLimit.ok && atLimit.programArgs.size() == repeat, "ZS12 展开后恰好达到上限仍接受", atLimit.problem);
+        const auto overLimit = ServerStartScript::parse(exact + QLatin1Char('b'), noArgFiles());
+        check(!overLimit.ok && !overLimit.problem.isEmpty(), "ZS12 末尾原文也计入展开长度");
+    }
 }

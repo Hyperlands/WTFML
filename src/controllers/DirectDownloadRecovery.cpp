@@ -56,41 +56,25 @@ bool DirectDownloadController::saveRecovery() {
 void DirectDownloadController::loadRecovery() {
     if (!m_activity || m_stopping || m_recoveryLoaded) return;
     m_recoveryLoaded = true;
-    QString readPath = m_recoveryPath;
-    // 升级前恢复记录放在默认游戏目录。新位置还没有记录时先复制旧文件，
-    // 之后 saveRecovery() 才会写在新位置，也能继续恢复升级前的下载。
-    if (m_recoveryPath == AppPaths::downloadRecoveryPath()) {
-        const QString legacy = AppPaths::legacyDownloadRecoveryPath();
-        const QFileInfo targetInfo(m_recoveryPath);
-        if (legacy != m_recoveryPath && QFileInfo(legacy).isFile() &&
-            (!targetInfo.exists() || targetInfo.size() == 0)) {
-            QFile legacyFile(legacy);
-            if (legacyFile.open(QIODevice::ReadOnly) && legacyFile.size() <= limit) {
-                const QByteArray legacyBytes = legacyFile.readAll();
-                legacyFile.close();
-                if (!targetInfo.absoluteDir().exists()) {
-                    QDir().mkpath(targetInfo.absolutePath());
-                }
-                QSaveFile migrated(m_recoveryPath);
-                if (migrated.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
-                    migrated.write(legacyBytes) == legacyBytes.size() &&
-                    migrated.commit()) {
-                    readPath = m_recoveryPath;
-                } else {
-                    migrated.cancelWriting();
-                    readPath = legacy;
-                }
-            }
-        }
-    }
-    QFile file(readPath);
-    if (!file.exists()) return;
-    auto lock = std::make_unique<QLockFile>(readPath + ".lock"); lock->setStaleLockTime(0);
+    const QString legacy = AppPaths::legacyDownloadRecoveryPath();
+    const bool migrate = m_recoveryPath == AppPaths::downloadRecoveryPath() &&
+                         legacy != m_recoveryPath && !QFileInfo::exists(m_recoveryPath) &&
+                         QFileInfo(legacy).isFile() && AppPaths::ordinaryMigrationPath(legacy);
+    if (!migrate && !QFileInfo::exists(m_recoveryPath)) return;
+    if (!AppPaths::ordinaryMigrationPath(m_recoveryPath) ||
+        (migrate && !QDir().mkpath(QFileInfo(m_recoveryPath).absolutePath())) ||
+        !safeParent(m_recoveryPath)) { m_recoveryReadable = false; return; }
+    auto lock = std::make_unique<QLockFile>(m_recoveryPath + ".lock"); lock->setStaleLockTime(0);
     if (!lock->tryLock(0)) { m_recoveryReadable = false; return; }
     m_recoveryLock = std::move(lock);
-    if (!safeParent(readPath) || QFileInfo(readPath).isSymLink() ||
+    // 锁始终保护新路径。旧文件只读，完整解析后由 saveRecovery 重新加密到新目录。
+    const bool fromLegacy = migrate && !QFileInfo::exists(m_recoveryPath);
+    QFile file(fromLegacy ? legacy : m_recoveryPath);
+    if (!safeParent(file.fileName()) || QFileInfo(file).isSymLink() ||
         !file.open(QIODevice::ReadOnly) || file.size() > limit) { m_recoveryReadable = false; return; }
-    const auto doc = QJsonDocument::fromJson(TokenStore::unprotect(file.readAll()));
+    const auto bytes = file.read(limit + 1);
+    if (file.error() != QFile::NoError || bytes.size() > limit) { m_recoveryReadable = false; return; }
+    const auto doc = QJsonDocument::fromJson(TokenStore::unprotect(bytes));
     const auto object = doc.object();
     if (!doc.isObject() || object.value("format") != 1 || !object.value("jobs").isArray() ||
         object.value("jobs").toArray().size() > 64) { m_recoveryReadable = false; return; }

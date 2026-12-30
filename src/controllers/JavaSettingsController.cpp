@@ -192,16 +192,18 @@ void JavaSettingsController::applyDetected(const QMap<int, QString> &versions) {
 void JavaSettingsController::queueDiscovery(std::function<QMap<int, QString>()> scan) {
     const quint64 generation = ++m_discoveryGeneration;
     const QString root = AppPaths::javaDir();
+    const QString gameRoot = AppPaths::minecraftDir();
     const QString pinned = m_settings->javaPath();
     m_discoveryPending = true;
     auto *watcher = new QFutureWatcher<QMap<int, QString>>(this);
     connect(watcher, &QFutureWatcher<QMap<int, QString>>::finished, this,
-            [this, watcher, generation, root, pinned] {
+            [this, watcher, generation, root, gameRoot, pinned] {
         const auto versions = watcher->result();
         watcher->deleteLater();
         if (generation != m_discoveryGeneration) return;
         m_discoveryPending = false;
-        if (root != AppPaths::javaDir() || pinned != m_settings->javaPath()) {
+        if (root != AppPaths::javaDir() || gameRoot != AppPaths::minecraftDir() ||
+            pinned != m_settings->javaPath()) {
             m_scanned = false;
             refreshList();
             return;

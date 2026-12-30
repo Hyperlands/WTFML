@@ -172,8 +172,13 @@ function Measure-File([string]$Path) {
 }
 
 function Get-Counts([string]$Root) {
-    $files = Get-ChildItem -LiteralPath $Root -Recurse -File -Include '*.cpp', '*.hpp', '*.h' |
-        Where-Object { $_.FullName -notmatch '[\\/](build|_tmp|_archive)[\\/]' }
+    # 先限定源码目录，避免递归进入构建产物、测试隔离目录和其他工作树。
+    $files = foreach ($dir in 'src', 'ui') {
+        $scanRoot = Join-Path $Root $dir
+        if (-not (Test-Path -LiteralPath $scanRoot)) { continue }
+        Get-ChildItem -LiteralPath $scanRoot -Recurse -File -Include '*.cpp', '*.hpp', '*.h' |
+            Where-Object { [IO.Path]::GetRelativePath($Root, $_.FullName) -notmatch '[\\/](build|_tmp|_archive)[\\/]' }
+    }
     $map = @{}
     foreach ($file in $files) {
         $text = [IO.File]::ReadAllText($file.FullName)
@@ -184,12 +189,7 @@ function Get-Counts([string]$Root) {
             $map[$rel] = $n
         }
     }
-    # 只守 src/ 与 ui/：别的目录（tests、tools）不在此列。
-    $filtered = @{}
-    foreach ($key in $map.Keys) {
-        if ($key -like 'src/*' -or $key -like 'ui/*') { $filtered[$key] = $map[$key] }
-    }
-    return $filtered
+    return $map
 }
 
 # 英文译文里不许出现的写法。只查 assets/i18n/wtfml_en.ts 里已翻译（非 unfinished / obsolete /
@@ -310,7 +310,7 @@ function Get-TranslateArgHits([string]$Root) {
         $scanRoot = Join-Path $Root $dir
         if (-not (Test-Path -LiteralPath $scanRoot)) { continue }
         $files = Get-ChildItem -LiteralPath $scanRoot -Recurse -File -Include '*.cpp', '*.hpp', '*.h' |
-            Where-Object { $_.FullName -notmatch '[\\/](build|_tmp|_archive)[\\/]' }
+            Where-Object { [IO.Path]::GetRelativePath($Root, $_.FullName) -notmatch '[\\/](build|_tmp|_archive)[\\/]' }
         foreach ($file in $files) {
             $text = [IO.File]::ReadAllText($file.FullName)
             if ($text -notmatch $CjkPattern) { continue }
@@ -335,7 +335,7 @@ function Get-CustomTrHits([string]$Root, [string[]]$Allow) {
         $scanRoot = Join-Path $Root $dir
         if (-not (Test-Path -LiteralPath $scanRoot)) { continue }
         $files = Get-ChildItem -LiteralPath $scanRoot -Recurse -File -Include '*.cpp', '*.hpp', '*.h' |
-            Where-Object { $_.FullName -notmatch '[\\/](build|_tmp|_archive)[\\/]' }
+            Where-Object { [IO.Path]::GetRelativePath($Root, $_.FullName) -notmatch '[\\/](build|_tmp|_archive)[\\/]' }
         foreach ($file in $files) {
             $text = [IO.File]::ReadAllText($file.FullName)
             if ($text -notmatch 'QString\s+tr\s*\(\s*const\s+char') { continue }

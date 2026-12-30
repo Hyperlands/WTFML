@@ -2,11 +2,8 @@
  * @file NetworkRoomStore.hpp
  * @brief 房间配置、邀请码与历史记录在盘上的存储。
  *
- * 房间凭据属于敏感信息：文件只给当前用户读写，写入走 QSaveFile 原子替换，读的时候
- * 坏文件按空处理，不因为一条坏记录丢掉整份房间表。
- *
- * NOTE: 邀请码只是短期凭据，roomId + 过期时间 + 撤销位就够了；长期网络凭据始终留在
- * RoomRecord 里，不进邀请码、不进分享链接。
+ * Scaffolding 邀请码能还原网络名和密钥，三者一起保护。每份文件由 QSaveFile 原子替换。
+ * 任一文件损坏或凭据无法解开时保留原文件，重新加载成功前禁止覆盖。
  */
 #pragma once
 
@@ -51,9 +48,9 @@ public:
 
     QString root() const { return m_root; }
 
-    /// 读盘。文件不存在按空处理；解析失败的条目跳过，problem 只报第一处。
+    /// 读盘并迁移旧格式。文件不存在按空处理，失败保留上次成功加载的记录。
     bool load(QString *problem = nullptr);
-    /// 原子写盘。房间表含凭据，文件权限收成当前用户读写。
+    /// 分别原子写入历史与房间表。
     bool save(QString *problem = nullptr) const;
 
     bool upsertRoom(const RoomRecord &room, QString *problem = nullptr);
@@ -69,6 +66,7 @@ private:
     QString historyPath() const;
 
     QString m_root;
+    bool m_loaded = false;
     QList<RoomRecord> m_rooms;
     QList<RoomHistoryEntry> m_history;
 };

@@ -21440,6 +21440,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>脚本中的 Java 路径（仅供参考）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>未知</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22652,10 +22656,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>无法启动此服务端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>按启动脚本 %1 使用 Java：%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -40218,6 +40218,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>脚本里的这条命令含有无法识别的参数。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>变量展开后的启动命令超过 %1 个字符。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

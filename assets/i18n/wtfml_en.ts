@@ -12184,7 +12184,7 @@ Reports may not exist if the process was force-stopped or exited before generati
         </message>
         <message>
             <source>取消</source>
-            <translation type="unfinished">Cancel</translation>
+            <translation>Cancel</translation>
         </message>
         <message>
             <source>完整内容可能包含玩家名、账号标识、地址、路径和日志正文。请勿直接公开。</source>
@@ -12965,7 +12965,7 @@ Instance is ready; preset partially applied:
         </message>
         <message>
             <source>未识别</source>
-            <translation type="unfinished">Unknown</translation>
+            <translation>Unknown</translation>
         </message>
         <message>
             <source>WTFML · 单次游戏会话</source>
@@ -21795,6 +21795,10 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Start script</translation>
         </message>
         <message>
+            <source>脚本中的 Java 路径（仅供参考）</source>
+            <translation>Java path in script (reference only)</translation>
+        </message>
+        <message>
             <source>未知</source>
             <translation>Unknown</translation>
         </message>
@@ -23063,10 +23067,6 @@ Delete it?</translation>
         <message>
             <source>无法启动此服务端</source>
             <translation>Can't start this server</translation>
-        </message>
-        <message>
-            <source>按启动脚本 %1 使用 Java：%2</source>
-            <translation>Using Java from start script %1: %2</translation>
         </message>
         <message>
             <source>无法获取启动此服务端所需的 Java：%1</source>
@@ -28831,7 +28831,7 @@ How to complete: Open the project page above, find the file matching the game ve
         </message>
         <message>
             <source>文本文件 (*.log *.txt);;所有文件 (*)</source>
-            <translation type="unfinished">Text files (*.log *.txt);;All files (*)</translation>
+            <translation>Text files (*.log *.txt);;All files (*)</translation>
         </message>
         <message>
             <source>已保存至 %1。</source>
@@ -40832,6 +40832,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>脚本里的这条命令含有无法识别的参数。</source>
             <translation>This command in the script contains arguments that cannot be recognized.</translation>
+        </message>
+        <message>
+            <source>变量展开后的启动命令超过 %1 个字符。</source>
+            <translation>The launch command exceeds %1 characters after variable expansion.</translation>
         </message>
         <message>
             <source>脚本里的 % 没有成对出现。</source>

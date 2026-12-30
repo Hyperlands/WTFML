@@ -414,6 +414,10 @@ void ServerSettingsPageController::refresh() {
     if (!entry.launchJar.isEmpty()) facts.append({MainWindow::tr("启动 JAR"), entry.launchJar});
     if (!entry.startScript.isEmpty()) {
         facts.append({MainWindow::tr("启动脚本"), entry.startScript});
+        if (!entry.startScriptArgs.java.isEmpty()) {
+            facts.append({MainWindow::tr("脚本中的 Java 路径（仅供参考）"),
+                          QDir::toNativeSeparators(entry.startScriptArgs.java)});
+        }
     } else if (!entry.startScriptProblem.isEmpty()) {
         facts.append({MainWindow::tr("启动脚本"), entry.startScriptProblem});
     }

@@ -92,7 +92,11 @@
 | `cache/update-rollback/<实例 id>/` | 实例资源更新的回滚点与原件 |
 | `cache/world-backups/<格子名>/<时间戳>/level.dat` | 世界设置保存前自动保留的 `level.dat`（每个世界保留最近 20 代） |
 
-旧版本留在 `.minecraft` 根目录下的启动器文件（`logs/wtfml.log`、`cache/`、`java/`、`skins/`、`presets/`、`wtfml.folders` 等）和旧版按游戏目录保存的 `versions/.wtfml/wtfml.folders`、`wtfml.history`、`wtfml.updates` 不再读写，也不会自动搬走。例外是升级后首次读取：任务账本 `wtfml.tasks` 和直链下载恢复记录 `wtfml.download-recovery` 会从默认游戏目录复制到启动器目录；旧 `java/` 目录只参与扫描发现，不移动运行时文件。
+首次读取任务账本和直链下载恢复记录时，如果启动器目录里还没有对应文件，程序会检查默认游戏目录中的 `wtfml.tasks` 和 `wtfml.download-recovery`。通过格式和路径检查的记录会另存到启动器目录，旧文件保留。恢复的下载需要用户点击继续。
+
+Java 扫描也检查默认和当前游戏目录中的旧 `java/` 目录。只读取随附的 `release` 文件识别版本，不移动运行时。自动选择优先使用已有的同版本运行时。
+
+旧版本留在 `.minecraft` 根目录下的 `logs/wtfml.log`、`cache/`、`skins/`、`presets/`、`wtfml.folders` 和旧版按游戏目录保存的 `versions/.wtfml/wtfml.folders`、`wtfml.history`、`wtfml.updates` 不再读写，也不会自动搬走。
 
 `cache/agent-workspaces`、`cache/instance-upgrades/<事务号>/original|replaced`、`core-staging` / `loader-work` / `operation-staging`、`cache/operation-reports`、`cache/backups/instances` 与 `cache/backups/files` 由 `src/operations/LauncherCacheJanitor` 盘点：设置「启动器数据 → 游戏目录缓存」手动清；启动时那趟保守回收只清事务已结束且超过 7 天的工作区副本、过期暂存，以及「自动清理旧备份」开着时程序自己创建且超过 7 天的实例快照与 Files 备份。
 

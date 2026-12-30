@@ -13,14 +13,59 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
+#include <QUuid>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <sddl.h>
 #endif
 
 namespace Network {
 namespace {
+
+// 进程只能从文件读取明文密钥。创建时就限制权限，写完之前不启动引擎。
+bool writePrivateConfig(const QString &path, const QByteArray &bytes, QString *problem) {
+#ifdef Q_OS_WIN
+    // 受保护的 DACL 拒绝继承目录里的共享权限，只有文件所有者有权访问。
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;FA;;;OW)", SDDL_REVISION_1, &descriptor, nullptr)) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间配置写入失败：%1").arg(GetLastError());
+        return false;
+    }
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+    const auto nativePath = QDir::toNativeSeparators(path).toStdWString();
+    HANDLE file = CreateFileW(nativePath.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW,
+                              FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    LocalFree(descriptor);
+    if (file == INVALID_HANDLE_VALUE) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间配置写入失败：%1").arg(GetLastError());
+        return false;
+    }
+    DWORD written = 0;
+    const bool ok = WriteFile(file, bytes.constData(), DWORD(bytes.size()), &written, nullptr) &&
+                    written == DWORD(bytes.size());
+    const DWORD error = GetLastError();
+    CloseHandle(file);
+    if (!ok) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间配置写入失败：%1").arg(error);
+        QFile::remove(path);
+    }
+    return ok;
+#else
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间配置写入失败：%1").arg(file.errorString());
+        return false;
+    }
+    if (file.write(bytes) != bytes.size() || !file.flush()) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间配置写入失败：%1").arg(file.errorString());
+        file.remove();
+        return false;
+    }
+    return true;
+#endif
+}
 
 QString ipv4Only(QString value) {
     const int slash = value.indexOf(QLatin1Char('/'));
@@ -205,24 +250,15 @@ void EasyTierBackend::rememberSecrets(const RoomConfig &room) {
 
 bool EasyTierBackend::writeConfigFile(const RoomConfig &room, quint16 listenPort, QString *problem) {
     // 旧引擎收尾时会删自己的配置，和新引擎同名就会误删。
-    m_configPath = QDir(m_workDir).filePath(QStringLiteral("easytier-%1.toml").arg(m_binding.rpcPort));
+    const auto name = QStringLiteral("easytier-%1.toml").arg(QUuid::createUuid().toString(QUuid::Id128));
+    const auto path = QDir(m_workDir).filePath(name);
     if (!NetworkSecurityPolicy::secretLooksStrong(room.networkSecret)) {
         if (problem) *problem = QCoreApplication::translate("Network", "房间凭据强度不足，拒绝写入配置");
         return false;
     }
     const QString config = NetworkSecurityPolicy::easyTierConfig(room, m_options.policy, listenPort);
-    QSaveFile file(m_configPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "房间配置写入失败：%1").arg(file.errorString());
-        return false;
-    }
-    const QByteArray bytes = config.toUtf8();
-    if (file.write(bytes) != bytes.size() || !file.commit()) {
-        if (problem) *problem = QCoreApplication::translate("Network", "房间配置写入失败：%1").arg(file.errorString());
-        return false;
-    }
-    // 配置里有房间凭据：只给当前用户读写，不做共享。
-    QFile::setPermissions(m_configPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (!writePrivateConfig(path, config.toUtf8(), problem)) return false;
+    m_configPath = path;
     return true;
 }
 

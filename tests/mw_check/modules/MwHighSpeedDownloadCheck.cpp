@@ -38,6 +38,37 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, fixture.path());
         app.setOrganizationName(QStringLiteral("WTFML-download-test"));
         app.setApplicationName(QStringLiteral("isolated-download"));
+        {
+            const auto before = app.property("wtfml.testDefaultMinecraftDir");
+            const auto launcher = AppPaths::launcherDataRootOverride();
+            app.setProperty("wtfml.testDefaultMinecraftDir", fixture.filePath("old-game"));
+            AppPaths::setLauncherDataRootOverride(fixture.filePath("migrated"));
+            const auto legacy = AppPaths::legacyDownloadRecoveryPath();
+            const auto current = AppPaths::downloadRecoveryPath();
+            const auto dest = fixture.filePath("migrated-download.bin");
+            const QJsonObject job{{"task", "7"}, {"token", "test-recovery"}, {"path", dest},
+                                  {"url", "https://example.com/migrated-download.bin"}};
+            const auto bytes = TokenStore::protect(QJsonDocument(
+                QJsonObject{{"format", 1}, {"jobs", QJsonArray{job}}}).toJson());
+            QFile source(legacy);
+            expect(QDir().mkpath(QFileInfo(legacy).absolutePath()) && !bytes.isEmpty() &&
+                       source.open(QIODevice::WriteOnly) && source.write(bytes) == bytes.size(),
+                   "legacy protected recovery fixture is writable");
+            source.close();
+            {
+                ActivityCenterController migrated;
+                migrated.tasks()->setHistoryPath(AppPaths::taskHistoryPath());
+                DirectDownloadController reader(&migrated, nullptr);
+                QCoreApplication::processEvents();
+                bool pending = false;
+                for (const auto &task : migrated.tasks()->all())
+                    pending |= reader.owns(task.id) && task.capabilities.canRecover;
+                expect(pending && QFileInfo::exists(legacy) && QFileInfo::exists(current) &&
+                           !QFileInfo::exists(dest), "legacy recovery migrates without automatic downloads");
+            }
+            app.setProperty("wtfml.testDefaultMinecraftDir", before);
+            AppPaths::setLauncherDataRootOverride(launcher);
+        }
         Theme::apply(app);
         const QString fontPath = QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/msyh.ttc"));
         const int fontId = QFontDatabase::addApplicationFont(fontPath);

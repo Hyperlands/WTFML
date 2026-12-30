@@ -15,10 +15,10 @@
  * 【认哪一部分】
  *
  * · 行：`\r\n` / `\n`、行尾 `^` 续行、空行、`@` 前缀；
- * · 跳过的命令：`rem` / `::`、`echo`、`pause`、`title`、`color`、`cls`、`chcp`、`setlocal`、
- *   `endlocal`、`popd`，以及不带目录的 `cd` / `pushd`（含 `cd /d "%~dp0"`）；
- * · `set NAME=值`（`set "NAME=值"` 也认）记进变量表，java 那一行里的 `%NAME%` 按 cmd 的规矩
- *   **先展开再拆词**；
+ * · 跳过的命令：`rem` / `::`、`echo`、`pause`、`title`、`color`、`cls`、`chcp`、`popd`，
+ *   以及不带目录的 `cd` / `pushd`（含 `cd /d "%~dp0"`）；
+ * · `set NAME=值`（`set "NAME=值"` 也认）记进变量表，`setlocal` / `endlocal` 管理局部作用域。
+ *   读到 java 那一行时用当时的变量值展开 `%NAME%`，再拆词；
  * · **恰好一条** java 行：程序名是 `java` / `javaw`（可带路径、可带引号）；
  * · 拆词按 cmd 的规矩：空白切断、双引号成组、`^` 转义下一个字符；
  * · 拆完按 java 的规矩分类：`-jar <文件>`、`-cp <路径>` + 主类、`@参数文件`、其余 `-X…` /
@@ -50,9 +50,11 @@
 
 #include <QCoreApplication>
 #include <QHash>
+#include <QList>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 
 #include <functional>
 #include <optional>
@@ -61,7 +63,7 @@
 
 namespace ServerStartScript {
 
-/// 整份脚本的字符数上限。超过就不读（启动脚本是手写的几行字，256 KiB 已经宽得离谱）。
+/// 脚本正文和变量展开后的命令各自的字符数上限。
 constexpr int kMaxTextChars = 256 * 1024;
 /// 一份 `@参数文件` 的字符数上限。
 constexpr int kMaxArgFileChars = 256 * 1024;
@@ -89,8 +91,7 @@ struct Parsed {
     bool ok = false;
     QString problem;
 
-    /// 脚本里写的 java（带路径的那一种；裸 `java` / `javaw` 为空）。**只作候选**，用不用由
-    /// 调用方按「本机有没有这个文件、用户认不认」决定。
+    /// 仅供概览展示。脚本可以来自外部服务端包，不能据此启动程序或探测版本。
     QString java;
     /// 入口之前的那一段：脚本自己的 JVM 选项 + 只含 JVM 选项的 `@参数文件`。
     QStringList jvmTokens;
@@ -145,7 +146,7 @@ inline const QStringList &skippedCommands() {
     static const QStringList commands{
         QStringLiteral("echo"),    QStringLiteral("pause"),  QStringLiteral("title"),
         QStringLiteral("color"),   QStringLiteral("cls"),    QStringLiteral("chcp"),
-        QStringLiteral("setlocal"), QStringLiteral("endlocal"), QStringLiteral("popd"),
+        QStringLiteral("popd"),
     };
     return commands;
 }
@@ -350,14 +351,25 @@ inline bool expandVariables(const QString &line, const QHash<QString, QString> &
                             QString *out, QString *problem) {
     static const QRegularExpression namePattern(QStringLiteral("\\A[A-Za-z_][A-Za-z0-9_]*\\z"));
     QString result;
+    // 同一个变量可引用多次，先限制展开总长，再分配拼接所需的空间。
+    const auto append = [&](QStringView piece) {
+        if (piece.size() > kMaxTextChars - result.size()) {
+            *problem = QCoreApplication::translate("ServerStartScript", "变量展开后的启动命令超过 %1 个字符。")
+                           .arg(kMaxTextChars);
+            return false;
+        }
+        result.append(piece);
+        return true;
+    };
+    const QStringView source(line);
     int index = 0;
     while (index < line.size()) {
         const int open = line.indexOf(QLatin1Char('%'), index);
         if (open < 0) {
-            result += line.mid(index);
+            if (!append(source.mid(index))) return false;
             break;
         }
-        result += line.mid(index, open - index);
+        if (!append(source.mid(index, open - index))) return false;
         const int close = line.indexOf(QLatin1Char('%'), open + 1);
         if (close < 0) {
             *problem = QCoreApplication::translate("ServerStartScript", "脚本里的 % 没有成对出现。");
@@ -376,7 +388,7 @@ inline bool expandVariables(const QString &line, const QHash<QString, QString> &
                            .arg(name);
             return false;
         }
-        result += found.value();
+        if (!append(found.value())) return false;
         index = close + 1;
     }
     *out = result;
@@ -488,12 +500,14 @@ inline Parsed parse(const QString &text, const ArgFileReader &readArgFile) {
                            .arg(kMaxLines));
     }
 
-    QHash<QString, QString> variables;
-    QString javaLine;
+    // 每层只记本层改过的变量，避免嵌套 setlocal 反复复制外层变量表。
+    struct Scope {
+        QHash<QString, QString> variables;
+        bool delayedExpansion = false;
+    };
+    QList<Scope> scopes{Scope{}};
+    QString expanded;
     int javaLines = 0;
-    // `setlocal enabledelayedexpansion` 之后 `!NAME!` 连双引号里也会展开、落单的 `!` 会被 cmd 吃掉
-    // —— 这时候 java 那一行只要带 `!` 我们就还原不出原样（见下面 javaLines == 0 之后那道闸）。
-    bool delayedExpansion = false;
 
     for (const QString &rawLine : lines) {
         // 只摘**行首**的空白：行尾的空白要原样留着 —— `set X=1 ` 在 cmd 里值是带那个空格的，
@@ -540,11 +554,18 @@ inline Parsed parse(const QString &text, const ArgFileReader &readArgFile) {
         if (command == QLatin1String("rem")) {
             continue;
         }
-        if (command == QLatin1String("setlocal") || command == QLatin1String("endlocal")) {
-            // 这两行本身不影响那条命令，只是记下延迟展开开没开：参数里出现 `delayedexpansion` 就当它
-            // 开着（`disabledelayedexpansion` 也算 —— 认不准就不猜），`endlocal` 关掉。
-            delayedExpansion = command == QLatin1String("setlocal")
-                               && rest.contains(QLatin1String("delayedexpansion"), Qt::CaseInsensitive);
+        if (command == QLatin1String("setlocal")) {
+            bool delayed = scopes.constLast().delayedExpansion;
+            const QStringList options = rest.simplified().toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            for (const QString &option : options) {
+                if (option == QLatin1String("disabledelayedexpansion")) delayed = false;
+                else if (option.contains(QLatin1String("delayedexpansion"))) delayed = true;
+            }
+            scopes.append(Scope{{}, delayed});
+            continue;
+        }
+        if (command == QLatin1String("endlocal")) {
+            if (scopes.size() > 1) scopes.removeLast();
             continue;
         }
         if (skippedCommands().contains(command)) {
@@ -590,7 +611,7 @@ inline Parsed parse(const QString &text, const ArgFileReader &readArgFile) {
                                                           "脚本里变量 %1 的值含有无法按原样还原的写法。")
                                    .arg(name));
             }
-            variables.insert(name.toLower(), value);
+            scopes.last().variables.insert(name.toLower(), value);
             continue;
         }
 
@@ -606,21 +627,21 @@ inline Parsed parse(const QString &text, const ArgFileReader &readArgFile) {
                                                       "脚本里有 %1 条 java 命令，无法确定启动哪一条。")
                                .arg(javaLines));
         }
-        javaLine = line;
+        // 后面的 set 和 endlocal 不能影响已经读到的命令。继续往下扫，仍要拒绝多条 java 命令。
+        if (scopes.constLast().delayedExpansion && line.contains(QLatin1Char('!'))) {
+            return refused(QCoreApplication::translate("ServerStartScript",
+                                                      "脚本启用了延迟展开（!变量!），无法按原样还原这条命令。"));
+        }
+        QHash<QString, QString> variables;
+        for (const Scope &scope : scopes) variables.insert(scope.variables);
+        QString expandProblem;
+        if (!expandVariables(line, variables, &expanded, &expandProblem)) {
+            return refused(expandProblem);
+        }
     }
 
     if (javaLines == 0) {
         return refused(QCoreApplication::translate("ServerStartScript", "脚本里没有 java 命令。"));
-    }
-    if (delayedExpansion && javaLine.contains(QLatin1Char('!'))) {
-        return refused(QCoreApplication::translate("ServerStartScript",
-                                                  "脚本启用了延迟展开（!变量!），无法按原样还原这条命令。"));
-    }
-
-    QString expanded;
-    QString expandProblem;
-    if (!expandVariables(javaLine, variables, &expanded, &expandProblem)) {
-        return refused(expandProblem);
     }
     const Tokens tokens = tokenizeCommand(expanded);
     if (!tokens.ok) {

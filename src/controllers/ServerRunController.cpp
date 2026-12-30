@@ -134,6 +134,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     const int requiredJavaMajor = runtime.javaMajor > 0 ? runtime.javaMajor
         : m_owner.serverJavaMajor(runtime.gameVersion);
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
+    // 脚本里的路径只供概览展示，连版本探测也会执行所指程序。手动启动与自动重启都只走 Java 设置。
     const bool autoJava = info.javaPath.isEmpty() && m_owner.m_javaSettings->autoSelectJava();
     const QString configuredJava = info.javaPath.isEmpty() ? m_owner.m_javaSettings->javaPath() : info.javaPath;
     QString javaReason;
@@ -149,21 +150,6 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
                 .arg(runtime.gameVersion);
     } else {
         m_owner.m_javaSettings->serverJavaFor(requiredJavaMajor, configuredJava, autoJava, &java, &javaReason);
-    }
-    // 启动器自己挑不出 Java、而启动脚本里点名的那一份就在盘上：按脚本走。这一份**不写进**
-    // 记录 —— 用户在启动设置里另选的那一份优先，下次照样按他的选。
-    if (!directoryBlocked && java.isEmpty() && info.javaPath.isEmpty()
-        && !entry.startScriptArgs.java.isEmpty()) {
-        const QString candidate = QFileInfo(entry.startScriptArgs.java).isAbsolute()
-            ? entry.startScriptArgs.java
-            : QDir(entry.dirPath).filePath(entry.startScriptArgs.java);
-        const QFileInfo candidateInfo(candidate);
-        if (candidateInfo.isFile() && candidateInfo.isExecutable()) {
-            java = candidateInfo.absoluteFilePath();
-            javaReason.clear();
-            m_owner.appendLog(MainWindow::tr("按启动脚本 %1 使用 Java：%2")
-                                  .arg(entry.startScript, QDir::toNativeSeparators(java)));
-        }
     }
     const bool nativeConsole = info.nativeConsole ||
         m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative;

@@ -34,6 +34,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QLatin1Char>
 #include <QStandardPaths>
 #include <QString>
@@ -421,15 +422,26 @@ inline QString legacyDownloadRecoveryPath() {
     return defaultMinecraftDir() + QStringLiteral("/wtfml.download-recovery");
 }
 
-/// 旧布局的自管 Java 目录。旧版按当前游戏目录存，升级后启动器目录统一管理；
-/// 扫描时把默认游戏目录与当前游戏目录都找一遍，不移动用户已有的运行时。
+/// 旧版自管 Java 在各游戏目录内。只补扫当前目录和默认目录，保留原文件。
 inline QStringList legacyJavaDirs() {
     QStringList dirs;
-    for (const QString &gameDir : {defaultMinecraftDir(), minecraftDir()}) {
-        const QString dir = QDir(gameDir).filePath(QStringLiteral("java"));
-        if (!dirs.contains(dir)) dirs.append(dir);
+    for (const QString &root : {defaultMinecraftDir(), minecraftDir()}) {
+        const QString dir = QDir(root).filePath(QStringLiteral("java"));
+        if (dir != javaDir() && !dirs.contains(dir)) dirs.append(dir);
     }
     return dirs;
+}
+
+/// 兼容旧数据时不沿链接跨出默认目录。目标可能尚未创建，检查所有已有父目录。
+inline bool ordinaryMigrationPath(const QString &path) {
+    if (!QDir::isAbsolutePath(path)) return false;
+    for (QString current = QDir::cleanPath(path);;) {
+        const QFileInfo info(current);
+        if (info.isSymLink() || info.isJunction()) return false;
+        const QString parent = info.absolutePath();
+        if (parent == current) return true;
+        current = parent;
+    }
 }
 
 /// 下载下来的第三方安装器 jar 的落脚处：

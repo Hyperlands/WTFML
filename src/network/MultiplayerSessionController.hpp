@@ -122,7 +122,7 @@ public:
     /// 已连接的成员不断开，发 roomInfoUpdated。返回 false：当前没有房主房间在运行。
     bool setHostGame(const GameInfo &game, QString *problem = nullptr);
     /// 房主（HostScanning / HostActive）：换一个新邀请码。旧码立即失效，已加入的人全部断开，
-    /// 界面调用前要确认。来源和端口不变，成功后发 roomInfoUpdated。
+    /// 界面调用前要确认。来源和端口不变，换码后发 roomInfoUpdated，回到 HostPreparing 等新网络的发现节点。
     bool resetInviteCode(QString *problem = nullptr);
     /// 房主：处理一条入房申请，处理后它立即从 joinRequests() 移除，不发 joinRequestExpired。
     /// 拒绝后对方不离开网络就不再重复申请。
@@ -237,6 +237,7 @@ private:
     /// 换状态和步骤：两样都改好再发信号。
     void enter(SessionState next, ConnectStep step);
     void enterActive(SessionState next, ConnectStep step);
+    void prepareHostNetwork(const QString &stage);
     void settleHost();
     MemberInfo selfMember() const;
     void updateMembers();
@@ -310,6 +311,7 @@ private:
     QTimer *m_joinTimer = nullptr;  ///< 房客：找房主、连房主的时限
     QTimer *m_nodeTimer = nullptr;  ///< 房主：等发现节点连上的时限
     bool m_nodeSeen = false;        ///< 房主：节点表里出现过节点
+    QString m_hostPrepareStage;     ///< 等待发现节点期间的失败归到建房或换码
 
     QTimer *m_reconnectTimer = nullptr;
     int m_reconnectAttempt = 0;

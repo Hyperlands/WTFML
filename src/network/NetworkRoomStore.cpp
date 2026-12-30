@@ -15,7 +15,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRandomGenerator>
+#include <QHash>
+#include <QSet>
+#include <QUuid>
 #include <QSaveFile>
 #include <QRegularExpression>
 #include <utility>
@@ -28,30 +30,24 @@ constexpr qint64 kMaxRoomsBytes = 4 * 1024 * 1024;
 constexpr qint64 kMaxHistoryBytes = 4 * 1024 * 1024;
 const QByteArray kNetworkSecretMagic = QByteArrayLiteral("WTFML-NETWORK-SECRET/1");
 
-QByteArray protectSecret(const QString &secret) {
-    return SecretProtector::protect(secret.toUtf8(), kNetworkSecretMagic);
+const QByteArray kCredentialsMagic = QByteArrayLiteral("WTFML-NETWORK-CREDENTIALS/2");
+
+bool invalidRoomData(QString *problem) {
+    if (problem) *problem = QCoreApplication::translate("Network", "房间凭据或房间数据不合法，未写入明文");
+    return false;
 }
-
-QString unprotectSecret(const QJsonObject &object) {
-    const QString encoded = object.value(QStringLiteral("network_secret_protected")).toString();
-    if (!encoded.isEmpty()) {
-        const QByteArray plain = SecretProtector::unprotect(QByteArray::fromBase64(encoded.toLatin1()),
-                                                            kNetworkSecretMagic);
-        return QString::fromUtf8(plain);
-    }
-    // 只为迁移旧的开发版本。下一次成功保存会改成受保护格式，无法保护时直接拒绝写盘。
-    return object.value(QStringLiteral("network_secret")).toString();
-}
-
-
 
 QJsonObject roomToJson(const RoomRecord &room) {
+    const QJsonObject credentials{{QStringLiteral("network_name"), room.networkName},
+                                  {QStringLiteral("network_secret"), room.networkSecret},
+                                  {QStringLiteral("invite_code"), room.inviteCode}};
+    const QByteArray sealed = SecretProtector::protect(QJsonDocument(credentials).toJson(QJsonDocument::Compact),
+                                                        kCredentialsMagic);
+    if (sealed.isEmpty()) return {};
     QJsonObject object;
     object.insert(QStringLiteral("room_id"), room.roomId);
     object.insert(QStringLiteral("display_name"), room.displayName);
-    object.insert(QStringLiteral("network_name"), room.networkName);
-    const QByteArray protectedSecret = protectSecret(room.networkSecret);
-    object.insert(QStringLiteral("network_secret_protected"), QString::fromLatin1(protectedSecret.toBase64()));
+    object.insert(QStringLiteral("network_secret_protected"), QString::fromLatin1(sealed.toBase64()));
     object.insert(QStringLiteral("host_virtual_ip"), room.hostVirtualIp);
     object.insert(QStringLiteral("server_port"), room.serverPort);
     object.insert(QStringLiteral("guest"), room.guest);
@@ -59,7 +55,7 @@ QJsonObject roomToJson(const RoomRecord &room) {
     for (const QString &peer : room.peers) peers.append(peer);
     object.insert(QStringLiteral("peers"), peers);
     object.insert(QStringLiteral("max_peers"), room.maxPeers);
-    object.insert(QStringLiteral("invite_code"), room.inviteCode);
+    // 邀请码已随网络凭据一起保护。
     object.insert(QStringLiteral("access_mode"), room.accessMode);
     object.insert(QStringLiteral("p2p_only"), room.p2pOnly);
     object.insert(QStringLiteral("revoked"), room.revoked);
@@ -68,12 +64,30 @@ QJsonObject roomToJson(const RoomRecord &room) {
     return object;
 }
 
-RoomRecord roomFromJson(const QJsonObject &object) {
+RoomRecord roomFromJson(const QJsonObject &object, bool &migrate) {
     RoomRecord room;
     room.roomId = object.value(QStringLiteral("room_id")).toString();
     room.displayName = object.value(QStringLiteral("display_name")).toString();
-    room.networkName = object.value(QStringLiteral("network_name")).toString();
-    room.networkSecret = unprotectSecret(object);
+    const auto protectedValue = object.value(QStringLiteral("network_secret_protected"));
+    const QByteArray sealed = QByteArray::fromBase64(protectedValue.toString().toLatin1(),
+                                                     QByteArray::AbortOnBase64DecodingErrors);
+    if (SecretProtector::hasMagic(sealed, kCredentialsMagic)) {
+        const auto credentials = QJsonDocument::fromJson(SecretProtector::unprotect(sealed, kCredentialsMagic)).object();
+        if (!credentials.value(QStringLiteral("invite_code")).isString()) return {};
+        room.networkName = credentials.value(QStringLiteral("network_name")).toString();
+        room.networkSecret = credentials.value(QStringLiteral("network_secret")).toString();
+        room.inviteCode = credentials.value(QStringLiteral("invite_code")).toString();
+        migrate |= object.contains(QStringLiteral("invite_code")) || object.contains(QStringLiteral("network_name")) ||
+                   object.contains(QStringLiteral("network_secret"));
+    } else {
+        // 仅当原文件没有受保护字段时，才允许读取早期开发版明文。
+        migrate = true;
+        room.networkName = object.value(QStringLiteral("network_name")).toString();
+        room.inviteCode = object.value(QStringLiteral("invite_code")).toString();
+        room.networkSecret = protectedValue.isUndefined()
+            ? object.value(QStringLiteral("network_secret")).toString()
+            : QString::fromUtf8(SecretProtector::unprotect(sealed, kNetworkSecretMagic));
+    }
     room.hostVirtualIp = object.value(QStringLiteral("host_virtual_ip")).toString();
     const int serverPort = object.value(QStringLiteral("server_port")).toInt();
     room.serverPort = serverPort > 0 && serverPort <= 65535 ? static_cast<quint16>(serverPort) : 0;
@@ -82,7 +96,6 @@ RoomRecord roomFromJson(const QJsonObject &object) {
         if (peer.isString()) room.peers << peer.toString();
     }
     room.maxPeers = object.value(QStringLiteral("max_peers")).toInt(8);
-    room.inviteCode = object.value(QStringLiteral("invite_code")).toString();
     room.accessMode = object.value(QStringLiteral("access_mode")).toString(QStringLiteral("code"));
     room.p2pOnly = object.value(QStringLiteral("p2p_only")).toBool(true);
     room.revoked = object.value(QStringLiteral("revoked")).toBool(false);
@@ -111,19 +124,43 @@ RoomHistoryEntry historyFromJson(const QJsonObject &object) {
     return entry;
 }
 
-bool writeJsonFile(const QString &path, const QJsonDocument &document, QString *problem) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (problem) *problem = QCoreApplication::translate("Network", "房间数据写入失败：%1").arg(file.errorString());
+bool readJsonFile(const QString &path, qint64 limit, QJsonDocument &document, QString *problem) {
+    QFile file(path);
+    if (!file.exists()) return true;
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间数据读取失败：%1").arg(file.errorString());
         return false;
     }
+    const QByteArray bytes = file.read(limit + 1);
+    if (file.error() != QFileDevice::NoError) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间数据读取失败：%1").arg(file.errorString());
+        return false;
+    }
+    if (bytes.size() > limit) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间数据文件过大，已拒绝读取");
+        return false;
+    }
+    QJsonParseError error{};
+    document = QJsonDocument::fromJson(bytes, &error);
+    if (error.error != QJsonParseError::NoError) {
+        if (problem) *problem = QCoreApplication::translate("Network", "房间数据格式错误：%1").arg(error.errorString());
+        return false;
+    }
+    return true;
+}
+
+bool writeJsonFile(const QString &path, const QJsonDocument &document, qint64 limit, QString *problem) {
     const QByteArray bytes = document.toJson(QJsonDocument::Indented);
-    if (file.write(bytes) != bytes.size() || !file.commit()) {
+    if (bytes.size() > limit) return invalidRoomData(problem);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+#ifdef Q_OS_UNIX
+        !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) ||
+#endif
+        file.write(bytes) != bytes.size() || !file.commit()) {
         if (problem) *problem = QCoreApplication::translate("Network", "房间数据写入失败：%1").arg(file.errorString());
         return false;
     }
-    // 房间表里有网络凭据，只给当前用户读写。
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     return true;
 }
 
@@ -138,11 +175,11 @@ bool validRoomRecord(const RoomRecord &room) {
          !legacySecret.match(room.networkSecret).hasMatch()))
         return false;
     if (room.guest) {
-        // 加入方在发现房主之前没有地址和端口，允许留空；有值时仍要校验。
-        if (room.hostVirtualIp.isEmpty() && room.serverPort == 0) return true;
+        // 加入方在发现房主之前没有地址和端口，允许同时留空。
         QHostAddress address;
-        if (room.serverPort == 0 || !address.setAddress(room.hostVirtualIp) ||
-            address.protocol() != QAbstractSocket::IPv4Protocol) return false;
+        if ((!room.hostVirtualIp.isEmpty() || room.serverPort != 0) &&
+            (room.serverPort == 0 || !address.setAddress(room.hostVirtualIp) ||
+             address.protocol() != QAbstractSocket::IPv4Protocol)) return false;
     } else if (!room.hostVirtualIp.isEmpty()) {
         QHostAddress address;
         if (!address.setAddress(room.hostVirtualIp) || address.protocol() != QAbstractSocket::IPv4Protocol) return false;
@@ -154,6 +191,28 @@ bool validRoomRecord(const RoomRecord &room) {
     return true;
 }
 
+bool writeRooms(const QString &path, const QList<RoomRecord> &records, QString *problem) {
+    QJsonArray rooms;
+    for (const RoomRecord &room : records) {
+        if (!validRoomRecord(room)) return invalidRoomData(problem);
+        const auto object = roomToJson(room);
+        if (object.isEmpty()) return invalidRoomData(problem);
+        rooms.append(object);
+    }
+    const QJsonObject root{{QStringLiteral("rooms"), rooms}};
+    return writeJsonFile(path, QJsonDocument(root), kMaxRoomsBytes, problem);
+}
+
+bool writeHistory(const QString &path, const QList<RoomHistoryEntry> &entries, QString *problem) {
+    QJsonArray history;
+    for (const RoomHistoryEntry &entry : entries) history.append(historyToJson(entry));
+    return writeJsonFile(path, QJsonDocument(history), kMaxHistoryBytes, problem);
+}
+
+QString newGuestId() {
+    return QStringLiteral("guest-") + QUuid::createUuid().toString(QUuid::Id128);
+}
+
 }  // namespace
 
 NetworkRoomStore::NetworkRoomStore(QString root) : m_root(QDir::cleanPath(std::move(root))) {}
@@ -161,67 +220,67 @@ NetworkRoomStore::NetworkRoomStore(QString root) : m_root(QDir::cleanPath(std::m
 QString NetworkRoomStore::roomsPath() const { return QDir(m_root).filePath(QStringLiteral("rooms.json")); }
 QString NetworkRoomStore::historyPath() const { return QDir(m_root).filePath(QStringLiteral("history.json")); }
 
-
-
-
 bool NetworkRoomStore::load(QString *problem) {
     if (problem) problem->clear();
-    m_rooms.clear();
-    m_history.clear();
-    QFile roomsFile(roomsPath());
-    if (roomsFile.exists()) {
-        if (roomsFile.size() > kMaxRoomsBytes) {
-            if (problem) *problem = QCoreApplication::translate("Network", "房间数据文件过大，已拒绝读取");
-            return false;
+    m_loaded = false;
+    QJsonDocument table, log;
+    if (!readJsonFile(roomsPath(), kMaxRoomsBytes, table, problem) ||
+        !readJsonFile(historyPath(), kMaxHistoryBytes, log, problem)) return false;
+    if ((!table.isNull() && !table.object().value(QStringLiteral("rooms")).isArray()) ||
+        (!log.isNull() && !log.isArray())) return invalidRoomData(problem);
+
+    QList<RoomRecord> rooms;
+    QList<RoomHistoryEntry> history;
+    QSet<QString> ids;
+    QHash<QString, QString> aliases;
+    bool migrateRooms = false;
+    bool migrateHistory = false;
+    for (const auto &value : table.object().value(QStringLiteral("rooms")).toArray()) {
+        RoomRecord room = roomFromJson(value.toObject(), migrateRooms);
+        if (!validRoomRecord(room) || ids.contains(room.roomId)) return invalidRoomData(problem);
+        if (room.guest) {
+            const QString oldId = QStringLiteral("room-") + QString(room.networkSecret).remove(QLatin1Char('-'));
+            if (room.roomId == oldId) {
+                room.roomId = newGuestId();
+                migrateRooms = true;
+            }
+            // 即使上次在两次原子替换之间退出，也能从已保护的密钥重新关联旧历史。
+            aliases.insert(oldId, room.roomId);
         }
-        if (!roomsFile.open(QIODevice::ReadOnly)) {
-            if (problem) *problem = QCoreApplication::translate("Network", "房间数据读取失败：%1").arg(roomsFile.errorString());
-            return false;
-        }
-        QJsonParseError error{};
-        const QJsonDocument document = QJsonDocument::fromJson(roomsFile.readAll(), &error);
-        if (error.error != QJsonParseError::NoError || !document.isObject()) {
-            if (problem) *problem = QCoreApplication::translate("Network", "房间数据格式错误：%1").arg(error.errorString());
-            return false;
-        }
-        const QJsonObject root = document.object();
-        for (const QJsonValue &value : root.value(QStringLiteral("rooms")).toArray()) {
-            RoomRecord room = roomFromJson(value.toObject());
-            if (validRoomRecord(room)) m_rooms.append(room);
-        }
+        ids.insert(room.roomId);
+        rooms.append(room);
     }
-    QFile historyFile(historyPath());
-    if (historyFile.exists() && historyFile.size() <= kMaxHistoryBytes && historyFile.open(QIODevice::ReadOnly)) {
-        const QJsonDocument document = QJsonDocument::fromJson(historyFile.readAll());
-        for (const QJsonValue &value : document.array()) m_history.append(historyFromJson(value.toObject()));
+    static const QRegularExpression oldGuestId(QStringLiteral("^room-[0-9A-Z]{8}$"));
+    for (const auto &value : log.array()) {
+        auto entry = historyFromJson(value.toObject());
+        if (entry.roomId.isEmpty()) return invalidRoomData(problem);
+        if (!ids.contains(entry.roomId) && (aliases.contains(entry.roomId) || oldGuestId.match(entry.roomId).hasMatch())) {
+            if (!aliases.contains(entry.roomId)) aliases.insert(entry.roomId, newGuestId());
+            entry.roomId = aliases.value(entry.roomId);
+            migrateHistory = true;
+        }
+        history.append(entry);
     }
+    if (migrateRooms && !writeRooms(roomsPath(), rooms, problem)) return false;
+    if (migrateHistory && !writeHistory(historyPath(), history, problem)) return false;
+    m_rooms = std::move(rooms);
+    m_history = std::move(history);
+    m_loaded = true;
     return true;
 }
 
 bool NetworkRoomStore::save(QString *problem) const {
     if (problem) problem->clear();
+    if (!m_loaded) return invalidRoomData(problem);
     if (!QDir().mkpath(m_root)) {
         if (problem) *problem = QCoreApplication::translate("Network", "房间目录不可用：%1").arg(m_root);
         return false;
     }
-    QJsonArray rooms;
-    for (const RoomRecord &room : m_rooms) {
-        if (!validRoomRecord(room) || protectSecret(room.networkSecret).isEmpty()) {
-            if (problem) *problem = QCoreApplication::translate("Network", "房间凭据或房间数据不合法，未写入明文");
-            return false;
-        }
-        rooms.append(roomToJson(room));
-    }
-    QJsonObject root;
-    root.insert(QStringLiteral("rooms"), rooms);
-    if (!writeJsonFile(roomsPath(), QJsonDocument(root), problem)) return false;
-
-    QJsonArray history;
-    for (const RoomHistoryEntry &entry : m_history) history.append(historyToJson(entry));
-    return writeJsonFile(historyPath(), QJsonDocument(history), problem);
+    return writeHistory(historyPath(), m_history, problem) && writeRooms(roomsPath(), m_rooms, problem);
 }
 
 bool NetworkRoomStore::upsertRoom(const RoomRecord &room, QString *problem) {
+    if (!m_loaded && !load(problem)) return false;
     if (room.roomId.isEmpty() || room.networkName.isEmpty()) {
         if (problem) *problem = QCoreApplication::translate("Network", "房间标识或网络名不能为空");
         return false;

@@ -61,30 +61,35 @@ void runJavaReleaseParseTests() {
 
     {
         QTemporaryDir fixture;
-        const QString beforeGame = AppPaths::minecraftDir();
-        const QString beforeLauncher = AppPaths::launcherDataRootOverride();
-        AppPaths::setLauncherDataRootOverride(fixture.path() + QStringLiteral("/launcher"));
-        AppPaths::setMinecraftDir(fixture.path() + QStringLiteral("/game"));
+        check(fixture.isValid(), "旧 Java 测试目录已创建");
+        if (fixture.isValid()) {
+            const auto beforeGame = AppPaths::minecraftDirOverride();
+            const auto beforeLauncher = AppPaths::launcherDataRootOverride();
+            AppPaths::setMinecraftDir(fixture.filePath("game"));
+            AppPaths::setLauncherDataRootOverride(fixture.filePath("launcher"));
+            const auto runtime = fixture.filePath("game/java/99");
 #ifdef Q_OS_LINUX
-        const QString javaBin = QStringLiteral("bin/java");
+            const auto javaBin = QStringLiteral("/bin/java");
 #else
-        const QString javaBin = QStringLiteral("bin/java.exe");
+            const auto javaBin = QStringLiteral("/bin/java.exe");
 #endif
-        const QString legacyRuntime = AppPaths::minecraftDir() + QStringLiteral("/java/99");
-        const QString legacyJava = legacyRuntime + QLatin1Char('/') + javaBin;
-        writeFileAt(legacyJava, "fixture");
-        writeFileAt(legacyRuntime + QStringLiteral("/release"), "JAVA_VERSION=\"99.0.1\"\n");
-        const QMap<int, QString> scanned = GlobalJavaSettings::scanLocalJavaVersions();
-        check(scanned.value(99) == legacyJava,
-              "旧 Java 兼容：旧版游戏目录 java/ 下的运行时仍能被自动发现",
-              scanned.value(99));
-        const QMap<int, QStringList> available =
-            GlobalJavaSettings::scanAvailableJavaPaths(AppPaths::javaDir());
-        check(available.value(99).contains(legacyJava),
-              "旧 Java 兼容：旧版游戏目录 java/ 下的运行时仍出现在候选列表",
-              available.value(99).join(QLatin1Char(',')));
-        AppPaths::setLauncherDataRootOverride(beforeLauncher);
-        AppPaths::setMinecraftDir(beforeGame);
+            const auto java = runtime + javaBin;
+            writeFileAt(java, "fixture");
+            writeFileAt(runtime + "/release", "JAVA_VERSION=\"99.0.1\"\n");
+            const auto options = GlobalJavaSettings::scanAvailableJavaPaths(AppPaths::javaDir());
+            check(options.value(99).contains(java) && GlobalJavaSettings::scanLocalJavaVersions().value(99) == java,
+                  "旧版游戏目录 Java 可用于补充缺失的主版本");
+            QString chosen;
+            check(GlobalJavaSettings::installerJavaFor(99, runtime, &chosen, nullptr) && chosen == java,
+                  "安装器把配置的运行时目录解析到 Java 可执行文件");
+            const auto current = AppPaths::javaVersionDir(99);
+            writeFileAt(current + javaBin, "fixture");
+            writeFileAt(current + "/release", "JAVA_VERSION=\"99.0.2\"\n");
+            check(GlobalJavaSettings::scanLocalJavaVersions().value(99) == current + javaBin,
+                  "现有运行时优先于游戏目录里的旧版运行时");
+            AppPaths::setLauncherDataRootOverride(beforeLauncher);
+            AppPaths::setMinecraftDir(beforeGame);
+        }
     }
 
     {

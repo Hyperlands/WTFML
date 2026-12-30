@@ -99,6 +99,7 @@ RoomRecord NetworkManager::createRoom(const QString &displayName, int maxPeers, 
         return {};
     }
     QString codeProblem;
+    if (!m_loaded && !load(problem)) return {};
     const QString code = ScaffoldingCode::generate(&codeProblem);
     const ScaffoldingRoom parsed = ScaffoldingCode::parse(code, &codeProblem);
     if (parsed.code.isEmpty()) {
@@ -173,8 +174,16 @@ RoomRecord NetworkManager::joinByInvite(const QString &code, QString *problem) {
     if (problem) problem->clear();
     const ScaffoldingRoom parsed = ScaffoldingCode::parse(code, problem);
     if (parsed.code.isEmpty()) return {};
+    if (!m_loaded && !load(problem)) return {};
     RoomRecord room;
-    room.roomId = QStringLiteral("room-") + parsed.code.mid(2).remove(QLatin1Char('-')).right(8);
+    // 房间码后八位就是密钥，运行目录、历史和日志都不能使用它作为标识。
+    for (const RoomRecord &existing : m_store.rooms()) {
+        if (existing.guest && existing.inviteCode == parsed.code) {
+            room = existing;
+            break;
+        }
+    }
+    if (room.roomId.isEmpty()) room.roomId = QStringLiteral("guest-") + randomHex(16);
     room.displayName = QCoreApplication::translate("Network", "房主");
     room.networkName = parsed.networkName;
     room.networkSecret = parsed.networkSecret;
@@ -184,7 +193,7 @@ RoomRecord NetworkManager::joinByInvite(const QString &code, QString *problem) {
     room.p2pOnly = true;
     // 房客也要带发现节点：不给就始终找不到房主（两边至少要有同一个节点才能互相发现）。
     room.peers = m_defaultPeers;
-    room.createdAt = QDateTime::currentDateTimeUtc();
+    if (!room.createdAt.isValid()) room.createdAt = QDateTime::currentDateTimeUtc();
     if (!m_store.upsertRoom(room, problem)) return {};
     m_guest = true;
     m_serverPort = 0;

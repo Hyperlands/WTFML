@@ -28,6 +28,7 @@
 #include <QJsonValue>
 #include <QNetworkReply>
 #include <QSaveFile>
+#include <QTimer>
 #include "util/PowerShell.hpp"
 #include <QProcess>
 #include <QRegularExpression>
@@ -434,6 +435,28 @@ QStringList javaPathsInRuntimeDir(const QString &root) {
         paths.append(dir.absoluteFilePath(subdir + QLatin1Char('/') + QLatin1String(kJavaBin)));
     }
     return paths;
+}
+
+// 旧版目录来自游戏文件夹。只读取运行时随附的 release，不为识别版本执行目录中的程序。
+template <typename Visitor>
+void visitLegacyJava(Visitor visit) {
+    constexpr qint64 limit = 256 * 1024;
+    for (const auto &dir : AppPaths::legacyJavaDirs()) {
+        if (!QFileInfo(dir).isDir() || !AppPaths::ordinaryMigrationPath(dir)) continue;
+        for (const auto &path : javaPathsInRuntimeDir(dir)) {
+            const QFileInfo java(path);
+            if (!java.isFile() || !AppPaths::ordinaryMigrationPath(path)) continue;
+            QDir root = java.absoluteDir();
+            if (!root.cdUp()) continue;
+            QFile release(root.filePath(QStringLiteral("release")));
+            if (!QFileInfo(release).isFile() || !AppPaths::ordinaryMigrationPath(release.fileName()) ||
+                !release.open(QIODevice::ReadOnly) || release.size() > limit) continue;
+            const auto bytes = release.read(limit + 1);
+            if (bytes.size() > limit || release.error() != QFile::NoError) continue;
+            const int major = GlobalJavaSettings::majorVersionFromReleaseFile(QString::fromUtf8(bytes));
+            if (major > 0) visit(path, major);
+        }
+    }
 }
 
 /// 盘上配置的额外扫描目录。直接读 QSettings：静态扫描函数不能拆一个 GlobalJavaSettings
@@ -1936,17 +1959,10 @@ int GlobalJavaSettings::majorVersionFromReleaseFile(const QString &releaseText) 
 }
 
 QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions() {
-    QMap<int, QString> versions = scanLocalJavaVersions(AppPaths::javaDir());
-    // 升级前自管 Java 在游戏目录的 java/ 下；新版本统一到启动器目录后仍要能发现旧运行时。
-    for (const QString &legacy : AppPaths::legacyJavaDirs()) {
-        if (legacy == AppPaths::javaDir()) continue;
-        for (const QString &javaExe : javaPathsInRuntimeDir(legacy)) {
-            const int majorVersion = probeJavaMajorVersion(javaExe);
-            if (majorVersion > 0 && !versions.contains(majorVersion)) {
-                versions.insert(majorVersion, javaExe);
-            }
-        }
-    }
+    auto versions = scanLocalJavaVersions(AppPaths::javaDir());
+    visitLegacyJava([&](const QString &path, int major) {
+        if (!versions.contains(major)) versions.insert(major, path);
+    });
     return versions;
 }
 
@@ -2068,12 +2084,7 @@ QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString 
     // 先收录用户登记的路径，避免它被同一文件的别名盖掉而无法移除。
     for (const QString &path : addedJavaPaths()) add(path);
     for (const QString &path : javaPathsInRuntimeDir(javaDir)) add(path);
-    if (javaDir == AppPaths::javaDir()) {
-        for (const QString &legacy : AppPaths::legacyJavaDirs()) {
-            if (legacy == javaDir) continue;
-            for (const QString &path : javaPathsInRuntimeDir(legacy)) add(path);
-        }
-    }
+    if (javaDir == AppPaths::javaDir()) visitLegacyJava(add);
     const auto vanilla = scanVanillaRuntimeComponents();
     for (const VanillaRuntime &runtime : vanilla) add(runtime.exe, runtime.majorVersion);
     for (const QString &path : javaExecutablesInRoots(externalJavaScanRoots())) add(path);
