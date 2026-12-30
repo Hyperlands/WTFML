@@ -421,13 +421,26 @@ int UiAgentCheck() {
             "<img src=\"C:\\tmp\\c.png\">"
             "<img src=\"file:///C:/tmp/a&amp;b.png\">"));
         probe.insertFromMimeData(&winLocalHtml);
-        check(htmlAttachments == 0 && htmlNotices.isEmpty() && htmlPaths.size() == 4 &&
-                  htmlPaths.at(0) == QStringLiteral("C:/tmp/a.png") &&
-                  htmlPaths.at(1) == QStringLiteral("C:/tmp/b.png") &&
-                  htmlPaths.at(2) == QStringLiteral("C:/tmp/c.png") &&
-                  htmlPaths.at(3) == QStringLiteral("C:/tmp/a&b.png"),
+        // file URL 按本机路径规则解码。Unix 保留根斜杠，裸路径里的反斜杠是普通字符。
+#ifdef Q_OS_WIN
+        const QStringList expectedPaths{QStringLiteral("C:/tmp/a.png"), QStringLiteral("C:/tmp/b.png"),
+                                        QStringLiteral("C:/tmp/c.png"), QStringLiteral("C:/tmp/a&b.png")};
+#else
+        const QStringList expectedPaths{QStringLiteral("/C:/tmp/a.png"), QStringLiteral("/C:/tmp/b.png"),
+                                        QStringLiteral("C:\\tmp\\c.png"), QStringLiteral("/C:/tmp/a&b.png")};
+#endif
+        check(htmlAttachments == 0 && htmlNotices.isEmpty() && htmlPaths == expectedPaths,
               "#389 输入框：HTML 里的反斜杠、双斜杠盘符、裸路径与 HTML 实体本地图片全部识别",
               htmlPaths.join(QStringLiteral(" | ")));
+
+        resetHtml();
+        QMimeData nativeLocalHtml;
+        const QString localImage = fixture.filePath(QStringLiteral("a b&c.png"));
+        const QString localUrl = QUrl::fromLocalFile(localImage).toString(QUrl::FullyEncoded).toHtmlEscaped();
+        nativeLocalHtml.setHtml(QStringLiteral("<img src=\"%1\">").arg(localUrl));
+        probe.insertFromMimeData(&nativeLocalHtml);
+        check(htmlAttachments == 0 && htmlNotices.isEmpty() && htmlPaths == QStringList{localImage},
+              "#389 输入框：HTML 里的本机文件 URL 还原空格和实体字符", htmlPaths.join(QStringLiteral(" | ")));
 
         resetHtml();
         QMimeData imageAndMultiHtml;
@@ -1152,9 +1165,15 @@ int UiAgentCheck() {
                           .arg(beforeTinyMax)
                           .arg(bar->maximum()));
 
-                // 3) 向下滚回底部后恢复贴底跟随。
-                sendWheel(QPoint(), QPoint(0, -120));
-                QApplication::processEvents();
+                // 3) 换行高度和每格滚动步长因平台而异，用真实滚轮事件滚到底再验证跟随。
+                for (int step = 0; step < 8 && bar->value() < bar->maximum(); ++step) {
+                    const int before = bar->value();
+                    sendWheel(QPoint(), QPoint(0, -120));
+                    QApplication::processEvents();
+                    if (bar->value() <= before) break;
+                }
+                check(bar->value() == bar->maximum(), "智能体 UI：向下滚轮可回到消息底部",
+                      QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
                 const int beforeResumeMax = bar->maximum();
                 streamingTail.content +=
                     QStringLiteral("\n\n滚回底部后的追加段落 1\n\n滚回底部后的追加段落 2");

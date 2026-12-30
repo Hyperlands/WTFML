@@ -18,6 +18,7 @@
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -63,17 +64,15 @@ QLabel *captionLabel(QWidget *parent, const QString &name) {
 
 enum class Tone { Plain, Ok, Error };
 
-/// 提示行的字色：平常是次级墨色（走样式表），成功、出错另写调色板。换主题时照当前这一档重算。
+/// 提示行的字色随主题重算。保留普通提示的次级角色，并显式写入本次主题的字色。
 void applyTone(QLabel *label, Tone tone) {
-    if (tone == Tone::Plain) {
-        // 上一句写死的颜色先清掉，再挂回角色；本来就是次级墨色时不能清，那是样式表算好的。
-        if (label->property(Theme::textRolePropertyName().toUtf8().constData()).isNull()) label->setPalette(QPalette());
-        Theme::setTextRole(label, Theme::secondaryTextRoleValue());
-        return;
-    }
-    Theme::setTextRole(label, QString());
+    Theme::setTextRole(label, tone == Tone::Plain ? Theme::secondaryTextRoleValue() : QString());
+    // Qt 6.8 下重新应用样式后，palette(placeholder-text) 可能仍显示上次的错误色。
+    const QPalette appPalette = qApp->palette();
+    const QColor ink = tone == Tone::Plain ? appPalette.color(QPalette::PlaceholderText)
+                     : tone == Tone::Ok ? Theme::okColor(appPalette) : Theme::dangerColor(appPalette);
     QPalette pal = label->palette();
-    pal.setColor(QPalette::WindowText, tone == Tone::Ok ? Theme::okColor(qApp->palette()) : Theme::dangerColor(qApp->palette()));
+    pal.setColor(QPalette::WindowText, ink);
     label->setPalette(pal);
 }
 
@@ -250,7 +249,12 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
         noteLine->addWidget(m_modelNote, 1);
         noteLine->addWidget(m_manualToggle, 0, Qt::AlignVCenter);
         // 高度由这根撑杆定，不靠标签和按钮的最小高度：它们换字色、换字时重新上样式，会有一帧量矮。
-        noteLine->addStrut(qMax(2 * m_modelNote->fontMetrics().lineSpacing(), Theme::actionHeight()));
+        // 默认字体没有汉字时，回退字体可能更高。按实际说明文字排两行来预留高度。
+        const auto metrics = m_modelNote->fontMetrics();
+        const QString sample = QCoreApplication::translate("AgentSettingsPage", "已获取 %1 个模型。").arg(1);
+        const int twoLines = metrics.boundingRect(QRect(0, 0, 4096, 4096), Qt::TextWordWrap,
+                                                  sample + QLatin1Char('\n') + sample).height();
+        noteLine->addStrut(qMax(qMax(2 * metrics.lineSpacing(), twoLines), Theme::actionHeight()));
         layout->addLayout(noteLine);
         layout->addWidget(m_modelInfo);
         layout->addWidget(m_catalogNote);
