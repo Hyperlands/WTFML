@@ -17,7 +17,7 @@ cmake --preset linux-dev -DCMAKE_PREFIX_PATH=/opt/Qt/6.10.1/gcc_64
 cmake --build --preset linux-dev --target WTFMinecraftLauncher --parallel
 ```
 
-Linux 版客户端启动按版本清单的 Linux 规则选择库，并使用当前操作系统的 JVM 路径分隔符。已有实例可通过启动前文件检查补齐 Linux 原生库。设置 `-DWTFML_LINUX_VERSION_SUFFIX=L1` 可将版本标识设为 `0.6.3-L1`。
+Linux 版客户端启动按版本清单的 Linux 规则选择库，并使用当前操作系统的 JVM 路径分隔符。已有实例可通过启动前文件检查补齐 Linux 原生库。设置 `-DWTFML_LINUX_VERSION_SUFFIX=L1` 可将版本标识设为 `0.8.0-L1`。
 
 测试配置用 `linux-verification` 预设。当前的移植进度见 [Linux 开发计划](CODING_PLAN_FULL.md)。
 
@@ -32,7 +32,7 @@ AppImage 在目标基线环境用 linuxdeploy 和 Qt 插件生成 AppDir。部�
 在同一基线环境用 [Debian 打包脚本](../../tools/package-linux-deb.sh) 处理 AppDir。需要安装 `dpkg-dev`，并准备包含 Qt 与 ICU 许可证和对应源码地址的目录。
 
 ```bash
-tools/package-linux-deb.sh "$appdir" "$output_deb" "0.6.3~L1+ubuntu22.04.1" "$work_dir" "$licenses_dir"
+tools/package-linux-deb.sh "$appdir" "$output_deb" "0.8.0~L1+ubuntu22.04.1" "$work_dir" "$licenses_dir"
 ```
 
 脚本打包 Qt、插件和桌面图标，按 ELF 符号生成系统库依赖。用 `apt install ./软件包.deb` 安装可以补齐依赖。验收需在目标系统安装后通过 `wtfml` 启动，并核对 X11 的 `WM_CLASS` 或 Wayland 的 `app_id` 与桌面入口是否对应。

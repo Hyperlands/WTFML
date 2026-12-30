@@ -1,11 +1,11 @@
 # AGENTS.md — 本仓库给所有 AI agent 的规则
 
-WTFML 是 C++23 + Qt 6 Widgets 写的 Minecraft 启动器，本仓库整合 Windows x64 与 Linux x86_64 预览版。本文件是规则的唯一来源，`CLAUDE.md`、`GEMINI.md` 只指向这里。违反布局规则的提交会让 CI 变红。
+WTFML 是 C++23 + Qt 6 Widgets 写的 Minecraft 启动器，支持 Windows x64 和 Linux x86_64。本文件是规则的唯一来源，`CLAUDE.md`、`GEMINI.md` 只指向这里。违反布局规则的提交会让 CI 变红。
 
 ## 分支
 
-- `main`：整合上游 Windows 更新、Linux 支持及 Pre 的共用功能。
-- `Linux`：用于 Linux 专项开发与验收。
+- `dev` 合入共用功能和 Windows 更新，验收通过后快进 `main`。
+- `Linux` 独立维护 Linux 移植，合并 `dev` 同步共用功能。Linux 专项改动不进入 `main`。平台差异见 [移植说明](docs/dev/WINDOWS_PORTABILITY.md)。
 
 ## 入口
 
@@ -58,20 +58,21 @@ WTFML 是 C++23 + Qt 6 Widgets 写的 Minecraft 启动器，本仓库整合 Wind
 - 提交信息用中文，一句话说清这次做了什么，一个提交只做一件事。
 - 不提交日志、`.dmp`、`.bak`、`.orig`、`.rej`、`.stackdump`、`.tmp`、临时导出物和构建产物（`build*/` 等）。
 - 不提交 `.tongxi/` 或其他个人 agent 的工作目录；不提交密钥、令牌、`dev-login.json`、`credential.json`。
-- 共用改动在独立分支验收后合入 `main`，Linux 专项改动也可以先在 `Linux` 验收。
-- 同步上游时合并 `Hyperlands/WTFML` 的目标提交并保留 Linux 移植适配。平台冲突参考 [docs/dev/WINDOWS_PORTABILITY.md](docs/dev/WINDOWS_PORTABILITY.md)。
+- 改动先推到 `dev`（直接推送或向 `dev` 提 PR），不直接推 `main`。
+- 推 `main` 之前先按「验证规则」跑一次全量；全部通过、`dev` 的 CI 也通过，再把 `main` 快进到 `dev`（`git merge --ff-only dev`）。发版标签只打在 `main` 上。
+- 紧急修复如果直接改了 `main`，随即把 `main` 合回 `dev`。
 - 不 force push，不改写已推送的历史。
 
 ## 发版说明与 Discord 更新
 
 - 发版说明写中英两段：`## 中文` 和 `## English` 都要有内容，两段都显示在发版页面上。工作流只把英文段发到 Discord，缺任何一段就变红、不发。
-- Linux 分支的英文更新汇总放在 `.github/discord/YYYY-MM-DD.md`，推到 `Linux` 后自动发到 Discord。全文英文，只写用户看得见的改动；已经发出的文件再改不会重发。
+- dev 的英文更新汇总放在 `.github/discord/YYYY-MM-DD.md`，推到 `dev` 后自动发到 Discord。全文英文，只写用户看得见的改动；已经发出的文件再改不会重发。
 - 格式、例子和自查命令见 [docs/dev/RELEASE_NOTES.md](docs/dev/RELEASE_NOTES.md)。
 
 ## 验证规则
 
-- 往 `Linux` 提交：改了 `src/`、`ui/`、`tests/` 里的代码，只增量编改到的目标、跑对应的测试，不跑全量。命令是 `pwsh tools/test.ps1 -BaseRef origin/Linux`；它退回全部测试时，用 `-Modules` 挑相关模块。用法见 [docs/dev/TESTING.md](docs/dev/TESTING.md)，新增用例按那里的约定放。
-- 合入 `main` 前核对 Windows 和 Linux 验证结果。全量验证使用 `pwsh tools/test.ps1 -Suite full` 或相应平台的 GitHub CI。
+- 往 `dev` 提交：改了 `src/`、`ui/`、`tests/` 里的代码，只增量编改到的目标、跑对应的测试，不跑全量。命令是 `pwsh tools/test.ps1 -BaseRef origin/dev`；它退回全部测试时，用 `-Modules` 挑相关模块。用法见 [docs/dev/TESTING.md](docs/dev/TESTING.md)，新增用例按那里的约定放。
+- 推 `main`：在要推的那个提交上做全量构建和全量测试（`pwsh tools/test.ps1 -Suite full`，或在 GitHub 上对 `dev` 手动运行 Windows CI），全部通过才推；有失败就在 `dev` 上修好，再跑一次全量。
 - 改了文档、移动了文件：跑 `pwsh tools/check-doc-links.ps1` 和 `pwsh tools/check-repo-layout.ps1`，两个都要 PASS。
 - 改了 `src/` 或 `ui/` 里的界面文案：跑 `pwsh tools/check-i18n.ps1`。新写的中文要包 `tr()` / `QCoreApplication::translate()`，确不翻的行尾标 `// i18n-ignore`，流程见 [docs/dev/I18N.md](docs/dev/I18N.md)。英文译文与术语照 [docs/dev/UI_COPY.md](docs/dev/UI_COPY.md) 第 3 节，`check-i18n` 会拦禁用写法。
 - 交付时写清跑了什么、结果如何；没跑的写没跑，别写成通过。

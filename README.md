@@ -10,7 +10,7 @@
   <a href="https://github.com/Hyperlands/WTFML/releases"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
 </p>
 
-Windows x64 and Ubuntu 24.04 x86-64 preview. On Linux, download the AppImage, mark it executable and run it. If FUSE is unavailable, launch with `--appimage-extract-and-run`. This Linux port is based on [WTFML](https://github.com/Hyperlands/WTFML).
+Windows x64 and Linux x86-64. The AppImage is built on Ubuntu 20.04. Download it, mark it executable and run it. If FUSE is unavailable, launch with `--appimage-extract-and-run`. The Linux source is maintained on the [Linux branch](https://github.com/Hyperlands/WTFML/tree/Linux).
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>

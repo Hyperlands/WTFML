@@ -10,7 +10,7 @@
   <a href="https://github.com/Hyperlands/WTFML/releases"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
 </p>
 
-支持 Windows x64 与 Ubuntu 24.04 x86-64 预览版。Linux 上下载 AppImage，赋予执行权限后运行。没有 FUSE 时，可加 `--appimage-extract-and-run` 启动。本项目基于 [WTFML](https://github.com/Hyperlands/WTFML) 进行 Linux 移植。
+支持 Windows x64 与 Linux x86-64。AppImage 基于 Ubuntu 20.04 构建，下载后赋予执行权限即可运行。没有 FUSE 时，可加 `--appimage-extract-and-run` 启动。Linux 源码在 [Linux 分支](https://github.com/Hyperlands/WTFML/tree/Linux) 维护。
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="许可：GPL-3.0"></a>
