@@ -4,7 +4,6 @@
  */
 #include "ResourceStore.hpp"
 #include "net/CurseForgeAuth.hpp"
-#include "util/RegionPolicy.hpp"
 #include "DownloadRetryPolicy.hpp"
 #include <QCoreApplication>
 
@@ -385,7 +384,7 @@ void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRe
                                      bool fallbackAttempt, int maxBodyBytes) {
     QUrl fallback;
     const QUrl url = request.url();
-    if (!RegionPolicy::restricted() && !fallbackAttempt && m_modrinthApiBaseOverride.isEmpty() &&
+    if (!fallbackAttempt && m_modrinthApiBaseOverride.isEmpty() &&
         url.scheme() == QLatin1String("https") &&
         url.host() == QLatin1String("api.modrinth.com") && url.path().startsWith(QLatin1String("/v2/"))) {
         fallback = url;

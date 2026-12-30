@@ -748,13 +748,15 @@ void runCurseForgeTests() {
 
         const RegionScope region(u"US");
         const QString official = QStringLiteral("https://api.curseforge.com/v1");
-        check(ModpackImport::curseForgeApiBase({}) == official &&
-                  ModpackImport::curseForgeApiBase(QStringLiteral("   "), noKeyBase) == official &&
-                  ModpackImport::curseForgeApiBase(QStringLiteral("abc"), noKeyBase) == official,
-              "ZG5 非大陆地区缺少密钥或留有镜像覆盖地址时仍使用 CurseForge 官方接口");
+        const QString custom = QStringLiteral("https://example.invalid/v1");
+        check(noKeyBase == QStringLiteral("https://mod.mcimirror.top/curseforge/v1") &&
+                  ModpackImport::curseForgeApiBase({}) == noKeyBase &&
+                  ModpackImport::curseForgeApiBase(QStringLiteral("   "), custom) == noKeyBase &&
+                  ModpackImport::curseForgeApiBase(QStringLiteral("abc"), custom) == official,
+              "ZG5 非大陆地区无密钥使用 MCIM，有密钥优先官方，仍忽略旧的自定义接口");
         const QString hint = ModpackImport::curseForgeKeyHint(false);
-        check(hint.contains(QStringLiteral("密钥")) && !hint.contains(QStringLiteral("镜像")),
-              "ZG5 非大陆地区缺少密钥时提示填写密钥", hint);
+        check(hint.contains(QStringLiteral("密钥")) && hint.contains(QStringLiteral("镜像")),
+              "ZG5 非大陆地区也可使用社区镜像，提示可改用官方接口", hint);
     }
 
     // --- ZG6. 「这个格式还没支持」那句话里不许再有 CurseForge -----------------

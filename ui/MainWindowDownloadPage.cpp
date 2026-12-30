@@ -111,7 +111,7 @@ QWidget *MainWindowUI::setupDownloadPage() {
                 source->setText(name.isEmpty() ? QCoreApplication::translate("MainWindowUI", "下载源")
                                                : QCoreApplication::translate("MainWindowUI", "下载源 · %1").arg(name));
                 source->setToolTip(RegionPolicy::restricted()
-                    ? QCoreApplication::translate("MainWindowSettingsPage", "根据 Windows 的国家或地区设置，仅使用官方源。")
+                    ? QCoreApplication::translate("MainWindowSettingsPage", "游戏版本使用官方源，模组等资源仍可使用 MCIM 镜像。")
                     : QCoreApplication::translate("MainWindowUI", "优先源速度缓慢时，自动改用另一个源。"));
             };
             sync();

@@ -36,7 +36,6 @@ inline bool blocksMirror(const QUrl &url) {
     if (!restricted()) return false;
     const QString host = url.host();
     return matchesDomain(host, QLatin1String("bmclapi2.bangbang93.com")) ||
-           matchesDomain(host, QLatin1String("mcimirror.top")) ||
            matchesDomain(host, QLatin1String("maven.creeperhost.net")) ||
            matchesDomain(host, QLatin1String("mirrors.tuna.tsinghua.edu.cn"));
 }
@@ -46,7 +45,7 @@ inline bool blocksMirror(const QString &address) {
 }
 
 inline QString mirrorUnavailable() {
-    return QCoreApplication::translate("RegionPolicy", "当前地区不使用镜像源，请改用官方地址。");
+    return QCoreApplication::translate("RegionPolicy", "当前地区不使用此镜像源，请改用官方地址。");
 }
 
 inline bool blocksMcmod(const QUrl &url) {

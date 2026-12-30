@@ -272,8 +272,7 @@ QStringList resourceCdnFallbacks(const QUrl &url) {
         QString filename = path.mid(filenameStart);
         filename.replace(QLatin1String("%2B"), QLatin1String("+"), Qt::CaseInsensitive);
         mirror.setPath(directory + filename, QUrl::StrictMode);
-        QStringList fallbacks;
-        if (!RegionPolicy::restricted()) fallbacks.append(mirror.toString(QUrl::FullyEncoded));
+        QStringList fallbacks{mirror.toString(QUrl::FullyEncoded)};
         if (host == QLatin1String("edge.forgecdn.net") || host == QLatin1String("media.forgecdn.net")) {
             QUrl direct = url;
             direct.setHost(QStringLiteral("mediafilez.forgecdn.net"));

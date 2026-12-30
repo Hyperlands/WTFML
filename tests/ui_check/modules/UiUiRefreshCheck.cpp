@@ -94,9 +94,9 @@ int UiUiRefreshCheck(QApplication &app) {
                    "受限地区保留 MC 百科文字署名和许可链接，移除百科跳转");
             auto *source = restricted.findChild<QPushButton *>(MainWindowUI::downloadSourceButtonName());
             auto *apiKey = restrictedUi.getCurseForgeApiKeyEdit();
-            expect(source && !source->isEnabled() && !source->toolTip().contains(QStringLiteral("另一个源")) &&
-                       apiKey && !apiKey->placeholderText().contains(QStringLiteral("镜像")),
-                   "受限地区下载页不能切换来源，下载源及 CurseForge 密钥提示不再承诺镜像回退");
+            expect(source && !source->isEnabled() && source->toolTip().contains(QStringLiteral("MCIM")) &&
+                       apiKey && apiKey->placeholderText() == MainWindowUI::curseForgeApiKeyPlaceholder(),
+                   "受限地区仍禁用游戏换源，资源可用 MCIM，CurseForge 密钥可留空");
         }
         // 7a：实例带只剩「最近 / 收藏」两颗页签（28 高，字压在风景上），「当前」是上面那块启动区。
         for (const QString &name : {QStringLiteral("homeQuickRecentTab"), QStringLiteral("homeQuickFavoriteTab")}) {

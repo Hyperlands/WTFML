@@ -25083,10 +25083,6 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用 CurseForge 官方接口需要 API 密钥</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>下载的文件</source>
             <translation type="unfinished"></translation>
         </message>
@@ -25243,7 +25239,7 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>根据 Windows 的国家或地区设置，仅使用官方源。</source>
+            <source>游戏版本使用官方源，模组等资源仍可使用 MCIM 镜像。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -37174,10 +37170,6 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请在「设置 → 下载」中填写 CurseForge API 密钥以使用官方接口。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>社区镜像请求失败。请稍后重试，或在「设置 → 下载」中填写自己的 CurseForge API 密钥以使用官方接口。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -37415,7 +37407,7 @@ Minecraft %2 / %3
     <context>
         <name>RegionPolicy</name>
         <message>
-            <source>当前地区不使用镜像源，请改用官方地址。</source>
+            <source>当前地区不使用此镜像源，请改用官方地址。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

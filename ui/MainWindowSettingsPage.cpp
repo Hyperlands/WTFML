@@ -865,7 +865,7 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     WheelGuard::install(downloadSourceCombo);
     addRow(source, QCoreApplication::translate("MainWindowSettingsPage", "来源"), downloadSourceCombo, Placement::Column,
            RegionPolicy::restricted()
-               ? QCoreApplication::translate("MainWindowSettingsPage", "根据 Windows 的国家或地区设置，仅使用官方源。")
+               ? QCoreApplication::translate("MainWindowSettingsPage", "游戏版本使用官方源，模组等资源仍可使用 MCIM 镜像。")
                : QCoreApplication::translate("MainWindowSettingsPage", "优先源速度缓慢时，自动改用另一个源。"),
            RegionPolicy::restricted() ? QString()
                : QCoreApplication::translate("MainWindowSettingsPage", "镜像服务由 BMCLAPI 提供。"));
@@ -896,13 +896,11 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
         boxLayout->addWidget(downloadProxyManualEdit);
         addRow(source, downloadProxyRowText(), box, Placement::Column, QCoreApplication::translate("MainWindowSettingsPage", "对之后发起的请求生效。"));
     }
-    // CurseForge API key：明文显示（贴错了要能一眼看见；它本来就明文躺在配置里），可以留空（走社区镜像）。
+    // CurseForge 官方密钥可留空，所有地区均可使用社区镜像。
     curseForgeApiKeyEdit = new QLineEdit(form);
     curseForgeApiKeyEdit->setObjectName(curseForgeApiKeyEditName());
     InputSizing::longValue(curseForgeApiKeyEdit, QStringLiteral("API 密钥：约 60 个字符，明文显示便于核对"));  // i18n-ignore
-    curseForgeApiKeyEdit->setPlaceholderText(RegionPolicy::restricted()
-        ? QCoreApplication::translate("MainWindowSettingsPage", "使用 CurseForge 官方接口需要 API 密钥")
-        : curseForgeApiKeyPlaceholder());
+    curseForgeApiKeyEdit->setPlaceholderText(curseForgeApiKeyPlaceholder());
     addRow(source, curseForgeApiKeyRowText(), curseForgeApiKeyEdit);
 
     // ---------- 下载的文件 ----------

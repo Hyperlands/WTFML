@@ -25576,10 +25576,6 @@ Exit details: %4
             <translation>Applies to new requests.</translation>
         </message>
         <message>
-            <source>使用 CurseForge 官方接口需要 API 密钥</source>
-            <translation>An API key is required for the official CurseForge API</translation>
-        </message>
-        <message>
             <source>下载的文件</source>
             <translation>Downloaded files</translation>
         </message>
@@ -25736,8 +25732,8 @@ Exit details: %4
             <translation>Server console</translation>
         </message>
         <message>
-            <source>根据 Windows 的国家或地区设置，仅使用官方源。</source>
-            <translation>Your Windows country or region setting limits downloads to official sources.</translation>
+            <source>游戏版本使用官方源，模组等资源仍可使用 MCIM 镜像。</source>
+            <translation>Game versions use official sources. Mods and other resources can still use the MCIM mirror.</translation>
         </message>
     </context>
     <context>
@@ -37771,10 +37767,6 @@ Paths must stay inside the instance folder and not end with a dot or space. Impo
             <translation>CurseForge API key is invalid or expired. Check your key in Download settings.</translation>
         </message>
         <message>
-            <source>请在「设置 → 下载」中填写 CurseForge API 密钥以使用官方接口。</source>
-            <translation>Enter your CurseForge API key in Settings → Download to use the official API.</translation>
-        </message>
-        <message>
             <source>社区镜像请求失败。请稍后重试，或在「设置 → 下载」中填写自己的 CurseForge API 密钥以使用官方接口。</source>
             <translation>Community mirror request failed. Try again later, or add your own CurseForge API key in Settings → Download to use the official API.</translation>
         </message>
@@ -38013,8 +38005,8 @@ Wait a minute or two and retry.</translation>
     <context>
         <name>RegionPolicy</name>
         <message>
-            <source>当前地区不使用镜像源，请改用官方地址。</source>
-            <translation>Mirrors are unavailable in this region. Use the official download URL.</translation>
+            <source>当前地区不使用此镜像源，请改用官方地址。</source>
+            <translation>This mirror isn't available in your region. Use the official address instead.</translation>
         </message>
     </context>
     <context>

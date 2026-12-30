@@ -154,17 +154,21 @@ void runRegionalRedirects() {
     reply->redirected(QUrl(QStringLiteral("https://files.example.test/library")));
     reply->redirected(QUrl(QStringLiteral("/file")));
     check(allowed == 2 && !reply->isFinished(), "受限地区仍允许官方站点跳转到 HTTPS 及相对路径");
+    reply->redirected(QUrl(QStringLiteral("https://MOD.MCIMIRROR.TOP./files/example.jar")));
+    check(allowed == 3 && !reply->isFinished() && !reply->property(DownloadRequest::kBlockedMirrorProperty).toBool(),
+          "非大陆地区允许 HTTPS 跳转到 MCIM，包括带末尾点的域名");
     reply->redirected(entry);
-    check(allowed == 2 && reply->error() == QNetworkReply::OperationCanceledError &&
+    check(allowed == 3 && reply->error() == QNetworkReply::OperationCanceledError &&
               !reply->property(DownloadRequest::kBlockedMirrorProperty).toBool(),
-          "重定向升级到 HTTPS 后不允许再降级");
-    for (const auto *host : {"bmclapi2.bangbang93.com", "mod.mcimirror.top.",
+          "经 MCIM 跳转到 HTTPS 后仍禁止降级");
+    const QUrl mcim(QStringLiteral("https://mod.mcimirror.top/"));
+    for (const auto *host : {"bmclapi2.bangbang93.com", "BMCLAPI2.BANGBANG93.COM.",
                              "mirrors.tuna.tsinghua.edu.cn", "MAVEN.CREEPERHOST.NET"}) {
-        auto *redirect = DownloadRequest::send(&network, QNetworkRequest(entry));
+        auto *redirect = DownloadRequest::send(&network, QNetworkRequest(mcim));
         redirect->redirected(QUrl(QStringLiteral("https://%1/file").arg(QString::fromLatin1(host))));
         check(redirect->error() == QNetworkReply::OperationCanceledError &&
                   redirect->property(DownloadRequest::kBlockedMirrorProperty).toBool(),
-              "拒绝重定向到内置镜像", host);
+              "从 MCIM 跳向受限镜像仍被拦截", host);
     }
     QNetworkRequest sameOrigin(entry);
     sameOrigin.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
@@ -204,7 +208,7 @@ void runRegionalCacheChecks() {
             loop.quit();
         });
         manager.beginBatch();
-        manager.downloadFile(QStringLiteral("https://mod.mcimirror.top/data/cached.bin"),
+        manager.downloadFile(QStringLiteral("https://bmclapi2.bangbang93.com/data/cached.bin"),
                              path, hash, data.size());
         manager.downloadAssets(index);
         manager.endBatch();
@@ -228,15 +232,17 @@ void runRegionalRedirectFallbacks() {
     check(directory.isValid(), "下载跳转测试目录可用");
     if (!directory.isValid()) return;
     const QUrl edge(QStringLiteral("https://edge.forgecdn.net/files/123/456/example.jar"));
+    const QUrl mirror(QStringLiteral("https://mod.mcimirror.top/files/123/456/example.jar"));
     const QUrl direct(QStringLiteral("https://mediafilez.forgecdn.net/files/123/456/example.jar"));
     const QUrl modrinth(QStringLiteral("https://cdn.modrinth.com/data/example/versions/v/example.jar"));
     ManifestRaceNetwork *network = nullptr;
     DownloadManager manager(nullptr, [&](QObject *owner) {
         network = new ManifestRaceNetwork(owner, [&](const QUrl &url, int) {
+            if (url == mirror) return qMakePair(QByteArray("NOT_FOUND"), 0);
             return qMakePair(QByteArray(url == direct ? "ok" : "NO_DATA"), 0);
         });
         network->stalled = [](QNetworkReply *reply, bool) {
-            reply->redirected(QUrl(QStringLiteral("https://mod.mcimirror.top/files/example.jar")));
+            reply->redirected(QUrl(QStringLiteral("https://bmclapi2.bangbang93.com/files/example.jar")));
         };
         return network;
     });
@@ -250,16 +256,16 @@ void runRegionalRedirectFallbacks() {
     });
     manager.beginBatch();
     manager.downloadFile(edge.toString(), forgePath, hash, 2);
-    manager.downloadFile(modrinth.toString(), directory.filePath(QStringLiteral("mod.jar")), hash, 2);
+    manager.downloadFile(modrinth.toString(), directory.filePath(QStringLiteral("mod.jar")), {}, 2);
     manager.endBatch();
     QTimer::singleShot(2000, &loop, &QEventLoop::quit);
     if (!completions) loop.exec();
     check(completions == 1 && !manager.isBusy() && manager.stats().failed == 1 &&
-              network->urls.size() == 3 && network->urls.count(direct) == 1 && readBytesAt(forgePath) == "ok",
-          "镜像跳转被拦时尝试 ForgeCDN 官方直连，整批只收尾一次");
+              network->urls == QList<QUrl>{edge, modrinth, mirror, direct} && readBytesAt(forgePath) == "ok",
+          "跳转到 BMCLAPI 被拦后，有摘要的 CurseForge 文件依次尝试 MCIM 和官方直连，整批只收尾一次");
     check(manager.failedJobs().size() == 1 && manager.failedJobs().first().url == modrinth.toString() &&
               manager.failedJobs().first().reason == RegionPolicy::mirrorUnavailable(),
-          "缺少备用源时说明地区限制并保留原始下载地址");
+          "无摘要的 Modrinth 文件不自动切到 MCIM，保留原始地址及地区限制原因");
 
     network->urls.clear();
     manager.beginBatch();
@@ -317,26 +323,35 @@ void runOfficialOnlyManifest() {
           "官方版本 JSON 请求失败时不改用 BMCLAPI");
 }
 
-void runOfficialOnlyFiles() {
-    const RegionScope region(u"");
+void runRegionalFiles(QStringView country) {
+    const RegionScope region(country);
     QTemporaryDir directory;
-    check(directory.isValid(), "未知地区下载测试目录可用");
+    check(directory.isValid(), "地区策略下载测试目录可用");
     if (!directory.isValid()) return;
     const QUrl library(QStringLiteral("https://maven.neoforged.net/releases/net/test/library.jar"));
     const QUrl client(QStringLiteral("https://piston-data.mojang.com/client.jar"));
     const QUrl modrinth(QStringLiteral("https://cdn.modrinth.com/data/test/versions/v/mod.jar"));
+    const QUrl modrinthMirror(QStringLiteral("https://mod.mcimirror.top/data/test/versions/v/mod.jar"));
+    // 旧记录用带末尾点的地址，避免丢掉显式备用地址后自动生成同一个 URL 也能通过。
+    const QUrl legacyMirror(QStringLiteral("https://MOD.MCIMIRROR.TOP./data/test/versions/v/mod.jar"));
     const QUrl edge(QStringLiteral("https://edge.forgecdn.net/files/123/456/mod.jar"));
+    const QUrl forgeMirror(QStringLiteral("https://mod.mcimirror.top/files/123/456/mod.jar"));
     const QUrl direct(QStringLiteral("https://mediafilez.forgecdn.net/files/123/456/mod.jar"));
+    const QUrl mcim(QStringLiteral("https://MOD.MCIMIRROR.TOP./data/test/versions/v/direct.jar"));
     ManifestRaceNetwork *network = nullptr;
     DownloadManager manager(nullptr, [&](QObject *owner) {
         network = new ManifestRaceNetwork(owner, [&](const QUrl &url, int) {
-            return qMakePair(QByteArray(url == library || url == direct ? "ok" : "NOT_FOUND"), 5);
+            // 故意给 CurseForge 的 MCIM 备用地址返回同长度、不同摘要的正文。
+            if (url == forgeMirror) return qMakePair(QByteArray("no"), 5);
+            const bool ok = url == library || url == direct || url == mcim || url == modrinthMirror ||
+                            url == legacyMirror;
+            return qMakePair(QByteArray(ok ? "ok" : "NOT_FOUND"), 5);
         });
         return network;
     });
     const QStringList mirrors{
         QStringLiteral("https://bmclapi2.bangbang93.com/version/old/client"),
-        QStringLiteral("https://MOD.MCIMIRROR.TOP./data/test/versions/v/mod.jar"),
+        QStringLiteral("https://BMCLAPI2.BANGBANG93.COM./data/test/versions/v/mod.jar"),
         QStringLiteral("https://mirrors.tuna.tsinghua.edu.cn/Adoptium/test.zip"),
         QStringLiteral("https://maven.creeperhost.net/net/test/library.jar")};
     manager.beginBatch();
@@ -347,7 +362,7 @@ void runOfficialOnlyFiles() {
     const auto blocked = manager.stats();
     check(network->urls.isEmpty() && !manager.isBusy() && blocked.failed == mirrors.size() &&
               blocked.done == blocked.total && blocked.failedPaths.size() == mirrors.size(),
-          "地区未知时队列拒绝旧镜像地址，逐个记录失败且不发请求");
+          "受限地区仍拒绝 BMCLAPI、清华和 CreeperHost，逐个记录失败且不发请求");
 
     const QString hash = QString::fromLatin1(QCryptographicHash::hash("ok", QCryptographicHash::Sha1).toHex());
     int completions = 0;
@@ -363,30 +378,43 @@ void runOfficialOnlyFiles() {
                          VerifyMode::SizeAndSha1, library.toString());
     manager.downloadClientJar(QStringLiteral("1.21.1"), client.toString(),
                               directory.filePath(QStringLiteral("client.jar")), hash, 2);
-    manager.downloadFile(modrinth.toString(), directory.filePath(QStringLiteral("modrinth.jar")), hash, 2,
-                         VerifyMode::SizeAndSha1, mirrors.at(1));
+    manager.downloadFile(mcim.toString(), directory.filePath(QStringLiteral("mcim.jar")), hash, 2);
+    manager.downloadFile(modrinth.toString(), directory.filePath(QStringLiteral("modrinth.jar")), hash, 2);
     manager.downloadFile(edge.toString(), directory.filePath(QStringLiteral("forge.jar")), hash, 2);
     manager.endBatch();
     QTimer::singleShot(2000, &loop, &QEventLoop::quit);
     if (!completions) loop.exec();
-    check(completions == 1 && !success && manager.stats().failed == 2 && network->urls.size() == 5,
-          "客户端和 Modrinth 下载失败后不向镜像重试");
-    for (const auto &url : {library, client, modrinth, edge, direct}) {
-        check(network->urls.count(url) == 1, "未知地区每个官方地址请求一次", url.toString());
+    check(completions == 1 && !success && manager.stats().failed == 1 && network->urls.size() == 8 &&
+              manager.failedJobs().size() == 1 && manager.failedJobs().first().url == client.toString(),
+          "受限地区只有客户端文件失败，仍不回退到 BMCLAPI");
+    for (const auto &url : {library, client, mcim, modrinth, modrinthMirror, edge, forgeMirror, direct}) {
+        check(network->urls.count(url) == 1, "受限地区每个允许的下载地址请求一次", url.toString());
     }
     check(readBytesAt(directory.filePath(QStringLiteral("library.jar"))) == "ok",
           "旧任务的首选地址为 CreeperHost 时直接下载原始 NeoForge 依赖");
-    check(readBytesAt(directory.filePath(QStringLiteral("forge.jar"))) == "ok",
-          "ForgeCDN 入口失败时保留官方备用直连");
+    check(readBytesAt(directory.filePath(QStringLiteral("mcim.jar"))) == "ok",
+          "受限地区允许直接下载 MCIM 文件");
+    check(network->urls.indexOf(modrinth) < network->urls.indexOf(modrinthMirror) &&
+              readBytesAt(directory.filePath(QStringLiteral("modrinth.jar"))) == "ok",
+          "带 SHA-1 的 Modrinth 文件从官方 CDN 回退到 MCIM");
+    check(network->urls.indexOf(edge) < network->urls.indexOf(forgeMirror) &&
+              network->urls.indexOf(forgeMirror) < network->urls.indexOf(direct) &&
+              readBytesAt(directory.filePath(QStringLiteral("forge.jar"))) == "ok",
+          "带 SHA-1 的 CurseForge 文件回退到 MCIM，摘要不符时改用官方直连");
 
     // 启用恢复记录后首次派发延到下一轮事件循环，正好在发请求前暂停。
     network->urls.clear();
     const QString resumed = directory.filePath(QStringLiteral("resumed.jar"));
+    const QString resumedMcim = directory.filePath(QStringLiteral("resumed-mcim.jar"));
+    const QString resumedFallback = directory.filePath(QStringLiteral("resumed-fallback.jar"));
     {
         const RegionScope mainland(u"CN");
         manager.beginBatch();
         const bool enabled = manager.enableCheckpoint(directory.filePath(QStringLiteral("region.receipt")), {});
         manager.downloadFile(mirrors.last(), resumed, hash, 2, VerifyMode::SizeAndSha1, library.toString());
+        manager.downloadFile(mcim.toString(), resumedMcim, hash, 2);
+        manager.downloadFile(modrinth.toString(), resumedFallback, hash, 2,
+                             VerifyMode::SizeAndSha1, legacyMirror.toString());
         manager.endBatch();
         check(enabled && manager.pauseBatch() && network->urls.isEmpty(), "在大陆暂停镜像优先的下载");
     }
@@ -396,9 +424,13 @@ void runOfficialOnlyFiles() {
         QTimer::singleShot(2000, &loop, &QEventLoop::quit);
         loop.exec();
     }
-    check(completions == 2 && success && network->urls == QList<QUrl>{library} &&
-              readBytesAt(resumed) == "ok",
-          "跨地区恢复只请求原任务的官方地址");
+    check(completions == 2 && success && network->urls.size() == 4 &&
+              network->urls.count(library) == 1 && readBytesAt(resumed) == "ok" &&
+              network->urls.count(mcim) == 1 && readBytesAt(resumedMcim) == "ok" &&
+              network->urls.count(modrinth) == 1 && network->urls.count(legacyMirror) == 1 &&
+              network->urls.indexOf(modrinth) < network->urls.indexOf(legacyMirror) &&
+              readBytesAt(resumedFallback) == "ok",
+          "跨地区恢复时保留旧任务的 MCIM 直连和备用地址，CreeperHost 仍改走官方地址");
 }
 }
 
@@ -500,7 +532,8 @@ void runDownloadConcurrencyTests() {
     runRegionalRedirectFallbacks();
     runRegionalCacheChecks();
     runOfficialOnlyManifest();
-    runOfficialOnlyFiles();
+    runRegionalFiles(u"US");
+    runRegionalFiles(u"");
     for (int scenario = 0; scenario < 4; ++scenario) runManifestRaceScenario(scenario);
     {
         ManifestRaceNetwork *network = nullptr;
@@ -863,9 +896,12 @@ void runDownloadConcurrencyTests() {
         QTimer::singleShot(3000, &loop, &QEventLoop::quit);
         loop.exec();
         const QUrl official = network->urls.value(0);
+        QUrl mirror = official;
+        mirror.setHost(QStringLiteral("mod.mcimirror.top"));
+        mirror.setPath(QStringLiteral("/modrinth") + official.path());
         check(success && official.host() == QLatin1String("api.modrinth.com") &&
-                  network->urls == QList<QUrl>{official, official},
-              "非大陆地区 Modrinth 版本接口返回 503 后只重试原官方地址");
+                  network->urls == QList<QUrl>{official, mirror},
+              "非大陆地区 Modrinth 版本接口返回 503 后切换 MCIM，保留筛选参数");
     }
 
     for (int status : {200, 404, 503}) {
