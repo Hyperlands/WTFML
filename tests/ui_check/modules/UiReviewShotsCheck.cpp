@@ -3968,7 +3968,8 @@ int runSite(QApplication &app, const ShotOptions &options) {
         ui.getTabWidget()->setCurrentIndex(MainWindowUI::multiplayerTabIndex());
         if (MultiplayerPage *multiplayer = ui.getMultiplayerPage()) {
             multiplayer->setDefaults(QStringLiteral("code"), 8);
-            multiplayer->setInstance(siteMultiplayerInstance());
+            const auto instance = siteMultiplayerInstance();
+            multiplayer->setInstances({instance}, instance.id);
             multiplayer->setProbe(MultiplayerPage::Probe::Ok);
             multiplayer->setClipboardOffer(QString());
 
