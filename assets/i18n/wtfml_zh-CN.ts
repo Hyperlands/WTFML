@@ -227,16 +227,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>切换离线账号时保存设置失败：</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>账号已添加到列表。%1
-
-请重新选择该账号。若仍失败，请检查启动器设置的写入权限。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>无法保存恢复的账号，原有备份已保留。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -246,10 +236,6 @@
         </message>
         <message>
             <source>无法保护本次微软登录凭据，原有账号已保留。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法写入启动器设置，登录信息未保存。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -6492,10 +6478,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>加密凭据写入失败（%1）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>无法保存凭据。请启动并解锁系统密钥环后重试。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -8173,6 +8155,14 @@
         </message>
         <message>
             <source>只接受实例目录内的相对路径。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>路径不存在：实例目录里没有这个文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有权限打开这个路径，或它正被其他程序占用。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -45301,10 +45291,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>无法读取压缩包：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>压缩包解压大小或压缩比超过上限：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
