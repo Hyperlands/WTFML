@@ -935,13 +935,14 @@ set_tests_properties(wtfml.core PROPERTIES
 # installed globally; loading that runtime beside a Qt built with MinGW 13 can
 # crash before a test reaches main().  The top-level CMakeLists computes the
 # same PATH for this directory and tools/network_diag.
-set_property(TEST wtfml.core wtfml.core-bootstrap APPEND PROPERTY
-    ENVIRONMENT "PATH=${WTFML_TEST_PATH}"
-)
-set(WTFML_TEST_RUNTIME_ENVIRONMENT "PATH=${WTFML_TEST_PATH}")
-foreach(domain downloads install instances java accounts resources launch servers activity presets toolbox agent)
-    set_property(TEST wtfml.core-${domain} APPEND PROPERTY ENVIRONMENT "PATH=${WTFML_TEST_PATH}")
-endforeach()
+if(WIN32)
+    set_property(TEST wtfml.core wtfml.core-bootstrap APPEND PROPERTY
+        ENVIRONMENT "${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+    )
+    foreach(domain downloads install instances java accounts resources launch servers activity presets toolbox agent)
+        set_property(TEST wtfml.core-${domain} APPEND PROPERTY ENVIRONMENT "${WTFML_TEST_RUNTIME_ENVIRONMENT}")
+    endforeach()
+endif()
 
 get_property(WTFML_CORE_TESTS DIRECTORY PROPERTY TESTS)
 set_property(TEST ${WTFML_CORE_TESTS} APPEND PROPERTY LABELS ci-core)
