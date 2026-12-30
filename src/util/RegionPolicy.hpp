@@ -11,6 +11,16 @@ inline bool restrictedFor(QStringView country) {
     return country.compare(u"CN", Qt::CaseInsensitive) != 0;
 }
 
+#ifdef Q_OS_LINUX
+/// POSIX 区域设置只取显式地区，不根据语言推断。忽略编码与修饰符。
+inline bool restrictedForLocale(QStringView locale) {
+    locale = locale.left(locale.indexOf(u'@') < 0 ? locale.size() : locale.indexOf(u'@'));
+    locale = locale.left(locale.indexOf(u'.') < 0 ? locale.size() : locale.indexOf(u'.'));
+    const auto separator = locale.indexOf(u'_');
+    return separator <= 0 || restrictedFor(locale.mid(separator + 1));
+}
+#endif
+
 /// 启动时确定的策略，供账号、下载和外部链接共用。更改系统地区后重启启动器生效。
 bool restricted();
 

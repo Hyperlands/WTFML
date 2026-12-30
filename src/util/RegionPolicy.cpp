@@ -13,8 +13,15 @@ bool RegionPolicy::restricted() {
             return restrictedFor(QStringView(country));
         }
         return true;
+#elif defined(Q_OS_LINUX)
+        // 按 POSIX 优先级读取地址地区，不使用界面语言、时区或网络定位。
+        for (const auto *key : {"LC_ALL", "LC_ADDRESS", "LANG"}) {
+            const QString locale = qEnvironmentVariable(key);
+            if (!locale.isEmpty()) return restrictedForLocale(locale);
+        }
+        return true;
 #else
-        return false;
+        return true;
 #endif
     }();
     return restrictedRegion;

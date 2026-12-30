@@ -550,6 +550,15 @@ void runMicrosoftLoginTests() {
         const QString local = AccountStore::activeUuid();
         check(!RegionPolicy::restrictedFor(u"CN") && !RegionPolicy::restrictedFor(u"cn"),
               "大陆地区码不区分大小写");
+#ifdef Q_OS_LINUX
+        check(!RegionPolicy::restrictedForLocale(u"zh_CN.UTF-8") &&
+                  !RegionPolicy::restrictedForLocale(u"en_CN@custom") &&
+                  RegionPolicy::restrictedForLocale(u"zh_TW.UTF-8") &&
+                  RegionPolicy::restrictedForLocale(u"zh") &&
+                  RegionPolicy::restrictedForLocale(u"C.UTF-8") &&
+                  RegionPolicy::restrictedForLocale(u"en_US.UTF-8@foo_CN"),
+              "Linux 仅按区域设置的显式地区判断，不使用语言、编码或修饰符");
+#endif
         for (const auto *country : {u"HK", u"MO", u"TW", u"US", u"XX", u"001", u"", u"zh-CN"}) {
             const RegionScope region(country);
             check(!AccountStore::offlineRestriction().isEmpty() && AccountStore::activeUuid().isEmpty() &&
