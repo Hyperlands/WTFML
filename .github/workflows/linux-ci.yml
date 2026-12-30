@@ -66,8 +66,13 @@ jobs:
           install -d -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
           dbus-run-session -- bash -ec '
             printf "temporary-test-keyring\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-            pwsh -NoProfile -File tools/test.ps1 -BuildDir build/linux-ci -Suite full -NoBuild \
-              -ReportRoot build/linux-ci/test-runs
+            # Match the four test partitions in docs/dev/TESTING.md. Each has its own timeout.
+            status=0
+            for suite in ci-app ci-core ci-ui ci-integration; do
+              pwsh -NoProfile -File tools/test.ps1 -BuildDir build/linux-ci -Suite "$suite" -NoBuild \
+                -ReportRoot "build/linux-ci/test-runs/$suite" || status=1
+            done
+            exit "$status"
           '
       - name: Upload test logs
         if: always()
