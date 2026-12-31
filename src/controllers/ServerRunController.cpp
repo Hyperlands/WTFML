@@ -28,6 +28,7 @@
 #include "util/SecretRedactor.hpp"
 #include "agent/AgentInstanceLock.hpp"
 #include "util/AppPaths.hpp"
+#include "util/SystemMemory.hpp"
 
 #include <QDir>
 #include <QFileInfo>
@@ -153,8 +154,8 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
             ? runtime.preferredJavaMajor : requiredJavaMajor;
         m_owner.m_javaSettings->serverJavaFor(selectedJavaMajor, configuredJava, autoJava, &java, &javaReason);
     }
-    const bool nativeConsole = info.nativeConsole ||
-        m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative;
+    const bool nativeConsole = info.usesNativeConsole(
+        m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative);
     if (nativeConsole && QFileInfo(java).fileName().compare(QStringLiteral("javaw.exe"), Qt::CaseInsensitive) == 0) {
         const QString consoleJava = QFileInfo(java).dir().filePath(QStringLiteral("java.exe"));
         if (QFileInfo(consoleJava).isExecutable()) {
@@ -178,10 +179,18 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
 
     // 那条命令 + 宽限那两个入参（模组数量 / 存档大小，见 ServerRun.hpp 那张表）。
     // 服务端未单独设置上限时，保留启动脚本里的上限，其次用全局设置。
-    const int memoryMb = info.memoryMb > 0 ? info.memoryMb :
-        (plan.maximumHeapBytes > 0 ? 0 : m_owner.m_javaSettings->xmx());
-    const QStringList arguments = ServerRun::launchArguments(plan, memoryMb, QProcess::splitCommand(info.jvmArguments));
     const int mods = m_owner.countServerMods(entry.dirPath);
+    int memoryMb = info.memoryMb;
+    if (memoryMb <= 0 && (info.autoMemory || plan.maximumHeapBytes <= 0)) {
+        if (info.autoMemory || m_owner.m_javaSettings->autoMemory()) {
+            const auto usage = SystemMemory::read();
+            memoryMb = GlobalJavaSettings::suggestXmxMb(usage.totalMb,
+                usage.totalMb > 0 ? usage.availableMb : -1, mods);
+        } else {
+            memoryMb = m_owner.m_javaSettings->xmx();
+        }
+    }
+    const QStringList arguments = ServerRun::launchArguments(plan, memoryMb, QProcess::splitCommand(info.jvmArguments));
     const qint64 worldBytes = m_owner.serverWorldBytes(entry.dirPath);
     const int gracefulMs = ServerRun::gracefulStopMs(mods, worldBytes);
     m_owner.appendLog(MainWindow::tr("启动服务端 %1：%2 个模组、存档 %3，停止时最多等待 %4 秒。")

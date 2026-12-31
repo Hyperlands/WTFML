@@ -2694,6 +2694,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // NOTE: 两条原生对话框都在这一层（用户 那四条 QFileDialog 的同一个理由：
     // ui/ 不碰 AppPaths，"该默认到哪儿"只有这儿知道）。它们**驱动不了**，所以真正
     // 动手的那一半被切了出去，验证工程直接喂路径。
+    connect(&dialog, &InstanceSettingsDialog::companionServerRequested, &dialog,
+            [this, &targetId] { m_owner->createCompanion(targetId, true); });
     connect(&dialog, &InstanceSettingsDialog::copyInstanceRequested, m_owner,
             [this, &targetId, &dialog]() {
                 const QString sourceId = targetId;  // 按值收：下面那两条对话框会让出事件循环

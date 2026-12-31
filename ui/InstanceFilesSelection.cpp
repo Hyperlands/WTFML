@@ -602,8 +602,9 @@ void InstanceFilesPage::updateSelectionBar() {
             button->setEnabled(directActions && enabled);
         };
         const bool oneRecognized = paths.size() == 1 && m_resourceTips.contains(identityPath(paths.first()));
-        setDirect(m_detailActionButton, oneRecognized);
+        setDirect(m_detailActionButton, oneRecognized || (m_detailAction && paths.size() == 1));
         setDirect(m_websiteActionButton, oneRecognized);
+        if (m_detailAction && m_websiteActionButton) m_websiteActionButton->hide();
         setDirect(m_locationActionButton, !paths.isEmpty());
         if (m_moreActionsButton != nullptr) {
             // 模组页的「更多」里有改名 / 跨实例 / 依赖；这三项之外的页面已经直接摆出来了。

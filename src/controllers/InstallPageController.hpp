@@ -38,6 +38,7 @@
 #include <QPair>
 #include <QString>
 #include <atomic>
+#include <functional>
 #include <optional>
 
 class MainWindow;
@@ -81,6 +82,8 @@ public:
         QVariantMap gameDefaults;
         /// 跑加载器安装器的 Java；空 = 由 `enqueueInstall()` 自己静默选（`resolveInstallerJava()`）。
         QString installerJava;
+        /// 配套副本专用。排队时新目录被替换则放弃这次安装。
+        std::function<bool()> targetStillReserved;
     };
 
     explicit InstallPageController(MainWindow *owner);

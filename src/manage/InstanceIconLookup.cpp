@@ -109,6 +109,7 @@ ResourceCatalog::VersionEntry versionFromCacheValue(const QJsonValue &value) {
 /// 一条 `VersionEntry` → 缓存里 `currentVersion` 那一栏。
 QJsonObject versionToCacheValue(const ResourceCatalog::VersionEntry &version) {
     QJsonObject metadata{{QStringLiteral("id"), version.id},
+                         {QStringLiteral("environment"), version.environment},
                          {QStringLiteral("version_number"), version.versionNumber},
                          {QStringLiteral("name"), version.name}};
     if (version.dependencyMetadataKnown) {
@@ -513,6 +514,10 @@ Result lookupNetwork(const QStringList &paths, const Options &options) {
                 found.path = path;
                 found.sha1 = sha1ByPath.value(path);
                 found.currentVersion = versionsByFingerprint.value(it.key());
+                // 指纹可能碰撞，只有平台 SHA-1 相符时才把这版的端标签带进转换和缓存。
+                const auto *file = found.currentVersion.primaryFile();
+                if (!file || file->sha1.compare(found.sha1, Qt::CaseInsensitive) != 0)
+                    found.currentVersion.environment.clear();
                 found.hit = hitsByProject.value(projectId);
                 // 详情那一发没成 / 那个号在回复里缺席也**照样认这一条**：图标是空的 ⇒
                 // ResourceStore 发一张空 pixmap ⇒ 那一格退回占位拼图。比"整个来源都不认"
@@ -687,6 +692,10 @@ Result lookup(const QStringList &paths, const Options &options) {
             snapshots.insert(path, info);
         }
         if (it == cached.constEnd() || !sameFile(it.value(), info) ||
+            (options.requireSideMetadata && !options.cacheOnly && it->found &&
+             it->hit.source == ResourceCatalog::Source::Modrinth &&
+             it->hit.clientSide.isEmpty() && it->hit.serverSide.isEmpty() &&
+             it->currentVersion.environment.isEmpty()) ||
             (options.requireVersionMetadata && !options.cacheOnly && it.value().found && it.value().currentVersion.id.isEmpty())) {
             todo.append(path);
             continue;

@@ -11,6 +11,9 @@
 #include "WorldSettingsPage.hpp"
 #include "manage/WorldFiles.hpp"
 #include "manage/VersionManager.hpp"
+#include <QCryptographicHash>
+#include <QTcpServer>
+#include <QTcpSocket>
 void runServerSettingsPageTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -232,14 +235,56 @@ void runServerSettingsPageTests() {
               "★ T42.1 刚开页 = 什么都没改 ⇒ 「保存」点不动、那行小字是「没有改动」",
               saveNote->text());
 
+        {
+            const QString latest = serverDir + QStringLiteral("/logs/latest.log");
+            QDir().mkpath(serverDir + QStringLiteral("/logs"));
+            QDir().mkpath(serverDir + QStringLiteral("/crash-reports"));
+            writeFileAt(latest, "latest 192.0.2.10 token=private-value\n");
+            writeFileAt(serverDir + QStringLiteral("/logs/previous.log"), "previous 192.0.2.11\n");
+            writeFileAt(serverDir + QStringLiteral("/logs/ignore.properties"), "token=should-not-read\n");
+            writeFileAt(serverDir + QStringLiteral("/crash-reports/test.txt"), "stacktrace\n");
+            selectSection(Section::Logs);
+            auto *choices = page->findChild<QComboBox *>(QStringLiteral("serverLogChoices"));
+            auto *preview = page->findChild<QPlainTextEdit *>(QStringLiteral("serverLogPreview"));
+            auto *exportLog = page->findChild<QPushButton *>(QStringLiteral("serverLogExport"));
+            const bool loaded = choices && preview && exportLog && pumpUntil([&] {
+                return exportLog->isEnabled() && preview->toPlainText().contains(QStringLiteral("latest"));
+            }, 5000);
+            check(loaded && choices->currentText() == QStringLiteral("logs/latest.log")
+                      && choices->findText(QStringLiteral("logs/ignore.properties")) < 0
+                      && !preview->toPlainText().contains(QStringLiteral("192.0.2.10"))
+                      && !preview->toPlainText().contains(QStringLiteral("private-value")),
+                  "T42 默认展示已脱敏的最新日志，仅列出日志和崩溃报告");
+            if (loaded) {
+                choices->setCurrentText(QStringLiteral("logs/previous.log"));
+                check(!exportLog->isEnabled() && pumpUntil([&] {
+                    return exportLog->isEnabled() && preview->toPlainText().contains(QStringLiteral("previous"));
+                }, 5000) && !preview->toPlainText().contains(QStringLiteral("192.0.2.11")),
+                      "T42 读取历史日志时禁用导出，完成后只显示脱敏文本");
+                choices->setCurrentText(QStringLiteral("logs/latest.log"));
+                choices->setCurrentText(QStringLiteral("crash-reports/test.txt"));
+                check(pumpUntil([&] { return preview->toPlainText() == QStringLiteral("stacktrace"); }, 5000),
+                      "T42 快速选择崩溃报告不会串入上一份日志");
+                QFile file(latest);
+                check(file.open(QIODevice::ReadOnly) && file.readAll().contains("private-value"),
+                      "T42 脱敏不改写原始日志");
+            }
+        }
         selectSection(Section::Launch);
-        auto *jvm = page->findChild<QLineEdit *>(QStringLiteral("serverSettingsJvm"));
-        auto *saveLaunch = page->findChild<QPushButton *>(QStringLiteral("serverSettingsSaveLaunch"));
+        auto *jvm = page->findChild<QPlainTextEdit *>(QStringLiteral("serverSettingsJvm"));
+        auto *saveLaunch = save;
         if (jvm && saveLaunch) {
-            jvm->setText(QStringLiteral("-Dwtfml.test=1"));
+            jvm->setPlainText(QStringLiteral("-Dtemporary=true"));
+            selectSection(Section::Overview);
+            check(save->isEnabled() && revert && revert->isEnabled() && page->hasPendingChanges(),
+                  "T42 启动设置切页后共享保存和放弃操作");
+            if (revert) revert->click();
+            check(!page->hasPendingChanges() && jvm->toPlainText().isEmpty(), "T42 放弃修改会恢复启动参数");
+            selectSection(Section::Launch);
+            jvm->setPlainText(QStringLiteral("-Dwtfml.test=1\n-Dsecond=true"));
             saveLaunch->click();
         }
-        check(jvm && saveLaunch && ServerRegistry::readMeta(serverId).jvmArguments == QStringLiteral("-Dwtfml.test=1") &&
+        check(jvm && saveLaunch && ServerRegistry::readMeta(serverId).jvmArguments == QStringLiteral("-Dwtfml.test=1\n-Dsecond=true") &&
                   propsTextOnDisk() == originalProps,
               "T42 JVM 参数写入服务端启动记录，保留 server.properties");
 
@@ -269,20 +314,61 @@ void runServerSettingsPageTests() {
             check(false, "T42 服务端 Java 支持选择和输入");
         }
 
-        auto *nativeConsole = page->findChild<QCheckBox *>(QStringLiteral("serverSettingsNativeConsole"));
-        if (nativeConsole && saveLaunch) {
-            nativeConsole->setChecked(true);
+        auto *consoleMode = page->findChild<QComboBox *>(QStringLiteral("serverConsoleMode"));
+        auto *memoryMode = page->findChild<QComboBox *>(QStringLiteral("serverMemoryMode"));
+        auto *memory = page->findChild<QSpinBox *>(QStringLiteral("serverSettingsMemory"));
+        if (consoleMode && memoryMode && memory && saveLaunch) {
+            consoleMode->setCurrentIndex(2);
+            memoryMode->setCurrentIndex(1);
             saveLaunch->click();
-            check(ServerRegistry::readMeta(serverId).nativeConsole && propsTextOnDisk() == originalProps,
-                  "T42 native console preference saves only to this server's launch settings");
-            nativeConsole->setChecked(false);
+            const auto automatic = ServerRegistry::readMeta(serverId);
+            check(automatic.usesNativeConsole(false) && automatic.autoMemory && automatic.memoryMb == 0 &&
+                      !memory->isEnabled() && propsTextOnDisk() == originalProps,
+                  "T42 服务端单独选择原生控制台和自动内存");
+            consoleMode->setCurrentIndex(1);
+            memoryMode->setCurrentIndex(2);
+            memory->setValue(512);
             saveLaunch->click();
-            check(!ServerRegistry::readMeta(serverId).nativeConsole,
-                  "T42 unchecking native console clears the persisted preference");
+            const auto manual = ServerRegistry::readMeta(serverId);
+            check(!manual.usesNativeConsole(true) && !manual.autoMemory && manual.memoryMb == 512 && memory->isEnabled(),
+                  "T42 全局原生时仍能单独使用内置控制台和手动内存");
+            consoleMode->setCurrentIndex(0);
+            memoryMode->setCurrentIndex(0);
+            saveLaunch->click();
+            const auto inherited = ServerRegistry::readMeta(serverId);
+            check(inherited.usesNativeConsole(true) && !inherited.usesNativeConsole(false) &&
+                      !inherited.autoMemory && inherited.memoryMb == 0, "T42 恢复控制台和内存默认值");
         } else {
             check(false, "T42 native console preference is available in launch settings");
         }
 
+        {
+            const QString packs = serverDir + QStringLiteral("/world/datapacks");
+            QDir().mkpath(packs);
+            writeFileAt(packs + QStringLiteral("/disabled.zip.disabled"), "disabled");
+            writeFileAt(packs + QStringLiteral("/not-a-pack.jar"), "wrong format");
+            selectSection(Section::Content);
+            auto *files = page->contentFilesPage();
+            check(files && files->directory() == packs && !files->canFilterUpdates() &&
+                      files->list()->count() == 1 && files->list()->item(0)->checkState() == Qt::Unchecked,
+                  "T42 直接打开数据包页使用启动世界，只列出 ZIP，保留禁用状态");
+            QTemporaryDir shared;
+            if (shared.isValid()) {
+                const auto source = shared.filePath(QStringLiteral("friends.zip"));
+                const auto target = packs + QStringLiteral("/friends.zip");
+                writeFileAt(source, "friends");
+                PromptAnswerer messages({0, 0});
+                messages.start();
+                check(dropFilesOn(page, {source}) && QFileInfo::exists(source) && QFileInfo::exists(target) &&
+                          files && files->list()->count() == 2,
+                      "T42 将 ZIP 拖进所选世界的数据包列表会复制文件，保留来源");
+                writeFileAt(source, "changed");
+                QFile copied(target);
+                check(dropFilesOn(page, {source}) && copied.open(QIODevice::ReadOnly) &&
+                          copied.readAll() == QByteArrayLiteral("friends"), "T42 拖入同名数据包不替换原文件");
+                messages.stop();
+            }
+        }
         const QString secondWorld = QDir(serverDir).filePath(QStringLiteral("second-world"));
         QDir().mkpath(secondWorld);
         QFile secondLevel(QDir(secondWorld).filePath(QStringLiteral("level.dat")));
@@ -369,6 +455,11 @@ void runServerSettingsPageTests() {
 
         // ---------- ② 表单改一格 → 保存带亮 → 保存 → 盘上只动了那一行 ----------
         textFieldOf(QStringLiteral("motd"))->setText(QStringLiteral("新的说明"));
+        page->serverNameChanged(QStringLiteral("临时名称"));
+        check(title->text() == QStringLiteral("临时名称") &&
+                  textFieldOf(QStringLiteral("motd"))->text() == QStringLiteral("新的说明"),
+              "T42 改名不覆盖尚未保存的属性");
+        page->serverNameChanged(serverId);
         check(save->isEnabled() &&
                   saveNote->text() == MainWindowUI::serverSettingsDirtyFieldsNote(1),
               "★★ T42.2 改了一格 ⇒ 「保存」亮了、小字说的是「已修改 1 项」（那几句话是产品"
@@ -470,7 +561,10 @@ void runServerSettingsPageTests() {
         }
 
         // ---------- ⑦ 体检单是 `ServerCheck` 现算的 ----------
-        check(!checkSummary->text().isEmpty() && checkList->topLevelItemCount() >= 1,
+        check(checkList->topLevelItemCount() == 0, "T42 未进诊断页时不触发体检");
+        selectSection(Section::Check);
+        check(pumpUntil([checkList] { return checkList->topLevelItemCount() >= 1; }, 5000) &&
+                  !checkSummary->text().isEmpty(),
               "★★ T42.7 体检那一页有总括那句话、单子上也有条目（台词和条目都是 `ServerCheck` "
               "按盘上那些事实现算的）",
               QStringLiteral("总括「%1」/ %2 条")
@@ -692,6 +786,14 @@ void runServerSettingsPageTests() {
 
         // ---------- ⑩ 收页 ----------
         if (auto *back = host->findChild<QPushButton *>(OverlayHost::overlayBackButtonName())) {
+            PromptAnswerer keepDraft({2});
+            keepDraft.start();
+            back->click();
+            keepDraft.stop();
+            check(keepDraft.answered.size() == 1 && page->hasPendingChanges() &&
+                      textFieldOf(QStringLiteral("motd"))->text() == QStringLiteral("还没保存的说明"),
+                  "T42 返回时继续编辑会保留未保存的内容");
+            if (revert) revert->click();
             back->click();  // 返回箭头 = reject（见 OverlayHost::showPage）
         }
     });
@@ -900,6 +1002,12 @@ void runServerSettingsPageTests() {
                 check(embedded() && modApi.count("modrinth-version-files") == 1 &&
                     modApi.count("modrinth-version-files-update") == 0 && modApi.count("modrinth-project-version") == 0,
                     "T42 相同清单刷新不重复反查，也不为禁用文件请求更新", details());
+                const auto readBytes = [](const QString &path) {
+                    QFile file(path);
+                    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+                };
+                const auto originalBytes = readBytes(jar);
+                const auto originalLookup = modApi.modrinthReply;
                 modApi.modrinthReply = "{}";
                 writeFileAt(jar, "replacement");
                 files->refresh();
@@ -908,7 +1016,148 @@ void runServerSettingsPageTests() {
                       && row() && !embedded() &&
                       !row()->data(Qt::AccessibleDescriptionRole).toString().contains(QStringLiteral("Modrinth")),
                       "T42 同路径更换文件后重新识别，旧图标和旧来源清除", details());
+
+                // 对同一份 JAR 走真实的列表选择、批量开关、更新确认和本地下载。
+                const QString enabled = expected + QStringLiteral("/renamed.jar");
+                const QString upstream = expected + QStringLiteral("/upstream-2.jar");
+                const auto nextJar = root.filePath(QStringLiteral("t42-upstream-2.jar"));
+                writeFileAt(manifest, R"({"id":"t42","version":"2.0","icon":"assets/logo.png"})");
+                check(ZipUtil::createZip(nextJar, {{QStringLiteral("fabric.mod.json"), manifest},
+                                                   {QStringLiteral("assets/logo.png"), png}}),
+                      "T42 生成新版模组下载夹具");
+                const auto nextBytes = readBytes(nextJar);
+                const auto digest = QString::fromLatin1(QCryptographicHash::hash(nextBytes, QCryptographicHash::Sha1).toHex());
+                QByteArray served(nextBytes.size(), '!');
+                int downloads = 0;
+                QTcpServer cdn;
+                check(cdn.listen(QHostAddress::LocalHost, 0), "T42 服务端模组下载使用本地接口");
+                QObject::connect(&cdn, &QTcpServer::newConnection, &cdn, [&] {
+                    while (auto *socket = cdn.nextPendingConnection()) {
+                        QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                            socket->readAll();
+                            ++downloads;
+                            socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                                          QByteArray::number(served.size()) + "\r\n\r\n" + served);
+                            socket->disconnectFromHost();
+                        });
+                    }
+                });
+                const QJsonObject release{
+                    {"id", "v43"}, {"project_id", "T42Mod"}, {"version_number", "2.0"},
+                    {"date_published", "2026-11-01T00:00:00Z"}, {"version_type", "release"},
+                    {"game_versions", QJsonArray{"1.20.1"}}, {"loaders", QJsonArray{"fabric"}},
+                    {"files", QJsonArray{QJsonObject{
+                        {"hashes", QJsonObject{{"sha1", digest}}}, {"filename", "upstream-2.jar"},
+                        {"primary", true}, {"size", nextBytes.size()},
+                        {"url", QStringLiteral("http://127.0.0.1:%1/upstream-2.jar").arg(cdn.serverPort())}}}}};
+                modApi.modrinthReply = originalLookup;
+                modApi.modrinthVersionFilesUpdateReply =
+                    QJsonDocument(QJsonObject{{hashes.sha1, release}}).toJson(QJsonDocument::Compact);
+                writeFileAt(jar, originalBytes);
+                files->refresh();
+                using Action = InstanceFilesPage::SelectionAction;
+                const auto action = [files](Action which) { return files->selectionButtonAt(int(which)); };
+                const auto click = [&](Action which) {
+                    if (row()) row()->setSelected(true);
+                    if (auto *button = action(which); button && button->isEnabled()) button->click();
+                };
+                click(Action::Enable);
+                check(!QFileInfo::exists(jar) && readBytes(enabled) == originalBytes,
+                      "T42 批量启用移除禁用后缀，保留原文件内容");
+                click(Action::Disable);
+                check(!QFileInfo::exists(enabled) && readBytes(jar) == originalBytes,
+                      "T42 批量禁用只给选中的模组加后缀");
+                click(Action::Enable);
+                const auto readyToUpdate = [&] {
+                    return pumpUntil([&] {
+                        if (!row()) return false;
+                        row()->setSelected(true);
+                        return action(Action::Update) && action(Action::Update)->isEnabled();
+                    }, 10000);
+                };
+                const bool available = readyToUpdate();
+                check(available, "T42 启用后自动查询新版本并激活批量更新", details());
+                if (available) {
+                    PromptAnswerer cancel({1});
+                    cancel.start();
+                    click(Action::Update);
+                    cancel.stop();
+                    check(cancel.answered.size() == 1 && cancel.answered.first().text.contains(id)
+                              && cancel.answered.first().text.contains(QStringLiteral("renamed.jar"))
+                              && cancel.answered.first().text.contains(QStringLiteral("2.0"))
+                              && downloads == 0 && readBytes(enabled) == originalBytes,
+                          "T42 更新预览列出所选服务端、模组和目标版本，取消不下载");
+
+                    // 确认框保持打开时外部更换文件。旧计划必须在请求下载前作废。
+                    const QByteArray external = QByteArrayLiteral("T42-external-change");
+                    QTimer mutate;
+                    mutate.setSingleShot(true);
+                    QObject::connect(&mutate, &QTimer::timeout, &mutate, [&] {
+                        writeFileAt(enabled, external);
+                    });
+                    PromptAnswerer stale({0, 0});
+                    mutate.start(0);
+                    stale.start();
+                    click(Action::Update);
+                    stale.stop();
+                    mutate.stop();
+                    check(stale.answered.size() == 2 && downloads == 0 && readBytes(enabled) == external,
+                          "T42 确认期间文件已更换时拒绝旧更新方案，外部修改保留");
+                    writeFileAt(enabled, originalBytes);
+                    files->refresh();
+                    check(readyToUpdate(), "T42 恢复原模组后可重新检测可用版本", details());
+
+                    PromptAnswerer rejectBroken({0, 0});
+                    rejectBroken.start();
+                    click(Action::Update);
+                    const bool failed = pumpUntil([&] { return rejectBroken.answered.size() >= 2; }, 20000);
+                    rejectBroken.stop();
+                    check(failed && downloads > 0 && readBytes(enabled) == originalBytes && !QFileInfo::exists(upstream),
+                          "T42 新版大小正确但哈希不符时，服务端原模组保留且没有额外副本");
+                    if (failed) {
+                        served = nextBytes;
+                        const bool retriable = readyToUpdate();
+                        check(retriable, "T42 校验失败后允许重新选择更新", details());
+                        if (retriable) {
+                            PromptAnswerer accept({0});
+                            accept.start();
+                            click(Action::Update);
+                            const bool installed = pumpUntil([&] { return readBytes(enabled) == nextBytes; }, 20000);
+                            accept.stop();
+                            check(installed && !QFileInfo::exists(upstream) && !QFileInfo::exists(jar),
+                                  "T42 校验通过后以本地原名更新，服务端不会同时加载新旧两份模组");
+                        }
+                    }
+                }
             }
+            w.ui()->overlay()->dismiss();
+        }
+    }
+    {
+        auto pluginServer = info;
+        pluginServer.name = QStringLiteral("T42-Paper");
+        pluginServer.flavor = ServerInstall::Flavor::Paper;
+        const auto id = pluginServer.name;
+        const auto folder = AppPaths::serverDir(id);
+        const auto plugins = folder + QStringLiteral("/plugins");
+        const bool created = ServerRegistry::createServer(id, pluginServer, &problem) && QDir().mkpath(plugins);
+        check(created, "T42 创建插件服务端", problem);
+        if (created) {
+            writeFileAt(folder + QStringLiteral("/server.jar"), "server");
+            writeFileAt(plugins + QStringLiteral("/example.jar.disabled"), "disabled");
+            writeFileAt(plugins + QStringLiteral("/config.yml"), "ignored");
+            QMetaObject::invokeMethod(&w, "openServerSettingsPage", Qt::DirectConnection, Q_ARG(QString, id));
+            auto *page = w.ui()->overlay()->findChild<ServerSettingsPage *>();
+            auto *sections = page ? page->findChild<QTreeWidget *>(MainWindowUI::serverSettingsSectionListName()) : nullptr;
+            if (sections) {
+                const auto pages = sections->findItems(MainWindowUI::serverSettingsContentKindTitle(2),
+                                                        Qt::MatchExactly | Qt::MatchRecursive);
+                if (pages.size() == 1 && !pages.first()->isHidden()) sections->setCurrentItem(pages.first());
+            }
+            auto *files = page ? page->contentFilesPage() : nullptr;
+            check(files && files->directory() == plugins && !files->canFilterUpdates() && files->batchMode() &&
+                      files->list()->count() == 1 && files->list()->item(0)->checkState() == Qt::Unchecked,
+                  "T42 切换到插件服仅列出插件 JAR，清除模组更新状态");
             w.ui()->overlay()->dismiss();
         }
     }

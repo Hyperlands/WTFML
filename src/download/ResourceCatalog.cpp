@@ -356,6 +356,11 @@ VersionEntry entryFromCurseForgeObject(const QJsonObject &object) {
     // 游戏版本进 `gameVersions`，加载器进 `loaders`（翻成小写，加载器那道闸和小字都认
     // 小写），`Client` / `Server` 这一类**两边都不进**（界面上没有它们的位置）。
     const QStringList raw = stringList(object.value(QStringLiteral("gameVersions")));
+    const bool client = raw.contains(QStringLiteral("Client"), Qt::CaseInsensitive);
+    const bool server = raw.contains(QStringLiteral("Server"), Qt::CaseInsensitive);
+    if (client && server) entry.environment = QStringLiteral("client_and_server");
+    else if (client) entry.environment = QStringLiteral("client");
+    else if (server) entry.environment = QStringLiteral("server");
     const QStringList &loaderWords = curseForgeLoaderWords();
     for (const QString &word : raw) {
         if (looksLikeGameVersion(word)) {
@@ -1935,6 +1940,7 @@ static VersionEntry entryFromModrinthObject(const QJsonObject &object) {
     entry.versionNumber = object.value(QStringLiteral("version_number")).toString();
     entry.name = object.value(QStringLiteral("name")).toString();
     entry.versionType = object.value(QStringLiteral("version_type")).toString();
+    entry.environment = object.value(QStringLiteral("environment")).toString();
     entry.datePublished = object.value(QStringLiteral("date_published")).toString();
     // 这一版自己被下过多少次（详情页那行小字）。**读不到就是 0** —— 0 在界面上是
     // "这一截不显示"，不是"没人下过"（见 VersionEntry::downloads 那段）。
@@ -2247,6 +2253,8 @@ const char *kExplicitLoadersKey = "explicitLoaders";
 const char *kIconUrlKey = "iconUrl";
 const char *kIconFallbackUrlKey = "iconFallbackUrl";
 const char *kUpdatedIsoKey = "updatedIso";
+const char *kClientSideKey = "clientSide";
+const char *kServerSideKey = "serverSide";
 
 QJsonArray stringsToJson(const QStringList &values) {
     QJsonArray array;
@@ -2286,6 +2294,8 @@ QJsonObject hitToJson(const Hit &hit) {
     object.insert(QLatin1String(kIconUrlKey), hit.iconUrl);
     object.insert(QLatin1String(kIconFallbackUrlKey), hit.iconFallbackUrl);
     object.insert(QLatin1String(kUpdatedIsoKey), hit.updatedIso);
+    object.insert(QLatin1String(kClientSideKey), hit.clientSide);
+    object.insert(QLatin1String(kServerSideKey), hit.serverSide);
     return object;
 }
 
@@ -2308,6 +2318,8 @@ Hit hitFromJson(const QJsonObject &object) {
     hit.iconUrl = object.value(QLatin1String(kIconUrlKey)).toString();
     hit.iconFallbackUrl = object.value(QLatin1String(kIconFallbackUrlKey)).toString();
     hit.updatedIso = object.value(QLatin1String(kUpdatedIsoKey)).toString();
+    hit.clientSide = object.value(QLatin1String(kClientSideKey)).toString();
+    hit.serverSide = object.value(QLatin1String(kServerSideKey)).toString();
     return hit;
 }
 

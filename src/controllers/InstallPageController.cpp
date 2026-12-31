@@ -960,7 +960,11 @@ Tasks::TaskId InstallPageController::enqueueInstall(const InstallRequest &reques
     const QString gameRoot = AppPaths::minecraftDir();
     const QPointer<InstallPageController> guard(this);
     job.start = [guard, name, gameVersion, loaderIndex, pinned, installerJava, pending, fingerprints, defaults,
-                 gameRoot, existedAtClick, instanceFiles](Tasks::TaskId task) {
+                 gameRoot, existedAtClick, instanceFiles, reserved = request.targetStillReserved](Tasks::TaskId task) {
+        if (guard && reserved && !reserved()) {
+            guard->m_owner.finishTask(task, false, MainWindow::tr("目标目录已变化，已取消安装。"));
+            return;
+        }
         if (guard) {
             guard->startInstall(task, name, gameVersion, loaderIndex, pinned, installerJava, pending,
                                 fingerprints, defaults, gameRoot, existedAtClick, instanceFiles);

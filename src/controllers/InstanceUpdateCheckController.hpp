@@ -22,6 +22,9 @@ public:
                             QList<InstanceFilesPage::ListedFile> &files);
     /// 服务端的模组更新检查（结果记在 `server:<id>` 键上，和客户端实例完全隔离）。
     void checkServerUpdates(const QString &serverId);
+    QPair<qint64, qint64> serverModStamp(const QString &path) const {
+        return m_serverMods.stamps.value(path, {-1, -1});
+    }
 
     /// @param selectedPaths 只查这几个模组文件；空 = 查整个 `mods/`。资源包、数据包、
     /// 光影包不在检查范围内（见 `checkInstanceUpdates()` ①）。

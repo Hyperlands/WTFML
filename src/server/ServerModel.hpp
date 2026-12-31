@@ -675,6 +675,12 @@ struct Info {
     QJsonArray instanceFiles;
     /// 未指定固定路径时，允许服务端独立开启自动选择。旧配置默认跟随全局。
     bool autoJava = false;
+    bool autoMemory = false;
+    bool builtinConsole = false;
+
+    bool usesNativeConsole(bool global) const {
+        return nativeConsole || (!builtinConsole && global);
+    }
 
     bool usesAutomaticJava(bool global) const {
         return javaPath.isEmpty() && (autoJava || global);
@@ -687,7 +693,8 @@ struct Info {
     bool isEmpty() const {
         return serverId.isEmpty() && name.isEmpty() && gameVersion.isEmpty()
                && loaderVersion.isEmpty() && installerVersion.isEmpty() && buildId.isEmpty()
-               && javaPath.isEmpty() && !autoJava && memoryMb <= 0 && jvmArguments.isEmpty() && !nativeConsole;
+               && javaPath.isEmpty() && !autoJava && !autoMemory && memoryMb <= 0 && jvmArguments.isEmpty()
+               && !nativeConsole && !builtinConsole;
     }
 };
 
@@ -713,6 +720,7 @@ inline QStringList ownedMetaKeys() {
             QStringLiteral("loaderVersion"),    QStringLiteral("installerVersion"),
             QStringLiteral("buildId"),          QStringLiteral("javaPath"),
             QStringLiteral("autoJava"),
+            QStringLiteral("autoMemory"),       QStringLiteral("builtinConsole"),
             QStringLiteral("memoryMb"),         QStringLiteral("restartOnCrash"),
             QStringLiteral("jvmArguments"),      QStringLiteral("nativeConsole"),
             QStringLiteral("restartMaxAttempts"), QStringLiteral("instanceFiles")};
@@ -750,12 +758,16 @@ inline QByteArray toJson(const Info &info) {
     }
     if (info.memoryMb > 0) {
         object.insert(QStringLiteral("memoryMb"), info.memoryMb);
+    } else if (info.autoMemory) {
+        object.insert(QStringLiteral("autoMemory"), true);
     }
     if (!info.jvmArguments.isEmpty()) {
         object.insert(QStringLiteral("jvmArguments"), info.jvmArguments);
     }
     if (info.nativeConsole) {
         object.insert(QStringLiteral("nativeConsole"), true);
+    } else if (info.builtinConsole) {
+        object.insert(QStringLiteral("builtinConsole"), true);
     }
     // 重启策略：只写跟出厂那一档不一样的（关着 / 三次是缺省 —— 老文件一个字节都不变）。
     if (info.restartOnCrash) {
@@ -818,6 +830,8 @@ inline Info fromJson(const QByteArray &bytes, bool *ok = nullptr) {
     info.autoJava = info.javaPath.isEmpty() && object.value(QStringLiteral("autoJava")).toBool();
     info.nativeConsole = object.value(QStringLiteral("nativeConsole")).toBool();
     info.memoryMb = object.value(QStringLiteral("memoryMb")).toInt(0);
+    info.autoMemory = info.memoryMb <= 0 && object.value(QStringLiteral("autoMemory")).toBool();
+    info.builtinConsole = !info.nativeConsole && object.value(QStringLiteral("builtinConsole")).toBool();
     info.jvmArguments = object.value(QStringLiteral("jvmArguments")).toString();
     info.restartOnCrash = object.value(QStringLiteral("restartOnCrash")).toBool(false);
     info.restartMaxAttempts = ServerRestart::normalizeMaxAttempts(

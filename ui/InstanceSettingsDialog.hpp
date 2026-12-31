@@ -1759,6 +1759,7 @@ signals:
      * （这一页就是某个实例的设置页），而且目标和名字都要用户下一步才给。
      */
     void copyInstanceRequested();
+    void companionServerRequested();
 
     /**
      * @brief 用户点了概览那一栏的「删除实例」。
