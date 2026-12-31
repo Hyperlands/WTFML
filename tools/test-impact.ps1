@@ -93,6 +93,38 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'tests/ui_check/modules/UiCacheCleanCheck.cpp' = 'ui'
         'tests/ui_check/modules/UiLongInstanceNameChecks.cpp' = 'ui'
         'tests/ui_check/modules/UiFilesRowsCheck.cpp' = 'ui'
+        # 表面巡检（wtfml.surface-sweep）的判据与例外表：只有 UiSurfaceSweepCheck.cpp 包含它。
+        'tests/ui_check/modules/SurfaceScan.hpp' = 'ui'
+        # 输入框宽度判据：UiInputWidthCheck.cpp（ui）包含；另一个包含者 UiReviewShotsCheck.cpp 是走查样张，不进 ctest。
+        'tests/ui_check/modules/InputWidthScan.hpp' = 'ui'
+        # 真 HWND 上的那几件量：chrome_native.cpp 与 UiWindowChromeCheck.cpp 都归 window。
+        'tests/ui_check/chrome_native.hpp' = 'window'
+        # 误触发全量的 P0 探针头：只有 core-instances 的 instances_main.cpp 包含它。
+        'tests/core_modules/P0AcceptanceProbes.hpp' = 'core-instances'
+        # 夹具按读它路径的那一套检查归类：只收归到单个模块的，跨模块共用的
+        # （1.12.2.json / 1.19.json / 26.2.json / 两个 maven-metadata.xml /
+        # optifine-1.18.2-list.json / icon-sample.webp / manifest.json）继续留在表外。
+        'tests/meta/26.2-snapshot-1.json' = 'core-install'
+        'tests/meta/fabric-loader-0.19.5-1.19.json' = 'core-install'
+        'tests/meta/forge-install-profile-1.12.2-14.23.5.2847.json' = 'core-install'
+        'tests/meta/forge-install-profile-1.12.2-14.23.5.2860.json' = 'core-install'
+        'tests/meta/forge-install-profile-1.7.10-10.13.4.1614-1.7.10.json' = 'core-install'
+        'tests/meta/forge-promotions_slim.json' = 'core-install'
+        'tests/meta/forge-promotions_slim_mirror.json' = 'core-install'
+        'tests/meta/installer-help-legacy-1.8.9.txt' = 'core-install'
+        'tests/meta/installer-help-neoforge-26.2.txt' = 'core-install'
+        'tests/meta/modrinth-versions-fabric-api-1.21.4.json' = 'core-install'
+        'tests/meta/optifine-1.21.1-list.json' = 'core-install'
+        'tests/meta/optifine-1.21.4-list.json' = 'core-install'
+        'tests/meta/optifine-adloadx.html' = 'core-install'
+        'tests/meta/curseforge-files-jei.json' = 'core-resources'
+        'tests/meta/curseforge-fingerprints.json' = 'core-resources'
+        'tests/meta/curseforge-search-mod.json' = 'core-resources'
+        'tests/meta/jei-fingerprint.jar' = 'core-resources'
+        'tests/meta/modrinth-index-att2.json' = 'core-resources'
+        'tests/meta/modrinth-search-mod.json' = 'core-resources'
+        'tests/meta/modrinth-version-files.json' = 'core-resources'
+        'tests/meta/modrinth-versions-iris.json' = 'core-resources'
     }
     $modules = [Collections.Generic.HashSet[string]]::new()
     $reasons = [Collections.Generic.List[string]]::new()
