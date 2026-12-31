@@ -557,6 +557,30 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
               && bad == QStringLiteral("parent.jar"),
           "T46.27 适配信息不完整：整批不开始，指出是哪个文件", bad);
 
+    // 预检传 honorPlanLocks=false 时忽略 planResolved 自锁，仅保留真正硬锁。
+    QVariantMap planLockInfo = info;
+    planLockInfo.insert(QStringLiteral("parent.jar"), QVariantMap{
+        {QStringLiteral("title"), QStringLiteral("Sodium")},
+        {QStringLiteral("oldFile"), QStringLiteral("sodium.jar")},
+        {QStringLiteral("platform"), QStringLiteral("modrinth")},
+        {QStringLiteral("projectId"), QStringLiteral("AANobbMI")},
+        {QStringLiteral("projectKey"), QStringLiteral("modrinth:AANobbMI")},
+        {QStringLiteral("versionId"), QStringLiteral("xJZxADzI")},
+        {QStringLiteral("lockVersion"), true},
+        {QStringLiteral("planResolved"), true}});
+    const QList<Presets::ModReference> preflightRefs =
+        UpgradeAssessment::replacementReferences({QStringLiteral("parent.jar"), key},
+                                                 planLockInfo, nullptr, &bad, false);
+    const QList<Presets::ModReference> executeRefs =
+        UpgradeAssessment::replacementReferences({QStringLiteral("parent.jar"), key},
+                                                 planLockInfo, nullptr, &bad, true);
+    check(bad.isEmpty() && preflightRefs.size() == 2 &&
+              preflightRefs.at(0).versionId == QStringLiteral("fa-v4") &&
+              preflightRefs.at(1).versionId.isEmpty() &&
+              executeRefs.size() == 2 &&
+              executeRefs.at(1).versionId == QStringLiteral("xJZxADzI"),
+          "T46.27 预检忽略 planResolved 自锁而下载阶段仍保留锁定");
+
     // ---- T46.28 端到端：父模组要求 Fabric API、列表里 beta 排在前面 ⇒ 只下锁定的 fa-v4 一份 ----
     const QString jars = scratch.filePath(QStringLiteral("jars"));
     QDir().mkpath(jars);

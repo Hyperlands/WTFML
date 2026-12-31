@@ -874,7 +874,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         QHash<QString, QVariantMap> selectedByProject;
         QString badFile;
         const auto references =
-            UpgradeAssessment::replacementReferences(files, info, &selectedByProject, &badFile);
+            UpgradeAssessment::replacementReferences(files, info, &selectedByProject, &badFile,
+                                                     /*honorPlanLocks=*/false);
         if (!badFile.isEmpty()) {
             state->preflight.ok = false;
             state->preflight.problem =

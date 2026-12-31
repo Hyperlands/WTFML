@@ -253,7 +253,8 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
         }
     }
 
-    std::function<void(const ModReference &, bool, const ModResolveInput *, int)> visit;
+    std::function<void(const ModReference &, bool, const ModResolveInput *, int, bool)> visit;
+    QList<int> rootExpandIndices;
     // 多加载器（universal）发行版把两套加载器的前置合进一份清单：按目标加载器划一遍，
     // 被筛掉的那几条**原样留在计划里**（哪一条、为什么筛），不许静默消失。判据在
     // `ModDependencies::scopeDependenciesForLoader()`，平台认不出来时一条都不筛。
@@ -322,11 +323,11 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
                 plan.rows.append(cut);
                 continue;
             }
-            visit(depRef, true, nullptr, depth + 1);
+            visit(depRef, true, nullptr, depth + 1, true);
         }
     };
     visit = [&](const ModReference &reference, bool fromDependency,
-                const ModResolveInput *given, int depth) {
+                const ModResolveInput *given, int depth, bool expandNow) {
         const QString key = reference.key();
         ModInstallRow row;
         row.reference = reference;
@@ -359,8 +360,10 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
                 row.problem = QCoreApplication::translate("Presets", "已安装发行版不兼容目标游戏版本或加载器，未自动替换。");
             }
             plan.rows.append(row);
-            if (row.status == ModInstallStatus::AlreadyInstalled)
-                expandDependencies(reference, row.version, key, depth);
+            if (row.status == ModInstallStatus::AlreadyInstalled) {
+                if (expandNow) expandDependencies(reference, row.version, key, depth);
+                else rootExpandIndices.append(plan.rows.size() - 1);
+            }
             return;
         }
 
@@ -434,7 +437,7 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
                 // 替代项也走同一条解析路：它自己照样要过"上下文 + 文件"那两关，
                 // 过不了就是它自己的失败（原那一条**不再单出一行**，免得同一条在表上
                 // 出现两次、用户不知道该看哪一行）。
-                visit(confirmed, fromDependency, altInput, depth);
+                visit(confirmed, fromDependency, altInput, depth, expandNow);
                 bool marked = false;
                 for (int index = plan.rows.size() - 1; index >= 0; --index) {
                     ModInstallRow &candidate = plan.rows[index];
@@ -483,12 +486,20 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
         row.file = *file;
         row.status = ModInstallStatus::Download;
         plan.rows.append(row);
-
-        expandDependencies(reference, chosen, key, depth);
+        if (expandNow) expandDependencies(reference, chosen, key, depth);
+        else rootExpandIndices.append(plan.rows.size() - 1);
     };
 
+    // 先落表全部显式根条目（fromDependency=false），再统一展开依赖，防止排在前面的主模组
+    // 先把排在后面的主模组展开成依赖行，导致根身份丢失或跨平台碰撞优先级错乱。
     for (const ModResolveInput &input : request.references) {
-        visit(input.reference, false, &input, 0);
+        visit(input.reference, false, &input, 0, false);
+    }
+    for (const int idx : std::as_const(rootExpandIndices)) {
+        const ModReference ref = plan.rows.at(idx).reference;
+        const ResourceCatalog::VersionEntry ver = plan.rows.at(idx).version;
+        const QString k = plan.rows.at(idx).key;
+        expandDependencies(ref, ver, k, 0);
     }
 
     // ---------- 冲突复核：声明了 incompatible 的那一项在这一趟里 / 已经装着 ----------
@@ -793,34 +804,44 @@ static ModInstallPlan planModInstallRaw(const ModInstallRequest &request) {
 ///
 /// 精确前置锁（父发行版声明 `version_id`）会让计划放弃平台最新版、改选被锁的那一版。不留痕的话
 /// 预览层和失败报告都看不出「为什么这一行不是最新」，升级向导只能把预览与下载的差异当成
-/// 「平台变了」。同一个项目被多个父行锁到同一版只记第一条；互相冲突的锁由计划层自己报冲突。
+/// 「平台变了」。跳过已失败的父行；同一依赖被多个父行锁到同一版时保留全部锁定来源。
 static void annotatePins(ModInstallPlan &plan) {
-    QHash<QString, ModInstallPin> pins;
+    QHash<QString, QString> versionByKey;
+    QHash<QString, QStringList> sourcesByKey;
+    QSet<QString> seenPairs;
     for (const ModInstallRow &row : plan.rows) {
+        if (row.isFailure()) continue;
         for (const ResourceCatalog::Dependency &dependency : row.version.dependencies) {
-            if (!dependency.required() || dependency.projectId.trimmed().isEmpty()
-                || dependency.versionId.trimmed().isEmpty()) continue;
-            const QString key = platformOfKey(row.key) + QLatin1Char(':')
-                                + dependency.projectId.trimmed();
-            if (pins.contains(key)) continue;
+            const QString depProject = dependency.projectId.trimmed();
+            const QString depVersion = dependency.versionId.trimmed();
+            if (!dependency.required() || depProject.isEmpty() || depVersion.isEmpty()) continue;
+            const QString key = platformOfKey(row.key) + QLatin1Char(':') + depProject;
+            const QString pairKey = key + QLatin1Char('\n') + row.key;
+            if (seenPairs.contains(pairKey)) continue;
+            if (versionByKey.contains(key) && versionByKey.value(key) != depVersion) continue;
+            seenPairs.insert(pairKey);
+            versionByKey.insert(key, depVersion);
             ModInstallPin pin;
             pin.key = key;
-            pin.versionId = dependency.versionId.trimmed();
+            pin.versionId = depVersion;
             pin.parentKey = row.key;
             pin.parentTitle = row.title.trimmed().isEmpty() ? row.key : row.title.trimmed();
-            pins.insert(key, pin);
+            plan.pins.append(pin);
+            sourcesByKey[key].append(
+                pin.parentTitle
+                + QCoreApplication::translate("Presets", "（%1）").arg(pin.parentKey));
         }
     }
-    if (pins.isEmpty()) return;
-    plan.pins = pins.values();
+    if (plan.pins.isEmpty()) return;
     for (ModInstallRow &row : plan.rows) {
-        const auto it = pins.constFind(row.key);
-        if (it == pins.constEnd()) continue;
-        row.pinnedVersionId = it->versionId;
-        row.pinSources.append(it->parentTitle
-                              + QCoreApplication::translate("Presets", "（%1）").arg(it->parentKey));
-        row.details.append(QCoreApplication::translate("Presets", "按「%1」的精确前置要求锁定发行版 %2。")
-                               .arg(it->parentTitle, it->versionId));
+        const auto it = versionByKey.constFind(row.key);
+        if (it == versionByKey.constEnd()) continue;
+        const QStringList sources = sourcesByKey.value(row.key);
+        row.pinnedVersionId = it.value();
+        row.pinSources = sources;
+        row.details.append(
+            QCoreApplication::translate("Presets", "按「%1」的精确前置要求锁定发行版 %2。")
+                .arg(sources.join(QCoreApplication::translate("Presets", "、")), it.value()));
     }
 }
 
