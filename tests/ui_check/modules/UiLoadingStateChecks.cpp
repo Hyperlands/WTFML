@@ -354,8 +354,6 @@ void pageChecks() {
         header.openUrl = QStringLiteral("https://modrinth.com/mod/sodium");
         header.mcmodUrl = QStringLiteral("https://www.mcmod.cn/class/2785.html");
         header.mcmodDirect = true;
-        header.platformLinks = {{header.openLabel, header.openUrl},
-                                {QStringLiteral("CurseForge"), QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/sodium")}};
         page.setHeader(header);
         page.setVersionSources({{QStringLiteral("modrinth"), QStringLiteral("Modrinth")},
                                 {QStringLiteral("curseforge"), QStringLiteral("CurseForge")}}, QStringLiteral("modrinth"));
@@ -375,7 +373,18 @@ void pageChecks() {
         if (sources != nullptr) sources->activated(1);
         if (external != nullptr) external->click();
         check(sources && sources->isVisible() && picked == QStringLiteral("curseforge") && opened == header.openUrl,
-              "Changing the file source leaves the main website action independent");
+              "Picking a file source only asks the controller; the website button still opens what it shows");
+        {
+            const QString forge = QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/sodium");
+            page.setOpenLink(QStringLiteral("CurseForge"), forge);
+            if (external != nullptr) external->click();
+            check(external && external->text() == QStringLiteral("转到 CurseForge") && opened == forge,
+                  "#544 换上另一家的链接：按钮文字和打开的网址一起换");
+            page.setOpenLink(QStringLiteral("CurseForge"), QString());
+            check(external && external->isHidden() && page.openButtonText().isEmpty(),
+                  "#544 没有网址时不摆这颗按钮");
+            page.setOpenLink(header.openLabel, header.openUrl);
+        }
         if (encyclopedia != nullptr) encyclopedia->click();
         check(encyclopedia && encyclopedia->text() == QStringLiteral("转到 MC 百科") && opened == header.mcmodUrl,
               "A matched encyclopedia entry opens its article");

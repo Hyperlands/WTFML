@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QSet>
@@ -172,5 +173,6 @@ private:
     MainWindow &m_owner;
     State m_state;
     QList<ResourceCatalog::Hit> m_versionSources;
+    QHash<QString, QString> m_sourcePages;  ///< 来源键 → 那一家的项目页（空 = 拼不出网址）
     ResourceDetailPage *m_page = nullptr;
 };
