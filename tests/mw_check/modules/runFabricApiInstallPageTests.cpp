@@ -568,6 +568,7 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
         {QStringLiteral("versionId"), QStringLiteral("xJZxADzI")},
         {QStringLiteral("lockVersion"), true},
         {QStringLiteral("planResolved"), true}});
+    bad.clear();
     const QList<Presets::ModReference> preflightRefs =
         UpgradeAssessment::replacementReferences({QStringLiteral("parent.jar"), key},
                                                  planLockInfo, nullptr, &bad, false);
