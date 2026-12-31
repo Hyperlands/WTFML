@@ -1687,9 +1687,13 @@ int UiAgentCheck() {
         const auto settle = [] { QTest::qWait(Theme::segmentSlideMs() + 200); };
         auto *enabledGroup = web.findChild<QWidget *>(QStringLiteral("agentWebEnabledGroup"));
 
-        check(status(exa) == QStringLiteral("无需密钥") && status(tavily) == QStringLiteral("需要密钥") &&
+        check(status(exa) == QStringLiteral("密钥可选") && status(tavily) == QStringLiteral("需要密钥") &&
                   status(brave) == QStringLiteral("已保存密钥") && status(searxng) == QStringLiteral("需要地址"),
               "搜索服务页：四种状态各写对", status(searxng));
+        check(edit("agentWebKeyEdit", tavily)->placeholderText() == QStringLiteral("尚未保存密钥") &&
+                  edit("agentWebKeyEdit", exa)->placeholderText() == QStringLiteral("可留空") &&
+                  edit("agentWebKeyEdit", brave)->placeholderText() == QStringLiteral("已保存（留空不修改）"),
+              "搜索服务页：密钥框的占位文字统一叫「密钥」", edit("agentWebKeyEdit", tavily)->placeholderText());
         check(enabledGroup->isAncestorOf(part("agentWebRow", exa)) && !enabledGroup->isAncestorOf(part("agentWebRow", tavily)) &&
                   button("agentWebMoveUp", exa)->isVisible() && !button("agentWebMoveUp", tavily)->isVisible(),
               "搜索服务页：分成已启用和未启用两组，未启用的没有上移下移");
@@ -1751,7 +1755,7 @@ int UiAgentCheck() {
         services[0].failure = WebSearchFailure::Limited;
         services[4].failure = WebSearchFailure::Unavailable;
         web.setServices(services, stored);
-        check(status(brave) == QStringLiteral("密钥无效") && status(exa) == QStringLiteral("额度已用尽") &&
+        check(status(brave) == QStringLiteral("密钥无效") && status(exa) == QStringLiteral("额度已用尽或请求过于频繁") &&
                   status(searxng) == QStringLiteral("连接失败") &&
                   part("agentWebStatus", brave)->palette().color(QPalette::WindowText) == Theme::dangerColor(qApp->palette()),
               "搜索服务页：三种失败各写对，用危险色");

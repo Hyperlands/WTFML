@@ -7995,8 +7995,12 @@ Start a new chat for each separate problem.</translation>
             <translation>Invalid key</translation>
         </message>
         <message>
-            <source>额度已用尽</source>
-            <translation>Quota used up</translation>
+            <source>额度已用尽或请求过于频繁</source>
+            <translation>Quota used up or too many requests</translation>
+        </message>
+        <message>
+            <source>尚未保存密钥</source>
+            <translation>No key saved</translation>
         </message>
         <message>
             <source>连接失败</source>
@@ -8017,6 +8021,10 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>需要密钥</source>
             <translation>Key required</translation>
+        </message>
+        <message>
+            <source>密钥可选</source>
+            <translation>Key optional</translation>
         </message>
         <message>
             <source>可留空</source>

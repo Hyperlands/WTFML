@@ -7959,7 +7959,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>额度已用尽</source>
+            <source>额度已用尽或请求过于频繁</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>尚未保存密钥</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -7980,6 +7984,10 @@
         </message>
         <message>
             <source>需要密钥</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>密钥可选</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

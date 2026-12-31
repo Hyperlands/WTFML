@@ -265,19 +265,21 @@ void AgentWebSearchPage::updateRow(Row &row) {
     QString status;
     switch (service.failure) {
     case WebSearchFailure::BadKey: status = tr("密钥无效"); break;
-    case WebSearchFailure::Limited: status = tr("额度已用尽"); break;
+    case WebSearchFailure::Limited: status = tr("额度已用尽或请求过于频繁"); break;
     case WebSearchFailure::Unavailable: status = tr("连接失败"); break;
     case WebSearchFailure::None:
         if (row.address != nullptr) status = service.ready ? tr("无需密钥") : tr("需要地址");
         else if (service.ready) status = tr("已保存密钥");
-        else status = service.required ? tr("需要密钥") : tr("无需密钥");
+        else status = service.required ? tr("需要密钥") : tr("密钥可选");
         break;
     }
     row.status->setText(status);
     AgentNoteLabel::setTone(row.status, failed ? AgentNoteLabel::Tone::Error : AgentNoteLabel::Tone::Plain);
     if (row.secret != nullptr) {
         row.secret->setStoredKey(service.ready);
-        if (!service.ready && !service.required) row.secret->lineEdit()->setPlaceholderText(tr("可留空"));
+        // 控件默认写「API Key」，这一页统一叫「密钥」；要放在 setStoredKey() 之后，它会重设占位文字。
+        if (!service.ready)
+            row.secret->lineEdit()->setPlaceholderText(service.required ? tr("尚未保存密钥") : tr("可留空"));
         row.clear->setVisible(service.ready);
     }
 }
