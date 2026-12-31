@@ -195,8 +195,8 @@ void checkFold(const QString &tag, QWidget *toggle, QWidget *body, QScrollArea *
     }
 }
 
-/// 「高级」卡片的样子：标题常规字重；常态底色就是设置行那份半透明白（`Theme::groupFill()`，
-/// 当前深浅色），不再是不透明的 palette(base)。取卡片上沿往下一点、横向正中那一格（避开标题和右侧状态字）。
+/// 折叠卡片和只有一行的设置分组是同一副样子：标题常规字重，高度、圆角、底色（`Theme::groupFill()`）都一样，
+/// 外圈不描线。拿一个真的单行分组摆成同样大小，比四边、四角和行内几个点的底色。
 void checkFoldCardLook(const QString &what, QWidget *card) {
     card->ensurePolished();
     check(card->font().pixelSize() == Theme::textSize(Theme::TextRole::Body),
@@ -204,13 +204,32 @@ void checkFoldCardLook(const QString &what, QWidget *card) {
           QStringLiteral("pixelSize %1").arg(card->font().pixelSize()));
     check(card->font().weight() == QFont::Normal, what + QStringLiteral("：卡片标题常规字重（400，不加粗）"),
           QStringLiteral("weight %1").arg(int(card->font().weight())));
-    const QImage image = captureWidget(card);
-    const QColor got = image.pixelColor(image.width() / 2, 5);
-    const QColor want = Theme::groupFill(0.0);
-    check(qAbs(got.alpha() - want.alpha()) <= 2,
-          what + QStringLiteral("：卡片常态底色与设置行同一份半透明白（%1）")
+    // 不带 DrawWindowBackground（captureWidgetOn 就是这样抓的）：屏幕上没有那一层。
+    const QImage image = captureWidgetOn(card, Qt::transparent);
+    QWidget host;
+    auto *hostLayout = new QVBoxLayout(&host);
+    hostLayout->setContentsMargins(0, 0, 0, 0);
+    auto *group = new SettingsParts::SettingsGroup(QString(), &host, false);
+    auto *row = group->addRow({QString(), {}, {}, SettingsParts::Placement::Natural, {}}, new QWidget(&host));
+    hostLayout->addWidget(group);
+    host.resize(card->width(), 52);
+    host.ensurePolished();
+    hostLayout->activate();
+    row->resize(card->size());
+    const QImage reference = captureWidgetOn(row, Qt::transparent);
+    check(card->height() == row->minimumHeight(), what + QStringLiteral("：和单行的设置行一样高"),
+          QStringLiteral("%1 / %2").arg(card->height()).arg(row->minimumHeight()));
+    const int w = image.width(), h = image.height();
+    QStringList off;
+    for (const QPoint p : {QPoint(w / 2, 0), QPoint(w / 2, h - 1), QPoint(0, h / 2), QPoint(w - 1, h / 2), QPoint(w / 2, 5),
+                           QPoint(3, 3), QPoint(5, 5), QPoint(w - 4, 3), QPoint(3, h - 4), QPoint(w - 4, h - 4)}) {
+        const int got = image.pixelColor(p).alpha(), want = reference.pixelColor(p).alpha();
+        if (qAbs(got - want) > 2) off << QStringLiteral("(%1,%2) %3/%4").arg(p.x()).arg(p.y()).arg(got).arg(want);
+    }
+    check(off.isEmpty() && qAbs(image.pixelColor(w / 2, 5).alpha() - Theme::groupFill(0.0).alpha()) <= 2,
+          what + QStringLiteral("：底色、圆角、四边和设置行一样，外圈没有描线（%1）")
                      .arg(Theme::isDark() ? QStringLiteral("深色") : QStringLiteral("浅色")),
-          QStringLiteral("alpha %1 / 应为 %2").arg(got.alpha()).arg(want.alpha()));
+          off.join(QStringLiteral("  ")));
 }
 
 /// 「高级」卡片悬停是渐变（和设置行同一套），不是一下子跳到悬停值：
@@ -239,16 +258,17 @@ void checkFoldCardHover(const QString &what, QWidget *card) {
 }
 
 /// 折叠行标题靠左：渲染出来，取标题区最左一列墨的 x（居中的话会落在行的中段）。
-void checkFoldTitleLeft(const QString &what, QWidget *row) {
+/// 单独成卡片的左边留 14；摆在设置行里面的（@p pad = 0）和那一行的标题对齐。
+void checkFoldTitleLeft(const QString &what, QWidget *row, int pad = 14) {
     if (row == nullptr) {
         check(false, what + QStringLiteral("：找到折叠行"));
         return;
     }
     row->ensurePolished();
     const QImage image = captureWidgetOn(row, QApplication::palette().color(QPalette::Window));
-    const QColor ground = image.pixelColor(5, image.height() / 2);
+    const QColor ground = image.pixelColor(image.width() / 2, image.height() / 2);
     int left = -1;
-    for (int x = 5; x < image.width() - 5 && left < 0; ++x) {
+    for (int x = 0; x < image.width() - 5 && left < 0; ++x) {
         for (int y = image.height() / 4; y < image.height() * 3 / 4; ++y) {
             const QColor c = image.pixelColor(x, y);
             if (qAbs(c.red() - ground.red()) + qAbs(c.green() - ground.green()) + qAbs(c.blue() - ground.blue()) > 60) {
@@ -257,7 +277,7 @@ void checkFoldTitleLeft(const QString &what, QWidget *row) {
             }
         }
     }
-    check(left >= 12 && left <= 22, what + QStringLiteral("：标题靠左（左内边距 14）"),
+    check(left >= pad - 2 && left <= pad + 8, what + QStringLiteral("：标题靠左（左内边距 %1）").arg(pad),
           QStringLiteral("墨左缘 x=%1，行宽 %2").arg(left).arg(image.width()));
 }
 
@@ -430,7 +450,7 @@ int UiFoldMotionChecks(QApplication &app) {
         auto *toggle = editor->findChild<QWidget *>(QStringLiteral("themeAdvancedToggle"));
         auto *body = editor->findChild<QWidget *>(QStringLiteral("themeAdvancedBody"));
         check(toggle != nullptr && body != nullptr, QStringLiteral("主题细分颜色：有折叠行和折叠体"));
-        checkFoldTitleLeft(QStringLiteral("主题细分颜色"), toggle);
+        checkFoldTitleLeft(QStringLiteral("主题细分颜色"), toggle, 0);
         if (toggle != nullptr && body != nullptr) checkFold(QStringLiteral("主题细分颜色"), toggle, body, &scroll, dump);
     }
     {
@@ -438,6 +458,7 @@ int UiFoldMotionChecks(QApplication &app) {
         world.resize(820, 560);
         world.show();
         wait(50);
+        checkFoldCardLook(QStringLiteral("世界设置·存档文件"), world.fileToggle());
         checkFoldTitleLeft(QStringLiteral("世界设置·存档文件"), world.fileToggle());
         checkFold(QStringLiteral("世界设置·存档文件"), world.fileToggle(), world.fileBody(), nullptr, dump);
     }
