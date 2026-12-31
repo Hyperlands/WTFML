@@ -1,0 +1,116 @@
+#include "update/UpdateManifest.hpp"
+
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QVersionNumber>
+
+#include <algorithm>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <bcrypt.h>
+#endif
+
+namespace Update {
+namespace {
+
+bool isSha256(const QString &text) {
+    static const QRegularExpression pattern(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+    return pattern.match(text).hasMatch();
+}
+
+/// 标签和文件名都会拼进网址与本机路径：只收普通文件名用的字符。
+bool isPlainName(const QString &text) {
+    static const QRegularExpression pattern(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._-]{0,199}\\z"));
+    return pattern.match(text).hasMatch();
+}
+
+bool isFileSize(qint64 size) { return size > 0 && size <= kMaxFileBytes; }
+
+QVersionNumber parseVersion(const QString &text) {
+    qsizetype end = 0;
+    const auto version = QVersionNumber::fromString(text, &end);
+    if (end != text.size() || version.segmentCount() < 2 || version.segmentCount() > 4) return {};
+    return version;
+}
+
+}  // namespace
+
+std::optional<int> compareVersions(const QString &left, const QString &right) {
+    const auto a = parseVersion(left);
+    const auto b = parseVersion(right);
+    if (a.isNull() || b.isNull()) return std::nullopt;
+    return QVersionNumber::compare(a.normalized(), b.normalized());
+}
+
+std::optional<Manifest> parseManifest(const QByteArray &json) {
+    const auto document = QJsonDocument::fromJson(json);
+    if (!document.isObject()) return std::nullopt;
+    const auto root = document.object();
+    if (root.value(QLatin1String("format")).toInteger(-1) != 1) return std::nullopt;
+
+    Manifest manifest;
+    manifest.version = root.value(QLatin1String("version")).toString();
+    manifest.tag = root.value(QLatin1String("tag")).toString();
+    const auto exe = root.value(QLatin1String("exe")).toObject();
+    manifest.exeSize = exe.value(QLatin1String("size")).toInteger(-1);
+    manifest.exeSha256 = exe.value(QLatin1String("sha256")).toString();
+    if (parseVersion(manifest.version).isNull() || !isPlainName(manifest.tag) ||
+        !isFileSize(manifest.exeSize) || !isSha256(manifest.exeSha256)) {
+        return std::nullopt;
+    }
+
+    int zips = 0;
+    for (const auto &value : root.value(QLatin1String("packages")).toArray()) {
+        const auto object = value.toObject();
+        const QString kind = object.value(QLatin1String("kind")).toString();
+        Package package;
+        package.patch = kind == QLatin1String("patch");
+        package.from = object.value(QLatin1String("from")).toString();
+        package.name = object.value(QLatin1String("name")).toString();
+        package.size = object.value(QLatin1String("size")).toInteger(-1);
+        package.sha256 = object.value(QLatin1String("sha256")).toString();
+        if ((!package.patch && kind != QLatin1String("zip")) || (package.patch && !isSha256(package.from)) ||
+            !isPlainName(package.name) || !isFileSize(package.size) || !isSha256(package.sha256)) {
+            return std::nullopt;
+        }
+        zips += package.patch ? 0 : 1;
+        manifest.packages.append(package);
+    }
+    if (zips != 1) return std::nullopt;
+    return manifest;
+}
+
+bool verifySignature(const QByteArray &data, const QByteArray &signature, const QByteArray &publicKey) {
+#ifdef Q_OS_WIN
+    const auto decoded = QByteArray::fromBase64Encoding(signature.trimmed(), QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded || decoded.decoded.size() != 64 || publicKey.size() != 64) return false;
+
+    BCRYPT_ECCKEY_BLOB header{BCRYPT_ECDSA_PUBLIC_P256_MAGIC, 32};
+    QByteArray blob(reinterpret_cast<const char *>(&header), sizeof header);
+    blob.append(publicKey);
+    QByteArray digest = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+    QByteArray rs = decoded.decoded;
+
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) < 0) return false;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    bool valid = false;
+    if (BCryptImportKeyPair(algorithm, nullptr, BCRYPT_ECCPUBLIC_BLOB, &key,
+                            reinterpret_cast<PUCHAR>(blob.data()), ULONG(blob.size()), 0) >= 0) {
+        valid = BCryptVerifySignature(key, nullptr, reinterpret_cast<PUCHAR>(digest.data()), ULONG(digest.size()),
+                                      reinterpret_cast<PUCHAR>(rs.data()), ULONG(rs.size()), 0) == 0;
+        BCryptDestroyKey(key);
+    }
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    return valid;
+#else
+    Q_UNUSED(data) Q_UNUSED(signature) Q_UNUSED(publicKey)
+    return false;
+#endif
+}
+
+}  // namespace Update

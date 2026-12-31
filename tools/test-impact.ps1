@@ -7,7 +7,7 @@ param([Alias('ChangedPath')][string[]]$ImpactChangedPath,
 function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
     $catalog = [ordered]@{
         core = @('core', 'core-bootstrap', 'core-downloads', 'core-install', 'core-instances', 'core-java', 'core-accounts', 'token-protection-fault',
-                 'core-resources', 'core-launch', 'core-servers', 'core-activity', 'core-presets', 'core-toolbox', 'core-agent', 'core-network')
+                 'core-resources', 'core-launch', 'core-servers', 'core-activity', 'core-presets', 'core-toolbox', 'core-agent', 'core-network', 'core-update')
         'core-downloads' = @('core-downloads')
         'core-bootstrap' = @('core-bootstrap')
         'core-install' = @('core-install')
@@ -23,6 +23,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'core-toolbox' = @('core-toolbox')
         'core-agent' = @('core-agent')
         'core-network' = @('core-network')
+        'core-update' = @('core-update')
         'ui-agent' = @('ui-agent')
         'ui-hud' = @('ui-hud', 'surface-sweep')
         'agent-window' = @('main-window-agent')
@@ -142,6 +143,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '(?i)(ArmorTrim|Toolbox|ToolFeature|Banner|Beacon|Enchantment)' { @('core','toolbox','ui'); break }
             '(?i)(TaskCenter|TaskDetail|Activity|Workspace|HomeQuick)' { @('workspace','ui','window'); break }
             '^src/agent/|^src/util/SecretProtector\.' { @('core-agent'); break }
+            # 启动器自动更新：清单、补丁、替换与换回都在 core-update。
+            '^src/update/' { @('core-update'); break }
             # 联机后端：core-network 钉状态机、配置生成与解析，multiplayer-window 钉它和界面的接线。
             '^src/network/' { @('core-network', 'multiplayer-window'); break }
             '(?i)(ModAction|ModDepend|ResourceStore|ResourceCatalog|InstanceFile|ResourcePack)' { @('core','mods','resources','upgrade','presets','ui'); break }
