@@ -360,6 +360,12 @@ private:
                                       const QString &expectedActiveUuid = QString(),
                                       RefreshFailureKind *failureKind = nullptr);
 
+    // Linux 新登录等凭据保存成功再分发档案，原始档案不写进令牌。
+    struct PendingLogin {
+        QJsonObject minecraft;
+        QByteArray profileBody;
+    };
+
     /// 微软 access_token → Xbox Live → XSTS → Minecraft 令牌 → 玩家档案。整条链走通才
     /// 返回 true：中途任何一步失败，**Minecraft 那份令牌和玩家名一个都不写**
     /// （半截的登录状态比没登录更难查）。
@@ -369,7 +375,7 @@ private:
     /// （是"下次续期用的凭据"、不是"已登录"），但盘上确实有它。
     bool runMinecraftChain(const QString &microsoftAccessToken, QString *errorMessage,
                            const QString &expectedActiveUuid = QString(),
-                           RefreshFailureKind *failureKind = nullptr, QJsonObject *fetched = nullptr);
+                           RefreshFailureKind *failureKind = nullptr, PendingLogin *fetched = nullptr);
     bool requestXboxLiveToken(const QString &microsoftAccessToken, QString *xblToken,
                               QString *userHash, QString *errorMessage,
                               RefreshFailureKind *failureKind = nullptr);

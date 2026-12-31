@@ -550,13 +550,13 @@ void AuthManager::finishLoginWithToken(const QJsonObject &tokenData, quint64 gen
         return;
     }
     QString failure;
-    QJsonObject minecraft;
+    PendingLogin pending;
     bool saved = false;
     {
         QScopedValueRollback guard(m_finishingLogin, true);
-        if (runMinecraftChain(microsoftToken, &failure, {}, nullptr, &minecraft) &&
+        if (runMinecraftChain(microsoftToken, &failure, {}, nullptr, &pending) &&
             generation == m_loginGeneration) {
-            saved = AccountStore::saveMicrosoftLogin(tokenData, minecraft, &failure);
+            saved = AccountStore::saveMicrosoftLogin(tokenData, pending.minecraft, &failure);
             if (!saved) failure = tr("微软授权已完成，但无法保存本次登录凭据。%1").arg(failure);
         }
     }
@@ -565,7 +565,7 @@ void AuthManager::finishLoginWithToken(const QJsonObject &tokenData, quint64 gen
         finishLoginFailure(failure);
         return;
     }
-    if (!applyMinecraftTokenData(minecraft)) {
+    if (!applyMinecraftTokenData(pending.minecraft)) {
         finishLoginFailure(tr("Minecraft 登录服务未返回令牌。"));
         return;
     }
@@ -573,6 +573,7 @@ void AuthManager::finishLoginWithToken(const QJsonObject &tokenData, quint64 gen
     const bool wasMarked = m_needsRelogin;
     m_needsRelogin = false;
     m_lastRefreshFailureKind = RefreshFailureKind::None;
+    emit playerProfileFetched(m_uuid, pending.profileBody);
     if (wasMarked) emit needsReloginChanged();
 #else
     QString microsoftToken;
@@ -1103,7 +1104,7 @@ bool AuthManager::requestMicrosoftTokenRefresh(const QString &refreshToken, QStr
 
 bool AuthManager::runMinecraftChain(const QString &microsoftAccessToken, QString *errorMessage,
                                     const QString &expectedActiveUuid,
-                                    RefreshFailureKind *failureKind, QJsonObject *fetched) {
+                                    RefreshFailureKind *failureKind, PendingLogin *fetched) {
     QString xblToken;
     QString userHash;
     if (!requestXboxLiveToken(microsoftAccessToken, &xblToken, &userHash, errorMessage,
@@ -1145,13 +1146,14 @@ bool AuthManager::runMinecraftChain(const QString &microsoftAccessToken, QString
     }
     if (fetched) {
         // Linux 新登录由 saveMicrosoftLogin 在解锁后校验身份并备份仍无法解密的旧凭据。
-        *fetched = QJsonObject{
+        fetched->minecraft = QJsonObject{
             {QStringLiteral("access_token"), mcToken},
             {QStringLiteral("expires_at"), QDateTime::currentDateTimeUtc().addSecs(expiresIn).toString(Qt::ISODate)},
             {QStringLiteral("name"), name},
             {QStringLiteral("uuid"), uuid}
         };
-        if (ownsJava.has_value()) fetched->insert(AccountStore::javaEntitlementField, *ownsJava);
+        if (ownsJava.has_value()) fetched->minecraft.insert(AccountStore::javaEntitlementField, *ownsJava);
+        fetched->profileBody = profileBody;
         return true;
     }
     if (!AccountStore::acceptsIdentity(uuid, {}, errorMessage)) {
