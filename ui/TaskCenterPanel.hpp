@@ -244,6 +244,8 @@ private:
     bool m_dragRefreshPending = false;
     /// 把内容整块重建（两栏 + 那个「清除已完成」）。调用方负责随后摆位置。
     void rebuild();
+    QWidget *rowFor(const QString &key) const;
+    std::function<void()> holdDetailFocus();
     void rebuildDetail(const QList<TaskCenter::Item> &items);
     void selectTask(const QString &key);
     void syncSelection();

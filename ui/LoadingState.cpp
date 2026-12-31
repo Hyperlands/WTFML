@@ -486,14 +486,27 @@ QModelIndex indexOf(QTreeWidgetItem *item) {
     return tree->indexFromItem(item, 0);
 }
 
-/// 出错行「重试」那一格的点击：挂在 viewport 上，按 paintRow 记下的那一格判。
+/// 出错行的「重试」。鼠标：挂在 viewport 上，按 paintRow 记下的那一格判。
+/// 键盘（#539）：行本身照旧是禁用的（鼠标、悬停、行激活都认它点不动），只单独放行按键 ——
+/// ↑↓ 停得上去，回车 / 空格 = 重试。当前行的画法是视图现成那一套。
 class RetryFilter : public QObject {
 public:
-    explicit RetryFilter(QAbstractItemView *view) : QObject(view), m_view(view) {}
+    explicit RetryFilter(QTreeView *view) : QObject(view), m_view(view) {}
+
+    /// 键盘重试之后这一层又失败了、玩家又没做别的：当前行放回新的出错行，接着按回车还能重试。
+    void rowFailed(const QModelIndex &index) {
+        if (!m_waiting || index.parent() != m_parent) return;
+        m_waiting = false;
+        const QModelIndex current = m_view->currentIndex();
+        if (m_view->hasFocus() && (!current.isValid() || current == m_anchor)) setCurrent(index);
+    }
 
 protected:
-    bool eventFilter(QObject *, QEvent *event) override {
+    bool eventFilter(QObject *watched, QEvent *event) override {
         const auto type = event->type();
+        if (type == QEvent::KeyPress || type == QEvent::MouseButtonPress) m_waiting = false;
+        if (watched == m_view)
+            return type == QEvent::KeyPress && keyPress(static_cast<QKeyEvent *>(event));
         if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
             type != QEvent::MouseButtonDblClick)
             return false;
@@ -514,7 +527,47 @@ protected:
     }
 
 private:
-    QAbstractItemView *m_view;
+    std::function<void()> retryOf(const QModelIndex &index) const {
+        if (!index.isValid()) return {};
+        for (const RowEntry &e : rows())
+            if (e.view == m_view && e.retry && e.index == index) return e.retry;
+        return {};
+    }
+
+    void setCurrent(const QModelIndex &index) {
+        m_view->selectionModel()->setCurrentIndex(index,
+                                                  QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    }
+
+    bool keyPress(const QKeyEvent *event) {
+        if (event->modifiers() & ~Qt::KeypadModifier) return false;
+        const int key = event->key();
+        const QModelIndex current = m_view->currentIndex();
+        if (key == Qt::Key_Up || key == Qt::Key_Down) {
+            QModelIndex next = current;
+            // 视图自己会跳过所有禁用行：出错行在这里接住，加载中的占位行照样跳过。
+            do next = key == Qt::Key_Down ? m_view->indexBelow(next) : m_view->indexAbove(next);
+            while (next.isValid() && !(next.flags() & Qt::ItemIsEnabled) && !retryOf(next));
+            if (!retryOf(next)) return false;
+            setCurrent(next);
+            return true;
+        }
+        if (key != Qt::Key_Return && key != Qt::Key_Enter && key != Qt::Key_Space) return false;
+        const auto retry = retryOf(current);  // 拷一份：retry 会删掉这一行
+        if (!retry) return false;
+        if (event->isAutoRepeat()) return true;
+        m_parent = current.parent();
+        m_anchor = current.parent().isValid() ? current.parent() : m_view->indexAbove(current);
+        // 这一行马上被删：先把当前行放到它上一层，别让视图随手挪到某个版本号上。
+        setCurrent(m_anchor);
+        m_waiting = true;
+        retry();
+        return true;
+    }
+
+    QTreeView *m_view;
+    QPersistentModelIndex m_parent, m_anchor;
+    bool m_waiting = false;  // 刚用键盘重试过，还在等这一层的结果
 };
 
 }  // namespace
@@ -590,6 +643,7 @@ QTreeWidgetItem *beginRow(QTreeWidgetItem *parent, const QString &text) {
 void failRow(QTreeWidgetItem *row, const QString &reason, std::function<void()> retry) {
     if (row == nullptr) return;
     row->setText(0, reason);
+    row->setData(0, Qt::AccessibleTextRole, LoadingOverlay::tr("重试：%1").arg(reason));
     row->setDisabled(true);
     row->setData(0, rowLoadingRole(), qint64(-1));
     QTreeWidget *tree = row->treeWidget();
@@ -602,11 +656,15 @@ void failRow(QTreeWidgetItem *row, const QString &reason, std::function<void()> 
     }
     entry->ticking = false;
     entry->retry = std::move(retry);
-    if (!tree->viewport()->property(kRetryFilterMark).toBool()) {
-        tree->viewport()->setProperty(kRetryFilterMark, true);
-        tree->viewport()->installEventFilter(new RetryFilter(tree));
+    auto *filter = static_cast<RetryFilter *>(tree->viewport()->property(kRetryFilterMark).value<QObject *>());
+    if (filter == nullptr) {
+        filter = new RetryFilter(tree);
+        tree->viewport()->setProperty(kRetryFilterMark, QVariant::fromValue<QObject *>(filter));
+        tree->viewport()->installEventFilter(filter);
+        tree->installEventFilter(filter);
     }
     tree->viewport()->update(tree->visualRect(index));
+    filter->rowFailed(index);
 }
 
 bool paintRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index, int textLeft) {

@@ -10,6 +10,7 @@
 #include "MainWindowUI.hpp"
 #include "NewServerPage.hpp"
 #include "PresetManagePage.hpp"
+#include "RowActivation.hpp"
 #include "Theme.hpp"
 #include "ResourceDetailPage.hpp"
 #include "support/RegionScope.hpp"
@@ -631,6 +632,19 @@ void upgradeLoaderChecks() {
 
 /// 实例升级页的加载器版本一行：取失败后只用键盘重试（#539）。
 /// WTFML_KEYBOARD_SHOTS=<目录> 时另存静止与焦点两张图。
+void key(Qt::Key code, const QString &text = {}) {
+    QPointer<QWidget> target = QApplication::focusWidget();
+    if (!target) target = QApplication::activeWindow();
+    if (!target) return;
+    QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier, text);
+    QApplication::sendEvent(target, &press);
+    if (target) {
+        QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier, text);
+        QApplication::sendEvent(target, &release);
+    }
+    QApplication::processEvents();
+}
+
 void keyboardRetryChecks(QApplication &app) {
     const int fontId = QFontDatabase::addApplicationFont(
         QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/msyh.ttc")));
@@ -674,18 +688,6 @@ void keyboardRetryChecks(QApplication &app) {
     }
 
     const QString reason = MainWindowUI::loaderVersionFailedText();
-    const auto key = [](Qt::Key code, const QString &text = {}) {
-        QPointer<QWidget> target = QApplication::focusWidget();
-        if (!target) target = QApplication::activeWindow();
-        if (!target) return;
-        QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier, text);
-        QApplication::sendEvent(target, &press);
-        if (target) {
-            QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier, text);
-            QApplication::sendEvent(target, &release);
-        }
-        QApplication::processEvents();
-    };
     const auto tabToRetry = [&] {
         for (int i = 0; i < 40; ++i) {
             key(Qt::Key_Tab);
@@ -723,6 +725,141 @@ void keyboardRetryChecks(QApplication &app) {
     check(retries == 3, "KB10 读屏软件的按下动作触发重试", QString::number(retries));
 }
 
+
+/// 列表里出错那一行（#539）：↑↓ 停得上去，回车 / 空格 = 重试；它仍是禁用行，鼠标和行激活照旧认它点不动。
+/// 主题沿用 keyboardRetryChecks() 装好的那一套。
+void keyboardListRetryChecks() {
+    const QString shots = qEnvironmentVariable("WTFML_KEYBOARD_SHOTS");
+    QWidget window;
+    window.resize(560, 320);
+    auto *layout = new QVBoxLayout(&window);
+    auto *before = new QPushButton(QStringLiteral("before"), &window);
+    auto *tree = new QTreeWidget(&window);
+    tree->setHeaderHidden(true);
+    tree->setItemDelegate(new VersionTreeDelegate(tree, false));
+    layout->addWidget(before);
+    layout->addWidget(tree);
+    auto *fabric = new QTreeWidgetItem(tree, {QStringLiteral("Fabric")});
+    auto *newest = new QTreeWidgetItem(fabric, {QStringLiteral("0.16.1")});
+    auto *oldest = new QTreeWidgetItem(fabric, {QStringLiteral("0.16.0")});
+    auto *forge = new QTreeWidgetItem(tree, {QStringLiteral("Forge")});
+    auto *neo = new QTreeWidgetItem(tree, {QStringLiteral("NeoForge")});
+    fabric->setExpanded(true);
+    forge->setExpanded(true);
+    LoadingState::beginRow(forge, QStringLiteral("正在获取…"));
+    QStringList activated;  // 调用处的处理函数见到禁用行直接返回，这里只记真正会被办的那些
+    connectRowActivation(tree, [&](QTreeWidgetItem *item) {
+        if (!item->isDisabled()) activated << item->text(0);
+    });
+
+    const QString reason = QStringLiteral("列表获取失败");
+    int retries = 0;
+    QTreeWidgetItem *failed = nullptr;
+    std::function<void()> retry;
+    const auto fail = [&] {
+        for (int i = fabric->childCount() - 1; i >= 0; --i)
+            if (fabric->child(i)->data(0, LoadingState::rowLoadingRole()).isValid()) delete fabric->takeChild(i);
+        failed = LoadingState::beginRow(fabric);
+        LoadingState::failRow(failed, reason, retry);
+        QApplication::processEvents();
+    };
+    retry = [&] {
+        ++retries;
+        delete fabric->takeChild(fabric->indexOfChild(failed));
+        failed = nullptr;
+        LoadingState::beginRow(fabric);
+    };
+    window.show();
+    window.activateWindow();
+    QApplication::processEvents();
+    fail();
+    const auto ringShown = [&] {
+        const auto *marker = tree->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlItemViewFocusMarker"));
+        return marker != nullptr && marker->isVisible();
+    };
+    const auto click = [&](const QPoint &at) {
+        QMouseEvent press(QEvent::MouseButtonPress, at, tree->viewport()->mapToGlobal(at), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(tree->viewport(), &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, tree->viewport()->mapToGlobal(at), Qt::LeftButton,
+                            Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(tree->viewport(), &release);
+        QApplication::processEvents();
+    };
+
+    before->setFocus(Qt::OtherFocusReason);
+    key(Qt::Key_Tab);
+    check(QApplication::focusWidget() == tree, "LK1 Tab 进到树里");
+    tree->setCurrentItem(oldest);
+    key(Qt::Key_Down);
+    check(tree->currentItem() == failed, "★ LK2 ↓ 停得到出错行", tree->currentItem()->text(0));
+    if (tree->currentItem() != failed) return;
+    wait(30);
+    check(failed->isDisabled() && ringShown() && activated.isEmpty(), "LK3 仍是禁用行；当前行标记露出来");
+    QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(tree);
+    QAccessibleInterface *cell = iface ? iface->focusChild() : nullptr;
+    const QString name = cell ? cell->text(QAccessible::Name) : QString();
+    check(name.contains(reason) && name.contains(QStringLiteral("重试")), "★ LK4 读屏名称带失败原因和「重试」", name);
+    if (!shots.isEmpty()) {
+        QDir().mkpath(shots);
+        window.grab().save(QDir(shots).filePath(QStringLiteral("list-retry-focus.png")));
+    }
+    key(Qt::Key_Down);
+    check(tree->currentItem() == forge, "LK5 再 ↓ 回到下一条能选的行", tree->currentItem()->text(0));
+    key(Qt::Key_Down);
+    check(tree->currentItem() == neo, "LK6 加载中的占位行走不到", tree->currentItem()->text(0));
+    key(Qt::Key_Up);
+    key(Qt::Key_Up);
+    check(tree->currentItem() == failed, "LK7 ↑ 也停得到出错行", tree->currentItem()->text(0));
+    key(Qt::Key_Return, QStringLiteral("\r"));
+    check(retries == 1 && activated.isEmpty(), "★ LK8 回车触发重试，不当成选中了某一行", QString::number(retries));
+    check(tree->hasFocus() && tree->currentItem() == fabric, "LK9 重试后焦点还在树里，当前行停在它上一层");
+    fail();
+    check(tree->currentItem() == failed, "★ LK10 又失败了：当前行回到出错行");
+    key(Qt::Key_Space, QStringLiteral(" "));
+    check(retries == 2 && activated.isEmpty(), "★ LK11 空格接着重试", QString::number(retries));
+    key(Qt::Key_Down);  // 重试之后自己走开了：下一次失败不抢当前行
+    fail();
+    check(tree->currentItem() != failed, "LK12 玩家走开后再失败，不抢当前行");
+
+    // ---- 鼠标照旧 ----
+    click(tree->visualItemRect(newest).center());
+    check(!ringShown() && tree->currentItem() == newest, "LK13 鼠标点版本行：当前行照常，标记收起");
+    activated.clear();
+    tree->viewport()->repaint();
+    const QRect retryRect = LoadingState::rowRetryRect(tree->model()->index(
+        fabric->indexOfChild(failed), 0, tree->model()->index(0, 0)));
+    click(QPoint(retryRect.left() - 60, retryRect.center().y()));
+    check(tree->currentItem() == newest && activated.isEmpty() && retries == 2, "LK14 鼠标点出错行本身没有反应");
+    click(retryRect.center());
+    check(retries == 3, "LK15 鼠标点「重试」照旧", QString::number(retries));
+    fail();
+    check(tree->currentItem() != failed, "LK16 鼠标重试再失败，不挪当前行");
+
+    // ---- 翻页那种：出错行在最外层，重试把整棵树清掉重建 ----
+    QTreeWidgetItem *tail = nullptr;
+    std::function<void()> reload;
+    const auto fill = [&] {
+        tree->clear();
+        new QTreeWidgetItem(tree, {QStringLiteral("Sodium")});
+        new QTreeWidgetItem(tree, {QStringLiteral("Iris")});
+        tail = new QTreeWidgetItem(tree);
+        LoadingState::failRow(tail, reason, reload);
+        QApplication::processEvents();
+    };
+    reload = [&] {
+        ++retries;
+        fill();
+    };
+    fill();
+    tree->setFocus(Qt::OtherFocusReason);
+    tree->setCurrentItem(tree->topLevelItem(1));
+    key(Qt::Key_Down);
+    key(Qt::Key_Return, QStringLiteral("\r"));
+    check(retries == 4 && tree->currentItem() == tail, "★ LK17 整页重试又失败：当前行落回新的出错行",
+          tree->currentItem() ? tree->currentItem()->text(0) : QString());
+}
+
 }  // namespace
 
 int UiLoadingStateChecks(QApplication &app) {
@@ -734,6 +871,7 @@ int UiLoadingStateChecks(QApplication &app) {
     upgradeLoaderChecks();
     rowStatusChecks();
     keyboardRetryChecks(app);  // 放最后：它给整个进程装上主题
+    keyboardListRetryChecks();
     Anim::setEnabled(false);
     return 0;
 }

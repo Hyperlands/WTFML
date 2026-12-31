@@ -842,10 +842,17 @@ std::function<void()> TaskCenterPanel::rowActivate(const QString &key) {
         return {};
     }
     return [this, key]() {
+        // 鼠标按下时焦点框已经摘掉了，这里还挂着的就是键盘打开的。
+        const QWidget *focus = window()->focusWidget();
+        const bool ring = focus && focus->property("wtfmlKeyboardFocus").toBool();
         selectTask(m_selectedKey == key ? QString() : key);
         if (m_embedded && m_compact) {
             m_compactDetailOpen = !m_selectedKey.isEmpty();
             applyWorkspaceMode();
+            // 单栏：列表藏起来了，焦点进详情的第一处（#539）。
+            if (auto *back = m_detailContent->findChild<QPushButton *>(QStringLiteral("taskCenterCompactBack"));
+                back && m_compactDetailOpen)
+                back->setFocus(ring ? Qt::TabFocusReason : Qt::OtherFocusReason);
         } else if (!m_selectedKey.isEmpty() && m_compact && m_onRowActivated) {
             m_onRowActivated(key);
         }
@@ -1046,6 +1053,7 @@ void TaskCenterPanel::rebuild() {
     auto *scrollBar = m_scroll->verticalScrollBar();
     const int scrollTop = scrollBar->value();
     const QSignalBlocker blockScroll(scrollBar);
+    const std::function<void()> restoreDetailFocus = holdDetailFocus();
     // 变了的行会被删掉重建：焦点原在某一行（或行内按钮）上的，记下任务 key，建完还回去（#539）。
     // 问 window() 而不是 QApplication：窗口切到后台时下载照样在跑。
     QString focusKey;
@@ -1225,6 +1233,7 @@ void TaskCenterPanel::rebuild() {
     // restoring an actual scroll offset; forcing it on first open delays the page.
     if (scrollTop > 0) layout->activate();
     scrollBar->setValue(scrollTop);
+    restoreDetailFocus();
 }
 
 void TaskCenterPanel::acknowledgeVisibleFailures() {
@@ -1289,10 +1298,36 @@ void TaskCenterPanel::selectTask(const QString &key) {
         m_onRowAction(key, TaskCenter::RowAction::Viewed);
     const QList<TaskCenter::Item> items =
         m_provider ? m_provider() : QList<TaskCenter::Item>();
+    const std::function<void()> restoreFocus = holdDetailFocus();
     rebuildDetail(items);
     syncSelection();
     revealBuiltChildren(m_detailContent);
     revealBuiltChildren(m_detailFooter);
+    restoreFocus();
+}
+
+QWidget *TaskCenterPanel::rowFor(const QString &key) const {
+    for (QWidget *row : m_content->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+        if (row->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() == key) return row;
+    return nullptr;
+}
+
+/// 详情栏每次重建，按钮都是新的（#539）：焦点原在里面的，记下是哪一颗；返回值在建完之后调，把焦点还回去。
+std::function<void()> TaskCenterPanel::holdDetailFocus() {
+    const QWidget *focus = window()->focusWidget();
+    if (!focus || !m_detailPane->isAncestorOf(focus)) return [] {};
+    return [this, name = focus->objectName(), key = m_detailContent->property("taskKey").toString(),
+            ring = focus->property("wtfmlKeyboardFocus").toBool()] {
+        // 详情换成了别的任务（鼠标点了另一行）就不管：同名按钮属于另一项，不能把焦点摆上去。
+        if (m_detailContent->property("taskKey").toString() != key) return;
+        QWidget *target = name.isEmpty() ? nullptr : m_detailPane->findChild<QWidget *>(name);
+        // 按钮没了（任务结束就没有「取消」）：落到这项任务的行上；单栏里行藏着，落到返回按钮。
+        if (!target || !target->isVisible()) target = rowFor(key);
+        if (!target || !target->isVisible())
+            target = m_detailPane->findChild<QWidget *>(QStringLiteral("taskCenterCompactBack"));
+        if (target && window()->focusWidget() != target)
+            target->setFocus(ring ? Qt::TabFocusReason : Qt::OtherFocusReason);
+    };
 }
 
 void TaskCenterPanel::syncSelection() {
@@ -1413,10 +1448,11 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
         auto *back = new QPushButton(QCoreApplication::translate("TaskCenterPanel", "← 返回任务列表"), column);
         back->setObjectName(QStringLiteral("taskCenterCompactBack"));
         Theme::markButton(back, Theme::ButtonKind::Ghost);
-        connect(back, &QPushButton::clicked, back, [this]() {
+        connect(back, &QPushButton::clicked, back, [this, back]() {
             // 这一发**不能同步**做：`rebuildDetail()` 第一件事就是把这一栏（连同 `back`
             // 自己）删掉，而 `back` 正站在这条信号栈里。排到下一轮事件循环再做。
-            QTimer::singleShot(0, this, [this]() {
+            const bool ring = back->property("wtfmlKeyboardFocus").toBool();
+            QTimer::singleShot(0, this, [this, ring, key = m_selectedKey]() {
                 if (!m_compact) {
                     // 这一轮里面板换了形态/被关掉：「返回列表」这件事已经没有意义。
                     return;
@@ -1427,6 +1463,8 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
                 // 窄屏那一档是"列表 ⇄ 详情"整块换的（见 applyWorkspaceMode()）—— 标志清了
                 // 得当场让它摆一次，不能等下面那一趟重建（那一趟是异步的，中间会空一帧）。
                 applyWorkspaceMode();
+                // 焦点回到原来那一行（#539）。
+                if (QWidget *row = rowFor(key)) row->setFocus(ring ? Qt::TabFocusReason : Qt::OtherFocusReason);
                 // 回到列表时顺手刷一次：这一页开着的这段时间里账本可能已经动过。
                 requestRefresh();
             });
