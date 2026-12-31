@@ -166,17 +166,21 @@ void InstanceIconController::startInstanceFileIconLookup() {
         for (qsizetype offset = 0; offset < missing.size(); offset += 16) {
             const auto bytes = ZipUtil::readIconsBatch(missing.mid(offset, 16));
             QHash<QString, QImage> images;
+            QStringList changed;
             for (auto it = bytes.cbegin(); it != bytes.cend(); ++it) {
                 const auto image = ImageDecode::decode(it.value());
-                if (!image.isNull()) images.insert(instanceIconCacheKey(it.key()),
-                    image.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                if (image.isNull()) continue;
+                images.insert(instanceIconCacheKey(it.key()),
+                              image.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                changed.append(it.key());
             }
-            QMetaObject::invokeMethod(this, [this, images]() {
+            if (changed.isEmpty()) continue;
+            QMetaObject::invokeMethod(this, [this, images, changed]() {
                 for (auto it = images.cbegin(); it != images.cend(); ++it) {
                     m_embeddedIconKeys.insert(it.key());
                     m_instanceFileIcons.insert(it.key(), QPixmap::fromImage(it.value()));
                 }
-                pushInstanceFileIcons();
+                pushInstanceFileIcons(changed);
             }, Qt::QueuedConnection);
         }
         const InstanceIconLookup::Result result = InstanceIconLookup::lookup(missing, options);
@@ -424,9 +428,10 @@ void InstanceIconController::rememberResourceIcon(const QString &iconKey, const 
         return;
     }
     for (const QString &path : filePaths) {
-        if (m_embeddedIconKeys.contains(instanceIconCacheKey(path))) continue;
+        const QString key = instanceIconCacheKey(path);
+        if (m_embeddedIconKeys.contains(key) || m_fileResources.value(key).iconCacheId() != iconKey) continue;
         // 空的也存 —— 它记的是"这一条问过了、没有"（见 m_instanceIconMissing 那段）。
-        m_instanceFileIcons.insert(instanceIconCacheKey(path), icon);
+        m_instanceFileIcons.insert(key, icon);
     }
     pushInstanceFileIcons(filePaths);
 }

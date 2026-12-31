@@ -38,8 +38,17 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
                                    const QByteArray &body, const QByteArray &contentType,
                                    const QByteArray &bearer, int timeoutMs,
                                    const QList<QPair<QByteArray, QByteArray>> &extraHeaders,
-                                   int maxBodyBytes, ResponseFormat format) {
+                                   int maxBodyBytes, ResponseFormat format,
+                                   const std::atomic<bool> *cancelled) {
     Reply result;
+    const auto isCancelled = [cancelled] {
+        return cancelled != nullptr && cancelled->load(std::memory_order_relaxed);
+    };
+    if (isCancelled()) {
+        result.errorCode = QNetworkReply::OperationCanceledError;
+        result.networkError = QObject::tr("等待网络请求超时或请求已取消。");
+        return result;
+    }
     QElapsedTimer elapsed;
     elapsed.start();
     QPointer<QNetworkAccessManager> alive(manager);
@@ -50,11 +59,16 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
         poll.setInterval(25);
         QObject::connect(&poll, &QTimer::timeout, &waiting, [&] {
             lease = RequestBudget::tryAcquire(RequestBudget::Lane::Control);
-            if (lease || !alive || elapsed.elapsed() >= timeoutMs) waiting.quit();
+            if (lease || !alive || isCancelled() || elapsed.elapsed() >= timeoutMs) waiting.quit();
         });
         QObject::connect(manager, &QObject::destroyed, &waiting, &QEventLoop::quit);
         poll.start();
         waiting.exec();
+    }
+    if (isCancelled()) {
+        result.errorCode = QNetworkReply::OperationCanceledError;
+        result.networkError = QObject::tr("等待网络请求超时或请求已取消。");
+        return result;
     }
     if (!alive || !lease || elapsed.elapsed() >= timeoutMs) {
         result.networkError = QObject::tr("等待网络请求超时或请求已取消。");
@@ -122,16 +136,28 @@ HttpClient::Reply HttpClient::send(QNetworkAccessManager *manager, const QUrl &u
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, &QEventLoop::quit);
     timeoutTimer.start(qMax(1, timeoutMs - int(elapsed.elapsed())));
+    QTimer cancelTimer;
+    if (cancelled != nullptr) {
+        cancelTimer.setInterval(100);
+        QObject::connect(&cancelTimer, &QTimer::timeout, &loop, [&] {
+            if (isCancelled()) loop.quit();
+        });
+        cancelTimer.start();
+    }
     drain();
-    if (pending && !pending->isFinished() && !result.bodyTooLarge) loop.exec();
+    if (pending && !pending->isFinished() && !result.bodyTooLarge && !isCancelled()) loop.exec();
     if (pending && pending->isFinished()) drain();
 
-    if (result.bodyTooLarge || !pending || !pending->isFinished()) {
+    if (result.bodyTooLarge || !pending || !pending->isFinished() || isCancelled()) {
+        const bool wasCancelled = isCancelled();
         if (pending && !pending->isFinished()) pending->abort();
         if (pending) pending->deleteLater();
         result.raw.clear();
         if (result.bodyTooLarge) {
             result.networkError = QObject::tr("服务器响应超过 %1 字节上限，已停止读取。").arg(limit);
+        } else if (wasCancelled) {
+            result.networkError = QObject::tr("等待网络请求超时或请求已取消。");
+            result.errorCode = QNetworkReply::OperationCanceledError;
         } else {
             result.networkError = pending ? QObject::tr("连接超时。")
                                           : QObject::tr("等待网络请求超时或请求已取消。");
@@ -164,12 +190,18 @@ HttpClient::Reply HttpClient::sendRetrying(QNetworkAccessManager *manager, const
                                           int timeoutMs,
                                           const QList<QPair<QByteArray, QByteArray>> &extraHeaders,
                                           int maxBodyBytes, ResponseFormat format,
-                                          int maxAttempts) {
+                                          int maxAttempts,
+                                          const std::atomic<bool> *cancelled) {
     Reply result;
     QElapsedTimer elapsed;
     elapsed.start();
     const int attempts = qMax(1, maxAttempts);
     for (int attempt = 0; attempt < attempts; ++attempt) {
+        if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
+            result.errorCode = QNetworkReply::OperationCanceledError;
+            result.networkError = QObject::tr("等待网络请求超时或请求已取消。");
+            return result;
+        }
         const int remaining = timeoutMs > 0 ? timeoutMs - int(elapsed.elapsed()) : timeoutMs;
         if (timeoutMs > 0 && remaining <= 0) {
             if (result.networkError.isEmpty()) {
@@ -178,13 +210,27 @@ HttpClient::Reply HttpClient::sendRetrying(QNetworkAccessManager *manager, const
             return result;
         }
         result = send(manager, url, verb, body, contentType, bearer, remaining, extraHeaders,
-                      maxBodyBytes, format);
+                      maxBodyBytes, format, cancelled);
         if (result.ok() || attempt + 1 >= attempts) return result;
         if (result.status == kStatusTooManyRequests || !isTransientReply(result)) return result;
         const int delay = retryDelayMs(attempt, headerValue(result.headers, "Retry-After"));
         if (delay < 0) return result;
         if (timeoutMs > 0 && timeoutMs - int(elapsed.elapsed()) <= delay + 100) return result;
-        QThread::msleep(static_cast<unsigned long>(delay));
+        if (cancelled != nullptr) {
+            int waited = 0;
+            while (waited < delay) {
+                if (cancelled->load(std::memory_order_relaxed)) {
+                    result.errorCode = QNetworkReply::OperationCanceledError;
+                    result.networkError = QObject::tr("等待网络请求超时或请求已取消。");
+                    return result;
+                }
+                const int step = qMin(50, delay - waited);
+                QThread::msleep(static_cast<unsigned long>(step));
+                waited += step;
+            }
+        } else {
+            QThread::msleep(static_cast<unsigned long>(delay));
+        }
     }
     return result;
 }

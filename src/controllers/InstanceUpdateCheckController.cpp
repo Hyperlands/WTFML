@@ -7,6 +7,8 @@
 #include "InlineMessage.hpp"
 #include "InstanceFilesPage.hpp"
 #include "InstanceSettingsDialog.hpp"
+#include "ServerSettingsPageController.hpp"
+#include "ServerSettingsPage.hpp"
 #include "manage/VersionDisplay.hpp"
 #include "server/ServerContent.hpp"
 #include "download/ServerInstall.hpp"
@@ -14,10 +16,14 @@
 #include "settings/LauncherSettings.hpp"
 #include "download/ResourceStore.hpp"
 #include "util/AppPaths.hpp"
+#include "util/ImageDecode.hpp"
+#include "util/ZipUtil.hpp"
 #include <QDir>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QThread>
 #include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 
 InstanceUpdateCheckController::InstanceUpdateCheckController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
 
@@ -84,26 +90,86 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
     beginUpdateCheck(instanceId, dialog, paths, target, targetProblem, selectedScope);
 }
 
+void InstanceUpdateCheckController::refreshServerMods() {
+    if (!m_owner.m_serverSettings->isShowing(m_serverMods.id)) return;
+    auto *files = m_owner.m_serverSettings->settingsPage()->contentFilesPage();
+    if (files && files->directory() == m_serverMods.folder) files->refresh();
+}
+
+void InstanceUpdateCheckController::decorateServerMods(
+    const QString &serverId, const QString &folder, QList<InstanceFilesPage::ListedFile> &files) {
+    ServerMods next;
+    next.id = serverId;
+    next.folder = folder;
+    QStringList missing;
+    for (auto &file : files) {
+        const QString path = file.info.absoluteFilePath();
+        const auto stamp = qMakePair(file.info.size(), file.info.lastModified().toMSecsSinceEpoch());
+        next.stamps.insert(path, stamp);
+        if (serverId == m_serverMods.id && m_serverMods.stamps.value(path) == stamp) {
+            file.note = m_serverMods.notes.value(path);
+            file.icon = m_serverMods.icons.value(path);
+            if (!file.note.isEmpty()) next.notes.insert(path, file.note);
+            if (m_serverMods.icons.contains(path)) next.icons.insert(path, file.icon);
+        }
+        if (!next.icons.contains(path)) missing.append(path);
+    }
+    if (serverId == m_serverMods.id && folder == m_serverMods.folder &&
+        next.stamps == m_serverMods.stamps) return;
+
+    const auto generation = next.generation = m_serverMods.generation + 1;
+    m_serverMods = std::move(next);
+    m_pendingServer.clear();
+    const QString key = QStringLiteral("server:") + serverId;
+    m_owner.m_instanceOutdatedPaths.remove(key);
+    m_owner.m_instanceUpdateResults.remove(key);
+    m_owner.m_instanceUpdateTargets.remove(key);
+    // 先让列目录和建行结束。图标只读包内文件，不等网络或客户端的更新队列。
+    QTimer::singleShot(0, this, [this, generation, serverId] {
+        if (generation != m_serverMods.generation) return;
+        m_owner.pushServerModUpdates(serverId);
+        m_owner.checkServerModUpdates(serverId);
+    });
+    if (missing.isEmpty()) return;
+    using Images = QHash<QString, QImage>;
+    auto *watcher = new QFutureWatcher<Images>(this);
+    connect(watcher, &QFutureWatcher<Images>::finished, this, [this, watcher, generation, missing] {
+        watcher->deleteLater();
+        if (generation != m_serverMods.generation) return;
+        const auto images = watcher->result();
+        for (const auto &path : missing)
+            m_serverMods.icons.insert(path, QPixmap::fromImage(images.value(path)));
+        if (!images.isEmpty()) refreshServerMods();
+    });
+    watcher->setFuture(QtConcurrent::run([missing] {
+        Images images;
+        for (qsizetype offset = 0; offset < missing.size(); offset += 16) {
+            const auto bytes = ZipUtil::readIconsBatch(missing.mid(offset, 16));
+            for (auto it = bytes.cbegin(); it != bytes.cend(); ++it) {
+                const auto image = ImageDecode::decode(it.value());
+                if (!image.isNull()) images.insert(it.key(),
+                    image.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            }
+        }
+        return images;
+    }));
+}
+
 void InstanceUpdateCheckController::checkServerUpdates(const QString &serverId) {
-    if (serverId.isEmpty()) return;
-    if (m_updateCheck.thread != nullptr) return;
+    if (serverId != m_serverMods.id || m_serverMods.stamps.isEmpty()) return;
+    if (m_updateCheck.thread != nullptr) {
+        m_pendingServer = serverId;
+        return;
+    }
     const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
-    if (!entry.installed || entry.dirPath.isEmpty()) return;
-    const QString modsDir = ServerContent::modsDir(entry.dirPath);
-    QStringList paths;
-    const QFileInfoList jars = QDir(modsDir).entryInfoList(QStringList{QStringLiteral("*.jar")},
-                                                           QDir::Files, QDir::Name);
-    for (const QFileInfo &info : jars) paths.append(info.absoluteFilePath());
-    if (paths.isEmpty()) return;
+    if (entry.dirPath.isEmpty() || ServerContent::modsDir(entry.dirPath) != m_serverMods.folder) return;
     ModDependencies::Target target;
     target.instanceId = QStringLiteral("server:") + serverId;
     target.gameVersion = entry.gameVersion;
     target.loader = ServerInstall::flavorToken(entry.flavor);
     target.source = ResourceCatalog::Source::Modrinth;
-    const ModDependencies::Target probe = target;
-    const QString targetProblem =
-        ModDependencies::updateTargetProblem(probe, ResourceCatalog::Source::Modrinth);
-    beginUpdateCheck(probe.instanceId, nullptr, paths, probe, targetProblem, {});
+    // 来源与版本检查共用一次反查。未知加载器仍能识别来源，回调中再判断是否可查版本。
+    beginUpdateCheck(target.instanceId, nullptr, m_serverMods.stamps.keys(), target, {}, {});
 }
 
 void InstanceUpdateCheckController::beginUpdateCheck(const QString &instanceId,
@@ -131,6 +197,7 @@ void InstanceUpdateCheckController::beginUpdateCheck(const QString &instanceId,
         return;
     }
     const bool serverScope = instanceId.startsWith(QStringLiteral("server:"));
+    if (serverScope) m_updateCheck.serverGeneration = m_serverMods.generation;
     const QString label = serverScope
         ? ServerRegistry::describe(instanceId.mid(int(QStringLiteral("server:").size()))).name
         : m_owner.instanceDisplayName(instanceId);
@@ -160,11 +227,31 @@ void InstanceUpdateCheckController::beginUpdateCheck(const QString &instanceId,
     m_updateCheck.thread->start();
 }
 
-void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIconLookup::Result &result,
+void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIconLookup::Result &lookup,
                                             const QString &instanceId) {
     // 回来看的这一趟是不是**现在**要的那一趟（用户完全可能又点了一次检查、或者换了实例）。
     if (m_updateCheck.instanceId != instanceId) {
         return;
+    }
+    auto result = lookup;
+    if (m_updateCheck.serverGeneration) {
+        if (m_updateCheck.serverGeneration != m_serverMods.generation) {
+            finishUpdateCheck(instanceId);
+            return;
+        }
+        QHash<QString, QString> notes;
+        for (const auto &found : InstanceIconLookup::dedupeByPriority(result.found)) {
+            const auto &hit = found.hit;
+            if (hit.projectId.isEmpty()) continue;
+            const auto title = hit.title.isEmpty() ? hit.projectId : hit.title;
+            notes.insert(found.path, ResourceCatalog::sourceLabel(hit.source) + QStringLiteral(" · ") + title);
+        }
+        if (notes != m_serverMods.notes) {
+            m_serverMods.notes = std::move(notes);
+            refreshServerMods();
+        }
+        // 禁用文件也要显示来源，但不发版本查询。
+        result.found.removeIf([](const auto &found) { return ServerContent::isDisabledName(found.path); });
     }
     // 反查那一趟自己的毛病（读不动几个文件 / 整趟没跑完）——报告末尾照实说一句。
     // **不算失败**：认出来的那些照样判（那是真的）。
@@ -479,6 +566,13 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
                 if (it.value()) checkInstanceUpdates(it.key(), it.value(), {});
         });
     }
+
+    if (!m_pendingServer.isEmpty()) {
+        const auto pending = m_pendingServer;
+        m_pendingServer.clear();
+        QTimer::singleShot(0, this, [this, pending] { checkServerUpdates(pending); });
+    }
+    if (serverScope && run.serverGeneration != m_serverMods.generation) return;
 
     QList<ModDependencies::UpdateVerdict> outdated;
     QList<ModDependencies::UpdateVerdict> unknown;

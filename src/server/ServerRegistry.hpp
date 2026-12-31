@@ -98,6 +98,9 @@ QStringList serverIds();
 /// 某个 serverId 的目录存在吗。
 bool serverExists(const QString &serverId);
 
+/// 实际运行目录。外层只有一个可辨认的服务端子目录时，运行和读写游戏配置都使用内层。
+QString workingDirectory(const QString &serverId);
+
 /// 把 @p serverId 那一个扫一遍，回一行事实。目录不在 = 回一行 `installed = false` 的空壳
 /// （`note` 里会说目录不在）—— 界面照旧能把这一行画出来。
 Entry describe(const QString &serverId, QString *problemOut = nullptr);
@@ -115,6 +118,7 @@ ServerInstall::Plan forgeArgsLaunchPlan(const Entry &entry);
 struct RuntimeVersion {
     QString gameVersion;
     int javaMajor = 0;
+    int preferredJavaMajor = 0;
 };
 /// 只在准备启动时读取入口 JAR 或加载器的原版伴随 JAR。
 RuntimeVersion launchRuntimeVersion(const Entry &entry);

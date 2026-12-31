@@ -447,6 +447,10 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     // （见 closeAllGameLogWindows()）。
     window = new GameLogWindow(live.displayName, nullptr, displayNumber);
     wireLogCopy(window, {live.accountName, live.displayName, live.versionId});
+    if (m_host.openLauncher) {
+        window->openLauncherAction()->setVisible(true);
+        connect(window, &GameLogWindow::openLauncherRequested, this, m_host.openLauncher);
+    }
     // 错开的位置数**在插进去之前**取：开第二扇时那是 1（往下错一点，不盖住第一扇）。
     const int cascade = m_gameLogWindows.size();
     m_gameLogWindows.insert(sessionId, window);

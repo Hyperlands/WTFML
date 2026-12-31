@@ -85,6 +85,7 @@ struct Options {
     QString cacheKey;
     bool requireVersionMetadata = false;
     bool cacheOnly = false; // Read valid cached identities only; no hashing/network/cache writes.
+    bool requireSideMetadata = false; // 转换实例时才补查旧缓存里没有记录的 Modrinth 端归属。
 };
 
 /// 盘上那份缓存的格式版本：文件里那一栏和它不一样就**整份作废**（见 .cpp 里 `loadCache`

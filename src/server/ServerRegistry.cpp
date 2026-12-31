@@ -22,11 +22,13 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <algorithm>
 #include <optional>
 #include <utility>
 
 #include "manage/FolderManager.hpp"
+#include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
 #include "util/DirectorySessionLock.hpp"
 #include "util/ZipUtil.hpp"
@@ -34,6 +36,9 @@
 #include "manage/RestoreJournal.hpp"
 
 namespace ServerRegistry {
+
+static bool readEulaAt(const QString &path);
+static ServerModel::Properties readPropertiesAt(const QString &path, QString *problemOut);
 
 namespace {
 
@@ -87,8 +92,8 @@ bool readSmallFile(const QString &path, qint64 limit, QByteArray *out) {
     if (file.size() > limit) {
         return false;
     }
-    *out = file.readAll();
-    return true;
+    *out = file.read(limit + 1);
+    return file.error() == QFileDevice::NoError && out->size() <= limit;
 }
 
 /// 脚本正文怎么解码：逐行按 `ServerRun::decodeOutputLine()` 那套（整行是合法 UTF-8 且含宽字符
@@ -109,6 +114,15 @@ QString decodeScriptText(const QByteArray &bytes) {
         text.remove(0, 1);
     }
     return text;
+}
+
+std::optional<QString> readLaunchArgFile(const QString &root, const QString &relative) {
+    if (relative.isEmpty()) return std::nullopt;
+    const QString path = QDir(root).absoluteFilePath(relative);
+    QByteArray bytes;
+    if (!RestoreJournal::ordinaryPath(root, path) || !isOrdinaryFile(QFileInfo(path)) ||
+        !readSmallFile(path, ServerStartScript::kMaxArgFileChars, &bytes)) return std::nullopt;
+    return decodeScriptText(bytes);
 }
 
 /// 扫启动脚本那一趟里盯着的文件（脚本自己、`@参数文件`、入口文件）—— 缓存命中要靠它们没变。
@@ -214,23 +228,17 @@ ScriptScan scanStartScripts(const QString &dirPath) {
             const ServerStartScript::ArgFileReader reader =
                 [root, &watched](const QString &relative) -> std::optional<QString> {
                 const QFileInfo info(QDir(root).filePath(relative));
-                if (!isOrdinaryFile(info)) {
-                    return std::nullopt;
-                }
-                QByteArray content;
-                if (!readSmallFile(info.absoluteFilePath(), ServerStartScript::kMaxArgFileChars,
-                                   &content)) {
-                    return std::nullopt;
-                }
-                watched.append(watchFile(info));
-                return decodeScriptText(content);
+                auto content = readLaunchArgFile(root, relative);
+                if (content) watched.append(watchFile(info));
+                return content;
             };
             scan.parsed = ServerStartScript::parse(decodeScriptText(bytes), reader);
             if (scan.parsed.ok) {
                 // 入口文件（`-jar` 的那个 jar）解析层读不到内容，存在与否在这里核对。
                 for (const QString &relative : scan.parsed.entryFiles) {
                     const QFileInfo info(QDir(root).filePath(relative));
-                    if (!isOrdinaryFile(info)) {
+                    if (!RestoreJournal::ordinaryPath(root, info.absoluteFilePath()) ||
+                        !isOrdinaryFile(info)) {
                         scan.parsed.ok = false;
                         scan.parsed.problem = QCoreApplication::translate(
                             "ServerRegistry", "脚本引用的入口文件不存在：%1").arg(relative);
@@ -265,7 +273,9 @@ ScriptScan scanStartScripts(const QString &dirPath) {
                              .arg(problems.join(QStringLiteral("；")));  // i18n-ignore
     }
 
-    cache.insert(signature, new ScriptCacheEntry{result, watched});
+    // 未被采用的脚本可能只缺一个尚未下载的入口。下次补齐后必须重新判定歧义。
+    if (result.parsed.ok && candidates.size() == 1)
+        cache.insert(signature, new ScriptCacheEntry{result, watched});
     return result;
 }
 
@@ -496,13 +506,50 @@ QStringList forgeArgsPaths(const QString &dir) {
         const QStringList versions =
             QDir(probeDir).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const QString &version : versions) {
-            if (QFileInfo::exists(probeDir + QLatin1Char('/') + version
-                                  + QStringLiteral("/win_args.txt"))) {
-                found.append(relPath(probe, version, QStringLiteral("win_args.txt")));
-            }
+            const QString relative = relPath(probe, version, QStringLiteral("win_args.txt"));
+            const QString path = QDir(dir).absoluteFilePath(relative);
+            if (isOrdinaryFile(QFileInfo(path)) && RestoreJournal::ordinaryPath(dir, path))
+                found.append(relative);
         }
     }
     return found;
+}
+
+QString selectForgeArgs(const QStringList &paths, const ServerModel::Info &info,
+                       const ServerStartScript::Parsed &parsed) {
+    if (parsed.ok) {
+        for (const QString &path : paths) {
+            if (path.compare(parsed.entryArgFile, Qt::CaseInsensitive) == 0) return path;
+        }
+        return {};
+    }
+    QStringList available;
+    for (const QString &path : paths) {
+        const bool neo = path.startsWith(QLatin1String("libraries/net/neoforged/"));
+        if (info.flavorKnown && ((info.flavor == Flavor::Forge && neo) ||
+                                 (info.flavor == Flavor::NeoForge && !neo))) continue;
+        available.append(path);
+    }
+    if (!info.loaderVersion.isEmpty()) {
+        for (const QString &path : std::as_const(available)) {
+            const QString loader = path.section(QLatin1Char('/'), -2, -2);
+            if (loader == info.loaderVersion ||
+                (!info.gameVersion.isEmpty() &&
+                 loader == info.gameVersion + QLatin1Char('-') + info.loaderVersion)) return path;
+        }
+    }
+    return available.size() == 1 ? available.first() : QString();
+}
+
+bool hasLaunchEntry(const QString &path) {
+    const QDir dir(path);
+    if (isOrdinaryJar(QFileInfo(dir.filePath(QStringLiteral("server.jar")))) ||
+        (isOrdinaryFile(QFileInfo(dir.filePath(QStringLiteral("user_jvm_args.txt")))) &&
+         !forgeArgsPaths(path).isEmpty()) || scanStartScripts(path).parsed.ok) return true;
+    Entry candidate;
+    candidate.dirPath = path;
+    resolveLaunchJar(&candidate, {});
+    return !candidate.launchJar.isEmpty() || !candidate.launchJarProblem.isEmpty();
 }
 
 /// 参数文件服务端的安装标记保留原有检查。
@@ -560,6 +607,28 @@ bool serverExists(const QString &serverId) {
     return !serverId.isEmpty() && QDir(AppPaths::serverDir(serverId)).exists();
 }
 
+QString workingDirectory(const QString &serverId) {
+    const QString root = QDir(AppPaths::serverDir(serverId)).absolutePath();
+    const QFileInfo rootInfo(root);
+    if (!rootInfo.isDir() || rootInfo.isSymLink() || rootInfo.isJunction() || hasLaunchEntry(root)) return root;
+
+    static const QSet<QString> dataDirs{
+        QStringLiteral("mods"), QStringLiteral("plugins"), QStringLiteral("libraries"),
+        QStringLiteral("config"), QStringLiteral("logs"), QStringLiteral("world"),
+        QStringLiteral("versions"), QStringLiteral("backups"), QStringLiteral("runtime")};
+    QString nested;
+    const auto children = QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const QFileInfo &child : children) {
+        if (child.isJunction() || dataDirs.contains(child.fileName().toLower()) ||
+            !InstanceFiles::validatePathSegment(child.fileName()).isEmpty()) continue;
+        const QString path = child.absoluteFilePath();
+        if (!hasLaunchEntry(path)) continue;
+        if (!nested.isEmpty()) return root;
+        nested = path;
+    }
+    return nested.isEmpty() ? root : nested;
+}
+
 // ---------------------------------------------------------------------------
 // 扫一行 / 扫全部
 // ---------------------------------------------------------------------------
@@ -567,7 +636,7 @@ bool serverExists(const QString &serverId) {
 Entry describe(const QString &serverId, QString *problemOut) {
     Entry entry;
     entry.serverId = serverId;
-    entry.dirPath = AppPaths::serverDir(serverId);
+    entry.dirPath = workingDirectory(serverId);
 
     if (!QDir(entry.dirPath).exists()) {
         entry.name = serverId;
@@ -602,19 +671,26 @@ Entry describe(const QString &serverId, QString *problemOut) {
 
     entry.flavor = info.flavorKnown ? info.flavor : ServerModel::inferFlavorFromPaths(relPaths);
     entry.flavorKnown = info.flavorKnown;
-    if (!forgeArgs.isEmpty()) {
-        entry.forgeArgsPath = forgeArgs.first();
-    }
 
     // 2.5) 根目录里那份启动脚本（认得出来的恰好一份才采用）。
     const ScriptScan scripts = scanStartScripts(entry.dirPath);
     entry.startScript = scripts.fileName;
     entry.startScriptProblem = scripts.problem;
     entry.startScriptArgs = scripts.parsed;
+    entry.forgeArgsPath = selectForgeArgs(forgeArgs, info, scripts.parsed);
+    if (!info.flavorKnown && !entry.forgeArgsPath.isEmpty()) {
+        entry.flavor = entry.forgeArgsPath.startsWith(QLatin1String("libraries/net/neoforged/"))
+            ? Flavor::NeoForge : Flavor::Forge;
+    }
 
     QString missing;
     if (entry.flavor == Flavor::Forge || entry.flavor == Flavor::NeoForge) {
         entry.installed = hasForgeLaunchFiles(rootFiles, forgeArgs, &missing);
+        if (entry.installed && entry.forgeArgsPath.isEmpty() && !scripts.parsed.ok) {
+            entry.installed = false;
+            entry.launchJarProblem = QCoreApplication::translate(
+                "ServerRegistry", "发现多个 Forge 或 NeoForge 启动入口。请保留对应的启动脚本或指定加载器版本。");
+        }
     } else {
         resolveLaunchJar(&entry, info);
         entry.installed = !entry.launchJar.isEmpty();
@@ -637,13 +713,10 @@ Entry describe(const QString &serverId, QString *problemOut) {
 
     if (scripts.parsed.ok) {
         // 脚本说了算：入口文件已经在扫描里核对过，根目录里那几个候选 JAR 的歧义也由它裁决。
-        // 只有**根目录**那一份 jar 写进 `launchJar`（读版本声明那条路按文件名认）；子目录里的
-        // 入口留空，免得拿一个不是入口的 jar 去定 Java 版本。
         entry.launchJarProblem.clear();
         entry.installed = true;
         missing.clear();
-        const QString jar = scripts.parsed.entryJar;
-        entry.launchJar = jar.contains(QLatin1Char('/')) ? QString() : jar;
+        entry.launchJar = scripts.parsed.entryJar;
     }
 
     if (!info.flavorKnown) {
@@ -662,9 +735,10 @@ Entry describe(const QString &serverId, QString *problemOut) {
     }
 
     // 4) 那两个配置文件（都是可选的，缺了不算毛病）。
-    const ServerModel::Properties props = readProperties(serverId, nullptr);
+    const QDir working(entry.dirPath);
+    const auto props = readPropertiesAt(working.filePath(QStringLiteral("server.properties")), nullptr);
     entry.port = ServerModel::serverPortOf(props);
-    entry.eulaAccepted = readEula(serverId);
+    entry.eulaAccepted = readEulaAt(working.filePath(QStringLiteral("eula.txt")));
 
     entry.note = notes.join(QCoreApplication::translate("ServerRegistry", "；"));
     if (problemOut != nullptr) {
@@ -693,10 +767,23 @@ QList<Entry> scanAll(QString *problemOut) {
 
 RuntimeVersion launchRuntimeVersion(const Entry &entry) {
     RuntimeVersion runtime{entry.gameVersion};
-    if (!entry.installed || !InstanceFiles::validateFileName(entry.launchJar).isEmpty()) return runtime;
-
+    if (!entry.installed) return runtime;
     const QDir root(entry.dirPath);
     if (QFileInfo(entry.dirPath).isSymLink() || QFileInfo(entry.dirPath).isJunction()) return runtime;
+    const QString argsPath = entry.startScriptArgs.ok ? entry.startScriptArgs.entryArgFile
+                                                      : entry.forgeArgsPath;
+    if (const auto content = readLaunchArgFile(entry.dirPath, argsPath); content) {
+        const auto arguments = ServerStartScript::detail::argFileTokens(*content) + entry.startScriptArgs.programArgs;
+        static const QRegularExpression release(QStringLiteral(R"(\A[0-9]+\.[0-9]+(?:\.[0-9]+)?\z)"));
+        for (int i = 0; i < arguments.size(); ++i) {
+            const QString &arg = arguments.at(i);
+            const QString version = arg == QLatin1String("--fml.mcVersion") ? arguments.value(i + 1) :
+                (arg.startsWith(QLatin1String("--fml.mcVersion=")) ? arg.mid(16) : QString());
+            if (release.match(version).hasMatch())
+                return {version, GlobalJavaSettings::javaMajorForGameVersion(version)};
+        }
+    }
+    if (entry.launchJar.isEmpty()) return runtime;
     QStringList names{entry.launchJar};
     if (entry.flavor == Flavor::Fabric || entry.flavor == Flavor::Quilt) {
         QString baseJar = QStringLiteral("server.jar");
@@ -709,8 +796,10 @@ RuntimeVersion launchRuntimeVersion(const Entry &entry) {
     }
     QStringList paths;
     for (const auto &name : std::as_const(names)) {
-        if (InstanceFiles::validateFileName(name).isEmpty() && isOrdinaryJar(QFileInfo(root.filePath(name))))
-            paths.append(root.absoluteFilePath(name));
+        const QString path = root.absoluteFilePath(name);
+        if (ServerStartScript::detail::relativePathIsSafe(name, false) &&
+            RestoreJournal::ordinaryPath(entry.dirPath, path) && isOrdinaryJar(QFileInfo(path)))
+            paths.append(path);
     }
     const QString versionEntry = QStringLiteral("version.json");
     const QString versionsList = QStringLiteral("META-INF/versions.list");
@@ -725,9 +814,15 @@ RuntimeVersion launchRuntimeVersion(const Entry &entry) {
         const auto contents = metadata.value(path).entries;
         const auto json = QJsonDocument::fromJson(contents.value(versionEntry)).object();
         QString version = json.value(QStringLiteral("id")).toString();
+        const QByteArray mainClass = manifestMainClass(unfoldedManifest(contents.value(manifest)));
+        // GTNH 的现代 Java 启动器包装了 1.7.10，不能套用原版 1.7.10 的 Java 8 要求。
+        if (mainClass == "me.eigenraven.lwjgl3ify.rfb.entry.ServerMain" &&
+            isOrdinaryJar(QFileInfo(root.filePath(QStringLiteral("minecraft_server.1.7.10.jar"))))) {
+            return {QStringLiteral("1.7.10"), 9, 21};
+        }
         // CatServer 1.12.2 的打包 id 带自身构建号，上游建议用 Java 8 运行。
         if (version.startsWith(QLatin1String("1.12.2-CatServer")) &&
-            manifestMainClass(unfoldedManifest(contents.value(manifest))) == "catserver.server.CatServerLaunch" &&
+            mainClass == "catserver.server.CatServerLaunch" &&
             (runtime.gameVersion.isEmpty() || runtime.gameVersion == QLatin1String("1.12.2"))) {
             return {QStringLiteral("1.12.2"), 8};
         }
@@ -768,6 +863,8 @@ ServerInstall::Plan jarLaunchPlan(const Entry &entry) {
             plan.launchTokens.append(QStringLiteral("nogui"));
         }
         plan.launchJvmArgsIndex = parsed.jvmArgsIndex();
+        plan.initialHeapBytes = parsed.initialHeapBytes;
+        plan.maximumHeapBytes = parsed.maximumHeapBytes;
         plan.note = QCoreApplication::translate("ServerRegistry", "启动参数取自 %1").arg(entry.startScript);
         return plan;
     }
@@ -793,14 +890,18 @@ ServerInstall::Plan forgeArgsLaunchPlan(const Entry &entry) {
         plan.problem = QCoreApplication::translate("ServerRegistry", "缺少 Forge / NeoForge 的参数文件，无法生成启动命令。");
         return plan;
     }
-    plan.ok = true;
-    plan.flavor = entry.flavor;
-    // 内存那几项夹在两张参数文件**中间**：`user_jvm_args.txt` 里可能也写着 `-Xmx`（接在它
-    // 前面会被它盖掉），而 `win_args.txt` 自带主类（接在它后面会被 java 当成程序参数）。
-    plan.launchTokens = QStringList{QStringLiteral("@user_jvm_args.txt"),
-                                    QLatin1Char('@') + entry.forgeArgsPath,
-                                    QStringLiteral("nogui")};
-    plan.launchJvmArgsIndex = 1;
+    // 没有脚本时也按同一套顺序处理两份参数文件，尤其是入口文件中的堆设置。
+    Entry launch = entry;
+    launch.startScriptArgs = ServerStartScript::parse(
+        QStringLiteral("java @user_jvm_args.txt \"@%1\" nogui").arg(entry.forgeArgsPath),
+        [&entry](const QString &relative) { return readLaunchArgFile(entry.dirPath, relative); });
+    if (!launch.startScriptArgs.ok || launch.startScriptArgs.entryArgFile != entry.forgeArgsPath) {
+        plan.problem = launch.startScriptArgs.problem.isEmpty()
+            ? QCoreApplication::translate("ServerRegistry", "缺少 Forge / NeoForge 的参数文件，无法生成启动命令。")
+            : launch.startScriptArgs.problem;
+        return plan;
+    }
+    plan = jarLaunchPlan(launch);
     plan.note = QCoreApplication::translate("ServerRegistry", "没有安装记录，启动参数按目录中的参数文件生成。");
     return plan;
 }
@@ -1059,15 +1160,19 @@ bool removeServer(const QString &serverId, QString *problemOut) {
 // ---------------------------------------------------------------------------
 
 QString eulaPath(const QString &serverId) {
-    return AppPaths::serverDir(serverId) + QStringLiteral("/eula.txt");
+    return workingDirectory(serverId) + QStringLiteral("/eula.txt");
 }
 
 QString propertiesPath(const QString &serverId) {
-    return AppPaths::serverDir(serverId) + QStringLiteral("/server.properties");
+    return workingDirectory(serverId) + QStringLiteral("/server.properties");
 }
 
 bool readEula(const QString &serverId) {
-    QFile file(eulaPath(serverId));
+    return readEulaAt(eulaPath(serverId));
+}
+
+static bool readEulaAt(const QString &path) {
+    QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return false;  // 文件不在 / 读不了 ⇒ 还没接受
     }
@@ -1077,11 +1182,12 @@ bool readEula(const QString &serverId) {
 }
 
 bool acceptEula(const QString &serverId, QString *problemOut) {
-    if (!ServerWriteGuard::acquireFile(serverId, QStringLiteral("eula.txt"), problemOut)) return false;
+    const QString dir = workingDirectory(serverId);
+    const QString name = QStringLiteral("eula.txt");
+    if (!ServerWriteGuard::acquireFileInDirectory(serverId, dir, name, problemOut)) return false;
     if (problemOut != nullptr) {
         problemOut->clear();
     }
-    const QString dir = AppPaths::serverDir(serverId);
     if (!QDir(dir).exists() && !QDir().mkpath(dir)) {
         if (problemOut != nullptr) {
             *problemOut = QCoreApplication::translate("ServerRegistry", "无法创建服务端目录：%1")
@@ -1089,7 +1195,7 @@ bool acceptEula(const QString &serverId, QString *problemOut) {
         }
         return false;
     }
-    QSaveFile file(eulaPath(serverId));
+    QSaveFile file(QDir(dir).filePath(name));
     if (!file.open(QIODevice::WriteOnly)) {
         if (problemOut != nullptr) {
             *problemOut = QCoreApplication::translate("ServerRegistry", "无法写入 eula.txt：%1")
@@ -1113,10 +1219,14 @@ bool acceptEula(const QString &serverId, QString *problemOut) {
 }
 
 ServerModel::Properties readProperties(const QString &serverId, QString *problemOut) {
+    return readPropertiesAt(propertiesPath(serverId), problemOut);
+}
+
+static ServerModel::Properties readPropertiesAt(const QString &path, QString *problemOut) {
     if (problemOut != nullptr) {
         problemOut->clear();
     }
-    QFile file(propertiesPath(serverId));
+    QFile file(path);
     if (!file.exists()) {
         return ServerModel::Properties{};  // 还没跑过一次 = 还没这个文件，不是错误
     }
@@ -1137,11 +1247,12 @@ ServerModel::Properties readProperties(const QString &serverId, QString *problem
 
 bool writeProperties(const QString &serverId, const ServerModel::Properties &properties,
                      QString *problemOut) {
-    if (!ServerWriteGuard::acquireFile(serverId, QStringLiteral("server.properties"), problemOut)) return false;
+    const QString dir = workingDirectory(serverId);
+    const QString name = QStringLiteral("server.properties");
+    if (!ServerWriteGuard::acquireFileInDirectory(serverId, dir, name, problemOut)) return false;
     if (problemOut != nullptr) {
         problemOut->clear();
     }
-    const QString dir = AppPaths::serverDir(serverId);
     if (!QDir(dir).exists() && !QDir().mkpath(dir)) {
         if (problemOut != nullptr) {
             *problemOut = QCoreApplication::translate("ServerRegistry", "无法创建服务端目录：%1")
@@ -1149,7 +1260,7 @@ bool writeProperties(const QString &serverId, const ServerModel::Properties &pro
         }
         return false;
     }
-    QSaveFile file(propertiesPath(serverId));
+    QSaveFile file(QDir(dir).filePath(name));
     if (!file.open(QIODevice::WriteOnly)) {
         if (problemOut != nullptr) {
             *problemOut = QCoreApplication::translate("ServerRegistry", "无法写入 server.properties：%1")

@@ -19,7 +19,8 @@ QString optionalFlag(const std::optional<bool> &value) {
 
 QStringList signatureOf(const Inputs &inputs) {
     QStringList result;
-    result << optionalText(inputs.javaPath) << optionalNumber(inputs.xmx)
+    result << (inputs.autoJava ? QStringLiteral("auto") : optionalText(inputs.javaPath))
+           << optionalNumber(inputs.xmx)
            << optionalNumber(inputs.xms) << optionalFlag(inputs.autoMemory)
            << optionalText(inputs.extraJvmArgs)
            << optionalText(inputs.launchWrapper)

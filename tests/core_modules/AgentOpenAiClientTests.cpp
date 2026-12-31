@@ -46,6 +46,19 @@ void runAgentOpenAiClientTests() {
         const qsizetype boundary = http.indexOf("\r\n\r\n");
         return boundary < 0 ? QJsonObject() : QJsonDocument::fromJson(http.mid(boundary + 4)).object();
     };
+    // Qt 不同版本发出的 HTTP 字段名大小写不同。只比较头区的完整字段名，
+    // 保留值的大小写和重复项，防止正文、同名后缀或重复认证头误通过。
+    const auto headerValues = [](const QByteArray &http, const QByteArray &name) {
+        QList<QByteArray> values;
+        const qsizetype boundary = http.indexOf("\r\n\r\n");
+        if (boundary < 0) return values;
+        for (const auto &line : http.left(boundary).split('\n')) {
+            const auto colon = line.indexOf(':');
+            if (colon > 0 && line.left(colon).compare(name, Qt::CaseInsensitive) == 0)
+                values.append(line.mid(colon + 1).trimmed());
+        }
+        return values;
+    };
     prepareResponse("400 Bad Request", "application/json",
         R"({"error":{"message":"Invalid 'tools[0].function.name': string does not match pattern. Expected a string that matches the pattern '^[a-zA-Z0-9_-]+$'.","type":"invalid_request_error"}})");
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
@@ -132,9 +145,8 @@ void runAgentOpenAiClientTests() {
           "#207 无关 HTTP 400 也去掉用量选项重试一次，缺失用量为未知",
           QStringLiteral("posts=%1 records=%2").arg(wireRequests.size()).arg(records.size()));
     // 自带 User-Agent：有的服务方前置 Cloudflare 按 UA 拦空值或 Qt 默认值。
-    check(wireRequests.value(0).toLower().contains("user-agent: wtfml-agent/1"),
-          "客户端：对话请求带 User-Agent: WTFML-Agent/1",
-          QString::fromLatin1(wireRequests.value(0).left(400)));
+    check(headerValues(wireRequests.value(0), "User-Agent") == QList<QByteArray>{"WTFML-Agent/1"},
+          "客户端：对话请求带 User-Agent: WTFML-Agent/1");
 
     const QJsonArray tools = payload(requestBody).value(QStringLiteral("tools")).toArray();
     bool allWireNamesSafe = !tools.isEmpty();
@@ -670,9 +682,8 @@ void runAgentOpenAiClientTests() {
     check(connectionTested && wireRequests.size() == 1 && requestBody.startsWith("GET /models HTTP/1.1") &&
               requestBody.endsWith("\r\n\r\n") && records.isEmpty(),
           "#207 测试连接 GET 没有请求体和聊天用量记录");
-    check(requestBody.toLower().contains("user-agent: wtfml-agent/1"),
-          "客户端：连接测试请求带 User-Agent: WTFML-Agent/1",
-          QString::fromLatin1(requestBody.left(400)));
+    check(headerValues(requestBody, "User-Agent") == QList<QByteArray>{"WTFML-Agent/1"},
+          "客户端：连接测试请求带 User-Agent: WTFML-Agent/1");
 
     // #456 列模型：没有密钥也发（不带认证头），回环地址不走进程级代理；失败按状态码写清原因。
     const QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
@@ -715,15 +726,14 @@ void runAgentOpenAiClientTests() {
               "#456 列模型：没有密钥也发出请求并解析 data[].id（去重、排序）",
               summary + QStringLiteral(" / ") + listedIds(models).join(QLatin1Char(',')));
         check(requestBody.startsWith("GET /v1/models HTTP/1.1"),
-              "#456 列模型：请求路径为 <接口地址>/models，末尾斜杠不重复", QString::fromLatin1(requestBody.left(40)));
-        check(!requestBody.toLower().contains("authorization:"), "#456 列模型：没有密钥时不带认证头");
-        check(requestBody.toLower().contains("user-agent: wtfml-agent/1"),
-              "#456 列模型：请求带 User-Agent: WTFML-Agent/1",
-              QString::fromLatin1(requestBody.left(400)));
+              "#456 列模型：请求路径为 <接口地址>/models，末尾斜杠不重复", QString::fromLatin1(requestBody.split('\r').value(0)));
+        check(headerValues(requestBody, "Authorization").isEmpty(), "#456 列模型：没有密钥时不带认证头");
+        check(headerValues(requestBody, "User-Agent") == QList<QByteArray>{"WTFML-Agent/1"},
+              "#456 列模型：请求带 User-Agent: WTFML-Agent/1");
     }
     {
         [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-key"), QStringLiteral("sk-test-123"));
-        check(ok && requestBody.contains("Authorization: Bearer sk-test-123"), "#456 列模型：有密钥时带 Bearer 头");
+        check(ok && headerValues(requestBody, "Authorization") == QList<QByteArray>{"Bearer sk-test-123"}, "#456 列模型：有密钥时带 Bearer 头");
     }
     prepareResponse("401 Unauthorized", "application/json", R"({"error":{"message":"bad key"}})");
     {
@@ -845,7 +855,7 @@ void runAgentOpenAiClientTests() {
         check(ok && listedIds(models) == QStringList{QStringLiteral("page-1"), QStringLiteral("page-2")},
               "#389 列模型：分页的列表翻完再报，条数不丢", summary + QStringLiteral(" / ") + listedIds(models).join(QLatin1Char(',')));
         check(requestBody.startsWith("GET /v1/models?page=2 HTTP/1.1"),
-              "#389 列模型：下一页按服务端给的相对链接请求", QString::fromLatin1(requestBody.left(40)));
+              "#389 列模型：下一页按服务端给的相对链接请求", QString::fromLatin1(requestBody.split('\r').value(0)));
     }
     // 跨主机的下一页链接不跟：只认同一个 scheme + host + port。
     prepareResponse("200 OK", "application/json",
@@ -902,8 +912,8 @@ void runAgentOpenAiClientTests() {
                           .value(QStringLiteral("url")).toString().startsWith(QStringLiteral("data:image/png;base64,")),
               "#389 图片实测：接口收下图片就算支持，请求里确实带了一张图", summary);
         check(requestBody.startsWith("POST /v1/chat/completions HTTP/1.1") &&
-                  requestBody.contains("Authorization: Bearer sk-probe"),
-              "#389 图片实测：走 chat/completions 并带认证头", QString::fromLatin1(requestBody.left(40)));
+                  headerValues(requestBody, "Authorization") == QList<QByteArray>{"Bearer sk-probe"},
+              "#389 图片实测：走 chat/completions 并带认证头", QString::fromLatin1(requestBody.split('\r').value(0)));
     }
     prepareResponse("400 Bad Request", "application/json",
         R"({"error":{"message":"The model deepseek-v4-pro does not support image inputs."}})");

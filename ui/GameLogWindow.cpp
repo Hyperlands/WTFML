@@ -312,6 +312,9 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
         Theme::markButton(m_moreButton, Theme::ButtonKind::Ghost);
         auto *menu = new QMenu(m_moreButton);
         Popups::suppressAnchorReplay(menu, m_moreButton);
+        m_openLauncherAction = menu->addAction(QCoreApplication::translate("HudWindow", "打开完整界面"),
+                                               this, &GameLogWindow::openLauncherRequested);
+        m_openLauncherAction->setVisible(false);
         m_copyAction = menu->addAction(tr("复制全部"));
         m_exportLogAction = menu->addAction(exportLogButtonText());
         m_exportLogAction->setToolTip(exportLogButtonTooltip());

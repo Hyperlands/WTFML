@@ -424,12 +424,24 @@ AgentToolResult AgentLauncherTools::handleUpgradePreflight(const Agent::ToolCall
                            QStringLiteral("missing_required_context"));
     }
     const QString targetId = call.arguments.value(QStringLiteral("targetId")).toString().trimmed();
-    if (targetId.isEmpty()) {
+    const QString gameVersion =
+        call.arguments.value(QStringLiteral("gameVersion")).toString().trimmed();
+    QString loader = call.arguments.value(QStringLiteral("loader")).toString().trimmed().toLower();
+    const QString loaderVersion =
+        call.arguments.value(QStringLiteral("loaderVersion")).toString().trimmed();
+    if (targetId.isEmpty() && gameVersion.isEmpty()) {
         return errorResult(
             Agent::ErrorKind::ToolError,
             QCoreApplication::translate("AgentLauncherTools",
-                                        "需要 targetId（取 upgrade.inspect 的 targets[].id）。"),
+                                        "需要 targetId（已有本地目标），或 gameVersion（原地升级目标版本）。"),
             QStringLiteral("invalid_arguments"));
+    }
+    if (targetId.isEmpty() && loader.isEmpty()) {
+        AgentDiagnosticProjection::InstanceFacts facts;
+        QString problem;
+        if (m_host->instanceFacts(context.instanceId, &facts, &problem)) {
+            loader = facts.loaderName.trimmed().toLower();
+        }
     }
     AgentApprovalPolicy::Context policy;
     policy.sessionId = context.sessionId;
@@ -448,6 +460,9 @@ AgentToolResult AgentLauncherTools::handleUpgradePreflight(const Agent::ToolCall
     pending.call = call;
     pending.context = context;
     pending.targetId = targetId;
+    pending.targetGameVersion = gameVersion;
+    pending.targetLoader = loader;
+    pending.targetLoaderVersion = loaderVersion;
     pending.egress = QJsonObject{
         {QStringLiteral("kind"), QStringLiteral("platform-query")},
         {QStringLiteral("decision"), QStringLiteral("confirm")},
@@ -459,10 +474,14 @@ AgentToolResult AgentLauncherTools::handleUpgradePreflight(const Agent::ToolCall
     if (verdict.action == AgentApprovalPolicy::Action::Allow) {
         return startUpgradePreflight(pending);
     }
+    const QString label = !targetId.isEmpty()
+                              ? targetId
+                              : (loader.isEmpty() ? gameVersion
+                                                  : gameVersion + QStringLiteral(" / ") + loader);
     const QString summary =
         QCoreApplication::translate("AgentLauncherTools",
                                     "预检升级到 %1：算出每个模组的替换发行版与依赖闭包")
-            .arg(targetId);
+            .arg(label);
     AgentToolResult asked = approvalRequired(
         pending, QCoreApplication::translate("AgentLauncherTools", "升级预检"), summary, summary,
         QString(),
@@ -490,7 +509,7 @@ AgentToolResult AgentLauncherTools::startUpgradePreflight(const Pending &pending
         AgentToolResult out;
         out.status = AgentToolResult::Status::Ok;
         out.data = data;
-        out.data.insert(QStringLiteral("targetId"), targetId);
+        if (!targetId.isEmpty()) out.data.insert(QStringLiteral("targetId"), targetId);
         out.data.insert(QStringLiteral("egress"), egress);
         out.summary = data.value(QStringLiteral("summary")).toString(
             QCoreApplication::translate("AgentLauncherTools", "升级预检完成。"));
@@ -498,8 +517,14 @@ AgentToolResult AgentLauncherTools::startUpgradePreflight(const Pending &pending
     };
     QString problem;
     QString errorCode;
-    if (!m_host->upgradePreflight(pending.context.instanceId, targetId, done, &problem,
-                                  &errorCode)) {
+    const bool started =
+        !targetId.isEmpty()
+            ? m_host->upgradePreflight(pending.context.instanceId, targetId, done, &problem,
+                                       &errorCode)
+            : m_host->upgradePreflightTarget(pending.context.instanceId, pending.targetGameVersion,
+                                             pending.targetLoader, pending.targetLoaderVersion,
+                                             done, &problem, &errorCode);
+    if (!started) {
         m_async.remove(pending.call.id);
         return errorResult(Agent::ErrorKind::ToolError,
                            problem.isEmpty()

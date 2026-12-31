@@ -40,13 +40,14 @@ void ServerMenuController::showAt(const QPoint &pos) {
 }
 
 bool ServerMenuController::showsRepair(const QString &serverId) {
-    if (!ServerRegistry::describe(serverId).installed) return true;
+    const auto entry = ServerRegistry::describe(serverId);
+    if (!entry.installed) return true;
     // 记录里随它装的附带文件（如 Fabric API，#167）没下成：服务端能启动，但仍要给「修复」
     // 补装（下载失败那句话就指向这一项）。mods/ 里另有一份 fabric-api* 的就不算缺。
     QList<VersionManager::ResourceFile> files;
     if (!VersionManager::instanceFilesFromJson(ServerRegistry::readMeta(serverId).instanceFiles, &files))
         return false;
-    const QDir mods(AppPaths::serverDir(serverId) + QStringLiteral("/mods"));
+    const QDir mods(entry.dirPath + QStringLiteral("/mods"));
     if (!mods.entryList({QStringLiteral("fabric-api*.jar"), QStringLiteral("fabric-api*.jar.disabled")},
                         QDir::Files | QDir::Hidden).isEmpty())
         return false;

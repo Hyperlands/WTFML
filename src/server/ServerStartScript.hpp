@@ -18,7 +18,7 @@
  * · 跳过的命令：`rem` / `::`、`echo`、`pause`、`title`、`color`、`cls`、`chcp`、`popd`，
  *   以及不带目录的 `cd` / `pushd`（含 `cd /d "%~dp0"`）；
  * · `set NAME=值`（`set "NAME=值"` 也认）记进变量表，`setlocal` / `endlocal` 管理局部作用域。
- *   读到 java 那一行时用当时的变量值展开 `%NAME%`，再拆词；
+ *   读到 java 那一行时用当时的变量值展开 `%NAME%`，再拆词。独立的 `%*` 在无调用参数时为空；
  * · **恰好一条** java 行：程序名是 `java` / `javaw`（可带路径、可带引号）；
  * · 拆词按 cmd 的规矩：空白切断、双引号成组、`^` 转义下一个字符；
  * · 拆完按 java 的规矩分类：`-jar <文件>`、`-cp <路径>` + 主类、`@参数文件`、其余 `-X…` /
@@ -28,7 +28,7 @@
  *
  * 多于一条 java 行；`call` / `start` / `for` / `if` / `goto` 与标签行；管道、重定向、括号分组；`!` 延迟
  * 展开（`setlocal enabledelayedexpansion` 打开之后 java 那一行里的 `!` 一律不认 —— 那时候连双引号里
- * 的 `!NAME!` 也会被 cmd 展开、落单的 `!` 会被吃掉）；`%*`、`%1`、`%~dp0`、未定义的 `%NAME%`；入口文件
+ * 的 `!NAME!` 也会被 cmd 展开、落单的 `!` 会被吃掉）；`%1`、`%~dp0`、未定义的 `%NAME%`；入口文件
  * （`-jar` 的 jar、`@参数文件`）不在服务端目录内（带盘符、绝对路径、`..` 一律不认）；引号不配对；
  * 没有入口的 java 行。
  *
@@ -103,9 +103,12 @@ struct Parsed {
     QStringList entryFiles;
     /// `-jar` 后面那个文件（相对路径）；入口不是 `-jar` 时为空。
     QString entryJar;
+    QString entryArgFile;  ///< 主类所在的参数文件，供启动时匹配加载器版本。
 
     /// 脚本里 `-Xmx` 写着的内存（MB）。最后一项说了算（java 的规矩）；没写 / 认不出 = 0。
     int memoryMb = 0;
+    qint64 initialHeapBytes = 0;
+    qint64 maximumHeapBytes = 0;
 
     /// 启动器自己的内存那几项该插在第几位（= 入口之前那一段有多长）。
     int jvmArgsIndex() const { return static_cast<int>(jvmTokens.size()); }
@@ -291,22 +294,28 @@ inline Tokens tokenizeCommand(const QString &line) {
 inline QStringList argFileTokens(const QString &content) {
     QStringList tokens;
     QString current;
-    bool inQuotes = false;
+    QChar quote;
     bool started = false;
     for (int i = 0; i < content.size(); ++i) {
         const QChar ch = content.at(i);
+        if (quote.isNull() && ch == QLatin1Char('#')) {
+            const int end = content.indexOf(QLatin1Char('\n'), i);
+            if (end < 0) break;
+            i = end - 1;
+            continue;
+        }
         if (ch == QLatin1Char('\\') && i + 1 < content.size()
-            && (content.at(i + 1) == QLatin1Char('"') || content.at(i + 1) == QLatin1Char('\\'))) {
+            && (content.at(i + 1) == quote || content.at(i + 1) == QLatin1Char('\\'))) {
             current.append(content.at(++i));
             started = true;
             continue;
         }
-        if (ch == QLatin1Char('"')) {
-            inQuotes = !inQuotes;
+        if (ch == quote || (quote.isNull() && (ch == QLatin1Char('"') || ch == QLatin1Char('\'')))) {
+            quote = quote.isNull() ? ch : QChar();
             started = true;
             continue;
         }
-        if (!inQuotes && ch.isSpace()) {
+        if (quote.isNull() && ch.isSpace()) {
             if (started) {
                 tokens.append(current);
                 current.clear();
@@ -326,27 +335,29 @@ inline QStringList argFileTokens(const QString &content) {
     return tokens;
 }
 
-/// 一份参数文件里有没有**入口**（主类或 `-jar`）。只回答是 / 不是，不猜别的。
-inline bool argFileHasEntry(const QString &content) {
-    const QStringList tokens = argFileTokens(content);
+/// 参数文件里主类或 -jar 所在的位置。模块路径等选项的值不算主类。
+inline int argFileEntryIndex(const QStringList &tokens) {
     for (int i = 0; i < tokens.size(); ++i) {
         const QString &token = tokens.at(i);
         if (token == QLatin1String("-jar")) {
-            return true;
+            return i;
         }
-        if (valueOptions().contains(token)) {
+        if (valueOptions().contains(token) || token == QLatin1String("-p") ||
+            token == QLatin1String("--module-path") || token == QLatin1String("--upgrade-module-path") ||
+            token == QLatin1String("--patch-module") || token == QLatin1String("--limit-modules") ||
+            token == QLatin1String("--enable-native-access")) {
             ++i;  // 它的值不是主类
             continue;
         }
         if (token.startsWith(QLatin1Char('-')) || token.startsWith(QLatin1Char('@'))) {
             continue;
         }
-        return true;
+        return i;
     }
-    return false;
+    return -1;
 }
 
-/// 把一行里的 `%NAME%` 换成 `set` 记下来的值；`%*`、`%1`、`%~dp0`、`%%`、未定义的一律不认。
+/// 展开脚本里的变量，并忽略无调用参数时为空的独立 `%*`。
 inline bool expandVariables(const QString &line, const QHash<QString, QString> &variables,
                             QString *out, QString *problem) {
     static const QRegularExpression namePattern(QStringLiteral("\\A[A-Za-z_][A-Za-z0-9_]*\\z"));
@@ -362,6 +373,7 @@ inline bool expandVariables(const QString &line, const QHash<QString, QString> &
         return true;
     };
     const QStringView source(line);
+    bool inQuotes = false;
     int index = 0;
     while (index < line.size()) {
         const int open = line.indexOf(QLatin1Char('%'), index);
@@ -370,6 +382,13 @@ inline bool expandVariables(const QString &line, const QHash<QString, QString> &
             break;
         }
         if (!append(source.mid(index, open - index))) return false;
+        if (source.mid(index, open - index).count(QLatin1Char('"')) % 2) inQuotes = !inQuotes;
+        if (!inQuotes && source.mid(open, 2) == QLatin1String("%*") &&
+            (open == 0 || line.at(open - 1).isSpace()) &&
+            (open + 2 == line.size() || line.at(open + 2).isSpace())) {
+            index = open + 2;
+            continue;
+        }
         const int close = line.indexOf(QLatin1Char('%'), open + 1);
         if (close < 0) {
             *problem = QCoreApplication::translate("ServerStartScript", "脚本里的 % 没有成对出现。");
@@ -395,33 +414,27 @@ inline bool expandVariables(const QString &line, const QHash<QString, QString> &
     return true;
 }
 
-/// 脚本里 `-Xmx` 写着的内存（MB）。最后一项说了算；认不出的那一项按「没写」算。
-inline int memoryMbOf(const QStringList &jvmTokens) {
-    static const QRegularExpression pattern(QStringLiteral("\\A(\\d{1,9})([kKmMgGtT]?)\\z"));
-    int memoryMb = 0;
+/// JVM 堆大小以最后一次指定为准。返回字节数，保留不足一 MiB 的大小。
+inline qint64 heapBytesOf(const QStringList &jvmTokens, QLatin1StringView option) {
+    static const QRegularExpression pattern(QStringLiteral("\\A(\\d{1,18})([kKmMgGtT]?)\\z"));
+    qint64 bytes = 0;
     for (const QString &token : jvmTokens) {
-        if (!token.startsWith(QLatin1String("-Xmx"), Qt::CaseInsensitive)) {
+        if (!token.startsWith(option, Qt::CaseInsensitive)) {
             continue;
         }
         const auto match = pattern.match(token.mid(4));
         if (!match.hasMatch()) {
-            memoryMb = 0;
+            bytes = 0;
             continue;
         }
-        qint64 value = match.captured(1).toLongLong();
+        const qint64 value = match.captured(1).toLongLong();
         const QString suffix = match.captured(2).toLower();
-        if (suffix == QLatin1String("k")) {
-            value /= 1024;
-        } else if (suffix == QLatin1String("g")) {
-            value *= 1024;
-        } else if (suffix == QLatin1String("t")) {
-            value *= 1024LL * 1024LL;
-        } else if (suffix.isEmpty()) {
-            value /= 1024LL * 1024LL;
-        }
-        memoryMb = static_cast<int>(qBound<qint64>(0, value, 1024LL * 1024LL));
+        constexpr qint64 ceiling = 1LL << 40;
+        const int unit = suffix.isEmpty() ? 0 : int(QStringLiteral("kmgt").indexOf(suffix)) + 1;
+        const qint64 multiplier = 1LL << (unit * 10);
+        bytes = qMin(value, ceiling / multiplier) * multiplier;
     }
-    return memoryMb;
+    return bytes;
 }
 
 /// 程序名（`java` / `javaw`）的最后一个路径段。
@@ -667,6 +680,8 @@ inline Parsed parse(const QString &text, const ArgFileReader &readArgFile) {
     }
 
     bool afterEntry = false;
+    QStringList heapTokens;
+    qsizetype totalArgChars = 0;
     const QStringList &all = tokens.tokens;
     for (int i = 1; i < all.size(); ++i) {
         const QString token = all.at(i);
@@ -685,14 +700,27 @@ inline Parsed parse(const QString &text, const ArgFileReader &readArgFile) {
                                    .arg(token.mid(1)));
             }
             const std::optional<QString> content = readArgFile ? readArgFile(relative) : std::nullopt;
-            if (!content.has_value() || content->size() > kMaxArgFileChars) {
+            if (!content.has_value() || content->size() > kMaxArgFileChars ||
+                (totalArgChars += content->size()) > 4 * kMaxArgFileChars) {
                 return refused(QCoreApplication::translate("ServerStartScript", "脚本引用的参数文件无法读取：%1")
                                    .arg(relative));
             }
             const QString reference = QLatin1Char('@') + relative;
             parsed.entryFiles.append(relative);
-            if (argFileHasEntry(*content)) {
-                parsed.entryTokens.append(reference);
+            const QStringList argTokens = argFileTokens(*content);
+            const int entryIndex = argFileEntryIndex(argTokens);
+            const auto options = entryIndex >= 0 ? argTokens.first(entryIndex) : argTokens;
+            heapTokens.append(options);
+            if (entryIndex >= 0) {
+                parsed.entryArgFile = relative;
+                // 普通的长 classpath 留给 Java 读。入口文件自己也指定堆时必须把覆盖项放在
+                // 文件内的 JVM 选项之后、主类之前，否则 Java 会用文件里的上限覆盖用户设置。
+                if (heapBytesOf(options, QLatin1String("-Xms")) || heapBytesOf(options, QLatin1String("-Xmx"))) {
+                    parsed.jvmTokens += options;
+                    parsed.entryTokens = argTokens.mid(entryIndex);
+                } else {
+                    parsed.entryTokens.append(reference);
+                }
                 afterEntry = true;
             } else {
                 parsed.jvmTokens.append(reference);
@@ -741,6 +769,7 @@ inline Parsed parse(const QString &text, const ArgFileReader &readArgFile) {
         }
         if (token.startsWith(QLatin1Char('-'))) {
             parsed.jvmTokens.append(token);
+            heapTokens.append(token);
             continue;
         }
         if (!mainClassIsValid(token)) {
@@ -754,7 +783,9 @@ inline Parsed parse(const QString &text, const ArgFileReader &readArgFile) {
     if (!afterEntry) {
         return refused(QCoreApplication::translate("ServerStartScript", "脚本里的 java 命令没有启动入口。"));
     }
-    parsed.memoryMb = memoryMbOf(parsed.jvmTokens);
+    parsed.initialHeapBytes = heapBytesOf(heapTokens, QLatin1String("-Xms"));
+    parsed.maximumHeapBytes = heapBytesOf(heapTokens, QLatin1String("-Xmx"));
+    parsed.memoryMb = int(parsed.maximumHeapBytes >> 20);
     parsed.ok = true;
     return parsed;
 }

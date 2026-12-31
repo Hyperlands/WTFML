@@ -50,7 +50,7 @@ MainWindow::JavaMismatchAnswer MainWindow::askAboutJavaMismatch(
     //    Java 来自哪一层。
     const bool instanceOwnsPath = override.javaPath.has_value();
     const QString pinnedPath = instanceOwnsPath ? *override.javaPath : m_javaSettings->javaPath();
-    if (!instanceOwnsPath && m_javaSettings->autoSelectJava()) {
+    if (override.usesAutomaticJava(m_javaSettings->autoSelectJava())) {
         return JavaMismatchAnswer::NotAsked;
     }
     if (pinnedPath.trimmed().isEmpty()) {

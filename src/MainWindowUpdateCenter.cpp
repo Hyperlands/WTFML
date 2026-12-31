@@ -36,6 +36,14 @@
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include "controllers/ServerSettingsPageController.hpp"
+#include "controllers/ServerRunController.hpp"
+#include "controllers/ServerWorkspaceController.hpp"
+#include "server/ServerProcess.hpp"
+#include "server/ServerContent.hpp"
+#include "server/ServerRegistry.hpp"
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include "controllers/UpdateCenterController.hpp"
 
 #include <QFileInfo>
@@ -184,6 +192,46 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
     // 取消和真失败走同一条终态信号（见 `DownloadTaskLedgerController::userCancelInFlight()`）——
     // 用户按了取消就记 Cancelled，不记 Failed、不点亮底栏那颗"没看过的失败"红点。
     const bool userCancelled = !success && m_downloadTaskLedger->userCancelInFlight();
+    if (run.finishServerMods) {
+        const QString id = run.instanceId.mid(7);
+        const auto *process = m_serverWorkspace->process(id);
+        const auto folder = ServerContent::modsDir(ServerRegistry::workingDirectory(id));
+        const bool ready = success && !userCancelled && !run.failedSteps && m_serverRun->fileBusy(id)
+            && !m_serverRun->isStarting(id) && !(process && process->isRunning())
+            && !run.pathByFileName.isEmpty()
+            && QFileInfo(run.pathByFileName.constBegin().value()).absolutePath() == QDir(folder).absolutePath();
+        auto *watcher = new QFutureWatcher<QString>(this);
+        connect(watcher, &QFutureWatcher<QString>::finished, this,
+                [this, watcher, run, id, success, errorMessage, userCancelled] {
+            QString issue = watcher->result();
+            watcher->deleteLater();
+            m_serverRun->setFileBusy(id, false);
+            if (!errorMessage.isEmpty() && !success) issue = errorMessage;
+            const bool ok = issue.isEmpty();
+            auto *tasks = m_activityCenter->tasks();
+            if (tasks->has(run.task)) {
+                for (int i = 0; i < run.pathByFileName.size(); ++i)
+                    tasks->setStepState(run.task, i, ok ? Tasks::TaskStepState::Done : Tasks::TaskStepState::Failed, issue);
+                if (userCancelled) tasks->cancel(run.task);
+                else finishTask(run.task, ok, issue);
+            }
+            appendLog(ok ? tr("更新「%1」已结束：已替换 %2 个，失败 %3 个。")
+                .arg(run.instanceId).arg(run.pathByFileName.size()).arg(0)
+                : tr("「%1」的更新未完成：%2").arg(run.instanceId, issue));
+            m_instanceUpdateTargets.remove(run.instanceId);
+            m_instanceUpdateResults.remove(run.instanceId);
+            m_instanceOutdatedPaths.remove(run.instanceId);
+            if (m_serverSettings->isShowing(id)) {
+                m_serverSettings->refreshRunStateIfShowing(id);
+                refreshServerContent();
+                pushServerModUpdates(id);
+                checkServerModUpdates(id);
+                if (!ok && !userCancelled) InlineMessage::warning(m_ui->overlay(), tr("更新失败"), issue);
+            }
+        });
+        watcher->setFuture(QtConcurrent::run([publish = run.finishServerMods, ready] { return publish(ready); }));
+        return;
+    }
     if (userCancelled && m_activityCenter->tasks()->has(run.task)) {
         m_activityCenter->tasks()->cancel(run.task);
     } else if (m_activityCenter->tasks()->has(run.task)) {

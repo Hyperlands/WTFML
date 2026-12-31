@@ -4,54 +4,56 @@
  */
 #pragma once
 
-#include "InputSizing.hpp"
-#include "WheelSafeComboBox.hpp"
+#include <QComboBox>
 #include <QDir>
 #include <QLineEdit>
 #include <QMap>
 #include <QSignalBlocker>
-#include <QStyledItemDelegate>
 
 namespace JavaRuntimeCombo {
-class JavaRuntimeChoiceDelegate final : public QStyledItemDelegate {
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
+inline constexpr int Follow = 0;
+inline constexpr int Automatic = 1;
 
-protected:
-    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
-        QStyledItemDelegate::initStyleOption(option, index);
-        option->text = index.data(Qt::UserRole).toString();
+// 前两项固定，发现的每个运行时以完整路径为值，最后一项允许输入未扫描到的路径。
+inline void select(QComboBox *combo, const QString &path, bool automatic) {
+    const QSignalBlocker block(combo);
+    int index = automatic ? Automatic : Follow;
+    if (!path.isEmpty()) {
+        index = combo->findData(QDir::fromNativeSeparators(path));
+        if (index < 0) index = combo->count() - 1;
     }
-};
-
-inline QComboBox *create(QWidget *parent) {
-    auto *combo = new WheelSafeComboBox(parent);
-    combo->setEditable(true);
-    combo->setInsertPolicy(QComboBox::NoInsert);
-    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    combo->setItemDelegate(new JavaRuntimeChoiceDelegate(combo));
-    combo->view()->setTextElideMode(Qt::ElideMiddle);
-    InputSizing::longValue(combo, "java.exe 路径：深度不定");  // i18n-ignore
-    return combo;
+    combo->setCurrentIndex(index);
 }
 
-inline void fill(QComboBox *combo, const QMap<int, QStringList> &choices, const QString &inherit = {}) {
-    // 扫描返回时用户可能正在输入。替换列表不能触发保存，也不能覆盖输入。
-    auto *edit = combo->lineEdit();
-    const QString pathBeforeScan = edit->text();
-    const int cursor = edit->cursorPosition();
-    const QSignalBlocker blockCombo(combo), blockEdit(edit);
+inline void applyChoice(QComboBox *combo, QLineEdit *edit, const QString &global) {
+    if (combo->currentIndex() != combo->count() - 1) {
+        edit->setText(combo->currentData().toString());
+        edit->setCursorPosition(0);
+    }
+    edit->setPlaceholderText(combo->currentIndex() == Automatic ? combo->itemText(Automatic) : global);
+}
+
+inline void fill(QComboBox *combo, const QLineEdit *edit, const QMap<int, QStringList> &choices,
+                 const QString &follow, const QString &automatic, const QString &custom) {
+    // 扫描返回时用户可能正在输入。只替换下拉项，不碰编辑框的文字、选区或光标。
+    const bool wasAutomatic = combo->currentIndex() == Automatic;
+    const bool wasManual = combo->currentIndex() > Automatic;
+    const QSignalBlocker block(combo);
     combo->clear();
-    if (!inherit.isEmpty()) combo->addItem(QString(), inherit);
-    for (auto it = choices.cbegin(); it != choices.cend(); ++it) {
+    combo->addItem(follow);
+    combo->addItem(automatic);
+    for (auto it = choices.cend(); it != choices.cbegin();) {
+        --it;
+        int number = 0;
         for (const QString &path : it.value()) {
-            const QString display = QDir::toNativeSeparators(path);
-            combo->addItem(path, QStringLiteral("Java %1 · %2").arg(it.key()).arg(display));
-            combo->setItemData(combo->count() - 1, display, Qt::ToolTipRole);
+            QString label = QStringLiteral("Java %1").arg(it.key());
+            if (it.value().size() > 1) label += QStringLiteral(" · %1").arg(++number);
+            combo->addItem(label, QDir::fromNativeSeparators(path));
+            combo->setItemData(combo->count() - 1, QDir::toNativeSeparators(path), Qt::ToolTipRole);
         }
     }
-    combo->setCurrentIndex(combo->findText(pathBeforeScan));
-    combo->setEditText(pathBeforeScan);
-    edit->setCursorPosition(cursor);
+    combo->addItem(custom);
+    if (wasManual && edit->text().isEmpty()) combo->setCurrentIndex(combo->count() - 1);
+    else select(combo, edit->text(), wasAutomatic);
 }
 }  // namespace JavaRuntimeCombo

@@ -90,6 +90,7 @@ void runLogFileReaderTests() {
                       loaded.lines.last() == QStringLiteral("[12:00:00] [main/INFO]: 第 299 行"),
                   "LF5b gzip 先解压再按行读", loaded.problem);
             check(LogFileReader::countLines(gz).lines == 300, "LF5c gzip 数行数按解压后的内容");
+            check(!LogFileReader::load(gz, 500, 1024).ok, "LF5 gzip 解压上限独立于预览读入上限");
             // 后缀骗人：改名成 .log 照样按头认
             const QString renamed = root + QStringLiteral("/renamed.log");
             QFile::copy(gz, renamed);

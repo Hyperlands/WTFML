@@ -267,11 +267,24 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
             }
         }
         nullKeys.sort();
-        check(nullKeys == QStringList({QStringLiteral("autoMemory"), QStringLiteral("extraJvmArgs"),
+        check(nullKeys == QStringList({QStringLiteral("autoJava"), QStringLiteral("autoMemory"),
+                                       QStringLiteral("extraJvmArgs"),
                                        QStringLiteral("javaPath"), QStringLiteral("launchWrapper"),
                                        QStringLiteral("xms"), QStringLiteral("xmx")}),
-              "R5 一项覆盖都没有时六个键都在、值都是 null（= 让写侧把键删掉）",
+              "R5 一项覆盖都没有时七个键都在、值都是 null（= 让写侧把键删掉）",
               nullKeys.join(QStringLiteral(",")));
+
+        const auto follow = javaOverrideFromJson(none);
+        check(follow.usesAutomaticJava(true) && !follow.usesAutomaticJava(false),
+              "R5 未指定 Java 时完整沿用全局自动或手动模式");
+        JavaSettingsOverride own;
+        own.autoJava = true;
+        check(!own.isEmpty() && javaOverrideFromJson(javaOverrideToJson(own)).usesAutomaticJava(false),
+              "R5 全局指定路径时实例仍可独立选择自动");
+        own.javaPath = global.javaPath;
+        const auto fixed = javaOverrideFromJson(javaOverrideToJson(own));
+        check(!fixed.autoJava && !fixed.usesAutomaticJava(true) && fixed.javaPath == global.javaPath,
+              "R5 指定路径优先并清除独立自动模式");
 
         JavaSettingsOverride ov;
         ov.xmx = 8192;
@@ -301,6 +314,7 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         JavaSettingsOverride ov;
         ov.xmx = 8192;
         ov.autoMemory = false;
+        ov.autoJava = true;
         ov.extraJvmArgs = QStringLiteral("-XX:+PerfDisableSharedMem");
         QString error;
         check(vm.updateVersionMeta(versionId, javaOverrideToJson(ov), &error),
@@ -308,7 +322,7 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
 
         const JavaSettingsOverride back = javaOverrideFromJson(vm.versionMeta(versionId));
         check(back.xmx.has_value() && *back.xmx == 8192 && back.autoMemory.has_value() &&
-                  !*back.autoMemory && back.extraJvmArgs.has_value(),
+                  !*back.autoMemory && back.extraJvmArgs.has_value() && back.autoJava,
               "R6 读回来是写进去的那一份");
         {
             const EffectiveJavaSettings got = resolveJavaSettings(global, back);
@@ -332,6 +346,7 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         {
             const QJsonObject raw = vm.versionMeta(versionId);
             check(!raw.contains(QStringLiteral("xmx")) &&
+                      !raw.contains(QStringLiteral("autoJava")) &&
                       !raw.contains(QStringLiteral("extraJvmArgs")) &&
                       !raw.contains(QStringLiteral("autoMemory")),
                   "R6 「跟随全局」真的把键从文件里删了（不是留一个等于全局的值）",
@@ -350,17 +365,17 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
     {
         const QString jvmKey = VersionManager::jvmArgsField();
 
-        // ① 全部「跟随全局」+ 没有追加参数：六个键都在，值全是 Null（= 让写侧删键）。
+        // ① 全部「跟随全局」+ 没有追加参数：值全是 Null（= 让写侧删键）。
         {
             const QJsonObject fields =
                 javaOverrideMetaFields(JavaSettingsOverride(), QStringList(), jvmKey);
-            check(fields.size() == 7, "R7 七个键一个都不漏（六项 + 追加参数）",
+            check(fields.size() == 8, "R7 八个键一个都不漏（七项 + 追加参数）",
                   QString::number(fields.size()));
             bool allNull = true;
             for (const QString &key : fields.keys()) {
                 allNull = allNull && fields.value(key).isNull();
             }
-            check(allNull, "R7 一项都没覆盖时七个键全是 Null（写侧照它删键）",
+            check(allNull, "R7 一项都没覆盖时八个键全是 Null（写侧照它删键）",
                   QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact)));
         }
 

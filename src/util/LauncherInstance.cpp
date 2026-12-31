@@ -16,6 +16,7 @@
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QSet>
+#include <QThread>
 #include <QTimer>
 
 #ifdef Q_OS_WIN
@@ -132,14 +133,7 @@ bool listen(const QStringList &roots, std::function<void(const QString &file)> o
         auto *server = new QLocalServer(app);
         server->setSocketOptions(QLocalServer::UserAccessOption);
         server->setMaxPendingConnections(kMaxPendingConnections);
-        if (!server->listen(name)) {
-            qWarning() << "[WTFML] instance channel not listening:" << name << server->errorString();
-            delete server;
-            continue;
-        }
-        listeningEndpoints().insert(name);
-        any = true;
-        QObject::connect(server, &QLocalServer::newConnection, server, [server, onShow] {
+        const auto acceptClients = [server, onShow] {
             while (QLocalSocket *socket = server->nextPendingConnection()) {
                 socket->setReadBufferSize(kFrameMaxBytes);
                 QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
@@ -176,13 +170,28 @@ bool listen(const QStringList &roots, std::function<void(const QString &file)> o
                 // 帧可能已经在我们接上之前就到了：接完立刻收一次。
                 if (socket->bytesAvailable() > 0) consume();
             }
-        });
+        };
+        QObject::connect(server, &QLocalServer::newConnection, server, acceptClients);
+        if (!server->listen(name)) {
+            qWarning() << "[WTFML] instance channel not listening:" << name << server->errorString();
+            delete server;
+            continue;
+        }
+        listeningEndpoints().insert(name);
+        any = true;
+        if (server->hasPendingConnections()) acceptClients();
     }
     return any;
 }
 
-bool requestShow(const QString &root, const QString &file, int timeoutMs, int attempts) {
+bool requestShow(const QString &root, const QString &file, qint64 ownerPid, int timeoutMs, int attempts) {
     if (root.trimmed().isEmpty()) return false;
+#ifdef Q_OS_WIN
+    // 用户启动的新进程可以把前台权限交给原本持锁的进程。
+    if (ownerPid > 0) AllowSetForegroundWindow(static_cast<DWORD>(ownerPid));
+#else
+    Q_UNUSED(ownerPid);
+#endif
     const QString name = endpointFor(root);
     const QByteArray frame = showFrame(file);
     if (frame.size() > kFrameMaxBytes) return false;
@@ -191,7 +200,10 @@ bool requestShow(const QString &root, const QString &file, int timeoutMs, int at
         QLocalSocket socket;
         socket.setReadBufferSize(kFrameMaxBytes);
         socket.connectToServer(name);
-        if (!socket.waitForConnected(timeoutMs)) continue;
+        if (!socket.waitForConnected(timeoutMs)) {
+            if (attempt + 1 < rounds) QThread::msleep(100);
+            continue;
+        }
         if (socket.write(frame) != frame.size() ||
             (socket.bytesToWrite() > 0 && !socket.waitForBytesWritten(timeoutMs) && socket.bytesToWrite() > 0)) {
             socket.abort();

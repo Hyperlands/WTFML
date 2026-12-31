@@ -229,11 +229,12 @@ int ServerSettingsController::worldBackupCount(const QString &serverId) const {
 }
 
 qint64 ServerSettingsController::directoryBytes(const QString &dirPath) {
-    if (!QFileInfo(dirPath).isDir()) {
+    const QFileInfo root(dirPath);
+    if (dirPath.isEmpty() || !root.isDir() || root.isSymLink() || root.isJunction()) {
         return 0;
     }
     qint64 total = 0;
-    QDirIterator it(dirPath, QDir::Files | QDir::NoDotAndDotDot,
+    QDirIterator it(dirPath, QDir::Files | QDir::NoDotAndDotDot | QDir::NoSymLinks,
                     QDirIterator::Subdirectories);
     while (it.hasNext()) {
         it.next();
@@ -243,8 +244,9 @@ qint64 ServerSettingsController::directoryBytes(const QString &dirPath) {
 }
 
 ServerCheck::Facts ServerSettingsController::checkFacts(
-    const QString &serverId, ServerPortCheck::State portState) const {
+    const QString &serverId, ServerPortCheck::State portState, QString *deferredWorldDir) const {
     ServerCheck::Facts facts;
+    if (deferredWorldDir) deferredWorldDir->clear();
     if (serverId.isEmpty()) {
         return facts;
     }
@@ -270,7 +272,10 @@ ServerCheck::Facts ServerSettingsController::checkFacts(
     facts.worldName = worldName(serverId);
     const QString dir = worldDir(serverId);
     facts.worldExists = !dir.isEmpty() && QFileInfo(dir).isDir();
-    facts.worldBytes = facts.worldExists ? directoryBytes(dir) : 0;
+    if (facts.worldExists) {
+        if (deferredWorldDir) *deferredWorldDir = dir;
+        else facts.worldBytes = directoryBytes(dir);
+    }
     facts.modCount = ServerWorkspaceController::countEnabledMods(entry.dirPath);
     facts.worldBackupCount = worldBackupCount(serverId);
     facts.valueProblems = ServerPropertiesForm::problemsIn(properties);

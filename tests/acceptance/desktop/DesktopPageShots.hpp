@@ -1,29 +1,35 @@
 #pragma once
 // 页面对照截图（--page-shots）：设置、活动中心、任务详情三态、账号与外观、游戏日志、对话框。
 // 和 DesktopDesignShots 一样只截图：任务是写进活动中心的夹具，日志是灌进窗口的假文本，不启动游戏。
-#include "ActivityPopover.hpp"
 #include "AgentPage.hpp"
 #include "DesktopDesignShots.hpp"
+#include "DesktopLaunchCardShots.hpp"
 #include "AccountSkinDialog.hpp"
 #include "AgentSettingsPage.hpp"
 #include "GameLogWindow.hpp"
+#include "GlassPopover.hpp"
 #include "InlineMessage.hpp"
 #include "InstanceFilesPage.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "JavaMismatchDialog.hpp"
+#include "MultiplayerSettingsPage.hpp"
 #include "OverlayHost.hpp"
 #include "Popups.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "SkinModel.hpp"
+#include "ToolboxPage.hpp"
 #include "util/AppPaths.hpp"
 #include "WorldSettingsPage.hpp"
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QAction>
 #include <QCursor>
+#include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QHelpEvent>
 #include <QMouseEvent>
@@ -32,6 +38,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QPushButton>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
@@ -104,6 +111,7 @@ struct Shot {
     std::function<QWidget *(MainWindow &, const Fixture &)> setup;
     bool popups = false;  // 弹出菜单是独立窗口，grab() 不含它：true 时把可见的 QMenu 合成进图
     QSize size = {1280, 800};
+    int grabAt = 1000;  // 摆好多久之后截（毫秒）；要录一段的样张给长一点
 };
 
 /// 夹具用的演示皮肤：整张铺衣服色，头正面 8×8 在 (8,8) 画肤色、头发、眼睛，足够认出头像和立绘。
@@ -309,6 +317,7 @@ inline void openModsPage(MainWindow &w) {
     for (const QString &name : {QStringLiteral("[钠] sodium-fabric-0.8.12+mc1.21.11.jar"),
                                  QStringLiteral("[实体纹理特性] entity texture features 1.21.11-fabric-7.1.jar"),
                                  QStringLiteral("[实体模型特性] entity model features-3.2.4-1.21.11-fabric-with-a-very-long-name-to-force-elision.jar")}) {
+        QFile::remove(mods + name + QStringLiteral(".disabled"));  // 上一张点过开关的留下的：同名两份会让下一次改名失败
         QFile file(mods + name);
         if (!file.exists() && file.open(QIODevice::WriteOnly)) file.write("stub");
     }
@@ -404,6 +413,173 @@ inline QWidget *rowEndHover(MainWindow &w, int which) {
         QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(viewport->mapToGlobal(at)), Qt::NoButton,
                          Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(viewport, &move);
+    });
+    return &w;
+}
+
+/// 折叠卡片和设置分组对照：滚到页底，两种卡片同屏。@p which：launch / about / look / instance / agent / net / world / toolbox。
+inline QWidget *foldCards(MainWindow &w, const QString &which) {
+    w.ui()->overlay()->evict();
+    QWidget *scope = &w;
+    if (which == QLatin1String("launch")) settings(w, 0);
+    else if (which == QLatin1String("about")) settings(w, 3);
+    else if (which == QLatin1String("look")) settings(w, 1);
+    else if (which == QLatin1String("agent")) agentApi(w, 0);
+    else if (which == QLatin1String("world")) worldPage(w, false, false);
+    else if (which == QLatin1String("instance")) {
+        w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+        DesignShots::seedHome(w);
+        QMetaObject::invokeMethod(&w, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
+                                  Q_ARG(QString, InstanceSettingsDialog::launchCategoryKey()));
+    } else if (which == QLatin1String("net")) {
+        w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::multiplayerTabIndex());
+        auto *page = new MultiplayerSettingsPage;
+        page->setAttribute(Qt::WA_DeleteOnClose);
+        w.ui()->overlay()->showPage(page, QStringLiteral("联机设置"), MainWindowUI::multiplayerTabIndex());
+    } else if (which == QLatin1String("toolbox")) {
+        if (auto *open = w.findChild<QAbstractButton *>(MainWindowUI::toolboxButtonName())) open->click();
+        if (auto *cell = w.findChild<QPushButton *>(ToolboxPage::toolCellName(ToolboxPage::Tool::GameSettings))) cell->click();
+    }
+    QTimer::singleShot(650, &w, [scope, which] {
+        for (auto *fold : scope->findChildren<QPushButton *>()) {
+            if (!fold->isVisible() || !fold->property("wtfmlFoldRow").toBool()) continue;
+            // 外观页展开「高级」，露出里面的「细分区域与控件颜色」。
+            if (which == QLatin1String("look") && !fold->isChecked() && fold->objectName() != QLatin1String("themeAdvancedToggle")) fold->click();
+        }
+        for (auto *area : scope->findChildren<QScrollArea *>())
+            if (area->isVisible() && which != QLatin1String("toolbox")) area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
+    });
+    return &w;
+}
+
+/// 主页压在风景上的入口（齿轮、头像、当前实例；@p launching 时是启动卡片上的「取消」）：@p hover 为真时同时摆成悬停。
+inline QWidget *heroHover(MainWindow &w, bool hover, bool launching) {
+    w.ui()->overlay()->evict();
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    DesignShots::seedHome(w);
+    if (launching) {
+        auto *activity = w.findChild<ActivityCenterController *>();
+        const auto task = activity->begin(Tasks::TaskKind::Launch, QStringLiteral("启动 春日生存"), QStringLiteral("spring"),
+                                          LaunchCardShots::launchSteps(1));
+        activity->tasks()->setProgress(task, 312, 1024);
+        QTimer::singleShot(1150, &w, [activity, task] { activity->finish(task, false, QString(), false); });
+    }
+    const auto mark = [&w](bool on) {
+        for (QWidget *one : {w.findChild<QWidget *>(QStringLiteral("homeCurrentEdit")), static_cast<QWidget *>(w.ui()->getAccountSkinButton()),
+                             w.findChild<QWidget *>(MainWindowUI::homeCurrentPickerName()), w.findChild<QWidget *>(QStringLiteral("homeLaunchPill"))}) {
+            if (one == nullptr) continue;
+            one->setAttribute(Qt::WA_UnderMouse, on);
+            one->update();
+        }
+    };
+    QTimer::singleShot(700, &w, [mark, hover] { mark(hover); });
+    QTimer::singleShot(1150, &w, [mark] { mark(false); });
+    return &w;
+}
+
+/// 弹层四边对照：@p which 决定弹哪一种；顶层弹层由 run() 合成进图，并另存一张真屏的 `-real`。
+inline QWidget *popupEdges(MainWindow &w, const QString &which) {
+    w.ui()->overlay()->evict();
+    if (which == QLatin1String("folder")) {
+        w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::instancesTabIndex());
+        QTimer::singleShot(500, &w, [&w] {
+            if (auto *pop = w.findChild<QFrame *>(MainWindowUI::instanceFolderPopupName())) {
+                pop->resize(320, 180);
+                pop->move(w.mapToGlobal(QPoint(420, 260)));
+                pop->show();
+            }
+        });
+        return &w;
+    }
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    DesignShots::seedHome(w);
+    if (which == QLatin1String("task")) {
+        QTimer::singleShot(400, &w, [&w] { w.ui()->getTaskSummaryButton()->click(); });
+    } else if (which == QLatin1String("account")) {
+        QTimer::singleShot(400, &w, [&w] { w.ui()->getAccountSkinButton()->click(); });
+    } else if (which == QLatin1String("switch")) {
+        QTimer::singleShot(400, &w, [&w] {
+            if (auto *picker = w.findChild<QAbstractButton *>(MainWindowUI::homeCurrentPickerName())) picker->click();
+        });
+    } else if (which == QLatin1String("menu")) {
+        QTimer::singleShot(400, &w, [&w] {
+            auto *menu = new QMenu(&w);
+            menu->setAttribute(Qt::WA_DeleteOnClose);
+            for (const char *text : {"打开文件夹", "重命名…", "复制实例", "删除"}) menu->addAction(QString::fromUtf8(text));
+            menu->popup(w.mapToGlobal(QPoint(520, 260)));
+        });
+    } else if (which == QLatin1String("tooltip")) {
+        QTimer::singleShot(400, &w, [&w] {
+            Popups::showTooltip(QStringLiteral("在资源管理器中显示"), w.mapToGlobal(QPoint(520, 260)), &w);
+        });
+    } else {  // search：超过 15 项带搜索框；combo：普通下拉；up：贴着窗口底边，朝上弹
+        QTimer::singleShot(300, &w, [&w, which] {
+            auto *combo = new QComboBox(&w);
+            const int count = which == QLatin1String("combo") ? 5 : 24;
+            for (int i = 0; i < count; ++i) combo->addItem(QStringLiteral("选项 %1").arg(i + 1));
+            combo->setGeometry(520, which == QLatin1String("up") ? w.height() - 60 : 200, 220, 36);
+            combo->show();
+            QTimer::singleShot(150, combo, [combo] { combo->showPopup(); });
+            QTimer::singleShot(1100, combo, [combo] { combo->hidePopup(); combo->deleteLater(); });
+        });
+    }
+    return &w;
+}
+
+/// 开关逐帧：真控件上点一下（关到开），再快速点两下（中途折返），每 16 ms 存一张 4 倍图，文件名带毫秒。
+/// @p which：settings（QCheckBox 开关）/ agent（ToggleSwitch）/ files（文件列表里画出来的）。
+inline QWidget *switchFrames(MainWindow &w, const QString &which, const QString &theme) {
+    w.ui()->overlay()->evict();
+    if (which == QLatin1String("settings")) settings(w, 0);
+    else if (which == QLatin1String("agent")) agentApi(w, 0);
+    else openModsPage(w);
+    QTimer::singleShot(600, &w, [&w, which, theme] {
+        QWidget *target = nullptr;
+        std::function<void()> click;
+        std::function<QRect()> area;
+        if (which == QLatin1String("files")) {
+            InstanceFilesPage *files = nullptr;
+            for (auto *one : w.findChildren<InstanceSettingsDialog *>())
+                if (one->isVisible()) files = one->filesPage(QStringLiteral("mod"));
+            if (files == nullptr || files->list()->count() < 1) return;
+            target = files->list()->viewport();
+            click = [files] { files->clickRowAction(0, InstanceFilesPage::RowAction::Toggle); };
+            area = [files] { return files->rowActionRect(0, InstanceFilesPage::RowAction::Toggle).adjusted(-4, -4, 4, 4); };
+        } else {
+            for (auto *b : w.findChildren<QAbstractButton *>())
+                if (b->isVisible() && b->isEnabled() && b->size() == QSize(40, 22) && target == nullptr) target = b;
+            if (target == nullptr) return;
+            click = [target] { static_cast<QAbstractButton *>(target)->click(); };
+            area = [target] { return target->rect(); };
+            static_cast<QAbstractButton *>(target)->setChecked(false);
+            target->grab();  // 摆好的初值先画一遍，和真机上点之前一样
+        }
+        const QString dir = qEnvironmentVariable("WTFML_SHOT_FRAMES") + QLatin1Char('/') + which + QLatin1Char('-') + theme;
+        QDir().mkpath(dir);
+        const auto record = [&](const QString &prefix, int ms, int secondClickAt) {
+            QElapsedTimer clock;
+            click();
+            clock.start();  // 文件列表点一下要先改名、重列，从那之后算
+            bool again = secondClickAt >= 0;
+            while (clock.elapsed() < ms) {
+                if (again && clock.elapsed() >= secondClickAt) { again = false; click(); }
+                const QRect box = area();
+                QPixmap shot(box.size() * 4);
+                shot.setDevicePixelRatio(4);
+                shot.fill(Theme::tokens().page);
+                const int at = int(clock.elapsed());
+                target->render(&shot, QPoint(), QRegion(box), QWidget::DrawChildren);
+                shot.save(QStringLiteral("%1/%2-%3.png").arg(dir, prefix).arg(at, 4, 10, QLatin1Char('0')));
+                QEventLoop loop;
+                QTimer::singleShot(8, &loop, &QEventLoop::quit);
+                loop.exec();
+            }
+        };
+        const bool was = Anim::enabled();
+        Anim::setEnabled(true);
+        record(QStringLiteral("a"), 340, -1);   // 关 → 开（文件列表第一行是开 → 关）
+        record(QStringLiteral("b"), 420, 110);  // 途中再点一下，折返
+        Anim::setEnabled(was);
     });
     return &w;
 }
@@ -560,6 +736,26 @@ inline QList<Shot> shots() {
         list.append({QString::fromLatin1(name) + ".png", "dark",
                      [which](MainWindow &w, const Fixture &) { return rowEndHover(w, which); }});
     }
+    for (const QString theme : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")})
+        for (const bool launching : {false, true})
+            for (const bool hover : {false, true})
+                list.append({QStringLiteral("polish-%1-%2-").arg(launching ? QStringLiteral("cancel") : QStringLiteral("hero"),
+                                                                 hover ? QStringLiteral("hover") : QStringLiteral("none")) + theme + ".png", theme,
+                             [hover, launching](MainWindow &w, const Fixture &) { return heroHover(w, hover, launching); }});
+    // 折叠卡片、弹层四边、开关逐帧（#154）：深浅两套主题。
+    for (const QString theme : {QStringLiteral("dark"), QStringLiteral("emerald")}) {
+        for (const char *which : {"launch", "about", "look", "instance", "agent", "net", "world", "toolbox"})
+            list.append({QStringLiteral("polish-fold-%1-").arg(QLatin1String(which)) + theme + ".png", theme,
+                         [which](MainWindow &w, const Fixture &) { return foldCards(w, QLatin1String(which)); }});
+        for (const char *which : {"task", "account", "switch", "menu", "tooltip", "search", "combo", "up", "folder"})
+            list.append({QStringLiteral("polish-popup-%1-").arg(QLatin1String(which)) + theme + ".png", theme,
+                         [which](MainWindow &w, const Fixture &) { return popupEdges(w, QLatin1String(which)); }, true});
+        if (qEnvironmentVariableIsSet("WTFML_SHOT_FRAMES"))
+            for (const char *which : {"settings", "agent", "files"})
+                list.append({QStringLiteral("polish-frames-%1-").arg(QLatin1String(which)) + theme + ".png", theme,
+                             [which, theme](MainWindow &w, const Fixture &) { return switchFrames(w, QLatin1String(which), theme); },
+                             false, {1280, 800}, 2200});
+    }
     return list;
 }
 
@@ -592,15 +788,20 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         window.resize(shot.size);
         QPointer<QWidget> target = shot.setup(window, fixture);
         QTimer::singleShot(300, &window, [&window, size = shot.size]() { window.resize(size); });
-        QTimer::singleShot(1000, &window, [&window, root, shot, target]() {
+        QTimer::singleShot(shot.grabAt, &window, [&window, root, shot, target]() {
             QImage image = target ? target->grab().toImage() : QImage();
             if (shot.popups && !image.isNull()) {
                 QPainter painter(&image);
                 for (QWidget *top : QApplication::topLevelWidgets()) {
                     if (top == nullptr || !top->isVisible()) continue;
-                    const bool isMenu = qobject_cast<QMenu *>(top) != nullptr ||
-                                        top->objectName() == QLatin1String("agentPermissionMenu");
-                    if (isMenu) painter.drawPixmap(target->mapFromGlobal(top->pos()), top->grab());
+                    if (top->windowType() != Qt::Popup) continue;
+                    painter.drawPixmap(target->mapFromGlobal(top->pos()), top->grab());
+                    // 真屏那一张只截弹层外扩 12px：看得到系统边框、透明底这些 grab() 拍不到的残留。
+                    if (shot.file.startsWith(QLatin1String("polish-")) && QGuiApplication::platformName() == QLatin1String("windows")) {
+                        const QRect box = top->geometry().adjusted(-12, -12, 12, 12);
+                        top->screen()->grabWindow(0, box.x() - top->screen()->geometry().x(), box.y() - top->screen()->geometry().y(),
+                                                  box.width(), box.height()).save(root + QLatin1Char('/') + QString(shot.file).replace(QLatin1String(".png"), QLatin1String("-real.png")));
+                    }
                 }
                 // 悬停提示也是独立的顶层窗口：按它的几何找出来合成进图。
                 if (Popups::tooltipVisible())
@@ -611,7 +812,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             const bool saved = !image.isNull() && image.save(root + QLatin1Char('/') + shot.file);
             report.append(QJsonObject{{"file", shot.file}, {"saved", saved}});
             if (target && target != &window) target->close();
-            if (auto *pop = window.findChild<QFrame *>(ActivityPopover::objectNameValue())) pop->close();
+            GlassPopover::closeAllIn(&window);  // 任务中心、账号、实例切换
             window.ui()->overlay()->evict();
             if (auto *popup = QApplication::activePopupWidget()) popup->close();
             QTimer::singleShot(200, &window, [&window]() {

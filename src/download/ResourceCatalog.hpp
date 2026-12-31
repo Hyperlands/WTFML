@@ -576,6 +576,8 @@ struct VersionEntry {
     /// 界面上默认要下的那个文件（`primary` 那条；一个都没有时回第一条；空清单回 nullptr）。
     const FileEntry *primaryFile() const;
     bool dependencyMetadataKnown = false; // Missing data is not an empty dependency list.
+    /// Modrinth 版本的 environment；CurseForge 的 client / server 标签只证明该端受支持。
+    QString environment;
 
     /// 这一版挂着的服务端包（只有 CurseForge 的整合包有；其余恒空，见 ServerPack）。
     ServerPack serverPack;

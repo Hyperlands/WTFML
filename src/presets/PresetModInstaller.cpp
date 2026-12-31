@@ -837,16 +837,24 @@ void PresetModInstaller::commit() {
     }
     QDir mods(QDir(m_root).filePath(QStringLiteral("mods")));
     if (!QDir().mkpath(mods.path())) { finish(tr("无法创建模组目录。")); return; }
-    QHash<QString, QString> names;
+    QHash<QString, int> firstRowByName;
     for (int i = 0; i < rows.size(); ++i) {
-        const auto &row = rows[i];
+        const auto &row = rows.at(i);
         if (skipOptional.contains(row.key)) continue;
         const QString name = row.file.filename.toCaseFolded();
-        if (names.contains(name) && names.value(name) != row.file.sha1.toLower()) {
-            addStageFailure(row, tr("多个模组使用相同文件名但内容不同，未写入。"));
-            finish(tr("多个模组使用相同文件名但内容不同，未写入：%1").arg(row.file.filename)); return;
+        if (firstRowByName.contains(name)) {
+            const auto &first = rows.at(firstRowByName.value(name));
+            if (first.file.sha1.toLower() != row.file.sha1.toLower()) {
+                const QString detail =
+                    tr("文件名「%1」与「%2」（%3）冲突且内容不同，未写入。")
+                        .arg(row.file.filename, first.title, first.key);
+                addStageFailure(row, detail);
+                finish(detail);
+                return;
+            }
+        } else {
+            firstRowByName.insert(name, i);
         }
-        names.insert(name, row.file.sha1.toLower());
         const auto target = mods.filePath(row.file.filename);
         if (QFileInfo(target).isSymLink() ||
             (QFileInfo::exists(target) && !verifyDownloadedFile(target, row.file.size, row.file.sha1).ok)) {

@@ -41,13 +41,13 @@ int UiInstanceOverridesChecks() {
         // `override()`），别用 QSignalBlocker 盖掉。
         const auto setChoice = [&choiceCombo](const Dlg &d, const QString &field, bool custom) {
             if (auto *combo = choiceCombo(d, field)) {
-                combo->setCurrentIndex(custom ? Dlg::choiceCustomIndex()
+                combo->setCurrentIndex(custom ? combo->findText(Dlg::customText())
                                               : Dlg::choiceFollowIndex());
             }
         };
         const auto isCustom = [&choiceCombo](const Dlg &d, const QString &field) {
             const auto *combo = choiceCombo(d, field);
-            return combo != nullptr && combo->currentIndex() == Dlg::choiceCustomIndex();
+            return combo != nullptr && combo->currentText() == Dlg::customText();
         };
         const auto isFollow = [&choiceCombo](const Dlg &d, const QString &field) {
             const auto *combo = choiceCombo(d, field);
@@ -1197,10 +1197,10 @@ int UiInstanceOverridesChecks() {
             QStringList wrong;
             for (const QString &field : fields) {
                 const auto *combo = choiceCombo(dialog, field);
-                const bool ok =
-                    combo != nullptr && combo->count() == 2 &&
+                const bool java = field == Dlg::javaPathField();
+                const bool ok = combo != nullptr && (java ? combo->count() >= 3 : combo->count() == 2) &&
                     choiceText(dialog, field, Dlg::choiceFollowIndex()) == Dlg::followText() &&
-                    choiceText(dialog, field, Dlg::choiceCustomIndex()) == Dlg::customText();
+                    combo->itemText(combo->count() - 1) == Dlg::customText();
                 allChoices = allChoices && ok;
                 allRows = allRows &&
                           dialog.findChild<QWidget *>(Dlg::choiceRowName(field)) != nullptr;
@@ -1209,8 +1209,7 @@ int UiInstanceOverridesChecks() {
                 }
             }
             check(allChoices,
-                  "★★ U1 七项「跟随全局 / 自定义」各是一个**两项的下拉框**（下标 0「跟随全局」、"
-                  "下标 1「自定义」，文字就是那两句产品文案）",
+                  "★★ U1 各项均支持跟随全局与自定义，Java 另有自动与版本选择",
                   wrong.isEmpty() ? QStringLiteral("七项都是")
                                   : wrong.join(QStringLiteral(" / ")));
             const QList<QRadioButton *> leftoverRadios = dialog.findChildren<QRadioButton *>();
@@ -1219,9 +1218,8 @@ int UiInstanceOverridesChecks() {
                   QStringLiteral("还剩 %1 颗").arg(leftoverRadios.size()));
             check(allRows,
                   "★★ U1 那七项「档位那一格」的 objectName 没变（choiceRowName() 照样找得回来）");
-            check(choiceText(dialog, Dlg::javaPathField(), Dlg::choiceCustomIndex()) ==
-                      Dlg::customText(),
-                  "U1 下拉框里那两句就是约定的产品文案（「跟随全局」那句在别的行要写清当前值）");
+            check(choiceText(dialog, Dlg::javaPathField(), 1) == Dlg::tr("自动选择"),
+                  "U1 Java 列表提供独立自动选择");
             check(lineEditOf(dialog, Dlg::javaPathEditName()) != nullptr &&
                       lineEditOf(dialog, Dlg::extraJvmArgsEditName()) != nullptr &&
                       dialog.findChild<QSpinBox *>(Dlg::memoryMaxSpinName()) != nullptr &&
@@ -1317,7 +1315,7 @@ int UiInstanceOverridesChecks() {
             // 开场断言，写全了才不会被以后新加一项悄悄蒙过去。
             {
                 const Dlg::Override fresh = dialog.override();
-                check(!fresh.javaPath.has_value() && !fresh.xmx.has_value() &&
+                check(!fresh.autoJava && !fresh.javaPath.has_value() && !fresh.xmx.has_value() &&
                           !fresh.xms.has_value() && !fresh.autoMemory.has_value() &&
                           !fresh.extraJvmArgs.has_value() && !fresh.launchWrapper.has_value(),
                       "U2 全新对话框六项一项覆盖都没有（默认全跟随）");

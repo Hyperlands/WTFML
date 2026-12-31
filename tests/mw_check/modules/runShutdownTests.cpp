@@ -9,9 +9,11 @@
 #include "controllers/GameAskController.hpp"
 #include "controllers/GameSessionController.hpp"
 #include "controllers/ResourcePageController.hpp"
+#include "controllers/ServerWorkspaceController.hpp"
 #include "launcher/QuickPlay.hpp"
 #include "manage/LaunchHistory.hpp"
 #include "util/LauncherInstance.hpp"
+#include <QAction>
 #include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
@@ -29,7 +31,7 @@ public:
 
 protected:
     void run() override {
-        *m_answered = LauncherInstance::requestShow(m_root, m_file, 2000, 1);
+        *m_answered = LauncherInstance::requestShow(m_root, m_file, 0, 2000, 1);
         m_finished->store(true);
     }
 
@@ -177,8 +179,18 @@ void runShutdownTests() {
         QApplication::processEvents();
         auto *manager = window.findChild<LauncherManager *>();
         auto *sessions = window.findChild<GameSessionController *>();
-        check(manager && sessions, "T43.2b 前提：主窗口接入了启动与日志控制器");
-        if (manager && sessions) {
+        auto *workspace = window.findChild<ServerWorkspaceController *>();
+        auto *runLabel = window.findChild<QLabel *>(MainWindowUI::runStateLabelName());
+        check(manager && sessions && workspace && runLabel, "T43.2b 前提：主窗口接入了启动、日志与服务端控制器");
+        if (manager && sessions && workspace && runLabel) {
+            const QString serverId = QStringLiteral("live-log-server");
+            const QString serverDir = AppPaths::serverDir(serverId);
+            check(QDir().mkpath(serverDir), "T43.2b 创建托管服务端目录");
+            auto *server = workspace->ensureProcess(serverId);
+            server->startManaged(serverId, serverDir, QCoreApplication::applicationFilePath(),
+                                 {QStringLiteral("--fake-server"), QStringLiteral("normal")}, 4000);
+            check(pumpUntil([server] { return server->status() == ServerModel::Status::Running; }, 8000),
+                  "T43.2b 前提：托管服务端正在运行");
             EffectiveJavaSettings holderSettings;
             holderSettings.javaPath = QCoreApplication::applicationFilePath();
             const int session = manager->startGame(
@@ -226,14 +238,25 @@ void runShutdownTests() {
                   }, 5000),
                   "T43.2b 主窗口关闭后，同一日志窗口收到游戏的新 stdout 和 stderr");
 
-            // 第二份启动器进程把界面叫回来（转交）：窗口重新可见、旗子复位。
-            window.showFromAnotherInstance(QString());
-            QApplication::processEvents();
+            // 从独立日志窗返回后，仍在运行的托管服务端重新进入计数。
+            QAction *openLauncher = log ? log->openLauncherAction() : nullptr;
+            check(openLauncher && openLauncher->isVisible(), "T43.2b 实时日志提供返回完整界面的操作");
+            if (openLauncher) openLauncher->trigger();
             check(window.isVisible() && !sessions->isKeepingLiveLogs() && window.trayIcon() != nullptr,
-                  "T43.2b 另一份进程把界面叫回来：主窗重新可见，「保留实时日志」复位",
+                  "T43.2b 从日志窗叫回主窗口，「保留实时日志」复位",
                   QStringLiteral("windowVisible=%1 keeping=%2")
                       .arg(window.isVisible())
                       .arg(sessions->isKeepingLiveLogs()));
+            check(pumpUntil([server, runLabel] {
+                      return server->status() == ServerModel::Status::Running &&
+                             runLabel->text() == MainWindowUI::runStateRunningCountText(2);
+                  }, 8000), "T43.2b 重开的主窗口将游戏和仍在运行的服务端一并计数");
+            check(server->requestStop(), "T43.2b 恢复连接后仍可正常停止服务端");
+            check(pumpUntil([server, runLabel] {
+                      return !server->isRunning() &&
+                             runLabel->text() == MainWindowUI::runStateRunningCountText(1);
+                  }, 8000), "T43.2b 服务端停止后进程数立即减为一");
+            if (server->isRunning()) server->forceKill();
 
             // 叫回来之后再关一次（这回另开一扇文件查看器）：不再实时的那几扇跟着主窗一起收掉。
             const QString viewerPath = AppPaths::versionDir(idV) + QStringLiteral("/viewer.log");
@@ -292,7 +315,7 @@ void runShutdownTests() {
         check(!LauncherInstance::requestShow(
                   QDir::temp().filePath(QStringLiteral("wtfml-instance-channel-none-%1")
                                             .arg(QCoreApplication::applicationPid())),
-                  QString(), 200, 1),
+                  QString(), 0, 200, 1),
               "T43.2c 没有通道时转交失败（照旧走拒开提示）");
     }
 

@@ -439,6 +439,24 @@ public:
         if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
     }
+    /// `upgrade.preflight` 原地升级入口：不要求目标已存在本地实例，直接按目标游戏版本与加载器预检。
+    virtual bool upgradePreflightTarget(const QString &instanceId, const QString &gameVersion,
+                                        const QString &loader, const QString &loaderVersion,
+                                        const UpgradePreflightCompletion &done, QString *problem,
+                                        QString *errorCode = nullptr) {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(gameVersion);
+        Q_UNUSED(loader);
+        Q_UNUSED(loaderVersion);
+        Q_UNUSED(done);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHost", "原地升级预检尚未就绪。");
+        }
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
+        return false;
+    }
+    /// 取消仍在飞的 `upgrade.preflight` 任务，置位取消标记并丢弃晚到结果。
+    virtual void cancelUpgradePreflights() {}
     /// 只打开已有入口，不执行写操作（§9.4 `launcher.openPage`）。
     virtual bool openPage(const QString &page, const QString &instanceId, QString *problem) = 0;
 };

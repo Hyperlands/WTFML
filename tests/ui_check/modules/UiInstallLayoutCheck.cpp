@@ -9,6 +9,7 @@
 #include "MemorySlider.hpp"
 #include "WheelFocusFilter.hpp"
 #include "WorldSettingsPage.hpp"
+#include <QComboBox>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -795,20 +796,33 @@ int UiInstallLayoutCheck(QApplication &app) {
             auto *slider = dynamic_cast<MemorySlider *>(
                 page.findChild<QSlider *>(QStringLiteral("serverSettingsMemorySlider")));
             auto *input = page.findChild<QSpinBox *>(QStringLiteral("serverSettingsMemory"));
-            expect(slider && input && slider->maximumMb() == 8192 && page.launchSettings().memoryMb == 1789,
+            auto *mode = page.findChild<QComboBox *>(QStringLiteral("serverMemoryMode"));
+            expect(slider && input && mode && mode->currentIndex() == 2 && slider->maximumMb() == 8192
+                       && input->value() == 1789 && page.launchSettings().memoryMb == 1789,
                    "server memory slider uses the client cap and keeps exact saved values");
-            if (slider && input) {
+            if (slider && input && mode) {
                 slider->setValueMb(4096);
                 expect(input->value() == 4096 && page.launchSettings().memoryMb == 4096,
                        "server memory slider edits the persisted numeric value");
-                input->setValue(0);
-                expect(slider->valueMb() == 0 && page.launchSettings().memoryMb == 0,
-                       "server memory zero still follows global settings");
+                mode->setCurrentIndex(0);
+                expect(!slider->isEnabled() && !input->isEnabled() && page.launchSettings().memoryMb == 0
+                           && !page.launchSettings().autoMemory,
+                       "following global server memory clears the override and disables manual controls");
+                mode->setCurrentIndex(1);
+                expect(!slider->isEnabled() && !input->isEnabled() && page.launchSettings().memoryMb == 0
+                           && page.launchSettings().autoMemory,
+                       "automatic server memory is distinct from following global settings");
+                mode->setCurrentIndex(2);
+                expect(slider->isEnabled() && input->isEnabled() && page.launchSettings().memoryMb == 4096
+                           && !page.launchSettings().autoMemory,
+                       "returning to manual server memory keeps the previous value");
                 page.setLaunchSettings({{}, 12288, {}});
-                expect(slider->maximumMb() == 12288 && page.launchSettings().memoryMb == 12288,
-                       "server memory settings preserve existing values above the local cap");
+                expect(slider->maximumMb() == 8192 && slider->valueMb() == 8192 && input->value() == 12288
+                           && page.launchSettings().memoryMb == 12288,
+                       "server memory preserves a saved value above the local cap without extending the slider");
                 page.setEditable(false, {});
-                expect(!slider->isEnabled() && !input->isEnabled(), "running server disables both memory controls");
+                expect(!mode->isEnabled() && !slider->isEnabled() && !input->isEnabled(),
+                       "running server disables the memory mode and both manual controls");
             }
         }
         {

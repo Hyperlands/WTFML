@@ -882,7 +882,7 @@ void LaunchController::start(const QString &requestedId) {
     // 不这么判的话，用户给某个实例钉死的 Java 会在下一次启动时被"按版本要求自动挑"
     // 悄悄换掉，而那一项覆盖也就白设了。
     const bool instanceOwnsJavaPath = override.javaPath.has_value();
-    bool allowAutoSelect = m_owner->m_javaSettings->autoSelectJava() && !instanceOwnsJavaPath;
+    bool allowAutoSelect = override.usesAutomaticJava(m_owner->m_javaSettings->autoSelectJava());
 
     // 「问」和「做」分开：这一段只负责拿到用户的答案，值、meta、全局设置一概不动 ——
     // 那些由下面按答案各走各的。问在合成值之后、挑 Java 之前。
@@ -1007,7 +1007,7 @@ void LaunchController::start(const QString &requestedId) {
     //
     // 剩下的就只有全局档：自动挑中的路径写回全局配置
     // （adoptJavaPath() 里那句"值没变就不写盘"也守着同一条）。
-    if (!instanceOwnsJavaPath) {
+    if (!instanceOwnsJavaPath && !override.autoJava) {
         m_owner->m_javaSettings->adoptJavaPath(javaSettings.javaPath);
         if (answer == MainWindow::JavaMismatchAnswer::UseMatchingJava) {
             m_owner->appendLog(LaunchController::tr("已把全局 Java 换成 %1").arg(javaSettings.javaPath));

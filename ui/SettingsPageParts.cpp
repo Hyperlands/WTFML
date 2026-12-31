@@ -40,7 +40,7 @@ using namespace MainWindowPageLayout;
 namespace SettingsParts {
 namespace {
 
-constexpr int kRadiusGroup = 14;  // --r-pop：分组首尾行的外圆角
+constexpr int kRadiusGroup = Theme::groupRadius();  // --r-pop：分组首尾行的外圆角
 constexpr int kRadiusInner = 0;   // 行与行之间不留缝也不切角：分组淡底连成一块
 
 QFont uiFont(int pixel, QFont::Weight weight = QFont::Normal) {
@@ -613,14 +613,8 @@ ExpandSection::ExpandSection(const QString &title, QWidget *parent) : QWidget(pa
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     auto *header = Theme::makeFoldRow(this, title);
-    // 「高级」这一行单独做成卡片：透明折叠行在长设置页里太像普通正文，用户找不到入口。
+    // 单独做成一张卡片：透明折叠行在长设置页里太像普通正文，用户找不到入口。
     Theme::markFoldCard(header);
-    // 标题字号与字重与同页设置行标题（SettingsRow::m_label：14px Normal）保持一致。
-    header->setFont(uiFont(Theme::textSize(Theme::TextRole::Body)));
-    // QSS 的高度不含卡片边框，应用级卡片规则是 42；这一行沿用原有高度（靠左由应用级规则管）。
-    header->setStyleSheet(QStringLiteral(
-        "QPushButton[wtfmlFoldRow=\"true\"] { min-height: 44px; max-height: 44px; }"));
-    header->setFixedHeight(44);
     m_header = header;
     layout->addWidget(header);
     m_body = new QWidget(this);

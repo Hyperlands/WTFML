@@ -59,6 +59,7 @@
 
 #include "download/ServerInstall.hpp"
 #include "server/ServerModel.hpp"
+#include "server/ServerStartScript.hpp"
 
 namespace ServerRun {
 
@@ -84,6 +85,14 @@ inline QStringList launchArguments(const ServerInstall::Plan &plan, int memoryMb
         jvmArgs.append(QStringLiteral("-Xmx%1m").arg(memoryMb));
     }
     jvmArgs.append(extraJvmArgs);
+    const qint64 customMax = ServerStartScript::detail::heapBytesOf(extraJvmArgs, QLatin1String("-Xmx"));
+    const qint64 customMin = ServerStartScript::detail::heapBytesOf(extraJvmArgs, QLatin1String("-Xms"));
+    const qint64 maximum = customMax > 0 ? customMax :
+        (memoryMb > 0 ? qint64(memoryMb) * 1024 * 1024 : plan.maximumHeapBytes);
+    const qint64 initial = customMin > 0 ? customMin : plan.initialHeapBytes;
+    if (maximum > 0 && initial > maximum) {
+        jvmArgs.append(QStringLiteral("-Xms%1").arg(maximum));
+    }
 
     // 插到计划说的那一位（见文件头那段：Forge / NeoForge 必须夹在两张参数文件中间）。
     const int at = qBound(0, plan.launchJvmArgsIndex, plan.launchTokens.size());

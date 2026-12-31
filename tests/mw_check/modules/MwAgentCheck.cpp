@@ -13,6 +13,7 @@
 #include "AgentPage.hpp"
 #include "AgentToolCard.hpp"
 #include "AgentSettingsPage.hpp"
+#include "AgentWebSearchPage.hpp"
 #include "HudWindow.hpp"
 #include <QRegularExpression>
 #include "OverlayHost.hpp"
@@ -30,6 +31,7 @@
 #include "agent/AgentSecretStore.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentWebTools.hpp"
+#include "ToggleSwitch.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/AgentWebCard.hpp"
 #include "controllers/BackupController.hpp"
@@ -64,6 +66,7 @@
 #include <QComboBox>
 #include <QHostAddress>
 #include <QImage>
+#include <QKeyEvent>
 #include <QTcpSocket>
 #include <QTcpServer>
 #include <QLabel>
@@ -879,11 +882,12 @@ int MwAgentChecks(QApplication &app) {
                   fetchResult.summary ==
                       QStringLiteral("此网址不是搜索结果，也未在对话中出现，未读取。"),
               "真窗口：自动审批档下没出现过的网址不问也不读", fetchResult.summary);
-        // 设置页「搜索服务」的数据来源：第一项是自动，不需要密钥。
-        const auto services = AgentController::webSearchServices();
-        check(services.size() > 3 && services.constFirst().id == QStringLiteral("auto") &&
-                  !services.constFirst().keyRequired,
-              "真窗口：搜索服务清单以自动开头", QString::number(services.size()));
+        // 「搜索服务」页的数据来源：各家齐全，SearXNG 用地址、没有密钥。
+        const auto services = controller->webSearchServices();
+        check(services.size() > 3 && services.constFirst().id == QStringLiteral("exa") &&
+                  !services.constFirst().required && services.constLast().id == QStringLiteral("searxng") &&
+                  services.constLast().keyUrl.isEmpty() && services.constLast().required,
+              "真窗口：搜索服务清单齐全，标明哪些要先配置", QString::number(services.size()));
         controller->compositeEngine()->cancelPending();
     }
 
@@ -1050,7 +1054,7 @@ int MwAgentChecks(QApplication &app) {
                 socket->disconnectFromHost();
             });
         });
-        AgentSettings::setWebSearchProvider(QStringLiteral("searxng"));
+        AgentSettings::setWebSearchServices({QStringLiteral("searxng")});
         AgentSettings::setWebSearchEndpoint(QStringLiteral("http://127.0.0.1:%1").arg(searx.serverPort()));
         emit page->newSessionRequested();
         QCoreApplication::processEvents();
@@ -1174,8 +1178,8 @@ int MwAgentChecks(QApplication &app) {
                 }
                 void abortAll() override {}
             } transport;
-            const QString previousService = AgentSettings::webSearchProvider();
-            AgentSettings::setWebSearchProvider(QStringLiteral("auto"));
+            const QStringList previousServices = AgentSettings::webSearchServices();
+            AgentSettings::setWebSearchServices(AgentWebSearch::defaultServices());
             AgentToolContext context;
             context.sessionId = QStringLiteral("web-auto");
             context.permissionMode = AgentPermissionMode::Auto;
@@ -1190,7 +1194,7 @@ int MwAgentChecks(QApplication &app) {
                                                  {QStringLiteral("https://seen.example/farm"),
                                                   QStringLiteral("https://files.example.org/collect?player=steve")});
             const AgentToolResult started = tools.invoke(both);
-            AgentSettings::setWebSearchProvider(previousService);
+            AgentSettings::setWebSearchServices(previousServices);
             const AgentView::ToolCard mixed = AgentWebCard::build(
                 {asked, asking("m4", {both}), toolMessage("auto", "web.fetch", batch.data)}, both.id, false, false);
             check(started.status == AgentToolResult::Status::Pending && mixed.title == QStringLiteral("读取 1 个网页") &&
@@ -1205,48 +1209,78 @@ int MwAgentChecks(QApplication &app) {
                   "联网卡：一行「读取」、一行「未读到」", detail);
         }
 
-        // 保存：没填密钥留在原页，什么都不写；填了才存，重开不回显。
+        // 「搜索服务」页：从智能体设置进出，设置页上没保存的改动还在；这一页的改动当场存。
         const QString secretId = AgentSettings::webSearchSecretId(QStringLiteral("tavily"));
         AgentSecretStore::clear(secretId);
-        const auto openPage = [&]() -> AgentSettingsPage * {
+        controller->openSettingsFromHud();
+        waitFor([&] {
+            auto *settings = window.findChild<AgentSettingsPage *>();
+            return settings != nullptr && settings->isVisible();
+        });
+        auto *settings = window.findChild<AgentSettingsPage *>();
+        OverlayHost *overlay = window.ui()->overlay();
+        check(settings != nullptr, "搜索服务：智能体设置打得开");
+        const auto pressKey = [](QWidget *target, Qt::Key key) {
+            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+            QCoreApplication::sendEvent(target, &press);
+        };
+        if (settings != nullptr) {
+            auto *summary = settings->findChild<QLabel *>(QStringLiteral("agentWebServicesSummary"));
+            auto *baseUrl = settings->findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit"));
+            auto *configure = settings->findChild<QPushButton *>(QStringLiteral("agentWebServicesButton"));
+            check(summary->text() == QStringLiteral("SearXNG"), "搜索服务：设置页显示已启用的服务名", summary->text());
+            const QString title = overlay->pageTitle();
+            const QString draft = QStringLiteral("https://unsaved.example/v1");
+            baseUrl->setText(draft);
+            configure->click();
+            QCoreApplication::processEvents();
+            auto *web = settings->findChild<AgentWebSearchPage *>();
+            check(web != nullptr && web->isVisible() && !baseUrl->isVisible() &&
+                      overlay->pageTitle() == QStringLiteral("搜索服务"),
+                  "搜索服务：点「配置…」进到「搜索服务」页", overlay->pageTitle());
+            auto *toggle = web->findChild<ToggleSwitch *>(QStringLiteral("agentWebToggle_tavily"));
+            auto *key = web->findChild<QLineEdit *>(QStringLiteral("agentWebKeyEdit_tavily"));
+            toggle->click();
+            check(!toggle->isChecked() && AgentSettings::webSearchServices() == QStringList{QStringLiteral("searxng")},
+                  "搜索服务：没密钥时点开关不启用");
+            key->setText(QStringLiteral("tvly-0123456789"));
+            pressKey(key, Qt::Key_Return);
+            check(AgentSecretStore::read(secretId).secret == QStringLiteral("tvly-0123456789") &&
+                      AgentSettings::webSearchServices() ==
+                          QStringList({QStringLiteral("searxng"), QStringLiteral("tavily")}) &&
+                      toggle->isChecked() && key->text().isEmpty(),
+                  "搜索服务：回车存下密钥并自动启用，密钥不留在框里",
+                  AgentSettings::webSearchServices().join(QLatin1Char(',')));
+            // 地址不合规：原因写在行内，存着的地址不动。
+            const QString endpoint = AgentSettings::webSearchEndpoint();
+            auto *address = web->findChild<QLineEdit *>(QStringLiteral("agentWebAddress_searxng"));
+            web->findChild<ClickableSettingsRow *>(QStringLiteral("agentWebRow_searxng"))->clicked();
+            address->setText(QStringLiteral("ftp://searx.example.com"));
+            pressKey(address, Qt::Key_Return);
+            auto *problem = web->findChild<QLabel *>(QStringLiteral("agentWebProblem_searxng"));
+            check(!problem->isHidden() && !problem->text().isEmpty() && AgentSettings::webSearchEndpoint() == endpoint,
+                  "搜索服务：地址不合规时说明原因，不覆盖原来的", problem->text());
+            address->setText(endpoint);
+            pressKey(web, Qt::Key_Escape);
+            QCoreApplication::processEvents();
+            check(settings->isVisible() && baseUrl->isVisible() && !web->isVisible() && overlay->pageTitle() == title,
+                  "搜索服务：Esc 回到智能体设置", overlay->pageTitle());
+            check(baseUrl->text() == draft, "搜索服务：进出之后，设置页没保存的改动还在", baseUrl->text());
+            check(summary->text() == QStringLiteral("SearXNG、Tavily"), "搜索服务：返回后服务名跟着更新",
+                  summary->text());
+            // 停在「搜索服务」时整页收掉，再打开应回到设置页，标题与返回都归位。
+            configure->click();
+            overlay->evict();
+            QCoreApplication::processEvents();
             controller->openSettingsFromHud();
             waitFor([&] {
-                auto *settings = window.findChild<AgentSettingsPage *>();
-                return settings != nullptr && settings->isVisible();
+                auto *page = window.findChild<AgentSettingsPage *>();
+                return page != nullptr && page->isVisible();
             });
-            return window.findChild<AgentSettingsPage *>();
-        };
-        AgentSettingsPage *settings = openPage();
-        check(settings != nullptr && settings->webSearchService() == QStringLiteral("searxng"),
-              "搜索服务：设置页显示当前选的服务");
-        if (settings != nullptr) {
-            auto *service = settings->findChild<QComboBox *>(QStringLiteral("agentWebServiceCombo"));
-            auto *save = settings->findChild<QPushButton *>(QStringLiteral("agentSaveButton"));
-            auto *status = settings->findChild<QLabel *>(QStringLiteral("agentSettingsStatus"));
-            service->setCurrentIndex(service->findData(QStringLiteral("tavily")));
-            save->click();
-            check(status->text() == QStringLiteral("尚未填写搜索服务密钥。") && settings->isVisible() &&
-                      AgentSettings::webSearchProvider() == QStringLiteral("searxng"),
-                  "搜索服务：没填密钥存不下去，留在原页", status->text());
-            settings->findChild<QLineEdit *>(QStringLiteral("agentWebKeyEdit"))
-                ->setText(QStringLiteral("tvly-0123456789"));
-            check(status->isHidden(), "搜索服务：填上密钥，上次那句提示就收起");
-            save->click();
-            check(AgentSettings::webSearchProvider() == QStringLiteral("tavily") &&
-                      AgentSecretStore::read(secretId).secret == QStringLiteral("tvly-0123456789"),
-                  "搜索服务：填了密钥就存下", status->text());
-            QCoreApplication::processEvents();
-            settings = openPage();
-            auto *key = settings != nullptr ? settings->findChild<QLineEdit *>(QStringLiteral("agentWebKeyEdit")) : nullptr;
-            check(key != nullptr && key->text().isEmpty() && !settings->webSearchKeyMissing(),
-                  "搜索服务：重开设置页不回显密钥，也不算没填");
-            if (settings != nullptr) {
-                service = settings->findChild<QComboBox *>(QStringLiteral("agentWebServiceCombo"));
-                service->setCurrentIndex(service->findData(QStringLiteral("auto")));
-                settings->findChild<QPushButton *>(QStringLiteral("agentSaveButton"))->click();
-            }
-            check(AgentSettings::webSearchProvider() == QStringLiteral("auto") && AgentSecretStore::read(secretId).ok,
-                  "搜索服务：换成别家保存，这家的密钥还在");
+            settings = window.findChild<AgentSettingsPage *>();
+            auto *reopened = settings != nullptr ? settings->findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit")) : nullptr;
+            check(reopened != nullptr && reopened->isVisible() && overlay->pageTitle() == title,
+                  "搜索服务：重新打开时停在智能体设置", overlay->pageTitle());
         }
         AgentSecretStore::clear(secretId);
         AgentSettings::setWebSearchEndpoint(QString());

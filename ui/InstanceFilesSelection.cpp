@@ -602,8 +602,9 @@ void InstanceFilesPage::updateSelectionBar() {
             button->setEnabled(directActions && enabled);
         };
         const bool oneRecognized = paths.size() == 1 && m_resourceTips.contains(identityPath(paths.first()));
-        setDirect(m_detailActionButton, oneRecognized);
+        setDirect(m_detailActionButton, oneRecognized || (m_detailAction && paths.size() == 1));
         setDirect(m_websiteActionButton, oneRecognized);
+        if (m_detailAction && m_websiteActionButton) m_websiteActionButton->hide();
         setDirect(m_locationActionButton, !paths.isEmpty());
         if (m_moreActionsButton != nullptr) {
             // 模组页的「更多」里有改名 / 跨实例 / 依赖；这三项之外的页面已经直接摆出来了。
@@ -641,7 +642,8 @@ void InstanceFilesPage::updateSelectionBar() {
 }
 
 void InstanceFilesPage::repositionSelectionBar() {
-    if (m_actionStack == nullptr) return;
+    // 隐藏页还没有可用宽度。此时逐档改样式会让整排按钮反复重排，显示时再量一次即可。
+    if (m_actionStack == nullptr || !isVisible()) return;
     {
         // 批量操作带字排得下就带字，排不下收成图标。按「带字时」的宽度判，和此刻是哪一档无关，
         // 改字之后再排一轮也得出同一个结论，不会来回翻。
@@ -771,7 +773,10 @@ void InstanceFilesPage::requestToggle(const QString &path) {
     // 登记要在 emit **之前**：下面那一发是直接连接，处理函数里就会同步刷新 + 重列，
     // 重列读完这份登记才轮到我们回到这儿。
     m_pendingIdentityMigration.insert(identityPath(path));
+    const QHash<QString, bool> was = visibleSwitchStates({path});
+    const QPointer<InstanceFilesPage> alive(this);
     emit toggleRequested(path);
+    if (alive) slideSwitches(was);
 }
 
 void InstanceFilesPage::requestToggle(const QStringList &paths, bool disable) {
@@ -781,7 +786,10 @@ void InstanceFilesPage::requestToggle(const QStringList &paths, bool disable) {
     for (const QString &path : paths) {
         m_pendingIdentityMigration.insert(identityPath(path));
     }
+    const QHash<QString, bool> was = visibleSwitchStates(paths);
+    const QPointer<InstanceFilesPage> alive(this);
     emit batchToggleRequested(paths, disable);
+    if (alive) slideSwitches(was);
 }
 
 void InstanceFilesPage::syncSelectedPaths() {

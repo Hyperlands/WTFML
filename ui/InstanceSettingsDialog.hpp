@@ -119,6 +119,7 @@ public:
         /// 用户要回到"跟随全局"，走的是那一格旁边的档位下拉框（选「跟随全局」）。
         std::optional<QString> launchWrapper;
         QStringList gameArgs;  ///< 玩家追加的游戏选项，和 JVM 参数分开。
+        bool autoJava = false;
     };
 
     /// 「窗口模式」那个下拉框里的一项：显示的字 + 存进 meta 的代号。
@@ -162,6 +163,7 @@ public:
         /// 主页正选中这个实例：它启动时内存跟设置页走，这一页上的分配方式与最大内存
         /// 在它不被主页选中时生效。由调用方按 `MainWindow::memoryFollowsSettings()` 填。
         bool memoryFollowsGlobal = false;
+        bool autoJava = false;
     };
 
     /**
@@ -939,6 +941,7 @@ public:
     // / **这一格是一个档位下拉框**（objectName 就是这一个名字）。验证工程按这个名字找、
     // / 按**下标**选（`choiceFollowIndex()` / `choiceCustomIndex()`）。
     static QString choiceComboName(const QString &field) {
+        if (field == javaPathField()) return javaRuntimeComboName();
         return QStringLiteral("override_%1_choiceCombo").arg(field);
     }
     /// 档位那个下拉框里两项的下标。**档位的唯一出处就是这两个数** —— 读侧
@@ -1756,6 +1759,7 @@ signals:
      * （这一页就是某个实例的设置页），而且目标和名字都要用户下一步才给。
      */
     void copyInstanceRequested();
+    void companionServerRequested();
 
     /**
      * @brief 用户点了概览那一栏的「删除实例」。

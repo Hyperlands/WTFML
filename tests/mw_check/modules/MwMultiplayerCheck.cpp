@@ -305,6 +305,7 @@ int MwMultiplayerCheck(QApplication &) {
     };
     host(1);
     check(session()->state() == SessionState::HostPreparing && session()->roomInfo().gamePort == 25571 &&
+              session()->roomInfo().source == Network::HostSource::Server &&
               nav != nullptr && nav->navDot() == Dot::Busy,
           "建房：本地服务端用 server.properties 里的端口，导航点为准备中", QString::number(session()->roomInfo().gamePort));
     f.ready();
@@ -321,6 +322,9 @@ int MwMultiplayerCheck(QApplication &) {
               page->findChild<QLabel *>(QStringLiteral("multiplayerFact"))->text() == QStringLiteral("生存服"),
           "建房：网络就绪后运行中，写出共享的服务端");
     check(page->findChild<QWidget *>(QStringLiteral("multiplayerServerNotice"))->isVisible(), "服务端没在运行时提示");
+    check(page->findChild<QLabel *>(QStringLiteral("multiplayerOnline"))->text() == QStringLiteral("—") &&
+              page->findChild<QLabel *>(QStringLiteral("multiplayerMemberCount"))->text().contains(QLatin1Char('2')),
+          "建房：没有服务端状态时不把房主与两名房客当作游戏在线玩家");
     {
         const QString before = QApplication::clipboard()->text();
         click("multiplayerCopyInvite");

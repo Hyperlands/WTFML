@@ -63,14 +63,18 @@ struct SessionMeta {
     bool isValid() const { return !id.isEmpty(); }
 };
 
-/// 设置页「搜索服务」下拉框的一项。`auto` 与各家服务由控制器按显示顺序给出。
+/// 一家搜索服务最近一次失败的类别；之后成功过或改过密钥就回到 None。
+enum class WebSearchFailure { None, BadKey, Limited, Unavailable };
+
+/// 「搜索服务」页的一家，由控制器按目录顺序给出。
 struct WebSearchService {
     QString id;
     QString name;           ///< 品牌名不翻译
-    QString keyUrl;         ///< 申请密钥的网址；空 = 没有密钥这回事
-    bool keyRequired = false;
-    bool hasKey = false;    ///< 已存过密钥；密钥本身不回显
-    QString keyBackend;     ///< 密钥存在哪：credential-manager / dpapi-fallback
+    QString keyUrl;         ///< 申请密钥的网址；空 = 填地址、没有密钥（SearXNG）
+    bool required = false;  ///< 不填密钥（SearXNG 是地址）就不能用
+    bool ready = false;     ///< 已存过密钥；SearXNG 是地址有效。密钥本身不回显
+    QString endpoint;       ///< 只有 SearXNG 有
+    WebSearchFailure failure = WebSearchFailure::None;
 };
 
 /// MCP 服务器列表一行（阶段 2A）。

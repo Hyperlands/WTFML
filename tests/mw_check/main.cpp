@@ -396,6 +396,10 @@ int main(int argc, char *argv[]) {
         runDependencyAndBatchTests();
         return g_fail == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("companion-mod-check"))) {
+        runInstanceIconLookupTests();
+        return g_fail == 0 ? 0 : 1;
+    }
     if (app.arguments().contains(QStringLiteral("server-process-check"))) {
         FakeNetwork network;
         if (!network.start()) return 2;
@@ -3026,6 +3030,10 @@ int main(int argc, char *argv[]) {
         check(account != nullptr && avatar != nullptr && accountType != nullptr,
               "第八个窗口里用户名 / 头像 / 底栏第二行都找得到");
         if (account != nullptr && avatar != nullptr && accountType != nullptr) {
+            // 皮肤加载改到首帧画完之后：等这一发把默认外观的贴图铺到底栏头像上。
+            pumpUntil([avatar] {
+                return avatar != nullptr && !avatar->pixmap().isNull() && avatar->text().isEmpty();
+            }, 3000);
             check(account->text() == QStringLiteral("Steve"),
                   "底栏左下显示的是盘上那个真名，不是占位的 Player", account->text());
             // 头像现在是贴图（不是首字母了）。这一屏盘上有令牌、沙盒里却没有外观缓存，
@@ -3158,6 +3166,9 @@ int main(int argc, char *argv[]) {
 
     header("Z. 底栏名字下面那一行（三种取值）+ 「账号与外观」那个入口");
     if (const int result = MwAccountAppearanceChecks(); result != 0) return result;
+
+    header("Z2c. 披风列表缓存与启动后加载");
+    if (const int result = MwCapeCacheChecks(); result != 0) return result;
 
     header("AA. 整合包导入：界面那几道守卫（全程离线）");
     if (const int result = MwModpackImportChecks(versionsDir, window, windowJava, pinGlobalJava, unpinGlobalJava); result != 0) return result;

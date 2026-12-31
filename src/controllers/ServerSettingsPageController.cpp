@@ -21,7 +21,12 @@
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
 #include "ServerSettingsPage.hpp"
+#include "InstanceFilesPage.hpp"
+#include "controllers/InstanceUpdateCheckController.hpp"
+#include "server/ServerContent.hpp"
+#include "tools/FileHash.hpp"
 #include "controllers/InstanceEditorController.hpp"
+#include "controllers/ServerManagementActions.hpp"
 #include "controllers/ServerSettingsController.hpp"
 #include "controllers/ServerVersionPicker.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
@@ -60,6 +65,8 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include "server/ServerWriteGuard.hpp"
 #include "util/AppPaths.hpp"
+#include "util/DiagnosticRedaction.hpp"
+#include "util/LogFileReader.hpp"
 #include "util/SystemMemory.hpp"
 
 #include <utility>
@@ -93,7 +100,12 @@ void ServerSettingsPageController::open(const QString &serverId) {
         connect(m_page, &ServerSettingsPage::sectionChanged, this,
                 [this](int section) {
                     mergeEdits(static_cast<int>(m_page->section()), section);
+                });
+        connect(m_page, &ServerSettingsPage::sectionOpened, this,
+                [this](int section) {
+                    if (m_serverId.isEmpty()) return;
                     using Section = ServerSettingsPage::Section;
+                    if (section == static_cast<int>(Section::Check)) runCheck();
                     if (section == static_cast<int>(Section::Launch)) {
                         const QString root = AppPaths::javaDir();
                         using Scan = QFutureWatcher<QMap<int, QStringList>>;
@@ -115,14 +127,43 @@ void ServerSettingsPageController::open(const QString &serverId) {
                     if (section == static_cast<int>(Section::Logs)) refreshLogs();
                 });
         connect(m_page, &ServerSettingsPage::edited, this, [this] { updateSaveState(); });
-        connect(m_page, &ServerSettingsPage::serverNameChanged, this, [this](const QString &name) {
+        connect(m_page, &ServerSettingsPage::closeWithChangesRequested, this, [this] {
+            const QString id = m_serverId;
+            if (id.isEmpty()) return;
+            const int action = InlineMessage::ask(m_owner.m_ui->overlay(), MessageKind::Question,
+                MainWindow::tr("尚有未保存的修改"),
+                MainWindow::tr("关闭前是否保存此服务端的设置和存档修改？"),
+                {MainWindow::tr("保存并关闭"), MainWindow::tr("放弃修改"), MainWindow::tr("继续编辑")}, 2, 1);
+            if (id != m_serverId) return;
+            if (action == 0) {
+                if (!m_editable) {
+                    InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("当前无法保存"),
+                                           MainWindowUI::serverSettingsRunningNote());
+                    return;
+                }
+                if (m_page->worldEditor()->isDirty()) saveWorldEditor();
+                if (m_page->worldEditor()->isDirty()) return;
+                save();
+                if (m_page->hasPendingChanges()) return;
+            } else if (action != 1) {
+                return;
+            }
+            m_page->done(QDialog::Rejected);
+        });
+        // 名称与图标立即落盘，只刷新身份栏。整页刷新会把其它页的编辑基线重置为磁盘值。
+        const auto refreshIdentity = [this] {
+            const auto entry = ServerRegistry::describe(m_serverId);
+            m_page->updateIdentity(entry.name.isEmpty() ? m_serverId : entry.name,
+                                   serverHeaderIcon(m_serverId, entry.iconPath));
+        };
+        connect(m_page, &ServerSettingsPage::serverNameChanged, this, [this, refreshIdentity](const QString &name) {
             if (!m_editable || m_serverId.isEmpty() || name.trimmed().isEmpty()) return;
             QString problem;
             const auto info = ServerRegistry::readMeta(m_serverId, &problem);
             if (!problem.isEmpty()) {
                 InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("服务端名称"),
                                            MainWindow::tr("无法读取服务端记录：%1").arg(problem));
-                refresh();
+                refreshIdentity();
                 return;
             }
             if (info.name == name.trimmed()) return;
@@ -131,18 +172,21 @@ void ServerSettingsPageController::open(const QString &serverId) {
             if (!ServerRegistry::writeMeta(m_serverId, updated, &problem)) {
                 InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("服务端名称"),
                                            MainWindow::tr("无法保存服务端名称：%1").arg(problem));
-                refresh();
+                refreshIdentity();
                 return;
             }
             m_owner.refreshServerList();
-            refresh();
+            refreshIdentity();
         });
-        connect(m_page, &ServerSettingsPage::serverIconChangeRequested, this, [this] {
+        connect(m_page, &ServerSettingsPage::serverIconChangeRequested, this, [this, refreshIdentity] {
             if (!m_editable || m_serverId.isEmpty()) return;
+            const QString id = m_serverId;
+            const QString root = ServerRegistry::workingDirectory(id);
             const QString source = QFileDialog::getOpenFileName(
                 m_page, MainWindow::tr("更改服务端图标"), QString(),
                 MainWindow::tr("图片 (*.png *.jpg *.jpeg *.webp)"));
-            if (source.isEmpty()) return;
+            if (source.isEmpty() || !m_editable || id != m_serverId ||
+                QDir(root) != QDir(ServerRegistry::workingDirectory(id))) return;
             QImage image(source);
             if (image.isNull()) {
                 InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("更改服务端图标"),
@@ -151,7 +195,12 @@ void ServerSettingsPageController::open(const QString &serverId) {
             }
             if (image.width() > 512 || image.height() > 512)
                 image = image.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            const QString target = ServerRegistry::describe(m_serverId).dirPath + QStringLiteral("/icon.png");
+            QString problem;
+            if (!ServerWriteGuard::acquireFileInDirectory(id, root, QStringLiteral("icon.png"), &problem)) {
+                InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("更改服务端图标"), problem);
+                return;
+            }
+            const QString target = QDir(root).filePath(QStringLiteral("icon.png"));
             QSaveFile file(target);
             if (!file.open(QIODevice::WriteOnly) || !image.save(&file, "PNG") || !file.commit()) {
                 InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("更改服务端图标"),
@@ -159,7 +208,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 return;
             }
             m_owner.refreshServerList();
-            refresh();
+            refreshIdentity();
         });
         connect(m_page, &ServerSettingsPage::saveRequested, this, [this] { save(); });
         connect(m_page, &ServerSettingsPage::startRequested, this, [this] {
@@ -173,6 +222,9 @@ void ServerSettingsPageController::open(const QString &serverId) {
             m_owner.activateServerRow(m_serverId);
         });
         connect(m_page, &ServerSettingsPage::stopRequested, this, [this] { m_owner.m_serverRun->stop(m_serverId); });
+        connect(m_page, &ServerSettingsPage::companionClientRequested, this, [this] {
+            m_owner.createCompanion(m_serverId, false);
+        });
         connect(m_page, &ServerSettingsPage::openDirectoryRequested, this, [this] {
             if (!m_serverId.isEmpty())
                 QDesktopServices::openUrl(QUrl::fromLocalFile(ServerRegistry::describe(m_serverId).dirPath));
@@ -180,7 +232,6 @@ void ServerSettingsPageController::open(const QString &serverId) {
         connect(m_page, &ServerSettingsPage::consoleRequested, this, [this] {
             if (!m_serverId.isEmpty()) m_owner.openServerConsole(m_serverId);
         });
-        connect(m_page, &ServerSettingsPage::launchSaveRequested, this, [this] { saveLaunchSettings(); });
         auto *worldEditor = m_page->worldEditor();
         connect(m_page, &ServerSettingsPage::worldChanged, this, [this, worldEditor] {
             const QString previous = QFileInfo(m_worldEditorDir).fileName();
@@ -213,6 +264,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
             refreshWorlds();
         });
         connect(m_page, &ServerSettingsPage::refreshLogRequested, this, [this] { refreshLogs(); });
+        connect(m_page, &ServerSettingsPage::exportLogRequested, this, &ServerSettingsPageController::exportLog);
         connect(m_page, &ServerSettingsPage::migrationRequested, this, [this] { exportMigration(); });
         connect(m_page, &ServerSettingsPage::migrationImportRequested, this, [this] { importMigration(); });
         connect(m_page, &ServerSettingsPage::addWorldRequested, this, &ServerSettingsPageController::addWorld);
@@ -249,18 +301,73 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 [this](int) { m_owner.refreshServerContent(); });
         connect(m_page, &ServerSettingsPage::contentAddRequested, this,
                 [this] { m_owner.addServerContent(); });
-        connect(m_page, &ServerSettingsPage::contentToggleRequested, this,
-                [this](const QString &name, bool enable) {
-                    m_owner.toggleServerContent(name, enable);
-                });
+        connect(m_page, &ServerSettingsPage::contentFilesDropped, this,
+                [this](const QStringList &paths) { ServerManagementActions::addServerContentFiles(&m_owner, paths); });
         connect(m_page, &ServerSettingsPage::contentOpenFolderRequested, this,
                 [this] { m_owner.openServerContentFolder(); });
-        connect(m_page, &ServerSettingsPage::contentRefreshRequested, this,
-                [this] { m_owner.refreshServerContent(); });
         connect(m_page, &ServerSettingsPage::contentFileToggleRequested, this,
                 [this](const QString &path) { m_owner.toggleServerContentFile(path); });
         connect(m_page, &ServerSettingsPage::contentFileDeleteRequested, this,
                 [this](const QString &path) { m_owner.deleteServerContentFile(path); });
+        if (auto *files = m_page->contentFilesPage()) {
+            connect(files, &InstanceFilesPage::batchToggleRequested, this,
+                    [this](const QStringList &paths, bool disable) {
+                        m_owner.changeServerContentFiles(paths, disable
+                            ? MainWindow::ServerFileAction::Disable : MainWindow::ServerFileAction::Enable);
+                    });
+            connect(files, &InstanceFilesPage::batchDeleteRequested, this, [this](const QStringList &paths) {
+                m_owner.changeServerContentFiles(paths, MainWindow::ServerFileAction::Trash);
+            });
+            connect(files, &InstanceFilesPage::batchUpdateRequested, this, [this](const QStringList &paths) {
+                const QString id = m_serverId;
+                const QString folder = m_owner.serverContentFolder();
+                const auto canUpdate = [&] {
+                    return !id.isEmpty() && isShowing(id) && m_editable && !folder.isEmpty()
+                        && folder == m_owner.serverContentFolder()
+                        && m_page->contentKind() == int(ServerContent::Kind::Mods)
+                        && !m_owner.m_serverRun->fileBusy(id) && !m_owner.m_serverRun->isStarting(id);
+                };
+                if (!canUpdate()) return;
+                const QString key = QStringLiteral("server:") + id;
+                const auto targets = m_owner.m_instanceUpdateTargets.value(key);
+                QStringList selected, lines;
+                QHash<QString, FileHash::Stamp> stamps;
+                for (const auto &path : paths) {
+                    const QFileInfo info(path);
+                    const auto version = targets.value(path);
+                    const auto *file = version.primaryFile();
+                    if (!file || !info.isFile() || info.isSymLink() || info.isJunction()
+                        || info.absolutePath() != QDir(folder).absolutePath()
+                        || !ServerContent::isContentFileName(ServerContent::Kind::Mods, info.fileName())
+                        || ServerContent::isDisabledName(info.fileName()) || selected.contains(path)) continue;
+                    stamps.insert(path, FileHash::stampOf(path));
+                    selected.append(path);
+                    lines.append(QStringLiteral("%1 → %2").arg(info.fileName(), version.versionNumber));
+                }
+                if (selected.isEmpty()) {
+                    m_owner.checkServerModUpdates(id);
+                    return;
+                }
+                if (!InlineMessage::question(m_owner.m_ui->overlay(), MainWindow::tr("更新服务端模组"),
+                        MainWindow::tr("更新「%1」的 %2 个模组？请确认新版本所需的前置已安装。\n\n%3")
+                            .arg(id).arg(selected.size()).arg(lines.join(QLatin1Char('\n'))),
+                        MainWindow::tr("更新"), MainWindow::tr("取消"), false) || !canUpdate()) return;
+                const auto current = m_owner.m_instanceUpdateTargets.value(key);
+                for (const auto &path : selected) {
+                    const auto now = current.value(path);
+                    const auto before = targets.value(path);
+                    if (now.id != before.id || !now.primaryFile()
+                        || now.primaryFile()->sha1 != before.primaryFile()->sha1
+                        || now.primaryFile()->size != before.primaryFile()->size
+                        || !FileHash::sameStamp(stamps.value(path), FileHash::stampOf(path))) {
+                        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("更新清单已变化"),
+                            MainWindow::tr("检测结果或本地文件在确认期间发生变化，请重新查看清单。"));
+                        return;
+                    }
+                }
+                m_owner.updateInstanceFiles(key, QStringLiteral("mod"), selected, false);
+            });
+        }
         connect(m_page, &ServerSettingsPage::contentFileActivateRequested, this,
                 [this](const QString &path) { m_owner.showServerContentFileInfo(path); });
         // 「踢出…」：送一条 kick 命令进正在跑的服务端（必须走控制台、回显结果）。
@@ -270,6 +377,10 @@ void ServerSettingsPageController::open(const QString &serverId) {
         // （同控制台那一页）；以前靠 `execPage()` 返回之后那一句清，现在开页不等它了。
         connect(overlay, &OverlayHost::pageClosed, this, [this](QWidget *page) {
             if (page == m_page) {
+                ++m_checkGeneration;
+                ++m_logGeneration;
+                m_page->setLogChoices({}, {});
+                m_page->setLogText({});
                 m_serverId.clear();
                 if (m_upgradePicker) m_upgradePicker->resetUpgrade({}, {});
             }
@@ -280,6 +391,9 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_worldSourceHash.clear();
     m_page->worldEditor()->setUnreadable({}, {});
     m_page->setSection(ServerSettingsPage::Section::Overview);
+    m_page->setWorlds({}, {}, {});
+    m_page->setCheckRows({});
+    m_page->setCheckSummary({});
     refresh();
     const auto info = ServerRegistry::readMeta(serverId);
     // 头部和体检用的是 `ServerRegistry::describe()` 扫出来的事实（目录里能认出来的类型 /
@@ -290,12 +404,13 @@ void ServerSettingsPageController::open(const QString &serverId) {
     const QString upgradeLoader = entry.loaderVersion.isEmpty() ? info.loaderVersion : entry.loaderVersion;
     const QString upgradeBuild = entry.buildId.isEmpty() ? info.buildId : entry.buildId;
     m_page->setJavaRuntimeChoices({});
-    m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments, info.nativeConsole});
-    m_page->setWorlds({}, {}, {});
-    refreshWorlds();
+    const auto plan = ServerWorkspaceController::launchPlan(serverId);
+    m_page->setLaunchDefaults(int(plan.maximumHeapBytes >> 20), m_owner.m_javaSettings->xmx(),
+        m_owner.m_javaSettings->autoMemory(), m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative);
+    m_page->setGlobalJava(m_owner.m_javaSettings->javaPath(), m_owner.m_javaSettings->autoSelectJava());
+    m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments, info.nativeConsole, info.autoJava,
+                               info.autoMemory, info.builtinConsole});
     m_page->setPlayerList(0);
-    m_owner.refreshServerPlayers();
-    m_owner.refreshServerContent();
     if (!m_upgradePicker) m_upgradePicker = new ServerVersionPicker(m_page, m_owner.m_versionManager);
     const auto defaultTargets = m_owner.m_versionManager->upgradeGameVersions({upgradeGame}, false);
     const QString defaultTarget = defaultTargets.value(0);
@@ -338,9 +453,10 @@ void ServerSettingsPageController::refreshRunStateIfShowing(const QString &serve
     applyRunState(m_page, serverId);
     if (!wasEditable && m_editable && m_page->section() == ServerSettingsPage::Section::Backups &&
         !m_page->worldEditor()->isDirty()) refreshWorldEditor(true);
-    // 体检单里"能不能启动 / 端口通不通"这两条随在跑变（`checkFacts()` 会看进程）；
-    // 保存带那句话也得在 `setEditable()` 之后重算（在跑时它归只读那句管）。
-    runCheck();
+    using Section = ServerSettingsPage::Section;
+    if (m_page->section() == Section::Check) runCheck();
+    if (m_page->section() == Section::Players) m_owner.refreshServerPlayers();
+    if (m_page->section() == Section::Content) m_owner.refreshServerContent();
     updateSaveState();
 }
 
@@ -405,9 +521,10 @@ void ServerSettingsPageController::refresh() {
         const auto *field = ServerPropertiesForm::fieldFor(key);
         return field ? ServerPropertiesForm::valueOf(properties, *field) : properties.value(key);
     };
+    const QString startup = m_owner.serverWorldName(serverId);
     QList<QPair<QString, QString>> facts{
         {MainWindow::tr("服务端类型"), ServerInstall::flavorName(entry.flavor)},
-        {MainWindow::tr("启动世界"), m_owner.serverWorldName(serverId)},
+        {MainWindow::tr("启动世界"), startup},
         {MainWindow::tr("最大玩家数"), property(QStringLiteral("max-players"))},
         {MainWindow::tr("服务端目录"), QDir::toNativeSeparators(entry.dirPath)}
     };
@@ -424,8 +541,12 @@ void ServerSettingsPageController::refresh() {
     page->setOverview(facts);
     refreshForm(properties);
     page->setRawText(raw);
-    refreshWorlds();
-    runCheck();
+    // 尚未浏览世界时，数据包页仍需知道默认目标。进入世界页才列目录、查备份和读 level.dat。
+    if (page->section() == ServerSettingsPage::Section::Backups || !m_worldEditorDir.isEmpty())
+        refreshWorlds();
+    else
+        page->setWorlds(startup.isEmpty() ? QStringList{} : QStringList{startup}, startup, startup);
+    if (page->section() == ServerSettingsPage::Section::Check) runCheck();
     updateSaveState();
 }
 
@@ -489,7 +610,7 @@ void ServerSettingsPageController::refreshWorldEditor(bool force) {
     if (!m_page || m_serverId.isEmpty()) return;
     auto *editor = m_page->worldEditor();
     const QString world = selectedWorld();
-    const QString root = AppPaths::serverDir(m_serverId);
+    const QString root = ServerRegistry::workingDirectory(m_serverId);
     const QString path = world.isEmpty() ? QString() : QDir(root).filePath(world);
     if (!force && !path.isEmpty() && path == m_worldEditorDir) return;
     m_worldEditorDir = path;
@@ -512,7 +633,7 @@ void ServerSettingsPageController::refreshWorldEditor(bool force) {
 
 void ServerSettingsPageController::saveWorldEditor() {
     if (!m_page || !m_editable || m_serverId.isEmpty() || m_worldSourceHash.isEmpty()) return;
-    const QString root = AppPaths::serverDir(m_serverId);
+    const QString root = ServerRegistry::workingDirectory(m_serverId);
     const QString path = m_worldEditorDir;
     if (selectedWorld().isEmpty() || QDir(root).filePath(selectedWorld()) != path) return;
     auto *editor = m_page->worldEditor();
@@ -780,6 +901,15 @@ void ServerSettingsPageController::save() {
     if (page == nullptr || serverId.isEmpty() || !m_editable) {
         return;
     }
+    // 启动参数与 server.properties 分别提交，各自成功后才重设基线，另一份失败可继续编辑。
+    if (page->launchSettingsChanged()) {
+        saveLaunchSettings();
+        if (page->launchSettingsChanged()) return;
+    }
+    if (!page->rawEdited() && page->changedOnly().isEmpty()) {
+        page->setSaveState(false, MainWindowUI::serverSettingsSavedNote());
+        return;
+    }
     const ServerSettingsController::SaveResult result = m_owner.m_serverSettingsController->save(
         serverId, page->rawText(), page->changedOnly());
     if (!result.rejected.isEmpty()) {
@@ -809,6 +939,7 @@ void ServerSettingsPageController::revert() {
     if (page == nullptr || m_serverId.isEmpty() || !m_editable) {
         return;
     }
+    page->revertLaunchSettings();
     // 放弃改动 = 把这一页按盘上那一份重新摆一遍（原文、表单基线、保存带全回到开页那一刻）。
     // NOTE: 这一路**不碰盘**，所以什么都不用问。
     refresh();
@@ -817,17 +948,87 @@ void ServerSettingsPageController::revert() {
 
 void ServerSettingsPageController::refreshLogs() {
     if (!m_page || m_serverId.isEmpty()) return;
-    const QDir folder(ServerRegistry::describe(m_serverId).dirPath);
-    QFile file(folder.filePath(QStringLiteral("logs/latest.log")));
-    QString text;
-    if (RestoreJournal::ordinaryPath(folder.absolutePath(), file.fileName()) && file.open(QIODevice::ReadOnly)) {
-        constexpr qint64 maxBytes = 512 * 1024;
-        file.seek(qMax<qint64>(0, file.size() - maxBytes));
-        text = QString::fromUtf8(file.read(maxBytes));
-    } else if (const auto *process = m_owner.m_serverWorkspace->process(m_serverId)) {
-        text = process->logLines().join(QLatin1Char('\n'));
+    const QString id = m_serverId;
+    const auto entry = ServerRegistry::describe(id);
+    const auto *process = m_owner.m_serverWorkspace->process(id);
+    const QStringList console = process ? process->logLines() : QStringList{};
+    const QString selected = m_page->selectedLog();
+    const auto generation = ++m_logGeneration;
+    m_page->setLogText(MainWindow::tr("正在读取日志…"));
+    struct Preview {
+        QStringList choices;
+        QString selected;
+        QString text;
+        bool exportable = false;
+    };
+    auto *watcher = new QFutureWatcher<Preview>(this);
+    connect(watcher, &QFutureWatcher<Preview>::finished, this, [this, watcher, id, generation] {
+        watcher->deleteLater();
+        if (!isShowing(id) || generation != m_logGeneration) return;
+        const auto preview = watcher->result();
+        m_page->setLogChoices(preview.choices, preview.selected);
+        m_page->setLogText(preview.text.isEmpty() ? MainWindow::tr("暂无服务端日志。") : preview.text,
+                           preview.exportable);
+    });
+    watcher->setFuture(QtConcurrent::run([id, root = entry.dirPath, name = entry.name, selected, console] {
+        Preview preview;
+        if (root.isEmpty()) return preview;
+        const auto list = [&](const QString &subdir, const QStringList &filters) {
+            const QDir dir(QDir(root).filePath(subdir));
+            if (!RestoreJournal::ordinaryPath(root, dir.absolutePath())) return;
+            const auto files = dir.entryInfoList(filters, QDir::Files | QDir::NoSymLinks, QDir::Time);
+            for (const auto &file : files) {
+                if (file.isFile() && !file.isJunction())
+                    preview.choices.append(subdir + QLatin1Char('/') + file.fileName());
+            }
+        };
+        list(QStringLiteral("logs"), {QStringLiteral("*.log"), QStringLiteral("*.log.gz"), QStringLiteral("*.txt")});
+        list(QStringLiteral("crash-reports"), {QStringLiteral("*.txt")});
+        const QString latest = QStringLiteral("logs/latest.log");
+        const QString live = MainWindow::tr("最近的控制台输出");
+        if (!console.isEmpty()) preview.choices.prepend(live);
+        if (preview.choices.removeOne(latest)) preview.choices.prepend(latest);
+        preview.selected = preview.choices.contains(selected) ? selected : preview.choices.value(0);
+        if (preview.selected.isEmpty()) return preview;
+        constexpr qint64 limit = 512 * 1024;
+        QString text;
+        if (preview.selected == live) {
+            qsizetype first = console.size();
+            qint64 bytes = 0;
+            while (first > 0 && (bytes += console.at(first - 1).toUtf8().size() + 1) <= limit) --first;
+            text = console.mid(first).join(QLatin1Char('\n'));
+        } else {
+            const QString path = QDir(root).filePath(preview.selected);
+            if (!RestoreJournal::ordinaryPath(root, path)) return preview;
+            const auto loaded = LogFileReader::load(path, limit, 64LL * 1024 * 1024);
+            if (!loaded.ok) {
+                preview.text = MainWindow::tr("无法读取此日志。请检查文件完整性及解压后大小是否超过 64 MiB。");
+                return preview;
+            }
+            text = loaded.lines.join(QLatin1Char('\n'));
+        }
+        preview.text = DiagnosticRedaction::text(text, {id, name});
+        preview.exportable = !preview.text.isEmpty();
+        return preview;
+    }));
+}
+
+void ServerSettingsPageController::exportLog(const QString &text) {
+    if (m_serverId.isEmpty() || text.isEmpty()) return;
+    const auto root = ServerRegistry::describe(m_serverId).dirPath;
+    const auto path = QFileDialog::getSaveFileName(&m_owner, MainWindow::tr("导出服务端日志"),
+        QStringLiteral("server-log.txt"), MainWindow::tr("文本文件 (*.txt *.log)"));
+    if (path.isEmpty()) return;
+    // 日志页只写出当前已脱敏的快照，不能覆盖正在记录的服务端文件。
+    if (QFileInfo::exists(path) && InstanceFiles::pathIsSameOrInside(root, QFileInfo(path).canonicalFilePath())) {
+        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法导出"),
+                               MainWindow::tr("请另选文件，保留服务端目录中的原文件。"));
+        return;
     }
-    m_page->setLogText(text.isEmpty() ? MainWindow::tr("暂无服务端日志。") : text);
+    const auto bytes = text.toUtf8();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法导出"), file.errorString());
 }
 
 void ServerSettingsPageController::saveLaunchSettings() {
@@ -840,7 +1041,10 @@ void ServerSettingsPageController::saveLaunchSettings() {
     }
     if (problem.isEmpty()) {
         info.javaPath = settings.javaPath;
+        info.autoJava = settings.autoJava;
         info.nativeConsole = settings.nativeConsole;
+        info.builtinConsole = settings.builtinConsole;
+        info.autoMemory = settings.autoMemory;
         info.memoryMb = settings.memoryMb;
         info.jvmArguments = settings.jvmArguments;
         if (ServerRegistry::writeMeta(m_serverId, info, &problem)) {
@@ -1150,23 +1354,44 @@ void ServerSettingsPageController::createUpgradeCopy() {
     }));
 }
 
-ServerCheck::Facts ServerSettingsPageController::checkFacts() const {
-    return m_owner.m_serverSettingsController->checkFacts(m_serverId, m_portState);
-}
-
 void ServerSettingsPageController::runCheck() {
     ServerSettingsPage *page = m_page;
     if (page == nullptr || m_serverId.isEmpty()) {
         return;
     }
-    // 端口那一次真监听**先做**（它是个同步的、几十微秒的动作）——体检单里那一条要的正是
-    // 它的结论。
+    const auto generation = ++m_checkGeneration;
+    page->setCheckRows({});
+    page->setCheckSummary(MainWindow::tr("正在检查服务端…"));
+    // 连续刷新时只在当前扫描结束后重查一次，后台线程只接触路径。
+    if (m_checkRunning) return;
     const ServerModel::Properties properties = ServerRegistry::readProperties(m_serverId);
     const int port = ServerModel::serverPortOf(properties);
-    m_portState = port > 0 ? ServerPortCheck::stateOf(port, nullptr)
-                           : ServerPortCheck::State::Unknown;
+    const auto portState = port > 0 ? ServerPortCheck::stateOf(port, nullptr) : ServerPortCheck::State::Unknown;
+    QString worldDir;
+    const auto facts = m_owner.m_serverSettingsController->checkFacts(m_serverId, portState, &worldDir);
+    if (worldDir.isEmpty()) {
+        showCheck(facts);
+        return;
+    }
+    m_checkRunning = true;
+    auto *watcher = new QFutureWatcher<qint64>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation, facts, id = m_serverId] {
+        watcher->deleteLater();
+        m_checkRunning = false;
+        if (m_serverId.isEmpty() || m_page->section() != ServerSettingsPage::Section::Check) return;
+        if (generation != m_checkGeneration || id != m_serverId) {
+            runCheck();
+            return;
+        }
+        auto measured = facts;
+        measured.worldBytes = watcher->result();
+        showCheck(measured);
+    });
+    watcher->setFuture(QtConcurrent::run([worldDir] { return ServerSettingsController::directoryBytes(worldDir); }));
+}
 
-    const ServerCheck::Facts facts = checkFacts();
+void ServerSettingsPageController::showCheck(const ServerCheck::Facts &facts) {
+    auto *page = m_page;
     const QList<ServerCheck::Finding> findings = ServerCheck::inspect(facts);
     QList<ServerSettingsPage::CheckRow> rows;
     rows.reserve(findings.size());
@@ -1181,11 +1406,4 @@ void ServerSettingsPageController::runCheck() {
     }
     page->setCheckRows(rows);
     page->setCheckSummary(ServerCheck::summaryText(findings));
-
-    // ---------- ④ 玩家名单 ----------
-    // **摆在最后**：它要读"这一页现在能不能改"（上面 `setEditable()` 那一发算出来的），
-    // 而那一句又回头会重摆那两颗按钮的灰亮。
-    m_owner.refreshServerPlayers();
-    // ---------- ⑤ 内容 ----------
-    m_owner.refreshServerContent();
 }

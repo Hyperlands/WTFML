@@ -26,6 +26,9 @@
  */
 
 #include "server/ServerContent.hpp"
+#include "server/ServerWriteGuard.hpp"
+#include "manage/FolderManager.hpp"
+#include "ServerSettingsPage.hpp"
 #include "manage/BackupFiles.hpp"
 #include "MainWindow.hpp"
 #include "InstanceFilesPage.hpp"
@@ -646,7 +649,7 @@ void MainWindow::createServerFromNewServerPage() {
         } else if (const ResourceCatalog::VersionEntry *choice = m_serverVersionPicker->fabricApiChoice()) {
             VersionManager::ResourceFile file;
             QString why;
-            if (!FabricApi::toInstanceFile(*choice, AppPaths::serverDir(serverId), &file, &why)) {
+            if (!FabricApi::toInstanceFile(*choice, ServerRegistry::workingDirectory(serverId), &file, &why)) {
                 InlineMessage::warning(m_ui->overlay(), tr("无法安装 Fabric API"), why);
                 return;
             }
@@ -697,10 +700,11 @@ void MainWindow::leaveNewServerPage() {
     }
 }
 
-void MainWindow::installServer(const QString &serverId, const ServerInstall::Request &request,
-                               QList<VersionManager::ResourceFile> instanceFiles) {
+Tasks::TaskId MainWindow::installServer(const QString &serverId, const ServerInstall::Request &request,
+                               QList<VersionManager::ResourceFile> instanceFiles,
+                               const QString *approvedJava, std::function<bool()> targetStillReserved) {
     if (m_serverInstall == nullptr || serverId.isEmpty()) {
-        return;
+        return Tasks::invalidTaskId();
     }
     // 下载那一层只有一份批次状态，同时开两批会让两边的收尾互相算错 —— 所以忙的时候
     // 排进共享下载器队列（#355），排到它时共享下载器必然空闲（`sharedDownloaderIdle()`）。
@@ -709,24 +713,25 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     if (!ServerInstallRun::flavorSupported(request.flavor)) {
         InlineMessage::warning(m_ui->overlay(), tr("暂不支持此选项"),
                                ServerInstallRun::unsupportedReason(request.flavor));
-        return;
+        return Tasks::invalidTaskId();
     }
     const ServerInstall::Plan plan = ServerInstall::planFor(request);
     if (!plan.ok) {
         // `planFor()` 给的 `problem` 就是给用户看的那句话（那一层承诺过），别再另编一句。
         InlineMessage::critical(m_ui->overlay(), tr("无法安装此服务端"), plan.problem);
-        return;
+        return Tasks::invalidTaskId();
     }
     // 跑安装器的那三档（Forge / NeoForge / Quilt）才要 java。**在记账之前**问：
     // 问不到就什么都没排（不往任务中心里塞一项注定会失败的活）。
     const QString initialRoot = AppPaths::minecraftDir();
-    QString java;
-    if (!pickServerInstallerJava(request, &java) || QDir(initialRoot) != QDir(AppPaths::minecraftDir())) {
-        return;
+    QString java = approvedJava ? *approvedJava : QString();
+    if ((!approvedJava && !pickServerInstallerJava(request, &java)) ||
+        QDir(initialRoot) != QDir(AppPaths::minecraftDir())) {
+        return Tasks::invalidTaskId();
     }
     // 「修复」一个已经有 Fabric API 的服务端：不再下第二份（两份会让服务端因重复模组起不来），
     // 也不替用户换版本。
-    if (!instanceFiles.isEmpty() && FabricApi::installedIn(AppPaths::serverDir(serverId) + QStringLiteral("/mods"))) {
+    if (!instanceFiles.isEmpty() && FabricApi::installedIn(ServerRegistry::workingDirectory(serverId) + QStringLiteral("/mods"))) {
         appendLog(tr("实例中已有 Fabric API，未重复安装。"));
         instanceFiles.clear();
     }
@@ -740,7 +745,11 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     job.reservedLabel = job.title;  // 同一个服务端只排一趟
     const QString gameRoot = AppPaths::minecraftDir();
     const int stepCount = static_cast<int>(names.size());
-    job.start = [this, serverId, request, java, gameRoot, stepCount, instanceFiles](Tasks::TaskId id) {
+    job.start = [this, serverId, request, java, gameRoot, stepCount, instanceFiles, targetStillReserved](Tasks::TaskId id) {
+        if (targetStillReserved && !targetStillReserved()) {
+            finishTask(id, false, tr("目标目录已变化，已取消安装。"));
+            return;
+        }
         // 开始时只静默复核（#160）：游戏目录换了就记失败，不弹框。
         if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
             const QString reason = tr("游戏目录已切换，未开始安装服务端。");
@@ -759,9 +768,10 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     };
     QString problem;
     bool waiting = false;
-    if (m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
+    const auto task = m_downloadQueue->enqueue(std::move(job), &problem, &waiting);
+    if (task == Tasks::invalidTaskId()) {
         InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
-        return;
+        return Tasks::invalidTaskId();
     }
     showStartNotice((waiting ? tr("服务端「%1」已加入队列，轮到后开始安装。")
                              : tr("已开始安装服务端「%1」，可在任务中心查看进度。"))
@@ -769,6 +779,7 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     // 起手先切到服务端那一页：用户刚点的就是那儿，而"装到哪个实例里"这件事在这一页上
     // （任务中心那一条也带 targetId，点「打开目标位置」就是它的目录）。
     setInstanceMode(MainWindowUI::InstanceMode::Server);
+    return task;
 }
 
 int MainWindow::serverJavaMajor(const QString &gameVersion) {
@@ -1033,38 +1044,98 @@ void MainWindow::toggleServerContent(const QString &name, bool enable) {
 }
 
 void MainWindow::toggleServerContentFile(const QString &path) {
-    const QString name = QFileInfo(path).fileName();
-    if (name.isEmpty()) return;
-    // 现在是禁用着 ⇒ 这次是启用；否则是禁用（和那一页开关的方向一致）。
-    const bool enable = ServerContent::isDisabledName(name);
-    toggleServerContent(name, enable);
+    changeServerContentFiles({path}, ServerContent::isDisabledName(path)
+                                      ? ServerFileAction::Enable : ServerFileAction::Disable);
 }
 
 void MainWindow::deleteServerContentFile(const QString &path) {
-    const QString name = QFileInfo(path).fileName();
+    changeServerContentFiles({path}, ServerFileAction::Trash);
+}
+
+void MainWindow::changeServerContentFiles(const QStringList &paths, ServerFileAction action) {
+    const QString id = m_serverSettings->serverId();
     const QString folder = serverContentFolder();
-    if (name.isEmpty() || folder.isEmpty()) return;
-    if (!m_serverSettings->editable()) {
-        InlineMessage::warning(m_ui->overlay(), tr("当前无法修改"),
-                               MainWindowUI::serverSettingsRunningNote());
-        return;
-    }
-    if (!QFileInfo(QDir(folder).filePath(name)).isFile()) {
+    auto *page = m_serverSettings->settingsPage();
+    if (!page || id.isEmpty() || paths.isEmpty() || folder.isEmpty()) return;
+    const auto kind = static_cast<ServerContent::Kind>(page->contentKind());
+    const bool trash = action == ServerFileAction::Trash;
+    const auto editable = [&] {
+        const auto *process = m_serverWorkspace->process(id);
+        return m_serverSettings->isShowing(id) && m_serverSettings->editable()
+            && m_serverSettings->settingsPage() == page && int(kind) == page->contentKind()
+            && folder == serverContentFolder() && !m_serverRun->fileBusy(id)
+            && !m_serverRun->isStarting(id) && !(process && process->isRunning());
+    };
+    const auto blocked = [this](const QString &why) {
+        InlineMessage::warning(m_ui->overlay(), tr("当前无法修改"), why);
         refreshServerContent();
-        return;
+    };
+    if (!editable()) return blocked(MainWindowUI::serverSettingsRunningNote());
+
+    // 批量操作先检查全部目标，避免同名冲突导致只处理了一半。
+    struct Change {
+        QFileInfo file;
+        QString destination;
+        qint64 size;
+        QDateTime modified;
+    };
+    QList<Change> changes;
+    QStringList names;
+    QString problem;
+    for (const auto &path : paths) {
+        const QFileInfo file(path);
+        const auto name = file.fileName();
+        if (!file.isAbsolute() || file.absolutePath() != QDir(folder).absolutePath()
+            || !file.isFile() || !ServerContent::isContentFileName(kind, name)
+            || !ServerWriteGuard::acquireFileInDirectory(id, folder, name, &problem)) {
+            return blocked(problem.isEmpty() ? tr("文件位置已变化，请刷新后重试。") : problem);
+        }
+        if (names.contains(name)) continue;
+        QString target;
+        if (!trash) {
+            target = ServerContent::toggledName(kind, name, action == ServerFileAction::Enable);
+            if (target == name) continue;
+            if (target.isEmpty() || !ServerWriteGuard::acquireFileInDirectory(id, folder, target, &problem))
+                return blocked(problem.isEmpty() ? tr("文件位置已变化，请刷新后重试。") : problem);
+            if (QFileInfo::exists(QDir(folder).filePath(target)))
+                return blocked(tr("目标名称「%1」已存在，请选择其他名称。").arg(target));
+        }
+        names.append(name);
+        changes.append({file, target, file.size(), file.lastModified()});
     }
-    if (!InlineMessage::question(m_ui->overlay(), tr("删除文件"),
-                                 tr("要从服务端「%1」里删除这个文件吗？\n\n%2").arg(
-                                     m_serverSettings->serverId(), name),
-                                 tr("删除"), tr("取消"), false)) {
-        return;
+    if (changes.isEmpty()) return;
+    if (trash && !InlineMessage::question(m_ui->overlay(), tr("移入回收站"),
+            tr("将服务端「%1」中的 %2 个文件移入回收站？\n\n%3")
+                .arg(id).arg(changes.size()).arg(names.mid(0, 8).join(QLatin1Char('\n'))
+                    + (names.size() > 8 ? QStringLiteral("\n…") : QString())),
+            tr("移入回收站"), tr("取消"), false)) return;
+    if (!editable()) return blocked(MainWindowUI::serverSettingsRunningNote());
+
+    int done = 0;
+    for (const auto &change : changes) {
+        const QString name = change.file.fileName();
+        const QFileInfo current(QDir(folder).filePath(name));
+        if (!ServerWriteGuard::acquireFileInDirectory(id, folder, name, &problem)
+            || !current.isFile() || current.size() != change.size || current.lastModified() != change.modified) {
+            if (problem.isEmpty()) problem = tr("文件「%1」已变化，请刷新后重试。").arg(name);
+            break;
+        }
+        if (trash) {
+            if (!moveToRecycleBin(current.absoluteFilePath(), &problem)) break;
+        } else {
+            if (!ServerWriteGuard::acquireFileInDirectory(id, folder, change.destination, &problem)) break;
+            QFile file(current.absoluteFilePath());
+            if (!file.rename(QDir(folder).filePath(change.destination))) {
+                problem = tr("无法将「%1」改为「%2」：%3").arg(name, change.destination, file.errorString());
+                break;
+            }
+        }
+        ++done;
     }
-    if (!QFile::remove(QDir(folder).filePath(name))) {
-        InlineMessage::warning(m_ui->overlay(), tr("删除失败"),
-                               tr("无法删除「%1」。请检查文件是否被占用。").arg(name));
-        return;
-    }
-    appendLog(tr("已从服务端内容里删除「%1」。").arg(name));
+    const auto verb = trash ? tr("移入回收站") : action == ServerFileAction::Enable ? tr("启用") : tr("禁用");
+    const auto result = tr("服务端「%1」%2了 %3 / %4 个文件。").arg(id, verb).arg(done).arg(changes.size());
+    appendLog(result);
+    if (done != changes.size()) InlineMessage::warning(m_ui->overlay(), result, problem);
     refreshServerContent();
 }
 
@@ -1075,9 +1146,9 @@ void MainWindow::checkServerModUpdates(const QString &serverId) {
 }
 
 void MainWindow::pushServerModUpdates(const QString &serverId) {
-    if (m_serverSettings == nullptr || serverId.isEmpty()) return;
+    if (m_serverSettings == nullptr || !m_serverSettings->isShowing(serverId)) return;
     ServerSettingsPage *page = m_serverSettings->settingsPage();
-    if (page == nullptr || page->contentFilesPage() == nullptr) return;
+    if (!page || !page->contentFilesPage() || page->contentKind() != int(ServerContent::Kind::Mods)) return;
     const QString key = QStringLiteral("server:") + serverId;
     const auto it = m_instanceOutdatedPaths.constFind(key);
     const bool checked = it != m_instanceOutdatedPaths.constEnd();

@@ -109,9 +109,9 @@ public:
     /// 返回 false：玩家名为空、端口或人数不合法、已有房间在运行、组件没装。
     bool createHostRoom(const HostRoomRequest &request, QString *problem = nullptr);
     /// 房主：改为共享本机的一个端口（1024–65535），不再监听局域网世界。已连接的成员不断开。
-    /// 本地服务端用 NetworkServerLink::readServerPort(<服务端目录>) 取端口；服务端停止时
-    /// 后端不知道，由界面决定要不要 closeRoom()。
     bool bindManualPort(quint16 port, QString *problem = nullptr);
+    /// 房主：共享本地服务端的端口，定期查询服务端公开的在线人数和玩家名单。
+    bool bindLocalServer(quint16 port, QString *problem = nullptr);
     /// 房主：改为（或重新）监听局域网世界，当前共享的世界或端口解除，回到 HostScanning。已连接的
     /// 成员不断开。只有一个世界时约 2 秒后自动绑定；有多个时等 selectLanWorld()。
     void watchLanWorlds();
@@ -199,7 +199,7 @@ signals:
     /// 进入 Error 时发一次，紧跟在 stateChanged 之后；内容同 lastError()。
     void errorOccurred(const Network::SessionError &error);
     /// 进入 Ended 时发一次，紧跟在 stateChanged 之后。durationSec 从 RoomInfo::startedAt 算起，还没
-    /// 开始就结束时为 0；peakMembers 是同时在线的最多人数，含自己。
+    /// 开始就结束时为 0。peakMembers 在本地服房间取观测到的游戏在线峰值，其他房间取成员峰值。
     void sessionEnded(Network::EndReason reason, int durationSec, int peakMembers);
 
     /// CoreInstalling 期间：阶段变化，或下载进度刷新。
@@ -254,6 +254,7 @@ private:
     void setAwaitingApproval(bool awaiting);
     void clearRequests();
     void bindSource(HostSource source, quint16 port, const QString &worldName);
+    bool bindPort(HostSource source, quint16 port, QString *problem);
     /// 房主共享端口时：看端口上还有没有服务，停了就告诉房客，恢复后自动接上。
     void probePort();
     void setHostReady(bool ready);
@@ -285,6 +286,7 @@ private:
     QString m_roomId;  ///< NetworkManager 房间表里的 id
     QList<MemberInfo> m_members;
     int m_peakMembers = 0;
+    int m_peakServerPlayers = 0;
     QList<JoinRequest> m_requests;
     ConnectStep m_step = ConnectStep::None;
     SessionError m_error;
@@ -295,6 +297,8 @@ private:
     QTimer *m_lanTimer = nullptr;
     QTimer *m_portTimer = nullptr;
     int m_portMisses = 0;
+    quint64 m_portGeneration = 0;
+    bool m_queryingServer = false;
     QList<LanWorld> m_worlds;
     QElapsedTimer m_firstWorldClock;
     bool m_broadcastWorldName = false;

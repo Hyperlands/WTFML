@@ -635,7 +635,7 @@ int UiThemeCheck(QApplication &app) {
                                  QImage::Format_ARGB32_Premultiplied);
                     image.fill(Qt::transparent);
                     QPainter painter(&image);
-                    ToggleSwitch::paintSwitch(&painter, image.rect(), t.primary, on, hovered, false, true);
+                    ToggleSwitch::paintSwitch(&painter, image.rect(), on ? 1.0 : 0.0, 0.0, hovered, true);
                     painter.end();
                     const QRgb knobInk = (on ? t.onPrimary : t.secondary).rgb();
                     int count = 0;

@@ -329,6 +329,22 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
 
     if (loader == Loader::Forge || loader == Loader::NeoForge) {
         if (entryName.endsWith(QStringLiteral(".toml"))) {
+            // Forge 的 clientSideOnly 位于首个 TOML 表之前。依赖块的 side 和握手
+            // displayTest 均不能证明整个模组仅用于客户端。遇到多行字符串不继续猜。
+            if (loader == Loader::Forge) {
+                static const QRegularExpression clientOnly(
+                    QStringLiteral("^clientSideOnly\\s*=\\s*true\\s*(?:#.*)?$"));
+                for (const auto &line : QString::fromUtf8(bytes).split(QLatin1Char('\n'))) {
+                    const QString value = line.trimmed();
+                    if (value.startsWith(QLatin1Char('#'))) continue;
+                    if (value.startsWith(QLatin1Char('[')) || value.contains(QStringLiteral("\"\"\"")) ||
+                        value.contains(QStringLiteral("'''"))) break;
+                    if (clientOnly.match(value).hasMatch()) {
+                        declaration->environment = QStringLiteral("client");
+                        break;
+                    }
+                }
+            }
             const QString loaderId = loader == Loader::NeoForge ? QStringLiteral("neoforge")
                                                                 : QStringLiteral("forge");
             const TomlRequirements requirements =

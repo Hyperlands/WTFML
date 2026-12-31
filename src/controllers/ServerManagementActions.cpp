@@ -17,6 +17,7 @@
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/ServerConsoleController.hpp"
 #include "controllers/BackupController.hpp"
+#include "controllers/InstanceUpdateCheckController.hpp"
 #include "manage/FolderManager.hpp"
 #include "server/ServerContent.hpp"
 #include "server/ServerResourcePack.hpp"
@@ -323,59 +324,40 @@ void ServerManagementActions::refreshServerContent(MainWindow *owner) {
     const int kindIndex = qBound(0, page->contentKind(), ServerContent::kindCount() - 1);
     const auto kind = static_cast<ServerContent::Kind>(kindIndex);
     const QString folder = owner->serverContentFolder();
-    const bool running = !owner->m_serverSettings->editable();
+    auto *files = page->contentFilesPage();
+    if (!files) return;
+    const bool mods = kind == ServerContent::Kind::Mods;
+    if (files->directory() != folder) {
+        files->setSearchText({});
+        files->setStateFilter(InstanceFilesPage::StateFilter::All);
+        files->setUpdateResult({}, false);
+        files->setDirectory(folder);
+    }
+    files->setCanFilterUpdates(mods);
     if (folder.isEmpty()) {
-        // 数据包那一类：世界在哪儿都还不知道 —— 别摆一个假路径，说清楚该去哪儿改。
-        page->setContentRows({});
-        page->setContentNote(
-            MainWindow::tr("无法访问内容目录。请检查所选世界和目录位置。"));
+        files->setFileLister([] { return QList<InstanceFilesPage::ListedFile>(); });
+        page->setContentNote(MainWindow::tr("无法访问内容目录。请检查所选世界和目录位置。"));
         return;
     }
-    page->setContentNote(MainWindowUI::serverSettingsContentNoteText(
-        QDir::toNativeSeparators(folder), running));
-
-    QDir dir(folder);
-    QStringList names = dir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
-    // ★ 排序在后、认名在前：`entriesFromNames()` 会把别的文件（配置、备份、`.jar.bak`）
-    //   筛掉，禁用着的（`.jar.disabled`）留下来。
-    const QList<ServerContent::Entry> entries = ServerContent::entriesFromNames(names, kind);
-    QList<ServerSettingsPage::ContentRow> rows;
-    for (const ServerContent::Entry &entry : entries) {
-        ServerSettingsPage::ContentRow row;
-        row.name = entry.name;
-        row.size = BackupFiles::sizeText(QFileInfo(dir.filePath(entry.name)).size());
-        row.disabled = entry.disabled;
-        rows.append(row);
-    }
-    page->setContentRows(rows);
-    // 模组用客户端同款文件页：目录 + 一个只认这一类的列目录函数，剩下的搜索 / 开关 /
-    // 删除都由那一页自己做，改盘交给 MainWindow（见 contentFileToggleRequested 那两条）。
-    if (kind == ServerContent::Kind::Mods) {
-        InstanceFilesPage *files = page->contentFilesPage();
-        if (files != nullptr) {
-            files->setDirectory(folder);
-            files->setFileLister([folder, kind] {
-                QList<InstanceFilesPage::ListedFile> listed;
-                const QDir dir(folder);
-                const QFileInfoList entries =
-                    dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
-                for (const QFileInfo &info : entries) {
-                    if (!ServerContent::isContentFileName(kind, info.fileName())) continue;
-                    InstanceFilesPage::ListedFile file;
-                    file.info = info;
-                    listed.append(file);
-                }
-                return listed;
-            });
-            files->setCanFilterUpdates(true);
-            files->refresh();
-            // 这一页第一次露面就把更新检测跑起来（和客户端文件页开页即查同一条路）。
-            // 结果记在 `server:<id>` 键上，查过就不再重复起。
-            if (!owner->m_instanceOutdatedPaths.contains(QStringLiteral("server:") + serverId)) {
-                owner->checkServerModUpdates(serverId);
-            }
+    const bool running = !owner->m_serverSettings->editable();
+    page->setContentNote(MainWindowUI::serverSettingsContentNoteText(QDir::toNativeSeparators(folder), running));
+    // 直接生成客户端文件页的行。切换服务端或目录后，旧的监视器回调不得重读上一个目标。
+    files->setFileLister([owner, serverId, folder, kind, files] {
+        QList<InstanceFilesPage::ListedFile> listed;
+        if (!owner->m_serverSettings->isShowing(serverId) || files->directory() != folder ||
+            !RestoreJournal::ordinaryPath(AppPaths::serverDir(serverId), folder)) return listed;
+        const auto entries = QDir(folder).entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name);
+        for (const auto &info : entries) {
+            if (info.isJunction() || !ServerContent::isContentFileName(kind, info.fileName())) continue;
+            InstanceFilesPage::ListedFile file;
+            file.info = info;
+            listed.append(file);
         }
-    }
+        if (kind == ServerContent::Kind::Mods && owner->m_instanceUpdateCheck)
+            owner->m_instanceUpdateCheck->decorateServerMods(serverId, folder, listed);
+        return listed;
+    });
+    if (mods) owner->pushServerModUpdates(serverId);
 }
 
 void ServerManagementActions::addServerContent(MainWindow *owner) {
@@ -397,13 +379,29 @@ void ServerManagementActions::addServerContent(MainWindow *owner) {
     }
     const int kindIndex = qBound(0, page->contentKind(), ServerContent::kindCount() - 1);
     const auto kind = static_cast<ServerContent::Kind>(kindIndex);
-    const QString suffix = ServerContent::fileSuffix(kind);
     const QStringList chosen = QFileDialog::getOpenFileNames(
         owner, MainWindow::tr("选择%1文件").arg(ServerContent::kindTitle(kind)),
         QString(),
         kind == ServerContent::Kind::Datapacks ? MainWindow::tr("数据包 (*.zip);;所有文件 (*.*)")
                                                : MainWindow::tr("Java 归档 (*.jar);;所有文件 (*.*)"));
-    if (chosen.isEmpty()) {
+    // 原生文件框运行嵌套事件循环，确认目标仍是用户选择文件时看到的那一项。
+    if (!owner->m_serverSettings->isShowing(serverId) || page->contentKind() != kindIndex ||
+        owner->serverContentFolder() != folder) return;
+    addServerContentFiles(owner, chosen);
+}
+
+void ServerManagementActions::addServerContentFiles(MainWindow *owner, const QStringList &chosen) {
+    const auto *page = owner->m_serverSettings->settingsPage();
+    const QString serverId = owner->m_serverSettings->serverId();
+    if (chosen.isEmpty() || !page || serverId.isEmpty() || page->section() != ServerSettingsPage::Section::Content ||
+        !owner->m_serverSettings->editable()) return;
+    const int kindIndex = page->contentKind();
+    const auto kind = static_cast<ServerContent::Kind>(kindIndex);
+    const auto suffix = ServerContent::fileSuffix(kind);
+    const QString folder = owner->serverContentFolder();
+    if (folder.isEmpty() || !page->contentFilesPage() || page->contentFilesPage()->directory() != folder) {
+        InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("无法添加"),
+                               MainWindow::tr("请检查所选世界和内容目录。"));
         return;
     }
     QString lockProblem;
@@ -421,15 +419,20 @@ void ServerManagementActions::addServerContent(MainWindow *owner) {
     QStringList skipped;
     for (const QString &source : chosen) {
         const QFileInfo info(source);
-        // 后缀不对的不硬拦（别人给的包偶尔被改成 `.zip` / `.jar`），但要说一句。
-        if (!info.fileName().endsWith(suffix, Qt::CaseInsensitive)) {
-            skipped.append(MainWindow::tr("%1（后缀不是 %2）").arg(info.fileName(), suffix));
+        const auto name = info.fileName();
+        if (!info.isFile() || info.isSymLink() || info.isJunction() ||
+            !ServerContent::isContentFileName(kind, name) || !name.endsWith(suffix, Qt::CaseInsensitive)) {
+            skipped.append(MainWindow::tr("%1（请选择普通 %2 文件）").arg(name, suffix));
             continue;
         }
-        const QString target = QDir(folder).filePath(info.fileName());
-        if (QFileInfo::exists(target)) {
-            // ★ **重名不覆盖**：用户手上那一份可能正是他调过的。
-            skipped.append(MainWindow::tr("%1（文件夹中已存在）").arg(info.fileName()));
+        if (!ServerWriteGuard::acquireFileInDirectory(serverId, folder, name, &lockProblem)) {
+            skipped.append(MainWindow::tr("%1（%2）").arg(name, lockProblem));
+            continue;
+        }
+        const QDir dir(folder);
+        const QString target = dir.filePath(name);
+        if (QFileInfo::exists(target) || QFileInfo::exists(dir.filePath(ServerContent::toggledName(kind, name, false)))) {
+            skipped.append(MainWindow::tr("%1（文件夹中已存在）").arg(name));
             continue;
         }
         if (!QFile::copy(source, target)) {
@@ -457,55 +460,10 @@ void ServerManagementActions::addServerContent(MainWindow *owner) {
 }
 
 void ServerManagementActions::toggleServerContent(MainWindow *owner, const QString &name, bool enable) {
-    ServerSettingsPage *page = owner->m_serverSettings->settingsPage();
-    const QString serverId = owner->m_serverSettings->serverId();
-    if (page == nullptr || serverId.isEmpty() || name.isEmpty()) {
-        return;
-    }
-    if (!owner->m_serverSettings->editable()) {
-        InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("当前无法修改"),
-                               MainWindowUI::serverSettingsRunningNote());
-        return;
-    }
-    const int kindIndex = qBound(0, page->contentKind(), ServerContent::kindCount() - 1);
-    const auto kind = static_cast<ServerContent::Kind>(kindIndex);
-    const QString folder = owner->serverContentFolder();
-    const QString target = ServerContent::toggledName(kind, name, enable);
-    if (folder.isEmpty() || target.isEmpty() || target == name) {
-        // 认不出来的名字（不是这一类的文件）—— 不猜，重摆一遍让用户看到现在是什么。
-        owner->refreshServerContent();
-        return;
-    }
-    const QString sourcePath = QDir(folder).filePath(name);
-    const QString targetPath = QDir(folder).filePath(target);
-    if (!QFileInfo(sourcePath).isFile()) {
-        // 页面停着的时候文件夹被别处动了：重摆一遍，别对着空气改名。
-        owner->refreshServerContent();
-        return;
-    }
-    if (QFileInfo::exists(targetPath)) {
-        InlineMessage::warning(
-            owner->m_ui->overlay(), MainWindow::tr("无法修改"),
-            MainWindow::tr("目标名称「%1」已存在，请选择其他名称。").arg(target));
-        return;
-    }
-    QString lockProblem;
-    if (!ServerWriteGuard::acquire(serverId, &lockProblem)) {
-        InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("无法修改"), lockProblem);
-        return;
-    }
-    QFile file(sourcePath);
-    // ★ 改名而不是删除 / 移动：文件内容一个字节都不动，用户想恢复就再点一次。
-    if (!file.rename(targetPath)) {
-        InlineMessage::critical(owner->m_ui->overlay(), MainWindow::tr("无法修改"),
-                                MainWindow::tr("无法将「%1」改为「%2」：%3")
-                                    .arg(name, target, file.errorString()));
-        return;
-    }
-    owner->appendLog(enable
-        ? MainWindow::tr("服务端 %1 的「%2」已启用（当前为「%3」）。").arg(serverId, name, target)
-        : MainWindow::tr("服务端 %1 的「%2」已禁用（当前为「%3」）。").arg(serverId, name, target));
-    owner->refreshServerContent();
+    const auto folder = owner->serverContentFolder();
+    if (folder.isEmpty() || name.isEmpty() || QFileInfo(name).fileName() != name) return;
+    owner->changeServerContentFiles({QDir(folder).filePath(name)}, enable
+        ? MainWindow::ServerFileAction::Enable : MainWindow::ServerFileAction::Disable);
 }
 
 void ServerManagementActions::openServerContentFolder(MainWindow *owner) {

@@ -526,6 +526,7 @@ QRect gearAnchorFor(const MainWindowUI *ui, const QString &groupId) {
 JavaSettingsOverride toSettingsOverride(const InstanceSettingsDialog::Override &from) {
     JavaSettingsOverride to;
     to.javaPath = from.javaPath;
+    to.autoJava = from.autoJava;
     to.xmx = from.xmx;
     to.xms = from.xms;
     to.autoMemory = from.autoMemory;

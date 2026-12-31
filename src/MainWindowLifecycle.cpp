@@ -132,7 +132,11 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     // 最小化关窗时用最后一次正常尺寸，避免把 Qt 当前几何写进设置。
     saveWindowSizeNow();
     // 合雾播完回来的这一趟：前面的确认、交出进程都已经做过，直接关。
-    if (m_closeFog == WindowMotion::CloseFog::Done) { QMainWindow::closeEvent(event); return; }
+    if (m_closeFog == WindowMotion::CloseFog::Done) {
+        m_closeFog = WindowMotion::CloseFog::Idle;
+        QMainWindow::closeEvent(event);
+        return;
+    }
     // 有没有「还在跑的会话 + 看得见的实时日志窗」：只读地问一句，旗子等真要关那一刻才立
     // （见下面那段）。它决定这一趟要不要把游戏进程交出去 —— 留着日志窗的那几份要接着收输出。
     const bool keepLiveLogs = m_gameSessionController->liveLogWindowsOpen();
@@ -279,6 +283,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         if (m_versionManager->isModpackImporting()) m_versionManager->cancelActiveDownload();
     }
     leaveNativeConsoles();
-    if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
+    // 留着实时日志时只收起主窗，用户随时可以从日志窗口把它叫回来。
+    if (!keepingLogs && WindowMotion::interceptClose(this, event, m_closeFog)) return;
     QMainWindow::closeEvent(event);
 }

@@ -1,4 +1,8 @@
 #include "Support.hpp"
+#include "util/DirectorySessionLock.hpp"
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QLockFile>
 void runServerProcessTests() {
     const QString exe = QCoreApplication::applicationFilePath();
     check(!exe.isEmpty() && QFileInfo::exists(exe),
@@ -6,6 +10,28 @@ void runServerProcessTests() {
 
     QTemporaryDir dir;
     check(dir.isValid(), "T41.0 一个临时工作目录建出来了");
+    {
+        // 模拟旧的托管进程，第一条连接接通却不发首帧，第二条才回报运行状态。
+        const QString endpoint = QStringLiteral("wtfml-server-v1-") + DirectorySessionLock::keyFor(dir.path());
+        QLockFile lease(QDir(DirectorySessionLock::lockDirectory()).filePath(endpoint + QStringLiteral(".lock")));
+        QLocalServer host;
+        host.setSocketOptions(QLocalServer::UserAccessOption);
+        int connections = 0;
+        QObject::connect(&host, &QLocalServer::newConnection, &host, [&] {
+            while (auto *client = host.nextPendingConnection()) {
+                if (++connections == 1) continue;
+                const QJsonObject state{{QStringLiteral("type"), QStringLiteral("state")},
+                                        {QStringLiteral("status"), int(ServerModel::Status::Running)}};
+                client->write(QJsonDocument(state).toJson(QJsonDocument::Compact) + '\n');
+            }
+        });
+        ServerRun::ServerProcess reopened;
+        check(lease.tryLock(0) && host.listen(endpoint) &&
+                  reopened.attachManaged(QStringLiteral("silent-console"), dir.path()) &&
+                  pumpUntil([&] { return reopened.status() == ServerModel::Status::Running; }, 5000) &&
+                  connections == 2,
+              "T41 已接通但没有状态帧时自动重连原会话");
+    }
     {
         QTemporaryDir hostedDir(QDir(dir.path()).filePath(QStringLiteral("控制台-XXXXXX")));
         const QString path = hostedDir.path();

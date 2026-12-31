@@ -226,6 +226,8 @@ struct Status {
     int connectPort = -1;
     /// 这一趟是 SRV 换过去的（界面想写"经 SRV → xxx:yyyy"时用；不写也行）。
     bool srvUsed = false;
+    /// TCP 已建立。关闭状态回复的本地服务端仍可以正常加入游戏。
+    bool connected = false;
 };
 
 /// 问一台（同步，最多 timeoutMs()）。

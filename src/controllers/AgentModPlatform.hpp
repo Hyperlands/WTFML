@@ -18,10 +18,14 @@
 #include "agent/AgentModHost.hpp"
 
 #include "download/ResourceCatalog.hpp"
+#include "net/HttpClient.hpp"
 
 #include <QList>
 #include <QString>
 #include <QStringList>
+
+#include <atomic>
+#include <memory>
 
 namespace AgentModPlatform {
 
@@ -31,6 +35,8 @@ struct LookupQuery {
     QString loader;
     QString apiBase;      ///< 空 = `ResourceCatalog::modrinthApiRoot()`
     qint64 deadlineMs = 180000;
+    int timeoutMs = HttpClient::kDefaultTimeoutMs;
+    std::shared_ptr<std::atomic<bool>> cancelled;
 };
 
 struct LookupResult {
@@ -52,6 +58,8 @@ struct ProjectQuery {
     QString apiBase;
     QString apiKey;       ///< CurseForge 可选 key（空 = 社区镜像）
     qint64 deadlineMs = 60000;
+    int timeoutMs = HttpClient::kDefaultTimeoutMs;
+    std::shared_ptr<std::atomic<bool>> cancelled;
 };
 
 struct ProjectListResult {
@@ -69,6 +77,8 @@ struct CurseForgeFingerprintQuery {
     QString apiBase;
     QString apiKey;
     qint64 deadlineMs = 30000;
+    int timeoutMs = HttpClient::kDefaultTimeoutMs;
+    std::shared_ptr<std::atomic<bool>> cancelled;
 };
 
 /// 阻塞：问 CurseForge `POST {root}/fingerprints`，按文件 Murmur2 指纹精确认领项目与文件号。
@@ -106,6 +116,9 @@ struct VersionQuery {
     QString apiBase;
     QString apiKey;
     int limit = 20;   ///< 只回前 N 条（新到旧）；平台按时间倒序给
+    int timeoutMs = HttpClient::kDefaultTimeoutMs;
+    int maxAttempts = 3;
+    std::shared_ptr<std::atomic<bool>> cancelled;
 };
 
 struct VersionListResult {

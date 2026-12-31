@@ -1,0 +1,141 @@
+name: Update manifest
+
+# 正式版发布后生成自动更新文件：update.json、update.json.sig 和 *.wtfmpatch，
+# 先传补丁和签名，最后传 update.json。格式与补传办法见 docs/dev/RELEASE_NOTES.md。
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要补做的发布标签，如 v0.8.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-manifest-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Resolve release tag
+        id: rel
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:EVENT_NAME -eq 'release') { $env:RELEASE_TAG } else { $env:INPUT_TAG }
+          if ($tag -notmatch '^v\d+(\.\d+)*$') {
+            Write-Error "标签格式不对：$tag（要像 v0.8.0）"
+            exit 1
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "发布标签：$tag"
+
+      - name: Download release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'update'
+          $dir = Join-Path $work 'download'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exe = "WTFMinecraftLauncher-$env:TAG.exe"
+          $zip = "WTFMinecraftLauncher-$env:TAG.zip"
+          gh release download $env:TAG --pattern $exe --pattern $zip --dir $dir
+          if ($LASTEXITCODE -ne 0) { Write-Error "下载 $env:TAG 的 exe 和 zip 失败"; exit 1 }
+
+          # 版本号比本次标签小、带 exe 的正式版，取最近的 5 个
+          $current = [version]($env:TAG -replace '^v', '')
+          $releases = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json)
+          if ($LASTEXITCODE -ne 0) { Write-Error '取发布列表失败'; exit 1 }
+          $olds = @($releases | Where-Object {
+              -not $_.draft -and -not $_.prerelease -and $_.tag_name -ne $env:TAG -and
+              $_.tag_name -match '^v\d+(\.\d+)*$' -and
+              [version]($_.tag_name -replace '^v', '') -lt $current -and
+              ($_.assets.name -contains "WTFMinecraftLauncher-$($_.tag_name).exe")
+            } | Sort-Object { [datetime]$_.published_at } -Descending | Select-Object -First 5)
+          $lines = @()
+          foreach ($release in $olds) {
+            $old = $release.tag_name
+            $file = "WTFMinecraftLauncher-$old.exe"
+            gh release download $old --pattern $file --dir $dir
+            if ($LASTEXITCODE -ne 0) { Write-Error "下载 $old 的 exe 失败"; exit 1 }
+            $lines += "$old=$(Join-Path $dir $file)"
+          }
+          Set-Content -Path (Join-Path $work 'old.txt') -Value ($lines -join "`r`n") -Encoding ascii
+          Write-Host "旧版本：$($olds.tag_name -join ', ')"
+
+      - name: Install Python packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary :all: -r tools/make_update-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Make update files
+        shell: pwsh
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'update'
+          $dir = Join-Path $work 'download'
+          $out = Join-Path $work 'out'
+          $argv = @('tools/make_update.py', 'build', '--tag', $env:TAG,
+                    '--exe', (Join-Path $dir "WTFMinecraftLauncher-$env:TAG.exe"),
+                    '--zip', (Join-Path $dir "WTFMinecraftLauncher-$env:TAG.zip"),
+                    '--out', $out)
+          foreach ($line in (Get-Content (Join-Path $work 'old.txt') | Where-Object { $_ })) {
+            $argv += @('--old', $line)
+          }
+          & python @argv
+          if ($LASTEXITCODE -ne 0) { Write-Error '生成更新文件失败'; exit 1 }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: update-files-${{ steps.rel.outputs.tag }}
+          path: ${{ runner.temp }}/update/out
+          if-no-files-found: error
+
+      - name: Upload patches and signature
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'update\out'
+          $patches = @(Get-ChildItem (Join-Path $out '*.wtfmpatch') | ForEach-Object FullName)
+          if ($patches.Count -gt 0) {
+            gh release upload $env:TAG @patches --clobber
+            if ($LASTEXITCODE -ne 0) { Write-Error '上传补丁失败'; exit 1 }
+          }
+          gh release upload $env:TAG (Join-Path $out 'update.json.sig') --clobber
+          if ($LASTEXITCODE -ne 0) { Write-Error '上传签名失败'; exit 1 }
+
+      - name: Upload update.json last
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'update\out'
+          gh release upload $env:TAG (Join-Path $out 'update.json') --clobber
+          if ($LASTEXITCODE -ne 0) { Write-Error '上传 update.json 失败'; exit 1 }

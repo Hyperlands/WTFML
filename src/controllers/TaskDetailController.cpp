@@ -242,7 +242,7 @@ void TaskDetailController::openTarget(const QString &key) {
     // 服务端启动明确记的是服务端 id，两类目标可能同名。安装与备份仍兼容旧记录的查找方式。
     QString dir;
     if (task.kind == Tasks::TaskKind::ServerLaunch) {
-        dir = AppPaths::serverDir(task.targetId);
+        dir = ServerRegistry::workingDirectory(task.targetId);
     } else if (task.kind == Tasks::TaskKind::Download && QDir::isAbsolutePath(task.targetId)) {
         dir = task.targetId;
     } else if (task.targetId.isEmpty()) {

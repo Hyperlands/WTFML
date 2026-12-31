@@ -47,7 +47,7 @@ void ServerConsoleController::onServerStateChanged(const QString &serverId,
 void ServerConsoleController::openInternal(const QString &serverId, bool automatic) {
     if (serverId.isEmpty()) return;
     const auto *process = m_workspace->process(serverId);
-    if (process && !process->workingDirectory().isEmpty() && QDir(process->workingDirectory()) != QDir(AppPaths::serverDir(serverId))) {
+    if (process && !process->workingDirectory().isEmpty() && QDir(process->workingDirectory()) != QDir(ServerRegistry::workingDirectory(serverId))) {
         if (!automatic) InlineMessage::information(m_ui->overlay(), ServerConsolePage::consoleTitle(),
                                    tr("控制台属于另一处游戏目录。请切回该目录后打开。"));
         return;

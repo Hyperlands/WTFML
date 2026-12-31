@@ -143,7 +143,7 @@ StartupDiagnosis::Inputs MainWindow::startupDiagnosisInputs(const QString &versi
     const JavaSettingsOverride override = javaOverrideForLaunch(versionId);
     const EffectiveJavaSettings java = resolveJavaSettings(m_javaSettings->effective(), override);
     inputs.configuredJavaPath = java.javaPath;
-    inputs.autoSelectJava = m_javaSettings->autoSelectJava() && !override.javaPath.has_value();
+    inputs.autoSelectJava = override.usesAutomaticJava(m_javaSettings->autoSelectJava());
     inputs.autoMemory = java.autoMemory;
     const SystemMemory::Usage usage = SystemMemory::read();
     inputs.systemTotalMb = usage.totalMb;

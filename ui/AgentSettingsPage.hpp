@@ -6,6 +6,7 @@
  * 模型服务 / 生成 / 联网 / 游戏中 / 隐私 / 诊断几组，上下文采样与协议适配收在默认折叠的「高级」里，
  * 删除配置单独一组放最下面；底栏是「测试连接」「MCP 服务器…」和「保存」。
  * 模型：地址与密钥齐了自动 `GET /models`（防抖），拉到的列表是主选择，手填是次要入口。
+ * 「搜索服务」（`AgentWebSearchPage`）是叠在本页里的第二层，即时生效，不归「保存」。
  * 本机 / 云端不单设，由接口地址主机推断。密钥：已保存时留空、占位文字说明。
  */
 
@@ -14,7 +15,7 @@
 #include "AgentViewTypes.hpp"
 
 #include <QDialog>
-#include <QHash>
+#include <QStringList>
 
 class QComboBox;
 class QDoubleSpinBox;
@@ -24,8 +25,10 @@ class ToggleSwitch;
 class QPushButton;
 class QSpinBox;
 class QScrollArea;
+class QStackedWidget;
 class QTimer;
 class AgentSecretEdit;
+class AgentWebSearchPage;
 class ToggleSwitch;
 namespace SettingsParts {
 class ExpandSection;
@@ -47,15 +50,12 @@ public:
     void setPrivacyText(const QString &text);
     void setStrictEgress(bool strict);
     bool strictEgress() const;
-    /// 「搜索服务」：清单、当前选中的 id 与 SearXNG 地址。会清掉上次没保存的密钥草稿。
-    void setWebSearch(const QList<AgentView::WebSearchService> &services, const QString &serviceId,
-                      const QString &endpoint);
-    QString webSearchService() const;
-    QString webSearchEndpoint() const;
-    /// 选中的服务必须有密钥，而密钥没存过、也没填（或刚点了清除）。
-    bool webSearchKeyMissing() const;
-    /// 这次填过、清除过密钥的服务（服务 id → 新密钥）；空串 = 清除已存的那份。每家各存一份，切换服务不丢。
-    QHash<QString, QString> webSearchKeyChanges() const { return m_webKeys; }
+    /// 「搜索服务」一行右边：已启用的服务名，按使用顺序。
+    void setWebSearchSummary(const QStringList &names);
+    /// 「搜索服务」页；第一次要时才建。
+    AgentWebSearchPage *webSearchPage();
+    /// 切到「搜索服务」页 / 切回本页。标题与「返回」归控制器。
+    void showWebSearch(bool on);
     void setDiagnoseCommands(bool enabled);
     bool diagnoseCommands() const;
     /// P2 修复病例库开关（默认关闭）。
@@ -85,6 +85,8 @@ signals:
     void testRequested();
     /// 「MCP 服务器…」：打开 MCP 服务器列表（阶段 2A）。
     void mcpSettingsRequested();
+    /// 「搜索服务」一行：打开「搜索服务」页。
+    void webSearchRequested();
     void clearKeyRequestedSignal();
     void deleteProfileRequested();
     /// 拉模型列表：让控制器拿当前填的地址与 key 去 `GET /models`（防抖后自动触发，或点「重新获取」）。
@@ -96,9 +98,6 @@ private:
     void updateUrlPreview();
     void updateKeyNote();
     void updatePrivacyText();
-    AgentView::WebSearchService currentWebService() const;
-    /// @p refill：换了服务或刚清除，把这一家这次填的草稿放回输入框。
-    void updateWebSearchRows(bool refill = true);
 
     QComboBox *m_provider = nullptr;
     QComboBox *m_modelCombo = nullptr;
@@ -160,16 +159,10 @@ private:
     ToggleSwitch *m_strict = nullptr;
     QPushButton *m_test = nullptr;
     QPushButton *m_mcp = nullptr;
-    QComboBox *m_webService = nullptr;
-    AgentSecretEdit *m_webSecret = nullptr;
-    QLabel *m_webKeyNote = nullptr;
-    QLabel *m_webKeyLink = nullptr;
-    QPushButton *m_webClearKey = nullptr;
-    QWidget *m_webKeyRow = nullptr;
-    QWidget *m_searxngRow = nullptr;
-    QLineEdit *m_searxng = nullptr;
-    QList<AgentView::WebSearchService> m_webServices;
-    QHash<QString, QString> m_webKeys;
+    QStackedWidget *m_stack = nullptr;
+    QLabel *m_webSummary = nullptr;
+    QPushButton *m_webConfigure = nullptr;
+    AgentWebSearchPage *m_webSearch = nullptr;
     ToggleSwitch *m_diagnoseToggle = nullptr;
     ToggleSwitch *m_repairCasesToggle = nullptr;
     ToggleSwitch *m_gameAskToggle = nullptr;

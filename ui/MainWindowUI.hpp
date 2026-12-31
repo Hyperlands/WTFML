@@ -516,7 +516,7 @@ public:
     static int toggleSwitchWidth() { return 40; }
     static int toggleSwitchHeight() { return 22; }
     /// 开关里那个圆钮四周留的白。
-    static int toggleSwitchKnobMargin() { return 4; }
+    static int toggleSwitchKnobMargin() { return 3; }
     /// 实例行悬停快捷操作（ListRowDelegate 的 Instance 布局）各自弹的那句话（和
     /// rowRefreshTipText() 一个规矩：**只在这一格上**才说话，整条行不弹；谁弹的、按哪一格判，
     /// 见 InstanceGroupDelegate::rowActionTip()）。
@@ -1619,7 +1619,7 @@ public:
     static QString skinHintLabelName() { return QStringLiteral("skinHintLabel"); }
     /// 账号入口：主页右上那颗圆头像（名字和账号类型在悬停提示里），点开账号弹层。
     static QString accountSkinButtonName() { return QStringLiteral("accountSkinButton"); }
-    /// 账号头像那层 heroVeil 淡底的浓度（没登录时的占位头像、悬停时头像外圈）。按主题定：占位头像上的
+    /// 账号头像那层 heroVeil 淡底的浓度（没登录时的占位头像；主页各入口的悬停底也取它，见 heroHoverFill()）。按主题定：占位头像上的
     /// 人形线条（heroInk）在中间调的花背景上也要有 4.5:1 —— 暗色主题按灰 160 的亮块、浅色主题按灰 96
     /// 的暗块算，分别要 0.34 / 0.28，各留一点余量（ui_check 主题那一节按这个式子量）。
     static constexpr double homeAccountVeilAlpha(bool dark) { return dark ? 0.36 : 0.30; }

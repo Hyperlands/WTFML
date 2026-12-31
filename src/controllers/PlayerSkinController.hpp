@@ -34,12 +34,14 @@
 
 #include "manage/PlayerSkinStore.hpp"  // PlayerSkinProfile（成员里按值存一份，得看见定义）
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QObject>
 #include <QString>
 #include <QStringList>
 
 class AuthManager;
+class SkinApi;
 
 class PlayerSkinController final : public QObject {
     Q_OBJECT
@@ -73,7 +75,8 @@ public:
         bool offlineCustomSkin = false;
     };
 
-    PlayerSkinController(AuthManager *auth, PlayerSkinStore *store, QObject *parent = nullptr);
+    PlayerSkinController(AuthManager *auth, PlayerSkinStore *store, SkinApi *skinApi,
+                         QObject *parent = nullptr);
 
     /// 这一趟走的是不是**离线身份**（当前账号本身是不是一个离线账号）。
     ///
@@ -113,8 +116,10 @@ public:
     // NOTE: `applyPlayerSkin()` 也在这四个里 —— 主窗口那个同名槽转手到它，而它是这一层
     // **唯一**一处改"现在画着哪两张图"的地方（载不进来就退回默认外观那一条也在里面）。
     void applyPlayerSkin(const QString &skinPath, const QString &capePath, bool slim);
-    /// 换披风成功后先按**已知的新地址**更新本地档案并换图，不等下一次档案请求回来。
-    void setCapeUrl(const QString &capeUrl);
+    /// 按已知的披风地址更新本地档案并换图，不等下一次档案请求回来。
+    /// @param localChoice true = 用户在启动器里刚换过 / 取消披风：接下来一小段时间里
+    ///        会话档案可能因传播延迟还返回旧地址，不能让那份旧档案把刚换的选择改回去。
+    void setCapeUrl(const QString &capeUrl, bool localChoice = false);
     void onProfileReady(const QString &uuid, const PlayerSkinProfile &profile);
     void onTextureReady(const QString &url, const QString &path);
 
@@ -136,17 +141,25 @@ signals:
     /// （验证工程就是数那条路上的行数）。
     void logMessage(const QString &text);
 
+    /// 披风列表里的启用项变了（后台档案对上了另一件 / 全部未选中）：开着的账号页要跟着重画。
+    void capesChanged(const QString &uuid);
+
 private:
     /// 要一张贴图。@param allowDownload false（当前是离线账号时）**只认已经在缓存里的那一份**
     /// —— fetchTexture() 在缓存不命中时会真的去下一个，那正是"离线"要求别做的事。
     /// @return 这一张是不是**已经在手上了**（缓存命中）。不是"发出去请求了"。
     bool requestTexture(const QString &url, bool allowDownload);
 
+    /// 把后台档案查到的当前披风地址和披风列表的选中项对上；不在列表里且令牌有效就重取一次。
+    void reconcileCapeList(const QString &uuid, const QString &capeUrl);
+
     /// 档案/贴图那条路上的失败（`PlayerSkinStore::failed`）。
     void onStoreFailed(const QString &message);
     AuthManager *m_auth;
     /// 玩家外观的数据层（免鉴权问官方 + 内容寻址的本地缓存）。
     PlayerSkinStore *m_store;
+    /// 换披风那几条接口（要令牌）和披风列表缓存；只用来对齐列表选中项与重取。
+    SkinApi *m_skinApi = nullptr;
     // 现在屏幕上用的是哪两张贴图（本地路径）。**只记真的载入成功了的** —— 所以空串
     // 就等于"现在显示的是默认外观"，右栏那句话的判据之一就是它。
     QString m_skinPath;
@@ -165,4 +178,12 @@ private:
     // NOTE: **只表示"真的发出去了一个请求"**，缓存命中不算 —— 命中是同步回来的，
     // 标成"在路上"会让那句话卡在"正在获取"上下不来。
     bool m_skinFetchInFlight = false;
+    /// 用户在启动器里刚换过 / 取消披风的地址与账号：会话档案有传播延迟，短时间内返回旧
+    /// 地址时保住刚换的这一件（见 setCapeUrl() 的 localChoice）。
+    QString m_localCapeUrl;
+    QString m_localCapeUuid;
+    bool m_hasLocalCape = false;
+    QElapsedTimer m_localCapeChangedAt;
+    /// 这一轮 reload() 里已经因为「当前披风不在列表里」重取过一次列表，避免反复请求。
+    bool m_capeRefetchRequested = false;
 };

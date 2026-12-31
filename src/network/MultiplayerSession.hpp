@@ -11,6 +11,7 @@
 
 #include <QDateTime>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 namespace Network {
@@ -56,7 +57,17 @@ enum class SessionRole {
 /// 房主共享的是什么。
 enum class HostSource {
     LanWorld,  ///< 监听本机游戏「对局域网开放」的世界
-    Port,      ///< 直接共享本机的一个端口（指定端口，或本地服务端的 server-port）
+    Port,      ///< 用户指定的端口，不假定其协议
+    Server,    ///< 本地 Minecraft 服务端，允许查询状态协议
+};
+
+/// 游戏在线人数与房间准入无关。名字来自服务端公开的 sample，可能只包含部分玩家。
+struct ServerPopulation {
+    int online = -1;
+    int maximum = -1;
+    QStringList names{};
+    bool operator==(const ServerPopulation &) const = default;
+    static ServerPopulation fromSample(int online, int maximum, const QStringList &sample);
 };
 
 /// 游戏信息。房主建房时由界面填；房客从房主那里得到，房主是陶瓦或还没传到时四项全空。
@@ -72,7 +83,7 @@ struct HostRoomRequest {
     QString playerName;  ///< 房主的玩家名，必填
     QString roomName;    ///< 可空；空时房客看到的房间名也为空
     HostSource source = HostSource::LanWorld;
-    quint16 port = 0;    ///< source 为 Port 时必填，1024–65535；LanWorld 时不看
+    quint16 port = 0;    ///< Port 和 Server 时必填，1024–65535
     QString accessMode = QStringLiteral("code");  ///< code（凭邀请码）/ approval（需房主批准）
     int maxPlayers = 8;  ///< 人数上限，含房主，2–32
     GameInfo game;
@@ -89,7 +100,7 @@ struct RoomInfo {
     QString accessMode;    ///< code / approval；只有房主有，房客为空
     int maxPlayers = 0;    ///< 只有房主有，房客为 0
     QDateTime startedAt;   ///< 第一次进入 HostActive / GuestActive 的时刻（UTC），之前无效
-    HostSource source = HostSource::LanWorld;  ///< 只对房主有意义
+    HostSource source = HostSource::LanWorld;  ///< 房客通过扩展协议区分本地服务端与普通房间
     quint16 gamePort = 0;  ///< 房主本机正在共享的端口，还没有世界时为 0；房客恒为 0
     QString localAddress;  ///< 房客在游戏里直接连接用的 `127.0.0.1:<端口>`；拿到前、结束后和房主为空
     bool lanAnnounced = false;  ///< 房客：房间正在广播进本机游戏的局域网列表
@@ -97,6 +108,7 @@ struct RoomInfo {
     bool hostReady = false;
     bool awaitingApproval = false;  ///< 房客：已找到房主，正在等房主批准；批准、被拒或结束后变回 false
     GameInfo game;
+    ServerPopulation players{};
 };
 
 /// 与成员之间的连接方式。
