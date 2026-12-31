@@ -60,6 +60,10 @@ void runLauncherUpdateTests() {
     sandbox.sync();
     AppPaths::setMinecraftDir(root.path());
 
+    // GitHub 那条检查认不出当前版本就提前返回，不设版本号的话 T43U.2 什么都没验。
+    const QString originalVersion = QCoreApplication::applicationVersion();
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.8.1"));
+
     NotFoundServer server;
     LauncherUpdaterConfig config;
     config.currentVersion = QStringLiteral("0.8.1");
@@ -160,5 +164,6 @@ void runLauncherUpdateTests() {
     sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
     sandbox.remove(QStringLiteral("launcher/updateMode"));
     sandbox.sync();
+    QCoreApplication::setApplicationVersion(originalVersion);
     AppPaths::setMinecraftDir(originalDir);
 }
