@@ -10,7 +10,7 @@
   <a href="https://github.com/Hyperlands/WTFML/releases/latest"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
 </p>
 
-<p align="center"><sub>A single exe — download and run, nothing to install. Available for Windows x64.</sub></p>
+<p align="center"><sub>A single file — download and run, nothing to install. Available for Windows x64 and Linux x86_64 (AppImage).</sub></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
@@ -79,13 +79,17 @@
 
 <br>
 
+**How do I run it on Linux?**
+
+Download `WTFMinecraftLauncher-*.AppImage`, run `chmod +x WTFMinecraftLauncher-*.AppImage` and open it. Without FUSE, use `./WTFMinecraftLauncher-*.AppImage --appimage-extract-and-run`. The AppImage is built on Ubuntu 20.04.
+
 **Where is my data stored?**
 
-Game files stay in the game folder you selected (default: `.minecraft` next to the exe). The launcher keeps its logs, downloaded Java, skin cache, task history, download recovery records, instance groups and favorites, recent launches, and update ignore/pin records in `WTFML/` next to the exe; per-game presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
+Game files stay in the game folder you selected (default: `.minecraft` next to the exe). The launcher keeps its logs, downloaded Java, skin cache, task history, download recovery records, instance groups and favorites, recent launches, and update ignore/pin records in `WTFML/` next to the exe; per-game presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk. On Linux, the game folder defaults to `~/.local/share/WTFML/.minecraft`, the `WTFML/` data above is in `~/.local/share/WTFML/`, and settings and the account list are in `~/.config/WTFML/`; sign-in tokens are encrypted with a key kept in the system keyring, which must be available and unlocked.
 
 **Where is the log?**
 
-`WTFML/logs/wtfml.log` sits next to the launcher. Each start rotates the log and keeps up to 10 previous files. The game's own logs are in the instance's `logs/` folder.
+`WTFML/logs/wtfml.log` sits next to the launcher. Each start rotates the log and keeps up to 10 previous files. On Linux it is `~/.local/share/WTFML/logs/wtfml.log`. The game's own logs are in the instance's `logs/` folder.
 
 **How do I clean up old backups and caches?**
 
@@ -93,11 +97,11 @@ Settings → Game → Launcher data → Clean up cache lists the space used by c
 
 **Can I open two windows?**
 
-One window per copy of the launcher and per game folder; opening the exe again brings up the window that is already open. To run two side by side, keep a second copy of the exe elsewhere and use a different game folder.
+One window per copy of the launcher and per game folder; opening the exe again brings up the window that is already open. To run two side by side, keep a second copy of the exe elsewhere and use a different game folder. On Linux all copies share `~/.local/share/WTFML`, so only one window runs per user.
 
 **Where are agent conversations stored?**
 
-`%LOCALAPPDATA%\WTFML\agent` is independent of the game folder. Enabling storage encryption uses Windows DPAPI for the current conversation body and new attachments. Titles and timestamps remain in plain text. Use **Storage and migration** to encrypt earlier attachments and recovery snapshots and optionally delete old logs.
+`%LOCALAPPDATA%\WTFML\agent` is independent of the game folder. Enabling storage encryption uses Windows DPAPI for the current conversation body and new attachments. Titles and timestamps remain in plain text. Use **Storage and migration** to encrypt earlier attachments and recovery snapshots and optionally delete old logs. On Linux they are in `~/.local/share/WTFML/agent`, and encryption uses a key kept in the system keyring instead of DPAPI.
 
 </details>
 
