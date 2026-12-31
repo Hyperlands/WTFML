@@ -867,7 +867,7 @@ protected:
 
     /// 一圈细边：同一档深浅在浅色主题下几乎看不出边界，分不出"框到哪为止"。
     void paintEvent(QPaintEvent *) override {
-        // 磨砂玻璃那一层（圆角 14 + 1px 亮边），和其他浮层同一套；不再画那圈 Mid 细边。
+        // 磨砂玻璃那一层（圆角 14），和其他浮层同一套；不再画那圈 Mid 细边。
         QPainter painter(this);
         Popups::paintSurface(painter, QRectF(rect()), 14);
     }
@@ -1069,7 +1069,7 @@ protected:
     /// 一圈细边（和 FolderMenu 那条同一个理由）：同一档深浅在浅色主题下几乎看不出边界，
     /// 分不出"框到哪为止"。
     void paintEvent(QPaintEvent *) override {
-        // 磨砂玻璃那一层（圆角 14 + 1px 亮边），和其他浮层同一套；不再画那圈 Mid 细边。
+        // 磨砂玻璃那一层（圆角 14），和其他浮层同一套；不再画那圈 Mid 细边。
         QPainter painter(this);
         Popups::paintSurface(painter, QRectF(rect()), 14);
     }

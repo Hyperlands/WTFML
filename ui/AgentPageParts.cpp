@@ -109,18 +109,12 @@ void SessionDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
 
 void ComposerBox::paintEvent(QPaintEvent *) {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath path;
-    path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 20, 20);
-    p.fillPath(path, Theme::tokens().glass);
+    GlassPopover::paintSurface(p, QRectF(rect()), 20, false);
 }
 
 void HintBox::paintEvent(QPaintEvent *) {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath path;
-    path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
-    p.fillPath(path, Theme::tokens().glass);
+    GlassPopover::paintSurface(p, QRectF(rect()), 14, false);
 }
 
 InlineRenameEdit::InlineRenameEdit(QWidget *parent, const QString &text, std::function<void(const QString &)> commit,

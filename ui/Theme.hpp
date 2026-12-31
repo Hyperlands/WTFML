@@ -149,7 +149,7 @@ struct Tokens {
     QColor onPrimary, accentSoft2, fillPress, fillSoftHover;  // 主按钮字 / 弱强调底 / 中性按下 / 次按钮悬停
     QColor ok, warn, danger, okSoft, warnSoft, dangerSoft;
     QColor dangerSolid, dangerSolidHover, dangerSolidPressed, onDanger;  // 只给对话框里不可逆确认
-    QColor glass, glassEdge, scrim;                         // 窗口内浮层面（半透明）/ 1px 亮边 / 遮罩
+    QColor glass, glassEdge, scrim;                         // 窗口内浮层面（半透明）/ HUD 胶囊的内侧亮边 / 遮罩
     QColor heroInk, heroInk2, heroVeil;                     // 主页压在风景上的字；暗角色（不透明 rgb）
     qreal heroScrim, heroTop, railFog;                      // 启动区 / 标题区暗角浓度；亮主题导航轨雾
     QColor groundShade;                                     // 皮肤立绘落地影色
