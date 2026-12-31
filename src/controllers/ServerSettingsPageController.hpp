@@ -75,7 +75,7 @@ public:
     void save();
     /// 用户按了「放弃更改」：把这一页按盘上那一份重新摆一遍（**不碰盘**）。
     void revert();
-    /// 跑一遍体检（开页 / 保存之后 / 用户点了「重新检查」），把结论摆到那一页上。
+    /// 进入诊断页或点「重新检查」时发起体检，世界体积在后台统计。
     /// 顺带把端口那一次真监听的结论记下来（它不是个"随时都准"的事实）。
     void runCheck();
 
@@ -101,8 +101,7 @@ public:
     }
 
 private:
-    /// 体检的原料：**全是现查出来的事实**（判据那一层一个都不自己查）。
-    ServerCheck::Facts checkFacts() const;
+    void showCheck(const ServerCheck::Facts &facts);
 
     /// 把"这个服务端现在在不在跑"翻到页面上：状态那两句 + 只读闸（唯一出处）。
     /// `refresh()` 与 `refreshRunStateIfShowing()` 都走这里，免得两边的措辞和判据分叉。
@@ -115,6 +114,7 @@ private:
     void saveWorldEditor();
     void refreshForm(const ServerModel::Properties &properties);
     void refreshLogs();
+    void exportLog(const QString &text);
     void saveLaunchSettings();
     void exportMigration();
     void importMigration();
@@ -131,7 +131,7 @@ private:
     /// 这一页现在能不能改（服务端在跑 = 不能）。
     bool m_editable = true;
     bool m_copyingUpgrade = false;
-    /// 体检里"那个端口现在有人占着吗"的结论（`ServerPortCheck::stateOf()` 那一发）。
-    /// **开页 / 重新检查 / 保存之后**各查一次 —— 用户可能刚把占着它的那个程序关掉。
-    ServerPortCheck::State m_portState = ServerPortCheck::State::Unknown;
+    quint64 m_checkGeneration = 0;
+    quint64 m_logGeneration = 0;
+    bool m_checkRunning = false;
 };

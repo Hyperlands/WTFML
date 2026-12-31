@@ -52,6 +52,7 @@ task-detail | TaskDetailPage | 任务详情
 update-center | UpdateCenterPage | 更新中心
 integrity-report | IntegrityReportPage | 完整性检查
 resource-detail | ResourceDetailPage | 资源详情
+companion-dialog | CompanionDialogForm, CompanionDialog | 创建配套副本
 instance-upgrade | InstanceUpgradePage | 实例升级
 upgrade-report | UpgradeReportDialog | 升级兼容报告
 upgrade-history | UpgradeHistoryDialog | 升级历史

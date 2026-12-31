@@ -613,6 +613,16 @@ void InstanceSettingsDialog::setupOverviewPage(const QString &instanceId) {
                         row++, 0, 1, 2);
     }
 
+    {
+        auto *create = new QPushButton(tr("生成配套服务端…"), this);
+        create->setObjectName(QStringLiteral("instanceCompanionServer"));
+        Theme::markButton(create, Theme::ButtonKind::Neutral);
+        connect(create, &QPushButton::clicked, this, &InstanceSettingsDialog::companionServerRequested);
+        grid->addWidget(MainWindowPageLayout::makeSettingRow(
+            this, MainWindowPageLayout::makeSettingRowTitle(tr("联机"), this),
+            tr("按当前版本新建服务端，可预览模组并选择存档。"), create), row++, 0, 1, 2);
+    }
+
     // ---------- 「显示页面」----------
     //
     // 「概览里调整是否显示」：七条一条一个勾选框（顺序见 optionalPageKeys()），勾/不勾

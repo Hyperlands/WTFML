@@ -39,8 +39,10 @@ public:
     QString worldDir(const QString &serverId) const;
     QString backupLabel(const QString &serverId) const;
     int worldBackupCount(const QString &serverId) const;
-    ServerCheck::Facts checkFacts(const QString &serverId,
-                                  ServerPortCheck::State portState) const;
+    /// 指定 deferredWorldDir 时只收集轻量信息，调用方用返回的路径在后台统计存档大小。
+    ServerCheck::Facts checkFacts(const QString &serverId, ServerPortCheck::State portState,
+                                  QString *deferredWorldDir = nullptr) const;
+    static qint64 directoryBytes(const QString &dirPath);
 
     // ---------- 玩家名单（「玩家管理」） ----------
     //
@@ -56,7 +58,5 @@ public:
 
 private:
     mutable QHash<QString, QByteArray> m_propertySnapshots;
-    static qint64 directoryBytes(const QString &dirPath);
-
     const ServerWorkspaceController *m_workspace = nullptr;
 };

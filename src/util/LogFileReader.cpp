@@ -23,7 +23,7 @@ bool isGzipFile(const QString &path) {
 namespace {
 
 /// 要读的普通文件路径：gzip 解到 @p temp 里，其余原样返回。失败回空串并写 @p problem。
-QString plainPathFor(const QString &path, QTemporaryDir *temp, QString *problem) {
+QString plainPathFor(const QString &path, QTemporaryDir *temp, QString *problem, qint64 maxInflatedBytes = 0) {
     const QFileInfo info(path);
     if (!info.isFile()) {
         *problem = QStringLiteral("找不到这个文件。");
@@ -36,7 +36,7 @@ QString plainPathFor(const QString &path, QTemporaryDir *temp, QString *problem)
     }
     const QString plain = temp->filePath(QStringLiteral("log.txt"));
     QString error;
-    if (!ZipUtil::gunzipTo(path, plain, &error)) {
+    if (!ZipUtil::gunzipTo(path, plain, &error, maxInflatedBytes)) {
         *problem = QStringLiteral("这份文件是 gzip 压缩的，但解不开：%1").arg(error);
         return {};
     }
@@ -62,10 +62,10 @@ QStringList splitLines(const QByteArray &bytes) {
     return lines;
 }
 
-Loaded load(const QString &path, qint64 maxBytes) {
+Loaded load(const QString &path, qint64 maxBytes, qint64 maxInflatedBytes) {
     Loaded result;
     QTemporaryDir temp;
-    const QString plain = plainPathFor(path, &temp, &result.problem);
+    const QString plain = plainPathFor(path, &temp, &result.problem, maxInflatedBytes);
     if (plain.isEmpty()) return result;
     QFile file(plain);
     if (!file.open(QIODevice::ReadOnly)) {
