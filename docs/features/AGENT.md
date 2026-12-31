@@ -479,7 +479,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | 工具 | 关键上限 / 行为 |
 | --- | --- |
 | `instance.list` | 默认只给总数；`detail=full` 列名称/版本/加载器并逐次确认 |
-| `instance.context` | 锁定实例元数据；未锁定回 `needsInstanceLock`。`running` 是游戏进程此刻真的在跑（`LauncherManager::isVersionRunning()`），`installing` 是这个实例正被复制/安装/还原，两格分开给 |
+| `instance.context` | 锁定实例元数据；未锁定回 `needsInstanceLock`。`running` 是游戏进程此刻真的在跑（`LauncherManager::isVersionRunning()`），`installing` 是这个实例正被复制/安装/还原，两格分开给；`memorySource` 区分 `auto_live_estimate` / `manual`，`autoMemory=true` 时另附 `memoryNote` 说明 `xmxMb` / `xmsMb` 按当前可用物理内存实时估算、跨调用波动属正常现象 |
 | `diagnostics.startup` | `StartupDiagnosis::analyze()` + 字段投影；空结论报错。加载器 profile 缺声明/缺文件时增加 `startup-profile` 问题 finding |
 | `diagnostics.crash` | 最近异常退出事实 + 规则提示；正常退出报错。退出码带 `exitCodeKnown`：已知时照常写退出码，未知时不写成「退出码 0」 |
 | `logs.tail` | ≤500 行（默认 120），读盘 ≤256 KB；`source` 选日志来源键（默认 `auto`，顺序 `instance` → `instance-debug` → `shared` → `launcher`），结果带 `resolvedSource` 与 `availableSources`；路径换 `<path>`；另带 `failureSummary` / `failureSignals`（致命）与 `nonFatalSignals`（authlib 401/403、DNS 与连接超时、模组更新检查失败、`Can't ping` 这类环境噪音），与崩溃快照、验证结果同一份分类 |
