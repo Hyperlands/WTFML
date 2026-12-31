@@ -403,6 +403,10 @@ int main(int argc, char *argv[]) {
         runDependencyAndBatchTests();
         return g_fail == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("companion-mod-check"))) {
+        runInstanceIconLookupTests();
+        return g_fail == 0 ? 0 : 1;
+    }
     if (app.arguments().contains(QStringLiteral("server-process-check"))) {
         FakeNetwork network;
         if (!network.start()) return 2;

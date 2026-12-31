@@ -31,6 +31,7 @@
 #include "AgentSettingsPage.hpp"
 #include "AgentWebSearchPage.hpp"
 #include "ChromeDialog.hpp"
+#include "CompanionDialogForm.hpp"
 #include "ConfigFileEditorPage.hpp"
 #include "GlassPopover.hpp"
 #include "GroupDialog.hpp"
@@ -1071,6 +1072,13 @@ int UiSurfaceSweepCheck(QApplication &app) {
                       QStringLiteral("实例管理 → 右键实例 → 「升级版本」"),
                       QStringLiteral("ui/InstanceUpgradePage.cpp"), QStringLiteral("input-widths"),
                       embedPage(&page, QStringLiteral("surfaceInstanceUpgrade")), QStringLiteral("实例升级"));
+    }
+    {
+        CompanionDialogForm page(nullptr, true, QStringLiteral("Friends"), QStringLiteral("1.21.1"),
+                                 QStringLiteral("Fabric"), QStringLiteral("0.16.9"));
+        overlayDialog(QStringLiteral("companion-dialog"), QStringLiteral("配套副本"),
+                      QStringLiteral("实例设置 → 概览 → 生成配套服务端"),
+                      QStringLiteral("ui/CompanionDialogForm.hpp"), QString(), &page, page.windowTitle());
     }
     {
         UpgradeReportDialog page;

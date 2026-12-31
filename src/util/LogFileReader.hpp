@@ -34,7 +34,8 @@ struct Loaded {
 };
 
 /// 读成行。gzip 先解压；超过 @p maxBytes 只保留末尾（从下一个换行之后算起，保证首行完整）。
-Loaded load(const QString &path, qint64 maxBytes = kMaxTextBytes);
+/// @p maxInflatedBytes 单独限制 gzip 展开到临时目录的大小，0 表示不限制。
+Loaded load(const QString &path, qint64 maxBytes = kMaxTextBytes, qint64 maxInflatedBytes = 0);
 
 /// 把字节切成行：`\n` 分行、去掉行尾 `\r`、最后一个换行后面的空串不算一行。
 QStringList splitLines(const QByteArray &bytes);

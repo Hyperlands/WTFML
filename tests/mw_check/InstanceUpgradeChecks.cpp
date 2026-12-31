@@ -1,4 +1,5 @@
 #include "InstanceUpgradeChecks.hpp"
+#include "operations/CompanionCopy.hpp"
 #include "operations/InstanceUpgrade.hpp"
 #include "operations/UpgradeHistory.hpp"
 #include "operations/FabricVersionDeclaration.hpp"
@@ -71,6 +72,135 @@ int runInstanceUpgradeChecks() {
         std::printf("%s %s\n", ok ? "PASS" : "FAIL", what);
         if (!ok) ++failures;
     };
+    {
+        QTemporaryDir root(QDir::temp().filePath(QStringLiteral("WTFML-companion-XXXXXX")));
+        check(root.isValid(), "Create isolated companion copy fixture");
+        if (root.isValid()) {
+            const QString source = root.filePath("versions/original");
+            const QString server = root.filePath("servers/pair");
+            const QString jar = source + "/mods/common.jar";
+            const auto mod = [&](const QString &name, const QByteArray &side) {
+                const auto declaration = root.filePath(name + ".json");
+                const QByteArray json = R"({"schemaVersion":1,"id":")" + name.toLatin1() +
+                    R"(","version":"1.0","environment":")" + side + R"("})";
+                return write(declaration, json) &&
+                       ZipUtil::createZip(source + "/mods/" + name + ".jar", {{"fabric.mod.json", declaration}});
+            };
+            check(QDir().mkpath(source + "/mods") && mod("common", "*") && mod("client", "client") &&
+                      mod("server", "server") && write(source + "/mods/off.jar.disabled", "off") &&
+                      write(source + "/config/mod.toml", "blocks=12") &&
+                      write(source + "/config/hidden.json", R"({"token":"do-not-copy"})") &&
+                      write(source + "/config/launch.bat", "do-not-copy") &&
+                      write(source + "/saves/Island/level.dat", "island") &&
+                      write(source + "/saves/Island/region/r.0.0.mca", "region") &&
+                      write(source + "/saves/Island/session.lock", "locked") &&
+                      write(source + "/saves/Island/serverconfig/private.toml", "password=bad") &&
+                      write(source + "/saves/Other/level.dat", "other") &&
+                      write(source + "/launcher_accounts.json", "credentials"),
+                  "Prepare mods, settings and two worlds for offline companion checks");
+            const auto original = read(jar);
+            std::atomic_bool cancelled{false};
+            InstanceIconLookup::Options offline;
+            offline.cacheOnly = true;
+            const auto preview = CompanionCopy::inspect(source, "fabric", true, cancelled, offline);
+            check(preview.problem.isEmpty() && preview.mods.size() == 3 && preview.hasConfig &&
+                      preview.checksums.contains("common.jar") && preview.checksums.contains("server.jar") &&
+                      !preview.checksums.contains("client.jar") && !preview.checksums.contains("off.jar.disabled") &&
+                      preview.worlds.contains("Island") && preview.worlds.contains("Other"),
+                  "Companion preview lists selectable server mods and worlds without network access");
+            CompanionCopy::Selection selected{{"common.jar", "server.jar"}, "Island", true};
+            auto invalid = selected;
+            invalid.mods.insert("client.jar");
+            check(!CompanionCopy::prepare(preview, invalid, root.path(), cancelled).problem.isEmpty(),
+                  "Rejected side cannot be smuggled back into a companion selection");
+            invalid = selected;
+            invalid.world = "../config";
+            check(!CompanionCopy::prepare(preview, invalid, root.path(), cancelled).problem.isEmpty(),
+                  "Companion world must be a listed direct child");
+            cancelled.store(true);
+            const auto stopped = CompanionCopy::prepare(preview, selected, root.path(), cancelled);
+            check(!stopped.problem.isEmpty() && !stopped.stage && !QFileInfo::exists(server),
+                  "Cancelling before copy creates neither staging files nor a server");
+            cancelled.store(false);
+            check(write(jar, QByteArray(original.size(), 'x')) &&
+                      !CompanionCopy::prepare(preview, selected, root.path(), cancelled).problem.isEmpty() &&
+                      write(jar, original),
+                  "Companion detects same-sized source JAR replacement after preview");
+            const auto prepared = CompanionCopy::prepare(preview, selected, root.path(), cancelled);
+            check(prepared.problem.isEmpty() && prepared.stage && prepared.skippedConfigs >= 2 &&
+                      !QFileInfo::exists(server), "Companion stages files privately before installation succeeds");
+            CompanionCopy::Reservation target;
+            CompanionCopy::Reservation clash;
+            check(target.reserve(server).isEmpty() && target.pristine() && !clash.reserve(server).isEmpty() &&
+                      target.ownsTarget() && !clash.ownsTarget(),
+                  "Companion refuses to reuse another copy's reserved directory");
+            check(QDir().mkpath(server + "/mods") && !target.pristine() &&
+                      target.publish(prepared).isEmpty() && read(server + "/mods/common.jar") == original &&
+                      !QFileInfo::exists(server + "/mods/client.jar") &&
+                      read(server + "/mods/server.jar") == read(source + "/mods/server.jar") &&
+                      read(server + "/world/level.dat") == "island" &&
+                      read(server + "/world/region/r.0.0.mca") == "region" &&
+                      read(server + "/config/mod.toml") == "blocks=12" &&
+                      !QFileInfo::exists(server + "/world/session.lock") &&
+                      !QFileInfo::exists(server + "/config/hidden.json") &&
+                      !QFileInfo::exists(server + "/world/serverconfig/private.toml") &&
+                      !QFileInfo::exists(server + "/config/launch.bat") &&
+                      !QFileInfo::exists(server + "/launcher_accounts.json"),
+                  "Client to server publishes one selected world, compatible mods and non-sensitive config");
+            target.release();
+            check(!target.ownsTarget() && QFileInfo::exists(server) && read(jar) == original &&
+                      read(source + "/saves/Other/level.dat") == "other" &&
+                      read(source + "/config/hidden.json").contains("do-not-copy"),
+                  "Finishing companion copy keeps source and installed target intact");
+            check(write(server + "/ops.json", "private") && write(server + "/server.properties", "rcon.password=x"),
+                  "Add administrative data to the server fixture");
+            const auto reverse = CompanionCopy::inspect(server, "fabric", false, cancelled, offline);
+            const CompanionCopy::Selection reverseChoice{{"common.jar"}, "world", false};
+            const auto clientFiles = CompanionCopy::prepare(reverse, reverseChoice, root.path(), cancelled);
+            CompanionCopy::Reservation client;
+            const auto clientPath = root.filePath("versions/paired");
+            check(reverse.problem.isEmpty() && !reverse.checksums.contains("server.jar") &&
+                      reverse.worlds.contains("world") && clientFiles.problem.isEmpty() &&
+                      client.reserve(clientPath).isEmpty() && client.publish(clientFiles).isEmpty() &&
+                      read(clientPath + "/saves/world/level.dat") == "island" &&
+                      read(clientPath + "/mods/common.jar") == original &&
+                      !QFileInfo::exists(clientPath + "/ops.json") &&
+                      !QFileInfo::exists(clientPath + "/server.properties") &&
+                      !QFileInfo::exists(clientPath + "/config"),
+                  "Server to client maps world to saves and excludes admin lists, server settings and disabled choices");
+            client.release();
+            const auto extra = CompanionCopy::prepare(reverse, reverseChoice, root.path(), cancelled);
+            CompanionCopy::Reservation occupied;
+            const auto occupiedPath = root.filePath("versions/occupied");
+            check(occupied.reserve(occupiedPath).isEmpty() && write(occupiedPath + "/saves/new/level.dat", "keep") &&
+                      !occupied.pristine() && !occupied.publish(extra).isEmpty() &&
+                      read(occupiedPath + "/saves/new/level.dat") == "keep" &&
+                      !QFileInfo::exists(occupiedPath + "/mods"),
+                  "A late conflict prevents every staged directory from being published");
+            occupied.release();
+            CompanionCopy::Reservation replaced;
+            const auto replacedPath = root.filePath("versions/replaced");
+            check(replaced.reserve(replacedPath).isEmpty() &&
+                      QDir().rename(replacedPath, root.filePath("versions/moved")) &&
+                      write(replacedPath + "/new.txt", "keep") && !replaced.ownsTarget() &&
+                      !replaced.publish(extra).isEmpty(),
+                  "A same-name target replacement never receives the staged copy");
+            replaced.release();
+            check(read(replacedPath + "/new.txt") == "keep", "Cleanup never touches a replacement target");
+            CompanionCopy::Reservation queued;
+            const auto waiting = root.filePath("servers/queued");
+            const auto record = QDir(waiting).filePath(AppPaths::serverMetaFileName());
+            check(queued.reserve(waiting).isEmpty() && write(record, "{}") && queued.rememberServerMeta() &&
+                      queued.pristine(), "Validate initial server metadata during queue reservation");
+            queued.release();
+            check(!QFileInfo::exists(waiting), "Queued cancellation removes only untouched companion metadata");
+            CompanionCopy::Reservation edited;
+            check(edited.reserve(waiting).isEmpty() && write(record, "{}") && edited.rememberServerMeta() &&
+                      write(record, "[]") && !edited.pristine(), "Detect edits to metadata during queued installation");
+            edited.release();
+            check(read(record) == "[]", "Queued cancellation never deletes edited server metadata");
+        }
+    }
     {
         QTemporaryDir root;
         check(root.isValid(), "Directory lock fixture created");

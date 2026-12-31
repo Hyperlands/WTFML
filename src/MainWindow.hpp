@@ -2497,8 +2497,11 @@ private:
      */
     /// @param instanceFiles 随服务端一起下进 `mods/` 的附带文件（如 Fabric API，#167）；
     /// `mods/` 里已经有 Fabric API 时不再下（日志说一句）。
-    void installServer(const QString &serverId, const ServerInstall::Request &request,
-                       QList<VersionManager::ResourceFile> instanceFiles = {});
+    Tasks::TaskId installServer(const QString &serverId, const ServerInstall::Request &request,
+                                QList<VersionManager::ResourceFile> instanceFiles = {},
+                                const QString *approvedJava = nullptr,
+                                std::function<bool()> targetStillReserved = {});
+    void createCompanion(QString sourceId, bool targetIsServer);
     /// 跑安装器要哪个 java（**判据和装加载器那条路同一套**：版本 json 说要哪个主版本，
     /// 就用那个）。回 false = 已经弹过窗说清楚为什么了，调用方别再往下走。
     /// 这一档不跑安装器时不碰 java，直接回 true（`*out` 留空）。
@@ -2576,6 +2579,8 @@ private:
     /// 服务端模组文件页发来的两条：按**绝对路径**改名（启用/禁用）或删除。
     void toggleServerContentFile(const QString &path);
     void deleteServerContentFile(const QString &path);
+    enum class ServerFileAction { Enable, Disable, Trash };
+    void changeServerContentFiles(const QStringList &paths, ServerFileAction action);
     /// 服务端模组的一条只读信息（大小 / 修改时间 / 启用状态 / 完整路径）。
     void showServerContentFileInfo(const QString &path);
     void openServerContentFolder();
@@ -2971,6 +2976,7 @@ private:
     /// 结果（成功 / 失败 + 原因）要一条一条记进任务账本（"不只显示总数"）。
     /// 文件名 → 步骤下标这层对应关系**只有发起那一处知道**（下载那一侧回来的就是文件名）。
     struct UpdateBatchRun {
+        std::function<QString(bool)> finishServerMods;  ///< 服务端更新批次结束后校验并发布暂存文件。
         QString label;                ///< 这一批叫什么（和 `resourceDownloadFinished` 带的是同一个）
         QString instanceId;           ///< 更新的是哪个实例
         Tasks::TaskId task = Tasks::invalidTaskId();

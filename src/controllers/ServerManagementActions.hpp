@@ -4,6 +4,7 @@
  */
 #pragma once
 #include <QString>
+#include <QStringList>
 
 class MainWindow;
 
@@ -16,6 +17,7 @@ public:
     static QString serverContentFolder(const MainWindow *owner);
     static void refreshServerContent(MainWindow *owner);
     static void addServerContent(MainWindow *owner);
+    static void addServerContentFiles(MainWindow *owner, const QStringList &paths);
     static void toggleServerContent(MainWindow *owner, const QString &name, bool enable);
     static void openServerContentFolder(MainWindow *owner);
     static void kickServerPlayer(MainWindow *owner, const QString &name);
