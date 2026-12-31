@@ -73,10 +73,17 @@ QJsonObject InstanceFacts::toJson() const {
                        {QStringLiteral("xmxMb"), xmxMb},
                        {QStringLiteral("xmsMb"), xmsMb},
                        {QStringLiteral("autoMemory"), autoMemory},
+                       {QStringLiteral("memorySource"),
+                        autoMemory ? QStringLiteral("auto_live_estimate")
+                                   : QStringLiteral("manual")},
                        {QStringLiteral("modCount"), modCount},
                        {QStringLiteral("disabledModCount"), disabledModCount},
                        {QStringLiteral("running"), running},
                        {QStringLiteral("installing"), installing}};
+    if (autoMemory) {
+        object.insert(QStringLiteral("memoryNote"),
+                      QStringLiteral("xmxMb/xmsMb are live estimates from current available RAM and may vary between calls."));  // i18n-ignore
+    }
     if (requiredJavaMajor > 0) object.insert(QStringLiteral("requiredJavaMajor"), requiredJavaMajor);
     if (usedJavaMajor > 0) object.insert(QStringLiteral("usedJavaMajor"), usedJavaMajor);
     // 来源与冲突跟版本一起给：模型不必猜这个数字是用户确认过的还是从目录名推出来的。
