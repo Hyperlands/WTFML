@@ -10,6 +10,8 @@
  */
 #pragma once
 
+#include <functional>
+
 class QCloseEvent;
 class QWidget;
 
@@ -19,6 +21,10 @@ enum class CloseFog { Idle, Running, Done };
 
 /// 在 `show()` 之前调：把首帧摆成起手样子，并挂好「首帧画完就开始」。动效关着（测试截图）时什么都不做。
 void armOpening(QWidget *window);
+/// 在窗口首帧（底那一层 `Glass::Backdrop` 的第一次 Paint）之后的下一轮事件循环执行 @p task，
+/// 只执行一次。没有 backdrop（例如直接进 HUD 时主窗口没上屏）就认窗口自己的第一次 Paint。
+/// NOTE: 开场动效和「窗口出来之后再读皮肤」共用这一条「只认一次」的判据；动效关着时也照常执行。
+void runAfterFirstPaint(QWidget *window, std::function<void()> task);
 /// 在 closeEvent 要放行的地方调：返回 true = 这一次先拦下、正在合雾，播完置 @p state 为 Done 并再 close() 一次。
 /// 不可见、最小化、关机注销、动效关着时直接放行（返回 false）；合雾途中再关一次吞掉。
 bool interceptClose(QWidget *window, QCloseEvent *event, CloseFog &state);

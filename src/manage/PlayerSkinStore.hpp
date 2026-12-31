@@ -35,7 +35,9 @@
 
 #include <QByteArray>
 #include <QDateTime>
+#include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QUrl>
 
@@ -146,6 +148,10 @@ public:
     /// 空串 = 官方地址。必须在发出任何请求之前设置；之后只读。
     static void setEndpointOverrides(const QString &profileBase, const QString &textureBase);
 
+    /// 测试用：贴图网络失败后的自动重试间隔（毫秒）。空 = 恢复默认的两次（3000 / 10000）。
+    /// 只给验证工程缩短等待时间，产品路径永远读默认值。
+    static void setTextureRetryDelaysForTest(const QList<int> &delaysMs);
+
     /// 档案缓存的文件名用的键：去掉横线、转小写（32 位十六进制）。
     ///
     /// 两个地方必须用同一个形式，否则会各存一份：**URL** 里官方只认这个没有横线的形式，
@@ -229,6 +235,11 @@ signals:
     void failed(const QString &message);
 
 private:
+    /// 发一次贴图下载；网络类瞬时失败按重试间隔再试（最多两次），还不行才发 failed()。
+    void startTextureAttempt(const QString &url, const QUrl &target, const QString &cached,
+                             int attempt);
+    /// 正在下载或等着重试的贴图地址：同一地址不重复发。
+    QSet<QString> m_textureRequests;
     /// 自己的管理器，不和 DownloadManager 共用：那个的超时是 30 s（下载大文件用的），
     /// 而这一个请求是可选的外观请求，不该拖着用户的东西。见 kTransferTimeoutMs。
     /// NOTE: 管理器 ≠ 名额。两发请求都走 `RequestBudget::ControlGet`，排队/截止在那边管。

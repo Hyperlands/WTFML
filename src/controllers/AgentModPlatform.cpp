@@ -29,8 +29,11 @@ constexpr int kProjectLookupChunk = 100;
 /// 把每个条目声明的必需前置项目号（不在已问到的项目里那些）补问一次项目身份，
 /// 写进 `requiredProjectIdentities`。失败只记一行警告，不改主结果。
 void fillRequiredProjectIdentities(AgentModPlatform::LookupResult *result,
-                                   const QString &apiBase, const QElapsedTimer &clock) {
+                                   const QString &apiBase, const QElapsedTimer &clock,
+                                   const std::shared_ptr<std::atomic<bool>> &cancelled,
+                                   int timeoutMs) {
     if (result == nullptr) return;
+    if (cancelled && cancelled->load(std::memory_order_relaxed)) return;
     QSet<QString> known;
     for (const AgentModCompat::PlatformEntry &entry : std::as_const(result->entries)) {
         if (!entry.projectId.isEmpty()) known.insert(entry.projectId);
@@ -52,6 +55,8 @@ void fillRequiredProjectIdentities(AgentModPlatform::LookupResult *result,
     query.source = QStringLiteral("modrinth");
     query.apiBase = apiBase;
     query.deadlineMs = qMax<qint64>(0, 180000 - clock.elapsed());
+    query.timeoutMs = timeoutMs;
+    query.cancelled = cancelled;
     const AgentModPlatform::ProjectListResult projects = AgentModPlatform::lookupProjects(query);
     if (projects.projects.isEmpty()) {
         if (!projects.problem.isEmpty()) {
@@ -142,6 +147,7 @@ QString requestProblem(const ResourceCatalog::Source source, const HttpClient::R
 }
 
 void logQueryFailure(const char *operation, const QUrl &url, const HttpClient::Reply &reply) {
+    if (reply.errorCode == QNetworkReply::OperationCanceledError) return;
     const QUrl safe = url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveFragment);
     qWarning().noquote()
         << QStringLiteral("platform query failed: operation=%1 url=%2 http=%3 errorCode=%4 "
@@ -184,6 +190,10 @@ LookupResult lookupModrinth(const LookupQuery &query) {
     clock.start();
     const QStringList sha1s = query.sha1s.mid(0, 2000);
     for (int offset = 0; offset < sha1s.size(); offset += kLookupChunk) {
+        if (query.cancelled && query.cancelled->load(std::memory_order_relaxed)) {
+            result.problem = tr("平台查询已取消。");
+            return result;
+        }
         if (clock.elapsed() > query.deadlineMs) {
             result.problem = tr("平台查询超过 %1 秒，已返回部分结果。").arg(query.deadlineMs / 1000);
             break;
@@ -195,7 +205,8 @@ LookupResult lookupModrinth(const LookupQuery &query) {
         const HttpClient::Reply reply = HttpClient::sendRetrying(
             &network, url, HttpClient::Verb::Post,
             body, QByteArrayLiteral("application/json"), QByteArray(),
-            HttpClient::kDefaultTimeoutMs, headers);
+            query.timeoutMs, headers, HttpClient::kDefaultMaxBodyBytes,
+            HttpClient::ResponseFormat::Json, 3, query.cancelled.get());
         if (!reply.ok()) {
             logQueryFailure("modrinth-lookup", url, reply);
             result.problem = reply.networkError.isEmpty()
@@ -232,7 +243,8 @@ LookupResult lookupModrinth(const LookupQuery &query) {
         }
     }
     if (result.problem.isEmpty()) {
-        fillRequiredProjectIdentities(&result, query.apiBase, clock);
+        fillRequiredProjectIdentities(&result, query.apiBase, clock, query.cancelled,
+                                      query.timeoutMs);
     }
     return result;
 }
@@ -273,8 +285,9 @@ ProjectListResult lookupProjects(const ProjectQuery &query) {
         const QUrl url(root + QStringLiteral("/mods"));
         const HttpClient::Reply reply = HttpClient::sendRetrying(
             &network, url, HttpClient::Verb::Post, body,
-            QByteArrayLiteral("application/json"), QByteArray(), HttpClient::kDefaultTimeoutMs,
-            headers);
+            QByteArrayLiteral("application/json"), QByteArray(), query.timeoutMs,
+            headers, HttpClient::kDefaultMaxBodyBytes, HttpClient::ResponseFormat::Json, 3,
+            query.cancelled.get());
         if (!reply.ok()) {
             logQueryFailure("curseforge-projects", url, reply);
             result.problem = reply.networkError.isEmpty()
@@ -286,6 +299,10 @@ ProjectListResult lookupProjects(const ProjectQuery &query) {
         hits = ResourceCatalog::parseCurseForgeMods(reply.raw);
     } else {
         for (int offset = 0; offset < ids.size(); offset += kProjectLookupChunk) {
+            if (query.cancelled && query.cancelled->load(std::memory_order_relaxed)) {
+                result.problem = tr("平台查询已取消。");
+                return result;
+            }
             if (clock.elapsed() > query.deadlineMs) {
                 result.problem = tr("项目查询超过 %1 秒，已返回部分结果。").arg(query.deadlineMs / 1000);
                 break;
@@ -294,7 +311,8 @@ ProjectListResult lookupProjects(const ProjectQuery &query) {
                                                               query.apiBase));
             const HttpClient::Reply reply = HttpClient::sendRetrying(
                 &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
-                HttpClient::kDefaultTimeoutMs, headers);
+                query.timeoutMs, headers, HttpClient::kDefaultMaxBodyBytes,
+                HttpClient::ResponseFormat::Json, 3, query.cancelled.get());
             if (!reply.ok()) {
                 logQueryFailure("modrinth-projects", url, reply);
                 result.problem = reply.networkError.isEmpty()
@@ -345,10 +363,15 @@ LookupResult lookupCurseForgeFingerprints(const CurseForgeFingerprintQuery &quer
     const QList<quint32> unique = ModpackExport::uniqueFingerprints(query.fingerprints);
     const QByteArray body = ModpackExport::curseForgeFingerprintsRequestBody(unique);
     if (body.isEmpty()) return result;
+    if (query.cancelled && query.cancelled->load(std::memory_order_relaxed)) {
+        result.problem = tr("平台查询已取消。");
+        return result;
+    }
     const QUrl url(root + QStringLiteral("/fingerprints"));
     const HttpClient::Reply reply = HttpClient::sendRetrying(
         &network, url, HttpClient::Verb::Post, body, QByteArrayLiteral("application/json"),
-        QByteArray(), HttpClient::kDefaultTimeoutMs, headers);
+        QByteArray(), query.timeoutMs, headers, HttpClient::kDefaultMaxBodyBytes,
+        HttpClient::ResponseFormat::Json, 3, query.cancelled.get());
     if (!reply.ok()) {
         logQueryFailure("curseforge-fingerprints", url, reply);
         result.problem = requestProblem(ResourceCatalog::Source::CurseForge, reply, hasKey);
@@ -387,11 +410,16 @@ VersionListResult listVersions(const VersionQuery &query) {
     const QString root = apiBaseFor(query.apiBase, source, query.apiKey);
     const QList<QPair<QByteArray, QByteArray>> headers = headersFor(root, source, query.apiKey);
     const bool hasKey = !query.apiKey.trimmed().isEmpty();
+    if (query.cancelled && query.cancelled->load(std::memory_order_relaxed)) {
+        result.problem = tr("平台查询已取消。");
+        return result;
+    }
     const QUrl url(ResourceCatalog::versionsUrl(query.projectId, query.gameVersion, query.loader,
                                                 source, root));
     const HttpClient::Reply reply = HttpClient::sendRetrying(
         &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
-        HttpClient::kDefaultTimeoutMs, headers);
+        query.timeoutMs, headers, HttpClient::kDefaultMaxBodyBytes,
+        HttpClient::ResponseFormat::Json, qMax(1, query.maxAttempts), query.cancelled.get());
     result.httpStatus = reply.status;
     if (!reply.ok()) {
         logQueryFailure("versions", url, reply);

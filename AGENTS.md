@@ -1,6 +1,6 @@
 # AGENTS.md — 本仓库给所有 AI agent 的规则
 
-WTFML 是 C++23 + Qt 6 Widgets 写的 Minecraft 启动器，目前只有 Windows x64 版。本文件是规则的唯一来源，`CLAUDE.md`、`GEMINI.md` 只指向这里。违反布局规则的提交会让 CI 变红。
+WTFML 是 C++23 + Qt 6 Widgets 写的 Minecraft 启动器，发布 Windows x64 版和 Linux x86_64 版，dev 分支是 Windows 版源码。本文件是规则的唯一来源，`CLAUDE.md`、`GEMINI.md` 只指向这里。违反布局规则的提交会让 CI 变红。
 
 ## 入口
 

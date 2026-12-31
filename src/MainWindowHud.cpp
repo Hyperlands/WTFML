@@ -351,6 +351,10 @@ void MainWindow::showHud() {
     } else {
         m_hud->showAnimated();
     }
+    if (!m_initialSkinLoadDone) {
+        // 直接进 HUD 时主窗口从没上屏，没有首帧可等：HUD 先出来，下一轮再读皮肤 / 披风缓存。
+        QTimer::singleShot(0, this, [this] { runInitialSkinLoad(); });
+    }
 }
 
 void MainWindow::expandToFull() {

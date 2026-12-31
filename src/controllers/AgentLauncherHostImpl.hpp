@@ -143,6 +143,7 @@ public:
     /// #498：取消在飞的平台查询与地址解析：后台请求接着跑完，但它的结果作废、不再占位，
     /// 下一发查询可以立即开始。
     void cancelModPlatformQueries() override;
+    void cancelUpgradePreflights() override;
     bool supportsCurseForgeFingerprintLookup() const override { return true; }
     bool lookupCurseForgeModFile(const QString &instanceId, const QString &filePath,
                                  const PlatformCompletion &done, QString *problem) override;
@@ -238,6 +239,7 @@ private:
     std::unique_ptr<AgentRepairRunner> m_repairRunner;
     quint64 m_nextPlatformJobId = 1;
     QSet<quint64> m_activePlatformJobs;
+    QHash<quint64, std::shared_ptr<std::atomic_bool>> m_preflightCancels;
     PlatformJob m_modResolveJob;
     LoaderInstallJob m_loaderInstall;
     /// 宿主回调是异步的：宿主随主窗口销毁之后晚到的回调靠这个令牌直接返回（#498）。

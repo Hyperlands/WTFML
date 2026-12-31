@@ -32,6 +32,7 @@
 #include "controllers/PlayerSkinController.hpp"
 #include "controllers/ToolboxController.hpp"
 #include "auth/AuthManager.hpp"
+#include "auth/SkinApi.hpp"
 #include "manage/DefaultSkin.hpp"
 #include "manage/OfflineSkin.hpp"
 #include "manage/PlayerSkinStore.hpp"
@@ -46,6 +47,67 @@ void MainWindow::startPlayerSkinLoad() {
     // NOTE: 六处调用点（开窗末尾、登录成功、切账号、换版本、换完外观、退出登录）都走
     // 这条"把外观拉一遍"的路。
     m_playerSkin->reload(selectedVersionId(m_ui->getInstalledVersionCombo()));
+}
+
+void MainWindow::scheduleInitialSkinLoad() {
+    if (m_initialSkinLoadScheduled) {
+        return;
+    }
+    m_initialSkinLoadScheduled = true;
+    // 复用开场动效那一套「只认一次：底那一层的第一次 Paint」：首帧画完的下一轮事件循环
+    // 才读档案缓存、解贴图、发请求。开场动画里小人那组有 100 ms 延迟才浮上来，本地缓存
+    // 赶在它露出来之前画好。
+    WindowMotion::runAfterFirstPaint(this, [this] { runInitialSkinLoad(); });
+}
+
+void MainWindow::runInitialSkinLoad() {
+    if (m_initialSkinLoadDone) {
+        return;
+    }
+    m_initialSkinLoadDone = true;
+    startPlayerSkinLoad();
+    loadStartupCapeList();
+    syncOwnedCapeToSkin(AccountStore::activeUuid());
+}
+
+void MainWindow::loadStartupCapeList() {
+    const QString uuid = AccountStore::activeUuid();
+    if (uuid.isEmpty() || offlineIdentity() || !m_authManager->loggedIn() ||
+        m_authManager->accountKind() != AuthManager::AccountKind::Microsoft) {
+        return;
+    }
+    // 启动阶段**不调用 loadSavedToken()**（那会同步等网络续期）：只用盘上现成的令牌。
+    // 令牌过期就留到打开账号页或启动游戏时再说。
+    const QString token = m_authManager->savedAccessToken();
+    if (token.isEmpty() || m_authManager->tokenSecondsLeft() <= 0) {
+        return;
+    }
+    // 硬盘上已经有披风列表就先显示它；没有才在窗口出来后后台取一次。
+    if (m_skinApi->cachedCapes(uuid) != nullptr) {
+        return;
+    }
+    m_skinApi->requestOwnedCapes(uuid, token);
+}
+
+void MainWindow::syncOwnedCapeToSkin(const QString &uuid) {
+    if (uuid.isEmpty() || uuid != AccountStore::activeUuid() || offlineIdentity()) {
+        return;
+    }
+    if (m_authManager->accountKind() != AuthManager::AccountKind::Microsoft) {
+        return;
+    }
+    const QList<OwnedCape> *capes = m_skinApi->cachedCapes(uuid);
+    if (capes == nullptr) {
+        return;
+    }
+    QString activeUrl;
+    for (const OwnedCape &cape : *capes) {
+        if (cape.active) {
+            activeUrl = cape.url;
+            break;
+        }
+    }
+    m_playerSkin->setCapeUrl(activeUrl);
 }
 
 // ---------- 下面四个是**薄壳**：验证工程按名字打量它们 ----------

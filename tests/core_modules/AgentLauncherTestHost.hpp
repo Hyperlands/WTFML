@@ -460,6 +460,8 @@ public:
     QString preflightStartProblem;
     QString preflightStartErrorCode = QStringLiteral("unsupported_operation");
     int preflightCalls = 0;
+    int cancelPreflightCalls = 0;
+    void cancelUpgradePreflights() override { ++cancelPreflightCalls; }
     QString lastPreflightInstance;
     QString lastPreflightTarget;
     QString lastPreflightGameVersion;

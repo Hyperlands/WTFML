@@ -12,12 +12,18 @@
 #include "../../ui/SkinModel.hpp"
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
+#include "auth/SkinApi.hpp"
 #include "manage/DefaultSkin.hpp"
 #include "manage/OfflineSkin.hpp"
 
+namespace {
+/// 会话档案的传播延迟窗口：玩家刚在启动器里换过披风后，这段时间内返回的旧地址不采纳。
+constexpr int kCapePropagationGraceMs = 2 * 60 * 1000;
+}  // namespace
+
 PlayerSkinController::PlayerSkinController(AuthManager *auth, PlayerSkinStore *store,
-                                           QObject *parent)
-    : QObject(parent), m_auth(auth), m_store(store) {
+                                           SkinApi *skinApi, QObject *parent)
+    : QObject(parent), m_auth(auth), m_store(store), m_skinApi(skinApi) {
     // 数据源是主窗口那边的成员对象（它们的生命周期本来就比外观这一件事长得多），
     // 所以这里只接信号、不接管所有权 —— 认人靠的是它们自己。主窗口在构造里就把它们连上，
     // 见 MainWindow 的接线那一段。
@@ -91,6 +97,7 @@ void PlayerSkinController::reload(const QString &versionId) {
     // 留着会让右栏那句话拿旧版本的显示名去说新的一张图。
     m_offlineDefaultSkinVersion.clear();
     m_offlineCustomSkin = false;
+    m_capeRefetchRequested = false;
 
     // ---------- 离线账号那一档：手动挑的 → 算出来的 → 内置 Steve ----------
     //
@@ -219,15 +226,38 @@ void PlayerSkinController::onProfileReady(const QString &uuid, const PlayerSkinP
     //
     // 判据取 uuidKey()：它和 refreshForUuid() 里用的是同一个规整函数，所以"带不带横线"
     // 不会让这一比较失败。
-    if (uuid.isEmpty() || uuid != PlayerSkinStore::uuidKey(m_auth->playerUuid())) {
+    if (uuid.isEmpty() || m_auth == nullptr || uuid != PlayerSkinStore::uuidKey(m_auth->playerUuid())) {
         return;
     }
-    const bool sameAsBefore = profile.sameAs(m_skinProfile);
+
+    // 刚在启动器里换过披风时（setCapeUrl(..., localChoice=true)），会话档案可能还返回
+    // 换之前的旧地址（Mojang 的传播延迟）：这段时间里用本地记下的那一件，不让旧档案把
+    // 刚换的选择改回去。档案真的跟上之后本地这一笔就清掉。
+    PlayerSkinProfile effective = profile;
+    if (m_hasLocalCape && m_localCapeUuid == uuid && m_localCapeChangedAt.isValid()) {
+        if (m_localCapeChangedAt.elapsed() >= kCapePropagationGraceMs) {
+            m_hasLocalCape = false;
+        } else if (profile.capeUrl == m_localCapeUrl) {
+            m_hasLocalCape = false;
+        } else {
+            effective.capeUrl = m_localCapeUrl;
+        }
+    }
+    // 后台查到的当前披风地址和披风列表里标记的那件对一下（不在列表里且令牌有效就重取一次）。
+    reconcileCapeList(uuid, effective.capeUrl);
+
+    const bool sameAsBefore = effective.sameAs(m_skinProfile);
     const QString previousCapeUrl = m_skinProfile.capeUrl;
-    m_skinProfile = profile;
-    if (sameAsBefore && !m_skinPath.isEmpty()) {
-        // 手上的就是这一份，而且已经在屏幕上 → 这次刷新**完全看不见**：不重下贴图、
-        // 不重画、那句话也不动。用户在游戏里没换皮肤时，绝大多数刷新都走这一条。
+    m_skinProfile = effective;
+    const bool capeOnScreen =
+        effective.capeUrl.isEmpty() ||
+        (!m_capePath.isEmpty() &&
+         m_capePath == PlayerSkinStore::cachePathForUrl(effective.capeUrl));
+    if (sameAsBefore && !m_skinPath.isEmpty() && capeOnScreen) {
+        // 手上的就是这一份，而且皮肤和该有的披风都已经在屏幕上 → 这次刷新**完全看不见**：
+        // 不重下贴图、不重画、那句话也不动。用户在游戏里没换皮肤时，绝大多数刷新都走这一条。
+        // NOTE: 披风那一格不能漏判：披风贴图第一次没下下来时档案和皮肤都还是老样子，
+        // 只看皮肤就会提前返回，披风永远补不上。
         m_skinFetchInFlight = false;
         emit hintChanged();
         return;
@@ -236,7 +266,7 @@ void PlayerSkinController::onProfileReady(const QString &uuid, const PlayerSkinP
     QString error;
     // 落盘用**信号带回来的那个身份**，不用 m_auth 里当下那个（上面那道闸之后
     // 它俩本来就相等了 —— 写 uuid 是让"这份是谁的"在读者眼里只有一处出处）。
-    if (!PlayerSkinStore::saveProfile(uuid, profile, &error)) {
+    if (!PlayerSkinStore::saveProfile(uuid, effective, &error)) {
         // 存不下来不影响这一次显示（贴图照样下、照样画），只是下次开窗要先重取一遍。
         emit logMessage(tr("保存玩家外观档案失败：%1").arg(error));
     }
@@ -251,11 +281,11 @@ void PlayerSkinController::onProfileReady(const QString &uuid, const PlayerSkinP
     // 位置又出现一次。所以判据是"地址换没换"，而不是"档案换没换"。
     //
     // 皮肤那一格不用管：它下一趟必被新贴图覆盖，留着还能让"新披风先到"那一趟有皮肤可配。
-    if (profile.capeUrl != previousCapeUrl) {
+    if (effective.capeUrl != previousCapeUrl) {
         m_capePath.clear();
     }
-    requestTexture(profile.skinUrl, /*allowDownload=*/true);
-    requestTexture(profile.capeUrl, /*allowDownload=*/true);
+    requestTexture(effective.skinUrl, /*allowDownload=*/true);
+    requestTexture(effective.capeUrl, /*allowDownload=*/true);
     emit hintChanged();
 }
 
@@ -348,10 +378,45 @@ void PlayerSkinController::applyPlayerSkin(const QString &skinPath, const QStrin
     emit skinChanged(skin, cape, slim);
 }
 
-void PlayerSkinController::setCapeUrl(const QString &capeUrl) {
+void PlayerSkinController::reconcileCapeList(const QString &uuid, const QString &capeUrl) {
+    if (m_skinApi == nullptr || m_auth == nullptr) {
+        return;
+    }
+    if (m_auth->accountKind() != AuthManager::AccountKind::Microsoft) {
+        return;
+    }
+    bool changed = false;
+    const SkinApi::CapeUrlMatch match = m_skinApi->updateActiveCapeByUrl(uuid, capeUrl, &changed);
+    if (match == SkinApi::CapeUrlMatch::NoList) {
+        return;
+    }
+    if (changed) {
+        emit capesChanged(uuid);
+    }
+    if (match != SkinApi::CapeUrlMatch::Missing || m_capeRefetchRequested) {
+        return;
+    }
+    // 当前穿的这件不在列表里（说明有新披风）：令牌有效就重取一次列表（每轮 reload 最多一次）。
+    const QString token = m_auth->savedAccessToken();
+    if (token.isEmpty() || m_auth->tokenSecondsLeft() <= 0) {
+        return;
+    }
+    m_capeRefetchRequested = true;
+    m_skinApi->requestOwnedCapes(uuid, token);
+}
+
+void PlayerSkinController::setCapeUrl(const QString &capeUrl, bool localChoice) {
     const QString uuid = PlayerSkinStore::uuidKey(m_auth->playerUuid());
     if (uuid.isEmpty()) {
         return;
+    }
+    if (localChoice) {
+        // 这是用户在启动器里刚换的（或刚取消）：记下地址，防着后台那份传播延迟的旧档案
+        // 把选择改回去（见 onProfileReady）。
+        m_localCapeUrl = capeUrl;
+        m_localCapeUuid = uuid;
+        m_hasLocalCape = true;
+        m_localCapeChangedAt.start();
     }
     if (m_skinProfile.capeUrl == capeUrl) {
         if (!m_skinPath.isEmpty()) {

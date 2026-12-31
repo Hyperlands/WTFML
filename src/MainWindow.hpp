@@ -8,6 +8,7 @@
 
 #include <QAtomicInt>
 #include <memory>
+#include <QByteArray>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QHash>
@@ -2741,6 +2742,16 @@ private:
     // / 四个决策见那边的文件头）。这一位只剩一件事：把它需要而它看不见的那一格告诉它
     // / —— **现在选中的是哪个实例**（那两个下拉框在这一层）。
     void startPlayerSkinLoad();
+    /// 启动时先显示窗口：首帧画完再读皮肤/披风缓存并联网（构造函数里只挂这一发）。
+    void scheduleInitialSkinLoad();
+    /// 首帧之后那一下：外观加载 + 启动时的披风列表后台取一次。
+    void runInitialSkinLoad();
+    /// 启动阶段（不续期）：令牌有效且硬盘上没有披风列表时后台取一次。
+    void loadStartupCapeList();
+    /// 把披风列表里正在穿的那件交给外观层（主页和账号页看同一份结果）。
+    void syncOwnedCapeToSkin(const QString &uuid);
+    /// 登录或续期拿到的档案响应：把 `capes[]` 存成这个账号的披风列表。
+    void onPlayerProfileFetched(const QString &uuid, const QByteArray &profileBody);
     // ---------- 「账号与皮肤」那个窗 ----------
     // / 把这个窗建出来并接好线（幂等：已经建过就什么都不做）。
     void setupAccountSkinDialog();
@@ -3146,6 +3157,11 @@ private:
     QElapsedTimer m_lastCapeAction;
     QString m_capeTokenRefreshUuid;
     bool m_capeWriteInFlight = false;
+    /// 这次运行里已经「自动取披风列表」失败过的账号：失败后不反复自动重试，等玩家手动点。
+    QSet<QString> m_capeAutoFetchFailedUuids;
+    /// 启动时那一次外观加载已经排上 / 已经跑过。
+    bool m_initialSkinLoadScheduled = false;
+    bool m_initialSkinLoadDone = false;
     // 底栏头像那块图。**不能**在 updateBottomBar() 里现算：那个函数每次进度刷新
     // （几百毫秒一次）都会被调，现算等于一直在重渲染同一张 8×8 的皮肤。
     // NOTE: 这一格只属于"底栏要的那张图"，不是外观那条路上的状态：外观说

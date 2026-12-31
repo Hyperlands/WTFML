@@ -189,6 +189,7 @@ AgentLauncherHostImpl::AgentLauncherHostImpl(MainWindow *owner)
 
 AgentLauncherHostImpl::~AgentLauncherHostImpl() {
     m_alive->store(false);
+    cancelUpgradePreflights();
     if (m_modDownloadJob) m_modDownloadJob->cancelled->store(true);
 }
 
@@ -214,11 +215,20 @@ bool AgentLauncherHostImpl::claimPlatformJob(PlatformJob *job, quint64 *idOut, Q
 }
 
 void AgentLauncherHostImpl::cancelModPlatformQueries() {
+    cancelUpgradePreflights();
     m_activePlatformJobs.clear();
     if (m_modResolveJob.id != 0) {
         m_modResolveJob.cancelled->store(true);
         m_modResolveJob.id = 0;
     }
+}
+
+void AgentLauncherHostImpl::cancelUpgradePreflights() {
+    for (auto it = m_preflightCancels.constBegin(); it != m_preflightCancels.constEnd(); ++it) {
+        if (it.value()) it.value()->store(true, std::memory_order_relaxed);
+        m_activePlatformJobs.remove(it.key());
+    }
+    m_preflightCancels.clear();
 }
 
 void AgentLauncherHostImpl::cancelBegin() {
@@ -254,6 +264,7 @@ bool AgentLauncherHostImpl::lookupModPlatform(const QString &instanceId,
             window,
             [this, result, done, jobId, alive]() {
                 if (!alive->load() || !m_activePlatformJobs.remove(jobId)) return;
+                m_preflightCancels.remove(jobId);
                 if (done) done(result.entries, result.problem);
             },
             Qt::QueuedConnection);
@@ -298,6 +309,7 @@ bool AgentLauncherHostImpl::lookupCurseForgeModFile(const QString &instanceId,
             window,
             [this, result, done, jobId, alive]() {
                 if (!alive->load() || !m_activePlatformJobs.remove(jobId)) return;
+                m_preflightCancels.remove(jobId);
                 if (done) done(result.entries, result.problem);
             },
             Qt::QueuedConnection);
@@ -529,6 +541,7 @@ bool AgentLauncherHostImpl::lookupModProjects(const QString &instanceId, const Q
             window,
             [this, result, done, jobId, alive]() {
                 if (!alive->load() || !m_activePlatformJobs.remove(jobId)) return;
+                m_preflightCancels.remove(jobId);
                 if (done) done(result.projects, result.problem);
             },
             Qt::QueuedConnection);
@@ -611,6 +624,8 @@ bool AgentLauncherHostImpl::startUpgradePreflightJob(const QString &instanceId,
     Q_UNUSED(errorCode);
     const QString target = targetId.trimmed();
     const quint64 jobId = beginPlatformQuery();
+    const auto cancelFlag = std::make_shared<std::atomic_bool>(false);
+    m_preflightCancels.insert(jobId, cancelFlag);
     const QString modsPath = modsDir(instanceId);
 
     const QString modrinthBase = m_owner->m_settings->modrinthApiBaseOverride();
@@ -621,17 +636,22 @@ bool AgentLauncherHostImpl::startUpgradePreflightJob(const QString &instanceId,
     request.modsDir = modsPath;
     request.gameVersion = targetGame;
     request.loader = loaderKey;
+    request.totalBudgetMs = 45000;
+    request.maxConcurrency = 4;
+    request.cancelled = cancelFlag;
     AgentUpgradePreflight::Platform platform;
-    platform.lookupModrinth = [modrinthBase](const QStringList &sha1s, QString *why) {
+    platform.lookupModrinth = [modrinthBase, cancelFlag](const QStringList &sha1s, QString *why) {
         AgentModPlatform::LookupQuery query;
         query.sha1s = sha1s;
         query.apiBase = modrinthBase;
+        query.timeoutMs = 10000;
+        query.cancelled = cancelFlag;
         const AgentModPlatform::LookupResult result = AgentModPlatform::lookupModrinth(query);
         if (why != nullptr) *why = result.problem;
         return result.entries;
     };
-    platform.lookupCurseForge = [curseForgeBase, curseForgeKey](const QStringList &paths,
-                                                                 QString *why) {
+    platform.lookupCurseForge = [curseForgeBase, curseForgeKey, cancelFlag](
+                                    const QStringList &paths, QString *why) {
         QList<quint32> fingerprints;
         for (const QString &path : paths) {
             quint32 fingerprint = 0;
@@ -651,13 +671,15 @@ bool AgentLauncherHostImpl::startUpgradePreflightJob(const QString &instanceId,
         query.fingerprints = fingerprints;
         query.apiBase = curseForgeBase;
         query.apiKey = curseForgeKey;
+        query.timeoutMs = 10000;
+        query.cancelled = cancelFlag;
         const AgentModPlatform::LookupResult result =
             AgentModPlatform::lookupCurseForgeFingerprints(query);
         if (why != nullptr) *why = result.problem;
         return result.entries;
     };
     platform.versions = [modrinthBase, curseForgeBase, curseForgeKey, targetGame,
-                         loaderKey](const QString &projectId, const QString &source) {
+                         loaderKey, cancelFlag](const QString &projectId, const QString &source) {
         AgentModPlatform::VersionQuery query;
         query.projectId = projectId;
         query.gameVersion = targetGame;
@@ -666,6 +688,9 @@ bool AgentLauncherHostImpl::startUpgradePreflightJob(const QString &instanceId,
         query.apiBase = source == QStringLiteral("curseforge") ? curseForgeBase : modrinthBase;
         query.apiKey = source == QStringLiteral("curseforge") ? curseForgeKey : QString();
         query.limit = 0;  // 全量：闭包要按整张候选表挑
+        query.timeoutMs = 10000;
+        query.maxAttempts = 2;
+        query.cancelled = cancelFlag;
         const AgentModPlatform::VersionListResult result = AgentModPlatform::listVersions(query);
         AgentUpgradePreflight::VersionAnswer answer;
         answer.versions = result.versions;
@@ -708,6 +733,7 @@ bool AgentLauncherHostImpl::startUpgradePreflightJob(const QString &instanceId,
             [this, result, done, target, targetGame, loaderKey, targetLoaderVersion, jobId,
              alive]() {
                 if (!alive->load() || !m_activePlatformJobs.remove(jobId)) return;
+                m_preflightCancels.remove(jobId);
                 if (!result.problem.isEmpty()) {
                     if (done) {
                         done(QJsonObject{{QStringLiteral("errorCode"),

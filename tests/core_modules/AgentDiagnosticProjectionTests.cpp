@@ -510,4 +510,23 @@ void runAgentDiagnosticProjectionTests() {
         check(bareAfterInfo.summary.contains(QStringLiteral("IllegalStateException")),
               "PR1：INFO 日志头会重置噪音块状态，后续裸异常仍被捕获", bareAfterInfo.summary);
     }
+
+    // ---------- Bug 6：自动内存实时估算标记 ----------
+    {
+        AgentDiagnosticProjection::InstanceFacts autoFacts = sampleFacts();
+        autoFacts.autoMemory = true;
+        const QJsonObject autoJson = autoFacts.toJson();
+        check(autoJson.value(QStringLiteral("memorySource")).toString() ==
+                  QStringLiteral("auto_live_estimate") &&
+                  !autoJson.value(QStringLiteral("memoryNote")).toString().isEmpty(),
+              "投影：autoMemory=true 输出 auto_live_estimate 与 memoryNote");
+
+        AgentDiagnosticProjection::InstanceFacts manualFacts = sampleFacts();
+        manualFacts.autoMemory = false;
+        const QJsonObject manualJson = manualFacts.toJson();
+        check(manualJson.value(QStringLiteral("memorySource")).toString() ==
+                  QStringLiteral("manual") &&
+                  !manualJson.contains(QStringLiteral("memoryNote")),
+              "投影：autoMemory=false 输出 manual 且不附 memoryNote");
+    }
 }

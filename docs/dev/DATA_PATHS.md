@@ -20,7 +20,7 @@
 | `logs/wtfml-YYYYMMDD-HHmmss.log` | 上一次启动日志轮转存档，保留最近 10 份 |
 | `logs/wtfml-download.log` | 下载诊断明细（`WTFML_DIAG_DOWNLOAD` 构建或 `WTFML_DOWNLOAD_DEBUG=1` 时启用，每次启动截断） |
 | `java/<主版本>/` | 启动器下载或管理的 Java 运行时 |
-| `skins/` | 玩家皮肤与披风缓存：`profile-<uuid>.json`、`<url sha1>.png`、`default-<uuid>-<版本>-<贴图>.png` |
+| `skins/` | 玩家皮肤与披风缓存：`profile-<uuid>.json`、`capes-<uuid>.json`（披风列表：版本号与 id、别名、地址、当前标记，不存令牌）、`<url sha1>.png`、`default-<uuid>-<版本>-<贴图>.png` |
 | `skins/manual-<账号键>.png`、`skins/manual-<账号键>.txt` | 离线账号的手动皮肤副本和模型设置。删除账号默认保留，可勾选同时移除 |
 | `wtfml.tasks` | 任务中心任务历史账本（最近 50 条已完成任务） |
 | `wtfml.download-recovery` | 直链下载暂停/恢复执行记录（DPAPI 密文，最多 64 条） |

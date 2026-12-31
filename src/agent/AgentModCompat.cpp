@@ -515,6 +515,17 @@ void applyPlatform(Analysis *analysis, const QList<InstalledFile> &files,
         if (!sha1.isEmpty()) bySha1.insert(sha1, entry);
     }
     for (const InstalledFile &file : files) {
+        // 停用文件不加载：不算「已装」去满足别人的前置要求（与 `analyzeLocal()` 一致）。
+        // 先收集全部已装项目号，再校验前置，避免目录字母序靠前的模组误报缺少排在后面的依赖。
+        if (!file.enabled) continue;
+        const QString sha1 = file.sha1.trimmed().toLower();
+        if (sha1.isEmpty()) continue;
+        const auto it = bySha1.constFind(sha1);
+        if (it != bySha1.constEnd() && !it.value().projectId.isEmpty()) {
+            installedProjects.insert(it.value().projectId);
+        }
+    }
+    for (const InstalledFile &file : files) {
         // 停用文件不加载：既不报它自己的平台结论，也不算「已装」去满足别人的前置要求
         // （与 `analyzeLocal()` 一致）。
         if (!file.enabled) continue;
@@ -529,7 +540,6 @@ void applyPlatform(Analysis *analysis, const QList<InstalledFile> &files,
             continue;
         }
         const PlatformEntry &entry = it.value();
-        if (!entry.projectId.isEmpty()) installedProjects.insert(entry.projectId);
         if (!entry.problem.isEmpty()) {
             addIssue(analysis, QStringLiteral("unknown"), QStringLiteral("info"), modIdOf(file),
                      file.fileName, entry.problem);

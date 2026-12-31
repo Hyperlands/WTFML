@@ -1022,4 +1022,90 @@ void runMicrosoftLoginTests() {
         AuthManager::setEndpointOverridesForTest({});
         clearCachedCredentials();
     }
+
+    // ---- ZE. 登录和续期拿到档案后把 capes[] 交给披风列表缓存（不另发请求） ----
+    {
+        MockLoginServer mock;
+        check(mock.start(), "ZE 本机模拟登录服务启动成功");
+        clearCachedCredentials();
+        const QString uuid = QStringLiteral("22222222222222222222222222222222");
+        const QString capeUrl = QStringLiteral("https://textures.minecraft.net/texture/ze-cape");
+        mock.profileBody =
+            QStringLiteral(R"JSON({"id":"%1","name":"Zed","skins":[],"capes":[)JSON"
+                           R"JSON({"id":"ze-cape","alias":"Ze Cape","url":"%2","state":"ACTIVE"}]})JSON")
+                .arg(uuid, capeUrl)
+                .toUtf8();
+        mock.setTokenScript({successBody("rt-ze")}, {200});
+        AuthManager::setEndpointOverridesForTest(mock.overrides(30, 30));
+        AuthManager auth;
+        LoginProbe probe;
+        probe.attach(auth);
+        QList<QPair<QString, QByteArray>> fetched;
+        QObject::connect(&auth, &AuthManager::playerProfileFetched, &auth,
+                         [&](const QString &accountUuid, const QByteArray &body) {
+                             fetched.append({accountUuid, body});
+                         });
+        check(auth.loginMicrosoft(), "ZE 登录流程开得起来");
+        waitOneRound(auth, probe);
+        check(probe.succeeded == QStringList{QStringLiteral("Zed")} && fetched.size() == 1 &&
+                  fetched.first().first == uuid &&
+                  fetched.first().second.contains("ze-cape"),
+              "ZE 登录成功后发出档案响应（带 capes[]）",
+              fetched.isEmpty() ? QStringLiteral("<没信号>")
+                                : QString::fromUtf8(fetched.first().second));
+        SkinApi api;
+        if (!fetched.isEmpty()) {
+            api.storeCapesFromProfile(fetched.first().first, fetched.first().second);
+        }
+        const QList<OwnedCape> *cached = api.cachedCapes(uuid, /*freshOnly=*/true);
+        check(cached != nullptr && cached->size() == 1 &&
+                  cached->first().id == QStringLiteral("ze-cape") &&
+                  cached->first().alias == QStringLiteral("Ze Cape") &&
+                  cached->first().active &&
+                  QFile::exists(SkinApi::cachedCapesPath(uuid)),
+              "ZE 登录拿到的披风列表进了缓存并落盘，不需要另发列表请求",
+              QString::number(cached != nullptr ? cached->size() : -1));
+
+        // 续期走同一条链：档案里的新披风列表同样交出来
+        clearCachedCredentials();
+        {
+            QJsonObject ms{{QStringLiteral("access_token"), QStringLiteral("ms-old")},
+                           {QStringLiteral("refresh_token"), QStringLiteral("rt-old")}};
+            QJsonObject mc{{QStringLiteral("access_token"), QStringLiteral("mc-old")},
+                           {QStringLiteral("expires_at"),
+                            QDateTime::currentDateTimeUtc().addSecs(-3600).toString(Qt::ISODate)},
+                           {QStringLiteral("name"), QStringLiteral("Zed")},
+                           {QStringLiteral("uuid"), uuid}};
+            check(TokenStore::writeJson(TokenStore::microsoftKey(), ms) &&
+                      TokenStore::writeJson(TokenStore::minecraftKey(), mc) &&
+                      AccountStore::captureActive(),
+                  "ZE 准备已过期账号 Zed");
+        }
+        api.deleteCachedCapes(uuid);
+        mock.profileBody =
+            QStringLiteral(R"JSON({"id":"%1","name":"Zed","capes":[)JSON"
+                           R"JSON({"id":"ze-cape-2","alias":"Ze Cape 2","url":"%2","state":"ACTIVE"}]})JSON")
+                .arg(uuid, capeUrl)
+                .toUtf8();
+        mock.setTokenScript({successBody("rt-ze-2")}, {200});
+        auth.reloadStoredAccount();
+        const int beforeRefresh = fetched.size();
+        QString refreshError;
+        check(auth.refreshMinecraftToken(&refreshError), "ZE 续期成功", refreshError);
+        check(fetched.size() == beforeRefresh + 1 &&
+                  fetched.last().first == uuid &&
+                  fetched.last().second.contains("ze-cape-2"),
+              "ZE 续期成功后也把档案响应交出来",
+              fetched.isEmpty() ? QStringLiteral("<没信号>")
+                                : QString::fromUtf8(fetched.last().second));
+        api.storeCapesFromProfile(uuid, fetched.last().second);
+        const QList<OwnedCape> *renewed = api.cachedCapes(uuid, /*freshOnly=*/true);
+        check(renewed != nullptr && renewed->size() == 1 &&
+                  renewed->first().id == QStringLiteral("ze-cape-2") &&
+                  QFile::exists(SkinApi::cachedCapesPath(uuid)),
+              "ZE 续期后的列表更新缓存与硬盘，不需要另发列表请求");
+        QFile::remove(SkinApi::cachedCapesPath(uuid));
+        AuthManager::setEndpointOverridesForTest({});
+        clearCachedCredentials();
+    }
 }

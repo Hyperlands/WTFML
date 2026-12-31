@@ -229,6 +229,35 @@ void runAgentLauncherToolsTests() {
     check(result.data.value(QStringLiteral("needsInstanceLock")).toBool(),
           "启动器工具：回 NeedsInstanceLock 标记");
 
+    // ---------- 自动内存实时估算口径 ----------
+    {
+        const AgentDiagnosticProjection::InstanceFacts saved = host.instances.first();
+        host.instances[0].autoMemory = true;
+        host.instances[0].xmxMb = 5888;
+        host.instances[0].xmsMb = 1280;
+        const AgentToolResult autoCtx = tools.invoke(callFor(QStringLiteral("instance.context")));
+        check(autoCtx.status == AgentToolResult::Status::Ok &&
+                  autoCtx.data.value(QStringLiteral("memorySource")).toString() ==
+                      QStringLiteral("auto_live_estimate") &&
+                  !autoCtx.data.value(QStringLiteral("memoryNote")).toString().isEmpty() &&
+                  autoCtx.summary.contains(QStringLiteral("自动内存估算")),
+              "启动器工具：instance.context 在自动内存下标注实时估算", autoCtx.summary);
+
+        host.instances[0].autoMemory = false;
+        host.instances[0].xmxMb = 4096;
+        host.instances[0].xmsMb = 1024;
+        const AgentToolResult manualCtx = tools.invoke(callFor(QStringLiteral("instance.context")));
+        check(manualCtx.status == AgentToolResult::Status::Ok &&
+                  manualCtx.data.value(QStringLiteral("memorySource")).toString() ==
+                      QStringLiteral("manual") &&
+                  !manualCtx.data.contains(QStringLiteral("memoryNote")) &&
+                  !manualCtx.summary.contains(QStringLiteral("自动内存估算")) &&
+                  manualCtx.summary.contains(QStringLiteral("Xmx 4096 MB")),
+              "启动器工具：instance.context 在手动内存下输出 manual 且不含实时估算提示",
+              manualCtx.summary);
+        host.instances[0] = saved;
+    }
+
     // ---------- 诊断投影 ----------
     result = tools.invoke(callFor(QStringLiteral("diagnostics.startup")));
     check(result.status == AgentToolResult::Status::Ok, "启动器工具：启动诊断自动执行");
@@ -2017,6 +2046,13 @@ void runAgentLauncherToolsTests() {
                   !host.lastPreflightLoader.isEmpty(),
               "启动器工具：upgrade.preflight 省略 loader 时沿用锁定实例加载器",
               host.lastPreflightLoader);
+        check(!tools.allowsConcurrentRead(callFor(QStringLiteral("upgrade.preflight"))) &&
+                  tools.allowsConcurrentRead(callFor(QStringLiteral("upgrade.inspect"))),
+              "启动器工具：upgrade.preflight 禁止同批并发，其他只读工具仍允许并发");
+        const int cancelsBefore = host.cancelPreflightCalls;
+        tools.cancelPending();
+        check(host.cancelPreflightCalls == cancelsBefore + 1,
+              "启动器工具：cancelPending 调用宿主 cancelUpgradePreflights");
         tools.setCompletionSink(nullptr);
     }
 
