@@ -24,8 +24,49 @@
 #pragma once
 
 #include <QAbstractButton>
+#include <QObject>
+
+#include <functional>
 
 class QPainter;
+class QVariantAnimation;
+
+/// 一枚开关的动效：圆点位置（0 = 关在左，1 = 开在右）和按下的拉长量（0..1）。
+/// 途中再改方向从当前位置折返。控件（`installSwitchFace()`）和文件列表里画出来的开关共用这一份。
+class SwitchMotion final : public QObject {
+public:
+    SwitchMotion(bool on, std::function<void()> repaint, QObject *parent);
+
+    void setRepaint(std::function<void()> repaint) { m_repaint = std::move(repaint); }
+
+    /// 目标状态（圆点可能还在路上）。
+    bool on() const { return m_on; }
+    qreal position() const { return m_position; }
+    qreal press() const { return m_press; }
+    bool sliding() const;
+
+    /// 滑到 @p on；动效关着（`Anim::enabled()`）直接到位。
+    void slideTo(bool on);
+    /// 不播，直接摆到位。
+    void snapTo(bool on);
+    /// 按下 / 松开：圆点拉长 / 收回。
+    void setDown(bool down);
+    /// 圆点滑过去要多久（毫秒）。
+    static constexpr int slideMs() { return 240; }
+
+private:
+    std::function<void()> m_repaint;
+    QVariantAnimation *m_slide = nullptr;
+    QVariantAnimation *m_squeeze = nullptr;
+    qreal m_position = 0.0;
+    qreal m_press = 0.0;
+    bool m_on = false;
+    bool m_down = false;
+};
+
+/// 把一颗可勾选的按钮画成开关，并接上动效：`ToggleSwitch` 和 `Theme::markSwitch()` 的 QCheckBox 都走这里。
+/// 用户点出来的变化（`clicked`：鼠标、空格、读屏）滑过去；程序 `setChecked()` 摆的值、控件没显示时直接到位。
+void installSwitchFace(QAbstractButton *button);
 
 class ToggleSwitch : public QAbstractButton {
     Q_OBJECT
@@ -40,18 +81,11 @@ public:
 
     QSize sizeHint() const override;
 
-    /// 在 @p box（整枚开关的矩形）里画一枚开关。控件自己的 paintEvent 和
-    /// 列表代理（InstanceFilesPage 那几页一行一枚、不建控件）共用这一处，两边长得一样。
-    static void paintSwitch(QPainter *painter, const QRect &box, const QColor &accent, bool on,
-                            bool hovered, bool down, bool enabled);
+    /// 在 @p box（整枚开关的矩形）里画一枚开关，全仓只有这一份画法。
+    /// @p position 圆点位置（0 关、1 开，途中是中间值，颜色跟着混）；@p press 按下的拉长量（0..1）。
+    static void paintSwitch(QPainter *painter, const QRect &box, qreal position, qreal press, bool hovered, bool enabled);
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
-
-    /// 悬停时整条轨道亮一档（和仓库里别的可点控件一个规矩：鼠标停在什么上面要看得出来）。
-    void enterEvent(QEnterEvent *event) override;
-    void leaveEvent(QEvent *event) override;
-
-private:
-    bool m_hovered = false;
+    /// 画在 `installSwitchFace()` 的绘制过滤器里（和 QCheckBox 开关同一处），这里只为满足基类的纯虚函数。
+    void paintEvent(QPaintEvent *) override {}
 };

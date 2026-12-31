@@ -810,7 +810,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchNativeConsole = new QCheckBox(tr("使用原生命令行窗口"));
         m_launchNativeConsole->setObjectName(QStringLiteral("serverSettingsNativeConsole"));
         m_launchNativeConsole->setToolTip(tr("启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。"));
-        layout->addWidget(m_launchNativeConsole);
+        Theme::markSwitch(m_launchNativeConsole);
+        auto *console = new QHBoxLayout;
+        console->addWidget(new QLabel(m_launchNativeConsole->text()));
+        console->addStretch(1);
+        console->addWidget(m_launchNativeConsole);
+        layout->addLayout(console);
         connect(m_launchNativeConsole, &QCheckBox::toggled, this, &ServerSettingsPage::refreshSectionActions);
         m_launchSave = new QPushButton(tr("保存启动设置"));
         m_launchSave->setObjectName(QStringLiteral("serverSettingsSaveLaunch"));

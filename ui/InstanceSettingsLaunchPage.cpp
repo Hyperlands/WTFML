@@ -503,7 +503,13 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
             m_warnJavaMismatchCheck = new QCheckBox(tr("Java 版本与版本要求不符时提醒"), cell);
             m_warnJavaMismatchCheck->setObjectName(warnJavaMismatchCheckName());
             m_warnJavaMismatchCheck->setChecked(warnJavaMismatch);
-            cellLayout->addWidget(m_warnJavaMismatchCheck);
+            Theme::markSwitch(m_warnJavaMismatchCheck);
+            auto *line = new QHBoxLayout;
+            line->setSpacing(10);
+            line->addWidget(m_warnJavaMismatchCheck);
+            line->addWidget(new QLabel(m_warnJavaMismatchCheck->text(), cell));
+            line->addStretch(1);
+            cellLayout->addLayout(line);
             m_warnJavaMismatchCheck->setToolTip(tr("关闭后使用指定 Java，不再提示版本不符。"));
         }
     }

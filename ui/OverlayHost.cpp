@@ -219,7 +219,7 @@ OverlayHost::OverlayHost(QWidget *anchor, QWidget *parent) : QWidget(parent), m_
     // 不会一个有线一个没线。
     QFrame *card = new QFrame(this);
     card->setObjectName(overlayPromptHostName());
-    // 卡片自己不画：底（玻璃面 + 1px 亮边）由覆盖层在 paintEvent 里画，圆角才干净。
+    // 卡片自己不画：底（玻璃面）由覆盖层在 paintEvent 里画，圆角才干净。
     card->setFrameShape(QFrame::NoFrame);
     card->setAutoFillBackground(false);
     // 卡片底色出厂是 `Base`（和输入框/列表里那层一样），归

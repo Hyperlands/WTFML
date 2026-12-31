@@ -253,7 +253,7 @@ protected:
         QWidget::keyPressEvent(event);
     }
 
-    /// 浮层那一层唯一的面：磨砂玻璃（圆角 14 + 1px 亮边）。原来那圈 Mid 细边和
+    /// 浮层那一层唯一的面：磨砂玻璃（圆角 14）。原来那圈 Mid 细边和
     /// "比内容区深一档的不透明底"一起去掉 —— 17 号反馈要的是真透磨砂。
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
