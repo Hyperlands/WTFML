@@ -856,7 +856,9 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     };
     // 只读预检：把依赖闭包算出来（不下载、不落盘），@p then 拿「这份方案解得开吗」。
     // 真正下载时用的是空暂存根，这里也用一个空临时根，两边判据一致。
-    const auto runPreflight = [owner, dialog, state, status, planFingerprint](
+    // 安装器挂在 MainWindow 上、回调可能晚于对话框销毁：写回预览那一段走 QPointer。
+    const auto runPreflight = [owner, dialog, state, status, planFingerprint,
+                               dialogGuard = QPointer<InstanceSettingsDialog>(dialog)](
                                   const std::function<void(bool)> &then) {
         if (state->preflighting) return;
         const QStringList files = dialog->upgradeReplaceMods();
@@ -897,7 +899,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         installer->start(references, state->preflightRoot->path(), state->game,
                          state->loader.isEmpty() ? QStringLiteral("vanilla") : state->loader,
                          owner->m_settings->curseForgeApiKey(), [] { return false; },
-                         [state, files, info, then, dialog](Presets::PresetModInstaller::Result result) {
+                         [state, files, info, then, dialogGuard](Presets::PresetModInstaller::Result result) {
                              state->preflighting = false;
                              state->preflightInstaller = nullptr;
                              state->preflightRoot.reset();
@@ -913,9 +915,10 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                              // 方案解不开时不写回，并把上一趟写回的锁定清掉 —— 免得用户改选后
                              // 新的前置锁撞上旧锁，把一行卡在「版本列表中没有指定的发行版」。
                              UpgradeAssessment::applyResolvedVersions(
-                                 dialog, state->preflight.ok
-                                             ? state->preflight.resolved
-                                             : QList<UpgradeModPreflight::ResolvedMod>());
+                                 dialogGuard.data(),
+                                 state->preflight.ok
+                                     ? state->preflight.resolved
+                                     : QList<UpgradeModPreflight::ResolvedMod>());
                              then(state->preflight.ok);
                          });
     };
