@@ -511,7 +511,7 @@ def cmd_selftest() -> None:
     new = b'The quick red fox ' * 50 + b'tail'
     assert apply_patch(build_patch(old, new), old) == bsdiff4.patch(old, bsdiff4.diff(old, new))
 
-    # 坏补丁
+    # 坏补丁：这三种必须直接抛 UpdateError
     good = build_patch(b'old data ' * 100, b'new data ' * 110)
     bad_cases = {
         '空补丁': b'',
@@ -520,12 +520,23 @@ def cmd_selftest() -> None:
     }
     for name, blob in bad_cases.items():
         try:
-            restored = apply_patch(blob, b'old data ' * 100)
+            apply_patch(blob, b'old data ' * 100)
         except UpdateError:
             pass
         else:
-            # 压缩流里翻一个字节不一定解不开；解开了也绝不能还原出正确结果。
-            assert restored != b'new data ' * 110, f'坏补丁还原出了正确结果：{name}'
+            raise AssertionError(f'坏补丁没被拦住：{name}')
+    # 翻转字节：压缩流里翻一个字节不一定会坏，偶尔还能还原出正确结果（解压后内容错由 exe 的 SHA-256 兜底），
+    # 所以每一处只要求抛 UpdateError 或返回字节串，别的异常和静默出错都不收；至少要有一处被判坏。
+    rejected = 0
+    for pos in range(len(good)):
+        blob = good[:pos] + bytes([good[pos] ^ 0xFF]) + good[pos + 1:]
+        try:
+            restored = apply_patch(blob, b'old data ' * 100)
+        except UpdateError:
+            rejected += 1
+        else:
+            assert isinstance(restored, bytes), f'翻转第 {pos} 字节后返回了非字节串'
+    assert rejected > 0, '翻转字节一个都没被拦住'
 
     def make_raw(magic: bytes, new_size: int, count: int, controls: list[tuple[int, int, int]],
                  diff: bytes, extra: bytes) -> bytes:
