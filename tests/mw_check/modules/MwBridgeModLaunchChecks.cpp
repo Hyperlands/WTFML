@@ -104,8 +104,10 @@ int MwBridgeModLaunchChecks(const QDir &root, const QDir &versionsDir) {
     const QString dataRoot = root.filePath(QStringLiteral("bridge-mod-data"));
     QDir(dataRoot).removeRecursively();
     QDir().mkpath(dataRoot);
+    const QString previousDataRoot = AppPaths::localDataRootOverride();
     AppPaths::setLocalDataRootOverride(dataRoot);
-    const auto restoreDataRoot = qScopeGuard([] { AppPaths::setLocalDataRootOverride(QString()); });
+    const auto restoreDataRoot =
+        qScopeGuard([previousDataRoot] { AppPaths::setLocalDataRootOverride(previousDataRoot); });
 
     // ---- 假实例：目录名认得出是 Fabric 1.21.1（实例的加载器与 Minecraft 版本就是从它读的）----
     const QString id = QStringLiteral("fabric-loader-0.16.0-1.21.1");

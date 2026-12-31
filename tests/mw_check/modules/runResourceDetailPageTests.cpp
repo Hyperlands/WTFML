@@ -1045,6 +1045,7 @@ void runResourceDetailPageTests() {
         {
             // 百科索引读的是本地数据根，换到临时目录，不碰本机那一份。
             QTemporaryDir dataRoot;
+            const QString previousDataRoot = AppPaths::localDataRootOverride();
             AppPaths::setLocalDataRootOverride(dataRoot.path());
             QFile map(dataRoot.filePath(QStringLiteral("mod-map.json")));
             check(map.open(QIODevice::WriteOnly), "#544 临时数据根里写得进百科索引");
@@ -1192,7 +1193,7 @@ void runResourceDetailPageTests() {
             }
 
             QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
-            AppPaths::setLocalDataRootOverride(QString());
+            AppPaths::setLocalDataRootOverride(previousDataRoot);
             ModNameIndex::releaseLocal();
         }
     }
