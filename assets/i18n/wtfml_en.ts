@@ -7882,6 +7882,14 @@ Start a new chat for each separate problem.</translation>
             <source>平台未能识别 %1 个文件的项目号，升级向导将按未识别处理（保留或禁用）。</source>
             <translation>Files the platform couldn't match to a project ID: %1. The upgrade wizard treats them as unidentified (keep or disable).</translation>
         </message>
+        <message>
+            <source>「%1」被「%2」的精确前置要求锁在发行版 %3；升级向导的预览按这一版回写并锁定。</source>
+            <translation>"%2" requires release %3 of "%1". The upgrade wizard preview switches to that release and locks it.</translation>
+        </message>
+        <message>
+            <source>、</source>
+            <translation>, </translation>
+        </message>
     </context>
     <context>
         <name>AgentWebCard</name>
@@ -35024,6 +35032,14 @@ Not captured: %1</translation>
             <translation>Exact dependency constraints cycle without converging; installation blocked.</translation>
         </message>
         <message>
+            <source>（%1）</source>
+            <translation> (%1)</translation>
+        </message>
+        <message>
+            <source>按「%1」的精确前置要求锁定发行版 %2。</source>
+            <translation>Locked to release %2, as required by "%1".</translation>
+        </message>
+        <message>
             <source>无法读取刚下载的文件「%1」：%2</source>
             <translation>Can't read newly downloaded file "%1": %2</translation>
         </message>
@@ -36259,6 +36275,10 @@ Back up the instance first. Continue?</translation>
             <translation>The platform returned no release</translation>
         </message>
         <message>
+            <source>计划里这一行按「%1」的精确前置要求锁在发行版 %2。</source>
+            <translation>The plan locks this item to release %2, as required by "%1".</translation>
+        </message>
+        <message>
             <source>必要前置解不开的原因</source>
             <translation>Why it can't be resolved</translation>
         </message>
@@ -36525,10 +36545,6 @@ Report reportId=%1 (read the full details with operations.report):
             <translation>Can't read adapted mod download manifest; update wasn't run.</translation>
         </message>
         <message>
-            <source>预览与下载结果不一致</source>
-            <translation>The preview and the download result don't match</translation>
-        </message>
-        <message>
             <source>未从平台获取到「%1」的适配文件；整个更新流程已回滚。</source>
             <translation>Couldn't get adapted file for "%1" from platform; update rolled back.</translation>
         </message>
@@ -36563,10 +36579,6 @@ Report reportId=%1 (read the full details with operations.report):
         <message>
             <source>正在下载并校验 %1 个平台适配模组（必要前置会自动补齐）…</source>
             <translation>Downloading and verifying %1 adapted mods (required dependencies added automatically)…</translation>
-        </message>
-        <message>
-            <source>平台发行版在确认后发生变化（预览 %1，实际 %2）；更新已完整回滚，请重新检查配置后重试。</source>
-            <translation>Platform release changed after confirmation (preview %1, actual %2); update rolled back. Recheck settings and retry.</translation>
         </message>
         <message>
             <source>新增：%1（%2 %3）</source>
@@ -36617,6 +36629,14 @@ Mods to download and replace: %1. The replacement rolls back automatically on fa
 …（还有 %1 项）</source>
             <translation>
 … (%1 more)</translation>
+        </message>
+        <message>
+            <source>确认时锁定的发行版与实际下载到的不同（确认 %1，实际 %2）；更新已完整回滚，源实例未作任何改动。请重新打开升级向导重新预检后再执行。</source>
+            <translation>The downloaded release differs from the confirmed one (confirmed %1, actual %2). The update was rolled back and the source instance is unchanged. Reopen the upgrade wizard to run the preflight again.</translation>
+        </message>
+        <message>
+            <source>确认的发行版与下载到的不一致</source>
+            <translation>The downloaded release doesn't match the confirmed one</translation>
         </message>
         <message>
             <source>无可下载的适配文件</source>
@@ -44212,6 +44232,14 @@ Back up the instance first. Continue anyway?</translation>
     </context>
     <context>
         <name>UpgradeModPreflight</name>
+        <message>
+            <source>「%1」按依赖闭包改用发行版 %2（预览时是 %3）。</source>
+            <translation>"%1" now uses release %2 to satisfy dependencies (preview: %3).</translation>
+        </message>
+        <message>
+            <source>「%1」按「%2」的精确前置要求改用发行版 %3（预览时是 %4）。</source>
+            <translation>"%1" now uses release %3, as required by "%2" (preview: %4).</translation>
+        </message>
         <message>
             <source>模组方案的必要前置无法解析，且未能定位到具体模组。</source>
             <translation>The plan's required dependencies can't be resolved, and the specific mod couldn't be identified.</translation>

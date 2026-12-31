@@ -7846,6 +7846,14 @@
             <source>平台未能识别 %1 个文件的项目号，升级向导将按未识别处理（保留或禁用）。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>「%1」被「%2」的精确前置要求锁在发行版 %3；升级向导的预览按这一版回写并锁定。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>、</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentWebCard</name>
@@ -34485,6 +34493,14 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>（%1）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>按「%1」的精确前置要求锁定发行版 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法读取刚下载的文件「%1」：%2</source>
             <translation type="unfinished"></translation>
         </message>
@@ -35711,6 +35727,10 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>计划里这一行按「%1」的精确前置要求锁在发行版 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>必要前置解不开的原因</source>
             <translation type="unfinished"></translation>
         </message>
@@ -35956,10 +35976,6 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>预览与下载结果不一致</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>未从平台获取到「%1」的适配文件；整个更新流程已回滚。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -35993,10 +36009,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>正在下载并校验 %1 个平台适配模组（必要前置会自动补齐）…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>平台发行版在确认后发生变化（预览 %1，实际 %2）；更新已完整回滚，请重新检查配置后重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -36040,6 +36052,14 @@ Minecraft %2 / %3
         <message>
             <source>
 …（还有 %1 项）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认时锁定的发行版与实际下载到的不同（确认 %1，实际 %2）；更新已完整回滚，源实例未作任何改动。请重新打开升级向导重新预检后再执行。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认的发行版与下载到的不一致</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -43550,6 +43570,14 @@ Minecraft %2 / %3
     </context>
     <context>
         <name>UpgradeModPreflight</name>
+        <message>
+            <source>「%1」按依赖闭包改用发行版 %2（预览时是 %3）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」按「%2」的精确前置要求改用发行版 %3（预览时是 %4）。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>模组方案的必要前置无法解析，且未能定位到具体模组。</source>
             <translation type="unfinished"></translation>
