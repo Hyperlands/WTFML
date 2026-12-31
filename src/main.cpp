@@ -6,6 +6,8 @@
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QProcess>
+#include <QSessionManager>
 #include <QPointer>
 #include <QThread>
 #include <QDateTime>
@@ -42,6 +44,14 @@
 #include "manage/FolderManager.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "server/ServerProcess.hpp"
+#include "update/LauncherUpdater.hpp"
+#include "update/UpdateInstall.hpp"
+
+#include <cstring>
+#include <memory>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -190,9 +200,36 @@ void openFileLog() {
     state.pending.clear();
 }
 
+/// 更新前由旧版在后台拉起来的自检：证明程序装得进内存、Qt 起得来、资源在。
+/// 不开窗，不碰目录锁、日志和设置（见 src/update/UpdateInstall.hpp 的 runSelfCheck）。
+int runUpdateSelfCheck(int argc, char *argv[]) {
+#ifdef Q_OS_WIN
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);  // 起不来就直接退，不弹系统错误框
+#endif
+    QApplication app(argc, argv);
+    if (wtfmlWindowIcon().pixmap(32, 32).isNull()) return 1;
+    std::fputs(WTFML_VERSION "\n", stdout);
+    return std::fflush(stdout) == 0 ? 0 : 1;
+}
+
+/// 主窗口已经析构：换上下好的新版；玩家点过「立即重启更新」就再把启动器拉起来。
+void finishUpdateOnExit(const QStringList &arguments) {
+    // 目录锁不在自己手里，说明「立即重启」已经把下一份拉起来了，程序文件归它管。
+    if (!DirectorySessionLock::holds(AppPaths::launcherDataDir())) return;
+    const Update::ExitPlan plan = Update::exitPlan();
+    const Update::Paths paths = Update::Paths::current();
+    if (plan.install) Update::applyStaged(paths, QCoreApplication::applicationVersion());
+    if (!plan.restart) return;
+    DirectorySessionLock::releaseAll();
+    if (!QProcess::startDetached(paths.exe, arguments, QDir::currentPath())) {
+        qWarning().noquote() << "[update] 重启失败" << paths.exe;  // i18n-ignore
+    }
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
+    if (argc == 2 && std::strcmp(argv[1], Update::kSelfCheckArgument) == 0) return runUpdateSelfCheck(argc, argv);
     if (const auto result = ServerRun::runServerSessionCommand(argc, argv)) return *result;
     // 管理员副本：只给一个文件夹加一条写权限，做完立刻退出（见 src/util/Elevation.hpp）。
     //
@@ -298,6 +335,13 @@ int main(int argc, char *argv[]) {
             qCritical() << "Cannot open the isolated first-run profile.";
             return 2;
         }
+    }
+
+    // 上一次更新换上的新版没起来过，就在这里换回旧版。排在上面几条早退的旁路之后：服务端会话、
+    // 提权副本和自检都用同一个 exe，它们不算「启动了一次」。
+    Update::StartupCheck updateCheck(Update::Paths::current(), app.applicationVersion());
+    if (LauncherUpdater::supported() && updateCheck.rollBackIfNeeded()) {
+        return QProcess::startDetached(app.applicationFilePath(), app.arguments().mid(1), QDir::currentPath()) ? 0 : 1;
     }
 
     // 界面语言：**排在所有界面创建之前**（`MainWindow`、提示窗、日志窗都按这一份翻译
@@ -454,7 +498,8 @@ int main(int argc, char *argv[]) {
 
     QElapsedTimer startupTimer;
     startupTimer.start();
-    MainWindow window;
+    auto windowOwner = std::make_unique<MainWindow>();
+    MainWindow &window = *windowOwner;
     qInfo() << "[startup] MainWindow ctor" << startupTimer.elapsed() << "ms";
     if (!firstRunRoot.isEmpty()) {
         window.setWindowTitle(QCoreApplication::translate("MainWindow", "WTFML · 首次使用测试"));
@@ -498,7 +543,15 @@ int main(int argc, char *argv[]) {
     // `--wtfml-perf-probe=<文件>` 就立即返回。普通构建里这一句什么都不做。
     PerfProbe::attach(app, window);
 
-    return app.exec();
+    QTimer::singleShot(5000, &window, [&updateCheck] { updateCheck.confirm(); });
+    // 关机、注销时系统随时会结束本进程，不在这个当口动程序文件；下次退出再换。
+    bool sessionEnding = false;
+    QObject::connect(&app, &QGuiApplication::commitDataRequest, &app, [&sessionEnding] { sessionEnding = true; });
+
+    const int exitCode = app.exec();
+    windowOwner.reset();
+    if (!sessionEnding) finishUpdateOnExit(app.arguments().mid(1));
+    return exitCode;
 }
 
 

@@ -247,6 +247,11 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/MainWindowViewData.cpp
     ${REPO_ROOT}/src/controllers/ResourceSearchController.cpp
     ${REPO_ROOT}/src/controllers/InstanceUpdateCheckController.cpp
+    ${REPO_ROOT}/src/update/LauncherUpdater.cpp
+    ${REPO_ROOT}/src/update/LauncherUpdater.hpp
+    ${REPO_ROOT}/src/update/UpdateInstall.cpp
+    ${REPO_ROOT}/src/update/UpdateManifest.cpp
+    ${REPO_ROOT}/src/update/UpdatePatch.cpp
     ${REPO_ROOT}/src/controllers/UpdateCenterController.cpp
     # 「服务器列表」那一页上会写盘的那三件事（同上）。它只要 ServerListFile ——
     # 那个已经在清单里了。
@@ -609,7 +614,7 @@ endif()
 # 后面三个是 ImageDecode.cpp 要的（起 COM / SHCreateMemStream / WIC 本体），
 # 见主工程 CMakeLists.txt 里同一段。
 # advapi32 / shell32 是 FileAssociations.cpp 的注册表读写与 SHChangeNotify。
-target_link_libraries(wtfml_mw_runtime PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32)
+target_link_libraries(wtfml_mw_runtime PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 bcrypt cabinet)
 
 
 # Production code is shared by independently buildable test executables.

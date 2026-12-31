@@ -377,6 +377,7 @@ add_ui_module(ui_check_settings_shots modules/UiSettingsShotsCheck.cpp UiSetting
 add_ui_module(ui_check_review_shots modules/UiReviewShotsCheck.cpp UiReviewShotsCheck)  # 走查验收截图，不进 ctest
 if(NOT WTFML_COMPACT_TEST_RUNNERS AND COMMAND wtfml_embed_translations)
  wtfml_embed_translations(ui_check_review_shots)
+ wtfml_embed_translations(ui_check_settings_shots)  # 启动器更新那一组有英文图
 endif()
 wtfml_write_compact_entries()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

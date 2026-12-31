@@ -1,9 +1,12 @@
 // 设置页验收截图：offscreen 下用 QWidget::grab() 出 深色 / 青瓷 × 最小窗口 / 1280×800 × 5 个页签，
 // 另出 stack 态（表单收窄到 560，行上下叠放）和「高级」展开态。不弹真窗口。
 // 用法：QT_QPA_PLATFORM=offscreen ui_check_settings_shots  [输出目录，默认 build/settings-shots]
+// 第二个参数给 launcher-update 时只出「关于」页启动器更新的各状态，中英各一套。
 #include "Support.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "SettingsPageParts.hpp"
+#include "UiLanguage.hpp"
+#include "update/UpdateStatus.hpp"
 
 #include <QDir>
 #include <QFontDatabase>
@@ -14,6 +17,55 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTranslator>
+
+namespace {
+int launcherUpdateShots(QApplication &app, const QString &out) {
+    using S = UpdateState;
+    using P = UpdateProblem;
+    const QString v = QStringLiteral("0.8.2");
+    const QString tag = QStringLiteral("v0.8.2");
+    const QList<std::pair<QString, UpdateStatus>> states{
+        {QStringLiteral("01-Idle"), {S::Idle, P::None, {}, {}}},
+        {QStringLiteral("02-Checking"), {S::Checking, P::None, {}, {}}},
+        {QStringLiteral("03-UpToDate"), {S::UpToDate, P::None, v, tag}},
+        {QStringLiteral("04-Newer"), {S::Newer, P::None, v, tag}},
+        {QStringLiteral("05-Available"), {S::Available, P::None, v, tag}},
+        {QStringLiteral("06-Downloading"), {S::Downloading, P::None, v, tag, 42, 100}},
+        {QStringLiteral("07-Downloading-unknown"), {S::Downloading, P::None, v, tag, 42, 0}},
+        {QStringLiteral("08-Ready"), {S::Ready, P::None, v, tag}},
+        {QStringLiteral("09-ManualOnly"), {S::ManualOnly, P::None, v, tag}},
+        {QStringLiteral("10-Failed-Network"), {S::Failed, P::Network, {}, {}}},
+        {QStringLiteral("11-Failed-NotPublished"), {S::Failed, P::NotPublished, {}, {}}},
+        {QStringLiteral("12-Failed-Invalid"), {S::Failed, P::Invalid, v, tag}},
+        {QStringLiteral("13-Failed-NotWritable"), {S::Failed, P::NotWritable, v, tag}},
+        {QStringLiteral("14-Failed-DiskFull"), {S::Failed, P::DiskFull, v, tag}},
+        {QStringLiteral("15-Failed-SelfCheck"), {S::Failed, P::SelfCheck, v, tag}},
+    };
+    app.setApplicationVersion(QStringLiteral("0.8.1"));
+    Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+    Theme::apply(app);
+    QTranslator english;
+    int bad = 0;
+    for (const QString &language : {QStringLiteral("zh"), QStringLiteral("en")}) {
+        if (language == QLatin1String("en") && (!UiLanguage::loadEnglish(&english) || !app.installTranslator(&english))) return 1;
+        QMainWindow window;
+        MainWindowUI ui(&window);
+        window.resize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight);
+        window.show();
+        ui.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+        ui.showSettingsCategory(QStringLiteral("about"));
+        for (const auto &[name, status] : states) {
+            ui.setLauncherUpdateStatus(status);
+            app.processEvents();
+            app.processEvents();
+            if (!window.grab().save(QDir(out).filePath(language + QLatin1Char('-') + name + QStringLiteral(".png")))) ++bad;
+        }
+        if (language == QLatin1String("en")) app.removeTranslator(&english);
+    }
+    return bad;
+}
+}  // namespace
 
 int UiSettingsShotsCheck(QApplication &app) {
     Anim::setEnabled(false);
@@ -32,6 +84,7 @@ int UiSettingsShotsCheck(QApplication &app) {
     const QString out = app.arguments().size() > 1 ? app.arguments().at(1)
                                                    : QDir::current().filePath(QStringLiteral("build/settings-shots"));
     QDir().mkpath(out);
+    if (app.arguments().value(2) == QLatin1String("launcher-update")) return launcherUpdateShots(app, out);
     int saved = 0;
     for (const QString &id : {QStringLiteral("dark"), QStringLiteral("emerald")}) {
         Theme::setSpec(Theme::presetSpec(id));

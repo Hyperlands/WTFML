@@ -2560,3 +2560,4 @@ void runDownloadReceiptScaleTests(const QString &sandbox);
 
 // 联机兼容层（房间状态机 / 安全策略 / EasyTier 输出解析）：见 NetworkTests.cpp。
 void runNetworkTests();
+void runLauncherUpdateTests();
