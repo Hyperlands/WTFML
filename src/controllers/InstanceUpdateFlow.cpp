@@ -179,6 +179,18 @@ OperationReport::Entry modProjectEntry(const QString &projectKey, const QString 
     return entry;
 }
 
+/// 计划里这一行被精确前置锁（父发行版声明了 `version_id`）定到哪一版、是谁锁的；没被锁回空串。
+/// 失败原因里带上它，才说得清「为什么这一行不是平台最新版」。
+QString pinNoteSuffix(const Presets::ModInstallPlan &plan, const QString &projectKey) {
+    for (const Presets::ModInstallRow &row : plan.rows) {
+        if (row.key != projectKey || row.pinSources.isEmpty()) continue;
+        return QLatin1Char('\n')
+               + QObject::tr("计划里这一行按「%1」的精确前置要求锁在发行版 %2。")
+                     .arg(row.pinSources.join(QObject::tr("、")), row.pinnedVersionId);
+    }
+    return {};
+}
+
 class ExecutionStepDelegate final : public QStyledItemDelegate {
 public:
     explicit ExecutionStepDelegate(QObject *parent = nullptr) : QStyledItemDelegate(parent) {}
@@ -885,7 +897,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         installer->start(references, state->preflightRoot->path(), state->game,
                          state->loader.isEmpty() ? QStringLiteral("vanilla") : state->loader,
                          owner->m_settings->curseForgeApiKey(), [] { return false; },
-                         [state, files, info, then](Presets::PresetModInstaller::Result result) {
+                         [state, files, info, then, dialog](Presets::PresetModInstaller::Result result) {
                              state->preflighting = false;
                              state->preflightInstaller = nullptr;
                              state->preflightRoot.reset();
@@ -896,6 +908,14 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                  state->preflight.problem =
                                      QObject::tr("预检没有按只读方式完成，未采用这份结论。");
                              }
+                             // 预览按终态计划回写并锁定发行版（含精确前置锁改选的那几行）：
+                             // 下载阶段不再自己挑，也就不会再出现「预览与下载不一致」整趟回滚。
+                             // 方案解不开时不写回，并把上一趟写回的锁定清掉 —— 免得用户改选后
+                             // 新的前置锁撞上旧锁，把一行卡在「版本列表中没有指定的发行版」。
+                             UpgradeAssessment::applyResolvedVersions(
+                                 dialog, state->preflight.ok
+                                             ? state->preflight.resolved
+                                             : QList<UpgradeModPreflight::ResolvedMod>());
                              then(state->preflight.ok);
                          });
     };
@@ -938,6 +958,10 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         } else if (state->preflight.ok) {
             preflightText = QObject::tr("前置预检通过：所选 %1 个模组的必要前置都能在目标版本上解出来。")
                                 .arg(state->preflightChecked);
+            // 哪几行按精确前置锁改了发行版：预览已经跟着改了，这里说一声。
+            for (const QString &note : state->preflight.notes) {
+                preflightText += QLatin1Char('\n') + note;
+            }
         } else if (!state->preflight.blocked.isEmpty()) {
             preflightText = QObject::tr("有 %1 个模组的必要前置在目标版本上解不开，原方案必然失败。%2")
                                 .arg(state->preflight.blocked.size())
@@ -1632,11 +1656,15 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                      const QVariantMap info = selected.value();
                                      if (versionId != info.value(QStringLiteral("versionId")).toString()) {
                                          failReplacement(
-                                             QObject::tr("平台发行版在确认后发生变化（预览 %1，实际 %2）；"
-                                                         "更新已完整回滚，请重新检查配置后重试。")
+                                             QObject::tr("确认时锁定的发行版与实际下载到的不同（确认 %1，实际 %2）；"
+                                                         "更新已完整回滚，源实例未作任何改动。"
+                                                         "请重新打开升级向导重新预检后再执行。")
                                                  .arg(info.value(QStringLiteral("versionId")).toString(),
-                                                      versionId),
-                                             {modProjectEntry(project, QObject::tr("预览与下载结果不一致"))}, {});
+                                                      versionId)
+                                                 + pinNoteSuffix(result.plan, project),
+                                             {modProjectEntry(project,
+                                                              QObject::tr("确认的发行版与下载到的不一致"))},
+                                             {});
                                          return;
                                      }
                                      seenProjects.insert(project);

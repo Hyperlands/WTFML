@@ -743,7 +743,7 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
     return plan;
 }
 
-ModInstallPlan planModInstall(const ModInstallRequest &request) {
+static ModInstallPlan planModInstallRaw(const ModInstallRequest &request) {
     ModInstallRequest constrained = request;
     QSet<QString> seen;
     ModInstallPlan plan;
@@ -786,6 +786,47 @@ ModInstallPlan planModInstall(const ModInstallRequest &request) {
         row.problem = plan.conflicts.last();
         --plan.download; ++plan.unknown;
     }
+    return plan;
+}
+
+/// 把「谁把哪一行锁到哪一版」记进终态计划。
+///
+/// 精确前置锁（父发行版声明 `version_id`）会让计划放弃平台最新版、改选被锁的那一版。不留痕的话
+/// 预览层和失败报告都看不出「为什么这一行不是最新」，升级向导只能把预览与下载的差异当成
+/// 「平台变了」。同一个项目被多个父行锁到同一版只记第一条；互相冲突的锁由计划层自己报冲突。
+static void annotatePins(ModInstallPlan &plan) {
+    QHash<QString, ModInstallPin> pins;
+    for (const ModInstallRow &row : plan.rows) {
+        for (const ResourceCatalog::Dependency &dependency : row.version.dependencies) {
+            if (!dependency.required() || dependency.projectId.trimmed().isEmpty()
+                || dependency.versionId.trimmed().isEmpty()) continue;
+            const QString key = platformOfKey(row.key) + QLatin1Char(':')
+                                + dependency.projectId.trimmed();
+            if (pins.contains(key)) continue;
+            ModInstallPin pin;
+            pin.key = key;
+            pin.versionId = dependency.versionId.trimmed();
+            pin.parentKey = row.key;
+            pin.parentTitle = row.title.trimmed().isEmpty() ? row.key : row.title.trimmed();
+            pins.insert(key, pin);
+        }
+    }
+    if (pins.isEmpty()) return;
+    plan.pins = pins.values();
+    for (ModInstallRow &row : plan.rows) {
+        const auto it = pins.constFind(row.key);
+        if (it == pins.constEnd()) continue;
+        row.pinnedVersionId = it->versionId;
+        row.pinSources.append(it->parentTitle
+                              + QCoreApplication::translate("Presets", "（%1）").arg(it->parentKey));
+        row.details.append(QCoreApplication::translate("Presets", "按「%1」的精确前置要求锁定发行版 %2。")
+                               .arg(it->parentTitle, it->versionId));
+    }
+}
+
+ModInstallPlan planModInstall(const ModInstallRequest &request) {
+    ModInstallPlan plan = planModInstallRaw(request);
+    annotatePins(plan);
     return plan;
 }
 

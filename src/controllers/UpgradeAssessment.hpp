@@ -1,4 +1,5 @@
 #pragma once
+#include "operations/UpgradeModPreflight.hpp"
 #include "presets/PresetTypes.hpp"
 #include <QHash>
 #include <QList>
@@ -36,6 +37,14 @@ inline QString fabricApiRowKey() { return QStringLiteral(":fabric-api"); }
 QList<Presets::ModReference> replacementReferences(const QStringList &files, const QVariantMap &info,
                                                   QHash<QString, QVariantMap> *selectedByProject,
                                                   QString *badFile);
+
+/// 把只读预检的终态计划写回预览（按 `平台:项目号` 认），并重画检查表与变更清单。
+///
+/// 预览这一层自己只按「平台在目标版本下最新那一版」挑；计划层还会按**精确前置锁**（某个父发行版
+/// 声明了 `version_id`）改选。两边不一致时下载阶段会把整趟更新回滚，而报告只会说「平台变了」。
+/// 以计划为准写回并锁定（`lockVersion`）之后，预览显示的就是最终要下的那一版，下载阶段不再自己挑。
+void applyResolvedVersions(InstanceSettingsDialog *dialog,
+                           const QList<UpgradeModPreflight::ResolvedMod> &resolved);
 
 struct ServerModSelection {
     bool accepted = false;

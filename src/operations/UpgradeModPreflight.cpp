@@ -53,6 +53,47 @@ Verdict judge(const Presets::ModInstallPlan &plan, const QStringList &replaceRow
         blocked.added = !rowKey.isEmpty() && info.value(QStringLiteral("oldFile")).toString().isEmpty();
         verdict.blocked.append(blocked);
     }
+    // 计划给每一根行最终选中的发行版：预览层据此回写并锁定，下载阶段不再自己挑。
+    // 用户 / 评估层自己钉死的那一行（带 `lockVersion` 且不是预检写回的）不回写 —— 锁与前置锁
+    // 撞上时计划自己会拦下来，不会静默换掉用户挑的那一版。预检写回的那几行（`planResolved`）
+    // 下一趟照样回写，否则第二趟预检会把锁定抹掉、预览又回到「平台最新版」。
+    for (const Presets::ModInstallRow &row : plan.rows) {
+        if (row.fromDependency || row.status != Presets::ModInstallStatus::Download) continue;
+        if (row.version.id.isEmpty() || row.file.filename.isEmpty()) continue;
+        const QString rowKey = rowKeyByProject.value(row.key);
+        if (rowKey.isEmpty()) continue;
+        const QVariantMap info = replacements.value(rowKey).toMap();
+        if (info.value(QStringLiteral("lockVersion")).toBool()
+            && !info.value(QStringLiteral("planResolved")).toBool()) continue;
+        ResolvedMod resolved;
+        resolved.rowKey = rowKey;
+        resolved.projectKey = row.key;
+        resolved.title = row.title.trimmed().isEmpty()
+                             ? info.value(QStringLiteral("title")).toString()
+                             : row.title;
+        resolved.versionId = row.version.id;
+        resolved.versionNumber = row.version.versionNumber.isEmpty() ? row.version.id
+                                                                    : row.version.versionNumber;
+        resolved.fileName = row.file.filename;
+        resolved.sha1 = row.file.sha1;
+        resolved.size = row.file.size;
+        resolved.url = row.file.url;
+        resolved.pinSources = row.pinSources;
+        resolved.previewVersionId = info.value(QStringLiteral("versionId")).toString();
+        verdict.resolved.append(resolved);
+        if (resolved.previewVersionId.isEmpty() || resolved.previewVersionId == resolved.versionId) {
+            continue;
+        }
+        verdict.notes.append(resolved.pinSources.isEmpty()
+            ? QCoreApplication::translate("UpgradeModPreflight",
+                                          "「%1」按依赖闭包改用发行版 %2（预览时是 %3）。")
+                  .arg(resolved.title, resolved.versionId, resolved.previewVersionId)
+            : QCoreApplication::translate("UpgradeModPreflight",
+                                          "「%1」按「%2」的精确前置要求改用发行版 %3（预览时是 %4）。")
+                  .arg(resolved.title,
+                       resolved.pinSources.join(QCoreApplication::translate("UpgradeModPreflight", "、")),
+                       resolved.versionId, resolved.previewVersionId));
+    }
     verdict.ok = plan.ok && verdict.blocked.isEmpty();
     if (!verdict.ok && verdict.blocked.isEmpty()) {
         verdict.problem = plan.conflicts.isEmpty()

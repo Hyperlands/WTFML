@@ -30,6 +30,26 @@
 
 namespace UpgradeModPreflight {
 
+/// 只读计划给某一根行最终选中的发行版：预览层据此回写并锁定。
+///
+/// 预览那一层自己只按「平台在目标版本下最新那一版」挑；计划层还会按**精确前置锁**（某个父发行版
+/// 声明了 `version_id`）改选。两边不一致时下载阶段会把整趟更新回滚，所以以终态计划为准。
+struct ResolvedMod {
+    QString rowKey;        ///< 模组表那一行的键（文件名；新增行是 `UpgradeAssessment::fabricApiRowKey()`）
+    QString projectKey;    ///< `平台:项目号`
+    QString title;         ///< 给人看的名字
+    QString versionId;     ///< 计划选中的发行版 ID
+    QString versionNumber; ///< 计划选中的版本号
+    QString fileName;      ///< 主文件名
+    QString sha1;          ///< 主文件 SHA-1
+    qint64 size = -1;      ///< 主文件大小（-1 = 平台没给）
+    QString url;           ///< 主文件下载地址
+    /// 这一行被精确前置锁改选时：谁锁的（「标题（平台:项目号）」）。空 = 没被锁。
+    QStringList pinSources;
+    /// 预览里原先记的那一版（空 = 预览没记）；与 `versionId` 不同说明这一行被改选了。
+    QString previewVersionId;
+};
+
 /// 预检里被判为「必要前置解不开」的一个模组（= 用户选中的那一行）。
 struct BlockedMod {
     QString rowKey;      ///< 模组表那一行的键（文件名；新增行是 `UpgradeAssessment::fabricApiRowKey()`）
@@ -48,6 +68,12 @@ struct Verdict {
     QList<BlockedMod> blocked;
     /// 拦不下到具体某一行的原因（计划级冲突等）；空 = 原因都在 `blocked` 里。
     QString problem;
+    /// 计划给每一根行最终选中的发行版（预览层据此回写并锁定）。
+    /// 用户 / 评估层自己钉死的那一行（带 `lockVersion` 且不是预检写回的）不在里面；
+    /// 预检上一趟写回的那几行（`planResolved`）照样在里面，否则第二趟预检会把锁定抹掉。
+    QList<ResolvedMod> resolved;
+    /// 要告诉用户的话（哪几行按前置锁改了发行版）。
+    QStringList notes;
 };
 
 /// 「同一实例 + 同一目标 + 同一模组选择」的指纹（40 位 SHA-1，顺序无关）。

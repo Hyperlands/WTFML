@@ -686,6 +686,13 @@ void runModInstallPlanTests() {
         for (const auto &row : plan.rows) if (row.key == "modrinth:SHARED") selected = row.version.id;
         check(plan.ok && plan.download == 3 && selected == "old-compatible",
               "shared planner merges two parent pins and chooses the exact compatible release rather than latest");
+        const Presets::ModInstallRow *shared = findRow(plan, QStringLiteral("modrinth:SHARED"));
+        check(plan.pins.size() == 1 && shared != nullptr
+                  && shared->pinnedVersionId == QStringLiteral("old-compatible")
+                  && shared->pinSources.size() == 1
+                  && shared->pinSources.first().contains(QStringLiteral("PARENT-A"))
+                  && shared->details.join(QLatin1Char(' ')).contains(QStringLiteral("old-compatible")),
+              "PM-PIN 计划里记下哪一行被谁锁到哪一版（预览与失败报告都读它）");
         request.references.clear(); request.dependencyAnswers.clear();
         request.references.append(makeInput(makeReference("CYCLE-A", "A"),
             {makeVersion("a", {"1.20.1"}, {"fabric"}, {makeDependency("CYCLE-B", "required")})}));
@@ -694,6 +701,8 @@ void runModInstallPlanTests() {
         const auto cycle = Presets::planModInstall(request);
         check(cycle.ok && cycle.download == 2 && cycle.rows.size() == 2,
               "valid dependency cycle is finite and installs each project once");
+        check(cycle.pins.isEmpty() && cycle.rows.first().pinSources.isEmpty(),
+              "PM-PIN 只给项目号的前置不算精确锁");
         request.references.clear(); request.dependencyAnswers.clear();
         request.references.append(makeInput(makeReference("OPTIONAL-PARENT", "Optional", false),
             {makeVersion("optional", {"1.20.1"}, {"fabric"}, {makeDependency("ABSENT", "required")})}));
