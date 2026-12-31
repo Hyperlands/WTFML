@@ -38367,10 +38367,6 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选择模组平台</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>版本来源</source>
             <translation type="unfinished"></translation>
         </message>

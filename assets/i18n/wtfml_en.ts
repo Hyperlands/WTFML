@@ -38967,10 +38967,6 @@ Wait a minute or two and retry.</translation>
             <translation>Mod settings</translation>
         </message>
         <message>
-            <source>选择模组平台</source>
-            <translation>Choose a mod platform</translation>
-        </message>
-        <message>
             <source>版本来源</source>
             <translation>Version source</translation>
         </message>
