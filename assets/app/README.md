@@ -4,7 +4,7 @@
 
 | 文件 | 用在哪 |
 |---|---|
-| `wtfml.ico` | exe 文件本身：资源管理器、固定到任务栏、Alt+Tab 里的那一枚。256/48/32/24/16 五档，由 `res/wtfml.rc` 编成资源（ID 1） |
+| `wtfml.ico` | exe 文件本身：资源管理器、固定到任务栏、Alt+Tab 里的那一枚。256/48/32/24/16 五档，由 `res/wtfml.rc` 编成资源（资源名 `IDI_ICON1`） |
 | `wtfml-256.png` `wtfml-48.png` `wtfml-32.png` `wtfml-16.png` | 运行中的窗口：`ui/AppIcon.hpp` 把四档 `addFile` 进一个 QIcon，`src/main.cpp` 一次铺给所有顶层窗口 |
 | `wtfml.svg` | 矢量源（路径绘制，没有 text、外链和字体依赖） |
 | `wtfml-24.svg` | 导航轨左上角的品牌标：`ui/TitleBar` 读它的那条路径（只有 M/L/Z）自己填色，暮色雪山用原渐变，其余主题跟主题色走，并按身后实测底色（含自定义背景图）补到 3:1 对比度。取自设计稿 `W-script-24.svg` |

@@ -7,12 +7,321 @@
 #include "support/RegionScope.hpp"
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
+#include <QAccessible>
 #include <QElapsedTimer>
+#include <QKeyEvent>
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QThread>
 #include <QTimer>
+namespace {
+
+/// 按一下键：发给当前焦点控件（没有焦点时发给活动窗口），和真按键走同一条传播链。
+void pressKey(Qt::Key key, const QString &text = {}) {
+    QPointer<QWidget> target = QApplication::focusWidget();
+    if (!target) target = QApplication::activeWindow();
+    if (!target) return;
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, text);
+    QApplication::sendEvent(target, &press);
+    if (target) {
+        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, text);
+        QApplication::sendEvent(target, &release);
+    }
+    QApplication::processEvents();
+}
+
+/// 一直按 Tab 直到焦点满足条件；找不到回 false。
+bool tabTo(const std::function<bool(QWidget *)> &wanted) {
+    for (int i = 0; i < 300; ++i) {
+        pressKey(Qt::Key_Tab);
+        if (QWidget *focus = QApplication::focusWidget(); focus && wanted(focus)) return true;
+    }
+    return false;
+}
+
+/// 任务中心整页只用键盘走一遍（#539）。WTFML_KEYBOARD_SHOTS=<目录> 时另存静止与焦点两张图。
+int taskRowKeyboardChecks() {
+    int failures = 0;
+    const auto expect = [&failures](bool ok, const char *message) {
+        printf("%s %s\n", ok ? "PASS" : "FAIL", message);
+        if (!ok) ++failures;
+    };
+    const QString shots = qEnvironmentVariable("WTFML_KEYBOARD_SHOTS");
+
+    QList<TaskCenter::Item> tasks;
+    TaskCenter::Item download;
+    download.key = QStringLiteral("download");
+    download.title = QStringLiteral("安装 1.21.1");
+    download.state = TaskCenter::State::Running;
+    download.detail = QStringLiteral("正在下载资源文件");
+    download.percent = 40;
+    download.capabilities.cancel = true;
+    tasks.append(download);
+    TaskCenter::Item done;
+    done.key = QStringLiteral("done");
+    done.title = QStringLiteral("导入整合包");
+    done.state = TaskCenter::State::Succeeded;
+    done.finishedAt = QDateTime(QDate(2026, 12, 31), QTime(9, 30));
+    tasks.append(done);
+
+    int cancels = 0;
+    QMainWindow window;
+    MainWindowUI ui(&window);
+    ui.setTaskCenterContent([&] { return tasks; }, {});
+    ui.setTaskCenterRowActivatedHandler([](const QString &) {});
+    ui.setTaskCenterRowActionHandler([&](const QString &, TaskCenter::RowAction action) {
+        if (action == TaskCenter::RowAction::Cancel) ++cancels;
+    });
+    window.resize(1280, 800);
+    window.show();
+    window.activateWindow();
+    QApplication::processEvents();
+
+    // ---- 打开任务中心：任务按钮 → 浮层「全部任务」----
+    QPushButton *summary = ui.getTaskSummaryButton();
+    expect(tabTo([&](QWidget *w) { return w == summary; }), "#539 Tab reaches the task summary button");
+    pressKey(Qt::Key_Space, QStringLiteral(" "));
+    expect(tabTo([](QWidget *w) { return w->objectName() == ActivityPopover::openAllButtonName(); }),
+           "#539 Tab reaches the popover button that opens the task center");
+    pressKey(Qt::Key_Space, QStringLiteral(" "));
+
+    QWidget *panel = window.findChild<QWidget *>(MainWindowUI::taskCenterPanelName());
+    expect(panel != nullptr, "#539 the task center opens from the keyboard");
+    if (panel == nullptr) return failures;
+    const auto row = [panel](const QString &key) -> QWidget * {
+        for (QWidget *w : panel->findChildren<QWidget *>())
+            if (w->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() == key) return w;
+        return nullptr;
+    };
+    const auto focusedKey = [] {
+        QWidget *focus = QApplication::focusWidget();
+        return focus ? focus->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() : QString();
+    };
+    const auto ring = [] {
+        QWidget *focus = QApplication::focusWidget();
+        return focus && focus->property("wtfmlKeyboardFocus").toBool();
+    };
+    const auto selectedKey = [panel] {
+        auto *content = panel->findChild<QWidget *>(QStringLiteral("taskCenterDetailContent"));
+        return content ? content->property("taskKey").toString() : QString();
+    };
+    if (!shots.isEmpty()) {
+        QDir().mkpath(shots);
+        row(download.key)->grab().save(QDir(shots).filePath(QStringLiteral("rest-row-running.png")));
+        row(done.key)->grab().save(QDir(shots).filePath(QStringLiteral("rest-row-done.png")));
+    }
+
+    // ---- Tab 到行，回车打开详情 ----
+    const bool reached = tabTo([&](QWidget *w) { return w == row(download.key); });
+    expect(reached && ring(), "#539 Tab reaches a task row and shows the focus ring");
+    if (!reached) return failures;
+    if (!shots.isEmpty()) window.grab().save(QDir(shots).filePath(QStringLiteral("task-row-focus.png")));
+    pressKey(Qt::Key_Return, QStringLiteral("\r"));
+    expect(selectedKey() == download.key, "#539 Enter on a task row opens its details");
+    expect(focusedKey() == download.key, "#539 focus stays on the row after opening details");
+
+    // ---- 行内按钮：排在本行之后、下一行之前；回车 / 空格只触发按钮 ----
+    pressKey(Qt::Key_Tab);
+    QWidget *focus = QApplication::focusWidget();
+    expect(focus && focus->objectName() == MainWindowUI::taskCenterPanelRowCancelName(0),
+           "#539 Tab goes from the row to its cancel button");
+    pressKey(Qt::Key_Return, QStringLiteral("\r"));
+    expect(cancels == 1 && selectedKey() == download.key, "#539 Enter on the cancel button only cancels");
+    pressKey(Qt::Key_Space, QStringLiteral(" "));
+    expect(cancels == 2 && selectedKey() == download.key, "#539 Space on the cancel button only cancels");
+
+    const auto tick = [&](int percent) {
+        for (auto &item : tasks)
+            if (item.key == download.key) item.percent = percent;
+        ui.refreshTaskCenterPanel();
+        QApplication::processEvents();
+        QApplication::processEvents();
+    };
+    tick(45);
+    focus = QApplication::focusWidget();
+    expect(focus && focus->objectName() == MainWindowUI::taskCenterPanelRowCancelName(0) && ring(),
+           "#539 a progress rebuild returns focus to the row's cancel button");
+    pressKey(Qt::Key_Tab);
+    expect(focusedKey() == done.key, "#539 after a rebuild Tab still goes on to the next row");
+    pressKey(Qt::Key_Space, QStringLiteral(" "));
+    expect(selectedKey() == done.key, "#539 Space on a task row opens its details");
+
+    // ---- 正在下载的行：进度更新若干次，焦点和焦点框都留着 ----
+    expect(tabTo([&](QWidget *w) { return w == row(download.key); }), "#539 Tab comes back to the running row");
+    for (int percent = 50; percent < 60; ++percent) tick(percent);
+    expect(focusedKey() == download.key && ring(), "#539 progress updates keep focus and ring on the running row");
+
+    // ---- 详情栏的按钮：进度刷新重建后焦点和焦点框都留着；按钮没了落回这项任务的行 ----
+    const auto onDetailCancel = [] {
+        QWidget *current = QApplication::focusWidget();
+        return current && current->objectName() == MainWindowUI::taskDetailCancelName();
+    };
+    pressKey(Qt::Key_Return, QStringLiteral("\r"));  // 右栏换成正在下载这一项
+    expect(tabTo([&](QWidget *w) { return w->objectName() == MainWindowUI::taskDetailCancelName(); }),
+           "#539 Tab reaches the detail footer");
+    tick(61);
+    expect(onDetailCancel() && ring(), "#539 a progress rebuild keeps focus on the detail button");
+    for (auto &item : tasks)
+        if (item.key == download.key) {
+            item.state = TaskCenter::State::Succeeded;
+            item.capabilities.cancel = false;
+        }
+    tick(100);
+    expect(focusedKey() == download.key && ring(), "#539 a vanished detail button hands focus to the task row");
+    tasks[0] = download;  // 恢复成正在下载
+    tick(62);
+    tabTo([&](QWidget *w) { return w == row(done.key); });
+    pressKey(Qt::Key_Space, QStringLiteral(" "));  // 右栏换回另一项，下面几条照原样
+    tabTo([&](QWidget *w) { return w == row(download.key); });
+
+    // ---- 鼠标点过之后焦点框收起，重建后也不冒出来 ----
+    if (QWidget *target = row(done.key)) {
+        const QPointF local = target->rect().center();
+        QMouseEvent press(QEvent::MouseButtonPress, local, target->mapToGlobal(local), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(target, &press);
+    }
+    expect(focusedKey() == download.key && !ring(), "#539 a mouse click hides the ring without moving focus");
+    tick(70);
+    expect(focusedKey() == download.key && !ring(), "#539 a rebuild does not bring the ring back after a click");
+
+    // ---- 读屏软件 ----
+    QAccessibleInterface *iface = row(download.key) ? QAccessible::queryAccessibleInterface(row(download.key)) : nullptr;
+    const QString name = iface ? iface->text(QAccessible::Name) : QString();
+    expect(iface && iface->role() == QAccessible::Button && name.contains(download.title) &&
+               name.contains(MainWindowUI::taskDetailStateText(download.state)),
+           "#539 a task row is exposed as a button named by title and state");
+    QAccessibleActionInterface *actions = iface ? iface->actionInterface() : nullptr;
+    expect(actions && actions->actionNames().contains(QAccessibleActionInterface::pressAction()),
+           "#539 a task row offers the press action");
+    if (actions) actions->doAction(QAccessibleActionInterface::pressAction());
+    QApplication::processEvents();
+    expect(selectedKey() == download.key, "#539 the press action opens the details");
+
+    // ---- Esc 返回 ----
+    tabTo([&](QWidget *w) { return w == row(download.key); });
+    pressKey(Qt::Key_Escape);
+    QElapsedTimer closing;
+    closing.start();
+    QWidget *host = ui.overlay();
+    while (host && host->isVisible() && closing.elapsed() < 2000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+    expect(host && !host->isVisible(), "#539 Esc leaves the task center");
+    return failures;
+}
+
+/// 窄窗口（列表与详情同页切换）：键盘打开详情焦点进详情、返回回到原来那一行；鼠标不画焦点框（#539）。
+int taskCompactKeyboardChecks() {
+    int failures = 0;
+    const auto expect = [&failures](bool ok, const char *message) {
+        printf("%s %s\n", ok ? "PASS" : "FAIL", message);
+        if (!ok) ++failures;
+    };
+    const QString shots = qEnvironmentVariable("WTFML_KEYBOARD_SHOTS");
+
+    QList<TaskCenter::Item> tasks;
+    TaskCenter::Item download;
+    download.key = QStringLiteral("download");
+    download.title = QStringLiteral("安装 1.21.1");
+    download.state = TaskCenter::State::Running;
+    download.detail = QStringLiteral("正在下载资源文件");
+    download.percent = 40;
+    download.capabilities.cancel = true;
+    tasks.append(download);
+
+    QMainWindow window;
+    MainWindowUI ui(&window);
+    ui.setTaskCenterContent([&] { return tasks; }, {});
+    ui.setTaskCenterRowActivatedHandler([](const QString &) {});
+    ui.setTaskCenterRowActionHandler([](const QString &, TaskCenter::RowAction) {});
+    // 产品里最小 900 宽时任务中心实宽约 800，仍是分栏；这里硬压窄，走单栏那一支。
+    window.setMinimumSize(0, 0);
+    window.resize(760, 700);
+    window.show();
+    window.activateWindow();
+    QApplication::processEvents();
+
+    QPushButton *summary = ui.getTaskSummaryButton();
+    tabTo([&](QWidget *w) { return w == summary; });
+    pressKey(Qt::Key_Space, QStringLiteral(" "));
+    tabTo([](QWidget *w) { return w->objectName() == ActivityPopover::openAllButtonName(); });
+    pressKey(Qt::Key_Space, QStringLiteral(" "));
+    QWidget *panel = window.findChild<QWidget *>(MainWindowUI::taskCenterPanelName());
+    expect(panel != nullptr && panel->width() < 702, "#539 narrow: the task center uses the single column layout");
+    if (panel == nullptr) return failures;
+    const auto row = [panel, &download]() -> QWidget * {
+        for (QWidget *w : panel->findChildren<QWidget *>())
+            if (w->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() == download.key) return w;
+        return nullptr;
+    };
+    const auto focused = [](const QString &objectName) {
+        QWidget *current = QApplication::focusWidget();
+        return current && current->objectName() == objectName;
+    };
+    const auto ring = [] {
+        QWidget *current = QApplication::focusWidget();
+        return current && current->property("wtfmlKeyboardFocus").toBool();
+    };
+    const auto tick = [&](int percent) {
+        tasks[0].percent = percent;
+        ui.refreshTaskCenterPanel();
+        QApplication::processEvents();
+        QApplication::processEvents();
+    };
+    const QString back = QStringLiteral("taskCenterCompactBack");
+
+    const bool reached = tabTo([&](QWidget *w) { return w == row(); });
+    expect(reached, "#539 narrow: Tab reaches the task row");
+    if (!reached) return failures;
+    pressKey(Qt::Key_Return, QStringLiteral("\r"));
+    expect(row() && !row()->isVisible() && focused(back) && ring(),
+           "#539 narrow: keyboard opening lands on the back button");
+    if (!shots.isEmpty()) window.grab().save(QDir(shots).filePath(QStringLiteral("compact-detail-focus.png")));
+    tick(50);
+    expect(focused(back) && ring(), "#539 narrow: a rebuild keeps focus on the back button");
+    pressKey(Qt::Key_Tab);
+    expect(focused(MainWindowUI::taskDetailCancelName()), "#539 narrow: Tab goes on to the footer button");
+    tick(55);
+    expect(focused(MainWindowUI::taskDetailCancelName()) && ring(), "#539 narrow: a rebuild keeps the footer button");
+    pressKey(Qt::Key_Backtab);
+    expect(focused(back), "#539 narrow: Shift+Tab returns to the back button");
+    pressKey(Qt::Key_Space, QStringLiteral(" "));
+    QApplication::processEvents();
+    expect(row() && row()->isVisible() && QApplication::focusWidget() == row() && ring(),
+           "#539 narrow: going back returns to the same row");
+
+    // ---- 任务结束、按钮消失，而列表这时藏着：落到返回按钮上 ----
+    pressKey(Qt::Key_Return, QStringLiteral("\r"));
+    pressKey(Qt::Key_Tab);
+    tasks[0].state = TaskCenter::State::Succeeded;
+    tasks[0].capabilities.cancel = false;
+    tick(100);
+    expect(focused(back) && ring(), "#539 narrow: a vanished footer button falls back to the back button");
+
+    // ---- 鼠标：返回、打开都不画焦点框 ----
+    const auto click = [](QWidget *target) {
+        if (!target) return;
+        const QPointer<QWidget> alive = target;
+        const QPointF local = target->rect().center();
+        const QPointF global = target->mapToGlobal(local);
+        QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(target, &press);
+        if (alive) {
+            QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(alive, &release);
+        }
+        QApplication::processEvents();
+        QApplication::processEvents();
+    };
+    click(panel->findChild<QPushButton *>(back));
+    expect(row() && row()->isVisible() && !ring(), "#539 narrow: going back with the mouse draws no ring");
+    click(row());
+    expect(row() && !row()->isVisible() && !ring(), "#539 narrow: opening with the mouse draws no ring");
+    return failures;
+}
+
+}  // namespace
+
 int UiUiRefreshCheck(QApplication &app) {
 
         const int fontId = QFontDatabase::addApplicationFont(QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/msyh.ttc")));
@@ -1747,6 +2056,9 @@ int UiUiRefreshCheck(QApplication &app) {
                 for (int i = 0; i < 4; ++i) app.processEvents();
             }
         }
+        Anim::setEnabled(false);
+        failures += taskRowKeyboardChecks();
+        failures += taskCompactKeyboardChecks();
         printf("UI refresh check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
     

@@ -2287,6 +2287,10 @@
             <source>升级预检尚未就绪。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>原地升级预检尚未就绪。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentLauncherHostImpl</name>
@@ -2328,10 +2332,6 @@
         </message>
         <message>
             <source>targetId 必须是 upgrade.inspect 列出的另一个目标。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>找不到目标版本「%1」；先用 upgrade.inspect 看候选目标。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2459,7 +2459,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>找不到目标版本「%1」；先用 upgrade.inspect 看候选目标，或直接传 gameVersion 与 loader 预检原地升级。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法识别目标版本对应的 Minecraft 版本，不能预检。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>需要 targetId 或 gameVersion。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2774,6 +2782,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1（%2 · %3），自动内存估算 Xmx %4 MB</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1（%2 · %3），Xmx %4 MB</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2959,6 +2971,10 @@
         </message>
         <message>
             <source>升级目标「%1」不在候选中；省略 targetId 可查看全部候选。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>需要 targetId（已有本地目标），或 gameVersion（原地升级目标版本）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3203,10 +3219,6 @@
         </message>
         <message>
             <source>升级检查：%1 个候选目标</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>需要 targetId（取 upgrade.inspect 的 targets[].id）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4288,6 +4300,10 @@
         </message>
         <message>
             <source>%1 的版本列表返回 HTTP %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>平台查询已取消。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -7783,11 +7799,35 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>目标是原版（无模组加载器），无法运行模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标为原版（Minecraft %1），当前实例没有已启用的模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不可解：目标是原版（Minecraft %1），无法运行当前已启用的 %2 个模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>升级预检已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>平台版本查询未接入。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>升级预检已超过时间预算。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>依赖展开达到 %1 项上限，未继续展开。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>升级预检超过 %1 秒时间预算，未继续查询剩余项目。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -7804,6 +7844,14 @@
         </message>
         <message>
             <source>平台未能识别 %1 个文件的项目号，升级向导将按未识别处理（保留或禁用）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」被「%2」的精确前置要求锁在发行版 %3；升级向导的预览按这一版回写并锁定。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>、</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -11679,6 +11727,195 @@
         </message>
         <message>
             <source>还原</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionCopy</name>
+        <message>
+            <source>「%1」不可读取、包含链接或在复制时发生变化。请关闭游戏或服务端后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原实例目录不可用或指向链接。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组目录指向链接，无法安全复制。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组目录不可读，请检查访问权限。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原实例目录已变化，请重新选择。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法在游戏目录中创建临时目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消创建副本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>副本名称已被占用，或无法创建目标目录。请换一个名称。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法标记新建目录，已取消创建副本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标已变化，未写入副本内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标目录「%1」已有内容，未覆盖任何文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法将「%1」放入新副本。原实例未改动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>临时目录已变化，未写入副本内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionDialog</name>
+        <message>
+            <source>生成配套服务端</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>生成配套客户端</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原实例「%1」会保留。新副本使用 Minecraft %2 · %3 %4。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source> 服务端</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source> 客户端</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>副本名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不复制存档</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>存档</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>复制常用模组配置（跳过疑似含凭据的文件）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在识别模组和存档…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>建议</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>判断依据</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只看待确认项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已禁用和仅适用于另一端的模组会跳过。待确认项默认不复制，请核对模组依赖。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>创建副本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>跳过</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>待确认</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>复制</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法获取安装器版本，请检查网络后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个模组，已选 %2 个，待确认 %3 个</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在获取安装器版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已有同名目录，请更换副本名称。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，请重新打开此窗口。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在复制并校验所选文件…</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionMods</name>
+        <message>
+            <source>运行端声明互相矛盾，请确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>声明不支持服务端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>声明不支持客户端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>声明支持服务端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>声明支持客户端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未找到明确的运行端声明，请确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取模组文件失败，请检查文件。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -18218,10 +18455,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>java.exe 的完整路径</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>浏览…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -20966,42 +21199,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法识别当前版本。可打开版本记录手动核对。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在检查更新…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>检查次数达到上限，请稍后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>GitHub 暂无可用的正式版本。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法从 GitHub 检查更新，请稍后重试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法识别 GitHub 上的正式版本。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>发现新版本 %1。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前版本高于最新正式版 %1。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前已是最新正式版。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>仅下载所选版本，跳过前置检查。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -21041,6 +21238,10 @@ Minecraft %2 / %3 %4</source>
         <name>LoadingOverlay</name>
         <message>
             <source>重试</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重试：%1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -21371,6 +21572,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>继续</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更新</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22236,10 +22441,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1（后缀不是 %2）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>目标名称「%1」已存在，请选择其他名称。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22454,14 +22655,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>世界尚未生成</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>服务端 %1 的「%2」已启用（当前为「%3」）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>服务端 %1 的「%2」已禁用（当前为「%3」）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23761,24 +23954,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>删除文件</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>要从服务端「%1」里删除这个文件吗？
-
-%2</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法删除「%1」。请检查文件是否被占用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已从服务端内容里删除「%1」。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>名称：%1
 大小：%2
 修改时间：%3
@@ -24121,6 +24296,14 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>无法启动新的启动器进程，请手动关闭后重新打开。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动器已更新至 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新版本 %1 无法启动，已恢复原版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25107,6 +25290,22 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>下载更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>立即重启更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>打开发布页</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重试</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>启动器日志</source>
             <translation type="unfinished"></translation>
         </message>
@@ -25219,6 +25418,27 @@ Minecraft 版本：%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>自动更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仅提示</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>关闭</source>
+            <comment>启动器更新</comment>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动器更新</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自动更新会在后台下载新版本，并在退出启动器后替换。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>用户协议</source>
             <translation type="unfinished"></translation>
         </message>
@@ -25232,6 +25452,58 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>以 GNU GPL v3 发布。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在检查更新…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前已是最新正式版。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前版本高于最新正式版 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>发现新版本 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在下载新版本 %1（%2%）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在下载新版本 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新版本 %1 已就绪，将在退出启动器后替换。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>暂无可用的正式版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更新文件校验失败，未安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动器所在文件夹无法写入，请手动下载新版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>磁盘空间不足，无法下载更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新版本无法在本机运行，已保留当前版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法检查或下载更新，请稍后重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -25304,10 +25576,6 @@ Minecraft 版本：%3
         </message>
         <message>
             <source>作者与鸣谢</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>查看新版本</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -34205,11 +34473,31 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>与「%1」指向同一文件（SHA-1 相同），已合并。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已由「%1」（%2）提供同名文件，跳过跨平台重复下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件名「%1」与「%2」（%3）冲突且内容不同，未写入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>必要前置「%1」未解决：%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>精确前置约束循环变化，无法生成稳定计划；未允许安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（%1）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>按「%1」的精确前置要求锁定发行版 %2。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35004,6 +35292,10 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>文件名「%1」与「%2」（%3）冲突且内容不同，未写入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>必要模组或前置缺失、未知或冲突；未写入模组文件。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -35049,14 +35341,6 @@ SHA-256：%2
         </message>
         <message>
             <source>无法创建模组目录。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>多个模组使用相同文件名但内容不同，未写入。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>多个模组使用相同文件名但内容不同，未写入：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35443,6 +35727,10 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>计划里这一行按「%1」的精确前置要求锁在发行版 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>必要前置解不开的原因</source>
             <translation type="unfinished"></translation>
         </message>
@@ -35688,10 +35976,6 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>预览与下载结果不一致</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>未从平台获取到「%1」的适配文件；整个更新流程已回滚。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -35725,10 +36009,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>正在下载并校验 %1 个平台适配模组（必要前置会自动补齐）…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>平台发行版在确认后发生变化（预览 %1，实际 %2）；更新已完整回滚，请重新检查配置后重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35772,6 +36052,14 @@ Minecraft %2 / %3
         <message>
             <source>
 …（还有 %1 项）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认时锁定的发行版与实际下载到的不同（确认 %1，实际 %2）；更新已完整回滚，源实例未作任何改动。请重新打开升级向导重新预检后再执行。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认的发行版与下载到的不一致</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -40217,23 +40505,11 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>跟随全局设置</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 MB（服务端自带）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>最大内存</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>JVM 参数</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>保存启动设置</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -40310,14 +40586,6 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>服务端设置</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>使用原生命令行窗口</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -40617,6 +40885,22 @@ Minecraft %2 / %3
     </context>
     <context>
         <name>SkinApi</name>
+        <message>
+            <source>无法识别玩家 UUID，未缓存披风列表</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建目录 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法写入 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>写入 %1 失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>%1：%2</source>
             <translation type="unfinished"></translation>
@@ -41728,6 +42012,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>加宽窗口后方可展开</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新版本 %1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -43282,6 +43570,14 @@ Minecraft %2 / %3
     </context>
     <context>
         <name>UpgradeModPreflight</name>
+        <message>
+            <source>「%1」按依赖闭包改用发行版 %2（预览时是 %3）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」按「%2」的精确前置要求改用发行版 %3（预览时是 %4）。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>模组方案的必要前置无法解析，且未能定位到具体模组。</source>
             <translation type="unfinished"></translation>
@@ -45547,193 +45843,4 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
     </context>
-    <context>
-        <name>CompanionCopy</name>
-        <message>
-            <source>「%1」不可读取、包含链接或在复制时发生变化。请关闭游戏或服务端后重试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>原实例目录不可用或指向链接。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组目录指向链接，无法安全复制。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组目录不可读，请检查访问权限。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>原实例目录已变化，请重新选择。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法在游戏目录中创建临时目录。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已取消创建副本。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>副本名称已被占用，或无法创建目标目录。请换一个名称。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法标记新建目录，已取消创建副本。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>目标已变化，未写入副本内容。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>目标目录「%1」已有内容，未覆盖任何文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法将「%1」放入新副本。原实例未改动。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>临时目录已变化，未写入副本内容。</source>
-            <translation type="unfinished"></translation>
-        </message>
-    </context>
-    <context>
-        <name>CompanionDialog</name>
-        <message>
-            <source>生成配套服务端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>生成配套客户端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>原实例「%1」会保留。新副本使用 Minecraft %2 · %3 %4。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source> 服务端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source> 客户端</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>副本名称</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>不复制存档</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>存档</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>复制常用模组配置（跳过疑似含凭据的文件）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在识别模组和存档…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组文件</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>建议</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>判断依据</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>只看待确认项</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已禁用和仅适用于另一端的模组会跳过。待确认项默认不复制，请核对模组依赖。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>创建副本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>跳过</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>待确认</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>复制</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法获取安装器版本，请检查网络后重试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>共 %1 个模组，已选 %2 个，待确认 %3 个</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在获取安装器版本…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已有同名目录，请更换副本名称。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>游戏目录已切换，请重新打开此窗口。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在复制并校验所选文件…</source>
-            <translation type="unfinished"></translation>
-        </message>
-    </context>
-    <context>
-        <name>CompanionMods</name>
-        <message>
-            <source>运行端声明互相矛盾，请确认。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>声明不支持服务端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>声明不支持客户端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>声明支持服务端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>声明支持客户端。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未找到明确的运行端声明，请确认。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>读取模组文件失败，请检查文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-    </context>
-</TS>
+    </TS>

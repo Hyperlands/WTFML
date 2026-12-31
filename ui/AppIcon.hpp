@@ -4,7 +4,7 @@
  *
  * 三处图标不是同一份来源，改的时候别只改一处：
  *   * **exe 文件本身**（资源管理器、固定到任务栏）用 `assets/app/wtfml.ico`，
- *     由 `res/wtfml.rc` 编成资源、ID 1；
+ *     由 `res/wtfml.rc` 编成资源、资源名 `IDI_ICON1`；
  *   * **运行中的窗口**（主窗口、各独立窗口、任务栏、Alt+Tab）用 qrc 里那四张 PNG，
  *     `QApplication::setWindowIcon()` 一次铺给所有顶层窗口；
  *   * 自绘标题栏 `ui/TitleBar` 不挂窗口图标；导航轨左上角的品牌标画的是 `wtfml-24.svg`

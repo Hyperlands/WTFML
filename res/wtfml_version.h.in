@@ -1,0 +1,17 @@
+// 版本资源用的宏。这份模板由 CMakeLists.txt 的 configure_file 生成到**构建目录**
+// （`wtfml_version.h`，不进源码树），只有 res/wtfml.rc 会 #include 它（#540）。
+//
+// 版本号仍然只有 CMakeLists.txt 第 2 行 `project(... VERSION ...)` 一个出处，
+// 别在这里或 .rc 里写第二份字面量。
+#pragma once
+
+#define WTFML_RC_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define WTFML_RC_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define WTFML_RC_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define WTFML_RC_VERSION_TWEAK 0
+
+// VERSIONINFO 的 FILEVERSION / PRODUCTVERSION 要逗号分隔的四段数字。
+#define WTFML_RC_VERSION_NUMERIC WTFML_RC_VERSION_MAJOR,WTFML_RC_VERSION_MINOR,WTFML_RC_VERSION_PATCH,WTFML_RC_VERSION_TWEAK
+
+// 字符串形式，三段，和「设置 → 关于」显示的一致。
+#define WTFML_RC_VERSION_STRING "@PROJECT_VERSION@"

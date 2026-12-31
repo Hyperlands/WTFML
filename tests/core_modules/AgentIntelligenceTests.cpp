@@ -980,5 +980,25 @@ void runAgentIntelligenceTests() {
                       QStringLiteral("2026-01-02T03:04:05Z"),
               "A5：版本行瘦身（只留六格、游戏版本前 3 个、主文件 sha1）",
               fatKeys.join(QLatin1Char(',')));
+
+        QJsonObject pinnedEntry = fat;
+        pinnedEntry.insert(QStringLiteral("dependencies"),
+                           QJsonArray{QJsonObject{{QStringLiteral("projectId"), QStringLiteral("AANobbMI")},
+                                                  {QStringLiteral("versionId"), QStringLiteral("xJZxADzI")},
+                                                  {QStringLiteral("dependencyType"), QStringLiteral("required")}},
+                                      QJsonObject{{QStringLiteral("projectId"), QStringLiteral("dep-no-pin")},
+                                                  {QStringLiteral("dependencyType"), QStringLiteral("required")}}});
+        const QJsonObject pinnedPage = AgentModToolEngine::pageVersions(
+            QJsonArray{pinnedEntry}, QString(), QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+            10, QString(), &total, true);
+        const QJsonObject pinnedRow =
+            pinnedPage.value(QStringLiteral("versions")).toArray().at(0).toObject();
+        check(pinnedRow.value(QStringLiteral("requiredDependencies")).toArray().size() == 2 &&
+                  pinnedRow.value(QStringLiteral("pinnedDependencies")).toObject().value(
+                      QStringLiteral("AANobbMI")).toString() == QStringLiteral("xJZxADzI") &&
+                  !pinnedRow.value(QStringLiteral("pinnedDependencies")).toObject().contains(
+                      QStringLiteral("dep-no-pin")),
+              "A5：includeDependencies=true 时透出带精确 versionId 的 pinnedDependencies",
+              QString::fromUtf8(QJsonDocument(pinnedRow).toJson(QJsonDocument::Compact)));
     }
 }

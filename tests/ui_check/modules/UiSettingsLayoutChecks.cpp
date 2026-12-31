@@ -1,5 +1,7 @@
 #include "Support.hpp"
 #include "MainWindowPageLayout.hpp"
+#include <QInputDevice>
+#include <QPointingDevice>
 int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
 
     {
@@ -37,6 +39,29 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                       .arg(categoryStack->count())
                       .arg(categoryKeys.size()));
             int pagesOk = 0;
+            // 页签条不认滚轮：以前（自绘 QWidget）没有滚轮行为，换成基类那一套之后也得没有 ——
+            // 滚一下不许切页，不然在设置页里滚轮找东西会被顶上那排页签吃掉。
+            // 事件用「一格一格跳」的滚轮设备造（没有像素精度那一档）：基类 QTabBar 对它就是切页，
+            // 所以这一条真能钉住「不许切」。
+            {
+                const int before = settingsTabs->currentIndex();
+                const QPoint at = settingsTabs->tabRect(qMin(1, settingsTabs->count() - 1)).center();
+                QPointingDevice wheelDevice(QStringLiteral("wtfml-wheel-probe"), 1, QInputDevice::DeviceType::Mouse,
+                                            QPointingDevice::PointerType::Generic,
+                                            QInputDevice::Capability::Scroll, 1, 3);
+                bool unchanged = true;
+                for (const int angle : {-120, 120}) {
+                    QWheelEvent wheel(QPointF(at), QPointF(settingsTabs->mapToGlobal(at)), QPoint(),
+                                      QPoint(0, angle), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false,
+                                      Qt::MouseEventNotSynthesized, &wheelDevice);
+                    QApplication::sendEvent(settingsTabs, &wheel);
+                    QApplication::processEvents();
+                    unchanged = unchanged && settingsTabs->currentIndex() == before;  // 每一下都看：正反各滚一格
+                }
+                check(unchanged,
+                      "★★ 设置页页签条：滚轮在上面滚不切页（滚轮归页面，不归页签）",
+                      QStringLiteral("滚之前 %1，滚之后 %2").arg(before).arg(settingsTabs->currentIndex()));
+            }
             QStringList emptyPages;
             int formWidthOk = 0;
             for (int i = 0; i < categoryStack->count() && i < categoryKeys.size(); ++i) {

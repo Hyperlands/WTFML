@@ -10,6 +10,7 @@
 
 #include <QPointer>
 #include <QString>
+#include <QTabBar>
 #include <QWidget>
 
 #include <functional>
@@ -22,6 +23,7 @@ class QHBoxLayout;
 class QPropertyAnimation;
 class QVariantAnimation;
 class QTimer;
+class QWheelEvent;
 
 namespace SettingsParts {
 
@@ -106,36 +108,32 @@ private:
 };
 
 /// 分段页签：选中淡底滑块 200ms 滑动，不画条。
-class SlidingTabs : public QWidget {
+///
+/// 继承 `QTabBar` 是为了读屏软件和 UI 自动化：页签名、选中状态、「按下」动作都由 Qt 自带那份
+/// `QAccessibleInterface` 给，外观、尺寸、滑块、焦点框仍全由这里自己画。基类 `tabRect()` 不是
+/// 虚函数，它返回的是**点击区**（整条拼满的一格格）；画出来的胶囊另用 `capsuleRect()`。
+class SlidingTabs : public QTabBar {
     Q_OBJECT
 public:
     explicit SlidingTabs(QWidget *parent = nullptr);
-    int addTab(const QString &text);
-    int count() const { return m_texts.size(); }
-    int currentIndex() const { return m_current; }
-    void setCurrentIndex(int index);
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return sizeHint(); }
-    /// 第 i 个页签的矩形（测试与滑块用）。
-    QRect tabRect(int index) const;
+    /// 第 i 个页签画出来的胶囊矩形（绘制与滑块用）；没有这个页签时空矩形。
+    QRect capsuleRect(int index) const;
     /// 滑块当前矩形（动画中是中间值）。
     QRectF indicatorRect() const { return m_indicator; }
 
-signals:
-    void currentChanged(int index);
-
 protected:
+    QSize tabSizeHint(int index) const override;
     void paintEvent(QPaintEvent *event) override;
-    void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void leaveEvent(QEvent *event) override;
-    void keyPressEvent(QKeyEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void tabInserted(int index) override;
+    bool event(QEvent *event) override;
 
 private:
-    int indexAt(const QPoint &pos) const;
-    QStringList m_texts;
-    int m_current = 0;
     int m_hover = -1;
     QRectF m_indicator;
     QVariantAnimation *m_anim = nullptr;

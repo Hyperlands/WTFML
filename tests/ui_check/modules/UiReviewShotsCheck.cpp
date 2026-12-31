@@ -164,6 +164,9 @@ struct ShotOptions {
     /// `--site`：步骤 174（官网「功能详解」页候选截图），1120×760、默认暮色雪山，
     /// 一次跑完整张清单；文件名就按官网那一列（look-home-<主题> / install-* / inst-* / …）。
     bool site = false;
+    /// `--update-hint`：官网那套主页演示数据上露出「新版本」提示：三主题整页 + 右上角平时 / 悬停。
+    /// 文件名 <主题>-<语言>-<宽>-page / -normal / -hover。
+    bool updateHint = false;
 };
 
 /// 截图进程用的字体：系统那份雅黑 + 系统那份等宽。
@@ -2863,6 +2866,32 @@ int runSite(QApplication &app, const ShotOptions &options) {
     const QString skyblockName = siteDemoInstanceName(4);
     ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
     fillSiteHome(ui);
+    if (options.updateHint) {
+        TitleBarButton *hint = ui.titleBar()->updateHint();
+        const auto wait = [&app](int ms) {
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < ms) app.processEvents(QEventLoop::AllEvents, 10);
+        };
+        for (const QString &id : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")}) {
+            applyTheme(id);
+            ui.setLauncherUpdateStatus({UpdateState::Failed, UpdateProblem::Network, QStringLiteral("0.8.2"), QStringLiteral("v0.8.2")});
+            wait(400);
+            const QString name = QStringLiteral("%1-%2-%3-").arg(id, isEnglishDemo() ? QStringLiteral("en") : QStringLiteral("zh"))
+                                     .arg(window.width());
+            shot(name + QStringLiteral("page"));
+            for (const bool hover : {false, true}) {
+                QHoverEvent event(hover ? QEvent::HoverEnter : QEvent::HoverLeave, QPointF(5, 5), QPointF(5, 5), QPointF(-1, -1));
+                QApplication::sendEvent(hint, &event);
+                wait(250);
+                const QPixmap corner = window.grab(QRect(window.width() - 450, 0, 450, 125));
+                if (corner.save(QDir(options.out).filePath(name + (hover ? QStringLiteral("hover.png") : QStringLiteral("normal.png"))))) ++saved;
+            }
+            QHoverEvent leave(QEvent::HoverLeave, QPointF(-1, -1), QPointF(-1, -1), QPointF(5, 5));
+            QApplication::sendEvent(hint, &leave);
+        }
+        return saved == 9 ? 0 : 1;
+    }
     for (const QString &id : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")}) {
         applyTheme(id);
         shot(QStringLiteral("look-home-") + id);
@@ -4360,6 +4389,9 @@ int UiReviewShotsCheck(QApplication &app) {
         } else if (arg == QLatin1String("--site")) {
             options.site = true;
             options.extended = true;
+        } else if (arg == QLatin1String("--update-hint")) {
+            options.site = true;
+            options.updateHint = true;
         } else if (arg == QLatin1String("--first-disable")) {
             options.firstDisable = true;
         } else if (arg == QLatin1String("--agent-polish")) {

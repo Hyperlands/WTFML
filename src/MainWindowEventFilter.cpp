@@ -49,6 +49,7 @@
 #include <QTreeWidget>
 
 #include <limits>
+#include <utility>
 
 namespace {
 
@@ -72,7 +73,11 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
     // 显示 / 还原完成后复查一次窗口是否落在屏幕外：最小化/DPI 变化/显示器断开后
     // 平台层可能把几何留成离屏坐标，回到普通状态时把它拉回当前屏。
     if (watched == this && (event->type() == QEvent::Show || event->type() == QEvent::WindowStateChange)) {
-        QTimer::singleShot(0, this, [this] { ensureMainWindowOnScreen(); });
+        QTimer::singleShot(0, this, [this] {
+            ensureMainWindowOnScreen();
+            if (isVisible() && !m_pendingUpdateNotice.isEmpty())
+                showStartNotice(std::exchange(m_pendingUpdateNotice, {}));
+        });
     }
     // ---------- 主页回车 = 点「启动游戏」 ----------
     // 判据全部在 `handleHomeEnter()` 里（主页是否露着、有没有浮层、焦点在谁身上）。
