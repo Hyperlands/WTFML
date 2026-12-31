@@ -309,6 +309,8 @@ set(HEADER_FILES
     ui/AgentSecretEdit.hpp
     ui/InputSizing.hpp
     ui/AgentSettingsPage.hpp
+    ui/AgentWebSearchPage.hpp
+    ui/AgentNoteLabel.hpp
     ui/AgentProviderCatalog.hpp
     ui/AgentToolCard.hpp
     ui/AgentPanelPaint.hpp
@@ -972,6 +974,7 @@ set(SOURCE_FILES
     ui/AgentPageBuild.cpp
     ui/AgentSecretEdit.cpp
     ui/AgentSettingsPage.cpp
+    ui/AgentWebSearchPage.cpp
     ui/AgentProviderCatalog.cpp
     ui/AgentToolCard.cpp
     ui/AgentApprovalCard.cpp

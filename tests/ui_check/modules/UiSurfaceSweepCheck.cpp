@@ -29,6 +29,7 @@
 #include "AgentMcpPage.hpp"
 #include "AgentPage.hpp"
 #include "AgentSettingsPage.hpp"
+#include "AgentWebSearchPage.hpp"
 #include "ChromeDialog.hpp"
 #include "ConfigFileEditorPage.hpp"
 #include "GlassPopover.hpp"
@@ -810,6 +811,30 @@ int UiSurfaceSweepCheck(QApplication &app) {
                       QStringLiteral("主窗口 → 智能体 → 右上「设置」"),
                       QStringLiteral("ui/AgentSettingsPage.cpp"), QStringLiteral("input-widths / ui-review-shots"),
                       &page, QStringLiteral("API 与模型设置"));
+    }
+    {
+        AgentSettingsPage page;
+        const auto service = [](const char *id, const char *name, bool required, bool ready) {
+            AgentView::WebSearchService one;
+            one.id = QString::fromLatin1(id);
+            one.name = QString::fromLatin1(name);
+            one.keyUrl = QStringLiteral("https://example.com/keys");
+            one.required = required;
+            one.ready = ready;
+            return one;
+        };
+        QList<AgentView::WebSearchService> services{service("exa", "Exa", false, false), service("brave", "Brave Search", true, true),
+                                                    service("tavily", "Tavily", true, false), service("searxng", "SearXNG", true, false)};
+        services[1].failure = AgentView::WebSearchFailure::Limited;
+        services[3].keyUrl.clear();
+        AgentWebSearchPage *web = page.webSearchPage();
+        web->setServices(services, {QStringLiteral("brave"), QStringLiteral("exa")});
+        web->findChild<ClickableSettingsRow *>(QStringLiteral("agentWebRow_brave"))->clicked();
+        page.showWebSearch(true);
+        overlayDialog(QStringLiteral("agent-web-search"), QStringLiteral("搜索服务"),
+                      QStringLiteral("主窗口 → 智能体 → 右上「设置」→「搜索服务」"),
+                      QStringLiteral("ui/AgentWebSearchPage.cpp"), QStringLiteral("ui-agent"), &page,
+                      QStringLiteral("搜索服务"));
     }
     {
         MultiplayerSettingsPage page;

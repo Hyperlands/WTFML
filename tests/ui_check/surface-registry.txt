@@ -40,6 +40,7 @@ new-server | NewServerPage | 新建服务端
 server-settings | ServerSettingsPage | 服务端设置
 server-console | ServerConsolePage | 服务端控制台
 agent-settings | AgentSettingsPage | API 与模型设置
+agent-web-search | AgentWebSearchPage | 搜索服务（智能体设置里的第二层）
 agent-mcp | AgentMcpPage | MCP 服务器
 agent-mcp-edit | ChromeDialog#agentMcpEditDialog | MCP 服务器·编辑
 preset-editor | PresetEditorPage | 预设编辑器

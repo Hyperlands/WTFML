@@ -97,10 +97,10 @@ public:
     McpManager *mcpManager() { return m_mcpManager; }
     /// 打开 MCP 服务器页（API 设置里的「MCP 服务器…」和测试入口都走它）。
     void openMcpSettings();
-    /// 设置页「搜索服务」的选项（界面不依赖 `src/`，由这里转成界面类型）。选中的那家用
-    /// `AgentSettings::setWebSearchProvider()` 存，密钥用 `AgentSecretStore` 按
-    /// `AgentSettings::webSearchSecretId()` 存。
-    static QList<AgentView::WebSearchService> webSearchServices();
+    /// 「搜索服务」页的各家（界面不依赖 `src/`，由这里转成界面类型），带上是否配好、最近一次失败。
+    QList<AgentView::WebSearchService> webSearchServices() const;
+    /// 在智能体设置页里进「搜索服务」；返回时回到设置页，没保存的改动还在。
+    void openWebSearchSettings();
     /// 主窗口建好的启动器能力宿主（不转移所有权）。没有宿主时启动器工具一律拒绝。
     void setLauncherHost(AgentLauncherHost *host);
     /// 主窗口建好的「启动游戏」宿主（不转移所有权）。没接上时 play.* 一律报错。
@@ -316,6 +316,11 @@ private:
     QString currentApiKey() const;
     void openSettings();
     void onSettingsSave();
+    /// 「搜索服务」页的改动当场存；没存成的原因写回那一行。
+    void onWebServicesChanged(const QStringList &serviceIds);
+    void onWebKeySubmitted(const QString &serviceId, const QString &key);
+    void onWebEndpointSubmitted(const QString &endpoint);
+    void refreshWebSearchSummary();
     void onSettingsTest();
     /// 「拉取模型列表」：拿当前填的地址与 key 走 `GET /models`，结果回填设置页的模型下拉。
     void onSettingsModelsRequested();

@@ -1,5 +1,5 @@
 #pragma once
-// 智能体联网界面的样张（--web-shots <底图目录>，#204）：设置页「联网」组、联网卡、带链接的回答、两种联网确认卡、
+// 智能体联网界面的样张（--web-shots <底图目录>，#204）：设置页「联网」组、「搜索服务」页、联网卡、带链接的回答、两种联网确认卡、
 // HUD 与游戏里小方旁的联网状态。卡片与确认卡走产品代码算出来，只有会话内容是演示数据；不发请求、不动桌面。
 // 离屏出（QT_QPA_PLATFORM=offscreen）。开发工具，不进启动器。
 #include "DesktopAgentShots.hpp"
@@ -7,7 +7,10 @@
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "controllers/AgentWebCard.hpp"
 
-#include <QComboBox>
+#include "AgentWebSearchPage.hpp"
+#include "ToggleSwitch.hpp"
+
+#include <QScrollBar>
 
 namespace WebShots {
 
@@ -65,10 +68,40 @@ inline AgentView::Message bubble(const char *id, bool user, const QString &conte
     return m;
 }
 
+/// 设置页「联网」组与「搜索服务」页。清单与失败状态是演示数据，不写密钥。
+template <typename Save, typename Named>
+void searchServices(MainWindow &w, AgentSettingsPage *page, const Save &save, const Named &named) {
+    auto *configure = page->findChild<QPushButton *>(QStringLiteral("agentWebServicesButton"));
+    const QStringList stored = AgentSettings::webSearchServices();
+    page->findChild<QScrollArea *>()->ensureWidgetVisible(configure, 0, 300);
+    save(named("1a-设置-联网组"));
+    configure->click();
+    auto *web = page->webSearchPage();
+    save(named("1b-搜索服务-默认"));
+    QList<AgentView::WebSearchService> services = w.agentController()->webSearchServices();
+    for (AgentView::WebSearchService &service : services) {
+        if (service.id == QLatin1String("tavily") || service.id == QLatin1String("brave")) service.ready = true;
+        if (service.id == QLatin1String("brave")) service.failure = AgentView::WebSearchFailure::Limited;
+    }
+    web->setServices(services, {QStringLiteral("tavily"), QStringLiteral("brave"), QStringLiteral("exa"),
+                                QStringLiteral("parallel")});
+    save(named("1c-搜索服务-四家一家失败"));
+    web->findChild<ToggleSwitch *>(QStringLiteral("agentWebToggle_firecrawl"))->click();
+    save(named("1d-搜索服务-展开填密钥"));
+    const QSize size = w.size();
+    w.resize(w.minimumSize());
+    pause(300);
+    web->findChild<QScrollArea *>()->verticalScrollBar()->setValue(0);
+    save(named("1e-搜索服务-窄窗口"));
+    w.resize(size);
+    AgentSettings::setWebSearchServices(stored);
+}
+
 inline void run(QApplication &app, MainWindow &w, const QString &backgrounds, const QString &out) {
     QDir().mkpath(out);
     w.showNormal();
     w.resize(1280, 860);
+    app.setProperty("wtfml.testAgentDisableCredentialManager", true);  // 不看本机存着的密钥
     AgentShots::prepareController(w, false);
     const auto save = [&](const QString &name) {
         pause(500);
@@ -84,26 +117,7 @@ inline void run(QApplication &app, MainWindow &w, const QString &backgrounds, co
         w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
         w.agentController()->openSettingsFromHud();
         pause(500);
-        if (auto *page = w.findChild<AgentSettingsPage *>()) {
-            auto *service = page->findChild<QComboBox *>(QStringLiteral("agentWebServiceCombo"));
-            auto *scroll = page->findChild<QScrollArea *>();
-            const auto show = [&](const char *id) {
-                service->setCurrentIndex(service->findData(QString::fromLatin1(id)));
-                pause(200);
-                scroll->ensureWidgetVisible(service, 0, 300);
-            };
-            show("auto");
-            save(named("1a-设置-自动"));
-            show("tavily");
-            save(named("1b-设置-要密钥的服务"));
-            show("exa");
-            save(named("1c-设置-Exa"));
-            show("searxng");
-            save(named("1d-设置-SearXNG"));
-            show("tavily");
-            page->findChild<QPushButton *>(QStringLiteral("agentSaveButton"))->click();
-            save(named("1e-设置-没填密钥就保存"));
-        }
+        if (auto *page = w.findChild<AgentSettingsPage *>()) searchServices(w, page, save, named);
         w.ui()->overlay()->evict();
         pause(200);
         // ---- 智能体页 ----
