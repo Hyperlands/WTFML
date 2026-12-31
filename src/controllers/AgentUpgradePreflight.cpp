@@ -92,6 +92,10 @@ QJsonObject rowJson(const Presets::ModInstallRow &row, const QString &status,
         object.insert(QStringLiteral("pinnedVersionId"), row.pinnedVersionId);
         object.insert(QStringLiteral("pinnedBy"), QJsonArray::fromStringList(row.pinSources));
     }
+    if (!row.details.isEmpty()) {
+        object.insert(QStringLiteral("details"),
+                      QJsonArray::fromStringList(row.details.mid(0, 8)));
+    }
     return object;
 }
 
