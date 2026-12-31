@@ -209,6 +209,79 @@ int UiAccessibilityChecks(QMainWindow &window) {
             dialog.hide();
             QApplication::processEvents();
         }
+
+        // ---- g) 设置页顶上那排页签：读屏软件和 UI 自动化读得到每一个页签，也点得动 ----
+        // 判据就是 `QAccessible::queryAccessibleInterface()`：读屏软件（NVDA / 讲述人）和
+        // Windows UI 自动化拿到的都是这一份 —— 页签条是一张 PageTabList，每个页签是 PageTab，
+        // 名字是页签上那几个字，当前那一个带选中状态，「按下」就切到那一页。
+        // 不开 `QAccessible::setActive(true)`：offscreen 下 A11y 恒开，开了会把验证进程带进
+        // 已知的析构崩溃（docs/dev/TESTING.md「历史崩溃复核」）。
+        {
+            QTabWidget *tabWidget = window.findChild<QTabWidget *>(QStringLiteral("mainTabWidget"));
+            QWidget *settingsPage = tabWidget != nullptr
+                                        ? tabWidget->widget(MainWindowUI::settingsTabIndex())
+                                        : nullptr;
+            auto *settingsTabs =
+                settingsPage != nullptr
+                    ? settingsPage->findChild<SettingsParts::SlidingTabs *>(MainWindowUI::settingsTabsName())
+                    : nullptr;
+            check(settingsTabs != nullptr, "U39g 设置页顶上那排页签找得到",
+                  settingsPage != nullptr ? settingsPage->objectName() : QStringLiteral("<无设置页>"));
+            if (settingsTabs != nullptr && tabWidget != nullptr) {
+                const int oldTab = tabWidget->currentIndex();
+                const int oldCategory = settingsTabs->currentIndex();
+                const QStringList texts = MainWindowUI::settingsCategoryTexts();
+                QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(settingsTabs);
+                check(iface != nullptr && iface->isValid() && iface->role() == QAccessible::PageTabList,
+                      "★★ U39g 页签条问得到无障碍接口，角色是 PageTabList（读屏软件看到的是一排页签）",
+                      iface != nullptr ? QStringLiteral("role=%1").arg(int(iface->role()))
+                                       : QStringLiteral("没有接口"));
+                // 按 role 挑页签：基类那张表里除了页签还挂着两个滚轮按钮的格子。
+                QStringList names;
+                QList<QAccessibleInterface *> items;
+                if (iface != nullptr) {
+                    for (int i = 0; i < iface->childCount(); ++i) {
+                        QAccessibleInterface *child = iface->child(i);
+                        if (child == nullptr || child->role() != QAccessible::PageTab) continue;
+                        items.append(child);
+                        names.append(child->text(QAccessible::Name));
+                    }
+                }
+                check(names == texts,
+                      "★★ U39g 每个页签的名字就是页签上那几个字（游戏 / 个性化 / 下载 / 关于）",
+                      names.join(u'/'));
+                bool selectedOk = items.size() == texts.size() && !items.isEmpty();
+                for (int i = 0; selectedOk && i < items.size(); ++i) {
+                    selectedOk = items.at(i)->state().selected == (i == settingsTabs->currentIndex());
+                }
+                check(selectedOk, "★★ U39g 当前那一页签带选中状态，别的不带（读屏软件念得出「已选中」）",
+                      QStringLiteral("当前第 %1 个").arg(settingsTabs->currentIndex()));
+                const int aboutIndex = texts.indexOf(QStringLiteral("关于"));
+                if (selectedOk && aboutIndex >= 0 && aboutIndex < items.size()) {
+                    QAccessibleActionInterface *action = items.at(aboutIndex)->actionInterface();
+                    check(action != nullptr &&
+                              action->actionNames().contains(QAccessibleActionInterface::pressAction()),
+                          "★★ U39g 页签带「按下」动作（读屏软件 / UI 自动化点得动它）",
+                          action != nullptr ? action->actionNames().join(u',') : QStringLiteral("没有动作接口"));
+                    if (action != nullptr) action->doAction(QAccessibleActionInterface::pressAction());
+                    QApplication::processEvents();
+                    auto *stack = settingsPage->findChild<QStackedWidget *>(
+                        MainWindowUI::settingsCategoryStackName());
+                    check(settingsTabs->currentIndex() == aboutIndex && stack != nullptr &&
+                              stack->currentWidget() != nullptr &&
+                              stack->currentWidget()->objectName() ==
+                                  MainWindowUI::settingsPanelName(QStringLiteral("about")),
+                          "★★ U39g 对「关于」执行「按下」后切到「关于」那一页（页签和堆叠页一起切）",
+                          QStringLiteral("页签 %1 / 堆叠页 %2")
+                              .arg(settingsTabs->currentIndex())
+                              .arg(stack != nullptr ? stack->currentIndex() : -1));
+                }
+                // 摆回原样，别让后面的断言踩着这一页。
+                settingsTabs->setCurrentIndex(oldCategory);
+                tabWidget->setCurrentIndex(oldTab);
+                QApplication::processEvents();
+            }
+        }
     }
 
     // ------------------------------------------------------------------

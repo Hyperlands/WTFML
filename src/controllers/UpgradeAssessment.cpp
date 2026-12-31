@@ -738,7 +738,7 @@ QString localState(const Mod &mod, const QString &game, const QString &loader,
 
 QList<Presets::ModReference> UpgradeAssessment::replacementReferences(
     const QStringList &files, const QVariantMap &info, QHash<QString, QVariantMap> *selectedByProject,
-    QString *badFile) {
+    QString *badFile, bool honorPlanLocks) {
     QList<Presets::ModReference> references;
     for (const QString &file : files) {
         const QVariantMap one = info.value(file).toMap();
@@ -753,8 +753,9 @@ QList<Presets::ModReference> UpgradeAssessment::replacementReferences(
         reference.projectId = one.value(QStringLiteral("projectId")).toString();
         reference.name = one.value(QStringLiteral("title")).toString();
         reference.required = true;
-        if (one.value(QStringLiteral("lockVersion")).toBool())
-            reference.versionId = one.value(QStringLiteral("versionId")).toString();
+        const bool lock = one.value(QStringLiteral("lockVersion")).toBool()
+            && (honorPlanLocks || !one.value(QStringLiteral("planResolved")).toBool());
+        if (lock) reference.versionId = one.value(QStringLiteral("versionId")).toString();
         if (one.value(QStringLiteral("oldFile")).toString().isEmpty()) references.prepend(reference);
         else references.append(reference);
         if (selectedByProject != nullptr) selectedByProject->insert(projectKey, one);
@@ -781,6 +782,39 @@ void UpgradeAssessment::applyResolvedVersions(InstanceSettingsDialog *dialog,
     // 预检每次重跑都会走到这里：内容没变就不重画（重画会重建整张模组表）。
     if (dialog->property("upgradeResolvedVersions").toMap() == byProject) return;
     dialog->setProperty("upgradeResolvedVersions", byProject);
+    // 同步更新 upgradeModReplacements，避免 QueuedConnection 重画落地前读到旧预览版本。
+    QVariantMap replacements = dialog->property("upgradeModReplacements").toMap();
+    bool replacementsChanged = false;
+    for (auto it = replacements.begin(); it != replacements.end(); ++it) {
+        QVariantMap one = it.value().toMap();
+        const bool manualLock = one.value(QStringLiteral("lockVersion")).toBool()
+            && !one.value(QStringLiteral("planResolved")).toBool();
+        if (manualLock) continue;
+        const QString projectKey = one.value(QStringLiteral("projectKey")).toString();
+        if (byProject.contains(projectKey)) {
+            const QVariantMap resolvedOne = byProject.value(projectKey).toMap();
+            one.insert(QStringLiteral("versionId"), resolvedOne.value(QStringLiteral("versionId")));
+            one.insert(QStringLiteral("versionNumber"), resolvedOne.value(QStringLiteral("versionNumber")));
+            one.insert(QStringLiteral("fileName"), resolvedOne.value(QStringLiteral("fileName")));
+            one.insert(QStringLiteral("sha1"), resolvedOne.value(QStringLiteral("sha1")));
+            one.insert(QStringLiteral("size"), resolvedOne.value(QStringLiteral("size")));
+            one.insert(QStringLiteral("url"), resolvedOne.value(QStringLiteral("url")));
+            one.insert(QStringLiteral("pinSources"), resolvedOne.value(QStringLiteral("pinSources")));
+            one.insert(QStringLiteral("lockVersion"), true);
+            one.insert(QStringLiteral("planResolved"), true);
+            if (it.value().toMap() != one) {
+                it.value() = one;
+                replacementsChanged = true;
+            }
+        } else if (one.value(QStringLiteral("planResolved")).toBool()) {
+            one.remove(QStringLiteral("lockVersion"));
+            one.remove(QStringLiteral("planResolved"));
+            one.remove(QStringLiteral("pinSources"));
+            it.value() = one;
+            replacementsChanged = true;
+        }
+    }
+    if (replacementsChanged) dialog->setProperty("upgradeModReplacements", replacements);
     // 空键 = 「不是某一行的选择变了，是整张预览要重画」（接在 attach() 里那个连接上）。
     emit dialog->upgradeModChoiceChanged(QString());
 }
