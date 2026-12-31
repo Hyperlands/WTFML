@@ -10,11 +10,16 @@
 #include "MainWindowUI.hpp"
 #include "NewServerPage.hpp"
 #include "PresetManagePage.hpp"
+#include "Theme.hpp"
 #include "ResourceDetailPage.hpp"
 #include "support/RegionScope.hpp"
 #include "VersionTreeDelegate.hpp"
 
+#include <QAccessible>
 #include <QComboBox>
+#include <QDir>
+#include <QFontDatabase>
+#include <QKeyEvent>
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
@@ -624,9 +629,103 @@ void upgradeLoaderChecks() {
           "UG13 纯原版时加载器版本框收起且不可点");
 }
 
+/// 实例升级页的加载器版本一行：取失败后只用键盘重试（#539）。
+/// WTFML_KEYBOARD_SHOTS=<目录> 时另存静止与焦点两张图。
+void keyboardRetryChecks(QApplication &app) {
+    const int fontId = QFontDatabase::addApplicationFont(
+        QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/msyh.ttc")));
+    const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
+    if (!families.isEmpty()) app.setFont(QFont(families.first(), 9));
+    app.setStyle(Theme::createStyle());
+    Theme::setSpec(Theme::defaultSpec());
+    Theme::apply(app);
+    Anim::setEnabled(false);
+    const QString shots = qEnvironmentVariable("WTFML_KEYBOARD_SHOTS");
+
+    InstanceUpgradePage page;
+    page.resize(720, 540);
+    page.setLoaderOptions({{QString(), QStringLiteral("Vanilla")},
+                           {QStringLiteral("fabric"), QStringLiteral("Fabric")}}, {});
+    UpgradePageState::State state;
+    state.target.loaderKey = QStringLiteral("fabric");
+    page.setState(state);
+    auto *box = page.findChild<QComboBox *>(InstanceUpgradePage::targetLoaderVersionName());
+    check(box != nullptr, "KB1 找得到加载器版本框");
+    if (!box) return;
+    QWidget *row = box->parentWidget();
+    page.show();
+    page.activateWindow();
+    QApplication::processEvents();
+
+    int retries = 0;
+    std::function<void()> retry;
+    const auto fail = [&] {
+        page.showLoaderVersionError(QStringLiteral("network fixture"), retry);
+        QApplication::processEvents();
+    };
+    retry = [&] {
+        ++retries;
+        page.showLoaderVersionLoading();
+    };
+    fail();
+    if (!shots.isEmpty()) {
+        QDir().mkpath(shots);
+        page.grab().save(QDir(shots).filePath(QStringLiteral("rest-loader-retry.png")));
+    }
+
+    const QString reason = MainWindowUI::loaderVersionFailedText();
+    const auto key = [](Qt::Key code, const QString &text = {}) {
+        QPointer<QWidget> target = QApplication::focusWidget();
+        if (!target) target = QApplication::activeWindow();
+        if (!target) return;
+        QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier, text);
+        QApplication::sendEvent(target, &press);
+        if (target) {
+            QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier, text);
+            QApplication::sendEvent(target, &release);
+        }
+        QApplication::processEvents();
+    };
+    const auto tabToRetry = [&] {
+        for (int i = 0; i < 40; ++i) {
+            key(Qt::Key_Tab);
+            QWidget *focus = QApplication::focusWidget();
+            if (focus && focus->accessibleName().contains(reason) &&
+                focus->accessibleName().contains(QStringLiteral("重试")))
+                return true;
+        }
+        return false;
+    };
+    const bool reached = tabToRetry();
+    check(reached, "★ KB2 单行「重试」能用 Tab 到达，可访问名称带失败原因和「重试」");
+    if (!reached) return;
+    const QPointer<QWidget> button = QApplication::focusWidget();
+    QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(button);
+    check(iface && iface->role() == QAccessible::Button && iface->text(QAccessible::Name) == button->accessibleName(),
+          "KB3 读屏软件看到的是一颗按钮");
+    if (!shots.isEmpty()) page.grab().save(QDir(shots).filePath(QStringLiteral("loader-retry-focus.png")));
+    check(button->property("wtfmlKeyboardFocus").toBool() && button->geometry() == LoadingState::inlineRetryRect(row),
+          "KB4 焦点框画在「重试」那一格上");
+    key(Qt::Key_Return, QStringLiteral("\r"));
+    check(retries == 1 && LoadingState::overlay(row) &&
+              LoadingState::overlay(row)->property("state").toString() == QStringLiteral("loading"),
+          "★ KB5 回车触发重试", QString::number(retries));
+    check(button.isNull() || !button->isVisible(), "KB6 重新加载时「重试」收起");
+    fail();
+    check(tabToRetry(), "KB7 再次失败后仍能 Tab 到");
+    key(Qt::Key_Space, QStringLiteral(" "));
+    check(retries == 2, "★ KB8 空格触发重试", QString::number(retries));
+    fail();
+    check(tabToRetry(), "KB9 第三次失败后仍能 Tab 到");
+    if (iface = QAccessible::queryAccessibleInterface(QApplication::focusWidget()); iface && iface->actionInterface())
+        iface->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+    wait(200);  // 读屏的「按下」走 animateClick，松开在 100ms 之后
+    check(retries == 3, "KB10 读屏软件的按下动作触发重试", QString::number(retries));
+}
+
 }  // namespace
 
-int UiLoadingStateChecks(QApplication &) {
+int UiLoadingStateChecks(QApplication &app) {
     Anim::setEnabled(true);
     blockChecks();
     inlineChecks();
@@ -634,6 +733,7 @@ int UiLoadingStateChecks(QApplication &) {
     pageChecks();
     upgradeLoaderChecks();
     rowStatusChecks();
+    keyboardRetryChecks(app);  // 放最后：它给整个进程装上主题
     Anim::setEnabled(false);
     return 0;
 }

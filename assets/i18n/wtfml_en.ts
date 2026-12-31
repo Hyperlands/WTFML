@@ -11820,6 +11820,195 @@ Pre-restore snapshot saved at:
         </message>
     </context>
     <context>
+        <name>CompanionCopy</name>
+        <message>
+            <source>「%1」不可读取、包含链接或在复制时发生变化。请关闭游戏或服务端后重试。</source>
+            <translation>"%1" is unreadable, contains a link or changed during copying. Close the game or stop the server and try again.</translation>
+        </message>
+        <message>
+            <source>原实例目录不可用或指向链接。</source>
+            <translation>The original instance folder is unavailable or is a link.</translation>
+        </message>
+        <message>
+            <source>模组目录指向链接，无法安全复制。</source>
+            <translation>The mods folder is a link and can't be copied safely.</translation>
+        </message>
+        <message>
+            <source>模组目录不可读，请检查访问权限。</source>
+            <translation>Can't read the mods folder. Check your access permissions.</translation>
+        </message>
+        <message>
+            <source>原实例目录已变化，请重新选择。</source>
+            <translation>The original instance folder changed. Select it again.</translation>
+        </message>
+        <message>
+            <source>无法在游戏目录中创建临时目录。</source>
+            <translation>Couldn't create a temporary folder in the game folder.</translation>
+        </message>
+        <message>
+            <source>已取消创建副本。</source>
+            <translation>Copy canceled.</translation>
+        </message>
+        <message>
+            <source>副本名称已被占用，或无法创建目标目录。请换一个名称。</source>
+            <translation>This copy name is taken or the target folder couldn't be created. Choose another name.</translation>
+        </message>
+        <message>
+            <source>无法标记新建目录，已取消创建副本。</source>
+            <translation>Couldn't mark the new folder. Copy canceled.</translation>
+        </message>
+        <message>
+            <source>目标已变化，未写入副本内容。</source>
+            <translation>The target changed. No files were written to the copy.</translation>
+        </message>
+        <message>
+            <source>目标目录「%1」已有内容，未覆盖任何文件。</source>
+            <translation>The target folder "%1" already contains files. Nothing was overwritten.</translation>
+        </message>
+        <message>
+            <source>无法将「%1」放入新副本。原实例未改动。</source>
+            <translation>Couldn't add "%1" to the new copy. The original instance is unchanged.</translation>
+        </message>
+        <message>
+            <source>临时目录已变化，未写入副本内容。</source>
+            <translation>The temporary folder changed. No files were written to the copy.</translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionDialog</name>
+        <message>
+            <source>生成配套服务端</source>
+            <translation>Create matching server</translation>
+        </message>
+        <message>
+            <source>生成配套客户端</source>
+            <translation>Create matching client</translation>
+        </message>
+        <message>
+            <source>原实例「%1」会保留。新副本使用 Minecraft %2 · %3 %4。</source>
+            <translation>The original instance "%1" will stay intact. The new copy will use Minecraft %2 · %3 %4.</translation>
+        </message>
+        <message>
+            <source> 服务端</source>
+            <translation> Server</translation>
+        </message>
+        <message>
+            <source> 客户端</source>
+            <translation> Client</translation>
+        </message>
+        <message>
+            <source>副本名称</source>
+            <translation>Copy name</translation>
+        </message>
+        <message>
+            <source>不复制存档</source>
+            <translation>Don't copy a world</translation>
+        </message>
+        <message>
+            <source>存档</source>
+            <translation>World</translation>
+        </message>
+        <message>
+            <source>复制常用模组配置（跳过疑似含凭据的文件）</source>
+            <translation>Copy common mod settings (skip files that may contain credentials)</translation>
+        </message>
+        <message>
+            <source>正在识别模组和存档…</source>
+            <translation>Scanning mods and worlds…</translation>
+        </message>
+        <message>
+            <source>模组文件</source>
+            <translation>Mod file</translation>
+        </message>
+        <message>
+            <source>建议</source>
+            <translation>Recommendation</translation>
+        </message>
+        <message>
+            <source>判断依据</source>
+            <translation>Reason</translation>
+        </message>
+        <message>
+            <source>只看待确认项</source>
+            <translation>Show only mods that need review</translation>
+        </message>
+        <message>
+            <source>已禁用和仅适用于另一端的模组会跳过。待确认项默认不复制，请核对模组依赖。</source>
+            <translation>Disabled mods and mods that only work on the other side are skipped. Mods that need review are unchecked by default. Check their dependencies before you continue.</translation>
+        </message>
+        <message>
+            <source>创建副本</source>
+            <translation>Create copy</translation>
+        </message>
+        <message>
+            <source>跳过</source>
+            <translation>Skip</translation>
+        </message>
+        <message>
+            <source>待确认</source>
+            <translation>Review</translation>
+        </message>
+        <message>
+            <source>复制</source>
+            <translation>Copy</translation>
+        </message>
+        <message>
+            <source>无法获取安装器版本，请检查网络后重试。</source>
+            <translation>Couldn't retrieve the installer version. Check your connection and try again.</translation>
+        </message>
+        <message>
+            <source>共 %1 个模组，已选 %2 个，待确认 %3 个</source>
+            <translation>%1 mods total, %2 selected, %3 to review</translation>
+        </message>
+        <message>
+            <source>正在获取安装器版本…</source>
+            <translation>Fetching installer version…</translation>
+        </message>
+        <message>
+            <source>已有同名目录，请更换副本名称。</source>
+            <translation>A folder with this name already exists. Choose a different name for the copy.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，请重新打开此窗口。</source>
+            <translation>The game folder changed. Reopen this window.</translation>
+        </message>
+        <message>
+            <source>正在复制并校验所选文件…</source>
+            <translation>Copying and verifying selected files…</translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionMods</name>
+        <message>
+            <source>运行端声明互相矛盾，请确认。</source>
+            <translation>Conflicting support information. Review this mod.</translation>
+        </message>
+        <message>
+            <source>声明不支持服务端。</source>
+            <translation>Server unsupported.</translation>
+        </message>
+        <message>
+            <source>声明不支持客户端。</source>
+            <translation>Client unsupported.</translation>
+        </message>
+        <message>
+            <source>声明支持服务端。</source>
+            <translation>Server supported.</translation>
+        </message>
+        <message>
+            <source>声明支持客户端。</source>
+            <translation>Client supported.</translation>
+        </message>
+        <message>
+            <source>未找到明确的运行端声明，请确认。</source>
+            <translation>Client and server support unknown. Review this mod.</translation>
+        </message>
+        <message>
+            <source>读取模组文件失败，请检查文件。</source>
+            <translation>Couldn't read the mod. Check the file.</translation>
+        </message>
+    </context>
+    <context>
         <name>ConfigEntries</name>
         <message>
             <source>布尔</source>
@@ -21396,6 +21585,10 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <source>重试</source>
             <translation>Retry</translation>
         </message>
+        <message>
+            <source>重试：%1</source>
+            <translation>Retry: %1</translation>
+        </message>
     </context>
     <context>
         <name>LogFileReader</name>
@@ -21725,6 +21918,10 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>继续</source>
             <translation>Continue</translation>
+        </message>
+        <message>
+            <source>更新</source>
+            <translation>Update</translation>
         </message>
         <message>
             <source>正在处理服务端文件。</source>
@@ -22623,10 +22820,6 @@ Enter a public HTTP/HTTPS URL in "Resource pack URL" so players can download it.
             <translation>Can't create folder: %1</translation>
         </message>
         <message>
-            <source>%1（后缀不是 %2）</source>
-            <translation>%1 (extension isn't %2)</translation>
-        </message>
-        <message>
             <source>目标名称「%1」已存在，请选择其他名称。</source>
             <translation>"%1" already exists. Choose another name.</translation>
         </message>
@@ -22851,14 +23044,6 @@ Enter a valid world folder name in General.</translation>
         <message>
             <source>世界尚未生成</source>
             <translation>World not generated</translation>
-        </message>
-        <message>
-            <source>服务端 %1 的「%2」已启用（当前为「%3」）。</source>
-            <translation>Enabled "%2" on server %1 (now "%3").</translation>
-        </message>
-        <message>
-            <source>服务端 %1 的「%2」已禁用（当前为「%3」）。</source>
-            <translation>Disabled "%2" on server %1 (now "%3").</translation>
         </message>
         <message>
             <source>「%1」尚未生成。首次启动服务端后再创建备份。</source>
@@ -24215,26 +24400,6 @@ Delete this server?</translation>
         <message>
             <source>已删除服务端 %1。</source>
             <translation>Deleted server %1.</translation>
-        </message>
-        <message>
-            <source>删除文件</source>
-            <translation>Delete files</translation>
-        </message>
-        <message>
-            <source>要从服务端「%1」里删除这个文件吗？
-
-%2</source>
-            <translation>Delete this file from the server "%1"?
-
-%2</translation>
-        </message>
-        <message>
-            <source>无法删除「%1」。请检查文件是否被占用。</source>
-            <translation>Can't delete "%1". Check if the file is in use.</translation>
-        </message>
-        <message>
-            <source>已从服务端内容里删除「%1」。</source>
-            <translation>Removed "%1" from the server's content.</translation>
         </message>
         <message>
             <source>名称：%1
@@ -40933,24 +41098,12 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Select Java executable</translation>
         </message>
         <message>
-            <source>跟随全局设置</source>
-            <translation>Use global settings</translation>
-        </message>
-        <message>
-            <source>%1 MB（服务端自带）</source>
-            <translation>%1 MB (server default)</translation>
-        </message>
-        <message>
             <source>最大内存</source>
             <translation>Max memory</translation>
         </message>
         <message>
             <source>JVM 参数</source>
             <translation>JVM arguments</translation>
-        </message>
-        <message>
-            <source>保存启动设置</source>
-            <translation>Save launch settings</translation>
         </message>
         <message>
             <source>刷新日志</source>
@@ -41027,14 +41180,6 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务端设置</source>
             <translation>Server settings</translation>
-        </message>
-        <message>
-            <source>使用原生命令行窗口</source>
-            <translation>Use native console window</translation>
-        </message>
-        <message>
-            <source>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</source>
-            <translation>View output, enter commands, and stop the server from its Windows console.</translation>
         </message>
         <message>
             <source>自动分配</source>
@@ -46409,193 +46554,4 @@ This copy already asked it to bring its window up but got no answer. Find it on 
 This copy already asked it to bring its window up but got no answer. Find it on the taskbar or in a game log window.</translation>
         </message>
     </context>
-    <context>
-        <name>CompanionCopy</name>
-        <message>
-            <source>「%1」不可读取、包含链接或在复制时发生变化。请关闭游戏或服务端后重试。</source>
-            <translation>"%1" is unreadable, contains a link or changed during copying. Close the game or stop the server and try again.</translation>
-        </message>
-        <message>
-            <source>原实例目录不可用或指向链接。</source>
-            <translation>The original instance folder is unavailable or is a link.</translation>
-        </message>
-        <message>
-            <source>模组目录指向链接，无法安全复制。</source>
-            <translation>The mods folder is a link and can't be copied safely.</translation>
-        </message>
-        <message>
-            <source>模组目录不可读，请检查访问权限。</source>
-            <translation>Can't read the mods folder. Check your access permissions.</translation>
-        </message>
-        <message>
-            <source>原实例目录已变化，请重新选择。</source>
-            <translation>The original instance folder changed. Select it again.</translation>
-        </message>
-        <message>
-            <source>无法在游戏目录中创建临时目录。</source>
-            <translation>Couldn't create a temporary folder in the game folder.</translation>
-        </message>
-        <message>
-            <source>已取消创建副本。</source>
-            <translation>Copy canceled.</translation>
-        </message>
-        <message>
-            <source>副本名称已被占用，或无法创建目标目录。请换一个名称。</source>
-            <translation>This copy name is taken or the target folder couldn't be created. Choose another name.</translation>
-        </message>
-        <message>
-            <source>无法标记新建目录，已取消创建副本。</source>
-            <translation>Couldn't mark the new folder. Copy canceled.</translation>
-        </message>
-        <message>
-            <source>目标已变化，未写入副本内容。</source>
-            <translation>The target changed. No files were written to the copy.</translation>
-        </message>
-        <message>
-            <source>目标目录「%1」已有内容，未覆盖任何文件。</source>
-            <translation>The target folder "%1" already contains files. Nothing was overwritten.</translation>
-        </message>
-        <message>
-            <source>无法将「%1」放入新副本。原实例未改动。</source>
-            <translation>Couldn't add "%1" to the new copy. The original instance is unchanged.</translation>
-        </message>
-        <message>
-            <source>临时目录已变化，未写入副本内容。</source>
-            <translation>The temporary folder changed. No files were written to the copy.</translation>
-        </message>
-    </context>
-    <context>
-        <name>CompanionDialog</name>
-        <message>
-            <source>生成配套服务端</source>
-            <translation>Create matching server</translation>
-        </message>
-        <message>
-            <source>生成配套客户端</source>
-            <translation>Create matching client</translation>
-        </message>
-        <message>
-            <source>原实例「%1」会保留。新副本使用 Minecraft %2 · %3 %4。</source>
-            <translation>The original instance "%1" will stay intact. The new copy will use Minecraft %2 · %3 %4.</translation>
-        </message>
-        <message>
-            <source> 服务端</source>
-            <translation> Server</translation>
-        </message>
-        <message>
-            <source> 客户端</source>
-            <translation> Client</translation>
-        </message>
-        <message>
-            <source>副本名称</source>
-            <translation>Copy name</translation>
-        </message>
-        <message>
-            <source>不复制存档</source>
-            <translation>Don't copy a world</translation>
-        </message>
-        <message>
-            <source>存档</source>
-            <translation>World</translation>
-        </message>
-        <message>
-            <source>复制常用模组配置（跳过疑似含凭据的文件）</source>
-            <translation>Copy common mod settings (skip files that may contain credentials)</translation>
-        </message>
-        <message>
-            <source>正在识别模组和存档…</source>
-            <translation>Scanning mods and worlds…</translation>
-        </message>
-        <message>
-            <source>模组文件</source>
-            <translation>Mod file</translation>
-        </message>
-        <message>
-            <source>建议</source>
-            <translation>Recommendation</translation>
-        </message>
-        <message>
-            <source>判断依据</source>
-            <translation>Reason</translation>
-        </message>
-        <message>
-            <source>只看待确认项</source>
-            <translation>Show only mods that need review</translation>
-        </message>
-        <message>
-            <source>已禁用和仅适用于另一端的模组会跳过。待确认项默认不复制，请核对模组依赖。</source>
-            <translation>Disabled mods and mods that only work on the other side are skipped. Mods that need review are unchecked by default. Check their dependencies before you continue.</translation>
-        </message>
-        <message>
-            <source>创建副本</source>
-            <translation>Create copy</translation>
-        </message>
-        <message>
-            <source>跳过</source>
-            <translation>Skip</translation>
-        </message>
-        <message>
-            <source>待确认</source>
-            <translation>Review</translation>
-        </message>
-        <message>
-            <source>复制</source>
-            <translation>Copy</translation>
-        </message>
-        <message>
-            <source>无法获取安装器版本，请检查网络后重试。</source>
-            <translation>Couldn't retrieve the installer version. Check your connection and try again.</translation>
-        </message>
-        <message>
-            <source>共 %1 个模组，已选 %2 个，待确认 %3 个</source>
-            <translation>%1 mods total, %2 selected, %3 to review</translation>
-        </message>
-        <message>
-            <source>正在获取安装器版本…</source>
-            <translation>Fetching installer version…</translation>
-        </message>
-        <message>
-            <source>已有同名目录，请更换副本名称。</source>
-            <translation>A folder with this name already exists. Choose a different name for the copy.</translation>
-        </message>
-        <message>
-            <source>游戏目录已切换，请重新打开此窗口。</source>
-            <translation>The game folder changed. Reopen this window.</translation>
-        </message>
-        <message>
-            <source>正在复制并校验所选文件…</source>
-            <translation>Copying and verifying selected files…</translation>
-        </message>
-    </context>
-    <context>
-        <name>CompanionMods</name>
-        <message>
-            <source>运行端声明互相矛盾，请确认。</source>
-            <translation>Conflicting support information. Review this mod.</translation>
-        </message>
-        <message>
-            <source>声明不支持服务端。</source>
-            <translation>Server unsupported.</translation>
-        </message>
-        <message>
-            <source>声明不支持客户端。</source>
-            <translation>Client unsupported.</translation>
-        </message>
-        <message>
-            <source>声明支持服务端。</source>
-            <translation>Server supported.</translation>
-        </message>
-        <message>
-            <source>声明支持客户端。</source>
-            <translation>Client supported.</translation>
-        </message>
-        <message>
-            <source>未找到明确的运行端声明，请确认。</source>
-            <translation>Client and server support unknown. Review this mod.</translation>
-        </message>
-        <message>
-            <source>读取模组文件失败，请检查文件。</source>
-            <translation>Couldn't read the mod. Check the file.</translation>
-        </message>
-    </context>
-</TS>
+    </TS>
