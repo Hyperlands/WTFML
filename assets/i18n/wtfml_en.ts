@@ -2318,7 +2318,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>原地升级预检尚未就绪。</source>
-            <translation type="unfinished"></translation>
+            <translation>In-place upgrade preflight isn't connected yet.</translation>
         </message>
     </context>
     <context>
@@ -2489,7 +2489,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>找不到目标版本「%1」；先用 upgrade.inspect 看候选目标，或直接传 gameVersion 与 loader 预检原地升级。</source>
-            <translation type="unfinished"></translation>
+            <translation>Target version "%1" not found; use upgrade.inspect to see candidate targets, or pass gameVersion and loader to preflight an in-place upgrade.</translation>
         </message>
         <message>
             <source>无法识别目标版本对应的 Minecraft 版本，不能预检。</source>
@@ -2497,7 +2497,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>需要 targetId 或 gameVersion。</source>
-            <translation type="unfinished"></translation>
+            <translation>targetId or gameVersion is required.</translation>
         </message>
         <message>
             <source>下载队列中还有任务正在进行，请待其完成后再修复。</source>
@@ -2811,6 +2811,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>No instance locked for this chat.</translation>
         </message>
         <message>
+            <source>%1（%2 · %3），自动内存估算 Xmx %4 MB</source>
+            <translation>%1 (%2 · %3), estimated automatic memory Xmx %4 MB</translation>
+        </message>
+        <message>
             <source>%1（%2 · %3），Xmx %4 MB</source>
             <translation>%1 (%2 · %3), Xmx %4 MB</translation>
         </message>
@@ -3000,7 +3004,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>需要 targetId（已有本地目标），或 gameVersion（原地升级目标版本）。</source>
-            <translation type="unfinished"></translation>
+            <translation>targetId (an existing local target) or gameVersion (the in-place upgrade target version) is required.</translation>
         </message>
         <message>
             <source>向 Modrinth / CurseForge 发送模组文件的 SHA-1 与目标版本，不发送文件名；不下载、不写入文件。</source>
@@ -4331,6 +4335,10 @@ Location: %4
         <message>
             <source>%1 的版本列表返回 HTTP %2。</source>
             <translation>The %1 version list returned HTTP %2.</translation>
+        </message>
+        <message>
+            <source>平台查询已取消。</source>
+            <translation>Platform lookup canceled.</translation>
         </message>
         <message>
             <source>平台查询超过 %1 秒，已返回部分结果。</source>
@@ -7827,12 +7835,36 @@ Start a new chat for each separate problem.</translation>
             <translation>The target game version is empty, so preflight isn't possible.</translation>
         </message>
         <message>
+            <source>目标是原版（无模组加载器），无法运行模组。</source>
+            <translation>The target is vanilla (no mod loader), so it can't run mods.</translation>
+        </message>
+        <message>
+            <source>目标为原版（Minecraft %1），当前实例没有已启用的模组。</source>
+            <translation>The target is vanilla (Minecraft %1); this instance has no enabled mods.</translation>
+        </message>
+        <message>
+            <source>不可解：目标是原版（Minecraft %1），无法运行当前已启用的 %2 个模组。</source>
+            <translation>Unresolvable: the target is vanilla (Minecraft %1) and can't run the currently enabled mods (%2).</translation>
+        </message>
+        <message>
+            <source>升级预检已取消。</source>
+            <translation>Upgrade preflight canceled.</translation>
+        </message>
+        <message>
             <source>平台版本查询未接入。</source>
             <translation>Platform version lookup isn't connected yet.</translation>
         </message>
         <message>
+            <source>升级预检已超过时间预算。</source>
+            <translation>Upgrade preflight ran past its time budget.</translation>
+        </message>
+        <message>
             <source>依赖展开达到 %1 项上限，未继续展开。</source>
             <translation>Dependency expansion reached the limit of %1 items and stopped.</translation>
+        </message>
+        <message>
+            <source>升级预检超过 %1 秒时间预算，未继续查询剩余项目。</source>
+            <translation>Upgrade preflight ran past its %1-second time budget; the remaining items weren't checked.</translation>
         </message>
         <message>
             <source>可解：%1 个模组在 %2 / %3 下有平台发行版，依赖闭包 %4 项全部可解。</source>
@@ -24559,10 +24591,6 @@ Export as a standard instance (Prism / MultiMC) or continue with CurseForge form
             <translation>Can't start a new launcher process. Close the launcher and reopen it manually.</translation>
         </message>
         <message>
-            <source>发现新版本 %1。</source>
-            <translation>Version %1 is available.</translation>
-        </message>
-        <message>
             <source>启动器已更新至 %1。</source>
             <translation>Launcher updated to %1.</translation>
         </message>
@@ -34612,15 +34640,15 @@ Not captured: %1</translation>
         </message>
         <message>
             <source>与「%1」指向同一文件（SHA-1 相同），已合并。</source>
-            <translation type="unfinished"></translation>
+            <translation>Same file as "%1" (matching SHA-1); merged.</translation>
         </message>
         <message>
             <source>已由「%1」（%2）提供同名文件，跳过跨平台重复下载。</source>
-            <translation type="unfinished"></translation>
+            <translation>"%1" (%2) already provides a file with the same name; skipped the duplicate download from the other platform.</translation>
         </message>
         <message>
             <source>文件名「%1」与「%2」（%3）冲突且内容不同，未写入。</source>
-            <translation type="unfinished"></translation>
+            <translation>File name "%1" conflicts with "%2" (%3) and the contents differ; not written.</translation>
         </message>
         <message>
             <source>必要前置「%1」未解决：%2</source>
@@ -35423,7 +35451,7 @@ Not captured: %1</translation>
         </message>
         <message>
             <source>文件名「%1」与「%2」（%3）冲突且内容不同，未写入。</source>
-            <translation type="unfinished"></translation>
+            <translation>File name "%1" conflicts with "%2" (%3) and the contents differ; not written.</translation>
         </message>
         <message>
             <source>必要模组或前置缺失、未知或冲突；未写入模组文件。</source>
@@ -41014,6 +41042,22 @@ Close the app using the port, or change the port in General.</translation>
     <context>
         <name>SkinApi</name>
         <message>
+            <source>无法识别玩家 UUID，未缓存披风列表</source>
+            <translation>Can't recognize the player UUID; cape list not cached</translation>
+        </message>
+        <message>
+            <source>无法创建目录 %1。</source>
+            <translation>Can't create folder %1.</translation>
+        </message>
+        <message>
+            <source>无法写入 %1。</source>
+            <translation>Can't write to %1.</translation>
+        </message>
+        <message>
+            <source>写入 %1 失败。</source>
+            <translation>Couldn't write %1.</translation>
+        </message>
+        <message>
             <source>%1：%2</source>
             <translation>%1: %2</translation>
         </message>
@@ -42140,6 +42184,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>加宽窗口后方可展开</source>
             <translation>Widen the window to expand navigation</translation>
+        </message>
+        <message>
+            <source>新版本 %1</source>
+            <translation>Version %1 available</translation>
         </message>
     </context>
     <context>

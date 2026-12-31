@@ -30,7 +30,7 @@ QPair<QColor, QColor> stops();
 double worstContrast(const QColor &c, const QList<QColor> &backgrounds);
 
 /// 把 @p color 小步往 @p ink 挪，直到它在 @p backgrounds 每一种底上都有 3:1（WCAG 图形对比度）。
-QColor ensureGraphicContrast(QColor color, const QColor &ink, const QList<QColor> &backgrounds);
+QColor ensureGraphicContrast(QColor color, const QColor &ink, const QList<QColor> &backgrounds, double target = 3.0);
 
 /// 失败时 W 转灰的目标色：饱和度 ×0.10、明度 ×0.92+0.04；@p amount 0..1 是从原色走到灰色的几成。
 QColor toGray(const QColor &c, qreal amount);

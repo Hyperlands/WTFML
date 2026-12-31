@@ -231,7 +231,7 @@ public:
     LauncherUpdateMode launcherUpdateMode() const { return m_launcherUpdateMode; }
     void setLauncherUpdateMode(LauncherUpdateMode mode);
 
-    /// 已经用轻提示说过一次的新版本号（同一版本只提示一次）；没提示过就是空串。
+    /// 主页「新版本」提示点过的那个版本号（点过就不再在主页显示）；没点过就是空串。
     QString updateNotifiedVersion() const { return m_updateNotifiedVersion; }
     void setUpdateNotifiedVersion(const QString &version);
 

@@ -2782,6 +2782,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1（%2 · %3），自动内存估算 Xmx %4 MB</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1（%2 · %3），Xmx %4 MB</source>
             <translation type="unfinished"></translation>
         </message>
@@ -4296,6 +4300,10 @@
         </message>
         <message>
             <source>%1 的版本列表返回 HTTP %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>平台查询已取消。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -7791,11 +7799,35 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>目标是原版（无模组加载器），无法运行模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标为原版（Minecraft %1），当前实例没有已启用的模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不可解：目标是原版（Minecraft %1），无法运行当前已启用的 %2 个模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>升级预检已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>平台版本查询未接入。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>升级预检已超过时间预算。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>依赖展开达到 %1 项上限，未继续展开。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>升级预检超过 %1 秒时间预算，未继续查询剩余项目。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24077,10 +24109,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>无法启动新的启动器进程，请手动关闭后重新打开。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>发现新版本 %1。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -40403,6 +40431,22 @@ Minecraft %2 / %3
     <context>
         <name>SkinApi</name>
         <message>
+            <source>无法识别玩家 UUID，未缓存披风列表</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建目录 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法写入 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>写入 %1 失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1：%2</source>
             <translation type="unfinished"></translation>
         </message>
@@ -41513,6 +41557,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>加宽窗口后方可展开</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新版本 %1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

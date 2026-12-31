@@ -3,7 +3,6 @@
 // 输入失焦或回车即存，右上淡出「已保存」；折叠行用于「高级」和关于页的详细信息。
 // 部件在 SettingsPageParts.*；这里只摆控件。
 #include "MainWindowUI.hpp"
-#include "update/UpdateStatus.hpp"
 #include "util/RegionPolicy.hpp"
 #include "HomeQuickLimit.hpp"
 #include <QCoreApplication>
@@ -1019,6 +1018,8 @@ void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
     m_launcherUpdateModeCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "关闭", "启动器更新"),
                                        int(LauncherUpdateMode::Off));
     WheelGuard::install(m_launcherUpdateModeCombo);
+    QObject::connect(m_launcherUpdateModeCombo, &QComboBox::currentIndexChanged, m_launcherUpdateModeCombo,
+                     [this] { refreshUpdateHint(); });
     addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "启动器更新"), m_launcherUpdateModeCombo,
            Placement::Column,
            QCoreApplication::translate("MainWindowSettingsPage",
@@ -1245,6 +1246,26 @@ void MainWindowUI::setLauncherUpdateStatus(const UpdateStatus &status) {
     const QString url = status.tag.isEmpty() ? releases : releases + QStringLiteral("/tag/") + status.tag;
     m_aboutReleaseLink->setToolTip(url);
     m_aboutCheckUpdate->setToolTip(action == UpdateAction::OpenRelease ? url : QString());
+    if (status.state != UpdateState::Checking && status.state != UpdateState::Downloading) {
+        m_settledUpdateStatus = status;
+        refreshUpdateHint();
+    }
+}
+
+void MainWindowUI::setUpdateSeenVersion(const QString &version) {
+    m_updateSeenVersion = version;
+    refreshUpdateHint();
+}
+
+void MainWindowUI::refreshUpdateHint() {
+    const auto mode = LauncherUpdateMode(m_launcherUpdateModeCombo->currentData().toInt());
+    const UpdateState state = m_settledUpdateStatus.state;
+    const bool wanted = state == UpdateState::Available
+                            ? mode == LauncherUpdateMode::NotifyOnly
+                            : mode != LauncherUpdateMode::Off &&
+                                  (state == UpdateState::Failed || state == UpdateState::ManualOnly);
+    const QString version = m_settledUpdateStatus.version;
+    bar->setUpdateHint(wanted && version != m_updateSeenVersion ? version : QString());
 }
 
 void MainWindowUI::setAboutUserAgreement(const QString &text) {

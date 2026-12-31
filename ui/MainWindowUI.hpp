@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "update/UpdateStatus.hpp"
 #include "Theme.hpp"  // Theme::QuoteScript / 手写体与字号（主页「每日一言」那一行要用）
 
 #include <QCoreApplication>
@@ -155,7 +156,6 @@ protected:
 class ThemeAdvancedEditor;
 class AgentPage;
 class MultiplayerPage;
-struct UpdateStatus;
 class MainWindowUI {
 public:
     explicit MainWindowUI(QMainWindow *parent);
@@ -2941,6 +2941,8 @@ public:
     QComboBox *launcherUpdateModeCombo() const { return m_launcherUpdateModeCombo; }
     UpdateAction launcherUpdateAction() const { return m_launcherUpdateAction; }
     void setLauncherUpdateStatus(const UpdateStatus &status);
+    /// 主页「新版本」提示点过的那个版本：这一版不再在主页显示。
+    void setUpdateSeenVersion(const QString &version);
     static QString aboutLicenseButtonName() { return QStringLiteral("aboutLicenseButton"); }
     static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
     /// 「关于」页的用户协议：正文是运行时资源，由 `src/` 那一层读出来交给这里
@@ -4126,6 +4128,10 @@ private:
     QPushButton *m_aboutReleaseLink = nullptr;
     QComboBox *m_launcherUpdateModeCombo = nullptr;
     UpdateAction m_launcherUpdateAction = UpdateAction::None;
+    /// 主页「新版本」提示显示不显示：看最近一次有结论的状态、更新方式和点过的版本。
+    void refreshUpdateHint();
+    UpdateStatus m_settledUpdateStatus;  ///< 检查中、下载中不算结论，期间提示保持原样
+    QString m_updateSeenVersion;
     QLabel *m_aboutUpdateStatus = nullptr;
     QLabel *m_aboutUserAgreement = nullptr;
     SettingsParts::ExpandSection *m_aboutUserAgreementSection = nullptr;
