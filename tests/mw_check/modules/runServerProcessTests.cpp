@@ -26,7 +26,7 @@ void runServerProcessTests() {
             }
         });
         ServerRun::ServerProcess reopened;
-        check(lease.tryLock(0) && host.listen(endpoint) &&
+        check(lease.tryLock(0) && host.listen(DirectorySessionLock::socketEndpoint(endpoint)) &&
                   reopened.attachManaged(QStringLiteral("silent-console"), dir.path()) &&
                   pumpUntil([&] { return reopened.status() == ServerModel::Status::Running; }, 5000) &&
                   connections == 2,
