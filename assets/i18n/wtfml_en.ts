@@ -29052,6 +29052,30 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Players online</translation>
         </message>
         <message>
+            <source>在线玩家</source>
+            <translation>Online players</translation>
+        </message>
+        <message>
+            <source>已连接的房客 %1</source>
+            <translation>Connected guests: %1</translation>
+        </message>
+        <message>
+            <source>暂时无法获取在线玩家。</source>
+            <translation>The player list is temporarily unavailable.</translation>
+        </message>
+        <message>
+            <source>暂无玩家在线。</source>
+            <translation>No players are online.</translation>
+        </message>
+        <message>
+            <source>服务端未公开玩家名单。</source>
+            <translation>The server does not share player names.</translation>
+        </message>
+        <message>
+            <source>（仅显示部分玩家）</source>
+            <translation> (partial list)</translation>
+        </message>
+        <message>
             <source>网络详情</source>
             <translation>Network details</translation>
         </message>

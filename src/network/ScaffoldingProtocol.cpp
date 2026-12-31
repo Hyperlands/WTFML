@@ -164,6 +164,12 @@ QByteArray ScaffoldingProtocol::encodeRoom(GuestAccess access, const SharedRoom 
         json.insert(QStringLiteral("world"), room.worldName);
         json.insert(QStringLiteral("host"), room.hostName);
         json.insert(QStringLiteral("ready"), room.ready);
+        if (room.players) {
+            const auto &players = *room.players;
+            json.insert(QStringLiteral("players"), QJsonObject{
+                {QStringLiteral("online"), players.online}, {QStringLiteral("max"), players.maximum},
+                {QStringLiteral("sample"), QJsonArray::fromStringList(players.names)}});
+        }
         json.insert(QStringLiteral("game"), QJsonObject{{QStringLiteral("version"), room.game.mcVersion},
                                                         {QStringLiteral("loader"), room.game.loader},
                                                         {QStringLiteral("loader_version"), room.game.loaderVersion},
@@ -190,6 +196,17 @@ bool ScaffoldingProtocol::decodeRoom(const QByteArray &body, GuestAccess *access
     room->worldName = cleanText(json.value(QStringLiteral("world")));
     room->hostName = cleanText(json.value(QStringLiteral("host")));
     room->ready = json.value(QStringLiteral("ready")).toBool();
+    const auto players = json.value(QStringLiteral("players"));
+    if (*access == GuestAccess::Member && players.isObject()) {
+        QStringList names;
+        for (const auto &name : players[QStringLiteral("sample")].toArray()) {
+            if (names.size() == 32) break;
+            names.append(name.toString());
+        }
+        room->players = ServerPopulation::fromSample(
+            room->ready ? players[QStringLiteral("online")].toInt(-1) : -1,
+            players[QStringLiteral("max")].toInt(-1), names);
+    }
     const QJsonObject game = json.value(QStringLiteral("game")).toObject();
     room->game.mcVersion = cleanText(game.value(QStringLiteral("version")));
     room->game.loader = cleanText(game.value(QStringLiteral("loader")));

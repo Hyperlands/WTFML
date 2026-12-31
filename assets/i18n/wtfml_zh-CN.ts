@@ -28518,6 +28518,30 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>在线玩家</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已连接的房客 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>暂时无法获取在线玩家。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>暂无玩家在线。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>服务端未公开玩家名单。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（仅显示部分玩家）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>网络详情</source>
             <translation type="unfinished"></translation>
         </message>

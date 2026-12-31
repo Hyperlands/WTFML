@@ -11,9 +11,7 @@
 #include "LoadingState.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "MultiplayerParts.hpp"
-#include "RoundAvatar.hpp"
 #include "SettingsPageParts.hpp"
-#include "SkinModel.hpp"
 #include "TaskProgressBar.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
@@ -164,9 +162,6 @@ public:
         auto *h = new QHBoxLayout(this);
         h->setContentsMargins(14, 0, 14, 0);
         h->setSpacing(10);
-        m_face = new RoundAvatar::Label(this);
-        m_face->setFixedSize(32, 32);
-        h->addWidget(m_face);
         m_name = elided(this, 14, QFont::Medium);
         m_name->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
         h->addWidget(m_name);
@@ -192,18 +187,13 @@ public:
     }
 
     /// @p showLink 为 false 时连接方式和延迟留空：房客之间不一定直连，看到的状态与能不能玩无关。
-    void setMember(const Network::MemberInfo &m, const QPixmap &selfFace, bool canManage, bool showLink) {
+    void setMember(const Network::MemberInfo &m, bool canManage, bool showLink) {
         const QString name = memberName(m.name);
         const bool nameChanged = name != m_name->text();
         if (nameChanged) {
             m_name->setText(name);
             m_name->updateGeometry();
             menu->setAccessibleName(QCoreApplication::translate("MultiplayerPage", "%1 的成员操作").arg(name));
-        }
-        if (m.isSelf && !selfFace.isNull()) {
-            if (m_face->pixmap().cacheKey() != selfFace.cacheKey()) m_face->setPixmap(selfFace);
-        } else if (nameChanged || m_face->pixmap().isNull()) {
-            m_face->setPixmap(QPixmap::fromImage(SkinModel::letterAvatar(name, 64)));
         }
         m_host->show(m.isHost ? QCoreApplication::translate("MultiplayerPage", "房主") : QString(), BadgeTone::Accent);
         const BadgeTone tone = m.link == LinkMode::Direct         ? BadgeTone::Ok
@@ -275,7 +265,6 @@ private:
         m_motion->start();
     }
 
-    RoundAvatar::Label *m_face = nullptr;
     ElidedLabel *m_name = nullptr;
     ToneBadge *m_host = nullptr;
     ToneBadge *m_link = nullptr;
@@ -836,10 +825,21 @@ void MultiplayerPage::buildRoom() {
     waitLine->addStretch(1);
     v->addWidget(m_waitActions);
 
+    auto *players = new SettingsGroup(tr("在线玩家"), form);
+    m_playerBox = players;
+    m_playerNames = label(players, QString(), 14, QFont::Normal);
+    m_playerNames->setObjectName(QStringLiteral("multiplayerServerPlayers"));
+    m_playerNames->setTextFormat(Qt::PlainText);
+    m_playerNames->setWordWrap(true);
+    m_playerNames->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    addWide(players, m_playerNames);
+    v->addWidget(players);
+
     // ---------- 成员 ----------
     auto *memberGroup = new SettingsGroup(tr("房间成员"), form);
     m_memberBox = memberGroup;
     m_memberCount = caption(m_memberBox);
+    m_memberCount->setObjectName(QStringLiteral("multiplayerMemberCount"));
     memberGroup->setHeaderNote(m_memberCount);
     m_memberRows = qobject_cast<QVBoxLayout *>(memberGroup->rowsHost()->layout());
     v->addWidget(m_memberBox);
@@ -1056,8 +1056,11 @@ void MultiplayerPage::setMembers(const QList<Network::MemberInfo> &members) {
     m_members = members;
     QHash<QString, MemberRow *> gone = m_memberById;
     const bool manage = isHost() && (m_state == SessionState::HostActive || m_state == SessionState::HostScanning);
-    for (int i = 0; i < members.size(); ++i) {
-        const Network::MemberInfo &m = members.at(i);
+    const bool server = m_room.source == Network::HostSource::Server;
+    int count = 0;
+    for (const Network::MemberInfo &m : members) {
+        // 本地服的名单只来自状态协议。另保留房主能管理的房客连接，不能按游戏名猜测踢谁。
+        if (server && (!isHost() || m.isHost || m.isSelf)) continue;
         MemberRow *row = m_memberById.value(m.id);
         gone.remove(m.id);
         if (row == nullptr) {
@@ -1075,8 +1078,9 @@ void MultiplayerPage::setMembers(const QList<Network::MemberInfo> &members) {
                 menu->popBelow(row->menu);
             });
         }
-        if (m_memberRows->indexOf(row) != i) m_memberRows->insertWidget(i, row);
-        row->setMember(m, m_selfFace, manage, isHost() || m.isSelf || m.isHost);
+        if (m_memberRows->indexOf(row) != count) m_memberRows->insertWidget(count, row);
+        ++count;
+        row->setMember(m, manage, isHost() || m.isSelf || m.isHost);
         row->show();
     }
     for (auto it = gone.cbegin(); it != gone.cend(); ++it) {
@@ -1085,14 +1089,11 @@ void MultiplayerPage::setMembers(const QList<Network::MemberInfo> &members) {
         it.value()->hide();
         it.value()->deleteLater();
     }
-    m_memberCount->setText(QString::number(members.size()));
+    m_memberCount->setText(server ? tr("已连接的房客 %1").arg(count) : QString::number(count));
+    m_memberBox->setVisible(m_state != SessionState::HostPreparing &&
+        !(m_state == SessionState::HostScanning && count < 2) && (!server || count > 0));
     syncBadge();
     syncFacts();
-}
-
-void MultiplayerPage::setSelfFace(const QPixmap &face) {
-    m_selfFace = face;
-    if (!m_members.isEmpty()) setMembers(QList<Network::MemberInfo>(m_members));
 }
 
 void MultiplayerPage::setWorlds(const QList<World> &worlds) {
@@ -1482,7 +1483,7 @@ void MultiplayerPage::syncIdle() {
 void MultiplayerPage::syncSteps() {
     using Mark = StepMark::Mark;
     // 房主：来源是端口时没有「等待世界」这一步。
-    m_hostSteps.at(1)->setText(m_room.source == Network::HostSource::Port ? tr("共享端口") : tr("等待世界"));
+    m_hostSteps.at(1)->setText(m_room.source == Network::HostSource::LanWorld ? tr("等待世界") : tr("共享端口"));
     const int host = m_step == ConnectStep::HostWaitWorld ? 1 : m_step == ConnectStep::HostReady ? 3 : 0;
     for (int i = 0; i < m_hostMarks.size(); ++i)
         m_hostMarks.at(i)->setMark(i < host ? Mark::Done : i == host ? Mark::Active : Mark::Pending);
@@ -1582,10 +1583,8 @@ void MultiplayerPage::syncRoom() {
 
     m_factsRow->setVisible(!preparing && !scanning);
     m_roomGroup->setVisible(guest || (host && !preparing));
-    m_memberBox->setVisible(!preparing && !(scanning && m_members.size() < 2));
     if (!host) clearJoinRequests();
-    syncFacts();
-    if (!m_members.isEmpty()) setMembers(QList<Network::MemberInfo>(m_members));
+    setMembers(m_members);
 }
 
 void MultiplayerPage::syncFacts() {
@@ -1623,14 +1622,33 @@ void MultiplayerPage::syncFacts() {
     m_factNote->setText(note);
     m_factNote->setVisible(!note.isEmpty());
 
-    m_onlineValue->setText(m_room.maxPlayers > 0 ? QStringLiteral("%1 / %2").arg(m_members.size()).arg(m_room.maxPlayers)
-                                                 : QString::number(m_members.size()));
+    const bool server = m_room.source == Network::HostSource::Server;
+    const bool stale = !m_room.hostReady || (!isHost() && m_state == SessionState::Reconnecting);
+    const auto &players = m_room.players;
+    const int count = server ? (stale ? -1 : players.online) : int(m_members.size());
+    const int limit = server ? players.maximum : m_room.maxPlayers;
+    m_onlineValue->setText(count < 0 ? QStringLiteral("—") : limit > 0
+        ? QStringLiteral("%1 / %2").arg(count).arg(limit) : QString::number(count));
+    m_playerBox->setVisible(server && m_state != SessionState::HostPreparing);
+    if (server) {
+        QString text;
+        if (count < 0) text = tr("暂时无法获取在线玩家。");
+        else if (count == 0) text = tr("暂无玩家在线。");
+        else if (players.names.isEmpty()) text = tr("服务端未公开玩家名单。");
+        else {
+            text = players.names.join(QStringLiteral(" · "));
+            if (players.names.size() < count) text += tr("（仅显示部分玩家）");
+        }
+        if (m_playerNames->text() != text) m_playerNames->setText(text);
+    } else {
+        m_playerNames->clear();
+    }
     QString online;
-    if (isHost()) {
+    if (isHost() && !server) {
         int direct = 0;
         for (const Network::MemberInfo &m : std::as_const(m_members)) direct += m.link == LinkMode::Direct ? 1 : 0;
         if (direct > 0) online = tr("%1 人直连").arg(direct);
-    } else if (!m_room.hostName.isEmpty()) {
+    } else if (!isHost() && !m_room.hostName.isEmpty()) {
         online = tr("房主：%1").arg(m_room.hostName);
     }
     m_onlineNote->setText(online);

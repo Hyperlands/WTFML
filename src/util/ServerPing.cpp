@@ -755,6 +755,7 @@ Status ping(const QString &address) {
         return status;
     }
 
+    status.connected = true;
     // 延迟从**这儿**起算，不是从进这个函数起算：上面那一段（DNS 解析 +
     // TCP 三次握手）不算进 `latencyMs`。否则那一格写的是"解析域名 +
     // 建连 + 握手一个来回"—— 一个 RTT 的服务器在我们这儿看着像两个 RTT（见 .hpp
@@ -807,6 +808,7 @@ Status ping(const QString &address) {
         buffer += socket.read(qMin(remaining, socket.bytesAvailable()));
         const int elapsed = static_cast<int>(roundTrip.elapsed());
         if (auto frame = parseStatusFrame(buffer)) {
+            frame->connected = true;
             frame->connectHost = resolved.connectHost;
             frame->connectPort = resolved.connectPort;
             frame->srvUsed = resolved.srvUsed;

@@ -25,6 +25,7 @@
 #include "network/ScaffoldingCode.hpp"
 #include "network/ScaffoldingProtocol.hpp"
 #include "util/SecretProtector.hpp"
+#include "util/ServerPing.hpp"
 #include "util/ZipUtil.hpp"
 
 #include <QCryptographicHash>
@@ -764,8 +765,15 @@ void testScaffoldingProtocol() {
               decoded.roomName == QStringLiteral("周末房间") && decoded.game.loader == QStringLiteral("Fabric") &&
               decoded.members == room.members,
           "N19 房间内容往返，控制字符去掉", decoded.roomName);
+    check(!decoded.players, "N19 旧版房间没有服务端在线名单");
+    room.players = Network::ServerPopulation::fromSample(4, 20, {"Sam", "sam", "<b>not a player</b>", "李四"});
+    check(ScaffoldingProtocol::decodeRoom(ScaffoldingProtocol::encodeRoom(Network::GuestAccess::Member, room),
+                                          &access, &decoded) && decoded.players == room.players &&
+              decoded.players->online == 4 && decoded.players->names.size() == 2,
+          "N19 在线数和公开名单分别传输，忽略重复名字与宣传文案");
     const QByteArray pending = ScaffoldingProtocol::encodeRoom(Network::GuestAccess::Pending, room);
-    check(!pending.contains("Fabric") && !pending.contains("Alex"), "N19 没被接纳的人看不到房间内容");
+    check(!pending.contains("Fabric") && !pending.contains("Alex") && !pending.contains("players") &&
+              !pending.contains("Sam"), "N19 没被接纳的人看不到房间内容和服务端名单");
     check(!ScaffoldingProtocol::decodeRoom(QByteArrayLiteral("{\"access\":\"???\"}"), &access, &decoded),
           "N19 认不出的态度被拒");
     const QByteArray reset = ScaffoldingProtocol::encodeRoom(Network::GuestAccess::Reset, room);
@@ -1678,11 +1686,48 @@ void testTwoSides() {
     check(playThrough(room.localAddress, 8 * 1024 * 1024), "N25 8 MB 数据经中转原样往返");
     check(hostChanges == 1, "N25 加入过程中信息连接没有断过", QString::number(hostChanges));
 
+    QTcpServer local;
+    check(local.listen(QHostAddress::LocalHost, 0), "N25 本地服状态接口监听");
+    QByteArray status = R"({"players":{"online":0,"max":20,"sample":[]}})";
+    QObject::connect(&local, &QTcpServer::newConnection, &local, [&] {
+        while (auto *peer = local.nextPendingConnection()) {
+            QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer] {
+                peer->readAll();
+                if (status.isEmpty()) {
+                    peer->disconnectFromHost();
+                    return;
+                }
+                const auto body = ServerPing::varIntBytes(0) + ServerPing::varIntBytes(status.size()) + status;
+                peer->write(ServerPing::varIntBytes(body.size()) + body);
+                peer->disconnectFromHost();
+            });
+        }
+    });
+    check(host.bindLocalServer(local.serverPort()) && waitFor([&] {
+        return guest.roomInfo().source == Network::HostSource::Server && guest.roomInfo().players.online == 0;
+    }, 5000) && host.roomInfo().players.online == 0 && host.members().size() == 2,
+          "N25 两人已入房、无人进服，房主房客都看到零在线");
+    status = R"({"players":{"online":3,"max":20,"sample":[{"name":"Alex"},{"name":"Casey"}]}})";
+    check(waitFor([&] { return guest.roomInfo().players.online == 3; }, 7500) &&
+              guest.roomInfo().players.names == QStringList{"Alex", "Casey"} &&
+              guest.roomInfo().players == host.roomInfo().players && guest.roomInfo().players.maximum == 20,
+          "N25 自动刷新服务端人数和不完整的名单，不用房间人数和上限补齐");
+    status = R"({"players":{"online":1,"max":20}})";
+    check(waitFor([&] { return guest.roomInfo().players.online == 1; }, 7500) &&
+              guest.roomInfo().players.names.isEmpty(), "N25 服务端隐藏名单后不再显示旧名字");
+    status.clear();
+    check(waitFor([&] { return guest.roomInfo().players.online == -1; }, 7500) &&
+              host.roomInfo().hostReady && guest.roomInfo().hostReady && host.roomInfo().players.names.isEmpty(),
+          "N25 关闭状态回复时不猜人数，也不关闭游戏转发");
+
     QTcpServer secondGame;
     Pair::serve(&secondGame);
     check(host.bindManualPort(secondGame.serverPort()) && playThrough(room.localAddress, 1024) &&
               guest.state() == SessionState::GuestActive && guest.roomInfo().localAddress == room.localAddress,
           "N25 房主换端口：房客不断开，本机地址不变");
+    check(waitFor([&] { return guest.roomInfo().source != Network::HostSource::Server; }, 3000) &&
+              guest.roomInfo().players.online == -1 && host.roomInfo().players.online == -1,
+          "N25 换成普通端口后清除两端的游戏人数");
     pair.game.close();
     check(playThrough(room.localAddress, 1024), "N25 走的是新端口");
 
@@ -1739,10 +1784,20 @@ void testTwoSides() {
               playThrough(room.localAddress, 1024),
           "N25 房客引擎重启后接上，本机地址不变");
 
+    int hostPeak = -1, guestPeak = -1;
+    QObject::connect(&host, &Network::MultiplayerSessionController::sessionEnded, &local,
+                     [&](EndReason, int, int peak) { hostPeak = peak; });
+    QObject::connect(&guest, &Network::MultiplayerSessionController::sessionEnded, &local,
+                     [&](EndReason, int, int peak) { guestPeak = peak; });
+    status = R"({"players":{"online":0,"max":20}})";
+    check(host.bindLocalServer(local.serverPort()) && waitFor([&] {
+        return guest.roomInfo().players.online == 0;
+    }, 5000), "N25 重连后重新共享本地空服");
     host.closeRoom();
     check(waitFor([&] { return guest.state() == SessionState::Ended; }, 1000) &&
               pair.guest.ended == QList<EndReason>{EndReason::HostClosed} && guest.roomInfo().localAddress.isEmpty(),
           "N25 房主关房：房客立即结束，原因是房主关闭");
+    check(hostPeak == 3 && guestPeak == 3, "N25 结束时两端都用服务端在线峰值，不计房间人数");
     check(!pair.host.manager->running(), "N25 关房后房间不再运行");
 }
 

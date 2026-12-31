@@ -200,7 +200,7 @@ public:
         QFileInfo info;
         QString note;
         int source = 0;
-        QPixmap icon;  ///< 文件本身提供的图标，跟随此条目，不跨路径复用。
+        QPixmap icon{};  ///< 文件本身提供的图标，跟随此条目，不跨路径复用。
     };
     /// 列出实例目录和各存档中的数据包，存档条目的说明为存档目录名。
     static QList<ListedFile> listDataPacks(const QString &instancePacksDir, const QString &savesDir);
@@ -956,7 +956,7 @@ private:
         QDateTime modified;
         QString note;    ///< 第二行最前的那几个字（见 ListedFile::note）
         int source = 0;  ///< 来源筛选片的下标
-        QPixmap icon;
+        QPixmap icon{};
     };
 
     /// 一条条目：名字、小字、图标、开关状态都写进 item 的角色里，交给 RowDelegate 画。

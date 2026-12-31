@@ -284,7 +284,6 @@ bool MultiplayerController::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void MultiplayerController::onPageShown() {
-    m_page->setSelfFace(m_owner.m_avatarPixmap);
     syncInstance();
     syncLaunching();
     syncOfflineAccount();
@@ -478,6 +477,7 @@ void MultiplayerController::create(const MultiplayerPage::HostChoice &choice) {
         request.port = choice.port;
     }
     if (choice.source == MultiplayerPage::Source::Server) {
+        request.source = Network::HostSource::Server;
         const ServerModel::Info meta = ServerRegistry::readMeta(choice.serverId);
         using Flavor = ServerInstall::Flavor;
         // 插件端对客户端来说就是原版，加载器留空。
@@ -575,7 +575,9 @@ void MultiplayerController::switchInstance() {
 
 void MultiplayerController::share(const QString &serverId, quint16 port) {
     QString problem;
-    if (m_session->bindManualPort(port, &problem)) setSharedServer(serverId);
+    const bool bound = serverId.isEmpty() ? m_session->bindManualPort(port, &problem)
+                                          : m_session->bindLocalServer(port, &problem);
+    if (bound) setSharedServer(serverId);
     else warn(tr("无法共享该端口"), problem);
 }
 
