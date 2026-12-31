@@ -20,6 +20,10 @@
 
 #include <filesystem>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 namespace Update {
 namespace {
 
@@ -104,7 +108,15 @@ SelfCheckResult runSelfCheck(const QString &exe, const QString &version, const s
     QProcess process;
     process.setWorkingDirectory(QFileInfo(exe).absolutePath());
     process.setStandardErrorFile(QProcess::nullDevice());
+#ifdef Q_OS_WIN
+    // 文件坏了时系统会弹错误框，CreateProcess 要等人点掉才返回，下面的超时和取消都轮不到。
+    DWORD oldErrorMode = 0;
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &oldErrorMode);
+#endif
     process.start(exe, {QLatin1String(kSelfCheckArgument)});
+#ifdef Q_OS_WIN
+    SetThreadErrorMode(oldErrorMode, nullptr);
+#endif
     QElapsedTimer elapsed;
     elapsed.start();
     bool finished = process.waitForStarted(timeoutMs);
