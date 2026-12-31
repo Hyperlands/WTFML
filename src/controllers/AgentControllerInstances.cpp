@@ -632,7 +632,7 @@ QString AgentController::lockedInstanceSummary() const {
     if (facts.xmxMb > 0) {
         parts.append(QStringLiteral("Xmx=%1 MB (%2)")
                          .arg(facts.xmxMb)
-                         .arg(facts.autoMemory ? QStringLiteral("auto")
+                         .arg(facts.autoMemory ? QStringLiteral("auto live estimate")
                                                : QStringLiteral("manual")));
     }
     parts.append(QStringLiteral("mods=%1 enabled, %2 disabled")
