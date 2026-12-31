@@ -952,6 +952,26 @@ void MainWindow::onCurseForgeApiKeyEdited() {
     }
 }
 
+void MainWindow::notifyLauncherUpdateAvailable(const QString &version) {
+    if (version.isEmpty() || !isVisible() || isMinimized() ||
+        m_settings->updateNotifiedVersion() == version) {
+        return;
+    }
+    m_settings->setUpdateNotifiedVersion(version);
+    showStartNotice(tr("发现新版本 %1。").arg(version), [this] {
+        m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+        m_ui->showSettingsCategory(QStringLiteral("about"));
+    });
+}
+
+void MainWindow::notifyLauncherUpdateApplied(const QString &version) {
+    showStartNotice(tr("启动器已更新至 %1。").arg(version));
+}
+
+void MainWindow::notifyLauncherUpdateRolledBack(const QString &version) {
+    showStartNotice(tr("新版本 %1 无法启动，已恢复原版本。").arg(version));
+}
+
 void MainWindow::onApplyExtraJvmArgsClicked() {
     m_launcherPreferences->applyExtraJvmArgs();
 }
