@@ -686,6 +686,14 @@ void runModInstallPlanTests() {
         for (const auto &row : plan.rows) if (row.key == "modrinth:SHARED") selected = row.version.id;
         check(plan.ok && plan.download == 3 && selected == "old-compatible",
               "shared planner merges two parent pins and chooses the exact compatible release rather than latest");
+        const Presets::ModInstallRow *shared = findRow(plan, QStringLiteral("modrinth:SHARED"));
+        check(plan.pins.size() == 2 && shared != nullptr
+                  && shared->pinnedVersionId == QStringLiteral("old-compatible")
+                  && shared->pinSources.size() == 2
+                  && shared->pinSources.join(QLatin1Char(' ')).contains(QStringLiteral("PARENT-A"))
+                  && shared->pinSources.join(QLatin1Char(' ')).contains(QStringLiteral("PARENT-B"))
+                  && shared->details.join(QLatin1Char(' ')).contains(QStringLiteral("old-compatible")),
+              "PM-PIN 计划里记下哪一行被哪些父模组锁到哪一版（预览与失败报告都读它）");
         request.references.clear(); request.dependencyAnswers.clear();
         request.references.append(makeInput(makeReference("CYCLE-A", "A"),
             {makeVersion("a", {"1.20.1"}, {"fabric"}, {makeDependency("CYCLE-B", "required")})}));
@@ -694,6 +702,8 @@ void runModInstallPlanTests() {
         const auto cycle = Presets::planModInstall(request);
         check(cycle.ok && cycle.download == 2 && cycle.rows.size() == 2,
               "valid dependency cycle is finite and installs each project once");
+        check(cycle.pins.isEmpty() && cycle.rows.first().pinSources.isEmpty(),
+              "PM-PIN 只给项目号的前置不算精确锁");
         request.references.clear(); request.dependencyAnswers.clear();
         request.references.append(makeInput(makeReference("OPTIONAL-PARENT", "Optional", false),
             {makeVersion("optional", {"1.20.1"}, {"fabric"}, {makeDependency("ABSENT", "required")})}));
@@ -953,6 +963,84 @@ void runModInstallPlanTests() {
                   clashPlan.conflicts.first().contains(QStringLiteral("FirstMod")),
               "PM16 两个主模组同名不同内容在计划阶段即拦住并点名先占方",
               clashPlan.conflicts.join(QStringLiteral(";")));
+
+        // 两阶段根优先：Iris 排在 Sodium 前面并精确锁定 xJZxADzI；
+        // BiomesOPlenty(CF) 与 ForgeConfigAPIPort(MR) 都依赖 Fabric API，但用户显式主模组
+        // modrinth:P7dR8mSH 排在最后——两者都必须保留 !fromDependency，且 Modrinth Fabric API 赢 Download。
+        ResourceCatalog::Dependency sodiumPin;
+        sodiumPin.projectId = QStringLiteral("AANobbMI");
+        sodiumPin.versionId = QStringLiteral("xJZxADzI");
+        sodiumPin.type = QStringLiteral("required");
+        ResourceCatalog::Dependency mrFabricDep;
+        mrFabricDep.projectId = QStringLiteral("P7dR8mSH");
+        mrFabricDep.type = QStringLiteral("required");
+        Presets::ModResolveInput iris = makeMod(
+            QStringLiteral("modrinth"), QStringLiteral("YL57xq9U"),
+            QStringLiteral("Iris"), QStringLiteral("iris-fabric-1.11.4+mc26.2.jar"),
+            QString(40, QLatin1Char('c')), {sodiumPin});
+        Presets::ModResolveInput sodiumLatest = makeMod(
+            QStringLiteral("modrinth"), QStringLiteral("AANobbMI"),
+            QStringLiteral("Sodium"), QStringLiteral("sodium-fabric-0.9.4+mc26.2.jar"),
+            QString(40, QLatin1Char('d')));
+        sodiumLatest.versions.first().id = QStringLiteral("ptevCkYt");
+        Presets::ModResolveInput sodiumPinned = makeMod(
+            QStringLiteral("modrinth"), QStringLiteral("AANobbMI"),
+            QStringLiteral("Sodium"), QStringLiteral("sodium-fabric-0.9.2+mc26.2.jar"),
+            QString(40, QLatin1Char('e')));
+        sodiumPinned.versions.first().id = QStringLiteral("xJZxADzI");
+        sodiumLatest.versions.append(sodiumPinned.versions.first());
+
+        Presets::ModInstallRequest rootOrderReq;
+        rootOrderReq.gameVersion = QStringLiteral("26.2");
+        rootOrderReq.loader = QStringLiteral("fabric");
+        rootOrderReq.references = {
+            makeMod(QStringLiteral("curseforge"), QStringLiteral("220318"),
+                    QStringLiteral("Biomes O' Plenty"),
+                    QStringLiteral("BiomesOPlenty-fabric-26.2.jar"),
+                    QString(40, QLatin1Char('1')), {cfFabricDep}),
+            makeMod(QStringLiteral("modrinth"), QStringLiteral("ohNO6lps"),
+                    QStringLiteral("ForgeConfigAPIPort"),
+                    QStringLiteral("ForgeConfigAPIPort-26.2.jar"),
+                    QString(40, QLatin1Char('2')), {mrFabricDep}),
+            iris,
+            makeMod(QStringLiteral("modrinth"), QStringLiteral("P7dR8mSH"),
+                    QStringLiteral("Fabric API"),
+                    QStringLiteral("fabric-api-0.170.1+26.2.jar"),
+                    QString(40, QLatin1Char('4'))),
+            sodiumLatest,
+        };
+        rootOrderReq.dependencyAnswers.insert(QStringLiteral("curseforge:306612"), cfFabric.versions);
+        rootOrderReq.dependencyTitles.insert(QStringLiteral("curseforge:306612"), cfFabric.title);
+        rootOrderReq.dependencyAnswers.insert(QStringLiteral("modrinth:P7dR8mSH"),
+                                              rootOrderReq.references.at(3).versions);
+        rootOrderReq.dependencyAnswers.insert(QStringLiteral("modrinth:AANobbMI"),
+                                              sodiumLatest.versions);
+        const Presets::ModInstallPlan rootOrderPlan = Presets::planModInstall(rootOrderReq);
+        const Presets::ModInstallRow *sodiumRow =
+            findRow(rootOrderPlan, QStringLiteral("modrinth:AANobbMI"));
+        const Presets::ModInstallRow *mrFabricRow =
+            findRow(rootOrderPlan, QStringLiteral("modrinth:P7dR8mSH"));
+        const Presets::ModInstallRow *cfFabricRow =
+            findRow(rootOrderPlan, QStringLiteral("curseforge:306612"));
+        check(rootOrderPlan.ok && sodiumRow != nullptr && !sodiumRow->fromDependency &&
+                  sodiumRow->version.id == QStringLiteral("xJZxADzI") &&
+                  sodiumRow->pinnedVersionId == QStringLiteral("xJZxADzI") &&
+                  !sodiumRow->pinSources.isEmpty(),
+              "PM16 父模组排在前面时被精确锁定的主模组仍保留根身份并选中锁版本",
+              sodiumRow ? QStringLiteral("fromDep=%1 ver=%2").arg(sodiumRow->fromDependency).arg(sodiumRow->version.id)
+                        : QStringLiteral("<缺>"));
+        check(mrFabricRow != nullptr && !mrFabricRow->fromDependency &&
+                  mrFabricRow->status == Presets::ModInstallStatus::Download &&
+                  cfFabricRow != nullptr && cfFabricRow->fromDependency &&
+                  cfFabricRow->status == Presets::ModInstallStatus::AlreadyInstalled,
+              "PM16 排在后面的显式主模组 Fabric API 不被依赖抢走 Download 槽位",
+              mrFabricRow && cfFabricRow
+                  ? QStringLiteral("mr=%1/%2 cf=%3/%4")
+                        .arg(mrFabricRow->fromDependency)
+                        .arg(int(mrFabricRow->status))
+                        .arg(cfFabricRow->fromDependency)
+                        .arg(int(cfFabricRow->status))
+                  : QStringLiteral("<缺>"));
     }
 }
 
