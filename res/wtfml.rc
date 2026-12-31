@@ -1,8 +1,8 @@
 // 三件事：exe 的应用图标 + res/wtfml.manifest + 版本资源（VERSIONINFO）。
 //
-// 图标 ID **必须是 1**（IDI_ICON1）：资源管理器 / 固定到任务栏取的是第一组图标，
-// windres 按 ID 排序，ID 最小的排第一。它和下面 manifest 的 (类型 24, 编号 1)、
-// 版本资源的 (类型 16, 编号 1) 是不同的资源类型，编号撞了不影响。
+// 图标的资源名**必须是字符串 IDI_ICON1**，不要改成数字，也不要 #define 它：Qt 的 Windows
+// 平台插件按这个名字取窗口类图标。资源管理器 / 固定到任务栏取的是第一组图标，这里只有一组。
+// 下面 manifest 的 (类型 24, 编号 1) 和版本资源的 (类型 16, 编号 1) 类型不同，编号相同不冲突。
 // 路径按 windres 的规矩相对这个 .rc 所在目录解析（下面 wtfml.manifest 就是这么写的）。
 // NOTE: windres 只看 .rc、不看它引用的 .ico —— 换图标后靠 CMakeLists.txt 里那条
 //       OBJECT_DEPENDS 让这份 .rc 重编，不然 exe 里还是旧图标。
