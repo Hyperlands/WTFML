@@ -14,6 +14,8 @@
 #include "TitleBar.hpp"
 #include "RowActivation.hpp"
 #include "auth/AuthManager.hpp"
+#include "auth/AccountStore.hpp"
+#include "auth/SkinApi.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/DownloadCompletionController.hpp"
@@ -1071,6 +1073,19 @@ void ConnectionsController::setup() {
             &MainWindow::onDeviceCodeReady);
     connect(m_owner->m_authManager, &AuthManager::loginSucceeded, m_owner, &MainWindow::onLoginSucceeded);
     connect(m_owner->m_authManager, &AuthManager::loginFailed, m_owner, &MainWindow::onLoginFailed);
+    // 登录 / 续期拿到的档案响应里带着披风列表：直接交给皮肤那一层落盘，不再另发请求。
+    connect(m_owner->m_authManager, &AuthManager::playerProfileFetched, m_owner,
+            &MainWindow::onPlayerProfileFetched);
+    // 披风列表取到（启动后台取、账号页刷新、手动刷新）后，把正穿着的那件同步到主页小人；
+    // 账号页没开着时也要同步，所以接在 SkinApi 这一条信号上。
+    connect(m_owner->m_skinApi, &SkinApi::ownedCapesFinished, m_owner,
+            [this](const QString &uuid, const QString &error) {
+                if (!error.isEmpty()) {
+                    return;
+                }
+                m_owner->m_capeAutoFetchFailedUuids.remove(uuid);
+                m_owner->syncOwnedCapeToSkin(uuid);
+            });
     // 刷新令牌失效 / 重新登录成功会改「需要重新登录」标记；账号页开着时列表要跟着变。
     connect(m_owner->m_authManager, &AuthManager::needsReloginChanged, m_owner,
             &MainWindow::refreshAccountRows);
@@ -1087,6 +1102,15 @@ void ConnectionsController::setup() {
     connect(m_owner->m_playerSkin, &PlayerSkinController::hintChanged, m_owner, &MainWindow::updateSkinHint);
     connect(m_owner->m_playerSkin, &PlayerSkinController::logMessage, m_owner,
             [this](const QString &text) { m_owner->appendLog(text); });
+    // 后台档案把披风列表的选中项改了：开着的账号页跟着重画（换账号 / 离线时不碰）。
+    connect(m_owner->m_playerSkin, &PlayerSkinController::capesChanged, m_owner,
+            [this](const QString &uuid) {
+                if (m_owner->m_accountSkinDialog == nullptr ||
+                    AccountStore::activeUuid() != uuid || m_owner->offlineIdentity()) {
+                    return;
+                }
+                m_owner->applyCachedCapes(uuid);
+            });
 
     // 游戏进程信号。三条都带 sessionId（哪一份会话说的）—— 同时开着好几份时，日志里
     // 那句"哪来的"和底栏那格"还有谁在跑"全靠它归属。

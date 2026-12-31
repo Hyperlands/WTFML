@@ -13,9 +13,12 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFuture>
 #include <QHash>
 #include <QJsonArray>
 #include <QSet>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>
 
 namespace AgentUpgradePreflight {
 
@@ -102,19 +105,101 @@ Result run(const Request &request, const Platform &platform) {
         return result;
     }
     const QString loader = Presets::normalizeCompatibilityLoader(request.loader);
+    QElapsedTimer totalClock;
+    totalClock.start();
+    const auto cancelled = [&] {
+        return request.cancelled && request.cancelled->load(std::memory_order_relaxed);
+    };
+    const auto budgetExceeded = [&] {
+        return request.totalBudgetMs > 0 && totalClock.elapsed() >= request.totalBudgetMs;
+    };
     QStringList notes;
     bool truncated = false;
+
+    // ---------- 0. 原版目标快速返回：不调平台查询，避免混入其他加载器发行版 ----------
+    const QFileInfoList entries = QDir(modsDir).entryInfoList(
+        {QStringLiteral("*.jar"), QStringLiteral("*.jar.disabled")},
+        QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+    if (!Presets::supportsModPresets(loader)) {
+        QStringList enabledNames;
+        QStringList disabledNames;
+        for (const QFileInfo &info : entries) {
+            if (enabledNames.size() + disabledNames.size() >= qMax(1, request.maxFiles)) {
+                truncated = true;
+                break;
+            }
+            const QString fileName = info.fileName();
+            if (fileName.endsWith(QStringLiteral(".disabled"), Qt::CaseInsensitive)) {
+                disabledNames.append(fileName);
+            } else {
+                enabledNames.append(fileName);
+            }
+        }
+        QJsonArray mods;
+        QJsonArray unresolved;
+        const QString problemText = tr("目标是原版（无模组加载器），无法运行模组。");
+        for (const QString &fileName : std::as_const(enabledNames)) {
+            if (mods.size() >= kRowLimit) {
+                truncated = true;
+                break;
+            }
+            QJsonObject row{{QStringLiteral("title"), fileName},
+                            {QStringLiteral("fileName"), fileName},
+                            {QStringLiteral("status"), QStringLiteral("incompatible")},
+                            {QStringLiteral("required"), true},
+                            {QStringLiteral("fromDependency"), false},
+                            {QStringLiteral("files"), QJsonArray{fileName}},
+                            {QStringLiteral("problem"), problemText}};
+            mods.append(row);
+            QJsonObject blocked = row;
+            blocked.insert(QStringLiteral("kind"), QStringLiteral("mod"));
+            blocked.insert(QStringLiteral("options"),
+                           QJsonArray{QStringLiteral("disable"),
+                                      QStringLiteral("pick_loader_target")});
+            unresolved.append(blocked);
+        }
+        const bool solvable = enabledNames.isEmpty();
+        const QString summary =
+            solvable
+                ? tr("目标为原版（Minecraft %1），当前实例没有已启用的模组。").arg(gameVersion)
+                : tr("不可解：目标是原版（Minecraft %1），无法运行当前已启用的 %2 个模组。")
+                      .arg(gameVersion)
+                      .arg(enabledNames.size());
+        result.data = QJsonObject{
+            {QStringLiteral("target"),
+             QJsonObject{{QStringLiteral("gameVersion"), gameVersion},
+                         {QStringLiteral("loader"), loader}}},
+            {QStringLiteral("solvable"), solvable},
+            {QStringLiteral("summary"), summary},
+            {QStringLiteral("counts"),
+             QJsonObject{{QStringLiteral("mods"), enabledNames.size()},
+                         {QStringLiteral("replace"), 0},
+                         {QStringLiteral("dependencies"), 0},
+                         {QStringLiteral("unresolved"), enabledNames.size()},
+                         {QStringLiteral("unidentified"), 0},
+                         {QStringLiteral("disabled"), disabledNames.size()}}},
+            {QStringLiteral("mods"), mods},
+            {QStringLiteral("dependencies"), QJsonArray{}},
+            {QStringLiteral("unresolved"), unresolved},
+            {QStringLiteral("unidentified"), QJsonArray{}},
+            {QStringLiteral("disabled"), QJsonArray::fromStringList(disabledNames.mid(0, kRowLimit))},
+            {QStringLiteral("conflicts"), QJsonArray{}},
+            {QStringLiteral("notes"), QJsonArray{}},
+            {QStringLiteral("truncated"), truncated},
+            {QStringLiteral("readOnly"), true}};
+        return result;
+    }
 
     // ---------- 1. 清单与 SHA-1（只读）----------
     QList<LocalFile> files;
     {
-        const QDir dir(modsDir);
-        const QFileInfoList entries = dir.entryInfoList(
-            {QStringLiteral("*.jar"), QStringLiteral("*.jar.disabled")},
-            QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
         QElapsedTimer clock;
         clock.start();
         for (const QFileInfo &info : entries) {
+            if (cancelled()) {
+                result.problem = tr("升级预检已取消。");
+                return result;
+            }
             if (files.size() >= qMax(1, request.maxFiles)) {
                 truncated = true;
                 break;
@@ -142,10 +227,18 @@ Result run(const Request &request, const Platform &platform) {
         if (!file.enabled || sha1.isEmpty() || sha1s.contains(sha1)) continue;
         sha1s.append(sha1);
     }
+    if (cancelled()) {
+        result.problem = tr("升级预检已取消。");
+        return result;
+    }
     if (platform.lookupModrinth && !sha1s.isEmpty()) {
         QString problem;
         const QList<AgentModCompat::PlatformEntry> entries =
             platform.lookupModrinth(sha1s, &problem);
+        if (cancelled()) {
+            result.problem = tr("升级预检已取消。");
+            return result;
+        }
         for (const AgentModCompat::PlatformEntry &entry : entries) {
             const QString sha1 = entry.sha1.trimmed().toLower();
             if (sha1.isEmpty() || entry.projectId.isEmpty()) continue;
@@ -154,7 +247,7 @@ Result run(const Request &request, const Platform &platform) {
         }
         if (!problem.isEmpty()) notes.append(problem);
     }
-    if (platform.lookupCurseForge) {
+    if (platform.lookupCurseForge && !budgetExceeded()) {
         QStringList pending;
         for (const LocalFile &file : std::as_const(files)) {
             const QString sha1 = file.sha1.trimmed().toLower();
@@ -165,6 +258,10 @@ Result run(const Request &request, const Platform &platform) {
             QString problem;
             const QList<AgentModCompat::PlatformEntry> entries =
                 platform.lookupCurseForge(pending, &problem);
+            if (cancelled()) {
+                result.problem = tr("升级预检已取消。");
+                return result;
+            }
             for (const AgentModCompat::PlatformEntry &entry : entries) {
                 const QString sha1 = entry.sha1.trimmed().toLower();
                 if (sha1.isEmpty() || entry.projectId.isEmpty() || bySha1.contains(sha1)) continue;
@@ -195,9 +292,15 @@ Result run(const Request &request, const Platform &platform) {
 
     QHash<QString, Presets::ModResolveInput> answers;
     QHash<QString, QStringList> filesByKey;
-    const auto fetch = [&](const Presets::ModReference &reference) {
-        const QString key = reference.key();
-        if (key.isEmpty() || answers.contains(key)) return;
+    bool budgetTruncated = false;
+    const auto makeUnqueried = [](const Presets::ModReference &reference, const QString &problem) {
+        Presets::ModResolveInput answer;
+        answer.reference = reference;
+        answer.queried = false;
+        answer.queryProblem = problem;
+        return answer;
+    };
+    const auto fetchOne = [&](const Presets::ModReference &reference) {
         Presets::ModResolveInput answer;
         answer.reference = reference;
         answer.queried = true;
@@ -210,9 +313,72 @@ Result run(const Request &request, const Platform &platform) {
             answer.queryFailed = true;
             answer.queryProblem = tr("平台版本查询未接入。");
         }
-        answers.insert(key, answer);
+        return answer;
     };
-    QList<Presets::ModResolveInput> references;
+    const auto fetchBatch = [&](const QList<Presets::ModReference> &batch) -> bool {
+        QList<Presets::ModReference> unique;
+        QSet<QString> seen;
+        for (const Presets::ModReference &reference : batch) {
+            const QString key = reference.key();
+            if (key.isEmpty() || answers.contains(key) || seen.contains(key)) continue;
+            seen.insert(key);
+            unique.append(reference);
+        }
+        if (unique.isEmpty()) return true;
+        const int workers = qBound(1, request.maxConcurrency, 8);
+        if (workers <= 1 || unique.size() <= 1) {
+            for (const Presets::ModReference &reference : std::as_const(unique)) {
+                if (cancelled()) {
+                    result.problem = tr("升级预检已取消。");
+                    return false;
+                }
+                if (budgetExceeded()) {
+                    budgetTruncated = true;
+                    answers.insert(reference.key(),
+                                   makeUnqueried(reference, tr("升级预检已超过时间预算。")));
+                    continue;
+                }
+                answers.insert(reference.key(), fetchOne(reference));
+            }
+            return true;
+        }
+        // 使用局部线程池避免在调用方已占满全局池时发生嵌套等待死锁。
+        QThreadPool pool;
+        pool.setMaxThreadCount(workers);
+        for (int offset = 0; offset < unique.size(); offset += workers) {
+            if (cancelled()) {
+                result.problem = tr("升级预检已取消。");
+                return false;
+            }
+            if (budgetExceeded()) {
+                budgetTruncated = true;
+                for (int i = offset; i < unique.size(); ++i) {
+                    const Presets::ModReference &ref = unique.at(i);
+                    answers.insert(ref.key(),
+                                   makeUnqueried(ref, tr("升级预检已超过时间预算。")));
+                }
+                return true;
+            }
+            const int end = qMin(unique.size(), offset + workers);
+            QList<QFuture<Presets::ModResolveInput>> futures;
+            futures.reserve(end - offset);
+            for (int i = offset; i < end; ++i) {
+                const Presets::ModReference ref = unique.at(i);
+                futures.append(QtConcurrent::run(&pool, [fetchOne, ref]() {
+                    return fetchOne(ref);
+                }));
+            }
+            for (QFuture<Presets::ModResolveInput> &future : futures) {
+                future.waitForFinished();
+                const Presets::ModResolveInput answer = future.result();
+                answers.insert(answer.reference.key(), answer);
+            }
+        }
+        return true;
+    };
+
+    QList<Presets::ModReference> rootRefs;
+    QSet<QString> rootKeys;
     for (const Root &root : std::as_const(roots)) {
         Presets::ModReference reference;
         reference.platform = root.source;
@@ -225,9 +391,15 @@ Result run(const Request &request, const Platform &platform) {
             continue;
         }
         filesByKey[key].append(root.file.fileName);
-        if (answers.contains(key)) continue;  // 同一个项目被多个文件认领：只算一条
-        fetch(reference);
-        references.append(answers.value(key));
+        if (rootKeys.contains(key)) continue;  // 同一个项目被多个文件认领：只算一条
+        rootKeys.insert(key);
+        rootRefs.append(reference);
+    }
+    if (!fetchBatch(rootRefs)) return result;
+    QList<Presets::ModResolveInput> references;
+    references.reserve(rootRefs.size());
+    for (const Presets::ModReference &reference : std::as_const(rootRefs)) {
+        references.append(answers.value(reference.key()));
     }
 
     // ---------- 4. 依赖闭包：缺哪条问哪条，直到不再变大 ----------
@@ -235,6 +407,10 @@ Result run(const Request &request, const Platform &platform) {
     bool answersTruncated = false;
     const int maxAnswers = qMax(1, request.maxAnswers);
     for (int pass = 0; pass <= maxAnswers; ++pass) {
+        if (cancelled()) {
+            result.problem = tr("升级预检已取消。");
+            return result;
+        }
         Presets::ModInstallRequest installRequest;
         installRequest.gameVersion = gameVersion;
         installRequest.loader = loader;
@@ -246,21 +422,27 @@ Result run(const Request &request, const Platform &platform) {
             }
         }
         plan = Presets::planModInstall(installRequest);
-        bool fetched = false;
+        if (budgetTruncated) break;
+        QList<Presets::ModReference> pendingBatch;
         for (const Presets::ModInstallRow &row : std::as_const(plan.rows)) {
             if (row.key.isEmpty() || answers.contains(row.key)) continue;
-            if (answers.size() >= maxAnswers) {
+            if (answers.size() + pendingBatch.size() >= maxAnswers) {
                 answersTruncated = true;
                 break;
             }
-            fetch(row.reference);
-            fetched = true;
+            pendingBatch.append(row.reference);
         }
-        if (!fetched) break;
+        if (pendingBatch.isEmpty()) break;
+        if (!fetchBatch(pendingBatch)) return result;
     }
     if (answersTruncated) {
         truncated = true;
         notes.append(tr("依赖展开达到 %1 项上限，未继续展开。").arg(maxAnswers));
+    }
+    if (budgetTruncated) {
+        truncated = true;
+        notes.append(tr("升级预检超过 %1 秒时间预算，未继续查询剩余项目。")
+                         .arg(qMax<qint64>(1, request.totalBudgetMs / 1000)));
     }
 
     // ---------- 5. 结果 ----------
@@ -275,7 +457,8 @@ Result run(const Request &request, const Platform &platform) {
     }
     const auto problemOf = [&](const Presets::ModInstallRow &row) {
         const auto it = answers.constFind(row.key);
-        if (it != answers.constEnd() && it->queryFailed && !it->queryProblem.trimmed().isEmpty()) {
+        if (it != answers.constEnd() && (it->queryFailed || !it->queried) &&
+            !it->queryProblem.trimmed().isEmpty()) {
             return it->queryProblem.trimmed();
         }
         return row.problem;

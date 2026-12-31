@@ -177,6 +177,7 @@
 #include "controllers/JavaSettingsController.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/LauncherPreferencesController.hpp"
+#include "update/LauncherUpdater.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/IntegrityController.hpp"
 #include "controllers/ToolboxController.hpp"
@@ -316,7 +317,9 @@ private:
 
 }  // namespace
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(QWidget *parent) : MainWindow(parent, LauncherUpdaterConfig::production()) {}
+
+MainWindow::MainWindow(QWidget *parent, LauncherUpdaterConfig updates)
     : QMainWindow(parent),
       m_ui(new MainWindowUI(this)),
       m_settings(new LauncherSettings(this)),
@@ -331,7 +334,7 @@ MainWindow::MainWindow(QWidget *parent)
       m_groupStore(new InstanceGroupStore(this)),
       m_skinStore(new PlayerSkinStore(this)),
       m_skinApi(new SkinApi(this)),
-      m_playerSkin(new PlayerSkinController(m_authManager, m_skinStore, this)) {
+      m_playerSkin(new PlayerSkinController(m_authManager, m_skinStore, m_skinApi, this)) {
     // 安装页那一层（要装哪个原版、选中哪条加载器、名称框里那份"用户改过没有"）。
     // NOTE: 它的构造里**特意不碰那棵树的界面** —— 第一次重画是进安装页的 `openPage()`；
     // 构造只把「选中」这一位初始化成 `MainWindowUI::modLoaderNoneIndex()`。
@@ -591,6 +594,7 @@ MainWindow::MainWindow(QWidget *parent)
             [this](const QString &text) { appendLog(text); },
             [this] { refreshInstalledVersions(); }, [this] { refreshAvailableVersions(); }},
         this);
+    setupLauncherUpdates(std::move(updates));
     m_crashReports = new CrashReportController(
         m_activityCenter, m_ui->overlay(), this,
         CrashReportController::Host{
@@ -1398,11 +1402,10 @@ MainWindow::MainWindow(QWidget *parent)
     // 底栏那三格的初始值：登录名可能已经从存下来的令牌里恢复了，进度两格先藏起来，
     // 运行状态也要等第一次真的启动才有内容。
     updateBottomBar();
-    // 主页右栏那个小人 + 底栏头像。放在 updateBottomBar() 之后是因为它要问
-    // AuthManager"登过没有"，而那份状态是在它自己的构造函数里从盘上读回来的。
-    // **必须在 fetchAvailableVersions() 之前**：那一下要发网络请求，外观这条线不该
-    // 排在它后面（离线那条路更是完全不让它走）。
-    startPlayerSkinLoad();
+    // 主页右栏那个小人 + 底栏头像：**等窗口首帧画完再读缓存、解码、发请求**（见
+    // scheduleInitialSkinLoad()）。构造函数里只挂那一发 —— 早于 window.show() 就读档案、
+    // 解贴图、发请求会把启动打开时间拖长。
+    scheduleInitialSkinLoad();
     // 底栏那两块上拉面板里画什么、行尾的按钮点了做什么（面板本身在 MainWindowUI 里，
     // 它不查数据）。**每次点开现算一遍**：面板弹出来那一刻的一张快照，它自己不会跟着
     // 刷新（实例随时会结束、账号随时会多一个），所以这里不许缓存上一次那几行。

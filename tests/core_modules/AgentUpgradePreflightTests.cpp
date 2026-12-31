@@ -19,6 +19,10 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QThread>
+
+#include <atomic>
+#include <memory>
 
 namespace {
 
@@ -330,5 +334,184 @@ void runAgentUpgradePreflightTests() {
                 AgentUpgradePreflight::run(noVersion, platform);
             check(!empty.problem.isEmpty(), "升级预检：目标版本为空时如实失败", empty.problem);
         }
+    }
+
+    // ---------- 原版目标：跳过全部平台查询 ----------
+    {
+        QTemporaryDir temp;
+        check(temp.isValid(), "升级预检：原版测试临时目录可建");
+        if (!temp.isValid()) return;
+        const QString mods = temp.filePath(QStringLiteral("mods"));
+        writeFile(mods + QStringLiteral("/alpha.jar"), QByteArrayLiteral("alpha-bytes"));
+        writeFile(mods + QStringLiteral("/off.jar.disabled"), QByteArrayLiteral("off-bytes"));
+
+        int platformCalls = 0;
+        AgentUpgradePreflight::Platform platform;
+        platform.lookupModrinth = [&](const QStringList &, QString *) {
+            ++platformCalls;
+            return QList<AgentModCompat::PlatformEntry>{};
+        };
+        platform.lookupCurseForge = [&](const QStringList &, QString *) {
+            ++platformCalls;
+            return QList<AgentModCompat::PlatformEntry>{};
+        };
+        platform.versions = [&](const QString &, const QString &) {
+            ++platformCalls;
+            return AgentUpgradePreflight::VersionAnswer{};
+        };
+
+        AgentUpgradePreflight::Request request;
+        request.modsDir = mods;
+        request.gameVersion = QStringLiteral("26.4");
+        request.loader = QStringLiteral("vanilla");
+        const AgentUpgradePreflight::Result result = AgentUpgradePreflight::run(request, platform);
+        check(result.problem.isEmpty() && platformCalls == 0,
+              "升级预检：原版目标不调任何平台回调", QString::number(platformCalls));
+        const QJsonArray unresolved = result.data.value(QStringLiteral("unresolved")).toArray();
+        check(!result.data.value(QStringLiteral("solvable")).toBool() &&
+                  unresolved.size() == 1 &&
+                  unresolved.first().toObject().value(QStringLiteral("status")).toString() ==
+                      QStringLiteral("incompatible") &&
+                  unresolved.first().toObject().value(QStringLiteral("options")).toArray().contains(
+                      QStringLiteral("pick_loader_target")) &&
+                  result.data.value(QStringLiteral("disabled")).toArray() ==
+                      QJsonArray{QStringLiteral("off.jar.disabled")},
+              "升级预检：原版目标下已启用模组全部标 incompatible 并提示 pick_loader_target",
+              QString::fromUtf8(QJsonDocument(unresolved).toJson(QJsonDocument::Compact)));
+
+        QTemporaryDir emptyTemp;
+        if (emptyTemp.isValid()) {
+            const QString emptyMods = emptyTemp.filePath(QStringLiteral("mods"));
+            QDir().mkpath(emptyMods);
+            writeFile(emptyMods + QStringLiteral("/off.jar.disabled"), QByteArrayLiteral("off"));
+            AgentUpgradePreflight::Request emptyReq;
+            emptyReq.modsDir = emptyMods;
+            emptyReq.gameVersion = QStringLiteral("26.4");
+            emptyReq.loader.clear();
+            const AgentUpgradePreflight::Result emptyResult =
+                AgentUpgradePreflight::run(emptyReq, platform);
+            check(emptyResult.problem.isEmpty() && platformCalls == 0 &&
+                      emptyResult.data.value(QStringLiteral("solvable")).toBool() &&
+                      emptyResult.data.value(QStringLiteral("unresolved")).toArray().isEmpty(),
+                  "升级预检：原版目标且无启用模组时直接 solvable 且零平台查询");
+        }
+    }
+
+    // ---------- 取消与有界并发 ----------
+    {
+        QTemporaryDir temp;
+        check(temp.isValid(), "升级预检：并发测试临时目录可建");
+        if (!temp.isValid()) return;
+        const QString mods = temp.filePath(QStringLiteral("mods"));
+        QHash<QString, QString> shaByProj;
+        for (int i = 0; i < 4; ++i) {
+            const QByteArray bytes = QStringLiteral("mod-bytes-%1").arg(i).toUtf8();
+            writeFile(mods + QStringLiteral("/mod-%1.jar").arg(i), bytes);
+            shaByProj.insert(QStringLiteral("proj-%1").arg(i), sha1Of(bytes));
+        }
+
+        // 预先取消：不调用版本查询并及时返回取消错误。
+        {
+            auto cancelFlag = std::make_shared<std::atomic<bool>>(true);
+            std::atomic<int> versionCalls{0};
+            AgentUpgradePreflight::Platform platform;
+            platform.lookupModrinth = [&](const QStringList &, QString *) {
+                QList<AgentModCompat::PlatformEntry> entries;
+                for (auto it = shaByProj.constBegin(); it != shaByProj.constEnd(); ++it) {
+                    entries.append(platformHit(it.value(), it.key()));
+                }
+                return entries;
+            };
+            platform.versions = [&](const QString &, const QString &) {
+                ++versionCalls;
+                return AgentUpgradePreflight::VersionAnswer{};
+            };
+            AgentUpgradePreflight::Request request;
+            request.modsDir = mods;
+            request.gameVersion = QStringLiteral("26.2");
+            request.loader = QStringLiteral("fabric");
+            request.cancelled = cancelFlag;
+            const AgentUpgradePreflight::Result cancelled =
+                AgentUpgradePreflight::run(request, platform);
+            check(!cancelled.problem.isEmpty() && versionCalls.load() == 0,
+                  "升级预检：取消标记置位后立即失败且跳过后续查询", cancelled.problem);
+        }
+
+        // 4 路并发查询：全部根模组准确解析。
+        {
+            std::atomic<int> versionCalls{0};
+            std::atomic<int> active{0};
+            std::atomic<int> peak{0};
+            AgentUpgradePreflight::Platform platform;
+            platform.lookupModrinth = [&](const QStringList &, QString *) {
+                QList<AgentModCompat::PlatformEntry> entries;
+                for (auto it = shaByProj.constBegin(); it != shaByProj.constEnd(); ++it) {
+                    entries.append(platformHit(it.value(), it.key()));
+                }
+                return entries;
+            };
+            platform.versions = [&](const QString &projectId, const QString &) {
+                const int now = ++active;
+                int prev = peak.load();
+                while (now > prev && !peak.compare_exchange_weak(prev, now)) {
+                }
+                QThread::msleep(25);
+                ++versionCalls;
+                --active;
+                AgentUpgradePreflight::VersionAnswer answer;
+                answer.versions = {release(projectId + QStringLiteral("-262"),
+                                           QStringLiteral("1.0.0"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric"))};
+                return answer;
+            };
+            AgentUpgradePreflight::Request request;
+            request.modsDir = mods;
+            request.gameVersion = QStringLiteral("26.2");
+            request.loader = QStringLiteral("fabric");
+            request.maxConcurrency = 4;
+            const AgentUpgradePreflight::Result result =
+                AgentUpgradePreflight::run(request, platform);
+            check(result.problem.isEmpty() &&
+                      result.data.value(QStringLiteral("solvable")).toBool() &&
+                      versionCalls.load() == 4 &&
+                      result.data.value(QStringLiteral("mods")).toArray().size() == 4,
+                  "升级预检：maxConcurrency=4 时全部根模组并发解析成功",
+                  QStringLiteral("calls=%1 peak=%2").arg(versionCalls.load()).arg(peak.load()));
+        }
+    }
+
+    // ---------- 平台前置检查不依赖文件名排序（AgentModCompat::applyPlatform）----------
+    {
+        AgentModCompat::InstalledFile alpha;
+        alpha.fileName = QStringLiteral("Alpha.jar");
+        alpha.enabled = true;
+        alpha.sha1 = QStringLiteral("1111111111111111111111111111111111111111");
+        alpha.declaration.modId = QStringLiteral("alpha");
+        AgentModCompat::InstalledFile fabricApi;
+        fabricApi.fileName = QStringLiteral("fabric-api.jar");
+        fabricApi.enabled = true;
+        fabricApi.sha1 = QStringLiteral("2222222222222222222222222222222222222222");
+        fabricApi.declaration.modId = QStringLiteral("fabric-api");
+        AgentModCompat::PlatformEntry alphaEntry;
+        alphaEntry.sha1 = alpha.sha1;
+        alphaEntry.projectId = QStringLiteral("proj-alpha");
+        alphaEntry.requiredProjectIds = QStringList{QStringLiteral("proj-fabric-api")};
+        AgentModCompat::PlatformEntry fabricEntry;
+        fabricEntry.sha1 = fabricApi.sha1;
+        fabricEntry.projectId = QStringLiteral("proj-fabric-api");
+        AgentModCompat::Target target;
+        target.gameVersion = QStringLiteral("26.2");
+        target.loader = QStringLiteral("fabric");
+        AgentModCompat::Analysis analysis;
+        AgentModCompat::applyPlatform(&analysis, {alpha, fabricApi}, {alphaEntry, fabricEntry},
+                                      target, true);
+        bool sawMissingDependency = false;
+        for (const AgentModCompat::Issue &issue : analysis.issues) {
+            if (issue.type == QStringLiteral("missing_dependency")) {
+                sawMissingDependency = true;
+            }
+        }
+        check(!sawMissingDependency,
+              "平台结果：排在前面依赖后排模组（Alpha -> fabric-api）不误报缺前置");
     }
 }

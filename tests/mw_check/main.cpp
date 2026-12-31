@@ -378,6 +378,7 @@ int main(int argc, char *argv[]) {
         runShutdownTests();
         return g_fail == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("launcher-update-check"))) { runLauncherUpdateTests(); return g_fail == 0 ? 0 : 1; }
     if (app.arguments().contains(QStringLiteral("update-center-check"))) { runUpdateCenterActionTests(); return g_fail == 0 ? 0 : 1; }
     if (app.arguments().contains(QStringLiteral("instance-start-actions-check"))) {
         runInstanceStartActionsTests();
@@ -3026,6 +3027,10 @@ int main(int argc, char *argv[]) {
         check(account != nullptr && avatar != nullptr && accountType != nullptr,
               "第八个窗口里用户名 / 头像 / 底栏第二行都找得到");
         if (account != nullptr && avatar != nullptr && accountType != nullptr) {
+            // 皮肤加载改到首帧画完之后：等这一发把默认外观的贴图铺到底栏头像上。
+            pumpUntil([avatar] {
+                return avatar != nullptr && !avatar->pixmap().isNull() && avatar->text().isEmpty();
+            }, 3000);
             check(account->text() == QStringLiteral("Steve"),
                   "底栏左下显示的是盘上那个真名，不是占位的 Player", account->text());
             // 头像现在是贴图（不是首字母了）。这一屏盘上有令牌、沙盒里却没有外观缓存，
@@ -3158,6 +3163,9 @@ int main(int argc, char *argv[]) {
 
     header("Z. 底栏名字下面那一行（三种取值）+ 「账号与外观」那个入口");
     if (const int result = MwAccountAppearanceChecks(); result != 0) return result;
+
+    header("Z2c. 披风列表缓存与启动后加载");
+    if (const int result = MwCapeCacheChecks(); result != 0) return result;
 
     header("AA. 整合包导入：界面那几道守卫（全程离线）");
     if (const int result = MwModpackImportChecks(versionsDir, window, windowJava, pinGlobalJava, unpinGlobalJava); result != 0) return result;
@@ -3630,6 +3638,9 @@ int main(int argc, char *argv[]) {
     // 量的是**关窗那一刻**：后台那几趟活、那几个子进程、还在飞的网络请求各自怎么收场。
     header("T43. 关窗收尾：worker 线程 / 子进程 / 还在飞的下载（离线）");
     runShutdownTests();
+
+    header("T43U. 启动器自动更新与主窗口的接线：检查走哪条路、立即重启与日志窗（离线）");
+    runLauncherUpdateTests();
 
     // 这一节不造 MainWindow、也不碰数据根目录：只立一张 QTreeWidget，量的是
     // "藏起来选完再显示时滚动条会怎么动"和 restoreTreeScroll() 那一下（见 Support.hpp）。

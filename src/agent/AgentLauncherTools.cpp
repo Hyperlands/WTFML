@@ -484,13 +484,17 @@ bool AgentLauncherTools::handles(const QString &internalName) const {
 }
 
 bool AgentLauncherTools::allowsConcurrentRead(const Agent::ToolCall &call) const {
-    // 只读调用之间不共享在飞状态：`m_async` 按 call.id 记账，`resources.search` 的那一份
+    // 升级预检本身已做有界并发联网查询且带总预算，避免同批再并发叠发多个预检任务。
+    if (AgentToolRegistry::internalName(call.name) == QLatin1String("upgrade.preflight")) {
+        return false;
+    }
+    // 其余只读调用之间不共享在飞状态：`m_async` 按 call.id 记账，`resources.search` 的那一份
     // 汇总也是每次调用自己的。写类工具到不了这里（Loop 只对只读/联网读问这一句）。
-    Q_UNUSED(call);
     return true;
 }
 
 void AgentLauncherTools::cancelPending() {
+    if (m_host != nullptr) m_host->cancelUpgradePreflights();
     // 卡片作废：宿主里那几份 plan 一并丢掉（含下载地址，不留到下一次新预览）。
     for (const Pending &pending : std::as_const(m_pending)) {
         if (pending.kind == Pending::Kind::ResourceInstall &&

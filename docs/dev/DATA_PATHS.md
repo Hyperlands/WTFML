@@ -20,7 +20,7 @@
 | `logs/wtfml-YYYYMMDD-HHmmss.log` | 上一次启动日志轮转存档，保留最近 10 份 |
 | `logs/wtfml-download.log` | 下载诊断明细（`WTFML_DIAG_DOWNLOAD` 构建或 `WTFML_DOWNLOAD_DEBUG=1` 时启用，每次启动截断） |
 | `java/<主版本>/` | 启动器下载或管理的 Java 运行时 |
-| `skins/` | 玩家皮肤与披风缓存：`profile-<uuid>.json`、`<url sha1>.png`、`default-<uuid>-<版本>-<贴图>.png` |
+| `skins/` | 玩家皮肤与披风缓存：`profile-<uuid>.json`、`capes-<uuid>.json`（披风列表：版本号与 id、别名、地址、当前标记，不存令牌）、`<url sha1>.png`、`default-<uuid>-<版本>-<贴图>.png` |
 | `skins/manual-<账号键>.png`、`skins/manual-<账号键>.txt` | 离线账号的手动皮肤副本和模型设置。删除账号默认保留，可勾选同时移除 |
 | `wtfml.tasks` | 任务中心任务历史账本（最近 50 条已完成任务） |
 | `wtfml.download-recovery` | 直链下载暂停/恢复执行记录（DPAPI 密文，最多 64 条） |
@@ -28,7 +28,13 @@
 | `wtfml.history` | 最近游玩记录与累计游玩时长；跨游戏文件夹共用 |
 | `wtfml.updates` | 忽略/固定模组更新的记录；跨游戏文件夹共用 |
 | `wtfml.game-sessions` | 运行中游戏会话的账（进程号、进程创建时间、实例、身份、游戏目录、实际启动的程序；带模组启动的那几份另有一栏 `environment`，是那一趟环境变量的 DPAPI 密文 base64，明文令牌不落盘）。启动器关掉后游戏还在跑时，重开靠它接回；对不上的记录在重开或切目录时当场清掉 |
+| `update/state.json` | 启动器自动更新的记录：已下好的版本、待确认的版本与启动次数、换回提示、坏版本 |
+| `update/staged.exe` | 已下好并通过自检、等退出时替换的新程序 |
+| `update/package.bin`、`update/parts/`、`update/unpacked/` | 下载中的更新包、分段缓存与解压目录，用完即删 |
+| `update/update.lock` | 替换与启动确认期间的互斥锁 |
 | `download-batches/<uuid>.receipt` | 可恢复下载批次记录（最多 64 份，DPAPI 密文） |
+
+自动更新还会在程序旁边放两个临时文件：`<程序名>.exe.old` 是换下来的旧版，新版正常显示 5 秒后删除；`<程序名>.exe.bad` 是换回时挪开的新版，旧版启动时删除。
 
 ## 3. 游戏目录
 
