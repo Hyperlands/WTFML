@@ -349,13 +349,16 @@ inline void makeVersionMeta(const QDir &versionsDir, const QString &id, const QB
 /// 往任意路径写一段内容（目录不存在就建出来），**写完立刻关掉句柄**。
 /// NOTE: 关句柄不是讲究，是必需的：Windows 上文件被一个还开着的 QFile 攥着时，
 /// 后面的删除会静默失败，于是沙盒里每跑一次多留一个目录，而断言照样全绿。
-inline void writeFileAt(const QString &path, const QByteArray &bytes) {
+inline bool writeFileAt(const QString &path, const QByteArray &bytes) {
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile file(path);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        file.write(bytes);
-        file.close();
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+        || file.write(bytes) != bytes.size() || !file.flush()) {
+        check(false, "写入测试文件失败", path + QStringLiteral(" — ") + file.errorString());
+        return false;
     }
+    file.close();
+    return true;
 }
 
 /// 拼一份**真格式**的 `servers.dat`（T20.6 用）：根 TAG_Compound → `servers` 一格

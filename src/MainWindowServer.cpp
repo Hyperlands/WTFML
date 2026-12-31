@@ -27,6 +27,7 @@
 
 #include "server/ServerContent.hpp"
 #include "server/ServerWriteGuard.hpp"
+#include "util/FileRename.hpp"
 #include "manage/FolderManager.hpp"
 #include "ServerSettingsPage.hpp"
 #include "manage/BackupFiles.hpp"
@@ -1112,6 +1113,7 @@ void MainWindow::changeServerContentFiles(const QStringList &paths, ServerFileAc
     if (!editable()) return blocked(MainWindowUI::serverSettingsRunningNote());
 
     int done = 0;
+    const QDeadlineTimer renameDeadline(FileRename::toggleTimeoutMs);
     for (const auto &change : changes) {
         const QString name = change.file.fileName();
         const QFileInfo current(QDir(folder).filePath(name));
@@ -1124,9 +1126,10 @@ void MainWindow::changeServerContentFiles(const QStringList &paths, ServerFileAc
             if (!moveToRecycleBin(current.absoluteFilePath(), &problem)) break;
         } else {
             if (!ServerWriteGuard::acquireFileInDirectory(id, folder, change.destination, &problem)) break;
-            QFile file(current.absoluteFilePath());
-            if (!file.rename(QDir(folder).filePath(change.destination))) {
-                problem = tr("无法将「%1」改为「%2」：%3").arg(name, change.destination, file.errorString());
+            QString reason;
+            if (!FileRename::moveNoReplace(current.absoluteFilePath(), QDir(folder).filePath(change.destination),
+                                           renameDeadline, &reason)) {
+                problem = tr("无法将「%1」改为「%2」：%3").arg(name, change.destination, reason);
                 break;
             }
         }

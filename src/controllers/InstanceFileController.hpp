@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDeadlineTimer>
 #include <QObject>
 #include <QStringList>
 #include <functional>
@@ -55,7 +56,7 @@ private:
     /// `toggleUnchecked()` / `removeUnchecked()` 不做宿主闸；闸只在公开入口和批量开头。
     QStringList beginFileOperation(const QStringList &paths);
     void endFileOperation(const QStringList &ids);
-    bool toggleUnchecked(const QString &path, QString *problem);
+    bool toggleUnchecked(const QString &path, QString *problem, QDeadlineTimer deadline);
     bool removeUnchecked(const QString &path, QString *problem);
     OverlayHost *m_overlay = nullptr;
     Host m_host;

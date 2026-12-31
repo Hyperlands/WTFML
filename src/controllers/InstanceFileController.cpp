@@ -7,6 +7,7 @@
 #include "manage/FolderManager.hpp"
 #include "util/WriteDirectoryGuard.hpp"
 #include "util/AppPaths.hpp"
+#include "util/FileRename.hpp"
 #include "util/SentenceJoin.hpp"
 #include "operations/OperationReport.hpp"
 #include <QUuid>
@@ -108,10 +109,10 @@ bool InstanceFileController::toggle(const QString &path, QString *problem) {
         else InlineMessage::warning(m_overlay, tr("修改失败"), why);
         return false;
     }
-    return toggleUnchecked(path, problem);
+    return toggleUnchecked(path, problem, QDeadlineTimer(FileRename::toggleTimeoutMs));
 }
 
-bool InstanceFileController::toggleUnchecked(const QString &path, QString *problem) {
+bool InstanceFileController::toggleUnchecked(const QString &path, QString *problem, QDeadlineTimer deadline) {
     const auto fail = [this, problem](const QString &text) {
         if (problem) *problem = text;
         else InlineMessage::warning(m_overlay, tr("修改失败"), text);
@@ -131,7 +132,7 @@ bool InstanceFileController::toggleUnchecked(const QString &path, QString *probl
     if (QFileInfo::exists(target))
         return fail(tr("目标「%1」已存在。请先重命名或删除现有项目。")
                         .arg(QDir::toNativeSeparators(target)));
-    if (!QFile::rename(path, target))
+    if (!FileRename::moveNoReplace(path, target, deadline))
         return fail(tr("无法重命名「%1」。请关闭占用文件的程序后重试。")
                         .arg(QDir::toNativeSeparators(path)));
     log(target.endsWith(suffix, Qt::CaseInsensitive)
@@ -243,6 +244,7 @@ void InstanceFileController::toggleMany(const QStringList &paths, bool disable) 
     int changed = 0, failed = 0;
     QStringList problems;
     QList<OperationReport::Entry> entries;
+    const QDeadlineTimer renameDeadline(FileRename::toggleTimeoutMs);
     for (const QString &path : paths) {
         if (path.endsWith(suffix, Qt::CaseInsensitive) == disable) {
             entries.append(OperationReport::Entry{
@@ -251,7 +253,7 @@ void InstanceFileController::toggleMany(const QStringList &paths, bool disable) 
             continue;
         }
         QString problem;
-        if (toggleUnchecked(path, &problem)) {
+        if (toggleUnchecked(path, &problem, renameDeadline)) {
             ++changed;
             entries.append(OperationReport::Entry{
                 QFileInfo(path).fileName(), QFileInfo(path).size(),

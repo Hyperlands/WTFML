@@ -37,6 +37,7 @@
 #include "settings/LauncherSettings.hpp"
 #include "tools/FileHash.hpp"
 #include "util/AppPaths.hpp"
+#include "util/FileRename.hpp"
 #include "util/SystemMemory.hpp"
 
 #include <QCoreApplication>
@@ -1327,7 +1328,7 @@ bool AgentLauncherHostImpl::setModEnabled(const QString &instanceId, const QStri
         }
         return false;
     }
-    if (!dir.rename(fileName, target)) {
+    if (!FileRename::moveNoReplace(sourcePath, targetPath, QDeadlineTimer(FileRename::toggleTimeoutMs))) {
         // 改名失败时原文件还在原处：这里只报原因，不谎称改过。
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "重命名失败，文件可能被占用。");
         return false;
