@@ -357,17 +357,46 @@ int MwTaskSummaryChecks(MainWindow &window) {
                     auto *abActivity = window.findChild<ActivityCenterController *>();
                     Tasks::TaskManager *abLedger = abActivity != nullptr ? abActivity->tasks() : nullptr;
                     const int abFinishedBefore = abLedger != nullptr ? abLedger->finished().size() : -1;
-                    answerNextPrompt(0);
+                    // 答题器只认**标题是这一句**的提示（`answerNextPrompt()` 会把当时开着的任何
+                    // 一条都点掉，而这一节前后还有别的提示会弹）。
+                    const auto answerClearPrompt = [&window](int index) {
+                        auto *timer = new QTimer(&window);
+                        QObject::connect(timer, &QTimer::timeout, timer, [timer, index] {
+                            InlineMessageBox *box = currentPrompt();
+                            if (box == nullptr) return;
+                            auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName());
+                            if (title == nullptr ||
+                                title->text() != MainWindowUI::taskCenterPanelClearText()) return;
+                            timer->stop();
+                            timer->deleteLater();
+                            recordPrompt(box);
+                            if (auto *button =
+                                    box->findChild<QPushButton *>(InlineMessageBox::buttonName(index))) {
+                                button->click();
+                            }
+                        });
+                        timer->start(20);
+                        return timer;
+                    };
+                    QTimer *abPromptTimer = answerClearPrompt(0);
                     clearBtn->click();
                     QApplication::processEvents();
+                    if (abPromptTimer != nullptr) {
+                        abPromptTimer->stop();
+                        abPromptTimer->deleteLater();
+                    }
                     check(g_modalTitle == QStringLiteral("清除已结束记录") &&
                               g_modalText == QStringLiteral("是否清理已结束的失败记录？") &&
                               abLedger != nullptr && abLedger->finished().size() == abFinishedBefore,
                           "AB4 点「清除已结束记录」先问「是否清理已结束的失败记录？」，点「取消」一条都不清",
                           g_modalTitle + QStringLiteral(" / ") + g_modalText);
-                    answerNextPrompt(1);
+                    abPromptTimer = answerClearPrompt(1);
                     clearBtn->click();
                     QApplication::processEvents();
+                    if (abPromptTimer != nullptr) {
+                        abPromptTimer->stop();
+                        abPromptTimer->deleteLater();
+                    }
                 }
                 // 收页走产品的出口（`OverlayHost::evict()` → backPressed），不能只
                 // `abPanel2->close()`：面板是**嵌在覆盖页里**的，close() 只把这一块藏
