@@ -317,11 +317,14 @@ AgentToolResult AgentLauncherTools::handleInstanceContext(const Agent::ToolCall 
                 QStringLiteral("Instance %1").arg(facts.instanceName));
     QJsonObject data = facts.toJson();
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
-    const QString summary = QCoreApplication::translate("AgentLauncherTools", "%1（%2 · %3），Xmx %4 MB")
-                                .arg(facts.instanceName, facts.minecraftVersion,
-                                     facts.loaderName.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "原版")
-                                                                : facts.loaderName)
-                                .arg(facts.xmxMb);
+    const QString summary =
+        (facts.autoMemory
+             ? QCoreApplication::translate("AgentLauncherTools", "%1（%2 · %3），自动内存估算 Xmx %4 MB")
+             : QCoreApplication::translate("AgentLauncherTools", "%1（%2 · %3），Xmx %4 MB"))
+            .arg(facts.instanceName, facts.minecraftVersion,
+                 facts.loaderName.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "原版")
+                                            : facts.loaderName)
+            .arg(facts.xmxMb);
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
                        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
                        QCoreApplication::translate("AgentLauncherTools", "锁定实例"), summary, summary, data);

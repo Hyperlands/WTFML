@@ -1,6 +1,7 @@
 #pragma once
 #include <QHash>
 #include <QObject>
+#include "InstanceFilesPage.hpp"
 #include "download/ResourceCatalog.hpp"
 #include <QPointer>
 #include <QSet>
@@ -17,11 +18,13 @@ public:
     explicit InstanceUpdateCheckController(MainWindow *owner);
     ~InstanceUpdateCheckController() override;
     void waitForLookup();
-    /// @param selectedPaths 只查这几个模组文件；空 = 查整个 `mods/`。资源包、数据包、
-    /// 光影包不在检查范围内（见 `checkInstanceUpdates()` ①）。
+    void decorateServerMods(const QString &serverId, const QString &folder,
+                            QList<InstanceFilesPage::ListedFile> &files);
     /// 服务端的模组更新检查（结果记在 `server:<id>` 键上，和客户端实例完全隔离）。
     void checkServerUpdates(const QString &serverId);
 
+    /// @param selectedPaths 只查这几个模组文件；空 = 查整个 `mods/`。资源包、数据包、
+    /// 光影包不在检查范围内（见 `checkInstanceUpdates()` ①）。
     void checkInstanceUpdates(const QString &instanceId, InstanceSettingsDialog *dialog,
                                      const QStringList &selectedPaths);
     void beginUpdateCheck(const QString &instanceId, InstanceSettingsDialog *dialog,
@@ -40,7 +43,19 @@ public:
     void finishUpdateCheck(QString instanceId);
 private:
     MainWindow &m_owner;
+    // 列表监听目录变化。文件替换、启停或切服后，旧异步结果不能写回新的一页。
+    struct ServerMods {
+        QString id;
+        QString folder;
+        QHash<QString, QPair<qint64, qint64>> stamps;
+        QHash<QString, QString> notes;
+        QHash<QString, QPixmap> icons;
+        quint64 generation = 0;
+    } m_serverMods;
+    QString m_pendingServer;
+    void refreshServerMods();
     struct UpdateCheckRun {
+        quint64 serverGeneration = 0;
         /// 这一趟只查选中的那几个文件。空 = 整个 `mods/`。
         QSet<QString> selectedScope;
         /// 反查那一趟读不动的文件数（这几条没有结论可判，收尾时算进「未能检查」）。

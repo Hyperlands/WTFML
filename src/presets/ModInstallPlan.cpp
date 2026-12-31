@@ -612,6 +612,81 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
         row.status = ModInstallStatus::Unknown;
     }
 
+    // 跨平台去重与文件名碰撞检查：主模组优先保留，跨平台同名（或仅 `+`/`-` 差异）且未被精确锁死
+    // 的前置自动让位于主模组；真正内容不同的同名碰撞直接标 Incompatible 并写明先占方，让预检在
+    // 下载前就能拦下来。
+    const auto crossPlatformKey = [](const QString &fileName) {
+        QString key = fileName.toCaseFolded();
+        key.replace(QLatin1Char('+'), QLatin1Char('-'));
+        return key;
+    };
+    QHash<QString, int> byExactName;
+    QHash<QString, int> byCrossKey;
+    const auto resolveCollision = [&](int index) {
+        ModInstallRow &row = plan.rows[index];
+        if (row.status != ModInstallStatus::Download || row.file.filename.trimmed().isEmpty()) return;
+        const QString exact = row.file.filename.toCaseFolded();
+        const QString cross = crossPlatformKey(row.file.filename);
+        const QString sha = row.file.sha1.trimmed().toLower();
+        const int exactIndex = byExactName.value(exact, -1);
+        const int crossIndex = byCrossKey.value(cross, -1);
+
+        if (exactIndex >= 0) {
+            const ModInstallRow &first = plan.rows.at(exactIndex);
+            const QString firstSha = first.file.sha1.trimmed().toLower();
+            if (!sha.isEmpty() && sha == firstSha) {
+                row.status = ModInstallStatus::AlreadyInstalled;
+                row.details.append(
+                    QCoreApplication::translate("Presets", "与「%1」指向同一文件（SHA-1 相同），已合并。")
+                        .arg(first.title));
+                return;
+            }
+            if (row.fromDependency &&
+                platformOfKey(first.key) != platformOfKey(row.key) &&
+                !exactVersions.contains(row.key)) {
+                row.status = ModInstallStatus::AlreadyInstalled;
+                row.details.append(
+                    QCoreApplication::translate("Presets",
+                                                "已由「%1」（%2）提供同名文件，跳过跨平台重复下载。")
+                        .arg(first.title, first.key));
+                return;
+            }
+            if (!sha.isEmpty() && !firstSha.isEmpty()) {
+                row.status = ModInstallStatus::Incompatible;
+                row.problem =
+                    QCoreApplication::translate("Presets",
+                                                "文件名「%1」与「%2」（%3）冲突且内容不同，未写入。")
+                        .arg(row.file.filename, first.title, first.key);
+                if (!plan.conflicts.contains(row.problem)) plan.conflicts.append(row.problem);
+            }
+            return;
+        }
+        if (row.fromDependency && crossIndex >= 0 && !exactVersions.contains(row.key)) {
+            const ModInstallRow &first = plan.rows.at(crossIndex);
+            const QString firstSha = first.file.sha1.trimmed().toLower();
+            const bool sameSha = !sha.isEmpty() && sha == firstSha;
+            if (sameSha || platformOfKey(first.key) != platformOfKey(row.key)) {
+                row.status = ModInstallStatus::AlreadyInstalled;
+                row.details.append(
+                    sameSha
+                        ? QCoreApplication::translate("Presets", "与「%1」指向同一文件（SHA-1 相同），已合并。")
+                              .arg(first.title)
+                        : QCoreApplication::translate("Presets",
+                                                      "已由「%1」（%2）提供同名文件，跳过跨平台重复下载。")
+                              .arg(first.title, first.key));
+                return;
+            }
+        }
+        byExactName.insert(exact, index);
+        if (!byCrossKey.contains(cross)) byCrossKey.insert(cross, index);
+    };
+    for (int i = 0; i < plan.rows.size(); ++i) {
+        if (!plan.rows.at(i).fromDependency) resolveCollision(i);
+    }
+    for (int i = 0; i < plan.rows.size(); ++i) {
+        if (plan.rows.at(i).fromDependency) resolveCollision(i);
+    }
+
     // A dependency failure belongs to every parent that needs it, including
     // optional roots. Resolve the graph to a fixed point; valid cycles remain valid.
     QHash<QString, int> rowByKey;

@@ -28,6 +28,7 @@
 #include <QTimer>
 
 #include <memory>
+#include <tuple>
 
 namespace {
 
@@ -402,71 +403,203 @@ void testSearch() {
           "联网工具：调用预算不限次数");
 }
 
-void testChosenProvider() {
-    // 指定了某一家就只用它，失败直说。
-    AgentSettings::setWebSearchProvider(QStringLiteral("exa"));
-    const QString secretId = AgentSettings::webSearchSecretId(QStringLiteral("exa"));
-    AgentSecretStore::write(secretId, QStringLiteral("test-key-0123456789"));
+/// 多家并用：旧设置的对应、先后顺序、换家与冷却、密钥。
+void testServiceList() {
+    const QString exaSecret = AgentSettings::webSearchSecretId(QStringLiteral("exa"));
+    const QString tavilySecret = AgentSettings::webSearchSecretId(QStringLiteral("tavily"));
+    const QString braveSecret = AgentSettings::webSearchSecretId(QStringLiteral("brave"));
+    const QString exaKeyed = QStringLiteral("api.exa.ai");
+    const QString tavily = QStringLiteral("api.tavily.com");
+    const QString brave = QStringLiteral("api.search.brave.com");
+    const QByteArray found = R"({"results":[{"title":"T","url":"https://a.example/1","content":"C","highlights":["C"]}]})";
+    const auto json = [](const QByteArray &body) { return reply(200, body, QStringLiteral("application/json")); };
+    const auto hosts = [](const Bench &bench) {
+        QStringList list;
+        for (const AgentHttpRequest &request : bench.transport.requests) list.append(request.url.host());
+        return list.join(QLatin1Char(' '));
+    };
+    const auto carries = [](const AgentHttpRequest &request, const char *key) {
+        for (const auto &header : request.headers)
+            if (header.second.contains(key)) return true;
+        return request.url.toString().contains(QLatin1String(key)) || request.body.contains(key);
+    };
+
+    // ---------- 旧设置的三种对应 ----------
+    const auto legacy = [](const QString &provider, const QString &endpoint) {
+        QSettings settings;
+        settings.remove(AgentSettings::webSearchServicesKey());
+        settings.setValue(AgentSettings::webSearchKey(), endpoint);
+        if (provider.isEmpty()) settings.remove(AgentSettings::legacyWebSearchProviderKey());
+        else settings.setValue(AgentSettings::legacyWebSearchProviderKey(), provider);
+        return AgentSettings::webSearchServices().join(QLatin1Char(','));
+    };
+    const QString address = QStringLiteral("http://192.168.1.5:8888");
+    check(legacy({}, {}) == u"exa,parallel"_s && legacy(u"auto"_s, {}) == u"exa,parallel"_s &&
+              legacy(u"auto"_s, address) == u"exa,parallel"_s,
+          "搜索服务：没设过或选过「自动」的，启用 Exa 与 Parallel");
+    check(legacy(u"tavily"_s, {}) == u"tavily"_s && legacy(u"tavily"_s, address) == u"tavily"_s &&
+              legacy(u"searxng"_s, address) == u"searxng"_s,
+          "搜索服务：指定过一家的只启用那一家");
+    check(legacy({}, address) == u"searxng"_s, "搜索服务：只填过 SearXNG 地址的，只启用 SearXNG");
+    AgentSettings::setWebSearchEndpoint(QString());
+    check(AgentSettings::webSearchServices() == QStringList{u"searxng"_s},
+          "搜索服务：清空地址不连带启用别家");
+    AgentSettings::setWebSearchServices({});
+    check(AgentSettings::webSearchServices().isEmpty(), "搜索服务：全部关掉存得住，不回到默认");
+
+    // ---------- 没有能用的 ----------
+    const QString none = QStringLiteral("没有可用的搜索服务，请在设置中启用。");
+    {
+        Bench bench(Mode::Full);
+        const AgentToolResult empty = bench.search({QStringLiteral("甲")});
+        AgentSettings::setWebSearchServices({u"tavily"_s, u"searxng"_s});
+        const AgentToolResult unready = bench.search({QStringLiteral("甲")});
+        check(empty.status == AgentToolResult::Status::Error && empty.summary == none && unready.summary == none &&
+                  bench.transport.requests.isEmpty(),
+              "搜索服务：清单为空、或都还缺密钥和地址时，直接提示去设置启用", unready.summary);
+        check(empty.data.value(QStringLiteral("errorCode")).toString() == QStringLiteral("missing_required_context"),
+              "搜索服务：没有可用服务不封口，改完设置能重来");
+        AgentSettings::setWebSearchServices({});
+        bench.transport.respond = [](const AgentHttpRequest &) { return reply(200, "正文"); };
+        bench.fetch({QStringLiteral("https://site.example/a")});
+        check(bench.last().status == AgentToolResult::Status::Ok && bench.transport.sentTo(u"site.example"_s) == 1 &&
+                  bench.transport.requests.size() == 1,
+              "搜索服务：清单为空时读网页仍由本机直接访问", bench.last().summary);
+    }
+
+    // ---------- 按玩家的顺序 ----------
+    AgentSecretStore::write(tavilySecret, QStringLiteral("tvly-key-0123456789"));
+    AgentSettings::setWebSearchServices({u"parallel"_s, u"brave"_s, u"tavily"_s, u"exa"_s});
+    {
+        Bench bench(Mode::Ask);
+        const AgentToolResult card = bench.search({QStringLiteral("甲")});
+        const QString reason =
+            card.approval.value(QStringLiteral("egress")).toObject().value(QStringLiteral("reason")).toString();
+        check(asks(card) && reason == QStringLiteral("搜索词将发送至 Parallel、Tavily、Exa。"),
+              "搜索服务：确认卡按使用顺序列出实际会用到的几家，没密钥的不列", reason);
+        const AgentToolResult read = bench.fetch({QStringLiteral("https://site.example/a")});
+        check(read.approval.value(QStringLiteral("egress")).toObject().value(QStringLiteral("reason")).toString() ==
+                  QStringLiteral("网址将发送至 Parallel、Tavily、Exa；读取失败时由本机直接访问。"),
+              "搜索服务：读网页的确认卡同一顺序");
+    }
+    {
+        Bench bench;
+        bench.search({QStringLiteral("甲")});
+        check(hosts(bench) == kParallel + u' ' + tavily + u' ' + kExa, "搜索服务：按玩家排的顺序依次尝试",
+              hosts(bench));
+    }
+
+    // ---------- 三类失败各自换下一家 ----------
+    AgentSecretStore::write(braveSecret, QStringLiteral("brave-key-0123456789"));
+    AgentSettings::setWebSearchServices({u"tavily"_s, u"brave"_s, u"exa"_s});
+    using Status = AgentWebSearch::Status;
+    for (const auto &[http, expected, name] : {std::tuple{401, Status::BadKey, "密钥无效"},
+                                               std::tuple{429, Status::Limited, "额度已用尽"},
+                                               std::tuple{0, Status::Unavailable, "连不上"}}) {
+        Bench bench;
+        bench.transport.respond = [&, http = http](const AgentHttpRequest &request) {
+            if (request.url.host() == tavily) return reply(http, "bad tvly-key-0123456789");
+            return request.url.host() == kExa ? sse(exaHit(u"https://a.example/1"_s, u"甲"_s)) : reply(500, {});
+        };
+        if (http == 0) {
+            const auto inner = bench.transport.respond;
+            bench.transport.respond = [inner](const AgentHttpRequest &request) {
+                AgentHttpResponse response = inner(request);
+                if (response.status == 0) {
+                    response.ok = false;
+                    response.error = QStringLiteral("connection refused");
+                }
+                return response;
+            };
+        }
+        bench.search({QStringLiteral("甲")});
+        check(bench.last().status == AgentToolResult::Status::Ok && hosts(bench) == tavily + u' ' + brave + u' ' + kExa,
+              qPrintable(QStringLiteral("搜索服务：%1时换下一家").arg(QString::fromUtf8(name))), hosts(bench));
+        check(bench.tools.lastFailure(u"tavily"_s) == expected && bench.tools.lastFailure(u"exa"_s) == Status::Ok,
+              qPrintable(QStringLiteral("搜索服务：记下最近一次失败是「%1」").arg(QString::fromUtf8(name))));
+        check(!QJsonDocument(bench.last().data).toJson().contains("0123456789"), "搜索服务：结果里不带密钥");
+    }
+
+    // ---------- 冷却十分钟，之后回到原顺序；改密钥立即清掉 ----------
+    AgentSettings::setWebSearchServices({u"tavily"_s, u"exa"_s});
+    {
+        Bench bench;
+        QDateTime now = QDateTime::currentDateTimeUtc();
+        bench.tools.setClock([&now] { return now; });
+        bool broken = true;
+        bench.transport.respond = [&](const AgentHttpRequest &request) {
+            if (request.url.host() == tavily) return broken ? reply(429, {}) : json(found);
+            return sse(exaHit(u"https://a.example/1"_s, u"甲"_s));
+        };
+        const auto next = [&] {
+            bench.transport.requests.clear();
+            bench.search({QStringLiteral("甲")});
+            return hosts(bench);
+        };
+        check(next() == tavily + u' ' + kExa && next() == kExa, "搜索服务：刚失败的那家排到最后");
+        now = now.addSecs(9 * 60);
+        check(next() == kExa, "搜索服务：冷却没到时间仍排在最后");
+        now = now.addSecs(2 * 60);
+        broken = false;
+        check(next() == tavily && bench.tools.lastFailure(u"tavily"_s) == Status::Ok,
+              "搜索服务：冷却过后回到原顺序，成功一次就清掉失败状态");
+        broken = true;
+        next();
+        check(next() == kExa, "搜索服务：再次失败，再次排到最后");
+        broken = false;
+        bench.tools.forgetFailures(u"tavily"_s);
+        check(bench.tools.lastFailure(u"tavily"_s) == Status::Ok && next() == tavily,
+              "搜索服务：改过密钥就清掉冷却，马上按原顺序试");
+    }
+
+    // ---------- Exa 有密钥就带上，没有走公开端点 ----------
+    AgentSettings::setWebSearchServices({u"exa"_s});
+    {
+        Bench bench;
+        bench.search({QStringLiteral("甲")});
+        check(bench.transport.sentTo(kExa) == 1 && bench.transport.sentTo(exaKeyed) == 0,
+              "搜索服务：Exa 没存密钥时用免费公开端点");
+    }
+    AgentSecretStore::write(exaSecret, QStringLiteral("test-key-0123456789"));
+    {
+        Bench bench;
+        bench.transport.respond = [&](const AgentHttpRequest &) { return json(found); };
+        bench.search({QStringLiteral("甲")});
+        check(hosts(bench) == exaKeyed && carries(bench.transport.requests.constFirst(), "test-key-0123456789") &&
+                  bench.last().status == AgentToolResult::Status::Ok,
+              "搜索服务：Exa 存了密钥就带上密钥", hosts(bench));
+    }
     {
         Bench bench;
         bench.transport.respond = [](const AgentHttpRequest &) { return reply(401, "bad key test-key-0123456789"); };
         bench.search({QStringLiteral("甲")});
-        check(bench.transport.sentTo(kParallel) == 0 && bench.last().status == AgentToolResult::Status::Error &&
-                  bench.last().summary.contains(QStringLiteral("Exa")),
-              "指定搜索服务：失败不偷偷换家，并点名是哪家", bench.last().summary);
+        check(bench.last().status == AgentToolResult::Status::Error && bench.last().summary.contains(u"Exa"_s) &&
+                  bench.transport.sentTo(kParallel) == 0,
+              "搜索服务：只启用一家时说明是哪家的原因，不另开别家", bench.last().summary);
         check(bench.last().data.value(QStringLiteral("errorCode")).toString() ==
                   QStringLiteral("missing_required_context"),
-              "指定搜索服务：密钥无效不封口，改完设置能重来");
-        check(!QJsonDocument(bench.last().data).toJson().contains("0123456789"),
-              "指定搜索服务：报错里不带密钥");
-        bool carried = false;
-        const AgentHttpRequest &sent = bench.transport.requests.constFirst();
-        for (const auto &header : sent.headers) carried = carried || header.second.contains("test-key-0123456789");
-        check(carried, "指定搜索服务：请求带上保存的密钥");
+              "搜索服务：密钥无效不封口，改完设置能重来");
+        check(!QJsonDocument(bench.last().data).toJson().contains("0123456789"), "搜索服务：报错里不带密钥");
     }
-    {
-        // 「自动」不用玩家的密钥。
-        AgentSettings::setWebSearchProvider(QStringLiteral("auto"));
-        Bench bench;
-        bench.search({QStringLiteral("甲")});
-        bool carried = false;
-        for (const AgentHttpRequest &request : std::as_const(bench.transport.requests)) {
-            for (const auto &header : request.headers) carried = carried || header.second.contains("test-key");
-        }
-        check(!carried, "自动：不带玩家保存的密钥");
-    }
-    AgentSecretStore::clear(secretId);
-    {
-        AgentSettings::setWebSearchProvider(QStringLiteral("tavily"));
-        Bench bench;
-        const AgentToolResult result = bench.search({QStringLiteral("甲")});
-        check(result.status == AgentToolResult::Status::Error && bench.transport.requests.isEmpty() &&
-                  result.summary.contains(QStringLiteral("密钥")),
-              "指定搜索服务：没填密钥当场说明，不发请求", result.summary);
-    }
-    // 旧版填过 SearXNG 地址、没选过服务的：按 SearXNG 算；本机和局域网地址不走代理。
-    QSettings().remove(AgentSettings::webSearchProviderKey());
-    check(AgentSettings::webSearchProvider() == QStringLiteral("auto"), "搜索服务：默认自动");
-    AgentSettings::setWebSearchEndpoint(QStringLiteral("http://192.168.1.5:8888"));
-    check(AgentSettings::webSearchProvider() == QStringLiteral("searxng"), "搜索服务：旧的 SearXNG 地址仍然有效");
+    AgentSecretStore::clear(exaSecret);
+    AgentSecretStore::clear(tavilySecret);
+    AgentSecretStore::clear(braveSecret);
+
+    // ---------- SearXNG：本机和局域网地址可用 ----------
+    AgentSettings::setWebSearchServices({u"searxng"_s});
+    AgentSettings::setWebSearchEndpoint(address);
     {
         Bench bench;
-        bench.transport.respond = [](const AgentHttpRequest &) {
-            return reply(200, R"({"results":[{"title":"T","url":"https://a.example/1","content":"C"}]})",
-                         QStringLiteral("application/json"));
-        };
+        bench.transport.respond = [&](const AgentHttpRequest &) { return json(found); };
         bench.search({QStringLiteral("mod 冲突")});
         check(items(bench.last()).size() == 1 && bench.transport.requests.size() == 1 &&
                   bench.transport.requests.constFirst().url.query(QUrl::FullyDecoded).contains(QStringLiteral("mod")) &&
                   bench.transport.requests.constFirst().hostHeader.isEmpty(),
               "SearXNG：搜索词拼进请求，局域网地址可用", bench.last().summary);
-        AgentSettings::setWebSearchProvider(QStringLiteral("searxng"));
-        AgentSettings::setWebSearchEndpoint(QString());
-        const AgentToolResult result = bench.search({QStringLiteral("甲")});
-        check(result.status == AgentToolResult::Status::Error && result.summary.contains(QStringLiteral("SearXNG")),
-              "SearXNG：没填地址当场说明", result.summary);
     }
-    QSettings().remove(AgentSettings::webSearchProviderKey());
+    AgentSettings::setWebSearchEndpoint(QString());
+    QSettings().remove(AgentSettings::webSearchServicesKey());
+    QSettings().remove(AgentSettings::legacyWebSearchProviderKey());
 }
 
 void testFetch() {
@@ -552,7 +685,7 @@ void testFetch() {
     }
     {
         // 一次只能读一个网址的服务：每个网址各发一次。
-        AgentSettings::setWebSearchProvider(QStringLiteral("jina"));
+        AgentSettings::setWebSearchServices({QStringLiteral("jina")});
         const QString secretId = AgentSettings::webSearchSecretId(QStringLiteral("jina"));
         AgentSecretStore::write(secretId, QStringLiteral("test-key-0123456789"));
         Bench bench(Mode::Full);
@@ -561,7 +694,7 @@ void testFetch() {
         check(bench.transport.requests.size() == 2, "读网页：只能读一个网址的服务，两个网址并行发两次",
               QString::number(bench.transport.requests.size()));
         AgentSecretStore::clear(secretId);
-        QSettings().remove(AgentSettings::webSearchProviderKey());
+        QSettings().remove(AgentSettings::webSearchServicesKey());
     }
     {
         // 每页 8000、合计 24000。
@@ -588,7 +721,7 @@ void testFetch() {
 
 /// 只留本机直抓这一级：设成不能读网页的 SearXNG。
 void testDirect() {
-    AgentSettings::setWebSearchProvider(QStringLiteral("searxng"));
+    AgentSettings::setWebSearchServices({QStringLiteral("searxng")});
     AgentSettings::setWebSearchEndpoint(QStringLiteral("https://searx.example.com"));
     const QString page = QStringLiteral("https://site.example/a");
     const auto run = [&page](FakeTransport *transport, Bench *bench) {
@@ -662,7 +795,7 @@ void testDirect() {
     transport.respond = [](const AgentHttpRequest &) { return reply(200, "x", QStringLiteral("image/png")); };
     check(run(&transport, &bench).status == AgentToolResult::Status::Blocked, "直抓：图片等非文本类型被拒");
     AgentSettings::setWebSearchEndpoint(QString());
-    QSettings().remove(AgentSettings::webSearchProviderKey());
+    QSettings().remove(AgentSettings::webSearchServicesKey());
 }
 
 void testApproval() {
@@ -1143,7 +1276,7 @@ void testFetchPictures() {
     }
     {
         // 一次调用合计最多 40 张（16 + 16 + 8）。
-        AgentSettings::setWebSearchProvider(QStringLiteral("searxng"));
+        AgentSettings::setWebSearchServices({QStringLiteral("searxng")});
         AgentSettings::setWebSearchEndpoint(QStringLiteral("https://searx.example.com"));
         QStringList urls;
         QHash<QString, QString> pagesByPath;
@@ -1180,7 +1313,7 @@ void testFetchPictures() {
                   imagesOf(bench.last(), 2).size() == 8 && total == 40,
               "web.fetch：每页最多 16 张、一次调用合计最多 40 张", QString::number(total));
         AgentSettings::setWebSearchEndpoint(QString());
-        QSettings().remove(AgentSettings::webSearchProviderKey());
+        QSettings().remove(AgentSettings::webSearchServicesKey());
     }
     {
         // 逐项确认档：带 images 的确认卡说明、批准之前不取 HTML、批准后取图。
@@ -1248,7 +1381,7 @@ void testFetchPictures() {
     }
     {
         // 没有可用搜索服务时，确认卡还是那句「由本机直接访问网页。」，不换成带图的说明。
-        AgentSettings::setWebSearchProvider(QStringLiteral("brave"));
+        AgentSettings::setWebSearchServices({QStringLiteral("brave")});
         const QString secretId = AgentSettings::webSearchSecretId(QStringLiteral("brave"));
         AgentSecretStore::write(secretId, QStringLiteral("test-key-0123456789"));
         Bench bench(Mode::Ask);
@@ -1265,7 +1398,7 @@ void testFetchPictures() {
         check(asks(card) && reason == QStringLiteral("由本机直接访问网页。"),
               "web.fetch：没有可用搜索服务时确认卡说明不变", reason);
         AgentSecretStore::clear(secretId);
-        QSettings().remove(AgentSettings::webSearchProviderKey());
+        QSettings().remove(AgentSettings::webSearchServicesKey());
     }
     {
         // 取消：不掐图片那条传输，HTML 之后不再发下一跳，也不再试取。
@@ -1317,7 +1450,7 @@ void testFetchPictures() {
               "web.fetch：取消后试取不再发下一跳");
     }
     AgentSettings::setWebSearchEndpoint(QString());
-    QSettings().remove(AgentSettings::webSearchProviderKey());
+    QSettings().remove(AgentSettings::webSearchServicesKey());
 }
 
 /// 图片的 5 秒总限时（含域名解析）与中途删掉 AgentWebTools 的安全性。
@@ -1416,7 +1549,7 @@ void testPictureTimeoutAndDeletion() {
     }
     {
         // 本机直抓在途时删掉 AgentWebTools：放行响应不崩溃。
-        AgentSettings::setWebSearchProvider(QStringLiteral("searxng"));
+        AgentSettings::setWebSearchServices({QStringLiteral("searxng")});
         AgentSettings::setWebSearchEndpoint(QStringLiteral("https://searx.example.com"));
         FakeTransport transport;
         transport.hold = true;
@@ -1434,7 +1567,7 @@ void testPictureTimeoutAndDeletion() {
         check(transport.requests.size() == 1,
               "web.fetch：直抓在途时删掉 AgentWebTools，放行响应不崩溃也不发下一跳");
         AgentSettings::setWebSearchEndpoint(QString());
-        QSettings().remove(AgentSettings::webSearchProviderKey());
+        QSettings().remove(AgentSettings::webSearchServicesKey());
     }
 }
 
@@ -1446,10 +1579,10 @@ void runAgentWebToolsTests() {
     const QVariant credentials = app->property("wtfml.testAgentDisableCredentialManager");
     app->setProperty("wtfml.testAgentDisableCredentialManager", true);
     AgentSettings::setWebSearchEndpoint(QString());
-    QSettings().remove(AgentSettings::webSearchProviderKey());
+    QSettings().remove(AgentSettings::webSearchServicesKey());
 
     testSearch();
-    testChosenProvider();
+    testServiceList();
     testFetch();
     testDirect();
     testApproval();

@@ -35,6 +35,7 @@
 #include <QThread>
 
 #include <functional>
+#include <optional>
 
 class QTcpServer;
 class QTcpSocket;
@@ -70,6 +71,7 @@ struct SharedRoom {
     bool ready = false;  ///< 房主正在共享一个世界或端口
     bool complete = false;  ///< 房主支持 wtfml:room。false 时只有 hostName 可信
     QHash<QString, QString> members;  ///< 房客的虚拟 IP → 玩家名（可空），不含房主
+    std::optional<ServerPopulation> players{};  ///< 只有共享本地服时才发送
 };
 
 class ScaffoldingProtocol {

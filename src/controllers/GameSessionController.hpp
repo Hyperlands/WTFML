@@ -104,6 +104,7 @@ public:
         std::function<QRect()> launcherFrame;
         /// 「隐藏启动器，游戏退出后自动恢复」那一档：把窗口叫回来了。
         std::function<void()> restoreWindowAfterGame;
+        std::function<void()> openLauncher;
     };
 
     GameSessionController(LauncherManager *launcherManager, LauncherSettings *settings,

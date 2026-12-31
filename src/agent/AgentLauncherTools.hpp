@@ -112,8 +112,11 @@ private:
         AgentHostBackupPlan plan;
         QString reason;
         AgentHostBackupRef backup;
-        // UpgradePreflight：`upgrade.inspect` 给出的目标 id。
+        // UpgradePreflight：支持已有本地目标（targetId）或原地升级目标（gameVersion + loader）。
         QString targetId;
+        QString targetGameVersion;
+        QString targetLoader;
+        QString targetLoaderVersion;
     };
 
     AgentToolResult handleInstanceList(const Agent::ToolCall &call, const AgentToolContext &context);

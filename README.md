@@ -79,6 +79,10 @@ Windows x64 and Linux x86-64. The AppImage is built on Ubuntu 20.04. Download it
 
 <br>
 
+**How do I run it on Linux?**
+
+Download `WTFMinecraftLauncher-*.AppImage`, run `chmod +x WTFMinecraftLauncher-*.AppImage` and open it. Without FUSE, use `./WTFMinecraftLauncher-*.AppImage --appimage-extract-and-run`. The AppImage is built on Ubuntu 20.04. On Linux, missing Java versions are downloaded from Temurin.
+
 **Where is my data stored?**
 
 Game files stay in the game folder you selected (default: `~/.local/share/WTFML/.minecraft`). The launcher keeps its logs, downloaded Java, skin cache, task history, download recovery records, instance groups and favorites, recent launches, and update ignore/pin records in `~/.local/share/WTFML`; per-game launcher settings, presets, caches, backups and transaction records are in `<game folder>/versions/.wtfml/`. The full path list is in [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md). The launcher's own settings and account list follow `XDG_CONFIG_HOME` and default to `~/.config/WTFML`; sign-in tokens go into the system keyring, which must be unlocked.
@@ -95,7 +99,7 @@ Settings → Game → Launcher data → Clean up cache lists the space used by c
 
 **Can I open two windows?**
 
-One window per copy of the launcher and per game folder; opening the exe again brings up the window that is already open. To run two side by side, keep a second copy of the exe elsewhere and use a different game folder.
+One window per copy of the launcher and per game folder; opening the exe again brings up the window that is already open. To run two side by side, keep a second copy of the exe elsewhere and use a different game folder. On Linux all copies share `~/.local/share/WTFML`, so only one window runs per user.
 
 **Where are agent conversations stored?**
 

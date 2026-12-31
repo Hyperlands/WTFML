@@ -268,6 +268,7 @@ InstanceSettingsDialog::Override toDialogOverride(
     const JavaSettingsOverride &from, const GameWindowOverride &window = GameWindowOverride()) {
     InstanceSettingsDialog::Override to;
     to.javaPath = from.javaPath;
+    to.autoJava = from.autoJava;
     to.xmx = from.xmx;
     to.xms = from.xms;
     to.autoMemory = from.autoMemory;
@@ -1059,6 +1060,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     // 两个值可以不一样（自定义名、拼进去的加载器名），页面上是分开的两行。
     InstanceSettingsDialog::GlobalValues global = toDialogGlobal(
         m_owner->m_javaSettings->effective(), m_owner->m_settings->launchWrapper());
+    global.autoJava = m_owner->m_javaSettings->autoSelectJava();
     // 全局那一档窗口（模式 + 分辨率）：窗口那两行的「跟随全局（当前 …）」写的就是这一份。
     const GameWindowSettings globalWindow = m_owner->m_settings->gameWindowSettings();
     global.windowMode = gameWindowModeToken(globalWindow.mode);
@@ -1258,10 +1260,6 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         dialog.setModUsable(usable.mods);
         dialog.setShaderUsable(usable.shader);
         dialog.setSchematicUsable(usable.schematic);
-        if (InstanceFilesPage *schematics = dialog.filesPage(QStringLiteral("schematic"))) {
-            // 原理图与原版结构已拆为独立页面；原理图只列实例级 schematics 目录。
-            schematics->setStructureSources({});
-        }
         dialog.setDatapackUsable(usable.datapack);
         // 那两颗「加入…」（**临时占位**，见 QuickPlay）。
         // **露不露** = 这个版本认不认那两条参数 —— 判据只有 `m_owner->instanceSupportsQuickPlay()`
@@ -1549,7 +1547,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                                 plan.ok ? plan.defaultSelectedKeys() : QStringList());
     };
     const auto refreshTransferPage = [this, &dialog, transferTargetsFor, buildTransferPlan,
-                                      pushTransferPlan](const QString &key) {
+                                      pushTransferPlan](const QString &key, bool populateOnly = false) {
         if (key == QStringLiteral("upgrade") && dialog.property("modernUpgradeFlow").toBool()) return;
         auto targets = transferTargetsFor(nullptr);
         if (key == QStringLiteral("upgrade")) {
@@ -1577,13 +1575,19 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
             dialog.setTransferItems(key, {}, {});
             return;
         }
+        if (populateOnly) return;
         if (targetIdNow.startsWith(QStringLiteral("@download:"))) {
             dialog.setTransferPlan(key, tr("目标 Minecraft %1 尚未准备。"
                                            "请先安装目标核心与加载器，再检查更新。").arg(targetIdNow.mid(10)));
             dialog.setTransferItems(key, {}, {});
         } else pushTransferPlan(key, buildTransferPlan(key, targetIdNow));
     };
-    refreshTransferPage(QStringLiteral("migration"));
+    // 进入迁移页再列目标。applyPageKey 随后会对选中目标发 transferTargetChosen，
+    // 由它生成计划，避免打开概览时递归统计存档，也避免第一次进入迁移时扫描两遍。
+    connect(&dialog, &InstanceSettingsDialog::pageBuilt, &dialog,
+            [refreshTransferPage](const QString &key) {
+                if (key == QStringLiteral("migration")) refreshTransferPage(key, true);
+            });
     const auto sourceParts = m_owner->m_versionManager->displayParts(targetId);
     QString sourceLoaderVersion;
     const QString sourceLoader = InstancePagesController::loaderName(
@@ -3495,13 +3499,14 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     dialog.setProperty(OverlayHost::disposesOnCloseProperty(), true);
     QElapsedTimer showClock;
     showClock.start();
+    const qint64 setupMs = settingsClock.elapsed();
     if (!overlay->showPage(&dialog, dialog.titleText(), settingsTab)) {
         // 摆不上去（覆盖层刚被另一页占上了；正常走不到：入口已经先
         // `runWhenOverlayFree()` 让过位）。这一趟就当没开过 —— 会话挂在对话框上，
         // 一起收掉。
         dialog.deleteLater();
     } else {
-        qInfo() << "[UI timing] overlay show settings" << showClock.elapsed() << "ms";
+        qInfo() << "[UI timing] overlay show settings" << showClock.elapsed() << "ms, setup" << setupMs << "ms";
         QTimer::singleShot(0, &dialog, [showClock]() mutable {
             qInfo() << "[UI timing] settings first idle" << showClock.elapsed() << "ms";
         });

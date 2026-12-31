@@ -646,7 +646,7 @@ void MainWindow::createServerFromNewServerPage() {
         } else if (const ResourceCatalog::VersionEntry *choice = m_serverVersionPicker->fabricApiChoice()) {
             VersionManager::ResourceFile file;
             QString why;
-            if (!FabricApi::toInstanceFile(*choice, AppPaths::serverDir(serverId), &file, &why)) {
+            if (!FabricApi::toInstanceFile(*choice, ServerRegistry::workingDirectory(serverId), &file, &why)) {
                 InlineMessage::warning(m_ui->overlay(), tr("无法安装 Fabric API"), why);
                 return;
             }
@@ -726,7 +726,7 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     }
     // 「修复」一个已经有 Fabric API 的服务端：不再下第二份（两份会让服务端因重复模组起不来），
     // 也不替用户换版本。
-    if (!instanceFiles.isEmpty() && FabricApi::installedIn(AppPaths::serverDir(serverId) + QStringLiteral("/mods"))) {
+    if (!instanceFiles.isEmpty() && FabricApi::installedIn(ServerRegistry::workingDirectory(serverId) + QStringLiteral("/mods"))) {
         appendLog(tr("实例中已有 Fabric API，未重复安装。"));
         instanceFiles.clear();
     }
@@ -1075,7 +1075,7 @@ void MainWindow::checkServerModUpdates(const QString &serverId) {
 }
 
 void MainWindow::pushServerModUpdates(const QString &serverId) {
-    if (m_serverSettings == nullptr || serverId.isEmpty()) return;
+    if (m_serverSettings == nullptr || !m_serverSettings->isShowing(serverId)) return;
     ServerSettingsPage *page = m_serverSettings->settingsPage();
     if (page == nullptr || page->contentFilesPage() == nullptr) return;
     const QString key = QStringLiteral("server:") + serverId;

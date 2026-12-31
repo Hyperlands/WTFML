@@ -6,8 +6,27 @@
 #include "MultiplayerSession.hpp"
 
 #include <QList>
+#include <algorithm>
 
 namespace Network {
+
+ServerPopulation ServerPopulation::fromSample(int online, int maximum, const QStringList &sample) {
+    ServerPopulation players;
+    if (online < 0) return players;
+    players.online = online;
+    if (maximum > 0) players.maximum = maximum;
+    // 插件可把宣传文案放进 sample。只显示玩家名，不解析成富文本或用作管理操作的身份。
+    for (const QString &name : sample) {
+        if (players.names.size() >= qMin(online, 32)) break;
+        if (name.isEmpty() || name.size() > 32 || players.names.contains(name, Qt::CaseInsensitive)) continue;
+        if (std::all_of(name.cbegin(), name.cend(), [](QChar ch) {
+                return ch.isLetterOrNumber() || ch == u'_' || ch == u'-' || ch == u'.';
+            })) players.names.append(name);
+    }
+    players.names.sort(Qt::CaseInsensitive);
+    return players;
+}
+
 namespace {
 
 QList<SessionState> allowedTargets(SessionState from) {

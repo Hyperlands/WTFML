@@ -149,7 +149,7 @@ struct Tokens {
     QColor onPrimary, accentSoft2, fillPress, fillSoftHover;  // 主按钮字 / 弱强调底 / 中性按下 / 次按钮悬停
     QColor ok, warn, danger, okSoft, warnSoft, dangerSoft;
     QColor dangerSolid, dangerSolidHover, dangerSolidPressed, onDanger;  // 只给对话框里不可逆确认
-    QColor glass, glassEdge, scrim;                         // 窗口内浮层面（半透明）/ 1px 亮边 / 遮罩
+    QColor glass, glassEdge, scrim;                         // 窗口内浮层面（半透明）/ HUD 胶囊的内侧亮边 / 遮罩
     QColor heroInk, heroInk2, heroVeil;                     // 主页压在风景上的字；暗角色（不透明 rgb）
     qreal heroScrim, heroTop, railFog;                      // 启动区 / 标题区暗角浓度；亮主题导航轨雾
     QColor groundShade;                                     // 皮肤立绘落地影色
@@ -688,8 +688,9 @@ void markBadge(QLabel *label, BadgeTone tone);
 void markSegmented(QWidget *container, const QList<QPushButton *> &segments);
 /// 分段条选中滑块的滑动时长（毫秒）。`markSegmented()` 里的滑块和设置页的 `SlidingTabs` 共用这一个数。
 constexpr int segmentSlideMs() { return 200; }
-/// 开关（设计稿 .switch）：40×22 胶囊，勾上 = 强调色底 + 右侧圆钮。控件仍是那个 QCheckBox
-/// （objectName、toggled、text 都不变，text 只当无障碍名，不画）；行名由设置行左侧那一格写。
+/// 开关（设计稿 .switch）：40×22 胶囊，勾上 = 强调色底 + 右侧圆钮，画法和动效同 `ToggleSwitch`
+/// （`installSwitchFace()`）。控件仍是那个 QCheckBox（objectName、toggled、text 都不变，text 只当
+/// 无障碍名，不画）；行名由设置行左侧那一格写。
 void markSwitch(QCheckBox *box);
 
 // ---------------------------------------------------------------------------
@@ -740,9 +741,12 @@ QPushButton *makeFoldRow(QWidget *parent, const QString &title);
 /// 设置卡片的半透明白底（设置行 `SettingsRow` 与「高级」卡片共用这一处数字）。
 /// `hover`：0 = 常态，1 = 悬停，中间值供悬停渐变插值。按当前深浅色取值。
 QColor groupFill(qreal hover = 0.0);
+/// 设置分组首尾行、折叠卡片的外圆角。
+constexpr int groupRadius() { return 14; }
 
-/// 把 `makeFoldRow()` 做的那一行包成「高级」卡片：样式表管边框、圆角和字色，
-/// 底色（`groupFill()`，悬停 / 按下取悬停值）由这里挂的绘制钩子按当前深浅色画。
+/// 把 `makeFoldRow()` 做的那一行做成单独一张卡片，和只有一行的设置分组同一副样子：不描边、圆角
+/// `groupRadius()`、高 52、左右留白 14（样式表管尺寸和字样），底色 `groupFill()`（悬停 / 按下取悬停值）
+/// 由这里挂的绘制钩子按当前深浅色画。
 void markFoldCard(QPushButton *button);
 
 /// 实时在变的数字（百分比、计数、字节、速度）用等宽数字（OpenType `tnum`）：

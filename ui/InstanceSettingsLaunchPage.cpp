@@ -114,35 +114,39 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
                                        tr("留空时使用全局 Java。"));
         row += 2;
         auto *choiceRow = choiceRowOf(javaPathField());
-        m_javaRuntimeCombo = JavaRuntimeCombo::create(cell);
-        m_javaRuntimeCombo->setObjectName(javaRuntimeComboName());
+        m_javaRuntimeCombo = m_choiceCombos.value(javaPathField());
         m_javaRuntimeCombo->setAccessibleName(tr("选择本机 Java"));
         m_javaRuntimeCombo->setToolTip(tr("正在检测 Java…"));
-        m_javaPathEdit = m_javaRuntimeCombo->lineEdit();
+        m_javaPathEdit = new QLineEdit(cell);
         m_javaPathEdit->setObjectName(javaPathEditName());
+        m_javaPathEdit->setAccessibleName(tr("Java 路径"));
         InputSizing::longValue(m_javaPathEdit, "java.exe 路径：深度不定");  // i18n-ignore
-        m_javaPathEdit->setPlaceholderText(tr("java.exe 的完整路径"));
-
-        const auto applyPath = [this](const QString &path) {
-            if (path.isEmpty()) return;
-            m_javaPathEdit->setText(path);
-            m_javaPathEdit->setCursorPosition(0);
-            setChoiceCustom(javaPathField(), true);
+        JavaRuntimeCombo::fill(m_javaRuntimeCombo, m_javaPathEdit, {}, followText(), tr("自动选择"), customText());
+        connect(m_javaRuntimeCombo, &QComboBox::currentIndexChanged, this, [this] {
+            JavaRuntimeCombo::applyChoice(m_javaRuntimeCombo, m_javaPathEdit,
+                                          m_global.autoJava ? tr("自动选择") : m_global.javaPath);
             notifyEdited();
-        };
-        connect(m_javaRuntimeCombo, &QComboBox::activated, this, [this, applyPath](int index) {
-            applyPath(m_javaRuntimeCombo->itemText(index));
+        });
+        connect(m_javaPathEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
+            JavaRuntimeCombo::select(m_javaRuntimeCombo, text.trimmed(), false);
+            refreshHints();
         });
         auto *browse = new QPushButton(tr("浏览…"), cell);
         Theme::markButton(browse, Theme::ButtonKind::Neutral);
         browse->setObjectName(browseJavaButtonName());
-        connect(browse, &QPushButton::clicked, this, [this, applyPath]() {
-            applyPath(QFileDialog::getOpenFileName(
+        connect(browse, &QPushButton::clicked, this, [this]() {
+            const QString path = QFileDialog::getOpenFileName(
                 this, tr("选择 java.exe"), m_javaPathEdit->text(),
-                tr("Java 可执行文件 (java.exe);;所有文件 (*)")));
+                tr("Java 可执行文件 (java.exe);;所有文件 (*)"));
+            if (path.isEmpty()) return;
+            m_javaPathEdit->setText(path);
+            m_javaPathEdit->setCursorPosition(0);
+            JavaRuntimeCombo::select(m_javaRuntimeCombo, path, false);
+            refreshHints();
+            notifyEdited();
         });
         auto *pathGrid = newActionGrid();
-        pathGrid->addWidget(m_javaRuntimeCombo, 0, 0, 1, 2);
+        pathGrid->addWidget(m_javaPathEdit, 0, 0, 1, 2);
         prepareActionButton(browse);
         pathGrid->addWidget(browse, 0, 2);
         for (int column = 0; column < kActionButtonsPerRow; ++column) {
@@ -499,7 +503,13 @@ void InstanceSettingsDialog::setupLaunchPage(const GlobalValues &global, const Q
             m_warnJavaMismatchCheck = new QCheckBox(tr("Java 版本与版本要求不符时提醒"), cell);
             m_warnJavaMismatchCheck->setObjectName(warnJavaMismatchCheckName());
             m_warnJavaMismatchCheck->setChecked(warnJavaMismatch);
-            cellLayout->addWidget(m_warnJavaMismatchCheck);
+            Theme::markSwitch(m_warnJavaMismatchCheck);
+            auto *line = new QHBoxLayout;
+            line->setSpacing(10);
+            line->addWidget(m_warnJavaMismatchCheck);
+            line->addWidget(new QLabel(m_warnJavaMismatchCheck->text(), cell));
+            line->addStretch(1);
+            cellLayout->addLayout(line);
             m_warnJavaMismatchCheck->setToolTip(tr("关闭后使用指定 Java，不再提示版本不符。"));
         }
     }
@@ -585,8 +595,8 @@ void InstanceSettingsDialog::updateGameArgs(bool save) {
 
 void InstanceSettingsDialog::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
     if (!m_javaRuntimeCombo) return;
-    JavaRuntimeCombo::fill(m_javaRuntimeCombo, choices);
-    m_javaRuntimeCombo->setToolTip(m_javaRuntimeCombo->count() > 0 ? tr("选择本机 Java") : tr("未检测到本机 Java"));
+    JavaRuntimeCombo::fill(m_javaRuntimeCombo, m_javaPathEdit, choices, followText(), tr("自动选择"), customText());
+    m_javaRuntimeCombo->setToolTip(!choices.isEmpty() ? tr("选择本机 Java") : tr("未检测到本机 Java"));
 }
 
 /// 启动页在首次打开时建，控件就位后再灌保存的值。
@@ -594,10 +604,10 @@ void InstanceSettingsDialog::applyLaunchValues(const Override &current, const Gl
     // 这一位先立起来：下面 `refreshHints()` 有一道"页还没建就别碰控件"的闸。
     m_launchPageBuilt = true;
     // ---------- 灌值 ----------
-    // 「有值 = 自定义，没值 = 跟随全局」这一条两边都要对上：磁盘上有一项覆盖时，
-    // 重开这个对话框必须停在「自定义」上，否则用户会以为自己的设置丢了。
-    setChoiceCustom(javaPathField(), current.javaPath.has_value());
-    m_javaPathEdit->setText(current.javaPath.value_or(global.javaPath));
+    // 跟随时只提示全局选择，不能把全局 Java 的当前路径写成实例覆盖。
+    m_javaPathEdit->setText(current.javaPath.value_or(QString()));
+    JavaRuntimeCombo::select(m_javaRuntimeCombo, m_javaPathEdit->text(), current.autoJava);
+    m_javaPathEdit->setPlaceholderText(current.autoJava || global.autoJava ? tr("自动选择") : global.javaPath);
     m_javaPathEdit->setCursorPosition(0);
 
     // 分配方式：有值就停在那一档（true = 自动、false = 手动），没值停在「跟随全局」。

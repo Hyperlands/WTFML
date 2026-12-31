@@ -18,6 +18,7 @@ namespace {
 const QString kXmxField = QStringLiteral("xmx");
 const QString kXmsField = QStringLiteral("xms");
 const QString kAutoMemoryField = QStringLiteral("autoMemory");
+const QString kAutoJavaField = QStringLiteral("autoJava");
 const QString kExtraJvmArgsField = QStringLiteral("extraJvmArgs");
 /// 启动包装器那一行（见 LauncherSettings::launchWrapper()：全局那一份在注册表，
 /// 实例覆盖写在这里）。
@@ -148,6 +149,7 @@ EffectiveJavaSettings resolveLaunchSettings(const EffectiveJavaSettings &global,
 JavaSettingsOverride javaOverrideFromJson(const QJsonObject &meta) {
     JavaSettingsOverride override;
     override.javaPath = readString(meta, javaPathMetaField());
+    override.autoJava = !override.javaPath.has_value() && meta.value(kAutoJavaField).toBool();
     override.xmx = readInt(meta, kXmxField);
     override.xms = readInt(meta, kXmsField);
     override.extraJvmArgs = readString(meta, kExtraJvmArgsField);
@@ -164,8 +166,9 @@ JavaSettingsOverride javaOverrideFromJson(const QJsonObject &meta) {
 QJsonObject javaOverrideToJson(const JavaSettingsOverride &override) {
     QJsonObject fields;
     // 每一项：有值写值，没值写 Null（= 让 updateVersionMeta 把这个键删掉）。
-    // 五项一个都不能漏 —— 漏掉的那一项会永远留在文件里，用户把它切回「跟随全局」
+    // 每一项都要写 —— 漏掉的那一项会永远留在文件里，用户把它切回「跟随全局」
     // 之后它还在生效，而界面上已经不显示它了。
+    fields.insert(kAutoJavaField, override.usesAutomaticJava(false) ? QJsonValue(true) : QJsonValue(QJsonValue::Null));
     fields.insert(javaPathMetaField(), override.javaPath.has_value()
                                            ? QJsonValue(*override.javaPath)
                                            : QJsonValue(QJsonValue::Null));

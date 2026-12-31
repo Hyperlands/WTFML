@@ -135,11 +135,11 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
         : m_owner.serverJavaMajor(runtime.gameVersion);
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
     // 脚本里的路径只供概览展示，连版本探测也会执行所指程序。手动启动与自动重启都只走 Java 设置。
-    const bool autoJava = info.javaPath.isEmpty() && m_owner.m_javaSettings->autoSelectJava();
-    const QString configuredJava = info.javaPath.isEmpty() ? m_owner.m_javaSettings->javaPath() : info.javaPath;
+    const bool autoJava = info.usesAutomaticJava(m_owner.m_javaSettings->autoSelectJava());
+    const QString configuredJava = info.configuredJavaPath(m_owner.m_javaSettings->javaPath());
     QString javaReason;
     QString java;
-    const bool directoryBlocked = QDir(entry.dirPath) != QDir(AppPaths::serverDir(serverId)) ||
+    const bool directoryBlocked = QDir(entry.dirPath) != QDir(ServerRegistry::workingDirectory(serverId)) ||
         !QFileInfo(entry.dirPath).isDir() || m_fileBusy.contains(serverId);
     if (directoryBlocked) {
         javaReason = MainWindow::tr("服务端目录已变化或有文件操作在进行。请稍后重新启动。");
@@ -149,7 +149,9 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
             : MainWindow::tr("无法读取 Minecraft %1 的 Java 要求。请检查网络，或在服务端启动设置中指定 Java。")
                 .arg(runtime.gameVersion);
     } else {
-        m_owner.m_javaSettings->serverJavaFor(requiredJavaMajor, configuredJava, autoJava, &java, &javaReason);
+        const int selectedJavaMajor = autoJava && runtime.preferredJavaMajor > 0
+            ? runtime.preferredJavaMajor : requiredJavaMajor;
+        m_owner.m_javaSettings->serverJavaFor(selectedJavaMajor, configuredJava, autoJava, &java, &javaReason);
     }
     const bool nativeConsole = info.nativeConsole ||
         m_owner.m_settings->serverConsoleStyle() == ServerConsoleStyle::SystemNative;
@@ -175,9 +177,9 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     m_owner.appendLog(MainWindow::tr("服务端启动使用 Java：%1").arg(QDir::toNativeSeparators(java)));
 
     // 那条命令 + 宽限那两个入参（模组数量 / 存档大小，见 ServerRun.hpp 那张表）。
-    // 内存：这一个自己配过就用它，没配过（`memoryMb <= 0`，见 `ServerModel::Info` 那句）
-    // 就跟全局那一档 —— 和上面 java 的规矩一样。
-    const int memoryMb = info.memoryMb > 0 ? info.memoryMb : m_owner.m_javaSettings->xmx();
+    // 服务端未单独设置上限时，保留启动脚本里的上限，其次用全局设置。
+    const int memoryMb = info.memoryMb > 0 ? info.memoryMb :
+        (plan.maximumHeapBytes > 0 ? 0 : m_owner.m_javaSettings->xmx());
     const QStringList arguments = ServerRun::launchArguments(plan, memoryMb, QProcess::splitCommand(info.jvmArguments));
     const int mods = m_owner.countServerMods(entry.dirPath);
     const qint64 worldBytes = m_owner.serverWorldBytes(entry.dirPath);

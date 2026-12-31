@@ -60,6 +60,7 @@ struct Inputs {
     /// 分组按 **id**（组名会变，id 才是身份）。
     QString groupId;
     bool pinned = false;
+    bool autoJava = false;
 };
 
 /// 这一份值的签名。两条值一样 ⇒ 签名逐字一样；任何一格变了 ⇒ 签名一定不同。

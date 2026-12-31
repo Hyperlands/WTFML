@@ -703,6 +703,8 @@ struct Plan {
     /// 拼出 `… win_args.txt nogui -Xmx4G`，而 `-Xmx` 落在主类后面**不生效**。那一版说法是
     /// 错的，改用这一格表达"插在第几位"。
     int launchJvmArgsIndex = 0;
+    qint64 initialHeapBytes = 0;
+    qint64 maximumHeapBytes = 0;
 
     /// 第一次启动时它自己还要联网拉东西（下下来的那个 jar 是个启动器）。
     bool firstLaunchNeedsNetwork = false;

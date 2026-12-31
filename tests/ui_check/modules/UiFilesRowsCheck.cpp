@@ -8,6 +8,8 @@
 #include "VersionIcons.hpp"
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QHelpEvent>
 #include <QImage>
 #include <QKeyEvent>
@@ -89,9 +91,35 @@ int UiFilesRowsCheck(QApplication &app) {
     bar->setValue(bar->maximum() / 2);
     app.processEvents();
     const int scrollBefore = bar->value();
+    const bool wasAnim = Anim::enabled();
+    Anim::setEnabled(true);
     if (toggle != nullptr) toggle->click();
     app.processEvents();
     row = rowOf(QStringLiteral("mod-30.jar.disabled"));
+    // 开关滑过去的途中再来一次重列（目录监视、图标回来都会触发）：接着放，不断、不重播。
+    SwitchMotion *motion = switchMotionOf(&page);
+    expect(motion != nullptr && motion->sliding() && !motion->on() && motion->position() > 0.0,
+           "the painted switch starts sliding from on to off after the rename");
+    if (motion != nullptr) {
+        QElapsedTimer clock;
+        clock.start();
+        while (motion->position() > 0.6 && clock.elapsed() < 1000) QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        const qreal before = motion->position();
+        page.refresh();
+        const qreal after = motion->position();
+        qreal highest = after;
+        while (motion->sliding() && clock.elapsed() < 2000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            highest = qMax(highest, motion->position());
+        }
+        expect(before > 0.0 && before < 1.0 && qAbs(after - before) < 0.05 && highest <= before + 0.05 && motion->position() == 0.0,
+               "a refresh halfway neither interrupts nor replays the slide",
+               QStringLiteral("%1 -> %2, highest %3").arg(before).arg(after).arg(highest));
+        page.refresh();
+        app.processEvents();
+        expect(!motion->sliding() && motion->position() == 0.0, "a later refresh does not play the slide again");
+    }
+    Anim::setEnabled(wasAnim);
     expect(!QFileInfo::exists(jar) && QFileInfo::exists(jar + QStringLiteral(".disabled")),
            "clicking the toggle renames the file to .disabled on disk");
     expect(row >= 0 && list->item(row)->checkState() == Qt::Unchecked &&

@@ -199,6 +199,7 @@ public:
     static QString fileHintText(qint64 cutHeadBytes, bool tailByDefault);
     /// 右上「…」菜单里「使用外部程序打开」那一项。
     QAction *externalOpenAction() const { return m_externalAction; }
+    QAction *openLauncherAction() const { return m_openLauncherAction; }
 
     /**
      * @brief 新窗摆哪儿：**优先贴在启动器旁边**（右 → 左 → 居中），不遮住它。
@@ -453,6 +454,7 @@ public:
     // ---------- 用户想导出 ----------
 
 signals:
+    void openLauncherRequested();
     /// 用户点了「导出日志…」。槽该读 `allLogText()`。
     void exportLogRequested();
     void exportReportRequested();
@@ -526,6 +528,7 @@ private:
     QLabel *m_titleLabel = nullptr;
     ElidedLabel *m_titleInstance = nullptr;
     QAction *m_externalAction = nullptr;
+    QAction *m_openLauncherAction = nullptr;
     /// 说明那行灰字的基础句（挤掉行的那句补在它后面）。
     QString m_baseHint;
     QString m_filePath;

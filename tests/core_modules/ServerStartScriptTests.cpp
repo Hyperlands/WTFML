@@ -184,6 +184,30 @@ void runServerStartScriptTests() {
               "★ ZS8 认不出的 -Xmx 按「没写」算，不编一个数");
     }
 
+    // ---------- 安装器生成的参数文件和批处理 ----------
+    {
+        const auto reader = argFilesFrom({
+            {QStringLiteral("user_jvm_args.txt"), QStringLiteral("# JVM settings\n-Xms6G\n-Xmx8G # upper limit\n")},
+            {QStringLiteral("win_args.txt"), QStringLiteral("# NeoForge launcher\nnet.neoforged.Main --fml.mcVersion 1.21.1\n")}
+        });
+        const auto parsed = ServerStartScript::parse(
+            QStringLiteral("java @user_jvm_args.txt @win_args.txt %* nogui\r\n"), reader);
+        check(parsed.ok && parsed.jvmTokens == QStringList{QStringLiteral("@user_jvm_args.txt")} &&
+                  parsed.entryTokens == QStringList{QStringLiteral("@win_args.txt")} &&
+                  parsed.programArgs == QStringList{QStringLiteral("nogui")} &&
+                  parsed.initialHeapBytes == (6LL << 30) && parsed.maximumHeapBytes == (8LL << 30),
+              "Forge 批处理空的 %*、参数注释、入口和堆大小均正确识别", parsed.problem);
+        const auto embedded = ServerStartScript::parse(QStringLiteral("java @win_args.txt %*"),
+            argFilesFrom({{QStringLiteral("win_args.txt"),
+                QStringLiteral("--module-path \"libs with spaces\" -Xms128m -Xmx256m\n"
+                               "launcher.Main --fml.mcVersion 1.20.1")}}));
+        check(embedded.ok && embedded.entryArgFile == QStringLiteral("win_args.txt") &&
+                  embedded.jvmTokens.value(1) == QStringLiteral("libs with spaces") &&
+                  embedded.entryTokens.value(0) == QStringLiteral("launcher.Main") &&
+                  embedded.maximumHeapBytes == (256LL << 20),
+              "入口参数内的模块路径、双引号和主类边界保留", embedded.problem);
+    }
+
     // ---------- ZS9. 认不出的那些：给原因，不猜 ----------
     {
         struct Case {
@@ -194,7 +218,7 @@ void runServerStartScriptTests() {
             {QStringLiteral("两条 java 命令"),
              QStringLiteral("java -jar a.jar nogui\njava -jar b.jar nogui\n")},
             {QStringLiteral("未定义的变量"), QStringLiteral("java -Xmx%RAM% -jar s.jar nogui\n")},
-            {QStringLiteral("%*"), QStringLiteral("java -jar s.jar %*\n")},
+            {QStringLiteral("拼接的 %*"), QStringLiteral("java -jar s.jar flag=%*\n")},
             {QStringLiteral("延迟展开"), QStringLiteral("java -Xmx!RAM! -jar s.jar nogui\n")},
             {QStringLiteral("延迟展开（双引号里）"),
              QStringLiteral("setlocal enabledelayedexpansion\njava -jar s.jar \"!ARGS!\"\n")},

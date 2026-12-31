@@ -17,6 +17,7 @@
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/ServerConsoleController.hpp"
 #include "controllers/BackupController.hpp"
+#include "controllers/InstanceUpdateCheckController.hpp"
 #include "manage/FolderManager.hpp"
 #include "server/ServerContent.hpp"
 #include "server/ServerResourcePack.hpp"
@@ -325,6 +326,11 @@ void ServerManagementActions::refreshServerContent(MainWindow *owner) {
     const QString folder = owner->serverContentFolder();
     const bool running = !owner->m_serverSettings->editable();
     if (folder.isEmpty()) {
+        if (kind == ServerContent::Kind::Mods && page->contentFilesPage()) {
+            auto *files = page->contentFilesPage();
+            files->setDirectory({});
+            files->setFileLister([] { return QList<InstanceFilesPage::ListedFile>(); });
+        }
         // 数据包那一类：世界在哪儿都还不知道 —— 别摆一个假路径，说清楚该去哪儿改。
         page->setContentRows({});
         page->setContentNote(
@@ -335,7 +341,7 @@ void ServerManagementActions::refreshServerContent(MainWindow *owner) {
         QDir::toNativeSeparators(folder), running));
 
     QDir dir(folder);
-    QStringList names = dir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+    QStringList names = dir.entryList(QDir::Files | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
     // ★ 排序在后、认名在前：`entriesFromNames()` 会把别的文件（配置、备份、`.jar.bak`）
     //   筛掉，禁用着的（`.jar.disabled`）留下来。
     const QList<ServerContent::Entry> entries = ServerContent::entriesFromNames(names, kind);
@@ -354,26 +360,25 @@ void ServerManagementActions::refreshServerContent(MainWindow *owner) {
         InstanceFilesPage *files = page->contentFilesPage();
         if (files != nullptr) {
             files->setDirectory(folder);
-            files->setFileLister([folder, kind] {
+            files->setFileLister([owner, serverId, folder, kind, files] {
                 QList<InstanceFilesPage::ListedFile> listed;
+                if (!owner->m_serverSettings->isShowing(serverId) || files->directory() != folder ||
+                    !RestoreJournal::ordinaryPath(QFileInfo(folder).absolutePath(), folder)) return listed;
                 const QDir dir(folder);
                 const QFileInfoList entries =
-                    dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+                    dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
                 for (const QFileInfo &info : entries) {
-                    if (!ServerContent::isContentFileName(kind, info.fileName())) continue;
+                    if (info.isJunction() || !ServerContent::isContentFileName(kind, info.fileName())) continue;
                     InstanceFilesPage::ListedFile file;
                     file.info = info;
                     listed.append(file);
                 }
+                if (owner->m_instanceUpdateCheck)
+                    owner->m_instanceUpdateCheck->decorateServerMods(serverId, folder, listed);
                 return listed;
             });
             files->setCanFilterUpdates(true);
-            files->refresh();
-            // 这一页第一次露面就把更新检测跑起来（和客户端文件页开页即查同一条路）。
-            // 结果记在 `server:<id>` 键上，查过就不再重复起。
-            if (!owner->m_instanceOutdatedPaths.contains(QStringLiteral("server:") + serverId)) {
-                owner->checkServerModUpdates(serverId);
-            }
+            owner->pushServerModUpdates(serverId);
         }
     }
 }

@@ -1104,6 +1104,8 @@ int MwDownloadNavigationChecks(MainWindow &window);
 int MwVersionActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installTargetLabel, QPushButton * &installBackBtn);
 int MwRapidRowActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installTargetLabel, QPushButton * &installBackBtn);
 int MwAccountAppearanceChecks();
+/// 披风列表缓存：落盘、续期自动取、选中项对齐、列表同步主页与启动顺序。
+int MwCapeCacheChecks();
 int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava);
 int MwTaskSummaryChecks(MainWindow &window);
 int MwTaskStressChecks(MainWindow &window);

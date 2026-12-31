@@ -538,7 +538,7 @@ Result lookupNetwork(const QStringList &paths, const Options &options) {
 ///
 /// NOTE: 判"文件还在不在"要**两个名字都试**（身份路径，以及它 + `.disabled`）—— 身份路径
 /// 是摘过后缀的那一个，禁用着的模组在盘上叫另一个名字。
-void saveCache(const Options &options, const QStringList &paths, const Result &result,
+void saveCache(const Options &options, const QHash<QString, QFileInfo> &snapshots, const Result &result,
                const QHash<QString, CacheEntry> &cached) {
     if (!cacheEnabled(options)) {
         return;
@@ -550,7 +550,7 @@ void saveCache(const Options &options, const QStringList &paths, const Result &r
     // 检查更新，那个兜底就没了。
     QHash<QString, QList<Found>> foundByPath;
     for (const Found &found : result.found) {
-        foundByPath[identityPath(found.path)].append(found);
+        foundByPath[found.path].append(found);
     }
     const bool complete = result.problem.isEmpty();
 
@@ -563,16 +563,15 @@ void saveCache(const Options &options, const QStringList &paths, const Result &r
         }
     }
 
-    for (const QString &path : paths) {
-        if (!isLookupCandidate(path)) {
-            continue;
-        }
+    for (auto it = snapshots.cbegin(); it != snapshots.cend(); ++it) {
+        const QString &path = it.key();
         const QFileInfo info(path);
-        if (!info.exists()) {
+        // 反查期间同名文件可能已换掉，不能把旧身份写在新文件的大小和时间上。
+        if (!info.isFile() || it->size() != info.size() || it->lastModified() != info.lastModified()) {
             continue;
         }
         const QString identity = identityPath(path);
-        const auto found = foundByPath.constFind(identity);
+        const auto found = foundByPath.constFind(path);
         if (found != foundByPath.constEnd()) {
             // 主身份 = 优先级最高的那一条（Modrinth 优先，见 `sourcePriority()`）；另一家的
             // 那些存成兜底。靠优先级挑、不靠位置：`Result::found` 的次序没人保证。
@@ -670,6 +669,7 @@ Result lookup(const QStringList &paths, const Options &options) {
     // 见 .hpp 里【结果留一份在盘上】那段。判"命中"要两样都对：**还是那个文件**
     // （大小 + 修改时间，`sameFile()`）**而且**这一条问到底过。
     const QHash<QString, CacheEntry> cached = loadCache(options);
+    QHash<QString, QFileInfo> snapshots;
     Result result;
     QStringList todo;  // 盘上那份没有的：交给下面真正要发请求的那一趟
     todo.reserve(paths.size());
@@ -679,7 +679,14 @@ Result lookup(const QStringList &paths, const Options &options) {
         }
         const QString identity = identityPath(path);
         const auto it = cached.constFind(identity);
-        if (it == cached.constEnd() || !sameFile(it.value(), QFileInfo(path)) ||
+        const QFileInfo info(path);
+        if (cacheEnabled(options) && !options.cacheOnly && info.isFile()) {
+            // QFileInfo 按需填充缓存，先取值才是请求开始时的快照。
+            (void)info.size();
+            (void)info.lastModified();
+            snapshots.insert(path, info);
+        }
+        if (it == cached.constEnd() || !sameFile(it.value(), info) ||
             (options.requireVersionMetadata && !options.cacheOnly && it.value().found && it.value().currentVersion.id.isEmpty())) {
             todo.append(path);
             continue;
@@ -726,7 +733,7 @@ Result lookup(const QStringList &paths, const Options &options) {
     // 摆在这一整个函数的**最后**（而不是每个 return 之前）：上面那两个来源有好几条早退路
     // （接口挂了、正文读不懂），而**没认出来的那些不该因为一次断网就被判成"没有"**
     // —— 那件事由 saveCache 里 `complete` 那一条管（见它那段）。
-    if (!options.cacheOnly) saveCache(options, paths, result, cached);
+    if (!options.cacheOnly) saveCache(options, snapshots, result, cached);
     return result;
 }
 

@@ -88,7 +88,6 @@ public:
     void setSharedServer(const QString &name);
     /// 就地更新：同一个成员沿用同一行，悬停、焦点和打开的菜单不受影响。
     void setMembers(const QList<Network::MemberInfo> &members);
-    void setSelfFace(const QPixmap &face);
     void setWorlds(const QList<World> &worlds);
     void addJoinRequest(const Network::JoinRequest &request);
     void removeJoinRequest(const QString &id);
@@ -201,7 +200,6 @@ private:
     Instance m_instance;
     QString m_sharedServer;
     QString m_offer;
-    QPixmap m_selfFace;
     bool m_launching = false;
     bool m_offlineAccount = false;
     bool m_codeHidden = false;
@@ -297,6 +295,8 @@ private:
     QLabel *m_onlineValue = nullptr;
     ElidedLabel *m_onlineNote = nullptr;
     QWidget *m_roomGroup = nullptr;
+    QWidget *m_playerBox = nullptr;
+    QLabel *m_playerNames = nullptr;
     QWidget *m_memberBox = nullptr;
     QLabel *m_memberCount = nullptr;
     QVBoxLayout *m_memberRows = nullptr;

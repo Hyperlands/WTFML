@@ -279,38 +279,36 @@ bool AgentWebTools::urlSeen(const QUrl &url, const QList<Agent::Message> &histor
 
 bool AgentWebTools::coolingDown(const QString &service, bool search) const {
     const QDateTime failed = m_failedAt.value(cooldownKey(service, search));
-    return failed.isValid() && failed.secsTo(QDateTime::currentDateTimeUtc()) < kCooldownSeconds;
+    return failed.isValid() && failed.secsTo(m_clock()) < kCooldownSeconds;
 }
 
-QStringList AgentWebTools::serviceChain(bool search, bool automatic, QString *problem) const {
-    if (automatic) {
-        QStringList chain;
-        for (const QString &id : AgentWebSearch::automaticOrder()) {
-            if (search || AgentWebSearch::find(id).canRead) chain.append(id);
+void AgentWebTools::forgetFailures(const QString &service) {
+    m_failedAt.remove(cooldownKey(service, true));
+    m_failedAt.remove(cooldownKey(service, false));
+    m_lastFailure.remove(service);
+}
+
+QStringList AgentWebTools::serviceChain(bool search) const {
+    using AgentWebSearch::KeyMode;
+    QStringList chain;
+    for (const QString &id : AgentSettings::webSearchServices()) {
+        const AgentWebSearch::Provider provider = AgentWebSearch::find(id);
+        // 认不得的 id：手改过，或来自更新的版本。
+        if (provider.id.isEmpty() || (!search && !provider.canRead)) continue;
+        if (provider.keyMode == KeyMode::Required &&
+            !AgentSecretStore::hasSecret(AgentSettings::webSearchSecretId(id))) {
+            continue;
         }
-        // 刚失败过的排到最后，不直接去掉：两家都失败过时仍要能再试。
-        std::stable_partition(chain.begin(), chain.end(),
-                              [this, search](const QString &id) { return !coolingDown(id, search); });
-        return chain;
-    }
-    const AgentWebSearch::Provider provider = AgentWebSearch::find(AgentSettings::webSearchProvider());
-    if (!search && !provider.canRead) return {};
-    if (provider.keyMode == AgentWebSearch::KeyMode::Required &&
-        !AgentSecretStore::hasSecret(AgentSettings::webSearchSecretId(provider.id))) {
-        if (search) {
-            *problem = tr("尚未填写 %1 的密钥，请在设置中填写或更换搜索服务。").arg(provider.name);
+        if (provider.keyMode == KeyMode::None &&
+            !AgentWebPolicy::validateUrl(QUrl(AgentSettings::webSearchEndpoint())).ok) {
+            continue;
         }
-        return {};
+        chain.append(id);
     }
-    if (provider.keyMode == AgentWebSearch::KeyMode::None) {
-        const AgentWebPolicy::UrlCheck check =
-            AgentWebPolicy::validateUrl(QUrl(AgentSettings::webSearchEndpoint()));
-        if (!check.ok) {
-            *problem = tr("SearXNG 地址不可用：%1").arg(check.problem);
-            return {};
-        }
-    }
-    return {provider.id};
+    // 刚失败过的排到最后，不直接去掉：都失败过时仍要能再试。
+    std::stable_partition(chain.begin(), chain.end(),
+                          [this, search](const QString &id) { return !coolingDown(id, search); });
+    return chain;
 }
 
 AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
@@ -327,8 +325,6 @@ AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
     flight.call = call;
     if (m_provider != nullptr) flight.context = m_provider(&problem);
     flight.search = internal == QStringLiteral("web.search");
-    // 设置里存着不认识的服务（手改过，或来自更新的版本）时按「自动」算。
-    flight.automatic = AgentWebSearch::find(AgentSettings::webSearchProvider()).id.isEmpty();
     // 搜索词和目的都要发给第三方：先遮凭据，审批卡上显示的就是实际发出的内容。
     flight.goal =
         AgentRedaction::redact(call.arguments.value(QStringLiteral("goal")).toString().trimmed()).text;
@@ -374,9 +370,10 @@ AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
         }
         if (flight.todo.isEmpty()) return fetchResult(flight);
     }
-    problem.clear();
-    flight.services = serviceChain(flight.search, flight.automatic, &problem);
-    if (!problem.isEmpty()) return settingsProblem(problem);
+    flight.services = serviceChain(flight.search);
+    if (flight.search && flight.services.isEmpty()) {
+        return settingsProblem(tr("没有可用的搜索服务，请在设置中启用。"));
+    }
 
     AgentApprovalPolicy::Context policyContext;
     policyContext.sessionId = flight.context.sessionId;
@@ -500,9 +497,9 @@ void AgentWebTools::nextService(const QString &requestId) {
         } else {
             for (const int index : std::as_const(usable)) batches.append(QList<int>{index});
         }
-        const QString key =
-            flight.automatic ? QString()
-                             : AgentSecretStore::read(AgentSettings::webSearchSecretId(service)).secret;
+        ++flight.tried;
+        // 没存密钥的 Exa、Parallel 走它们的免费公开端点。
+        const QString key = AgentSecretStore::read(AgentSettings::webSearchSecretId(service)).secret;
         QList<AgentHttpRequest> requests;
         for (const QList<int> &batch : std::as_const(batches)) {
             QStringList inputs;
@@ -525,8 +522,8 @@ void AgentWebTools::nextService(const QString &requestId) {
         for (int i = 0; i < requests.size(); ++i) {
             const QList<int> batch = batches.at(i);
             m_transport->send(requests.at(i),
-                              [this, requestId, service, batch](const AgentHttpResponse &response) {
-                                  onServiceReply(requestId, service, batch, response);
+                              [this, requestId, service, key, batch](const AgentHttpResponse &response) {
+                                  onServiceReply(requestId, service, key, batch, response);
                               });
         }
         return;
@@ -541,12 +538,10 @@ void AgentWebTools::nextService(const QString &requestId) {
 }
 
 void AgentWebTools::onServiceReply(const QString &requestId, const QString &service,
-                                   const QList<int> &batch, const AgentHttpResponse &response) {
+                                   const QString &key, const QList<int> &batch,
+                                   const AgentHttpResponse &response) {
     if (!m_running.contains(requestId)) return;
     Flight &flight = m_running[requestId];
-    const QString key =
-        flight.automatic ? QString()
-                         : AgentSecretStore::read(AgentSettings::webSearchSecretId(service)).secret;
     AgentWebSearch::Status status = AgentWebSearch::Status::Unavailable;
     QString detail = response.error;
     // 收到一半断开（超时）时状态码可能已经是 200，内容不完整，不拿去解析。
@@ -584,12 +579,14 @@ void AgentWebTools::onServiceReply(const QString &requestId, const QString &serv
     }
     if (status == AgentWebSearch::Status::Ok) {
         m_failedAt.remove(cooldownKey(service, flight.search));
+        m_lastFailure.remove(service);
     } else {
         // 读网页时「服务正常、这一页读不了」不算这家坏了，免得一个坏网址连累后面的读取。
         const bool pageOnly = !flight.search && status == AgentWebSearch::Status::Unavailable &&
                               response.ok && response.status < 300;
-        if (flight.automatic && !pageOnly) {
-            m_failedAt.insert(cooldownKey(service, flight.search), QDateTime::currentDateTimeUtc());
+        if (!pageOnly) {
+            m_failedAt.insert(cooldownKey(service, flight.search), m_clock());
+            m_lastFailure.insert(service, status);
         }
         const QString text = statusText(service, status);
         // 有的服务会在报错里把密钥原样念一遍。
@@ -721,7 +718,8 @@ void AgentWebTools::maybeFinish(const QString &requestId) {
 AgentToolResult AgentWebTools::searchResult(const Flight &flight) const {
     if (flight.answered.isEmpty()) {
         AgentToolResult failure = flight.problems.value(flight.todo.value(0));
-        if (flight.automatic) {
+        // 只试过一家时照它的原因说；试过几家的，单说最后一家反而误导。
+        if (flight.tried > 1) {
             failure.summary = tr("联网搜索暂时不可用，请稍后重试或在设置中更换搜索服务。");
             failure.error.message = failure.summary;
         }

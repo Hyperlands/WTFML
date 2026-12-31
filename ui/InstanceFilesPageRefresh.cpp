@@ -112,10 +112,17 @@ void InstanceFilesPage::refresh() {
             entry.raw = file.info.absoluteFilePath();  // 搜索也认路径（结构所在的世界在路径里）
             entry.path = file.info.absoluteFilePath();
             entry.isDir = file.info.isDir();
+            entry.disabled = m_canToggle && !entry.isDir &&
+                entry.displayName.endsWith(disabledSuffix(), Qt::CaseInsensitive);
+            if (entry.disabled) {
+                entry.displayName.chop(disabledSuffix().size());
+                entry.displayName += disabledMark();
+            }
             entry.size = file.info.size();
             entry.modified = file.info.lastModified();
             entry.note = file.note;
             entry.source = file.source;
+            entry.icon = file.icon;
             m_entries.append(entry);
         }
         m_empty = m_entries.isEmpty();

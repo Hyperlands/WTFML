@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QJsonObject>
 #include <QObject>
@@ -307,6 +308,10 @@ signals:
     void deviceCodeReady(const QString &userCode, const QUrl &verificationUri, int expiresInSecs);
     void loginSucceeded(const QString &playerName);
     void loginFailed(const QString &errorMessage);
+    /// 登录或续期拿到玩家档案后发出：@param uuid 档案里的账户 UUID（不带横线），
+    /// @param profileBody 档案响应原样字节（含 `capes[]`）。主窗口把它交给披风列表缓存落盘。
+    /// NOTE: 认证层不反过来依赖 `SkinApi` 的实例，也不解析披风；解析和缓存归皮肤那一层。
+    void playerProfileFetched(const QString &uuid, const QByteArray &profileBody);
     /// 某个账号的「需要重新登录」标记变了（打上或清掉）。账号页据此刷新列表。
     void needsReloginChanged();
 
@@ -374,7 +379,8 @@ private:
                                QString *mcToken, int *expiresIn, QString *errorMessage,
                                RefreshFailureKind *failureKind = nullptr);
     bool fetchPlayerProfile(const QString &mcToken, QString *name, QString *uuid,
-                            QString *errorMessage, RefreshFailureKind *failureKind = nullptr);
+                            QString *errorMessage, RefreshFailureKind *failureKind = nullptr,
+                            QByteArray *profileBody = nullptr);
 
     bool storeMicrosoftTokenData(const QJsonObject &tokenData);
 

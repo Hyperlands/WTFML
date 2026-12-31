@@ -1,0 +1,28 @@
+# tools/make_update.py 的依赖，版本和哈希锁死。工作流和本机都用这一条命令装：
+#   python -m pip install --require-hashes --only-binary :all: -r tools/make_update-requirements.txt
+# 哈希覆盖 CPython 3.10–3.15 的 win_amd64 wheel（本机 3.13、windows-latest 上的 Python），
+# 加依赖或换版本就重新生成这一份，别在别处另写版本号。
+bsdiff4==1.4.4 \
+    --hash=sha256:17e60b18c881cc3f810fcd8473f84716459a2f71f2f8136b0c530c456943d719 \
+    --hash=sha256:8aaa45579ccd3b2c0874918aaa5e17d8de8820fa86e602025bc54b61468d21a8 \
+    --hash=sha256:40e69075b7fa357bb430e5ce1a1e0b71ace53595041eac2c825dbd06ba9c73f4 \
+    --hash=sha256:b3c14c3b864110788c19456e3e534b1e9d17bfb6a3cad22004e2c5cc886feff6 \
+    --hash=sha256:03e817b0e9c37f8f6f98aebd0ea8343d70d0d9e040a8fdf28935d621099c4e91 \
+    --hash=sha256:bd5b4ca1f6e9ae39fd7146e29a548d8765368cadc4a42e04df355ec2aa0eb350 \
+    --hash=sha256:020db166297447c4ad8e979726c76e847d7a1e68a2c5deb192a488535611c1f1 \
+    --hash=sha256:78105fe596aa82ae488949136dc085a1a9f5342d1d211d900536264d657ac6ec \
+    --hash=sha256:15a293eeb977324787f97aa11e2e86deb10b34ea5464d509af9dfd03f37f6716
+cryptography==45.0.7 \
+    --hash=sha256:7285a89df4900ed3bfaad5679b1e668cb4b38a8de1ccbfc84b05f34512da0a90 \
+    --hash=sha256:3808e6b2e5f0b46d981c24d79648e5c25c35e59902ea4391a0dcb3e667bf7443
+cffi==2.1.1 \
+    --hash=sha256:a48d62ab9d6f4f98c983223a547af44be6ca3691074c31cecced6facd3ba2dc1 \
+    --hash=sha256:42f6930c31dc7f50732c9ae793c2786c7b6b044195967bbdde40bb9be81c4cc0 \
+    --hash=sha256:f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a \
+    --hash=sha256:1aa5645c30469b09530c4ebca77ebf8f17618293c58f8549cb1a543a50236e7d \
+    --hash=sha256:3222ba5d678f80a030e6afbcc33dc1ae5cb45facabb61cee2c7016b8432fde48 \
+    --hash=sha256:616f097f2fe415bc92a247f02e11f634e1f9e9a83d327e3c915c15089c87869e \
+    --hash=sha256:e6e8cff14d6fb0be70a09c0bdc58096f501952d04624ebf867e0e56da2df8960 \
+    --hash=sha256:d9c275eaacd24aa73f94ffd6de08fc3f932424d8b6c376f4bed7cde376fe7bc3
+pycparser==3.12 \
+    --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e

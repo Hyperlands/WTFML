@@ -7,8 +7,11 @@
 #include <QApplication>
 #include "InputSizing.hpp"
 
+#include "AgentNoteLabel.hpp"
 #include "AgentProviderCatalog.hpp"
 #include "AgentSecretEdit.hpp"
+#include "AgentWebSearchPage.hpp"
+#include "Animations.hpp"
 #include "HudScale.hpp"
 #include "MainWindowUI.hpp"
 #include "SettingsPageParts.hpp"
@@ -28,6 +31,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -35,6 +39,8 @@
 #include <initializer_list>
 #include <optional>
 
+using AgentNoteLabel::setTone;
+using AgentNoteLabel::Tone;
 using SettingsParts::ExpandSection;
 using SettingsParts::Placement;
 using SettingsParts::RowSpec;
@@ -49,41 +55,8 @@ constexpr int kMaxOutputMin = 1;
 constexpr int kMaxOutputMax = 1000000;
 /// 输出上限拿不到时的保守默认；窗口比它还小时取「窗口减一」，保证严格小于窗口。
 constexpr int kDefaultOutput = 4096;
-
-/// 次要说明字（13px、次级墨色），和设置页行下说明同一档。
-QLabel *captionLabel(QWidget *parent, const QString &name) {
-    auto *label = new QLabel(parent);
-    label->setObjectName(name);
-    label->setWordWrap(true);
-    QFont font = label->font();
-    font.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
-    label->setFont(font);
-    label->setProperty(Theme::textRolePropertyName().toUtf8().constData(), Theme::secondaryTextRoleValue());
-    return label;
-}
-
-enum class Tone { Plain, Ok, Error };
-
-/// 提示行的字色随主题重算。保留普通提示的次级角色，并显式写入本次主题的字色。
-void applyTone(QLabel *label, Tone tone) {
-    Theme::setTextRole(label, tone == Tone::Plain ? Theme::secondaryTextRoleValue() : QString());
-    // Qt 6.8 下重新应用样式后，palette(placeholder-text) 可能仍显示上次的错误色。
-    const QPalette appPalette = qApp->palette();
-    const QColor ink = tone == Tone::Plain ? appPalette.color(QPalette::PlaceholderText)
-                     : tone == Tone::Ok ? Theme::okColor(appPalette) : Theme::dangerColor(appPalette);
-    QPalette pal = label->palette();
-    pal.setColor(QPalette::WindowText, ink);
-    label->setPalette(pal);
-}
-
-/// 会变色的提示行：换主题时按 `noteTone` 重算。
-void setTone(QLabel *label, Tone tone) {
-    if (!label->property("noteTone").isValid()) {
-        Theme::follow(label, [label] { applyTone(label, Tone(label->property("noteTone").toInt())); });
-    }
-    label->setProperty("noteTone", int(tone));
-    applyTone(label, tone);
-}
+/// 「搜索服务」一行右边那串服务名最宽，再长就省略。
+constexpr int kWebSummaryMax = 240;
 
 /// 已存密钥那一行的说明：存在哪、谁能读。
 QString storedKeyText(const QString &storageBackend) {
@@ -131,10 +104,17 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     setModal(true);
     resize(560, 680);
 
-    auto *root = new QVBoxLayout(this);
+    // 「搜索服务」是叠在这一页里的第二层：进出时表单一直在，没保存的改动不会丢。
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    m_stack = new QStackedWidget(this);
+    outer->addWidget(m_stack);
+    auto *formPage = new QWidget(m_stack);
+    m_stack->addWidget(formPage);
+    auto *root = new QVBoxLayout(formPage);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
-    auto *scroll = new Theme::GutterScrollArea(this);
+    auto *scroll = new Theme::GutterScrollArea(formPage);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -196,7 +176,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_baseUrl->setObjectName(QStringLiteral("agentBaseUrlEdit"));
     m_baseUrl->setPlaceholderText(QCoreApplication::translate("AgentSettingsPage", "例如 https://api.example.com/v1"));
     InputSizing::longValue(m_baseUrl, QStringLiteral("网址：路径长度不定"));  // i18n-ignore
-    m_urlPreview = captionLabel(content, QStringLiteral("agentFinalUrlPreview"));
+    m_urlPreview = AgentNoteLabel::caption(content, QStringLiteral("agentFinalUrlPreview"));
     m_urlPreview->setTextInteractionFlags(Qt::TextSelectableByMouse);
     row(service, QCoreApplication::translate("AgentSettingsPage", "接口地址"), fieldWithNote(content, m_baseUrl, m_urlPreview), Placement::Wide);
 
@@ -220,9 +200,9 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_manualToggle = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "手动填写"), content);
     m_manualToggle->setObjectName(QStringLiteral("agentManualModelButton"));
     Theme::markButton(m_manualToggle, Theme::ButtonKind::Ghost);
-    m_modelNote = captionLabel(content, QStringLiteral("agentModelListNote"));
-    m_modelInfo = captionLabel(content, QStringLiteral("agentModelInfo"));
-    m_catalogNote = captionLabel(content, QStringLiteral("agentCatalogNote"));
+    m_modelNote = AgentNoteLabel::caption(content, QStringLiteral("agentModelListNote"));
+    m_modelInfo = AgentNoteLabel::caption(content, QStringLiteral("agentModelInfo"));
+    m_catalogNote = AgentNoteLabel::caption(content, QStringLiteral("agentCatalogNote"));
     // 列表取之前、取的时候、取到、失败，这几样时有时无：位置一直留着，下面的密钥框不跟着移动。
     // 说明留两行，失败原因折行也放得下。
     for (QWidget *slot : std::initializer_list<QWidget *>{m_modelNote, m_manualToggle, m_modelInfo}) {
@@ -271,7 +251,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_secret = new AgentSecretEdit(content);
     m_secret->lineEdit()->setObjectName(QStringLiteral("agentApiKeyEdit"));
     m_secret->revealButton()->setObjectName(QStringLiteral("agentApiKeyRevealButton"));
-    m_storage = captionLabel(content, QStringLiteral("agentStorageStatus"));
+    m_storage = AgentNoteLabel::caption(content, QStringLiteral("agentStorageStatus"));
     m_clearKeyButton = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "清除已存密钥"), content);
     m_clearKeyButton->setObjectName(QStringLiteral("agentClearKeyButton"));
     Theme::markButton(m_clearKeyButton, Theme::ButtonKind::Ghost);
@@ -302,7 +282,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "自动"), QStringLiteral("auto"));
     m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "支持"), QStringLiteral("yes"));
     m_imageInput->addItem(QCoreApplication::translate("AgentSettingsPage", "不支持"), QStringLiteral("no"));
-    m_imageSupportNote = captionLabel(content, QStringLiteral("agentImageSupportNote"));
+    m_imageSupportNote = AgentNoteLabel::caption(content, QStringLiteral("agentImageSupportNote"));
     m_imageSupportNote->hide();
     row(generation, QCoreApplication::translate("AgentSettingsPage", "图片输入"),
         fieldWithNote(content, m_imageInput, m_imageSupportNote), Placement::Column, QString(),
@@ -312,37 +292,30 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
 
     // ---------- 联网：搜索服务 ----------
     SettingsGroup *web = addGroup(QCoreApplication::translate("AgentSettingsPage", "联网"));
-    m_webService = new QComboBox(content);
-    m_webService->setObjectName(QStringLiteral("agentWebServiceCombo"));
-    m_webService->setMaxVisibleItems(16);
-    row(web, QCoreApplication::translate("AgentSettingsPage", "搜索服务"), m_webService, Placement::Column,
-        QCoreApplication::translate("AgentSettingsPage",
-                                    "联网查找资料时使用。「自动」无需密钥，服务不可用时自动更换。"));
-    m_webSecret = new AgentSecretEdit(content);
-    m_webSecret->lineEdit()->setObjectName(QStringLiteral("agentWebKeyEdit"));
-    m_webSecret->revealButton()->setObjectName(QStringLiteral("agentWebKeyRevealButton"));
-    m_webKeyNote = captionLabel(content, QStringLiteral("agentWebKeyNote"));
-    // 和「关于」页的外链同一种写法：键盘可聚焦，点开交给系统浏览器。
-    m_webKeyLink = new QLabel(content);
-    m_webKeyLink->setObjectName(QStringLiteral("agentWebKeyLink"));
-    m_webKeyLink->setTextFormat(Qt::RichText);
-    m_webKeyLink->setFont(m_webKeyNote->font());
-    m_webKeyLink->setOpenExternalLinks(true);
-    m_webKeyLink->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    m_webKeyLink->setFocusPolicy(Qt::StrongFocus);
-    m_webKeyLink->setAccessibleName(QCoreApplication::translate("AgentSettingsPage", "申请密钥"));
-    m_webClearKey = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "清除已存密钥"), content);
-    m_webClearKey->setObjectName(QStringLiteral("agentWebClearKeyButton"));
-    Theme::markButton(m_webClearKey, Theme::ButtonKind::Ghost);
-    m_webKeyRow = row(web, QCoreApplication::translate("AgentSettingsPage", "搜索服务密钥"),
-                      fieldWithNote(content, m_webSecret, m_webKeyNote, {m_webKeyLink, m_webClearKey}),
-                      Placement::Wide);
-    m_searxng = new QLineEdit(content);
-    m_searxng->setObjectName(QStringLiteral("agentSearxngEdit"));
-    m_searxng->setPlaceholderText(QStringLiteral("https://searx.example.com"));
-    InputSizing::longValue(m_searxng, "网址：路径长度不定");  // i18n-ignore
-    m_searxngRow = row(web, QCoreApplication::translate("AgentSettingsPage", "SearXNG 地址"), m_searxng,
-                       Placement::Wide, QCoreApplication::translate("AgentSettingsPage", "实例须启用 JSON 输出格式。"));
+    {
+        auto *control = new QWidget(content);
+        auto *line = new QHBoxLayout(control);
+        line->setContentsMargins(0, 0, 0, 0);
+        line->setSpacing(12);
+        m_webSummary = AgentNoteLabel::caption(control, QStringLiteral("agentWebServicesSummary"));
+        m_webSummary->setWordWrap(false);
+        line->addWidget(m_webSummary);
+        auto *configure = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "配置…"), control);
+        configure->setObjectName(QStringLiteral("agentWebServicesButton"));
+        Theme::markButton(configure, Theme::ButtonKind::Neutral);
+        line->addWidget(configure);
+        auto *row = new ClickableSettingsRow(
+            RowSpec{QCoreApplication::translate("AgentSettingsPage", "搜索服务"),
+                    QCoreApplication::translate("AgentSettingsPage",
+                                                "联网查找资料时使用。可同时启用多个，按顺序使用，不可用时自动更换。"),
+                    {}, Placement::Natural, {}},
+            control, web->rowsHost(), false);
+        row->setObjectName(QStringLiteral("agentWebServicesRow"));
+        web->rowsHost()->layout()->addWidget(row);
+        connect(row, &ClickableSettingsRow::clicked, this, &AgentSettingsPage::webSearchRequested);
+        connect(configure, &QPushButton::clicked, this, &AgentSettingsPage::webSearchRequested);
+        m_webConfigure = configure;
+    }
 
     // ---------- 游戏内提问（#204） ----------
     SettingsGroup *inGame = addGroup(QCoreApplication::translate("AgentSettingsPage", "游戏中"));
@@ -383,7 +356,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_strict = toggle("agentEgressStrictCheck", false);
     row(privacy, QCoreApplication::translate("AgentSettingsPage", "严格模式"), m_strict, Placement::Natural,
         QCoreApplication::translate("AgentSettingsPage", "关闭自动读取，发送前显示将发送的内容。"));
-    m_privacy = captionLabel(content, QStringLiteral("agentPrivacyText"));
+    m_privacy = AgentNoteLabel::caption(content, QStringLiteral("agentPrivacyText"));
     row(privacy, QCoreApplication::translate("AgentSettingsPage", "发送内容"), m_privacy, Placement::Wide);
 
     // ---------- 高级：协议适配（默认收起） ----------
@@ -490,15 +463,15 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     form->addStretch(1);
 
     // ---------- 底栏：测试结果 + 状态 + 测试连接 / 保存 ----------
-    auto *footer = new QWidget(this);
+    auto *footer = new QWidget(formPage);
     footer->setObjectName(QStringLiteral("agentSettingsFooter"));
     auto *footerLayout = new QVBoxLayout(footer);
     footerLayout->setContentsMargins(0, 10, 20, 16);
     footerLayout->setSpacing(6);
-    m_testResult = captionLabel(footer, QStringLiteral("agentTestResultLabel"));
+    m_testResult = AgentNoteLabel::caption(footer, QStringLiteral("agentTestResultLabel"));
     m_testResult->hide();
     footerLayout->addWidget(m_testResult);
-    m_status = captionLabel(footer, QStringLiteral("agentSettingsStatus"));
+    m_status = AgentNoteLabel::caption(footer, QStringLiteral("agentSettingsStatus"));
     m_status->hide();
     footerLayout->addWidget(m_status);
     auto *buttons = new QHBoxLayout;
@@ -513,7 +486,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     Theme::markButton(m_save, Theme::ButtonKind::Primary);
     m_save->setMinimumWidth(96);
     buttons->addWidget(m_test);
-    m_mcp = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "MCP 服务器…"), this);
+    m_mcp = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "MCP 服务器…"), footer);
     m_mcp->setObjectName(QStringLiteral("agentSettingsMcpButton"));
     Theme::markButton(m_mcp, Theme::ButtonKind::Accent);
     buttons->addWidget(m_mcp);
@@ -629,21 +602,6 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     });
     connect(m_secret, &AgentSecretEdit::textChanged, this, [this] {
         if (!m_secret->text().isEmpty()) m_clearKey = false;
-    });
-    connect(m_webService, &QComboBox::currentIndexChanged, this, [this] { updateWebSearchRows(); });
-    connect(m_webSecret, &AgentSecretEdit::textChanged, this, [this] {
-        const QString key = m_webSecret->text().trimmed();
-        if (key == m_webKeys.value(webSearchService())) return;  // 换服务时程序放回来的草稿
-        if (key.isEmpty()) {
-            m_webKeys.remove(webSearchService());
-        } else {
-            m_webKeys.insert(webSearchService(), key);
-        }
-        updateWebSearchRows(false);
-    });
-    connect(m_webClearKey, &QPushButton::clicked, this, [this] {
-        m_webKeys.insert(webSearchService(), QString());
-        updateWebSearchRows();
     });
     connect(m_deleteProfile, &QPushButton::clicked, this, &AgentSettingsPage::deleteProfileRequested);
     connect(m_authMode, &QComboBox::currentIndexChanged, this, [this] { updateKeyNote(); });
@@ -1002,58 +960,28 @@ void AgentSettingsPage::setPrivacyText(const QString &text) {
     updatePrivacyText();
 }
 
-void AgentSettingsPage::setWebSearch(const QList<AgentView::WebSearchService> &services, const QString &serviceId,
-                                     const QString &endpoint) {
-    m_webServices = services;
-    m_webKeys.clear();
-    m_searxng->setText(endpoint);
-    {
-        const QSignalBlocker blocker(m_webService);
-        m_webService->clear();
-        for (const AgentView::WebSearchService &service : services) m_webService->addItem(service.name, service.id);
-        m_webService->setCurrentIndex(qMax(0, m_webService->findData(serviceId)));  // 不认识的按「自动」算
+void AgentSettingsPage::setWebSearchSummary(const QStringList &names) {
+    const QString text = names.isEmpty() ? QCoreApplication::translate("AgentSettingsPage", "未启用")
+                                         : names.join(QCoreApplication::translate("AgentSettingsPage", "、"));
+    const QString shown = m_webSummary->fontMetrics().elidedText(text, Qt::ElideRight, kWebSummaryMax);
+    m_webSummary->setText(shown);
+    m_webSummary->setToolTip(shown == text ? QString() : text);
+}
+
+AgentWebSearchPage *AgentSettingsPage::webSearchPage() {
+    if (m_webSearch == nullptr) {
+        m_webSearch = new AgentWebSearchPage(m_stack);
+        m_stack->addWidget(m_webSearch);
     }
-    updateWebSearchRows();
+    return m_webSearch;
 }
 
-QString AgentSettingsPage::webSearchService() const { return m_webService->currentData().toString(); }
-
-QString AgentSettingsPage::webSearchEndpoint() const { return m_searxng->text().trimmed(); }
-
-AgentView::WebSearchService AgentSettingsPage::currentWebService() const {
-    return m_webServices.value(m_webService->currentIndex());
-}
-
-bool AgentSettingsPage::webSearchKeyMissing() const {
-    const AgentView::WebSearchService service = currentWebService();
-    if (!service.keyRequired) return false;
-    const auto change = m_webKeys.constFind(service.id);
-    return change != m_webKeys.constEnd() ? change->isEmpty() : !service.hasKey;
-}
-
-void AgentSettingsPage::updateWebSearchRows(bool refill) {
-    const AgentView::WebSearchService service = currentWebService();
-    const auto change = m_webKeys.constFind(service.id);
-    const bool cleared = change != m_webKeys.constEnd() && change->isEmpty();
-    const bool stored = service.hasKey && !cleared;
-    setStatus(QString());  // 换了服务或改了密钥，上次「尚未填写…」那句就过时了
-    if (refill) m_webSecret->setText(m_webKeys.value(service.id));  // 只有这次填的，已存的不回显
-    m_webSecret->setStoredKey(stored);
-    if (!stored && !service.keyRequired) {
-        m_webSecret->lineEdit()->setPlaceholderText(QCoreApplication::translate("AgentSettingsPage", "可留空"));
-    }
-    m_webKeyNote->setText(
-        cleared              ? QCoreApplication::translate("AgentSettingsPage", "保存后清除已存密钥。")
-        : stored             ? storedKeyText(service.keyBackend)
-        : service.keyRequired ? QCoreApplication::translate("AgentSettingsPage", "尚未保存密钥。填写后选择「保存」。")
-                              : QCoreApplication::translate("AgentSettingsPage", "可不填写，使用该服务的免费额度。"));
-    m_webKeyLink->setText(QStringLiteral("<a href=\"%1\">%2</a>")
-                              .arg(service.keyUrl.toHtmlEscaped(),
-                                   QCoreApplication::translate("AgentSettingsPage", "申请密钥").toHtmlEscaped()));
-    m_webKeyLink->setToolTip(service.keyUrl);
-    m_webClearKey->setVisible(stored);
-    m_webKeyRow->setVisible(!service.keyUrl.isEmpty());
-    m_searxngRow->setVisible(service.id == QLatin1String("searxng"));
+void AgentSettingsPage::showWebSearch(bool on) {
+    QWidget *target = on ? static_cast<QWidget *>(webSearchPage()) : m_stack->widget(0);
+    if (m_stack->currentWidget() == target) return;
+    m_stack->setCurrentWidget(target);
+    if (!on) m_webConfigure->setFocus(Qt::OtherFocusReason);
+    if (isVisible()) Anim::pageAppear(m_stack);
 }
 
 void AgentSettingsPage::setDiagnoseCommands(bool enabled) {

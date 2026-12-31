@@ -29,7 +29,9 @@
 #include <QString>
 #include <QStringList>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 
 namespace AgentUpgradePreflight {
 
@@ -62,7 +64,10 @@ struct Request {
     int maxFiles = 512;    ///< 最多认多少个模组文件
     int maxAnswers = 256;  ///< 最多问多少个项目的发行版（与执行侧同一个上限）
     int maxDependencyDepth = 8;
-    qint64 hashBudgetMs = 60000;  ///< 算 SHA-1 的时间上限，超出后剩下的文件不带哈希
+    qint64 hashBudgetMs = 60000;   ///< 算 SHA-1 的时间上限，超出后剩下的文件不带哈希
+    qint64 totalBudgetMs = 45000;  ///< 整趟预检的时间预算（含哈希与平台查询）
+    int maxConcurrency = 1;        ///< 发行版查询并发上限（默认串行；宿主传 4）
+    std::shared_ptr<std::atomic<bool>> cancelled;  ///< 可选取消标记
 };
 
 struct Result {

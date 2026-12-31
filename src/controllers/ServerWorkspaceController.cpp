@@ -71,7 +71,7 @@ bool ServerWorkspaceController::detach(const QString &serverId) {
 
 void ServerWorkspaceController::restoreManaged(const QStringList &serverIds) {
     for (const QString &id : serverIds) {
-        const QString directory = AppPaths::serverDir(id);
+        const QString directory = ServerRegistry::workingDirectory(id);
         if (ServerRun::ServerProcess::managedSessionExists(directory)) {
             auto *current = process(id);
             if (current && current->isManaged()
@@ -95,14 +95,13 @@ ServerInstall::Plan ServerWorkspaceController::launchPlan(const QString &serverI
         if (!plan.ok && problem != nullptr) *problem = plan.problem;
         return plan;
     }
+    if (!entry.forgeArgsPath.isEmpty()) {
+        const auto plan = ServerRegistry::forgeArgsLaunchPlan(entry);
+        if (!plan.ok && problem != nullptr) *problem = plan.problem;
+        return plan;
+    }
     const ServerModel::Info info = ServerRegistry::readMeta(serverId);
     if (info.isEmpty()) {
-        // 没有安装记录、入口又是参数文件（Forge / NeoForge）：目录里那两张文件已经够拼出命令。
-        if (entry.installed && !entry.forgeArgsPath.isEmpty()) {
-            const auto plan = ServerRegistry::forgeArgsLaunchPlan(entry);
-            if (!plan.ok && problem != nullptr) *problem = plan.problem;
-            return plan;
-        }
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("ServerWorkspaceController", "服务端安装记录缺失，无法确定启动参数。请检查启动文件，或通过启动器重新创建服务端。");
         }

@@ -416,6 +416,13 @@ inline QColor dominantColor(const QImage &image, const QRect &area) {
     return QColor(best);
 }
 
+/// 开关（`installSwitchFace()` 或文件列表）挂在 @p owner 底下的动效，第一份；没有就空。
+inline SwitchMotion *switchMotionOf(QObject *owner) {
+    for (QObject *child : owner->findChildren<QObject *>())
+        if (auto *motion = dynamic_cast<SwitchMotion *>(child)) return motion;
+    return nullptr;
+}
+
 /// 两个颜色差多远（三通道绝对值之和）。判"这两个色看得出来不一样"用。
 inline int colorDistance(const QColor &a, const QColor &b) {
     return qAbs(a.red() - b.red()) + qAbs(a.green() - b.green()) + qAbs(a.blue() - b.blue());

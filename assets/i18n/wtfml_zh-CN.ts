@@ -1468,10 +1468,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>SearXNG 地址须为 http/https。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>无可用的 API Key；请填写或保存后再测试。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1520,10 +1516,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>自动</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>API 与模型设置</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1532,7 +1524,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>尚未填写搜索服务密钥。</source>
+            <source>搜索服务</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -6858,22 +6850,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>联网查找资料时使用。「自动」无需密钥，服务不可用时自动更换。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>申请密钥</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>搜索服务密钥</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>实例须启用 JSON 输出格式。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>游戏中</source>
             <translation type="unfinished"></translation>
         </message>
@@ -7066,11 +7042,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>SearXNG 地址</source>
+            <source>「自动」会向接口确认该模型是否支持图片（依据模型列表中的声明，或发送一张小图检测一次）；也可以在此直接指定。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「自动」会向接口确认该模型是否支持图片（依据模型列表中的声明，或发送一张小图检测一次）；也可以在此直接指定。</source>
+            <source>配置…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>联网查找资料时使用。可同时启用多个，按顺序使用，不可用时自动更换。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -7198,11 +7178,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可留空</source>
+            <source>未启用</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可不填写，使用该服务的免费额度。</source>
+            <source>、</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -7969,6 +7949,93 @@
         </message>
     </context>
     <context>
+        <name>AgentWebSearchPage</name>
+        <message>
+            <source>按顺序使用已启用的服务，不可用时自动更换为下一项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已启用</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未启用搜索服务，智能体无法联网搜索。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未启用</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上移</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下移</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>SearXNG 地址</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例须启用 JSON 输出格式。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 密钥</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>申请密钥</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>清除已存密钥</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>密钥无效</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>额度已用尽或请求过于频繁</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>尚未保存密钥</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>连接失败</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无需密钥</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>需要地址</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已保存密钥</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>需要密钥</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>密钥可选</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可留空</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentWebTools</name>
         <message>
             <source>审批请求已失效。</source>
@@ -8003,15 +8070,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>尚未填写 %1 的密钥，请在设置中填写或更换搜索服务。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>联网组件未接入。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>搜索词不能为空。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可用的搜索服务，请在设置中启用。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -8068,10 +8135,6 @@
         </message>
         <message>
             <source>读取了 %1 个网页，%2 个读取失败。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>SearXNG 地址不可用：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17461,6 +17524,10 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>InstanceSettingsDialog</name>
+        <message>
+            <source>自动选择</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>钻石</source>
             <translation type="unfinished"></translation>
@@ -28520,6 +28587,30 @@ SHA-256：%2
         </message>
         <message>
             <source>在线人数</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在线玩家</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已连接的房客 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>暂时无法获取在线玩家。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>暂无玩家在线。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>服务端未公开玩家名单。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（仅显示部分玩家）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -39626,6 +39717,10 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>发现多个 Forge 或 NeoForge 启动入口。请保留对应的启动脚本或指定加载器版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>启动脚本未识别：%1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -39865,6 +39960,18 @@ Minecraft %2 / %3
     <context>
         <name>ServerSettingsPage</name>
         <message>
+            <source>选择本机 Java</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>跟随全局</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自定义</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>请选择版本</source>
             <translation type="unfinished"></translation>
         </message>
@@ -40006,6 +40113,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>跟随全局设置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 MB（服务端自带）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

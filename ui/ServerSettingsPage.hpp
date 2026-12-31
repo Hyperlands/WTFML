@@ -104,6 +104,7 @@ public:
         int memoryMb = 0;
         QString jvmArguments;
         bool nativeConsole = false;
+        bool autoJava = false;
         bool operator==(const LaunchSettings &) const = default;
     };
 
@@ -113,7 +114,9 @@ public:
     void setRunButtons(bool running, bool stopping, const QString &idleAction = {},
                        const QString &idleToolTip = {});
     void setJavaRuntimeChoices(const QMap<int, QStringList> &choices);
+    void setGlobalJava(const QString &path, bool automatic);
     void setLaunchSettings(const LaunchSettings &settings);
+    void setLaunchDefaultMemoryMb(int mb);
     void setLaunchMemoryCapMb(int capMb);
     LaunchSettings launchSettings() const;
     bool launchSettingsChanged() const { return launchSettings() != m_savedLaunch; }
@@ -413,6 +416,7 @@ private:
     QFormLayout *m_overviewFacts = nullptr;
     QPushButton *m_consoleButton = nullptr;
     QComboBox *m_launchJavaCombo = nullptr;
+    QString m_globalJavaHint;
     QLineEdit *m_launchJava = nullptr;
     QPushButton *m_launchBrowse = nullptr;
     QSpinBox *m_launchMemory = nullptr;

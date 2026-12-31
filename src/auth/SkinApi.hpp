@@ -93,6 +93,18 @@ public:
     /// 摆一件点了没反应的披风不如不摆。
     static QList<OwnedCape> parseCapes(const QByteArray &body);
 
+    /// 披风列表缓存文件：`<skinsDir>/capes-<uuidKey>.json`（uuid 用 `PlayerSkinStore::uuidKey`
+    /// 规整；认不出来返回空串，**不**拼一个野路径）。
+    static QString cachedCapesPath(const QString &uuid);
+
+    /// 读硬盘上那份披风列表。文件不存在 / 坏文件 / 不认识的版本 / uuid 认不出来都返回 false，
+    /// 调用方当成"没有缓存"处理，不报错。
+    static bool loadCachedCapes(const QString &uuid, QList<OwnedCape> *out);
+
+    /// 把披风列表存到硬盘：只写 id / alias / url / active 和格式版本号，不写令牌。
+    static bool saveCachedCapes(const QString &uuid, const QList<OwnedCape> &capes,
+                                QString *errorOut = nullptr);
+
     /// `"SLIM"` / `"slim"` / 别的 → `"slim"` / `"classic"`。**只有 slim 认 slim**，
     /// 其余（含空串、含认不出来的值）一律 classic：档案里没有 variant 字段就是经典模型，
     /// 这是协议本身的默认值。
@@ -141,10 +153,26 @@ public:
 
     /// 按账号异步查询档案里的披风。已经在查询时合并请求。
     void requestOwnedCapes(const QString &uuid, const QString &token);
+    /// 读到的列表。内存里没有时读一次硬盘（读上来的算「已过新鲜期」，令牌有效时仍会后台更新）。
     const QList<OwnedCape> *cachedCapes(const QString &uuid, bool freshOnly = false) const;
+    /// 登录或续期拿到的档案响应写入某账号的披风列表（含硬盘缓存）；不认识的响应不写。
+    void storeCapesFromProfile(const QString &uuid, const QByteArray &profileBody);
     void discardCapes(const QString &uuid);
-    /// 成功设置或隐藏披风后更新缓存里的启用项，并取消旧查询。
+    /// 删除某账号的披风列表内存缓存和硬盘文件（删除账号时用）。
+    void deleteCachedCapes(const QString &uuid);
+    /// 成功设置或隐藏披风后更新缓存里的启用项，并写回硬盘。
     void updateCachedCape(const QString &uuid, const QString &capeId);
+
+    /// 按披风贴图地址把列表里的当前项对上（后台档案查到的当前披风），并写回硬盘。
+    enum class CapeUrlMatch {
+        NoList,   ///< 这个账号没有缓存列表（内存、硬盘都没有）
+        NoCape,   ///< 档案说当前没穿披风：全部标为未选中
+        Matched,  ///< 地址在列表里：按地址只选中那一件
+        Missing,  ///< 档案说穿着某件、但列表里没有（多半有新披风）
+    };
+    /// @param changedOut 可选：启用标记是否真的变了（界面据此决定要不要重画列表）。
+    CapeUrlMatch updateActiveCapeByUrl(const QString &uuid, const QString &capeUrl,
+                                       bool *changedOut = nullptr);
 
     /// 把某一件披风设成当前。@return 成功返回 true。
     bool setActiveCape(const QString &token, const QString &capeId, QString *errorOut = nullptr);
@@ -178,8 +206,10 @@ private:
     struct CapeCacheEntry {
         QList<OwnedCape> capes;
         QDeadlineTimer freshness;
+        /// 这一份是从硬盘读上来的：不算新鲜，令牌有效时仍会后台更新一次。
+        bool fromDisk = false;
     };
-    QHash<QString, CapeCacheEntry> m_capeCache;
+    mutable QHash<QString, CapeCacheEntry> m_capeCache;
     QHash<QString, RequestBudget::ControlGet *> m_capeRequests;
     /// 这个类自己的管理器，不和 AuthManager/PlayerSkinStore 共用（各管各的超时与生命周期）。
     QNetworkAccessManager *m_network;

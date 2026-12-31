@@ -444,18 +444,30 @@ void runServerRegistryTests() {
                   "ZX8.10 先写一个指定 Java", writeProblem);
             ServerModel::Info cleared = ServerRegistry::readMeta(QStringLiteral("Srv1"));
             check(cleared.javaPath == info.javaPath, "ZX8.10 读回指定 Java", cleared.javaPath);
+            const QString global = QStringLiteral("D:/global/bin/java.exe");
+            check(!cleared.usesAutomaticJava(true) && cleared.configuredJavaPath(global) == info.javaPath,
+                  "ZX8.10 固定服务端路径优先于全局自动模式");
             cleared.javaPath.clear();
+            cleared.autoJava = true;
+            check(ServerRegistry::writeMeta(QStringLiteral("Srv1"), cleared, &writeProblem) &&
+                      ServerRegistry::readMeta(QStringLiteral("Srv1")).usesAutomaticJava(false),
+                  "ZX8.10 服务端可独立使用自动选择", writeProblem);
+            cleared.autoJava = false;
             QString clearProblem;
             check(ServerRegistry::writeMeta(QStringLiteral("Srv1"), cleared, &clearProblem),
                   "ZX8.10 再清空这一格", clearProblem);
             const ServerModel::Info after = ServerRegistry::readMeta(QStringLiteral("Srv1"));
             check(after.javaPath.isEmpty(), "★★ ZX8.10 清空之后读回来是空（旧路径不残留）",
                   after.javaPath);
+            check(after.usesAutomaticJava(true) && !after.usesAutomaticJava(false) &&
+                      after.configuredJavaPath(global) == global,
+                  "ZX8.10 取消单独选择后跟随全局模式和路径");
             QFile raw(metaPath);
             check(raw.open(QIODevice::ReadOnly), "ZX8.10 读回原始字节");
             const QJsonObject object = QJsonDocument::fromJson(raw.readAll()).object();
             raw.close();
-            check(!object.contains(QStringLiteral("javaPath")) && !object.contains(QStringLiteral("memoryMb")),
+            check(!object.contains(QStringLiteral("javaPath")) && !object.contains(QStringLiteral("autoJava")) &&
+                      !object.contains(QStringLiteral("memoryMb")),
                   "★ ZX8.10 空字符串/0 不落键");
             check(object.value(QStringLiteral("futureField")).toString() == QStringLiteral("keep-me"),
                   "ZX8.10 未知字段照样保留");
@@ -533,7 +545,7 @@ void runServerRegistryTests() {
                            QByteArrayLiteral("java -Xmx2G -jar jar/server.jar nogui\r\n")),
               "ZX10.1 写入子目录入口与启动脚本夹具");
         const ServerRegistry::Entry entry = ServerRegistry::describe(id);
-        check(entry.installed && entry.launchJar.isEmpty()
+        check(entry.installed && entry.launchJar == QStringLiteral("jar/server.jar")
                   && entry.startScript == QStringLiteral("start.bat"),
               "★★ ZX10.1 只有脚本的服务端不再判成「未安装」", entry.note);
         const ServerInstall::Plan plan = ServerRegistry::jarLaunchPlan(entry);
@@ -595,6 +607,13 @@ void runServerRegistryTests() {
                   && ambiguous.startScriptProblem.contains(QStringLiteral("b.bat"))
                   && ambiguous.installed,
               "★★ ZX10.3 两份都能认的脚本 ⇒ 不猜哪一个，退回按 jar 启动", ambiguous.startScriptProblem);
+
+        check(write(QStringLiteral("b.bat"), QByteArrayLiteral("java -jar other.jar\r\n")) &&
+                  ServerRegistry::describe(twins).startScript == QStringLiteral("a.bat"),
+              "第二份脚本缺少入口时采用第一份");
+        check(write(QStringLiteral("other.jar"), QByteArrayLiteral("another")) &&
+                  ServerRegistry::describe(twins).startScript.isEmpty(),
+              "只补齐第二个入口也要重新发现启动脚本歧义");
     }
 
     // ---------- ZX10.4 根目录有多个候选 JAR：由脚本裁决 ----------
@@ -614,6 +633,14 @@ void runServerRegistryTests() {
         check(entry.installed && entry.startScript == QStringLiteral("start.bat")
                   && entry.launchJar == QStringLiteral("b.jar") && entry.launchJarProblem.isEmpty(),
               "★★ ZX10.4 多个候选 JAR 时按脚本选，歧义那句话不再拦着启动", entry.note);
+        const QString stale = QStringLiteral("libraries/net/minecraftforge/forge/1.16.5-36.2.42");
+        check(QDir().mkpath(dir.filePath(stale)) &&
+                  write(stale + QStringLiteral("/win_args.txt"), "forge.Main --fml.mcVersion 1.16.5"),
+              "写入废弃的 Forge 参数文件");
+        const auto selected = ServerRegistry::describe(id);
+        check(selected.installed && selected.forgeArgsPath.isEmpty() &&
+                  ServerRegistry::launchRuntimeVersion(selected).gameVersion != QStringLiteral("1.16.5"),
+              "批处理指定 JAR 后不从残留加载器推断游戏和 Java 版本");
     }
 
     // ---------- ZX10.5 没有安装记录的 Forge：按目录里的参数文件拼 ----------
@@ -638,9 +665,106 @@ void runServerRegistryTests() {
                   && plan.launchJvmArgsIndex == 1,
               "★★ ZX10.5 没有安装记录也能拼出启动命令（内存夹在两张文件中间）",
               plan.launchTokens.join(QLatin1Char(' ')));
+        check(write(argsPath, "-Xms128m -Xmx256m forge.Main --fml.mcVersion 1.20.1") &&
+                  write(QStringLiteral("user_jvm_args.txt"), "-Xms128m -Xmx256m"),
+              "两份参数文件均指定堆大小");
+        const auto verifyHeap = [&](const ServerInstall::Plan &selected) {
+            const auto args = ServerRun::launchArguments(selected, 64);
+            const int main = args.indexOf(QStringLiteral("forge.Main"));
+            check(selected.ok && main >= 4 && args.at(main - 2) == QStringLiteral("-Xmx64m") &&
+                      args.at(main - 1) == QStringLiteral("-Xms67108864") &&
+                      args.indexOf(QStringLiteral("-Xmx256m")) < main - 2 &&
+                      args.last() == QStringLiteral("nogui"),
+                  "手动内存覆盖入口文件的堆上限，初始堆不超过上限", args.join(QLatin1Char(' ')));
+        };
+        verifyHeap(ServerRegistry::forgeArgsLaunchPlan(ServerRegistry::describe(id)));
+        check(write(QStringLiteral("run.bat"), QStringLiteral("java @user_jvm_args.txt @%1 %*").arg(argsPath).toUtf8()),
+              "写入调用两份参数文件的 Forge 脚本");
+        verifyHeap(ServerRegistry::jarLaunchPlan(ServerRegistry::describe(id)));
+    }
+    {
+        const QString id = QStringLiteral("NestedScriptOnly");
+        const QDir root(AppPaths::serverDir(id));
+        const auto write = [&](const QString &name, const QByteArray &bytes) {
+            QFile file(root.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        check(QDir().mkpath(root.filePath(QStringLiteral("pack/bin"))) &&
+                  write(QStringLiteral("pack/bin/server.jar"), "test") &&
+                  write(QStringLiteral("pack/start.bat"), "java -jar bin/server.jar nogui\n") &&
+                  ZipUtil::createZip(root.filePath(QStringLiteral("helper.jar")),
+                                     {{QStringLiteral("readme"), root.filePath(QStringLiteral("pack/start.bat"))}}),
+              "外层只有辅助 JAR，内层只有脚本和子目录入口");
+        const auto entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.dirPath == root.filePath(QStringLiteral("pack")) &&
+                  entry.startScript == QStringLiteral("start.bat") && entry.launchJar == QStringLiteral("bin/server.jar"),
+              "没有 EULA 和配置的首次启动也能定位内层脚本", entry.note);
     }
 
     // ---------- ZX9. 真删一个 ----------
+    {
+        const QString id = QStringLiteral("NeoForgeMultipleVersions");
+        const QDir dir(AppPaths::serverDir(id));
+        const QString prefix = QStringLiteral("libraries/net/neoforged/neoforge/");
+        const QString selected = prefix + QStringLiteral("21.1.203/win_args.txt");
+        const auto write = [&](const QString &name, const QByteArray &content) {
+            const QString target = dir.filePath(name);
+            if (!QDir().mkpath(QFileInfo(target).absolutePath())) return false;
+            QFile file(target);
+            return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
+        };
+        check(write(selected, QByteArrayLiteral("net.neoforged.Main --fml.mcVersion 1.21.1\n")) &&
+                  write(prefix + QStringLiteral("21.1.185/win_args.txt"),
+                        QByteArrayLiteral("net.neoforged.Main --fml.mcVersion 1.21.1\n")) &&
+                  write(QStringLiteral("user_jvm_args.txt"), QByteArrayLiteral("# Memory\n-Xms6G\n-Xmx8G\n")),
+              "多个 NeoForge 入口夹具写入完成");
+        auto entry = ServerRegistry::describe(id);
+        check(!entry.installed && !entry.launchJarProblem.isEmpty(), "没有指定入口时拒绝猜测 NeoForge 版本");
+        ServerModel::Info info;
+        info.flavor = ServerInstall::Flavor::NeoForge;
+        info.flavorKnown = true;
+        info.loaderVersion = QStringLiteral("21.1.185");
+        check(ServerRegistry::writeMeta(id, info) && ServerRegistry::describe(id).installed,
+              "已有加载器版本记录可以选择对应文件");
+        check(write(QStringLiteral("run.bat"),
+                    QStringLiteral("java @user_jvm_args.txt @%1 %*\n").arg(selected).toUtf8()),
+              "写入指定新版加载器的批处理");
+        entry = ServerRegistry::describe(id);
+        const auto runtime = ServerRegistry::launchRuntimeVersion(entry);
+        const auto plan = ServerRegistry::jarLaunchPlan(entry);
+        check(entry.startScript == QStringLiteral("run.bat") && entry.forgeArgsPath == selected &&
+                  runtime.gameVersion == QStringLiteral("1.21.1") && runtime.javaMajor == 21,
+              "真实批处理优先于旧记录，从所选入口识别 Minecraft 版本并选 Java 21");
+        check(!ServerRun::launchArguments(plan, 0).contains(QStringLiteral("-Xmx4096m")) &&
+                  ServerRun::launchArguments(plan, 4096).mid(1, 3) ==
+                      QStringList{QStringLiteral("-Xmx4096m"), QStringLiteral("-Xms4294967296"),
+                                  QLatin1Char('@') + selected},
+              "继承服务端内存，手动降低上限时同步缩小初始堆");
+    }
+    {
+        const QString id = QStringLiteral("NestedServer");
+        const QDir outer(AppPaths::serverDir(id));
+        const QString nested = outer.filePath(QStringLiteral("26.1.2"));
+        const auto write = [&](const QString &name, const QByteArray &content) {
+            QFile file(outer.filePath(name));
+            return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
+        };
+        check(QDir().mkpath(nested) &&
+                  write(QStringLiteral("26.1.2/server.jar"), QByteArrayLiteral("server")) &&
+                  write(QStringLiteral("26.1.2/server.properties"), QByteArrayLiteral("server-port=35252\n")) &&
+                  write(QStringLiteral("server.properties"), QByteArrayLiteral("server-port=25565\n")),
+              "准备内层服务端与外层旧配置");
+        const auto entry = ServerRegistry::describe(id);
+        check(entry.installed && entry.dirPath == nested && entry.port == 35252,
+              "套层服务端使用内层入口和配置");
+        check(ServerRegistry::acceptEula(id) && QFileInfo::exists(QDir(nested).filePath(QStringLiteral("eula.txt"))) &&
+                  !QFileInfo::exists(outer.filePath(QStringLiteral("eula.txt"))),
+              "接受 EULA 只写入内层目录");
+        check(QDir().mkpath(outer.filePath(QStringLiteral("extra"))) &&
+                  write(QStringLiteral("extra/server.jar"), QByteArrayLiteral("other")) &&
+                  ServerRegistry::workingDirectory(id) == outer.path(),
+              "多个内层候选时保留外层目录");
+    }
     {
         const QString dir = AppPaths::serverDir(QStringLiteral("Srv1"));
         check(QDir(dir).exists(), "ZX9 删之前那个目录在");

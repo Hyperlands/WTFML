@@ -41,11 +41,17 @@ struct JavaSettingsOverride {
     /// 启动包装器（在 java 前面插的那条命令与参数）。空串**算有值**：这个实例明确
     /// 不要包装器（全局配了它也不要）。和 javaPath 那条“空串 = 没指定”不同。
     std::optional<QString> launchWrapper;
+    /// 仅在未指定路径时生效。关闭时沿用全局的自动或手动选择。
+    bool autoJava = false;
+
+    bool usesAutomaticJava(bool global) const {
+        return !javaPath.has_value() && (autoJava || global);
+    }
 
     /// 几项一个都没覆盖（= 这个实例完全跟随全局）。启动路径拿它走"与无覆盖层
     /// 逐字节一致"的那条路。
     bool isEmpty() const {
-        return !javaPath.has_value() && !xmx.has_value() && !xms.has_value() &&
+        return !autoJava && !javaPath.has_value() && !xmx.has_value() && !xms.has_value() &&
                !autoMemory.has_value() && !extraJvmArgs.has_value() &&
                !launchWrapper.has_value();
     }
@@ -166,7 +172,7 @@ QString javaPathMetaField();
  * @brief 从 wtfml.meta 的对象里读出覆盖层。
  * @param meta 整个 meta 对象（VersionManager::versionMeta()）。
  *
- * 字段名：javaPath / xmx / xms / autoMemory / extraJvmArgs。
+ * 字段名：javaPath / autoJava / xmx / xms / autoMemory / extraJvmArgs / launchWrapper。
  *
  * NOTE: 额外参数那个键叫 `extraJvmArgs` 而**不是** `jvmArgs`，这是刻意的：meta 里
  * 已有的 `jvmArgs`（数组）是"追加在这一实例命令行最后"的那一份，两者语义

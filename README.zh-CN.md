@@ -79,6 +79,10 @@
 
 <br>
 
+**怎么在 Linux 上运行**
+
+下载 `WTFMinecraftLauncher-*.AppImage`，执行 `chmod +x WTFMinecraftLauncher-*.AppImage` 后打开。没有 FUSE 时，运行 `./WTFMinecraftLauncher-*.AppImage --appimage-extract-and-run`。AppImage 基于 Ubuntu 20.04 构建。Linux 版缺少的 Java 从 Temurin 下载。
+
 **数据放在哪里**
 
 游戏文件在选中的游戏文件夹里（默认 `~/.local/share/WTFML/.minecraft`）。启动器的日志、下载的 Java、皮肤缓存、任务账本、下载恢复记录和跨游戏文件夹共用的分组与收藏、最近游玩、更新忽略/固定账本在 `~/.local/share/WTFML`；按游戏文件夹保存的启动器配置、预设、缓存、备份与事务记录在 `<游戏文件夹>/versions/.wtfml/`。完整路径见 [docs/dev/DATA_PATHS.md](docs/dev/DATA_PATHS.md)。启动器自己的设置和账号表遵循 `XDG_CONFIG_HOME`，默认在 `~/.config/WTFML`；登录令牌进系统密钥环，需要先解锁。
@@ -95,7 +99,7 @@ Windows 上，`WTFML/logs/wtfml.log` 在启动器旁边，每次启动时轮转�
 
 **能同时开两个窗口吗**
 
-同一个启动器、同一个游戏文件夹同时只开一个窗口；再次打开 exe 时，会切到已经打开的那个窗口。想同时开两个，把 exe 另放一处，并选用另一个游戏文件夹。
+同一个启动器、同一个游戏文件夹同时只开一个窗口；再次打开 exe 时，会切到已经打开的那个窗口。想同时开两个，把 exe 另放一处，并选用另一个游戏文件夹。Linux 版的各份副本共用 `~/.local/share/WTFML`，每个系统用户只能开一个窗口。
 
 **智能体的对话存在哪里**
 

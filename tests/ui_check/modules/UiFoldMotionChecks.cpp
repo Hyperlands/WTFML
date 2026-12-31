@@ -195,8 +195,8 @@ void checkFold(const QString &tag, QWidget *toggle, QWidget *body, QScrollArea *
     }
 }
 
-/// 「高级」卡片的样子：标题常规字重；常态底色就是设置行那份半透明白（`Theme::groupFill()`，
-/// 当前深浅色），不再是不透明的 palette(base)。取卡片上沿往下一点、横向正中那一格（避开标题和右侧状态字）。
+/// 折叠卡片和只有一行的设置分组是同一副样子：标题常规字重，高度、圆角、底色（`Theme::groupFill()`）都一样，
+/// 外圈不描线。拿一个真的单行分组摆成同样大小，比四边、四角和行内几个点的底色。
 void checkFoldCardLook(const QString &what, QWidget *card) {
     card->ensurePolished();
     check(card->font().pixelSize() == Theme::textSize(Theme::TextRole::Body),
@@ -204,13 +204,32 @@ void checkFoldCardLook(const QString &what, QWidget *card) {
           QStringLiteral("pixelSize %1").arg(card->font().pixelSize()));
     check(card->font().weight() == QFont::Normal, what + QStringLiteral("：卡片标题常规字重（400，不加粗）"),
           QStringLiteral("weight %1").arg(int(card->font().weight())));
-    const QImage image = captureWidget(card);
-    const QColor got = image.pixelColor(image.width() / 2, 5);
-    const QColor want = Theme::groupFill(0.0);
-    check(qAbs(got.alpha() - want.alpha()) <= 2,
-          what + QStringLiteral("：卡片常态底色与设置行同一份半透明白（%1）")
+    // 不带 DrawWindowBackground（captureWidgetOn 就是这样抓的）：屏幕上没有那一层。
+    const QImage image = captureWidgetOn(card, Qt::transparent);
+    QWidget host;
+    auto *hostLayout = new QVBoxLayout(&host);
+    hostLayout->setContentsMargins(0, 0, 0, 0);
+    auto *group = new SettingsParts::SettingsGroup(QString(), &host, false);
+    auto *row = group->addRow({QString(), {}, {}, SettingsParts::Placement::Natural, {}}, new QWidget(&host));
+    hostLayout->addWidget(group);
+    host.resize(card->width(), 52);
+    host.ensurePolished();
+    hostLayout->activate();
+    row->resize(card->size());
+    const QImage reference = captureWidgetOn(row, Qt::transparent);
+    check(card->height() == row->minimumHeight(), what + QStringLiteral("：和单行的设置行一样高"),
+          QStringLiteral("%1 / %2").arg(card->height()).arg(row->minimumHeight()));
+    const int w = image.width(), h = image.height();
+    QStringList off;
+    for (const QPoint p : {QPoint(w / 2, 0), QPoint(w / 2, h - 1), QPoint(0, h / 2), QPoint(w - 1, h / 2), QPoint(w / 2, 5),
+                           QPoint(3, 3), QPoint(5, 5), QPoint(w - 4, 3), QPoint(3, h - 4), QPoint(w - 4, h - 4)}) {
+        const int got = image.pixelColor(p).alpha(), want = reference.pixelColor(p).alpha();
+        if (qAbs(got - want) > 2) off << QStringLiteral("(%1,%2) %3/%4").arg(p.x()).arg(p.y()).arg(got).arg(want);
+    }
+    check(off.isEmpty() && qAbs(image.pixelColor(w / 2, 5).alpha() - Theme::groupFill(0.0).alpha()) <= 2,
+          what + QStringLiteral("：底色、圆角、四边和设置行一样，外圈没有描线（%1）")
                      .arg(Theme::isDark() ? QStringLiteral("深色") : QStringLiteral("浅色")),
-          QStringLiteral("alpha %1 / 应为 %2").arg(got.alpha()).arg(want.alpha()));
+          off.join(QStringLiteral("  ")));
 }
 
 /// 「高级」卡片悬停是渐变（和设置行同一套），不是一下子跳到悬停值：
@@ -239,16 +258,17 @@ void checkFoldCardHover(const QString &what, QWidget *card) {
 }
 
 /// 折叠行标题靠左：渲染出来，取标题区最左一列墨的 x（居中的话会落在行的中段）。
-void checkFoldTitleLeft(const QString &what, QWidget *row) {
+/// 单独成卡片的左边留 14；摆在设置行里面的（@p pad = 0）和那一行的标题对齐。
+void checkFoldTitleLeft(const QString &what, QWidget *row, int pad = 14) {
     if (row == nullptr) {
         check(false, what + QStringLiteral("：找到折叠行"));
         return;
     }
     row->ensurePolished();
     const QImage image = captureWidgetOn(row, QApplication::palette().color(QPalette::Window));
-    const QColor ground = image.pixelColor(5, image.height() / 2);
+    const QColor ground = image.pixelColor(image.width() / 2, image.height() / 2);
     int left = -1;
-    for (int x = 5; x < image.width() - 5 && left < 0; ++x) {
+    for (int x = 0; x < image.width() - 5 && left < 0; ++x) {
         for (int y = image.height() / 4; y < image.height() * 3 / 4; ++y) {
             const QColor c = image.pixelColor(x, y);
             if (qAbs(c.red() - ground.red()) + qAbs(c.green() - ground.green()) + qAbs(c.blue() - ground.blue()) > 60) {
@@ -257,8 +277,93 @@ void checkFoldTitleLeft(const QString &what, QWidget *row) {
             }
         }
     }
-    check(left >= 12 && left <= 22, what + QStringLiteral("：标题靠左（左内边距 14）"),
+    check(left >= pad - 2 && left <= pad + 8, what + QStringLiteral("：标题靠左（左内边距 %1）").arg(pad),
           QStringLiteral("墨左缘 x=%1，行宽 %2").arg(left).arg(image.width()));
+}
+
+/// 开关动效：点一下圆点滑过去（途中位置、轨道颜色都是中间值），连点从当前位置折返；程序摆的值、
+/// 没显示的控件、动效关着时直接到位。
+void checkSwitchMotion(const QString &what, QAbstractButton *button) {
+    SwitchMotion *motion = switchMotionOf(button);
+    if (motion == nullptr) {
+        check(false, what + QStringLiteral("：接了共用的开关动效"));
+        return;
+    }
+    const auto track = [button] { return captureWidgetOn(button, Theme::tokens().page).pixelColor(button->width() / 2, 1); };
+    button->setChecked(false);
+    const QColor off = track();
+    button->setChecked(true);
+    const QColor on = track();
+    check(motion->position() == 1.0 && !motion->sliding(), what + QStringLiteral("：程序摆初值直接到位，不播"));
+    {
+        const QSignalBlocker blocker(button);
+        button->setChecked(false);
+    }
+    track();
+    check(motion->position() == 0.0 && !motion->sliding(), what + QStringLiteral("：挡着信号摆的值也直接到位"));
+
+    button->click();
+    check(button->isChecked() && motion->sliding() && motion->position() < 0.2, what + QStringLiteral("：点一下从原来那头起步"),
+          QString::number(motion->position()));
+    QElapsedTimer clock;
+    clock.start();
+    while (motion->position() < 0.35 && clock.elapsed() < 1000) wait(4);
+    const qreal mid = motion->position();
+    const QColor between = track();
+    check(mid > 0.0 && mid < 1.0 && colorDistance(between, off) > 12 && colorDistance(between, on) > 12,
+          what + QStringLiteral("：途中位置和轨道颜色都是中间值"),
+          QStringLiteral("位置 %1，关 %2 / 途中 %3 / 开 %4").arg(mid).arg(off.name(), between.name(), on.name()));
+    const qreal before = motion->position();
+    button->click();
+    const qreal turned = motion->position();
+    qreal highest = turned;
+    clock.restart();
+    while (motion->sliding() && clock.elapsed() < 1000) {
+        wait(4);
+        highest = qMax(highest, motion->position());
+    }
+    check(qAbs(turned - before) < 0.01 && highest <= before + 0.01 && motion->position() == 0.0 && !button->isChecked(),
+          what + QStringLiteral("：途中再点从当前位置折返，不跳"),
+          QStringLiteral("%1 → %2，最高 %3，落在 %4").arg(before).arg(turned).arg(highest).arg(motion->position()));
+
+    button->hide();
+    button->click();
+    check(motion->position() == 1.0 && !motion->sliding(), what + QStringLiteral("：没显示时直接到位"));
+    button->show();
+    Anim::setEnabled(false);
+    button->click();
+    check(motion->position() == 0.0 && !motion->sliding(), what + QStringLiteral("：动效关着直接到位"));
+    Anim::setEnabled(true);
+}
+
+/// 两类控件途中每个位置画出来一个样，整枚哪儿都点得到。
+void checkSwitches() {
+    QWidget host;
+    host.resize(200, 80);
+    auto *toggle = new ToggleSwitch(&host);
+    toggle->setGeometry(QRect(QPoint(10, 10), toggle->sizeHint()));
+    auto *box = new QCheckBox(&host);  // 不写字也要整枚可点（工具箱「记住输入」就是这样）
+    Theme::markSwitch(box);
+    box->move(10, 45);
+    host.show();
+    wait(30);
+    checkSwitchMotion(QStringLiteral("ToggleSwitch"), toggle);
+    checkSwitchMotion(QStringLiteral("QCheckBox 开关"), box);
+    for (const bool on : {false, true}) {
+        toggle->setChecked(on);
+        box->setChecked(on);
+        check(captureWidgetOn(toggle, Theme::tokens().page) == captureWidgetOn(box, Theme::tokens().page),
+              QStringLiteral("两类开关画出来逐像素相同（%1）").arg(on ? QStringLiteral("开") : QStringLiteral("关")));
+    }
+    for (const int x : {4, 20, 36}) {
+        const bool was = box->isChecked();
+        const QPointF at(x, 11);
+        QMouseEvent press(QEvent::MouseButtonPress, at, box->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, box->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(box, &press);
+        QApplication::sendEvent(box, &release);
+        check(box->isChecked() != was, QStringLiteral("QCheckBox 开关：点 x=%1 处能切换").arg(x));
+    }
 }
 
 } // namespace
@@ -267,6 +372,7 @@ int UiFoldMotionChecks(QApplication &app) {
     const bool dump = app.arguments().contains(QStringLiteral("--frames"));
     Anim::setEnabled(true);
     Theme::apply(app);  // 折叠行靠左写在应用级样式表里
+    checkSwitches();
     {
         AgentSettingsPage agent;
         agent.resize(820, 560);
@@ -430,7 +536,7 @@ int UiFoldMotionChecks(QApplication &app) {
         auto *toggle = editor->findChild<QWidget *>(QStringLiteral("themeAdvancedToggle"));
         auto *body = editor->findChild<QWidget *>(QStringLiteral("themeAdvancedBody"));
         check(toggle != nullptr && body != nullptr, QStringLiteral("主题细分颜色：有折叠行和折叠体"));
-        checkFoldTitleLeft(QStringLiteral("主题细分颜色"), toggle);
+        checkFoldTitleLeft(QStringLiteral("主题细分颜色"), toggle, 0);
         if (toggle != nullptr && body != nullptr) checkFold(QStringLiteral("主题细分颜色"), toggle, body, &scroll, dump);
     }
     {
@@ -438,6 +544,7 @@ int UiFoldMotionChecks(QApplication &app) {
         world.resize(820, 560);
         world.show();
         wait(50);
+        checkFoldCardLook(QStringLiteral("世界设置·存档文件"), world.fileToggle());
         checkFoldTitleLeft(QStringLiteral("世界设置·存档文件"), world.fileToggle());
         checkFold(QStringLiteral("世界设置·存档文件"), world.fileToggle(), world.fileBody(), nullptr, dump);
     }

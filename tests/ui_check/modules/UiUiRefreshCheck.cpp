@@ -516,19 +516,31 @@ int UiUiRefreshCheck(QApplication &app) {
             const auto objectName = InstanceSettingsDialog::javaRuntimeComboName();
             auto *javaChoice = embedded.findChild<QComboBox *>(objectName);
             auto *javaPath = embedded.findChild<QLineEdit *>(InstanceSettingsDialog::javaPathEditName());
-            expect(javaChoice && javaPath && javaChoice->lineEdit() == javaPath && javaChoice->isEditable(),
-                   "the Java selection and manual entry share one editable control");
-            if (javaPath) javaPath->setText(oldJava);
+            expect(javaChoice && javaPath && !javaChoice->isEditable(),
+                   "Java selection has a version list and a separate path editor");
             embedded.setJavaRuntimeChoices({{8, {oldJava, newJava}}});
-            expect(javaChoice && javaChoice->count() == 2 && javaChoice->currentText() == oldJava &&
-                       !embedded.override().javaPath && javaEdits == 0,
+            expect(javaChoice && javaChoice->count() == 5 && javaChoice->currentIndex() == 0 &&
+                       javaChoice->itemText(2) != javaChoice->itemText(3) &&
+                       !embedded.override().javaPath && !embedded.override().autoJava && javaEdits == 0,
                    "discovering multiple Java runtimes leaves the global selection unchanged");
-            if (javaChoice) {
-                javaChoice->setCurrentIndex(1);
-                javaChoice->activated(1);
-            }
+            if (javaChoice) javaChoice->setCurrentIndex(javaChoice->findData(newJava));
             expect(embedded.override().javaPath == newJava && javaEdits == 1,
                    "picking a Java runtime writes its path as an override for this instance");
+            if (javaChoice) javaChoice->setCurrentIndex(1);
+            embedded.setJavaRuntimeChoices({{21, {oldJava}}});
+            expect(!embedded.override().javaPath && embedded.override().autoJava && javaEdits == 2,
+                   "choosing automatic persists even while runtime discovery finishes");
+            if (javaChoice) javaChoice->setCurrentIndex(0);
+            expect(!embedded.override().javaPath && !embedded.override().autoJava && javaEdits == 3,
+                   "switching back to global removes the automatic override");
+            if (javaPath) {
+                javaPath->insert(newJava);
+                javaPath->setCursorPosition(3);
+                embedded.setJavaRuntimeChoices({{8, {oldJava, newJava}}});
+                expect(javaChoice && javaChoice->currentData() == newJava && javaPath->cursorPosition() == 3 &&
+                           embedded.override().javaPath == newJava && javaEdits == 3,
+                       "runtime discovery keeps text and cursor while typing without forcing a save");
+            }
             embedded.reject();
             expect(!accountHost->isOpen(), "embedded instance settings retain normal close semantics");
         }
@@ -1482,8 +1494,14 @@ int UiUiRefreshCheck(QApplication &app) {
             page.resize(700, 350);
             page.setDirectory(files.path());
             page.refresh();
+            // 先量隐藏状态，再用首次显示触发排版，避免用额外的 resize 掩盖时序问题。
+            auto *tools = page.findChild<QWidget *>(QStringLiteral("modSelectionTools"));
+            expect(tools && tools->styleSheet().isEmpty(),
+                   "hidden file pages defer action bar padding until they have a visible width");
             page.show();
             app.processEvents();
+            expect(tools && !tools->styleSheet().isEmpty(),
+                   "the first show lays out the action bar without a manual resize");
             QListWidget *list = page.list();
             expect(list && list->count() == 1, "file row painting fixture displayed");
             if (list && list->count() == 1) {

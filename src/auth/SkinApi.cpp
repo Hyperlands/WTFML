@@ -6,11 +6,18 @@
 #include "SkinApi.hpp"
 
 #include "AuthManager.hpp"  // 只为了 403 那套话术共用一处（appRegistrationHint）
+#include "../manage/PlayerSkinStore.hpp"
 #include "../net/ControlGet.hpp"
+#include "../util/AppPaths.hpp"
 
+#include <QDebug>
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QSaveFile>
 #include <QUuid>
 
 namespace {
@@ -21,6 +28,16 @@ QString g_baseUrlOverride;
 constexpr const char kActiveCapePath[] = "/minecraft/profile/capes/active";
 constexpr const char kSkinsPath[] = "/minecraft/profile/skins";
 constexpr int kCapeFreshnessMs = 2 * 60 * 1000;
+
+/// 披风列表缓存文件的格式版本。将来格式变了就 +1；不认识的版本一律当没有缓存（和
+/// profile-<uuid>.json 同一条规矩）。
+constexpr int kCapeCacheVersion = 1;
+const QString kCapeVersionField = QStringLiteral("version");
+const QString kCapeListField = QStringLiteral("capes");
+const QString kCapeIdField = QStringLiteral("id");
+const QString kCapeAliasField = QStringLiteral("alias");
+const QString kCapeUrlField = QStringLiteral("url");
+const QString kCapeActiveField = QStringLiteral("active");
 
 /// 披风/皮肤项的 state 值。"ACTIVE" = 现在显示着的这一件。
 bool isActiveState(const QString &state) {
@@ -112,6 +129,96 @@ QList<OwnedCape> SkinApi::parseCapes(const QByteArray &body) {
         result.append(cape);
     }
     return result;
+}
+
+QString SkinApi::cachedCapesPath(const QString &uuid) {
+    const QString key = PlayerSkinStore::uuidKey(uuid);
+    if (key.isEmpty()) {
+        return QString();
+    }
+    return AppPaths::skinsDir() + QLatin1Char('/') + QStringLiteral("capes-") + key +
+           QStringLiteral(".json");
+}
+
+bool SkinApi::loadCachedCapes(const QString &uuid, QList<OwnedCape> *out) {
+    const QString path = cachedCapesPath(uuid);
+    if (path.isEmpty()) {
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;  // 第一次用这个账号 / 没缓存：不是错误
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isObject()) {
+        return false;
+    }
+    const QJsonObject root = document.object();
+    if (root.value(kCapeVersionField).toInt(-1) != kCapeCacheVersion) {
+        return false;
+    }
+    const QJsonValue list = root.value(kCapeListField);
+    if (!list.isArray()) {
+        return false;
+    }
+    QList<OwnedCape> capes;
+    for (const QJsonValue &value : list.toArray()) {
+        const QJsonObject item = value.toObject();
+        OwnedCape cape;
+        cape.id = item.value(kCapeIdField).toString();
+        if (cape.id.isEmpty()) {
+            continue;
+        }
+        cape.alias = item.value(kCapeAliasField).toString();
+        if (cape.alias.isEmpty()) {
+            cape.alias = cape.id;
+        }
+        cape.url = item.value(kCapeUrlField).toString();
+        cape.active = item.value(kCapeActiveField).toBool();
+        capes.append(cape);
+    }
+    if (out != nullptr) {
+        *out = capes;
+    }
+    return true;
+}
+
+bool SkinApi::saveCachedCapes(const QString &uuid, const QList<OwnedCape> &capes,
+                              QString *errorOut) {
+    const auto fail = [errorOut](const QString &reason) {
+        if (errorOut != nullptr) {
+            *errorOut = reason;
+        }
+        return false;
+    };
+    const QString path = cachedCapesPath(uuid);
+    if (path.isEmpty()) {
+        return fail(tr("无法识别玩家 UUID，未缓存披风列表"));
+    }
+    if (!QDir().mkpath(AppPaths::skinsDir())) {
+        return fail(tr("无法创建目录 %1。").arg(QDir::toNativeSeparators(AppPaths::skinsDir())));
+    }
+    QJsonArray array;
+    for (const OwnedCape &cape : capes) {
+        QJsonObject item;
+        item.insert(kCapeIdField, cape.id);
+        item.insert(kCapeAliasField, cape.alias);
+        item.insert(kCapeUrlField, cape.url);
+        item.insert(kCapeActiveField, cape.active);
+        array.append(item);
+    }
+    QJsonObject root;
+    root.insert(kCapeVersionField, kCapeCacheVersion);
+    root.insert(kCapeListField, array);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return fail(tr("无法写入 %1。").arg(QDir::toNativeSeparators(path)));
+    }
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!file.commit()) {
+        return fail(tr("写入 %1 失败。").arg(QDir::toNativeSeparators(path)));
+    }
+    return true;
 }
 
 QString SkinApi::normalizeVariant(const QString &raw) {
@@ -242,7 +349,12 @@ void SkinApi::requestOwnedCapes(const QString &uuid, const QString &token) {
                 emit ownedCapesFinished(uuid, tr("披风列表响应格式无效。"));
                 return;
             }
-            m_capeCache.insert(uuid, {parseCapes(reply.raw), QDeadlineTimer(kCapeFreshnessMs)});
+            const QList<OwnedCape> capes = parseCapes(reply.raw);
+            m_capeCache.insert(uuid, {capes, QDeadlineTimer(kCapeFreshnessMs), false});
+            QString saveError;
+            if (!saveCachedCapes(uuid, capes, &saveError)) {
+                qWarning().noquote() << "披风列表缓存写盘失败：" << saveError;  // i18n-ignore
+            }
             emit authenticatedProfileReceived(uuid, reply.raw);
             emit ownedCapesFinished(uuid, {});
         });
@@ -250,9 +362,36 @@ void SkinApi::requestOwnedCapes(const QString &uuid, const QString &token) {
 }
 
 const QList<OwnedCape> *SkinApi::cachedCapes(const QString &uuid, bool freshOnly) const {
-    const auto it = m_capeCache.constFind(uuid);
-    return it == m_capeCache.cend() || (freshOnly && it->freshness.hasExpired())
-        ? nullptr : &it->capes;
+    auto it = m_capeCache.find(uuid);
+    if (it == m_capeCache.cend()) {
+        QList<OwnedCape> fromDisk;
+        if (!loadCachedCapes(uuid, &fromDisk)) {
+            return nullptr;
+        }
+        // 硬盘读上来的按「已过新鲜期」算：令牌有效时仍会后台更新一次（定案 2）。
+        it = m_capeCache.insert(uuid, {fromDisk, QDeadlineTimer(0), true});
+    }
+    if (freshOnly && (it->fromDisk || it->freshness.hasExpired())) {
+        return nullptr;
+    }
+    return &it->capes;
+}
+
+void SkinApi::storeCapesFromProfile(const QString &uuid, const QByteArray &profileBody) {
+    const QString key = PlayerSkinStore::uuidKey(uuid);
+    if (key.isEmpty()) {
+        return;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(profileBody);
+    if (!document.isObject() && !document.isArray()) {
+        return;
+    }
+    const QList<OwnedCape> capes = parseCapes(profileBody);
+    m_capeCache.insert(key, {capes, QDeadlineTimer(kCapeFreshnessMs), false});
+    QString saveError;
+    if (!saveCachedCapes(key, capes, &saveError)) {
+        qWarning().noquote() << "披风列表缓存写盘失败：" << saveError;  // i18n-ignore
+    }
 }
 
 void SkinApi::discardCapes(const QString &uuid) {
@@ -260,14 +399,95 @@ void SkinApi::discardCapes(const QString &uuid) {
     m_capeCache.remove(uuid);
 }
 
+void SkinApi::deleteCachedCapes(const QString &uuid) {
+    discardCapes(uuid);
+    const QString path = cachedCapesPath(uuid);
+    if (!path.isEmpty()) {
+        QFile::remove(path);
+    }
+}
+
 void SkinApi::updateCachedCape(const QString &uuid, const QString &capeId) {
     delete m_capeRequests.take(uuid);
-    const auto entry = m_capeCache.find(uuid);
-    if (entry != m_capeCache.end()) {
-        for (OwnedCape &cape : entry->capes) {
-            cape.active = cape.id == capeId;
+    auto entry = m_capeCache.find(uuid);
+    if (entry == m_capeCache.end()) {
+        if (cachedCapes(uuid) == nullptr) {
+            return;
+        }
+        entry = m_capeCache.find(uuid);
+        if (entry == m_capeCache.end()) {
+            return;
         }
     }
+    for (OwnedCape &cape : entry->capes) {
+        cape.active = cape.id == capeId;
+    }
+    QString saveError;
+    if (!saveCachedCapes(uuid, entry->capes, &saveError)) {
+        qWarning().noquote() << "披风列表缓存写盘失败：" << saveError;  // i18n-ignore
+    }
+}
+
+SkinApi::CapeUrlMatch SkinApi::updateActiveCapeByUrl(const QString &uuid, const QString &capeUrl,
+                                                     bool *changedOut) {
+    if (changedOut != nullptr) {
+        *changedOut = false;
+    }
+    if (cachedCapes(uuid) == nullptr) {
+        return CapeUrlMatch::NoList;
+    }
+    auto entry = m_capeCache.find(uuid);
+    if (entry == m_capeCache.end()) {
+        return CapeUrlMatch::NoList;
+    }
+    if (capeUrl.isEmpty()) {
+        bool changed = false;
+        for (OwnedCape &cape : entry->capes) {
+            if (cape.active) {
+                cape.active = false;
+                changed = true;
+            }
+        }
+        if (changed) {
+            QString saveError;
+            if (!saveCachedCapes(uuid, entry->capes, &saveError)) {
+                qWarning().noquote() << "披风列表缓存写盘失败：" << saveError;  // i18n-ignore
+            }
+        }
+        if (changedOut != nullptr) {
+            *changedOut = changed;
+        }
+        return CapeUrlMatch::NoCape;
+    }
+    int matchIndex = -1;
+    for (int i = 0; i < entry->capes.size(); ++i) {
+        if (entry->capes.at(i).url == capeUrl) {
+            matchIndex = i;
+            break;
+        }
+    }
+    if (matchIndex < 0) {
+        // 穿着的那件不在列表里：说明有新披风。不先改启用标记，等重取回来的列表说话。
+        return CapeUrlMatch::Missing;
+    }
+    bool changed = false;
+    for (int i = 0; i < entry->capes.size(); ++i) {
+        const bool active = i == matchIndex;
+        if (entry->capes[i].active != active) {
+            entry->capes[i].active = active;
+            changed = true;
+        }
+    }
+    if (changed) {
+        QString saveError;
+        if (!saveCachedCapes(uuid, entry->capes, &saveError)) {
+            qWarning().noquote() << "披风列表缓存写盘失败：" << saveError;  // i18n-ignore
+        }
+    }
+    if (changedOut != nullptr) {
+        *changedOut = changed;
+    }
+    return CapeUrlMatch::Matched;
 }
 
 bool SkinApi::setActiveCape(const QString &token, const QString &capeId, QString *errorOut) {

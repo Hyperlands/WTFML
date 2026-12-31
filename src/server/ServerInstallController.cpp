@@ -126,7 +126,7 @@ void ServerInstallController::start(const ServerInstall::Request &request,
 
     m_request = request;
     m_serverId = serverId;
-    m_dir = AppPaths::serverDir(serverId);
+    m_dir = ServerRegistry::workingDirectory(serverId);
     m_javaPath = javaPath;
     m_instanceFiles = instanceFiles;
     m_failedInstanceTitle.clear();
@@ -170,7 +170,8 @@ QJsonObject ServerInstallController::downloadContinuation() const {
     QJsonObject originals;
     for (const auto &name : {AppPaths::serverMetaFileName(), QStringLiteral("server.properties"),
              QStringLiteral("eula.txt"), QStringLiteral("ops.json"), QStringLiteral("whitelist.json")}) {
-        const auto path = QDir(m_dir).filePath(name);
+        const auto path = name == AppPaths::serverMetaFileName()
+            ? AppPaths::serverMetaPath(m_serverId) : QDir(m_dir).filePath(name);
         const auto fingerprint = DownloadCheckpoint::fingerprint(path);
         if (fingerprint.isEmpty()) return {};
         originals.insert(path, fingerprint);
@@ -206,9 +207,13 @@ bool ServerInstallController::continueDownload(const QJsonObject &intent) {
     if (!ServerWriteGuard::acquire(id, &problem)) return false;
     const auto originals = intent.value("originals").toObject();
     if (originals.size() != 5) return false;
-    for (auto it = originals.begin(); it != originals.end(); ++it)
-        if (QFileInfo(it.key()).absolutePath() != QDir(AppPaths::serverDir(id)).absolutePath() ||
-            DownloadCheckpoint::fingerprint(it.key()) != it.value().toObject()) return false;
+    const QDir runtime(ServerRegistry::workingDirectory(id));
+    for (const auto &path : {AppPaths::serverMetaPath(id), runtime.filePath(QStringLiteral("server.properties")),
+             runtime.filePath(QStringLiteral("eula.txt")), runtime.filePath(QStringLiteral("ops.json")),
+             runtime.filePath(QStringLiteral("whitelist.json"))}) {
+        if (!originals.contains(path) ||
+            DownloadCheckpoint::fingerprint(path) != originals.value(path).toObject()) return false;
+    }
     ServerInstall::Request request;
     const int flavor = intent.value("flavor").toInt(-1);
     bool known = false;
@@ -238,7 +243,7 @@ bool ServerInstallController::continueDownload(const QJsonObject &intent) {
     // （比如用户在暂停期间自己放了一份）就不再下第二份（两份会让服务端因重复模组起不来）。
     QList<VersionManager::ResourceFile> instanceFiles;
     if (!VersionManager::instanceFilesFromJson(intent.value("instanceFiles").toArray(), &instanceFiles)) return false;
-    if (!instanceFiles.isEmpty() && FabricApi::installedIn(AppPaths::serverDir(id) + QStringLiteral("/mods")))
+    if (!instanceFiles.isEmpty() && FabricApi::installedIn(runtime.filePath(QStringLiteral("mods"))))
         instanceFiles.clear();
     start(request, id, intent.value("java").toString(), &plan, instanceFiles);
     return true;

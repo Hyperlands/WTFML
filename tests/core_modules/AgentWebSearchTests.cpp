@@ -1768,9 +1768,9 @@ void runAgentWebSearchTests() {
         check(find(QStringLiteral("parallel")).unreadableHosts ==
                   QStringList{QStringLiteral("mcmod.cn")},
               "服务表：Parallel 读不了 mcmod.cn");
-        check(automaticOrder() ==
+        check(defaultServices() ==
                   QStringList{QStringLiteral("exa"), QStringLiteral("parallel")},
-              "服务表：自动顺序是 Exa → Parallel");
+              "服务表：默认启用 Exa 与 Parallel");
         // canRead 与 readRequest/parseRead 一致
         check(find(QStringLiteral("bocha")).canRead == false &&
                   find(QStringLiteral("zhipu")).canRead == false &&

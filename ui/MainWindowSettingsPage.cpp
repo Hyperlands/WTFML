@@ -206,14 +206,6 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
                              settingsCategoryStack->setCurrentIndex(index);
                      });
 
-    // 设置页的折叠行高 44，标题对齐由应用级样式控制。
-    for (QPushButton *fold : settingsCategoryStack->findChildren<QPushButton *>()) {
-        if (!fold->property("wtfmlFoldRow").toBool()) continue;
-        fold->setStyleSheet(QStringLiteral(
-            "QPushButton[wtfmlFoldRow=\"true\"] { min-height: 44px; max-height: 44px; }"));
-        fold->setFixedHeight(44);
-    }
-
     // 「账号与皮肤」窗的入口只在主页右上账号胶囊的浮层里；设置里不再有账户一节。
     // 这颗按钮留作隐藏的兼容入口（MainWindow / 验证工程按名字取它，直通同一个窗）。
     accountSkinSettingsButton = new QPushButton(accountSkinButtonText(), page);

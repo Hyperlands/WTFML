@@ -327,6 +327,48 @@ int UiMultiplayerCheck(QApplication &) {
         check(!shown(page, "multiplayerApprove"), "申请：对方离开后提示收起");
     }
 
+    {
+        Page page;
+        page.resize(960, 900);
+        page.show();
+        auto room = hostRoom();
+        room.source = Network::HostSource::Server;
+        room.hostReady = true;
+        room.hostName = QStringLiteral("Steve");
+        room.players = {0, 20, {}};
+        enter(page, SessionState::HostActive, ConnectStep::HostReady, room);
+        auto host = member("host", "Steve", LinkMode::Self);
+        host.isHost = true;
+        page.setMembers({host, member("guest", "Alex", LinkMode::Direct, 20)});
+        pump();
+        const auto list = [&] { return textOf(page, "multiplayerServerPlayers"); };
+        check(shown(page, "multiplayerServerPlayers") && textOf(page, "multiplayerOnline") == "0 / 20" &&
+                  !list().contains("Steve") && !list().contains("Alex") &&
+                  page.findChildren<QAbstractButton *>("multiplayerMemberMenu").size() == 1 &&
+                  part(page, "multiplayerMemberMenu")->isEnabled(),
+              "服务端：空服显示零在线，房客的管理菜单仍可用");
+        room.players = {3, 20, {"Alex", "Casey"}};
+        page.setRoom(room);
+        check(textOf(page, "multiplayerOnline") == "3 / 20" && list().contains("Casey") &&
+                  list().contains(QStringLiteral("部分")) && !list().contains("Steve"),
+              "服务端：使用实际人数，标明服务端只返回部分名单");
+        room.players = {1, 20, {"Steve"}};
+        room.role = SessionRole::Guest;
+        enter(page, SessionState::GuestActive, ConnectStep::GuestFetchWorld, room);
+        check(list() == "Steve" && !shown(page, "multiplayerMemberCount"),
+              "服务端：房主确实进服时，房客只看到一名 Steve");
+        room.players.names.clear();
+        page.setRoom(room);
+        check(list().contains(QStringLiteral("未公开")) && textOf(page, "multiplayerOnline") == "1 / 20",
+              "服务端：隐藏名单时保留总人数");
+        room.hostReady = false;
+        page.setRoom(room);
+        check(textOf(page, "multiplayerOnline") == QStringLiteral("—"), "服务端：失去响应后不保留旧人数");
+        enter(page, SessionState::HostActive, ConnectStep::HostReady, hostRoom());
+        check(!shown(page, "multiplayerServerPlayers") && textOf(page, "multiplayerOnline") == "2 / 8",
+              "切回局域网世界后继续按房间成员计数");
+    }
+
     // ---- 成员每 2 秒刷新：行沿用、焦点和操作按钮不丢 ----
     {
         Page page;

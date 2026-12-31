@@ -334,9 +334,12 @@ public:
                        glyphSide);
         }
         if (!g.toggle.isNull()) {
-            ToggleSwitch::paintSwitch(painter, g.toggle, palette.color(QPalette::Accent),
-                                      item->checkState() == Qt::Checked, hoveredAction(RowAction::Toggle),
-                                      pressed(RowAction::Toggle) && hoveredAction(RowAction::Toggle), true);
+            const SwitchMotion *motion = m_page->m_switchMotions.value(path);
+            const qreal position = motion != nullptr && motion->sliding() ? motion->position()
+                                   : item->checkState() == Qt::Checked    ? 1.0
+                                                                          : 0.0;
+            ToggleSwitch::paintSwitch(painter, g.toggle, position, motion != nullptr ? motion->press() : 0.0,
+                                      hoveredAction(RowAction::Toggle), true);
         }
         drawButton(g.edit, RowAction::Edit, VersionIcons::actionIcon(VersionIcons::Action::Edit), glyphSide);
         drawButton(g.remove, RowAction::Delete, VersionIcons::actionIcon(VersionIcons::Action::QuietDelete),
@@ -615,6 +618,63 @@ QListWidgetItem *InstanceFilesPage::itemForPath(const QString &path) const {
     return nullptr;
 }
 
+SwitchMotion *InstanceFilesPage::switchMotion(const QString &path, bool on) {
+    if (SwitchMotion *known = m_switchMotions.value(path)) {
+        if (!known->sliding() && known->on() != on) known->snapTo(on);  // 别处改过名：从现在的状态起
+        return known;
+    }
+    // 每一帧按条目现在的位置重画那一格：滚动、重列之后行会挪，不能记死矩形。
+    auto *motion = new SwitchMotion(on, {}, this);
+    motion->setRepaint([this, motion] {
+        if (QListWidgetItem *item = itemForPath(m_switchMotions.key(motion)))
+            m_list->viewport()->update(layoutRow(m_list->visualItemRect(item), false).toggle);
+    });
+    m_switchMotions.insert(path, motion);
+    return motion;
+}
+
+QHash<QString, bool> InstanceFilesPage::visibleSwitchStates(const QStringList &paths) const {
+    QHash<QString, bool> states;
+    if (m_list == nullptr || !m_list->isVisible()) return states;
+    const QSet<QString> wanted(paths.cbegin(), paths.cend());
+    const QRect viewport = m_list->viewport()->rect();
+    for (int row = 0; row < m_list->count(); ++row) {
+        const QListWidgetItem *item = m_list->item(row);
+        const QString path = item->data(pathRole()).toString();
+        if (wanted.contains(path) && viewport.intersects(m_list->visualItemRect(item)))
+            states.insert(path, !item->data(disabledRole()).toBool());
+    }
+    return states;
+}
+
+void InstanceFilesPage::slideSwitches(const QHash<QString, bool> &was) {
+    if (was.isEmpty() || m_list == nullptr) return;
+    QHash<QString, const QListWidgetItem *> renamed;  // 身份 → 现在那一行
+    QSet<QString> present;
+    for (int row = 0; row < m_list->count(); ++row) {
+        const QListWidgetItem *item = m_list->item(row);
+        const QString path = item->data(pathRole()).toString();
+        present.insert(path);
+        if (!was.contains(path)) renamed.insert(identityPath(path), item);
+    }
+    for (auto it = was.cbegin(); it != was.cend(); ++it) {
+        // 旧路径还在 = 没改成，开关停在原处；同身份的另一份文件不归这次点击管。
+        if (present.contains(it.key())) continue;
+        const QListWidgetItem *item = renamed.value(identityPath(it.key()));
+        if (item == nullptr) {  // 被筛选条件藏起来了
+            delete m_switchMotions.take(it.key());
+            continue;
+        }
+        const QString path = item->data(pathRole()).toString();
+        SwitchMotion *motion = switchMotion(it.key(), it.value());
+        m_switchMotions.remove(it.key());
+        m_switchMotions.insert(path, motion);
+        // 光标还压在这一行上：悬停跟着改名走，不等下一拍重认，免得悬停色断一帧。
+        if (m_hoverPath == it.key()) m_hoverPath = path;
+        motion->slideTo(!item->data(disabledRole()).toBool());
+    }
+}
+
 void InstanceFilesPage::setHover(const QString &path, RowAction action) {
     if (path == m_hoverPath && action == m_hoverAction) return;
     QListWidgetItem *before = itemForPath(m_hoverPath);
@@ -767,8 +827,9 @@ QListWidgetItem *InstanceFilesPage::makeItem(const Entry &entry) {
     // 行首图标：真图标已经回来了就直接摆那一张（`m_icons`），否则摆占位图 —— 「刷新」重列出来
     // 的那一行不该先退成占位图再等一次回答。颜色取次要那一档（这一列是配角）。
     if (m_rowIconsVisible && m_list != nullptr) {
-        item->setData(Qt::DecorationRole,
-                      iconForPath(entry.path, entry.isDir, m_list->palette().color(QPalette::PlaceholderText)));
+        item->setData(Qt::DecorationRole, entry.icon.isNull()
+            ? iconForPath(entry.path, entry.isDir, m_list->palette().color(QPalette::PlaceholderText))
+            : scaleToIconSlot(entry.icon, iconSlot()));
     }
 
     // 开关：**开着 = 游戏扫得到它**（正常文件名）、关着 = 名字后面挂着 `.disabled`。方向不能反。

@@ -18,6 +18,7 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentSettingsPage.hpp"
 #include "AgentToolCard.hpp"
+#include "AgentWebSearchPage.hpp"
 #include "Animations.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "UiLanguage.hpp"
@@ -1623,61 +1624,27 @@ int UiAgentCheck() {
     }
     {
         AgentSettingsPage settingsPage;
-        const AgentView::WebSearchService automatic{QStringLiteral("auto"), QStringLiteral("自动"), {}, false, false, {}};
-        const AgentView::WebSearchService exa{QStringLiteral("exa"), QStringLiteral("Exa"),
-                                              QStringLiteral("https://exa.example/keys"), false, false, {}};
-        const AgentView::WebSearchService tavily{QStringLiteral("tavily"), QStringLiteral("Tavily"),
-                                                 QStringLiteral("https://tavily.example/keys"), true, false, {}};
-        const AgentView::WebSearchService brave{QStringLiteral("brave"), QStringLiteral("Brave"),
-                                                QStringLiteral("https://brave.example/keys"), true, true,
-                                                QStringLiteral("credential-manager")};
-        const AgentView::WebSearchService own{QStringLiteral("searxng"), QStringLiteral("SearXNG"), {}, false, false, {}};
-        settingsPage.setWebSearch({automatic, exa, tavily, brave, own}, QStringLiteral("searxng"),
-                                  QStringLiteral("https://searx.example.com"));
+        settingsPage.setWebSearchSummary({QStringLiteral("Exa"), QStringLiteral("Parallel")});
         settingsPage.setDiagnoseCommands(true);
         settingsPage.show();
         QApplication::processEvents();
-        auto *searxng = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentSearxngEdit"));
-        check(searxng != nullptr &&
-                  searxng->text() == QStringLiteral("https://searx.example.com"),
-              "智能体 UI：设置页有 SearXNG 地址并回填");
         {
-            auto *service = settingsPage.findChild<QComboBox *>(QStringLiteral("agentWebServiceCombo"));
-            auto *key = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentWebKeyEdit"));
-            auto *clear = settingsPage.findChild<QPushButton *>(QStringLiteral("agentWebClearKeyButton"));
-            auto *note = settingsPage.findChild<QLabel *>(QStringLiteral("agentWebKeyNote"));
-            const auto pick = [service](const char *id) {
-                service->setCurrentIndex(service->findData(QString::fromLatin1(id)));
-                QApplication::processEvents();
-            };
-            check(searxng->isVisibleTo(&settingsPage) && !key->isVisibleTo(&settingsPage),
-                  "搜索服务：选中 SearXNG 只出地址，没有密钥");
-            pick("auto");
-            check(!searxng->isVisibleTo(&settingsPage) && !key->isVisibleTo(&settingsPage) &&
-                      !settingsPage.webSearchKeyMissing(),
-                  "搜索服务：自动不需要密钥和地址");
-            pick("exa");
-            check(key->isVisibleTo(&settingsPage) && note->text().contains(QStringLiteral("可不填写")) &&
-                      !settingsPage.webSearchKeyMissing(),
-                  "搜索服务：Exa 的密钥可以不填", note->text());
-            pick("tavily");
-            check(settingsPage.webSearchKeyMissing(), "搜索服务：要密钥的服务没填时算缺");
-            QTest::keyClicks(key, QStringLiteral("tvly-new"));
-            check(!settingsPage.webSearchKeyMissing(), "搜索服务：填上就不缺");
-            pick("brave");
-            check(key->text().isEmpty() && key->placeholderText().contains(QStringLiteral("已保存")) &&
-                      clear->isVisibleTo(&settingsPage) && !settingsPage.webSearchKeyMissing(),
-                  "搜索服务：已存的密钥不回显，只写「已保存」", key->text());
-            pick("tavily");
-            check(key->text() == QStringLiteral("tvly-new") &&
-                      settingsPage.webSearchKeyChanges() ==
-                          QHash<QString, QString>{{QStringLiteral("tavily"), QStringLiteral("tvly-new")}},
-                  "搜索服务：来回切换，这次填的密钥还在，也没有串到别家", key->text());
-            pick("brave");
-            clear->click();
-            check(settingsPage.webSearchKeyMissing() && !clear->isVisibleTo(&settingsPage) &&
-                      settingsPage.webSearchKeyChanges().value(QStringLiteral("brave"), QStringLiteral("-")).isEmpty(),
-                  "搜索服务：清除后算缺，保存时才真的删");
+            auto *summary = settingsPage.findChild<QLabel *>(QStringLiteral("agentWebServicesSummary"));
+            check(summary->text() == QStringLiteral("Exa、Parallel"), "搜索服务：设置页按顺序列出已启用的服务",
+                  summary->text());
+            int asked = 0;
+            QObject::connect(&settingsPage, &AgentSettingsPage::webSearchRequested, &settingsPage, [&asked] { ++asked; });
+            auto *row = settingsPage.findChild<ClickableSettingsRow *>(QStringLiteral("agentWebServicesRow"));
+            QTest::mouseClick(row, Qt::LeftButton, Qt::NoModifier, QPoint(20, row->height() / 2));
+            settingsPage.findChild<QPushButton *>(QStringLiteral("agentWebServicesButton"))->click();
+            check(asked == 2, "搜索服务：整行和「配置…」都能点进去", QString::number(asked));
+            settingsPage.setWebSearchSummary({QStringLiteral("Exa"), QStringLiteral("Parallel"), QStringLiteral("Firecrawl"),
+                                              QStringLiteral("Tavily"), QStringLiteral("Brave Search"),
+                                              QStringLiteral("SearXNG")});
+            check(summary->text().endsWith(QChar(0x2026)) && summary->toolTip().endsWith(QStringLiteral("SearXNG")),
+                  "搜索服务：放不下就省略，悬停看全", summary->text());
+            settingsPage.setWebSearchSummary({});
+            check(summary->text() == QStringLiteral("未启用"), "搜索服务：全部关掉时写「未启用」", summary->text());
         }
         auto *diagnose = settingsPage.findChild<QWidget *>(
             QStringLiteral("agentDiagnoseCommandsToggle"));
@@ -1690,6 +1657,164 @@ int UiAgentCheck() {
         if (gameAsk != nullptr) gameAsk->setChecked(true);
         check(settingsPage.gameAsk(), "智能体 UI：「游戏内提问」开关状态能读回");
         settingsPage.close();
+    }
+    // 「搜索服务」页：存取由这里的假控制器代劳，记下页面发出来的东西。
+    {
+        using AgentView::WebSearchFailure;
+        QList<AgentView::WebSearchService> services{
+            {QStringLiteral("exa"), QStringLiteral("Exa"), QStringLiteral("https://exa.example/keys"), false, false, {}},
+            {QStringLiteral("parallel"), QStringLiteral("Parallel"), QStringLiteral("https://p.example/keys"), false, false, {}},
+            {QStringLiteral("tavily"), QStringLiteral("Tavily"), QStringLiteral("https://tavily.example/keys"), true, false, {}},
+            {QStringLiteral("brave"), QStringLiteral("Brave"), QStringLiteral("https://brave.example/keys"), true, true, {}},
+            {QStringLiteral("searxng"), QStringLiteral("SearXNG"), {}, true, false, {}}};
+        const QString exa = QStringLiteral("exa"), parallel = QStringLiteral("parallel"), tavily = QStringLiteral("tavily"),
+                      brave = QStringLiteral("brave"), searxng = QStringLiteral("searxng");
+        AgentWebSearchPage web;
+        web.resize(820, 700);
+        QStringList stored{exa, parallel};
+        QStringList keys;
+        bool refuse = false;
+        const auto update = [&](const QString &id, bool ready, const QString &endpoint) {
+            for (AgentView::WebSearchService &service : services) {
+                if (service.id != id) continue;
+                service.ready = ready;
+                service.endpoint = endpoint;
+                service.failure = WebSearchFailure::None;
+            }
+            web.setServices(services, stored);
+        };
+        QObject::connect(&web, &AgentWebSearchPage::enabledServicesChanged, &web, [&](const QStringList &ids) { stored = ids; });
+        QObject::connect(&web, &AgentWebSearchPage::keySubmitted, &web, [&](const QString &id, const QString &key) {
+            keys.append(id + QLatin1Char('=') + key);
+            if (refuse) web.setProblem(id, QStringLiteral("写入失败"));
+            else update(id, !key.isEmpty(), {});
+        });
+        QObject::connect(&web, &AgentWebSearchPage::endpointSubmitted, &web,
+                         [&](const QString &endpoint) { update(searxng, !endpoint.isEmpty(), endpoint); });
+        web.setServices(services, stored);
+        web.show();
+        web.activateWindow();
+        QApplication::processEvents();
+        const auto part = [&web](const char *name, const QString &id) {
+            return web.findChild<QWidget *>(QString::fromLatin1(name) + QLatin1Char('_') + id);
+        };
+        const auto toggle = [&](const QString &id) { return static_cast<ToggleSwitch *>(part("agentWebToggle", id)); };
+        const auto button = [&](const char *name, const QString &id) { return static_cast<QPushButton *>(part(name, id)); };
+        const auto edit = [&](const char *name, const QString &id) { return static_cast<QLineEdit *>(part(name, id)); };
+        const auto status = [&](const QString &id) { return static_cast<QLabel *>(part("agentWebStatus", id))->text(); };
+        const auto order = [&] { return stored.join(QLatin1Char(',')); };
+        const auto settle = [] { QTest::qWait(Theme::segmentSlideMs() + 200); };
+        auto *enabledGroup = web.findChild<QWidget *>(QStringLiteral("agentWebEnabledGroup"));
+
+        check(status(exa) == QStringLiteral("密钥可选") && status(tavily) == QStringLiteral("需要密钥") &&
+                  status(brave) == QStringLiteral("已保存密钥") && status(searxng) == QStringLiteral("需要地址"),
+              "搜索服务页：四种状态各写对", status(searxng));
+        check(edit("agentWebKeyEdit", tavily)->placeholderText() == QStringLiteral("尚未保存密钥") &&
+                  edit("agentWebKeyEdit", exa)->placeholderText() == QStringLiteral("可留空") &&
+                  edit("agentWebKeyEdit", brave)->placeholderText() == QStringLiteral("已保存（留空不修改）"),
+              "搜索服务页：密钥框的占位文字统一叫「密钥」", edit("agentWebKeyEdit", tavily)->placeholderText());
+        check(enabledGroup->isAncestorOf(part("agentWebRow", exa)) && !enabledGroup->isAncestorOf(part("agentWebRow", tavily)) &&
+                  button("agentWebMoveUp", exa)->isVisible() && !button("agentWebMoveUp", tavily)->isVisible(),
+              "搜索服务页：分成已启用和未启用两组，未启用的没有上移下移");
+        check(!button("agentWebMoveUp", exa)->isEnabled() && button("agentWebMoveDown", exa)->isEnabled() &&
+                  button("agentWebMoveUp", parallel)->isEnabled() && !button("agentWebMoveDown", parallel)->isEnabled(),
+              "搜索服务页：到顶不给上移，到底不给下移");
+        button("agentWebMoveDown", exa)->click();
+        settle();
+        check(order() == QStringLiteral("parallel,exa") &&
+                  part("agentWebRow", exa)->y() > part("agentWebRow", parallel)->y(),
+              "搜索服务页：下移当场生效，行也换了位置", order());
+
+        toggle(tavily)->click();
+        settle();
+        auto *key = edit("agentWebKeyEdit", tavily);
+        check(!toggle(tavily)->isChecked() && order() == QStringLiteral("parallel,exa") && key->isVisible() && key->hasFocus(),
+              "搜索服务页：没密钥时点开关会展开并把光标放进密钥框，不启用", order());
+        refuse = true;
+        QTest::keyClicks(key, QStringLiteral("tvly-new"));
+        QTest::keyClick(key, Qt::Key_Return);
+        auto *problem = static_cast<QLabel *>(part("agentWebProblem", tavily));
+        check(problem->isVisible() && problem->text() == QStringLiteral("写入失败") && !toggle(tavily)->isChecked() &&
+                  key->text() == QStringLiteral("tvly-new"),
+              "搜索服务页：密钥存失败时行内说明原因，不启用", problem->text());
+        refuse = false;
+        QTest::keyClick(key, Qt::Key_Return);
+        settle();
+        check(order() == QStringLiteral("tavily,parallel,exa") && toggle(tavily)->isChecked() && !problem->isVisible() &&
+                  key->text().isEmpty() && status(tavily) == QStringLiteral("已保存密钥"),
+              "搜索服务页：存好后自动启用，排到不带密钥的前面，密钥不回显", order());
+        toggle(brave)->click();
+        settle();
+        check(order() == QStringLiteral("tavily,brave,parallel,exa"),
+              "搜索服务页：带密钥的插到第一家不带密钥的之前", order());
+        toggle(parallel)->click();
+        toggle(parallel)->click();
+        settle();
+        check(order() == QStringLiteral("tavily,brave,exa,parallel"), "搜索服务页：不带密钥的排最后", order());
+
+        // SearXNG 用地址；失焦也算提交。同时只展开一家。
+        toggle(searxng)->click();
+        settle();
+        auto *address = edit("agentWebAddress", searxng);
+        check(address->hasFocus() && !key->isVisible(), "搜索服务页：展开另一家时，原来那家收起");
+        QTest::keyClicks(address, QStringLiteral("https://searx.example.com"));
+        toggle(exa)->setFocus(Qt::TabFocusReason);
+        settle();
+        check(order() == QStringLiteral("tavily,brave,searxng,exa,parallel") && status(searxng) == QStringLiteral("无需密钥"),
+              "搜索服务页：地址失焦即存，存好自动启用", order());
+
+        // 清除密钥：必填的那家随之停用；失败状态用危险色。
+        static_cast<ClickableSettingsRow *>(part("agentWebRow", tavily))->clicked();
+        button("agentWebClearKey", tavily)->click();
+        settle();
+        check(keys.constLast() == QStringLiteral("tavily=") && order() == QStringLiteral("brave,searxng,exa,parallel") &&
+                  status(tavily) == QStringLiteral("需要密钥"),
+              "搜索服务页：清除必填的密钥后，这家移出已启用", order());
+        services[3].failure = WebSearchFailure::BadKey;
+        services[0].failure = WebSearchFailure::Limited;
+        services[4].failure = WebSearchFailure::Unavailable;
+        web.setServices(services, stored);
+        check(status(brave) == QStringLiteral("密钥无效") && status(exa) == QStringLiteral("额度已用尽或请求过于频繁") &&
+                  status(searxng) == QStringLiteral("连接失败") &&
+                  part("agentWebStatus", brave)->palette().color(QPalette::WindowText) == Theme::dangerColor(qApp->palette()),
+              "搜索服务页：三种失败各写对，用危险色");
+
+        // 键盘：Tab 逐个到行、上移下移、开关；空格与回车都能操作。
+        web.reset();
+        settle();
+        part("agentWebRow", searxng)->setFocus(Qt::TabFocusReason);
+        QStringList stops;
+        for (int i = 0; i < 4; ++i) {
+            stops.append(QApplication::focusWidget() != nullptr ? QApplication::focusWidget()->objectName() : QString());
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+        }
+        check(stops == QStringList({QStringLiteral("agentWebRow_searxng"), QStringLiteral("agentWebMoveUp_searxng"),
+                                    QStringLiteral("agentWebMoveDown_searxng"), QStringLiteral("agentWebToggle_searxng")}),
+              "搜索服务页：Tab 依次到行、上移、下移、开关", stops.join(QLatin1Char(' ')));
+        QWidget *head = part("agentWebRow", searxng);
+        head->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(head, Qt::Key_Space);
+        settle();
+        const bool opened = address->isVisible();
+        QTest::keyClick(head, Qt::Key_Return);
+        settle();
+        check(opened && !address->isVisible(), "搜索服务页：空格、回车都能展开收起");
+        button("agentWebMoveUp", searxng)->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(button("agentWebMoveUp", searxng), Qt::Key_Return);
+        settle();
+        check(order() == QStringLiteral("searxng,brave,exa,parallel") && head->hasFocus(),
+              "搜索服务页：回车能上移；到顶后焦点留在这一行",
+              order() + QLatin1Char('|') + (QApplication::focusWidget() ? QApplication::focusWidget()->objectName() : QString()));
+        toggle(searxng)->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(toggle(searxng), Qt::Key_Return);
+        settle();
+        check(order() == QStringLiteral("brave,exa,parallel"), "搜索服务页：开关上按回车也能切换", order());
+
+        for (const QString &id : {brave, exa, parallel}) toggle(id)->click();
+        settle();
+        check(stored.isEmpty() && web.findChild<QWidget *>(QStringLiteral("agentWebEmptyRow"))->isVisible(),
+              "搜索服务页：全部关掉时写明智能体无法联网搜索");
+        web.close();
     }
     {
         AgentSettingsPage settingsPage;

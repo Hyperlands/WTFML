@@ -351,7 +351,8 @@ int main(int argc, char *argv[]) {
         // 另一份启动器还活着：先请它把界面摆出来（主窗关掉、只剩日志窗时它能把窗口叫回来）。
         // 对方答上来了这一份就直接退出 —— 不建窗口、不碰盘，锁一个字节都不动。
         const LauncherInstance::Owner owner = LauncherInstance::lockOwner(failedRoot);
-        if (owner.known && owner.alive && LauncherInstance::requestShow(failedRoot, externalFile)) return 0;
+        if (owner.known && owner.alive &&
+            LauncherInstance::requestShow(failedRoot, externalFile, owner.pid)) return 0;
 
         Theme::setSpec(Theme::load());
         Theme::apply(app);

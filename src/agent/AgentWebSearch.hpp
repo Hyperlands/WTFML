@@ -63,7 +63,7 @@ struct ReadReply { Status status = Status::Unavailable; QString detail; QList<Pa
 
 QList<Provider> providers();                 ///< 界面上的先后顺序
 Provider find(const QString &id);            ///< 找不到返回 id 为空的
-QStringList automaticOrder();                ///< {"exa", "parallel"}
+QStringList defaultServices();               ///< 玩家没选过时启用的：{"exa", "parallel"}
 
 /// queries：multiQuery 的可以给多个，其余只给一个。goal：想查清什么。endpoint 只给 searxng 用。
 Request searchRequest(const QString &id, const QStringList &queries, const QString &goal,

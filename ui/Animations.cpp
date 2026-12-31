@@ -1842,7 +1842,10 @@ void fogClose(QWidget *window, int ms, qreal sink, const std::function<void()> &
     QObject::connect(run, &QVariantAnimation::finished, curtain, [curtain, done]() {
         curtain->setProgress(1.0);
         curtain->repaint();  // 最后一帧（只剩磨砂）同步上屏，再交给系统藏窗
-        QTimer::singleShot(0, curtain, [done]() { if (done) done(); });
+        QTimer::singleShot(0, curtain, [curtain, done]() {
+            curtain->deleteLater();
+            if (done) done();
+        });
     });
     run->start(QAbstractAnimation::DeleteWhenStopped);
 }

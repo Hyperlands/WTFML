@@ -1127,7 +1127,8 @@ bool AuthManager::runMinecraftChain(const QString &microsoftAccessToken, QString
 
     QString name;
     QString uuid;
-    if (!fetchPlayerProfile(mcToken, &name, &uuid, errorMessage, failureKind)) {
+    QByteArray profileBody;
+    if (!fetchPlayerProfile(mcToken, &name, &uuid, errorMessage, failureKind, &profileBody)) {
         return false;
     }
     const auto ownsJava = checkJavaEntitlement(m_networkManager, mcToken);
@@ -1162,6 +1163,9 @@ bool AuthManager::runMinecraftChain(const QString &microsoftAccessToken, QString
         if (failureKind) *failureKind = RefreshFailureKind::Other;
         return false;
     }
+    // 登录和续期共用这一条链：档案响应里那份 `capes[]` 就是披风列表，直接交给下面接的
+    // 缓存去落盘（不多发一笔请求）。身份核对过才发，换过账号的结果只归它自己那份文件。
+    emit playerProfileFetched(uuid, profileBody);
     return true;
 }
 
@@ -1289,7 +1293,8 @@ bool AuthManager::requestMinecraftToken(const QString &userHash, const QString &
 }
 
 bool AuthManager::fetchPlayerProfile(const QString &mcToken, QString *name, QString *uuid,
-                                     QString *errorMessage, RefreshFailureKind *failureKind) {
+                                     QString *errorMessage, RefreshFailureKind *failureKind,
+                                     QByteArray *profileBody) {
     const HttpResult result = sendJson(m_networkManager, QUrl(effectiveMinecraftProfileUrl()), false,
                                        QByteArray(), QByteArray(), mcToken.toUtf8());
 
@@ -1315,6 +1320,9 @@ bool AuthManager::fetchPlayerProfile(const QString &mcToken, QString *name, QStr
         *errorMessage = tr("Minecraft 游戏档案缺少玩家名称。");
         if (failureKind) *failureKind = RefreshFailureKind::Network;
         return false;
+    }
+    if (profileBody != nullptr) {
+        *profileBody = result.raw;
     }
     return true;
 }

@@ -927,5 +927,141 @@ void runAccountSkinTests(const QString &sandbox) {
               "X7 而且它不是那条不存在的 /capes（404 的真因，别再加回来）",
               SkinApi::profilePath());
     }
+
+    // ---- Y1 披风列表硬盘缓存：路径规整、写盘再读回、坏文件与未知版本当没缓存 ----
+    {
+        const QString uuidA = QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        const QString uuidB = QStringLiteral("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        const QString dashed = QStringLiteral("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        const QString capeUrl = QStringLiteral("https://textures.minecraft.net/texture/y-cape");
+        const QString skinUrl = QStringLiteral("https://textures.minecraft.net/texture/y-skin");
+        check(SkinApi::cachedCapesPath(uuidA) == SkinApi::cachedCapesPath(dashed),
+              "Y1 缓存文件名用 uuidKey() 规整（带不带横线是同一个文件）",
+              SkinApi::cachedCapesPath(uuidA));
+        check(SkinApi::cachedCapesPath(uuidA).endsWith(QStringLiteral("/capes-") + uuidA +
+                                                       QStringLiteral(".json")),
+              "Y1 文件名是 capes-<uuidKey>.json", SkinApi::cachedCapesPath(uuidA));
+        check(SkinApi::cachedCapesPath(QStringLiteral("not-a-uuid")).isEmpty(),
+              "Y1 uuid 认不出来不给路径（不写野文件）");
+        check(!SkinApi::saveCachedCapes(QStringLiteral("not-a-uuid"),
+                                        {OwnedCape{QStringLiteral("c1"), QStringLiteral("Cape"),
+                                                   capeUrl, true}}),
+              "Y1 uuid 认不出来时拒绝写盘");
+
+        QList<OwnedCape> written;
+        written.append({QStringLiteral("cape-1"), QStringLiteral("Migrator"), capeUrl, true});
+        written.append({QStringLiteral("cape-2"), QStringLiteral("MineCon 2016"), skinUrl, false});
+        QString saveError;
+        check(SkinApi::saveCachedCapes(uuidA, written, &saveError),
+              "Y1 披风列表写盘成功", saveError);
+        check(QFile::exists(SkinApi::cachedCapesPath(uuidA)), "Y1 缓存文件真的在盘上");
+
+        QList<OwnedCape> loaded;
+        check(SkinApi::loadCachedCapes(uuidA, &loaded) && loaded.size() == 2 &&
+                  loaded.at(0).id == QStringLiteral("cape-1") &&
+                  loaded.at(0).alias == QStringLiteral("Migrator") &&
+                  loaded.at(0).url == capeUrl && loaded.at(0).active &&
+                  loaded.at(1).id == QStringLiteral("cape-2") &&
+                  loaded.at(1).alias == QStringLiteral("MineCon 2016") &&
+                  loaded.at(1).url == skinUrl && !loaded.at(1).active,
+              "Y1 写盘再读回，字段一个不少", QString::number(loaded.size()));
+
+        QFile cacheFile(SkinApi::cachedCapesPath(uuidA));
+        check(cacheFile.open(QIODevice::ReadOnly), "Y1 读得到缓存文件原文");
+        const QJsonObject raw = QJsonDocument::fromJson(cacheFile.readAll()).object();
+        cacheFile.close();
+        const QJsonObject first = raw.value(QStringLiteral("capes")).toArray().at(0).toObject();
+        check(raw.value(QStringLiteral("version")).toInt() == 1 &&
+                  raw.size() == 2 && first.size() == 4 &&
+                  first.contains(QStringLiteral("id")) && first.contains(QStringLiteral("alias")) &&
+                  first.contains(QStringLiteral("url")) && first.contains(QStringLiteral("active")),
+              "Y1 只存版本号与 id/alias/url/active 四个字段，不存令牌");
+
+        // 两个账号互不串
+        QList<OwnedCape> other;
+        other.append({QStringLiteral("cape-b"), QStringLiteral("Other"), skinUrl, true});
+        check(SkinApi::saveCachedCapes(uuidB, other), "Y1 第二个账号也写一份");
+        QList<OwnedCape> loadedB;
+        check(SkinApi::loadCachedCapes(uuidB, &loadedB) && loadedB.size() == 1 &&
+                  loadedB.first().id == QStringLiteral("cape-b"),
+              "Y1 两个账号各读各的，不串");
+        QList<OwnedCape> stillA;
+        check(SkinApi::loadCachedCapes(uuidA, &stillA) && stillA.size() == 2 &&
+                  stillA.first().id == QStringLiteral("cape-1"),
+              "Y1 写第二个账号没动第一个账号");
+
+        // 坏文件 / 未知版本：当没有缓存，不抛
+        QFile bad(SkinApi::cachedCapesPath(uuidB));
+        check(bad.open(QIODevice::WriteOnly | QIODevice::Truncate), "Y1 准备一份坏缓存");
+        bad.write("{不是合法 json");
+        bad.close();
+        check(!SkinApi::loadCachedCapes(uuidB, nullptr), "Y1 坏文件 → 当没有缓存");
+        QJsonObject wrongVersion;
+        wrongVersion.insert(QStringLiteral("version"), 99);
+        wrongVersion.insert(QStringLiteral("capes"), QJsonArray{});
+        QFile unknown(SkinApi::cachedCapesPath(uuidB));
+        check(unknown.open(QIODevice::WriteOnly | QIODevice::Truncate),
+              "Y1 准备一份未来版本的缓存");
+        unknown.write(QJsonDocument(wrongVersion).toJson(QJsonDocument::Compact));
+        unknown.close();
+        check(!SkinApi::loadCachedCapes(uuidB, nullptr), "Y1 不认识的版本 → 当没有缓存");
+
+        // ---- Y2 内存缓存没有时读一次硬盘；读上来的算已过新鲜期 ----
+        SkinApi api;
+        check(api.cachedCapes(uuidA) != nullptr &&
+                  api.cachedCapes(uuidA)->size() == 2,
+              "Y2 cachedCapes() 内存没有时从硬盘读出来");
+        check(api.cachedCapes(uuidA, /*freshOnly=*/true) == nullptr,
+              "Y2 硬盘读上来的算「已过新鲜期」（令牌有效时仍会后台更新一次）");
+
+        const QByteArray profileWithCapes =
+            QStringLiteral(R"JSON({"id":"%1","name":"Alice","capes":[{"id":"cape-3","alias":"Fresh","url":"%2","state":"ACTIVE"}]})JSON")
+                .arg(uuidA, capeUrl)
+                .toUtf8();
+        api.storeCapesFromProfile(uuidA, profileWithCapes);
+        const QList<OwnedCape> *fresh = api.cachedCapes(uuidA, /*freshOnly=*/true);
+        check(fresh != nullptr && fresh->size() == 1 &&
+                  fresh->first().id == QStringLiteral("cape-3") && fresh->first().active,
+              "Y2 登录/续期的档案响应写入内存和硬盘，且算新鲜的");
+        QList<OwnedCape> fromDiskAfter;
+        check(SkinApi::loadCachedCapes(uuidA, &fromDiskAfter) && fromDiskAfter.size() == 1 &&
+                  fromDiskAfter.first().id == QStringLiteral("cape-3"),
+              "Y2 档案里的 capes[] 也写到了硬盘");
+        api.storeCapesFromProfile(uuidA, QByteArrayLiteral("not json"));
+        check(api.cachedCapes(uuidA) != nullptr && api.cachedCapes(uuidA)->size() == 1 &&
+                  api.cachedCapes(uuidA)->first().id == QStringLiteral("cape-3"),
+              "Y2 不认识的档案响应不会把已有的列表冲掉");
+
+        // 换披风 / 取消披风写回，按地址对齐选中项也写回，删除账号连文件一起删
+        api.updateCachedCape(uuidA, QStringLiteral("cape-3"));
+        QList<OwnedCape> afterSelect;
+        check(SkinApi::loadCachedCapes(uuidA, &afterSelect) && afterSelect.first().active,
+              "Y2 换披风成功后写回硬盘");
+        bool changed = false;
+        api.storeCapesFromProfile(
+            uuidA,
+            QStringLiteral(R"JSON({"id":"%1","capes":[)JSON"
+                           R"JSON({"id":"c1","alias":"A","url":"%2","state":"ACTIVE"},)JSON"
+                           R"JSON({"id":"c2","alias":"B","url":"%3","state":"INACTIVE"}]})JSON")
+                .arg(uuidA, capeUrl, skinUrl)
+                .toUtf8());
+        check(api.updateActiveCapeByUrl(uuidA, skinUrl, &changed) ==
+                  SkinApi::CapeUrlMatch::Matched && changed,
+              "Y2 按当前披风地址对齐选中项");
+        QList<OwnedCape> afterUrl;
+        check(SkinApi::loadCachedCapes(uuidA, &afterUrl) && afterUrl.size() == 2 &&
+                  !afterUrl.at(0).active && afterUrl.at(1).active,
+              "Y2 选中项变化写回硬盘");
+        check(api.updateActiveCapeByUrl(uuidA, QString(), &changed) ==
+                  SkinApi::CapeUrlMatch::NoCape && changed,
+              "Y2 当前没穿披风 → 全部标为未选中");
+        check(api.updateActiveCapeByUrl(uuidA, QStringLiteral("https://x/new-cape"), &changed) ==
+                  SkinApi::CapeUrlMatch::Missing && !changed,
+              "Y2 当前披风不在列表里 → Missing（交给上层重取列表）");
+        api.deleteCachedCapes(uuidA);
+        check(!QFile::exists(SkinApi::cachedCapesPath(uuidA)),
+              "Y2 删除账号的缓存会删掉硬盘文件");
+        QFile::remove(SkinApi::cachedCapesPath(uuidB));
+    }
 }
 

@@ -835,5 +835,124 @@ void runModInstallPlanTests() {
                   .contains(QStringLiteral("甲")),
               "PM13 换成了谁说得出来");
     }
+
+    // ---------- PM16 跨平台同名去重与真碰撞点名先占方 ----------
+    {
+        auto makeMod = [](const QString &platform, const QString &projectId,
+                          const QString &title, const QString &fileName,
+                          const QString &sha1,
+                          const QList<ResourceCatalog::Dependency> &deps = {}) {
+            Presets::ModResolveInput input;
+            input.reference.platform = platform;
+            input.reference.projectId = projectId;
+            input.reference.name = title;
+            input.reference.required = true;
+            input.title = title;
+            input.queried = true;
+            ResourceCatalog::VersionEntry entry;
+            entry.id = projectId + QStringLiteral("-v1");
+            entry.versionNumber = QStringLiteral("1.0.0");
+            entry.gameVersions = {QStringLiteral("26.2")};
+            entry.loaders = {QStringLiteral("fabric")};
+            entry.dependencyMetadataKnown = true;
+            entry.dependencies = deps;
+            ResourceCatalog::FileEntry file;
+            file.url = QStringLiteral("https://cdn.invalid/") + fileName;
+            file.filename = fileName;
+            file.size = 100;
+            file.sha1 = sha1;
+            file.primary = true;
+            entry.files = {file};
+            input.versions = {entry};
+            return input;
+        };
+
+        // 主模组 Modrinth TerraBlender + CurseForge BiomesOPlenty 引入的 CurseForge TerraBlender 依赖：
+        // 同名不同 SHA-1，依赖让位于显式主模组，不报冲突、只下载一份。
+        ResourceCatalog::Dependency cfTerraDep;
+        cfTerraDep.projectId = QStringLiteral("565956");
+        cfTerraDep.type = QStringLiteral("required");
+        Presets::ModInstallRequest req;
+        req.gameVersion = QStringLiteral("26.2");
+        req.loader = QStringLiteral("fabric");
+        req.references = {
+            makeMod(QStringLiteral("curseforge"), QStringLiteral("220318"),
+                    QStringLiteral("Biomes O' Plenty"),
+                    QStringLiteral("BiomesOPlenty-fabric-26.2.jar"), QString(40, QLatin1Char('1')),
+                    {cfTerraDep}),
+            makeMod(QStringLiteral("modrinth"), QStringLiteral("kkmrDlKT"),
+                    QStringLiteral("TerraBlender"),
+                    QStringLiteral("TerraBlender-fabric-26.2-26.2.0.0.2.jar"),
+                    QString(40, QLatin1Char('2'))),
+        };
+        const Presets::ModResolveInput cfTerra = makeMod(
+            QStringLiteral("curseforge"), QStringLiteral("565956"),
+            QStringLiteral("TerraBlender CF"),
+            QStringLiteral("TerraBlender-fabric-26.2-26.2.0.0.2.jar"),
+            QString(40, QLatin1Char('3')));
+        req.dependencyAnswers.insert(QStringLiteral("curseforge:565956"), cfTerra.versions);
+        req.dependencyTitles.insert(QStringLiteral("curseforge:565956"), cfTerra.title);
+        const Presets::ModInstallPlan dedupPlan = Presets::planModInstall(req);
+        int terraDownloads = 0;
+        for (const Presets::ModInstallRow &row : dedupPlan.downloads()) {
+            if (row.file.filename.contains(QStringLiteral("TerraBlender"))) ++terraDownloads;
+        }
+        check(dedupPlan.ok && terraDownloads == 1,
+              "PM16 跨平台同名依赖让位于显式主模组，计划只下载一份",
+              QStringLiteral("ok=%1 terra=%2 conflicts=%3")
+                  .arg(dedupPlan.ok)
+                  .arg(terraDownloads)
+                  .arg(dedupPlan.conflicts.join(QStringLiteral(";"))));
+
+        // CurseForge 把 `+` 改写成 `-` 的 Fabric API 跨平台去重。
+        ResourceCatalog::Dependency cfFabricDep;
+        cfFabricDep.projectId = QStringLiteral("306612");
+        cfFabricDep.type = QStringLiteral("required");
+        Presets::ModInstallRequest plusMinusReq;
+        plusMinusReq.gameVersion = QStringLiteral("26.2");
+        plusMinusReq.loader = QStringLiteral("fabric");
+        plusMinusReq.references = {
+            makeMod(QStringLiteral("curseforge"), QStringLiteral("220318"),
+                    QStringLiteral("Biomes O' Plenty"),
+                    QStringLiteral("BiomesOPlenty-fabric-26.2.jar"), QString(40, QLatin1Char('1')),
+                    {cfFabricDep}),
+            makeMod(QStringLiteral("modrinth"), QStringLiteral("P7dR8mSH"),
+                    QStringLiteral("Fabric API"),
+                    QStringLiteral("fabric-api-0.170.1+26.2.jar"), QString(40, QLatin1Char('4'))),
+        };
+        const Presets::ModResolveInput cfFabric = makeMod(
+            QStringLiteral("curseforge"), QStringLiteral("306612"),
+            QStringLiteral("Fabric API CF"),
+            QStringLiteral("fabric-api-0.170.1-26.2.jar"), QString(40, QLatin1Char('5')));
+        plusMinusReq.dependencyAnswers.insert(QStringLiteral("curseforge:306612"), cfFabric.versions);
+        plusMinusReq.dependencyTitles.insert(QStringLiteral("curseforge:306612"), cfFabric.title);
+        const Presets::ModInstallPlan plusMinusPlan = Presets::planModInstall(plusMinusReq);
+        int fabricDownloads = 0;
+        for (const Presets::ModInstallRow &row : plusMinusPlan.downloads()) {
+            if (row.file.filename.contains(QStringLiteral("fabric-api"))) ++fabricDownloads;
+        }
+        check(plusMinusPlan.ok && fabricDownloads == 1,
+              "PM16 跨平台仅 + / - 差异的依赖文件自动合并为一份",
+              QString::number(fabricDownloads));
+
+        // 两个显式主模组同名但内容不同：判 Incompatible 且报错同时点名先占方。
+        Presets::ModInstallRequest clashReq;
+        clashReq.gameVersion = QStringLiteral("26.2");
+        clashReq.loader = QStringLiteral("fabric");
+        clashReq.references = {
+            makeMod(QStringLiteral("modrinth"), QStringLiteral("proj-first"),
+                    QStringLiteral("FirstMod"), QStringLiteral("shared.jar"),
+                    QString(40, QLatin1Char('a'))),
+            makeMod(QStringLiteral("modrinth"), QStringLiteral("proj-second"),
+                    QStringLiteral("SecondMod"), QStringLiteral("shared.jar"),
+                    QString(40, QLatin1Char('b'))),
+        };
+        const Presets::ModInstallPlan clashPlan = Presets::planModInstall(clashReq);
+        check(!clashPlan.ok && !clashPlan.conflicts.isEmpty() &&
+                  clashPlan.conflicts.first().contains(QStringLiteral("proj-first")) &&
+                  clashPlan.conflicts.first().contains(QStringLiteral("FirstMod")),
+              "PM16 两个主模组同名不同内容在计划阶段即拦住并点名先占方",
+              clashPlan.conflicts.join(QStringLiteral(";")));
+    }
 }
 

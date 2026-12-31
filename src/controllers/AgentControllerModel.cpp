@@ -16,13 +16,16 @@
 
 #include "AgentSettingsPage.hpp"
 #include "AgentViewTypes.hpp"
+#include "AgentWebSearchPage.hpp"
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
 
 #include "agent/AgentAttachmentPolicy.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentSecretStore.hpp"
+#include "agent/AgentWebPolicy.hpp"
 #include "agent/AgentWebSearch.hpp"
+#include "agent/AgentWebTools.hpp"
 
 #include <QCoreApplication>
 #include <QTimer>
@@ -287,21 +290,98 @@ void AgentController::refreshApiState() {
     emit configuredChanged(m_configured);
 }
 
-QList<AgentView::WebSearchService> AgentController::webSearchServices() {
-    QList<AgentView::WebSearchService> list;
-    list.append({QStringLiteral("auto"), QCoreApplication::translate("AgentController", "自动"), {}, false, false, {}});
-    for (const AgentWebSearch::Provider &provider : AgentWebSearch::providers()) {
-        AgentView::WebSearchService service{provider.id, provider.name, provider.keyUrl,
-                                            provider.keyMode == AgentWebSearch::KeyMode::Required, false, {}};
-        if (provider.keyMode != AgentWebSearch::KeyMode::None) {
-            const AgentSecretStore::ReadResult secret =
-                AgentSecretStore::read(AgentSettings::webSearchSecretId(provider.id));
-            service.hasKey = secret.ok;
-            service.keyBackend = AgentSecretStore::backendKey(secret.backend);
+QList<AgentView::WebSearchService> AgentController::webSearchServices() const {
+    using AgentWebSearch::KeyMode;
+    const auto failure = [this](const QString &id) {
+        switch (m_webTools != nullptr ? m_webTools->lastFailure(id) : AgentWebSearch::Status::Ok) {
+        case AgentWebSearch::Status::BadKey: return AgentView::WebSearchFailure::BadKey;
+        case AgentWebSearch::Status::Limited: return AgentView::WebSearchFailure::Limited;
+        case AgentWebSearch::Status::Unavailable: return AgentView::WebSearchFailure::Unavailable;
+        case AgentWebSearch::Status::Ok: break;
         }
+        return AgentView::WebSearchFailure::None;
+    };
+    QList<AgentView::WebSearchService> list;
+    for (const AgentWebSearch::Provider &provider : AgentWebSearch::providers()) {
+        AgentView::WebSearchService service;
+        service.id = provider.id;
+        service.name = provider.name;
+        service.keyUrl = provider.keyUrl;
+        service.required = provider.keyMode != KeyMode::Optional;
+        if (provider.keyMode == KeyMode::None) {
+            service.endpoint = AgentSettings::webSearchEndpoint();
+            service.ready = AgentWebPolicy::validateUrl(QUrl(service.endpoint)).ok;
+        } else {
+            service.ready = AgentSecretStore::hasSecret(AgentSettings::webSearchSecretId(provider.id));
+        }
+        service.failure = failure(provider.id);
         list.append(service);
     }
     return list;
+}
+
+void AgentController::refreshWebSearchSummary() {
+    if (m_settingsPage == nullptr) return;
+    QStringList names;
+    for (const QString &id : AgentSettings::webSearchServices()) {
+        const QString name = AgentWebSearch::find(id).name;
+        if (!name.isEmpty()) names.append(name);
+    }
+    m_settingsPage->setWebSearchSummary(names);
+}
+
+void AgentController::openWebSearchSettings() {
+    if (m_overlay == nullptr || m_settingsPage == nullptr) return;
+    // 不照「MCP 服务器…」那样先请设置页让位：那会丢掉设置页上没保存的改动。
+    AgentWebSearchPage *web = m_settingsPage->webSearchPage();
+    connect(web, &AgentWebSearchPage::enabledServicesChanged, this, &AgentController::onWebServicesChanged,
+            Qt::UniqueConnection);
+    connect(web, &AgentWebSearchPage::keySubmitted, this, &AgentController::onWebKeySubmitted, Qt::UniqueConnection);
+    connect(web, &AgentWebSearchPage::endpointSubmitted, this, &AgentController::onWebEndpointSubmitted,
+            Qt::UniqueConnection);
+    web->reset();
+    web->setServices(webSearchServices(), AgentSettings::webSearchServices());
+    m_settingsPage->showWebSearch(true);
+    m_overlay->setPageTitle(QCoreApplication::translate("AgentController", "搜索服务"));
+    m_overlay->setBackOverride([this] {
+        if (m_settingsPage != nullptr) m_settingsPage->showWebSearch(false);
+        m_overlay->setPageTitle(QCoreApplication::translate("AgentController", "API 与模型设置"));
+        m_overlay->setBackOverride(nullptr);
+        return true;
+    });
+}
+
+void AgentController::onWebServicesChanged(const QStringList &serviceIds) {
+    AgentSettings::setWebSearchServices(serviceIds);
+    refreshWebSearchSummary();
+}
+
+void AgentController::onWebKeySubmitted(const QString &serviceId, const QString &key) {
+    AgentWebSearchPage *web = m_settingsPage->webSearchPage();
+    const QString id = AgentSettings::webSearchSecretId(serviceId);
+    QString problem;
+    if (!(key.isEmpty() ? AgentSecretStore::clear(id, &problem)
+                        : AgentSecretStore::write(id, key, nullptr, &problem))) {
+        web->setProblem(serviceId, problem);
+        return;
+    }
+    if (m_webTools != nullptr) m_webTools->forgetFailures(serviceId);
+    web->setServices(webSearchServices(), AgentSettings::webSearchServices());
+}
+
+void AgentController::onWebEndpointSubmitted(const QString &endpoint) {
+    AgentWebSearchPage *web = m_settingsPage->webSearchPage();
+    const QString searxng = QStringLiteral("searxng");
+    if (!endpoint.isEmpty()) {
+        const AgentWebPolicy::UrlCheck check = AgentWebPolicy::validateUrl(QUrl(endpoint));
+        if (!check.ok) {
+            web->setProblem(searxng, check.problem);
+            return;
+        }
+    }
+    AgentSettings::setWebSearchEndpoint(endpoint);
+    if (m_webTools != nullptr) m_webTools->forgetFailures(searxng);
+    web->setServices(webSearchServices(), AgentSettings::webSearchServices());
 }
 
 QString AgentController::configurationProblem() const {
@@ -340,8 +420,8 @@ void AgentController::openSettings() {
             m_profile.imageInput, m_profile.providerId, m_profile.baseUrl, m_profile.model,
             m_profile.authMode));
         // 复用窗口时这三项也按现在的设置重摆：漏掉的话页面显示的是上一次打开时的旧值。
-        m_settingsPage->setWebSearch(webSearchServices(), AgentSettings::webSearchProvider(),
-                                     AgentSettings::webSearchEndpoint());
+        refreshWebSearchSummary();
+        m_settingsPage->showWebSearch(false);  // 上次可能是停在「搜索服务」时整页收掉的
         m_settingsPage->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());
         m_settingsPage->setRepairCases(AgentSettings::repairCasesEnabled());
         m_settingsPage->setGameAsk(AgentSettings::gameAskEnabled());
@@ -357,8 +437,7 @@ void AgentController::openSettings() {
     page->setImageSupportNote(imageSupportNote(m_profile.imageInput, m_profile.providerId,
                                                m_profile.baseUrl, m_profile.model,
                                                m_profile.authMode));
-    page->setWebSearch(webSearchServices(), AgentSettings::webSearchProvider(),
-                       AgentSettings::webSearchEndpoint());
+    refreshWebSearchSummary();
     page->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());
     page->setRepairCases(AgentSettings::repairCasesEnabled());
     page->setGameAsk(AgentSettings::gameAskEnabled());
@@ -371,6 +450,7 @@ void AgentController::openSettings() {
             &AgentController::onSettingsImageProbeRequested);
     connect(page, &AgentSettingsPage::mcpSettingsRequested, this,
             &AgentController::openMcpSettings);
+    connect(page, &AgentSettingsPage::webSearchRequested, this, &AgentController::openWebSearchSettings);
     connect(page, &AgentSettingsPage::deleteProfileRequested, this,
             &AgentController::onSettingsDeleteProfile);
     connect(page, &AgentSettingsPage::clearKeyRequestedSignal, this, [page] {
@@ -395,20 +475,6 @@ void AgentController::onSettingsSave() {
         !profile.validateEnumFields(&problem)) {
         page->setStatus(problem, true);
         return;
-    }
-    // 搜索服务先查齐再动手：留在原页时，前面的密钥和配置也都还没写。
-    if (page->webSearchKeyMissing()) {
-        page->setStatus(QCoreApplication::translate("AgentController", "尚未填写搜索服务密钥。"), true);
-        return;
-    }
-    const bool searxng = page->webSearchService() == QLatin1String("searxng");
-    if (searxng) {
-        const QUrl url(page->webSearchEndpoint());
-        if (!url.isValid() || (url.scheme() != QStringLiteral("http") &&
-                               url.scheme() != QStringLiteral("https"))) {
-            page->setStatus(QCoreApplication::translate("AgentController", "SearXNG 地址须为 http/https。"), true);
-            return;
-        }
     }
 
     const QString newKey = page->apiKey();
@@ -439,17 +505,6 @@ void AgentController::onSettingsSave() {
         m_testApiKey.clear();
     }
 
-    const QHash<QString, QString> webKeys = page->webSearchKeyChanges();
-    for (auto it = webKeys.cbegin(); it != webKeys.cend(); ++it) {
-        const QString id = AgentSettings::webSearchSecretId(it.key());
-        AgentSecretStore::Backend backend = AgentSecretStore::Backend::Unavailable;
-        if (!(it->isEmpty() ? AgentSecretStore::clear(id, &problem)
-                            : AgentSecretStore::write(id, *it, &backend, &problem))) {
-            page->setStatus(problem, true);
-            return;
-        }
-    }
-
     if (!AgentSettings::saveProfile(profile, &problem)) {
         page->setStatus(problem, true);
         return;
@@ -458,9 +513,6 @@ void AgentController::onSettingsSave() {
         qWarning() << "Could not clear previous model credential";
     AgentSettings::setActiveProfileId(profile.id);
     AgentSettings::setStrictEgress(page->strictEgress());
-    AgentSettings::setWebSearchProvider(page->webSearchService());
-    // 选着别家时地址那一行是收起的，没查过，保留上次存的。
-    if (searxng) AgentSettings::setWebSearchEndpoint(page->webSearchEndpoint());
     AgentSettings::setDiagnoseCommandsEnabled(page->diagnoseCommands());
     AgentSettings::setRepairCasesEnabled(page->repairCases());
     // 游戏内提问（#204，步 148）：模组按需下载，开关由关改开并保存时当场取一次清单 ——

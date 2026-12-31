@@ -703,7 +703,7 @@ bool AgentTestLaunchRunner::start(const QString &instanceId, const QString &work
         }
     }
     m_javaSettings = resolveJavaSettings(globalJava, override);
-    if (override.javaPath.has_value()) allowAutoSelect = false;
+    allowAutoSelect = override.usesAutomaticJava(allowAutoSelect);
     m_owner->resolveMemoryForLaunch(instanceId, m_javaSettings, override);
     m_versionJvmArgs = m_owner->m_versionManager->versionJvmArgs(instanceId);
     if (unsafeJvmArgs()) {

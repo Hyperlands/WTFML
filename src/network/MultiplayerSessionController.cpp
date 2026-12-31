@@ -11,10 +11,12 @@
 #include "ScaffoldingCode.hpp"
 #include "download/ResumableDownload.hpp"
 #include "util/AppPaths.hpp"
+#include "util/ServerPing.hpp"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -298,6 +300,7 @@ void MultiplayerSessionController::clearSession() {
     m_error = {};
     m_members.clear();
     m_peakMembers = 0;
+    m_peakServerPlayers = 0;
     m_joinTimer->stop();
     m_nodeTimer->stop();
     m_hostIp.clear();
@@ -316,6 +319,8 @@ void MultiplayerSessionController::clearSession() {
 void MultiplayerSessionController::stopLan() {
     m_lanTimer->stop();
     m_portTimer->stop();
+    ++m_portGeneration;
+    m_queryingServer = false;
     if (m_listener != nullptr) {
         m_listener->stop();
         m_listener->deleteLater();
@@ -397,7 +402,7 @@ void MultiplayerSessionController::endSession(EndReason reason) {
     m_room.localAddress.clear();
     m_room.awaitingApproval = false;
     enter(SessionState::Ended, m_step);
-    emit sessionEnded(reason, duration, m_peakMembers);
+    emit sessionEnded(reason, duration, m_room.source == HostSource::Server ? m_peakServerPlayers : m_peakMembers);
     emit roomInfoUpdated(m_room);
     stopLan();
     clearRequests();
@@ -414,7 +419,7 @@ bool MultiplayerSessionController::createHostRoom(const HostRoomRequest &request
     if (request.maxPlayers < 2 || request.maxPlayers > 32) {
         return fail(problem, tr("人数上限应为 2–32。"));
     }
-    if (request.source == HostSource::Port && request.port < 1024) {
+    if (request.source != HostSource::LanWorld && request.port < 1024) {
         return fail(problem, tr("端口应为 1024–65535 之间的整数。"));
     }
     if (!canStartSession(problem)) return false;
@@ -434,7 +439,7 @@ bool MultiplayerSessionController::createHostRoom(const HostRoomRequest &request
     prepareHostNetwork(QStringLiteral("create"));
     emit membersUpdated(m_members);
     if (request.source == HostSource::LanWorld) watchLanWorlds();
-    else bindSource(HostSource::Port, request.port, {});
+    else bindSource(request.source, request.port, {});
 
     QString reason;
     const QScopedValueRollback guard(m_startingEngine, true);
@@ -465,12 +470,20 @@ bool MultiplayerSessionController::selectLanWorld(quint16 port, QString *problem
 }
 
 bool MultiplayerSessionController::bindManualPort(quint16 port, QString *problem) {
+    return bindPort(HostSource::Port, port, problem);
+}
+
+bool MultiplayerSessionController::bindLocalServer(quint16 port, QString *problem) {
+    return bindPort(HostSource::Server, port, problem);
+}
+
+bool MultiplayerSessionController::bindPort(HostSource source, quint16 port, QString *problem) {
     if (port < 1024) return fail(problem, tr("端口应为 1024–65535 之间的整数。"));
     if (m_room.role != SessionRole::Host || !sessionLive()) {
         return fail(problem, tr("当前没有正在运行的房间。"));
     }
     stopLan();
-    bindSource(HostSource::Port, port, {});
+    bindSource(source, port, {});
     return true;
 }
 
@@ -488,34 +501,63 @@ bool MultiplayerSessionController::setHostGame(const GameInfo &game, QString *pr
 
 void MultiplayerSessionController::bindSource(HostSource source, quint16 port, const QString &worldName) {
     m_room.source = source;
+    m_room.players = {};
     m_room.gamePort = port;
     m_room.worldName = worldName;
     m_room.hostReady = port != 0;
     // 报错后重试沿用最后一次选的来源。
     m_lastHost.source = source;
-    m_lastHost.port = source == HostSource::Port ? port : 0;
+    m_lastHost.port = source == HostSource::LanWorld ? 0 : port;
     m_manager->setServerPort(port);
     shareRoom();
     settleHost();
     emit roomInfoUpdated(m_room);
-    if (source != HostSource::Port) return;
+    if (source == HostSource::LanWorld) return;
     m_portMisses = 0;
     m_portTimer->start();
     probePort();
 }
 
 void MultiplayerSessionController::probePort() {
-    // 只连上就断开，不发数据：游戏和服务端都不会记成一次访问。
-    auto *socket = new QTcpSocket(this);
     const quint16 port = m_room.gamePort;
-    const auto finish = [this, socket, port](bool up) {
-        socket->disconnect(this);
-        socket->abort();
-        socket->deleteLater();
-        if (!m_portTimer->isActive() || port != m_room.gamePort) return;  // 换了来源，或会话已结束
+    const auto generation = m_portGeneration;
+    const auto record = [this](bool up) {
         m_portMisses = up ? 0 : m_portMisses + 1;
         if (up) setHostReady(true);
         else if (m_portMisses >= kPortMisses) setHostReady(false);
+    };
+    if (m_room.source == HostSource::Server) {
+        // 一次状态请求兼做端口探测。切换来源后，即使端口相同也不能沿用上一轮的回复。
+        if (m_queryingServer) return;
+        m_queryingServer = true;
+        auto *query = new QFutureWatcher<ServerPing::Status>(this);
+        connect(query, &QFutureWatcherBase::finished, this, [this, query, generation, record] {
+            query->deleteLater();
+            if (generation != m_portGeneration) return;
+            m_queryingServer = false;
+            const auto result = query->result();
+            const auto players = ServerPopulation::fromSample(result.playersOnline, result.playersMax,
+                                                                result.samplePlayers);
+            const bool changed = players != m_room.players;
+            m_room.players = players;
+            m_peakServerPlayers = qMax(m_peakServerPlayers, players.online);
+            record(result.connected);
+            if (!changed || generation != m_portGeneration) return;
+            shareRoom();
+            emit roomInfoUpdated(m_room);
+        });
+        query->setFuture(QtConcurrent::run([port] {
+            return ServerPing::ping(QStringLiteral("127.0.0.1:%1").arg(port));
+        }));
+        return;
+    }
+    // 指定端口可能使用其他协议，只连接，不发数据。
+    auto *socket = new QTcpSocket(this);
+    const auto finish = [this, socket, generation, record](bool up) {
+        socket->disconnect(this);
+        socket->abort();
+        socket->deleteLater();
+        if (generation == m_portGeneration) record(up);
     };
     connect(socket, &QTcpSocket::connected, this, [finish] { finish(true); });
     connect(socket, &QTcpSocket::errorOccurred, this, [finish] { finish(false); });
@@ -534,6 +576,7 @@ void MultiplayerSessionController::shareRoom() {
     room.worldName = m_room.worldName;
     room.hostName = m_room.hostName;
     room.game = m_room.game;
+    if (m_room.source == HostSource::Server) room.players = m_room.players;
     m_manager->setSharedRoom(room);
 }
 
@@ -784,6 +827,9 @@ void MultiplayerSessionController::onGuestRoom(const SharedRoom &room) {
     m_room.hostName = room.hostName;
     m_room.game = room.game;
     m_room.hostReady = room.ready;
+    m_room.source = room.players ? HostSource::Server : HostSource::LanWorld;
+    m_room.players = room.players.value_or(ServerPopulation{});
+    m_peakServerPlayers = qMax(m_peakServerPlayers, m_room.players.online);
     m_guestListKnown = room.complete;
     m_guestList = room.members;
     refreshBeacon();
@@ -794,7 +840,7 @@ void MultiplayerSessionController::onGuestRoom(const SharedRoom &room) {
     const auto same = [](const RoomInfo &left, const RoomInfo &right) {
         return left.roomName == right.roomName && left.worldName == right.worldName &&
                left.hostName == right.hostName && left.lanAnnounced == right.lanAnnounced &&
-               left.hostReady == right.hostReady &&
+               left.hostReady == right.hostReady && left.source == right.source && left.players == right.players &&
                left.game.mcVersion == right.game.mcVersion && left.game.loader == right.game.loader &&
                left.game.loaderVersion == right.game.loaderVersion &&
                left.game.instanceName == right.game.instanceName;

@@ -110,8 +110,6 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
     QLocalServer listener;
     listener.setSocketOptions(QLocalServer::UserAccessOption);
     listener.setMaxPendingConnections(4);
-    if (!listener.listen(endpoint(directory))) return 4;
-
     ServerProcess process;
     QList<QPointer<QLocalSocket>> clients;
     QJsonObject exitFrame;
@@ -128,7 +126,7 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
         }
         QTimer::singleShot(500, &app, &QCoreApplication::quit);
     };
-    QObject::connect(&listener, &QLocalServer::newConnection, &app, [&] {
+    const auto acceptClients = [&] {
         while (QLocalSocket *socket = listener.nextPendingConnection()) {
             if (clients.size() >= listener.maxPendingConnections()) {
                 socket->abort();
@@ -176,7 +174,11 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
             }
             if (socket->bytesAvailable() > 0) receive();
         }
-    });
+    };
+    // Windows 上控制台可能在 listen 返回前已经接通。先接信号，等进程启动后再发首帧，
+    // 避免第一条管道已连接却一直等到第二个客户端进入才收到状态。
+    QObject::connect(&listener, &QLocalServer::newConnection, &listener, acceptClients, Qt::QueuedConnection);
+    if (!listener.listen(endpoint(directory))) return 4;
     const auto stateChanged = [&] { broadcast(stateFrame(process)); };
     QObject::connect(&process, &ServerProcess::statusChanged, &app, stateChanged);
     QObject::connect(&process, &ServerProcess::forceKillAvailable, &app, stateChanged);
@@ -197,6 +199,7 @@ int hostSession(QCoreApplication &app, const QStringList &args) {
         else finish();
     });
     process.start(id, directory, program, args.mid(7), gracefulMs, nativeConsole);
+    if (listener.hasPendingConnections()) acceptClients();
     const int result = app.exec();
     listener.disconnect();
     for (auto socket : std::as_const(clients)) {
@@ -273,6 +276,14 @@ void ServerProcess::createHostSocket() {
         m_hostWait.restart();
         m_hostConfirmed = false;
         if (m_hostRetry) m_hostRetry->start();
+    });
+    // 旧托管进程可能接通了管道却没有发送任何状态。只替换未完成握手的连接，
+    // 保留启动超时计时和待发送命令，已经正常运行的空闲控制台不受影响。
+    QTimer::singleShot(1500, m_hostSocket, [this, socket = m_hostSocket] {
+        if (m_hostSocket != socket || m_hostConfirmed ||
+            socket->state() != QLocalSocket::ConnectedState) return;
+        socket->disconnect(this);
+        socket->abort();
     });
     m_hostSocket->connectToServer(endpoint(m_dir));
 }

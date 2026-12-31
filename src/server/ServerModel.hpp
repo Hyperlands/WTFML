@@ -673,11 +673,21 @@ struct Info {
     /// （`VersionManager::instanceFilesToJson()`）；这一层只原样存取，读回时由调用方过闸。
     /// 「修复」靠它把当初选的那一版补上。
     QJsonArray instanceFiles;
+    /// 未指定固定路径时，允许服务端独立开启自动选择。旧配置默认跟随全局。
+    bool autoJava = false;
+
+    bool usesAutomaticJava(bool global) const {
+        return javaPath.isEmpty() && (autoJava || global);
+    }
+
+    QString configuredJavaPath(const QString &global) const {
+        return javaPath.isEmpty() ? global : javaPath;
+    }
 
     bool isEmpty() const {
         return serverId.isEmpty() && name.isEmpty() && gameVersion.isEmpty()
                && loaderVersion.isEmpty() && installerVersion.isEmpty() && buildId.isEmpty()
-               && javaPath.isEmpty() && memoryMb <= 0 && jvmArguments.isEmpty() && !nativeConsole;
+               && javaPath.isEmpty() && !autoJava && memoryMb <= 0 && jvmArguments.isEmpty() && !nativeConsole;
     }
 };
 
@@ -702,6 +712,7 @@ inline QStringList ownedMetaKeys() {
             QStringLiteral("flavor"),           QStringLiteral("gameVersion"),
             QStringLiteral("loaderVersion"),    QStringLiteral("installerVersion"),
             QStringLiteral("buildId"),          QStringLiteral("javaPath"),
+            QStringLiteral("autoJava"),
             QStringLiteral("memoryMb"),         QStringLiteral("restartOnCrash"),
             QStringLiteral("jvmArguments"),      QStringLiteral("nativeConsole"),
             QStringLiteral("restartMaxAttempts"), QStringLiteral("instanceFiles")};
@@ -734,6 +745,8 @@ inline QByteArray toJson(const Info &info) {
     }
     if (!info.javaPath.isEmpty()) {
         object.insert(QStringLiteral("javaPath"), info.javaPath);
+    } else if (info.autoJava) {
+        object.insert(QStringLiteral("autoJava"), true);
     }
     if (info.memoryMb > 0) {
         object.insert(QStringLiteral("memoryMb"), info.memoryMb);
@@ -802,6 +815,7 @@ inline Info fromJson(const QByteArray &bytes, bool *ok = nullptr) {
     info.installerVersion = object.value(QStringLiteral("installerVersion")).toString();
     info.buildId = object.value(QStringLiteral("buildId")).toString();
     info.javaPath = object.value(QStringLiteral("javaPath")).toString();
+    info.autoJava = info.javaPath.isEmpty() && object.value(QStringLiteral("autoJava")).toBool();
     info.nativeConsole = object.value(QStringLiteral("nativeConsole")).toBool();
     info.memoryMb = object.value(QStringLiteral("memoryMb")).toInt(0);
     info.jvmArguments = object.value(QStringLiteral("jvmArguments")).toString();

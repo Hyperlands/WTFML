@@ -17,6 +17,7 @@
 #include "InstanceSettingsDialog.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "InstanceSettingsSignature.hpp"
+#include "JavaRuntimeCombo.hpp"
 #include "InstanceSettingsPageChoices.hpp"
 #include "ResourcePackPage.hpp"
 #include "WheelSafeComboBox.hpp"
@@ -2142,8 +2143,13 @@ void InstanceSettingsDialog::refreshHints() {
         setHint(field, isCustom ? m_customHints.value(field) : followHint(currentText));
     };
 
-    followOrCustom(javaPathField(), isCustomChoice(javaPathField()),
-                   m_global.javaPath.isEmpty() ? tr("未指定") : m_global.javaPath);
+    if (m_javaRuntimeCombo->currentIndex() == JavaRuntimeCombo::Automatic) {
+        setHint(javaPathField(), tr("自动选择"));
+    } else {
+        followOrCustom(javaPathField(), m_javaRuntimeCombo->currentIndex() != JavaRuntimeCombo::Follow,
+                       m_global.autoJava ? tr("自动选择") :
+                       m_global.javaPath.isEmpty() ? tr("未指定") : m_global.javaPath);
+    }
     followOrCustom(extraJvmArgsField(), isCustomChoice(extraJvmArgsField()),
                    m_global.extraJvmArgs.isEmpty() ? tr("未设置") : m_global.extraJvmArgs);
     followOrCustom(launchWrapperField(), isCustomChoice(launchWrapperField()),
@@ -2213,7 +2219,8 @@ InstanceSettingsDialog::Override InstanceSettingsDialog::override() const {
     Override result;
     result.gameArgs = m_currentOverride.gameArgs;
 
-    if (isCustomChoice(javaPathField())) {
+    result.autoJava = m_javaRuntimeCombo->currentIndex() == JavaRuntimeCombo::Automatic;
+    if (m_javaRuntimeCombo->currentIndex() > JavaRuntimeCombo::Automatic) {
         // 去首尾空白：路径末尾多一个空格在 Windows 上就是个不存在的文件，
         // 而那会变成"启动时找不到 Java"。
         const QString path = m_javaPathEdit->text().trimmed();
@@ -2406,6 +2413,7 @@ QStringList InstanceSettingsDialog::valueSignature() const {
     const Override values = override();
     InstanceSettingsSignature::Inputs inputs;
     inputs.javaPath = values.javaPath;
+    inputs.autoJava = values.autoJava;
     inputs.xmx = values.xmx;
     inputs.xms = values.xms;
     inputs.autoMemory = values.autoMemory;

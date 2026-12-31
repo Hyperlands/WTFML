@@ -101,6 +101,15 @@ void runServerSettingsPageTests() {
         check(file.open(QIODevice::WriteOnly) && file.write(originalProps.toUtf8()) == originalProps.toUtf8().size(), "T42 original properties restored for subsequent UI checks");
     }
 
+    FakeLookupApi modApi;
+    check(modApi.start(), "T42 服务端模组来源使用本地接口");
+    const QString modrinthKey = QStringLiteral("Launcher/ModrinthApiBase");
+    const QString curseForgeKey = QStringLiteral("Launcher/CurseForgeApiBase");
+    const auto oldModrinth = sandbox.value(modrinthKey);
+    const auto oldCurseForge = sandbox.value(curseForgeKey);
+    sandbox.setValue(modrinthKey, modApi.modrinthBase());
+    sandbox.setValue(curseForgeKey, modApi.curseForgeBase());
+    sandbox.sync();
     MainWindow w;
     auto *initialServers = w.findChild<QTreeWidget *>(MainWindowUI::serverListName());
     check(initialServers && initialServers->topLevelItemCount() == 0,
@@ -235,18 +244,26 @@ void runServerSettingsPageTests() {
               "T42 JVM 参数写入服务端启动记录，保留 server.properties");
 
         auto *javaCombo = page->findChild<QComboBox *>(QStringLiteral("serverSettingsJavaCombo"));
-        if (javaCombo && javaCombo->isEditable()) {
+        auto *javaEdit = page->findChild<QLineEdit *>(QStringLiteral("serverSettingsJava"));
+        if (javaCombo && javaEdit && saveLaunch) {
             const auto original = page->launchSettings();
             const QString custom = QStringLiteral("D:/custom/bin/java.exe");
             const QString second = QStringLiteral("D:/other/bin/java.exe");
-            javaCombo->setEditText(custom);
+            javaEdit->selectAll();
+            javaEdit->insert(custom);
             page->setJavaRuntimeChoices({{21, {QStringLiteral("D:/first/bin/java.exe"), second}}});
-            check(page->launchSettings().javaPath == custom && javaCombo->count() == 3,
+            check(page->launchSettings().javaPath == custom && javaCombo->count() == 5,
                   "T42 Java 列表刷新保留手输路径和同版本的多份候选");
-            javaCombo->setCurrentIndex(javaCombo->findText(second));
+            javaCombo->setCurrentIndex(javaCombo->findData(second));
             check(page->launchSettings().javaPath == second, "T42 服务端按完整路径选用 Java");
+            javaCombo->setCurrentIndex(1);
+            saveLaunch->click();
+            const auto autoInfo = ServerRegistry::readMeta(serverId);
+            check(autoInfo.autoJava && autoInfo.javaPath.isEmpty(), "T42 服务端可单独开启自动选择 Java");
             javaCombo->setCurrentIndex(0);
-            check(page->launchSettings().javaPath.isEmpty(), "T42 服务端可重新跟随全局 Java");
+            saveLaunch->click();
+            const auto inherited = ServerRegistry::readMeta(serverId);
+            check(inherited.javaPath.isEmpty() && !inherited.autoJava, "T42 服务端可重新跟随全局 Java");
             page->setLaunchSettings(original);
         } else {
             check(false, "T42 服务端 Java 支持选择和输入");
@@ -804,11 +821,104 @@ void runServerSettingsPageTests() {
             check(tabs && pumpUntil([&] {
                       return offeredAgent && tabs->currentIndex() == MainWindowUI::agentTabIndex();
                   }, 5000), "服务端异常退出弹窗可进入智能体");
+            // 夹具没有配置模型，进入智能体会打开设置页。先在所属选项卡关闭它。
+            if (w.ui()->overlay()->pageOpen()) w.ui()->overlay()->dismiss();
+            check(!w.ui()->overlay()->isOpen(), "T42 返回服务端列表前已退出智能体设置");
         }
     }
 
+    // 用真 jar 里的单色图片验证图标来源。禁用文件也能反查，但不参与更新。
+    {
+        auto modServer = info;
+        modServer.name = QStringLiteral("T42-Fabric");
+        modServer.flavor = ServerInstall::Flavor::Fabric;
+        const auto id = modServer.name;
+        const auto folder = AppPaths::serverDir(id);
+        const auto jar = folder + QStringLiteral("/mods/renamed.jar.disabled");
+        const auto manifest = root.filePath(QStringLiteral("fabric.mod.json"));
+        const auto png = root.filePath(QStringLiteral("embedded.png"));
+        writeFileAt(manifest, R"({"icon":"assets/logo.png"})");
+        QImage icon(16, 16, QImage::Format_RGB32);
+        const QColor color(19, 187, 81);
+        icon.fill(color);
+        ModpackExport::FileHashes hashes;
+        const bool ready = ServerRegistry::createServer(id, modServer, &problem) &&
+            QDir().mkpath(QFileInfo(jar).absolutePath()) && icon.save(png) &&
+            ZipUtil::createZip(jar, {{QStringLiteral("fabric.mod.json"), manifest},
+                                     {QStringLiteral("assets/logo.png"), png}}) &&
+            ModpackExport::hashFile(jar, true, &hashes, &problem);
+        check(ready, "T42 服务端模组文件及内嵌图标生成成功", problem);
+        if (ready) {
+            writeFileAt(folder + QStringLiteral("/server.jar"), "server");
+            modApi.modrinthReply = QJsonDocument(QJsonObject{{hashes.sha1, QJsonObject{
+                {"id", "v42"}, {"project_id", "T42Mod"}, {"version_number", "1.0"},
+                {"files", QJsonArray{QJsonObject{{"hashes", QJsonObject{{"sha1", hashes.sha1}, {"sha512", hashes.sha512}}},
+                    {"filename", "original.jar"}, {"url", "https://cdn.modrinth.com/data/original.jar"},
+                    {"size", QFileInfo(jar).size()}}}}}}}).toJson(QJsonDocument::Compact);
+            modApi.modrinthProjectsReply = R"([{"id":"T42Mod","slug":"test","title":"Server Mod"}])";
+            modApi.curseForgeReply = R"({"data":{"exactMatches":[]}})";
+            if (auto *tabs = w.findChild<QTabWidget *>(MainWindowUI::tabWidgetName()))
+                tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
+            QApplication::processEvents();
+            QMetaObject::invokeMethod(&w, "openServerSettingsPage", Qt::DirectConnection, Q_ARG(QString, id));
+            auto *page = w.ui()->overlay()->findChild<ServerSettingsPage *>();
+            auto *files = page && page->isVisible() ? page->contentFilesPage() : nullptr;
+            check(files != nullptr, "T42 服务端模组列表已创建");
+            if (files) {
+                auto *sections = page->findChild<QTreeWidget *>(MainWindowUI::serverSettingsSectionListName());
+                if (sections) {
+                    const auto mods = sections->findItems(MainWindowUI::serverSettingsContentKindTitle(0),
+                                                          Qt::MatchExactly | Qt::MatchRecursive);
+                    if (mods.size() == 1 && !mods.first()->isHidden()) sections->setCurrentItem(mods.first());
+                }
+                const auto expected = QFileInfo(jar).absolutePath();
+                check(files->directory() == expected && files->isVisible(),
+                      "T42 从其他服务端转到 Fabric 模组页，显示当前服务端的 mods 目录",
+                      QStringLiteral("expected=%1 dir=%2").arg(expected, files->directory()));
+                const auto row = [files]() -> QListWidgetItem * {
+                    return files->list()->count() == 1 ? files->list()->item(0) : nullptr;
+                };
+                const auto embedded = [row, color] {
+                    if (!row()) return false;
+                    const auto image = row()->data(Qt::DecorationRole).value<QPixmap>().toImage();
+                    return !image.isNull() && image.pixelColor(image.rect().center()) == color;
+                };
+                const auto details = [&] {
+                    return QStringLiteral("dir=%1 rows=%2 state=%3 icon=%4 note=%5 hits=%6/%7/%8")
+                        .arg(files->directory()).arg(files->list()->count())
+                        .arg(row() ? int(row()->checkState()) : -1).arg(embedded())
+                        .arg(row() ? row()->data(Qt::AccessibleDescriptionRole).toString() : QString())
+                        .arg(modApi.count("modrinth-version-files")).arg(modApi.count("modrinth-projects"))
+                        .arg(modApi.count("curseforge-fingerprints"));
+                };
+                const bool identified = pumpUntil([&] {
+                    return embedded() && row()->checkState() == Qt::Unchecked &&
+                        row()->data(Qt::AccessibleDescriptionRole).toString().contains(
+                            QStringLiteral("Modrinth · Server Mod"));
+                }, 6000);
+                check(identified, "T42 服务端禁用模组按文件内容识别来源，并显示包内图标", details());
+                files->refresh();
+                check(embedded() && modApi.count("modrinth-version-files") == 1 &&
+                    modApi.count("modrinth-version-files-update") == 0 && modApi.count("modrinth-project-version") == 0,
+                    "T42 相同清单刷新不重复反查，也不为禁用文件请求更新", details());
+                modApi.modrinthReply = "{}";
+                writeFileAt(jar, "replacement");
+                files->refresh();
+                const bool replaced = pumpUntil([&] { return modApi.count("curseforge-fingerprints") >= 2; }, 6000);
+                check(replaced
+                      && row() && !embedded() &&
+                      !row()->data(Qt::AccessibleDescriptionRole).toString().contains(QStringLiteral("Modrinth")),
+                      "T42 同路径更换文件后重新识别，旧图标和旧来源清除", details());
+            }
+            w.ui()->overlay()->dismiss();
+        }
+    }
     w.close();
     QApplication::processEvents();
+    if (oldModrinth.isValid()) sandbox.setValue(modrinthKey, oldModrinth);
+    else sandbox.remove(modrinthKey);
+    if (oldCurseForge.isValid()) sandbox.setValue(curseForgeKey, oldCurseForge);
+    else sandbox.remove(curseForgeKey);
     sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
     sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
     sandbox.sync();

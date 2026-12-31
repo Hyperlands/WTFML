@@ -6,6 +6,8 @@
 #include "ServerSettingsPage.hpp"
 #include "InstanceFilesPage.hpp"
 #include "JavaRuntimeCombo.hpp"
+#include "InputSizing.hpp"
+#include "WheelSafeComboBox.hpp"
 
 #include <QComboBox>
 #include <QCheckBox>
@@ -750,21 +752,35 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsLaunch"));
         auto *java = new QHBoxLayout;
-        m_launchJavaCombo = JavaRuntimeCombo::create(this);
+        m_launchJavaCombo = new WheelSafeComboBox(this);
         m_launchJavaCombo->setObjectName(QStringLiteral("serverSettingsJavaCombo"));
-        m_launchJavaCombo->setAccessibleName(tr("Java 路径"));
-        m_launchJava = m_launchJavaCombo->lineEdit();
+        m_launchJavaCombo->setAccessibleName(tr("选择本机 Java"));
+        m_launchJava = new QLineEdit(this);
         m_launchJava->setObjectName(QStringLiteral("serverSettingsJava"));
         m_launchJava->setAccessibleName(tr("Java 路径"));
-        m_launchJava->setPlaceholderText(tr("跟随全局 Java 设置"));
+        InputSizing::longValue(m_launchJava, "java.exe 路径：深度不定");  // i18n-ignore
+        setJavaRuntimeChoices({});
+        setGlobalJava({}, false);
         m_launchBrowse = new QPushButton(tr("浏览…"));
         Theme::markButton(m_launchBrowse, Theme::ButtonKind::Accent);
         java->addWidget(new QLabel(tr("Java 路径")));
-        java->addWidget(m_launchJavaCombo, 1);
+        java->addWidget(m_launchJavaCombo);
+        java->addWidget(m_launchJava, 1);
         java->addWidget(m_launchBrowse);
+        connect(m_launchJavaCombo, &QComboBox::currentIndexChanged, this, [this] {
+            JavaRuntimeCombo::applyChoice(m_launchJavaCombo, m_launchJava, m_globalJavaHint);
+            refreshSectionActions();
+        });
+        connect(m_launchJava, &QLineEdit::textEdited, this, [this](const QString &text) {
+            JavaRuntimeCombo::select(m_launchJavaCombo, text.trimmed(), false);
+            m_launchJava->setPlaceholderText(m_globalJavaHint);
+        });
         connect(m_launchBrowse, &QPushButton::clicked, this, [this] {
             const QString path = QFileDialog::getOpenFileName(this, tr("选择 Java 可执行文件"), m_launchJava->text());
-            if (!path.isEmpty()) { m_launchJava->setText(path); m_launchJava->setCursorPosition(0); }
+            if (path.isEmpty()) return;
+            JavaRuntimeCombo::select(m_launchJavaCombo, path, false);
+            m_launchJava->setText(path);
+            m_launchJava->setCursorPosition(0);
         });
         layout->addLayout(java);
         auto *memory = new QHBoxLayout;
@@ -794,7 +810,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchNativeConsole = new QCheckBox(tr("使用原生命令行窗口"));
         m_launchNativeConsole->setObjectName(QStringLiteral("serverSettingsNativeConsole"));
         m_launchNativeConsole->setToolTip(tr("启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。"));
-        layout->addWidget(m_launchNativeConsole);
+        Theme::markSwitch(m_launchNativeConsole);
+        auto *console = new QHBoxLayout;
+        console->addWidget(new QLabel(m_launchNativeConsole->text()));
+        console->addStretch(1);
+        console->addWidget(m_launchNativeConsole);
+        layout->addLayout(console);
         connect(m_launchNativeConsole, &QCheckBox::toggled, this, &ServerSettingsPage::refreshSectionActions);
         m_launchSave = new QPushButton(tr("保存启动设置"));
         m_launchSave->setObjectName(QStringLiteral("serverSettingsSaveLaunch"));
@@ -1004,11 +1025,19 @@ void ServerSettingsPage::setRunButtons(bool running, bool stopping, const QStrin
 }
 
 void ServerSettingsPage::setJavaRuntimeChoices(const QMap<int, QStringList> &choices) {
-    JavaRuntimeCombo::fill(m_launchJavaCombo, choices, tr("跟随全局 Java 设置"));
+    JavaRuntimeCombo::fill(m_launchJavaCombo, m_launchJava, choices, tr("跟随全局"), tr("自动选择"), tr("自定义"));
+}
+
+void ServerSettingsPage::setGlobalJava(const QString &path, bool automatic) {
+    m_globalJavaHint = automatic ? tr("自动选择") : path.isEmpty() ? tr("跟随全局 Java 设置") : path;
+    if (m_launchJavaCombo->currentIndex() != JavaRuntimeCombo::Automatic)
+        m_launchJava->setPlaceholderText(m_globalJavaHint);
 }
 
 void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_savedLaunch = settings;
+    JavaRuntimeCombo::select(m_launchJavaCombo, settings.javaPath, settings.autoJava);
+    m_launchJava->setPlaceholderText(settings.autoJava ? tr("自动选择") : m_globalJavaHint);
     m_launchJava->setText(settings.javaPath);
     m_launchJava->setCursorPosition(0);
     m_launchMemory->setValue(settings.memoryMb);
@@ -1016,6 +1045,10 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_launchJvm->setCursorPosition(0);
     m_launchNativeConsole->setChecked(settings.nativeConsole);
     refreshSectionActions();
+}
+
+void ServerSettingsPage::setLaunchDefaultMemoryMb(int mb) {
+    m_launchMemory->setSpecialValueText(mb > 0 ? tr("%1 MB（服务端自带）").arg(mb) : tr("跟随全局设置"));
 }
 
 void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
@@ -1031,7 +1064,7 @@ void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
 
 ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
     return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed(),
-            m_launchNativeConsole->isChecked()};
+            m_launchNativeConsole->isChecked(), m_launchJavaCombo->currentIndex() == JavaRuntimeCombo::Automatic};
 }
 
 void ServerSettingsPage::setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
