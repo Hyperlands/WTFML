@@ -21,7 +21,7 @@
  * setGroupExpanded() / restoreDefaults() 这几个 public 槽里，按钮那条路只是"问一句 → 调它们"。
  * 干活那一半不该依赖界面在不在，验证工程驱动的也是那几个槽。
  *
- * 【上移/下移走组清单行尾那两颗三角】
+ * 【行尾三角、列表快捷键和读屏菜单共用移动槽】
  *
  * 上移/下移点组清单**行尾那两颗三角**（画在 ui/GroupListDelegate 里，
  * 认下那一下的是下面那个 eventFilter()）。上面那几个槽和
@@ -36,6 +36,7 @@
 #include <QList>
 #include <QString>
 
+class QAction;
 class QCheckBox;
 class QEvent;
 class QLabel;
@@ -211,6 +212,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    void setupMoveActions();
     /// 重画左边那张组列表（组清单变了之后调用）。选中项按 id 保住。
     void rebuildGroupList();
     /// 「重命名」「删除」能不能点，以及那两个勾选框（「默认展开」「设为置顶组」）怎么摆。
@@ -240,6 +242,10 @@ private:
     bool m_updatingPinned = false;
 
     QListWidget *m_groupList = nullptr;
+    QAction *m_moveUp = nullptr;
+    QAction *m_moveDown = nullptr;
+    QAction *m_moveToTop = nullptr;
+    QAction *m_moveToBottom = nullptr;
     QPushButton *m_addButton = nullptr;
     QPushButton *m_renameButton = nullptr;
     QPushButton *m_removeButton = nullptr;

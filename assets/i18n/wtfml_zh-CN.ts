@@ -14442,7 +14442,27 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>使用行尾箭头调整顺序；按住 Shift 可直接移至最上 / 最下。</source>
+            <source>Alt 加上下方向键调整顺序，同时按住 Shift 移至最上或最下。按 Shift+F10 打开排序菜单。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>行尾箭头或 Alt+↑/↓ 调整顺序。按住 Shift 移至最上或最下。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上移分组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下移分组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>移至最上</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>移至最下</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
