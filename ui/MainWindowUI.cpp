@@ -1162,6 +1162,8 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     // `if (d->tabs->isVisibleTo(this))` 一判，`tabBarSize` 归零，于是 `contentsRect` 变成
     // 整个 QTabWidget：**内容页铺满整块**（所以覆盖层也跟着铺满，见 OverlayHost）。
     tabWidget->tabBar()->hide();
+    // 标签条藏起来之后这一格不能再接 Tab：焦点代理是那条看不见的标签条，Tab 走到这里就停住了（#539）。
+    tabWidget->setFocusPolicy(Qt::NoFocus);
     // 标签**就是** tabWidget 自己的那一份：名字、顺序、条数都只有一处出处。
     // NOTE: 这一句必须在上面四个 addTab **之后** —— tabText() 这会儿才有东西。
     QStringList navLabels;
