@@ -277,13 +277,6 @@ struct CapeFixtureServer {
     }
 };
 
-void clearAccountState() {
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
-}
-
 void writeAccount(const QString &uuid, const QString &name, int expiresInSecs) {
     QJsonObject microsoft{{QStringLiteral("access_token"), QStringLiteral("ms-") + name},
                           {QStringLiteral("refresh_token"), QStringLiteral("rt-") + name}};
@@ -426,7 +419,7 @@ int MwCapeCacheChecks() {
 
     // ---- P1 模拟重开启动器 + 令牌过期：直接展示硬盘里的列表，不报错、不续期 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 200;
         fixture.sessionProfileBody = skinEnvelope(QStringLiteral("c1111111111111111111111111111111"),
@@ -466,7 +459,7 @@ int MwCapeCacheChecks() {
 
     // ---- P2 没有任何缓存 + 令牌过期：自动续期一次并拿到列表（不另发列表请求） ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.tokenStatus = 200;
         fixture.tokenBody = QByteArrayLiteral("{\"access_token\":\"ms-new\",\"refresh_token\":\"rt-new\",\"expires_in\":3600}");
@@ -504,7 +497,7 @@ int MwCapeCacheChecks() {
 
     // ---- P3 自动续期失败只自动试一次，之后等手动点「刷新档案」 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.tokenStatus = 400;
         fixture.tokenBody = QByteArrayLiteral(
@@ -545,7 +538,7 @@ int MwCapeCacheChecks() {
 
     // ---- P4 列表里的穿着项同步到主页小人（公开档案取不到时也能穿上） ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         const QString uuid = QStringLiteral("c4444444444444444444444444444444");
@@ -593,7 +586,7 @@ int MwCapeCacheChecks() {
 
     // ---- P5 后台查到当前披风换了 / 不在列表里 / 没穿披风 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 200;
         const QString uuid = QStringLiteral("c5555555555555555555555555555555");
@@ -639,7 +632,7 @@ int MwCapeCacheChecks() {
 
     // ---- P6 后台档案的当前披风不在列表里：令牌有效时重取一次列表 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 200;
         const QString uuid = QStringLiteral("c6666666666666666666666666666666");
@@ -686,7 +679,7 @@ int MwCapeCacheChecks() {
 
     // ---- P7 后台档案说没穿披风：列表全部标为未选中 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 200;
         const QString uuid = QStringLiteral("c7777777777777777777777777777777");
@@ -723,7 +716,7 @@ int MwCapeCacheChecks() {
 
     // ---- P8 刚在启动器里换过披风：后台返回旧地址不能把选择改回去 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 200;
         const QString uuid = QStringLiteral("c8888888888888888888888888888888");
@@ -797,7 +790,7 @@ int MwCapeCacheChecks() {
 
     // ---- P9 档案没变但披风贴图没画上：下次同一份档案回来要重新取贴图 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         fixture.textureFailuresLeft = 1;
@@ -846,7 +839,7 @@ int MwCapeCacheChecks() {
 
     // ---- P10 构造函数返回时没有读缓存、没有发请求；首帧之后才加载 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         const QString uuid = QStringLiteral("caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -890,7 +883,7 @@ int MwCapeCacheChecks() {
 
     // ---- P11 启动时令牌有效且没有披风列表缓存：窗口出来后后台取一次 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         const QString uuid = QStringLiteral("cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
@@ -920,7 +913,7 @@ int MwCapeCacheChecks() {
 
     // ---- P12 登录拿到的披风列表直接落盘，不需要再发一笔请求 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         fixture.tokenStatus = 200;
@@ -979,7 +972,7 @@ int MwCapeCacheChecks() {
 
     // ---- P13 换账号 / 登出后晚回来的列表不能把上一个人的披风画上去 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         fixture.holdMinecraftProfile = true;
@@ -1020,7 +1013,7 @@ int MwCapeCacheChecks() {
                   .arg(viewer != nullptr && !viewer->cape().isNull()));
     }
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         fixture.holdMinecraftProfile = true;
@@ -1060,7 +1053,7 @@ int MwCapeCacheChecks() {
 
     // ---- P14 删除账号时把披风列表缓存文件一起删掉 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         const QString uuid = QStringLiteral("cfffffffffffffffffffffffffffffff");
@@ -1083,7 +1076,7 @@ int MwCapeCacheChecks() {
 
     // ---- P15 直接进 HUD：HUD 先出来，之后也把缓存里的皮肤加载上 ----
     {
-        clearAccountState();
+        resetAccountFixture();
         fixture.resetCounts();
         fixture.sessionProfileStatus = 404;
         const QString uuid = QStringLiteral("d1111111111111111111111111111111");
@@ -1119,7 +1112,7 @@ int MwCapeCacheChecks() {
               viewer != nullptr ? viewer->skin().pixelColor(0, 0).name() : QString());
     }
 
-    clearAccountState();
+    resetAccountFixture();
     SkinApi::setBaseUrlOverride(QString());
     PlayerSkinStore::setEndpointOverrides({}, {});
     AuthManager::setEndpointOverridesForTest({});
