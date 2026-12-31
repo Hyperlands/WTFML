@@ -56,6 +56,22 @@ int UiLaunchCardChecks(QApplication &app) {
     check(card != nullptr && !ui.launchCardShown() && shownAt("homeCurrentLaunch") && !shownAt("homeLaunchCard"),
           "LC1 平常：启动区是「启动游戏」+ 设置，没有卡片", QString::number(idleHeight));
 
+    // 主页压在风景上的几颗入口平时无底，悬停底是同一个色：拿纯色底抓，取边上没有图标和字的一格。
+    const auto hoverFill = [&](QWidget *w, bool hover) {
+        if (w == nullptr) return QColor();
+        w->setAttribute(Qt::WA_UnderMouse, hover);
+        const QColor got = captureWidgetOn(w, Qt::transparent).pixelColor(w->width() / 2, 3);
+        w->setAttribute(Qt::WA_UnderMouse, false);
+        return got;
+    };
+    const QColor accountHover = hoverFill(ui.getAccountSkinButton(), true);
+    check(hoverFill(find("homeCurrentEdit"), false).alpha() == 0 && hoverFill(find("homeCurrentEdit"), true) == accountHover
+              && accountHover.alpha() > 0,
+          "LC1b 实例设置：平时无底，悬停底和头像同一个色",
+          QStringLiteral("%1 / %2").arg(hoverFill(find("homeCurrentEdit"), true).name(QColor::HexArgb), accountHover.name(QColor::HexArgb)));
+    check(hoverFill(window.findChild<QWidget *>(MainWindowUI::homeCurrentPickerName()), true) == accountHover,
+          "LC1c 当前实例：悬停底和头像同一个色");
+
     // ---------- 加载中：补全文件 ----------
     MainWindowUI::LaunchCard running;
     running.phase = MainWindowUI::LaunchCard::Phase::Running;
@@ -84,6 +100,8 @@ int UiLaunchCardChecks(QApplication &app) {
     check(pillButton != nullptr && pillButton->text() == QStringLiteral("取消") && pill->isVisibleTo(&window)
               && pill->size() == QSize(84, 36) && row != nullptr && pill->geometry().bottom() == row->rect().bottom(),
           "LC6 加载中：右边「取消」胶囊 84×36，底边贴行底", rectText(pillRunning));
+    check(hoverFill(pill, false).alpha() == 0 && hoverFill(pill, true) == accountHover,
+          "LC6b 「取消」：平时无底，悬停底和头像同一个色", hoverFill(pill, true).name(QColor::HexArgb));
     auto *bar = window.findChild<TaskProgressBar *>(QStringLiteral("homeLaunchBar"));
     check(bar != nullptr && bar->maximum() == 1000 && bar->value() == 312 * 1000 / 1024, "LC7 加载中：进度条按件数走",
           bar != nullptr ? QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()) : QString());

@@ -1619,7 +1619,7 @@ public:
     static QString skinHintLabelName() { return QStringLiteral("skinHintLabel"); }
     /// 账号入口：主页右上那颗圆头像（名字和账号类型在悬停提示里），点开账号弹层。
     static QString accountSkinButtonName() { return QStringLiteral("accountSkinButton"); }
-    /// 账号头像那层 heroVeil 淡底的浓度（没登录时的占位头像、悬停时头像外圈）。按主题定：占位头像上的
+    /// 账号头像那层 heroVeil 淡底的浓度（没登录时的占位头像；主页各入口的悬停底也取它，见 heroHoverFill()）。按主题定：占位头像上的
     /// 人形线条（heroInk）在中间调的花背景上也要有 4.5:1 —— 暗色主题按灰 160 的亮块、浅色主题按灰 96
     /// 的暗块算，分别要 0.34 / 0.28，各留一点余量（ui_check 主题那一节按这个式子量）。
     static constexpr double homeAccountVeilAlpha(bool dark) { return dark ? 0.36 : 0.30; }

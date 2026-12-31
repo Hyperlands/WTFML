@@ -123,8 +123,18 @@ public:
     }
 };
 
-/// 启动区里「当前实例 · 名字 · 元信息」那一块（设计稿 .inst）：平时无底，悬停 / 弹层开着时铺一层
-/// 场景暗角的雾底（圆角 14），点开实例切换弹层。是 QAbstractButton 不是 QPushButton：后者的
+/// 主页压在风景上的入口（账号头像、「当前实例」、实例设置、启动卡片的「取消 / 关闭」）悬停和按下时铺的底：
+/// 平时都无底，浓度只有这一处。没有场景时用中性淡底。
+QColor heroHoverFill(bool down) {
+    const Theme::Tokens t = Theme::tokens();
+    if (!Glass::sceneShown()) return t.hover;
+    QColor fill = t.heroVeil;
+    fill.setAlphaF(float(MainWindowUI::homeAccountVeilAlpha(Theme::isDark()) + (down ? 0.12 : 0.0)));
+    return fill;
+}
+
+/// 启动区里「当前实例 · 名字 · 元信息」那一块（设计稿 .inst）：平时无底，悬停 / 弹层开着时铺
+/// `heroHoverFill()`（圆角 14），点开实例切换弹层。是 QAbstractButton 不是 QPushButton：后者的
 /// sizeHint 只算自己的字，不看里面那套布局，名字一长就被压窄。
 class HomeInstBlock final : public QAbstractButton {
 public:
@@ -139,15 +149,12 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const Theme::Tokens t = Theme::tokens();
         // 弹层开着时保持那层底（设计稿 .inst.is-open），弹层那边写 wtfmlOpen 属性。
         const bool hot = property("wtfmlOpen").toBool() || isDown() || underMouse();
         const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         if (hot) {
-            QColor fill = Glass::sceneShown() ? t.heroVeil : t.hover;
-            if (Glass::sceneShown()) fill.setAlphaF(isDown() ? 0.56 : 0.46);
             p.setPen(Qt::NoPen);
-            p.setBrush(fill);
+            p.setBrush(heroHoverFill(isDown()));
             p.drawRoundedRect(box, 14, 14);
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
@@ -341,13 +348,14 @@ private:
     QString m_name;
 };
 
-/// 主页压在风景上的那几颗"玻璃"按钮：启动区的切换 / 设置、实例带上的卡片和那颗
-/// 悬停才出来的播放钮。底色是场景暗角色（heroVeil）按设计稿的浓度叠上去，不描边（只有快速启动
-/// 空槽描虚线）；没有场景时退回中性淡底。
+/// 主页压在风景上的那几颗按钮：启动区的实例设置、启动卡片的「取消 / 关闭」、实例带上的卡片和那颗
+/// 悬停才出来的播放钮。实例设置和「取消 / 关闭」平时无底，悬停 / 按下才铺 `heroHoverFill()`；实例带
+/// 卡片的底是场景暗角色（heroVeil）按设计稿的浓度叠上去，不描边（只有快速启动空槽描虚线），
+/// 没有场景时退回中性淡底。
 /// 颜色在绘制时现取，换主题不必重挂样式表；尺寸仍归 QSS（min-height / max-height）。
 class HeroButton final : public QPushButton {
 public:
-    /// Capsule：启动卡片右边那颗「取消 / 关闭」——圆头、淡底浓度同 Square（0.40），中间写字。
+    /// Square：实例设置（齿轮）；Capsule：启动卡片右边那颗「取消 / 关闭」——圆头，中间写字。
     enum class Shape { Pill, Square, Tile, Play, Capsule };
     HeroButton(Shape shape, QWidget *parent) : QPushButton(parent), m_shape(shape) {
         setAttribute(Qt::WA_Hover, true);
@@ -387,10 +395,14 @@ protected:
             p.setPen(Qt::NoPen);
             p.setBrush(isDown() ? t.primaryPressed : underMouse() ? t.primaryHover : t.primary);
             p.drawEllipse(box);
+        } else if (m_shape == Shape::Square || m_shape == Shape::Capsule) {
+            if (hot) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(heroHoverFill(isDown()));
+                p.drawRoundedRect(box, radius, radius);
+            }
         } else {
-            qreal alpha = m_shape == Shape::Pill                                    ? 0.30
-                          : m_shape == Shape::Square || m_shape == Shape::Capsule ? 0.40
-                                                                                  : 0.0;
+            qreal alpha = m_shape == Shape::Pill ? 0.30 : 0.0;
             if (m_shape == Shape::Tile && (hot || hasFocus())) alpha = 0.42;
             if (hot) alpha += isDown() ? 0.18 : 0.10;
             if (alpha > 0 || m_dashed) {
@@ -681,16 +693,10 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const Theme::Tokens t = Theme::tokens();
         const QRectF box(rect());
         if (property("wtfmlOpen").toBool() || isDown() || underMouse()) {
-            QColor fill = t.hover;
-            if (Glass::sceneShown()) {
-                fill = t.heroVeil;
-                fill.setAlphaF(qMin(1.0, MainWindowUI::homeAccountVeilAlpha(Theme::isDark()) + (isDown() ? 0.12 : 0.0)));
-            }
             p.setPen(Qt::NoPen);
-            p.setBrush(fill);
+            p.setBrush(heroHoverFill(isDown()));
             p.drawEllipse(box);
         }
         if (hasFocus() && property("wtfmlKeyboardFocus").toBool()) {
