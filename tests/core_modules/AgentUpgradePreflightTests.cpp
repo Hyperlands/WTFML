@@ -514,4 +514,63 @@ void runAgentUpgradePreflightTests() {
         check(!sawMissingDependency,
               "平台结果：排在前面依赖后排模组（Alpha -> fabric-api）不误报缺前置");
     }
+
+    // ---------- 精确前置锁：被锁的那一行写明锁到哪一版、谁锁的 ----------
+    {
+        QTemporaryDir temp;
+        check(temp.isValid(), "升级预检：精确前置锁测试临时目录可建");
+        if (!temp.isValid()) return;
+        const QString mods = temp.filePath(QStringLiteral("mods"));
+        const QByteArray parentBytes = QByteArrayLiteral("parent-jar-bytes");
+        writeFile(mods + QStringLiteral("/parent.jar"), parentBytes);
+
+        AgentUpgradePreflight::Request request;
+        request.modsDir = mods;
+        request.gameVersion = QStringLiteral("26.2");
+        request.loader = QStringLiteral("fabric");
+        AgentUpgradePreflight::Platform platform;
+        platform.lookupModrinth = [&](const QStringList &sha1s, QString *problem) {
+            if (problem != nullptr) problem->clear();
+            QList<AgentModCompat::PlatformEntry> entries;
+            if (sha1s.contains(sha1Of(parentBytes))) {
+                entries.append(platformHit(sha1Of(parentBytes), QStringLiteral("proj-parent")));
+            }
+            return entries;
+        };
+        platform.versions = [&](const QString &projectId, const QString &) {
+            AgentUpgradePreflight::VersionAnswer answer;
+            if (projectId == QStringLiteral("proj-parent")) {
+                ResourceCatalog::Dependency pin = requiredDependency(QStringLiteral("proj-sodium"));
+                pin.versionId = QStringLiteral("sodium-092");
+                answer.versions = {release(QStringLiteral("parent-262"), QStringLiteral("2.0.0"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric"), {pin})};
+            } else if (projectId == QStringLiteral("proj-sodium")) {
+                // 新的在前：计划按锁改选旧的那一版。
+                answer.versions = {release(QStringLiteral("sodium-094"), QStringLiteral("0.9.4"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric")),
+                                   release(QStringLiteral("sodium-092"), QStringLiteral("0.9.2"),
+                                           QStringLiteral("26.2"), QStringLiteral("fabric"))};
+            }
+            return answer;
+        };
+        const AgentUpgradePreflight::Result result = AgentUpgradePreflight::run(request, platform);
+        const QJsonObject data = result.data;
+        check(result.problem.isEmpty() && data.value(QStringLiteral("solvable")).toBool(),
+              "升级预检：精确前置锁那一趟可解", data.value(QStringLiteral("summary")).toString());
+        const QJsonObject sodium = findRow(data.value(QStringLiteral("dependencies")).toArray(),
+                                           QStringLiteral("proj-sodium"));
+        check(sodium.value(QStringLiteral("versionId")).toString() == QStringLiteral("sodium-092") &&
+                  sodium.value(QStringLiteral("pinnedVersionId")).toString() ==
+                      QStringLiteral("sodium-092") &&
+                  sodium.value(QStringLiteral("pinnedBy")).toArray().size() == 1 &&
+                  sodium.value(QStringLiteral("pinnedBy")).toArray().first().toString().contains(
+                      QStringLiteral("proj-parent")),
+              "升级预检：被精确前置锁改选的那一行写明锁到哪一版、谁锁的",
+              QString::fromUtf8(QJsonDocument(sodium).toJson(QJsonDocument::Compact)));
+        bool sawPinNote = false;
+        for (const QJsonValue &note : data.value(QStringLiteral("notes")).toArray()) {
+            if (note.toString().contains(QStringLiteral("proj-parent"))) sawPinNote = true;
+        }
+        check(sawPinNote, "升级预检：精确前置锁在 notes 里点名到锁的来源");
+    }
 }
