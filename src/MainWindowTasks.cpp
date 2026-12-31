@@ -27,6 +27,7 @@
 
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\InstanceFilesPage.hpp"
+#include "..\ui\OverlayHost.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/BackupController.hpp"
@@ -235,6 +236,39 @@ QList<TaskCenter::Item> MainWindow::taskCenterItems() {
 void MainWindow::openTaskDetailPage(const QString &key) {
     // 兼容入口：面板的 rowActivated 和验证工程按这个名字调用。
     m_taskDetail->open(key);
+}
+
+void MainWindow::goToAgentFromTask(const QString &key) {
+    if (m_ui->getTabWidget() == nullptr) {
+        return;
+    }
+    // 这一项是智能体发起的、那条会话还在 ⇒ 回到那条会话（和详情页「查看会话」同一条路）；
+    // 不是就只切到智能体页 —— `openTaskSession()` 自己会弹「会话不存在」，不能对每一项都问。
+    bool parsed = false;
+    const Tasks::TaskId id = key.toULongLong(&parsed);
+    if (parsed && m_agentController != nullptr
+        && m_activityCenter->tasks()->snapshot(id).capabilities.canOpenAgentSession) {
+        m_agentController->openTaskSession(id);
+    }
+    // 先把任务中心那一层收掉再切页：和「查看会话」那一颗同一套（见 setupConnections 里那一段）。
+    if (OverlayHost *overlay = m_ui->overlay()) {
+        overlay->dismiss();
+    }
+    m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+}
+
+void MainWindow::confirmClearFinishedTasks() {
+    // 清理只删记录、不动已下载的文件，但删掉的记录找不回来：先问一句。
+    // 标题用那颗按钮自己的字（`MainWindowUI::taskCenterPanelClearText()`），不另起一句。
+    // 默认那颗是「取消」（误按回车不该把事办了），「清理」那一颗染危险色。
+    const int choice = InlineMessage::ask(
+        m_ui->overlay(), MessageKind::Question, MainWindowUI::taskCenterPanelClearText(),
+        tr("是否清理已结束的失败记录？"),
+        QStringList{tr("取消"), tr("清理")}, 0, 1);
+    if (choice != 1) {
+        return;
+    }
+    m_activityCenter->clearFinished();
 }
 
 void MainWindow::onTaskDetailAction(const QString &key, TaskDetailPage::Action action) {

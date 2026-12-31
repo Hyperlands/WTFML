@@ -61,6 +61,13 @@ ActivityCenterController::ActivityCenterController(QObject *parent)
 void ActivityCenterController::loadHistory() {
     m_transferSpeeds.clear();
     m_tasks.loadHistory();
+    // 盘上那份历史不带能力位（见 `TaskHistory.hpp`）：按种类补回**不依赖这一次会话**的那几样
+    // （打开日志 / 打开目标位置 / 崩溃报告那两样），重启之后一项失败的任务在任务中心右栏
+    // 才仍然有那几颗操作和「更多…」。只补哪几位由 `TaskManager::restoreHistoryCapabilities()`
+    // 定 —— 重试 / 继续 / 取消那几样只在这一次会话里成立，照旧不补。
+    for (const Tasks::TaskSnapshot &task : m_tasks.all()) {
+        m_tasks.restoreHistoryCapabilities(task.id, defaultCapabilities(task.kind));
+    }
     // 红点是**这一趟会话里**还没看过的失败，不跨重启。旧失败照样以落盘的
     // `attentionAcknowledged` 留在任务中心「需要处理」里，但再把它塞回
     // `m_unreadFailures` 会让底栏重新选中一件早已结束的任务、进度环空转，也等于

@@ -137,6 +137,20 @@ int TaskManager::loadHistory() {
     return m_tasks.size();
 }
 
+bool TaskManager::restoreHistoryCapabilities(TaskId id, const TaskCapabilities &capabilities) {
+    TaskSnapshot *task = find(id);
+    if (task == nullptr) {
+        return false;
+    }
+    // 只补不依赖这一次会话的那四样；其余几位（重试 / 继续 / 取消 / 暂停 / 会话）照旧是默认的
+    // false —— 判据和理由见头文件那一段。
+    task->capabilities.canOpenLog = capabilities.canOpenLog;
+    task->capabilities.canOpenTarget = capabilities.canOpenTarget;
+    task->capabilities.canExportReport = capabilities.canExportReport;
+    task->capabilities.canOpenCrashDir = capabilities.canOpenCrashDir;
+    return true;
+}
+
 bool TaskManager::saveHistory() const {
     // 已完成的按上限截断：**留最近的**（列表已经按时间排过，这里自己数一遍，不依赖顺序）。
     // 子任务**不落盘**：盘上那一份是"用户意图"的账（父任务），子任务只是这一趟里的几步。

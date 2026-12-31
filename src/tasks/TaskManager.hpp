@@ -60,6 +60,15 @@ public:
     /// （读回来的没跑完的都成了 `Interrupted`）。回读到了几条。
     int loadHistory();
 
+    /// 给读盘回来的那一行补上「按种类该有的、不依赖这一次会话」的能力位（打开日志 /
+    /// 打开目标位置 / 崩溃报告那两样）。
+    ///
+    /// 盘上那份历史不带能力位（见 `TaskHistory.hpp`）：不补的话重启之后一项失败的任务在
+    /// 任务中心右栏一颗操作都没有。重试 / 继续 / 取消 / 暂停 / 会话那几样只在这一次会话里
+    /// 成立，照旧不补（补了就是一颗点了没反应、或者会做错事的按钮）。
+    /// 不发信号、不落盘：调用方是 `loadHistory()` 之后的那一趟。
+    bool restoreHistoryCapabilities(TaskId id, const TaskCapabilities &capabilities);
+
     /// 把账本写回去（已完成的按 `finishedHistoryLimit()` 截断）。
     bool saveHistory() const;
 

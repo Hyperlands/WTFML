@@ -1674,6 +1674,8 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
             button->setObjectName(MainWindowUI::taskDetailCancelName());
         } else if (action == TaskCenter::RowAction::Retry) {
             button->setObjectName(MainWindowUI::taskDetailRetryName());
+        } else if (action == TaskCenter::RowAction::GoToAgent) {
+            button->setObjectName(QStringLiteral("taskCenterDetailGoToAgent"));
         } else {
             button->setObjectName(QStringLiteral("taskCenterDetailAction_%1").arg(int(action)));
         }
@@ -1703,6 +1705,16 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
     offer(item.capabilities.openTarget, QCoreApplication::translate("TaskCenterPanel", "打开目标位置"), TaskCenter::RowAction::OpenTarget, false);
     offer(item.capabilities.openLog, QCoreApplication::translate("TaskCenterPanel", "打开日志"), TaskCenter::RowAction::OpenLog, false);
     offer(item.capabilities.openCrashDir, QCoreApplication::translate("TaskCenterPanel", "打开崩溃报告目录"), TaskCenter::RowAction::OpenCrashDir, false);
+    // 「转到智能体」：失败的任务恒定收在「更多…」里（不占那一排的位置），所以这颗按钮
+    // 不看能力位 —— 盘上读回来的历史不带能力位（见 `src/tasks/TaskHistory.hpp`），只看
+    // 能力位的话关掉启动器再开它就没了。
+    QList<QPushButton *> menuOnly;
+    if (item.state == TaskCenter::State::Failed) {
+        QPushButton *button = makeAction(QCoreApplication::translate("TaskCenterPanel", "转到智能体"),
+                                         TaskCenter::RowAction::GoToAgent);
+        secondaries.append(button);
+        menuOnly.append(button);
+    }
     if (primary == nullptr && secondaries.isEmpty()) {
         delete actionsBar;
         return;
@@ -1712,7 +1724,7 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
     actions->addStretch(1);
     // 能摆多宽：窄屏整页那一档 = 这一页的宽，宽屏 = 右栏的宽（都扣掉边距和滚动条那一溜）。
     const int budget = qMin(720, (m_compact ? width() - 2 * kPanelPadding : m_detailPane->minimumWidth()) - 16);
-    m_detailActions->arrange(primary, secondaries, 2, budget);
+    m_detailActions->arrange(primary, secondaries, 2, budget, 8, menuOnly);
     auto *hairline = new QFrame(m_detailFooter);
     hairline->setObjectName(QStringLiteral("taskCenterDetailHairline"));
     hairline->setFixedHeight(1);

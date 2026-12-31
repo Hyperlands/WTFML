@@ -115,6 +115,16 @@ int MwActivitySelectionCheck() {
             expect(seenOnly.collapsedSummary(QDateTime::currentDateTime(), 10 * 60 * 1000).attentionCount == 2 &&
                        !seenOnly.collapsedSummary(QDateTime::currentDateTime(), 10 * 60 * 1000).hasFailure,
                    "restart leaves attention count intact without reviving the old red dot");
+            // 盘上那份历史不带能力位：重启之后按种类补回**不依赖这一次会话**的那几样
+            // （见 `ActivityCenterController::loadHistory()`），否则失败的任务在任务中心右栏
+            // 一颗操作都没有；重试 / 继续 / 取消那几样只在这一次会话里成立，照旧不补。
+            const auto restarted = seenOnly.item(seenOnly.tasks()->snapshot(failed), false, false, false);
+            expect(restarted.capabilities.openLog && restarted.capabilities.openTarget &&
+                       restarted.capabilities.openCrashDir,
+                   "restart restores the session-independent actions of a failed task (open log / target / crash folder)");
+            expect(!restarted.capabilities.retry && !restarted.capabilities.recover &&
+                       !restarted.capabilities.cancel && !restarted.capabilities.openAgentSession,
+                   "restart does not restore retry / recover / cancel / agent session");
         }
         activity.markAllViewed();
         expect(!activity.item(activity.tasks()->snapshot(failed), false, false, false).attentionAcknowledged,

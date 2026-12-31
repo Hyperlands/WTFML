@@ -353,6 +353,19 @@ int MwTaskSummaryChecks(MainWindow &window) {
                 check(clearBtn != nullptr,
                       "AB4 有已完成的那件 ⇒ 面板标题行里有那颗「清除已完成」");
                 if (clearBtn != nullptr) {
+                    // 点「清除已结束记录」先弹一句确认：点「取消」什么都不清，再点一次点「清理」才清。
+                    auto *abActivity = window.findChild<ActivityCenterController *>();
+                    Tasks::TaskManager *abLedger = abActivity != nullptr ? abActivity->tasks() : nullptr;
+                    const int abFinishedBefore = abLedger != nullptr ? abLedger->finished().size() : -1;
+                    answerNextPrompt(0);
+                    clearBtn->click();
+                    QApplication::processEvents();
+                    check(g_modalTitle == QStringLiteral("清除已结束记录") &&
+                              g_modalText == QStringLiteral("是否清理已结束的失败记录？") &&
+                              abLedger != nullptr && abLedger->finished().size() == abFinishedBefore,
+                          "AB4 点「清除已结束记录」先问「是否清理已结束的失败记录？」，点「取消」一条都不清",
+                          g_modalTitle + QStringLiteral(" / ") + g_modalText);
+                    answerNextPrompt(1);
                     clearBtn->click();
                     QApplication::processEvents();
                 }
