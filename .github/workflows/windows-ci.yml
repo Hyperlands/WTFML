@@ -75,8 +75,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/discord_post.py check @(Get-ChildItem .github/discord/*.md | ForEach-Object FullName)
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # 自动更新文件的生成、还原与签名自检，包版本与 update-manifest.yml 一致
-          python -m pip install --disable-pip-version-check "bsdiff4==1.2.4" "cryptography==45.0.7"
+          # 自动更新文件的生成、还原与签名自检，依赖锁在 tools/make_update-requirements.txt
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary :all: -r tools/make_update-requirements.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/make_update.py selftest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

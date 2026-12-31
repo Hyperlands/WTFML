@@ -59,11 +59,14 @@ jobs:
           gh release download $env:TAG --pattern $exe --pattern $zip --dir $dir
           if ($LASTEXITCODE -ne 0) { Write-Error "下载 $env:TAG 的 exe 和 zip 失败"; exit 1 }
 
-          # 此前最多 5 个带 exe 的正式版
+          # 版本号比本次标签小、带 exe 的正式版，取最近的 5 个
+          $current = [version]($env:TAG -replace '^v', '')
           $releases = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json)
           if ($LASTEXITCODE -ne 0) { Write-Error '取发布列表失败'; exit 1 }
           $olds = @($releases | Where-Object {
               -not $_.draft -and -not $_.prerelease -and $_.tag_name -ne $env:TAG -and
+              $_.tag_name -match '^v\d+(\.\d+)*$' -and
+              [version]($_.tag_name -replace '^v', '') -lt $current -and
               ($_.assets.name -contains "WTFMinecraftLauncher-$($_.tag_name).exe")
             } | Sort-Object { [datetime]$_.published_at } -Descending | Select-Object -First 5)
           $lines = @()
@@ -81,7 +84,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m pip install --disable-pip-version-check "bsdiff4==1.2.4" "cryptography==45.0.7"
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary :all: -r tools/make_update-requirements.txt
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Make update files

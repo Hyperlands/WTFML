@@ -128,11 +128,27 @@ def lzms_decompress(data: bytes, size: int | None = None) -> bytes:
 
 # ---------------------------------------------------------------- 补丁
 
+def _decode_offt(raw: bytes, pos: int) -> int:
+    """bsdiff 的 off_t 写法：前 7 字节小端存绝对值，最高字节的最高位是符号。"""
+    magnitude = int.from_bytes(bytes(raw[pos:pos + 7]) + bytes([raw[pos + 7] & 0x7F]), 'little')
+    return -magnitude if raw[pos + 7] & 0x80 else magnitude
+
+
 def build_patch(old: bytes, new: bytes) -> bytes:
     """bsdiff 原始数据按头 + 控制块 + diff + extra 排好，再整体 LZMS 压缩。"""
     import bsdiff4.core
 
-    controls, diff, extra = bsdiff4.core.diff(old, new)
+    raw_controls, diff, extra = bsdiff4.core.diff(old, new)
+    # bsdiff4 1.3 起把控制块返回成打包好的三元组字节（符号位在最高字节，和 bsdiff 原版一致）；
+    # 1.2 返回 (diff 长度, extra 长度, 位移) 的元组列表。写入补丁时统一成小端补码 i64。
+    if isinstance(raw_controls, (bytes, bytearray, memoryview)):
+        if len(raw_controls) % CONTROL.size:
+            raise UpdateError('bsdiff 控制块长度不对')
+        raw = bytes(raw_controls)
+        controls = [(_decode_offt(raw, pos), _decode_offt(raw, pos + 8), _decode_offt(raw, pos + 16))
+                    for pos in range(0, len(raw), CONTROL.size)]
+    else:
+        controls = raw_controls
     blob = [HEADER.pack(MAGIC, len(new), len(controls), len(diff), len(extra))]
     for d_len, e_len, seek in controls:
         blob.append(CONTROL.pack(int(d_len), int(e_len), int(seek)))
@@ -372,8 +388,11 @@ def cmd_build(args) -> int:
             raise UpdateError(f'找不到文件：{path}')
 
     # 先查私钥和内置公钥是不是一对，再花时间做补丁
+    public_hex = args.public_key.strip() if args.public_key else PUBLIC_KEY
+    if args.public_key:
+        print('注意：用了外部传入的公钥，只供本机测试')
     key_pem = load_key(args.key_file)
-    sign_bytes(b'', key_pem)
+    sign_bytes(b'', key_pem, public_hex)
 
     olds = []
     for item in args.old:
@@ -448,12 +467,12 @@ def cmd_build(args) -> int:
     check_manifest(manifest)
     raw = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     (out_dir / 'update.json').write_bytes(raw)
-    signature = sign_bytes(raw, key_pem)
+    signature = sign_bytes(raw, key_pem, public_hex)
     (out_dir / 'update.json.sig').write_bytes((signature + '\n').encode('ascii'))
-    # 用内置公钥验一遍写出来的文件，防止 Secret 和程序里的公钥不是一对
+    # 用（内置或测试）公钥验一遍写出来的文件，防止 Secret 和程序里的公钥不是一对
     verify_bytes((out_dir / 'update.json').read_bytes(),
-                 (out_dir / 'update.json.sig').read_text('ascii'), PUBLIC_KEY)
-    print(f'update.json（{len(raw)} 字节）与 update.json.sig 已写出并用内置公钥验过')
+                 (out_dir / 'update.json.sig').read_text('ascii'), public_hex)
+    print(f'update.json（{len(raw)} 字节）与 update.json.sig 已写出并验签通过')
     print(f'产物目录：{out_dir.resolve()}')
     return 0
 
@@ -498,15 +517,15 @@ def cmd_selftest() -> None:
         '空补丁': b'',
         '不是压缩数据': b'WTFMPD01-not-compressed' * 4,
         '截断': good[:max(len(good) // 2, 1)],
-        '翻转字节': good[:len(good) // 2] + bytes([good[len(good) // 2] ^ 0xFF]) + good[len(good) // 2 + 1:],
     }
     for name, blob in bad_cases.items():
         try:
-            apply_patch(blob, b'old data ' * 100)
+            restored = apply_patch(blob, b'old data ' * 100)
         except UpdateError:
             pass
         else:
-            raise AssertionError(f'坏补丁没被拦住：{name}')
+            # 压缩流里翻一个字节不一定解不开；解开了也绝不能还原出正确结果。
+            assert restored != b'new data ' * 110, f'坏补丁还原出了正确结果：{name}'
 
     def make_raw(magic: bytes, new_size: int, count: int, controls: list[tuple[int, int, int]],
                  diff: bytes, extra: bytes) -> bytes:
@@ -673,7 +692,7 @@ def cmd_selftest() -> None:
 
         def make_args(**over):
             base = dict(tag='v0.9.9', exe=str(exe), zip=str(zip_path), old=[f'v0.9.8={old_exe}'],
-                        out=str(out), key_file=str(key_path))
+                        out=str(out), key_file=str(key_path), public_key=None)
             base.update(over)
             return argparse.Namespace(**base)
 
@@ -745,6 +764,8 @@ def main(argv: list[str] | None = None) -> int:
                        help='旧版本 exe，可重复；给多余的只留最新的 5 个')
     build.add_argument('--out', required=True, help='产物目录')
     build.add_argument('--key-file', help='私钥 PEM 路径，不给就读 UPDATE_SIGNING_KEY')
+    build.add_argument('--public-key', metavar='HEX',
+                       help='仅供测试：用这串 X||Y 十六进制公钥做检查，不给就用内置公钥')
     sub.add_parser('selftest', help='自检：还原、签名、坏输入')
     args = parser.parse_args(argv)
     try:
