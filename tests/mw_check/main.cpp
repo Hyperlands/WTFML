@@ -378,6 +378,7 @@ int main(int argc, char *argv[]) {
         runShutdownTests();
         return g_fail == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("launcher-update-check"))) { runLauncherUpdateTests(); return g_fail == 0 ? 0 : 1; }
     if (app.arguments().contains(QStringLiteral("update-center-check"))) { runUpdateCenterActionTests(); return g_fail == 0 ? 0 : 1; }
     if (app.arguments().contains(QStringLiteral("instance-start-actions-check"))) {
         runInstanceStartActionsTests();
@@ -3641,6 +3642,9 @@ int main(int argc, char *argv[]) {
     // 量的是**关窗那一刻**：后台那几趟活、那几个子进程、还在飞的网络请求各自怎么收场。
     header("T43. 关窗收尾：worker 线程 / 子进程 / 还在飞的下载（离线）");
     runShutdownTests();
+
+    header("T43U. 启动器自动更新与主窗口的接线：检查走哪条路、立即重启与日志窗（离线）");
+    runLauncherUpdateTests();
 
     // 这一节不造 MainWindow、也不碰数据根目录：只立一张 QTreeWidget，量的是
     // "藏起来选完再显示时滚动条会怎么动"和 restoreTreeScroll() 那一下（见 Support.hpp）。

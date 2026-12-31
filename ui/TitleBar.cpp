@@ -21,6 +21,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
+#include <QtMath>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
 
@@ -52,6 +53,13 @@ constexpr int kLogoSize = 26;  // 手写 W 横向撑满这一格（字形本身�
 constexpr int kCaptionHeight = 40;
 constexpr int kWindowButtonWidth = 46;
 constexpr int kWindowButtonsRightMargin = 0;
+/// 主页「新版本」提示：左右内边距、图标、图标与字的间距、字号、出现时淡入多久。
+constexpr int kHintPaddingX = 14;
+constexpr int kHintIconSize = 16;
+constexpr int kHintIconGap = 6;
+constexpr int kHintFontPixels = 13;
+constexpr int kHintRevealMs = 250;
+constexpr double kHintContrast = 4.5;  // 它是文字；窗口按钮是图形，保 3
 constexpr int kRadius = 10;
 constexpr int kHoverAnimationMs = 120;
 constexpr qreal kNavDotSize = 7;
@@ -149,14 +157,14 @@ const QPainterPath &brandMarkPath() {
 using BrandMark::ensureGraphicContrast;
 using BrandMark::worstContrast;
 
-/// 窗口按钮的墨：在 @p under（这颗按钮底下此刻实测的两端）上不够 3:1 时，往这一套主题里
+/// 窗口按钮的墨：在 @p under（这颗按钮底下此刻实测的两端）上不够 @p target 时，往这一套主题里
 /// heroInk / heroVeil（一深一浅）中对比度更高的那头小步挪，刚够就停（和品牌标同一个逼近）。
 /// 默认风景本来就够，原样返回。
-QColor legibleCaptionInk(const QColor &ink, const QList<QColor> &under) {
+QColor legibleCaptionInk(const QColor &ink, const QList<QColor> &under, double target = 3.0) {
     const Theme::Tokens t = Theme::tokens();
-    if (worstContrast(ink, under) >= 3.0) return ink;
+    if (worstContrast(ink, under) >= target) return ink;
     const bool light = worstContrast(t.heroInk, under) >= worstContrast(t.heroVeil, under);
-    return ensureGraphicContrast(ink, light ? t.heroInk : t.heroVeil, under);
+    return ensureGraphicContrast(ink, light ? t.heroInk : t.heroVeil, under, target);
 }
 
 }  // namespace
@@ -280,7 +288,18 @@ void TitleBarButton::setWriteProgress(qreal progress) {
     update();
 }
 
+void TitleBarButton::setContentOpacity(qreal opacity) {
+    if (m_contentOpacity == opacity) return;
+    m_contentOpacity = opacity;
+    update();
+}
+
 bool TitleBarButton::event(QEvent *event) {
+    if (event->type() == QEvent::Hide) {  // 藏起来之前鼠标还压着：下次露面不带着悬停底
+        m_hoverAnimation->stop();
+        m_hovered = false;
+        m_hoverProgress = 0.0;
+    }
     // 焦点是窗口激活时自动落上来的：头一下 Tab / Shift+Tab 就地亮出焦点框（留在 W），不跳过它去下一个。
     if (event->type() == QEvent::KeyPress && hasFocus() && !m_keyboardFocus) {
         const int key = static_cast<QKeyEvent *>(event)->key();
@@ -400,7 +419,7 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
         }
         return;
     }
-    if (!isEnabled()) p.setOpacity(0.6);
+    p.setOpacity(isEnabled() ? m_contentOpacity : 0.6);
     // 当前那颗的底由轨自己画（会滑），这里只画悬停 / 按下那层中性灰。
     QColor base = blendedColor(m_baseColor, m_current ? QColor(Qt::transparent) : m_hoverColor, m_hoverProgress);
     if (isDown() && !m_current && m_pressColor.isValid()) base = m_pressColor;
@@ -418,7 +437,8 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
             shape.lineTo(r.bottomLeft());
             shape.closeSubpath();
             p.drawPath(shape);
-        } else if (m_glyph == Glyph::Minimize || m_glyph == Glyph::Maximize || m_glyph == Glyph::Hud) {
+        } else if (m_glyph == Glyph::Minimize || m_glyph == Glyph::Maximize || m_glyph == Glyph::Hud ||
+                   m_glyph == Glyph::UpdateHint) {
             p.drawRect(rect());
         } else {
             p.drawRoundedRect(QRectF(rect()), kRadius, kRadius);
@@ -431,6 +451,13 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
             const QList<QColor> under = backdrop->colorsUnder(this);
             rest = legibleCaptionInk(m_ink, under);
             if (m_glyph != Glyph::Close) hoverInk = legibleCaptionInk(m_hoverInk, under);
+        }
+    } else if (m_glyph == Glyph::UpdateHint) {
+        if (const Glass::Backdrop *backdrop = Glass::Backdrop::of(this)) {
+            QList<QColor> under = backdrop->colorsUnder(this);
+            rest = legibleCaptionInk(m_ink, under, kHintContrast);
+            for (QColor &c : under) c = Glass::over(m_hoverColor, c);
+            hoverInk = legibleCaptionInk(m_hoverInk, under, kHintContrast);
         }
     }
     const QColor ink = !isEnabled() ? Theme::tokens().disabled
@@ -475,6 +502,15 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
         return;
     case Glyph::Close:
         VersionIcons::paintLine(p, QStringLiteral("close"), QRectF((width() - 16) / 2.0, (height() - 16) / 2.0, 16, 16), ink, 1.4 * 24 / 16);
+        return;
+    case Glyph::UpdateHint:
+        VersionIcons::paintLine(p, QStringLiteral("download"),
+                                QRectF(kHintPaddingX, (height() - kHintIconSize) / 2.0, kHintIconSize, kHintIconSize), ink,
+                                1.4 * 24 / kHintIconSize);
+        p.setFont(font());
+        p.setPen(ink);
+        p.drawText(rect().adjusted(kHintPaddingX + kHintIconSize + kHintIconGap, 0, 0, 0),
+                   Qt::AlignVCenter | Qt::AlignLeft, text());
         return;
     case Glyph::Logo:
         return;
@@ -523,6 +559,25 @@ TitleBar::TitleBar(QWidget *parent) : QWidget(parent) {
     m_close = new TitleBarButton(TitleBarButton::Glyph::Close, QColor(), QColor(), m_caption);
     m_close->setObjectName(QStringLiteral("titleBarClose"));
     m_close->setToolTip(tr("关闭"));
+    m_updateHint = new TitleBarButton(TitleBarButton::Glyph::UpdateHint, QColor(), QColor(), m_caption);
+    m_updateHint->setObjectName(QStringLiteral("titleBarUpdateHint"));
+    m_updateHint->hide();
+    {
+        QFont font = QApplication::font();
+        font.setPixelSize(kHintFontPixels);
+        m_updateHint->setFont(font);
+    }
+    m_updateReveal = new QVariantAnimation(this);
+    m_updateReveal->setDuration(kHintRevealMs);
+    m_updateReveal->setEasingCurve(QEasingCurve::OutCubic);
+    m_updateReveal->setStartValue(0.0);
+    m_updateReveal->setEndValue(1.0);
+    connect(m_updateReveal, &QVariantAnimation::valueChanged, this, &TitleBar::syncUpdateHint);
+    connect(m_updateHint, &QAbstractButton::clicked, this, [this] {
+        const QString version = m_updateVersion;  // 接的人会把提示收起、清掉成员
+        emit updateHintClicked(version);
+    });
+    captionLayout->addWidget(m_updateHint, 0, Qt::AlignTop);
     captionLayout->addWidget(m_hud, 0, Qt::AlignTop);
     captionLayout->addWidget(m_minimize, 0, Qt::AlignTop);
     captionLayout->addWidget(m_close, 0, Qt::AlignTop);
@@ -569,6 +624,7 @@ void TitleBar::applyColors() {
     setPalette(railPalette);
     setAutoFillBackground(false);
     styleCaptionButtons(m_minimize, m_hud, m_close, m_heroOpacity);
+    styleCaptionButtons(m_updateHint, nullptr, nullptr, m_heroOpacity);
     // 品牌标补对比度时往这一处的字色挪：固定正文色，不随主页换（换页不变色）。
     if (auto *logo = qobject_cast<TitleBarButton *>(m_logo)) logo->setInkColor(t.text);
     for (int i = 0; i < m_navButtons.size(); ++i) {
@@ -667,6 +723,32 @@ void TitleBar::setHeroOpacity(qreal opacity) {
     if (m_heroOpacity == opacity) return;
     m_heroOpacity = opacity;
     styleCaptionButtons(m_minimize, m_hud, m_close, m_heroOpacity);
+    styleCaptionButtons(m_updateHint, nullptr, nullptr, m_heroOpacity);
+    syncUpdateHint();
+}
+
+void TitleBar::setUpdateHint(const QString &version) {
+    if (m_updateVersion == version) return;
+    const bool appearing = m_updateVersion.isEmpty();
+    m_updateVersion = version;
+    m_updateReveal->stop();
+    if (!version.isEmpty()) {
+        const QString text = tr("新版本 %1").arg(version);
+        m_updateHint->setText(text);
+        m_updateHint->setAccessibleName(text);
+        m_updateHint->setFixedSize(2 * kHintPaddingX + kHintIconSize + kHintIconGap +
+                                       qCeil(QFontMetricsF(m_updateHint->font()).horizontalAdvance(text)),
+                                   kCaptionHeight);
+        if (appearing && Anim::enabled()) m_updateReveal->start();
+        else m_updateReveal->setCurrentTime(kHintRevealMs);
+    }
+    syncUpdateHint();
+}
+
+void TitleBar::syncUpdateHint() {
+    const qreal opacity = m_updateVersion.isEmpty() ? 0.0 : m_updateReveal->currentValue().toReal() * m_heroOpacity;
+    m_updateHint->setContentOpacity(opacity);
+    m_updateHint->setVisible(opacity > 0.0);
 }
 
 void TitleBar::setNavItems(const QStringList &labels) {
