@@ -11,6 +11,7 @@
 #include "DesignDefaults.hpp"
 #include "Glass.hpp"
 #include "Popups.hpp"
+#include "ToggleSwitch.hpp"
 
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
@@ -2252,47 +2253,12 @@ void markBadge(QLabel *label, BadgeTone tone) {
     follow(label, apply);
 }
 
-namespace {
-class SwitchPainter : public QObject {
-public:
-    using QObject::QObject;
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override {
-        if (event->type() != QEvent::Paint) return false;
-        auto *box = qobject_cast<QCheckBox *>(watched);
-        if (box == nullptr) return false;
-        const Tokens t = tokens();
-        QPainter p(box);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF track(0.5, 0.5, 39, 21);
-        const bool on = box->isChecked();
-        if (!box->isEnabled()) p.setOpacity(0.45);
-        p.setPen(Qt::NoPen);  // 关着也不描边：fill-press 底 + 圆点就认得出轨道
-        p.setBrush(on ? t.primary : t.fillPress);
-        p.drawRoundedRect(track, 10.5, 10.5);
-        const qreal d = 16;
-        const QRectF knob(on ? track.right() - 3 - d : track.left() + 3, track.center().y() - d / 2, d, d);
-        p.setPen(Qt::NoPen);
-        p.setBrush(on ? t.onPrimary : t.secondary);
-        p.drawEllipse(knob);
-        if (box->hasFocus() && box->property("wtfmlKeyboardFocus").toBool()) {
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(focusRingColor(box->palette()), focusRingWidth()));
-            const qreal half = focusRingWidth() / 2;
-            p.drawRoundedRect(track.adjusted(half, half, -half, -half), 10, 10);
-        }
-        return true;
-    }
-};
-}  // namespace
-
 void markSwitch(QCheckBox *box) {
     if (box == nullptr || box->property("wtfmlSwitch").toBool()) return;
-    static SwitchPainter *painter = new SwitchPainter(qApp);
     box->setProperty("wtfmlSwitch", true);
     if (box->accessibleName().isEmpty()) box->setAccessibleName(box->text());
-    box->setFixedSize(40, 22);
-    box->installEventFilter(painter);
+    box->setFixedSize(ToggleSwitch::switchWidth(), ToggleSwitch::switchHeight());
+    installSwitchFace(box);
 }
 
 namespace {
@@ -3238,6 +3204,8 @@ QString widgetStyleSheet() {
         "QCheckBox, QCheckBox:checked { color: palette(window-text); }"
         "QCheckBox:disabled { color: palette(link-visited); }"
         "QCheckBox::indicator { width: 18px; height: 18px; }"
+        // 开关整枚都能点：Qt 按「指示方框 + 文字」算点击区，没写字的开关按方框 18 算就只有左边一截点得到。
+        "QCheckBox[wtfmlSwitch=\"true\"]::indicator { width: 40px; height: 22px; }"
         "QToolTip { background-color: palette(tool-tip-base); color: palette(tool-tip-text);"
         " border: none; padding: 5px 9px; }"
         "QProgressBar { background-color: palette(dark); border: none; border-radius: 2px; color: palette(text); }"

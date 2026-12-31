@@ -23,6 +23,7 @@
 
 #include "InstanceFilesPage.hpp"
 
+#include "ToggleSwitch.hpp"
 #include "InstanceFilesPageInternals.hpp"
 #include "Popups.hpp"
 
@@ -129,6 +130,8 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
                 if (actionEnabled(item, action)) {
                     m_pressAction = action;
                     m_pressActionPath = path;
+                    if (action == RowAction::Toggle)
+                        switchMotion(path, !item->data(disabledRole()).toBool())->setDown(true);
                     m_list->viewport()->update(m_list->visualItemRect(item));
                 }
                 // 点不动的那一格也吃掉：原来那颗灰按钮按下去同样什么都不发生（不改选择）。
@@ -143,6 +146,7 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
             const QString path = m_pressActionPath;
             m_pressAction = RowAction::None;
             m_pressActionPath.clear();
+            if (SwitchMotion *motion = m_switchMotions.value(path)) motion->setDown(false);
             m_list->viewport()->update();
             int row = -1;
             const RowAction now = actionAt(static_cast<QMouseEvent *>(event)->position().toPoint(), &row);

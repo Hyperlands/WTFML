@@ -771,7 +771,10 @@ void InstanceFilesPage::requestToggle(const QString &path) {
     // 登记要在 emit **之前**：下面那一发是直接连接，处理函数里就会同步刷新 + 重列，
     // 重列读完这份登记才轮到我们回到这儿。
     m_pendingIdentityMigration.insert(identityPath(path));
+    const QHash<QString, bool> was = visibleSwitchStates({path});
+    const QPointer<InstanceFilesPage> alive(this);
     emit toggleRequested(path);
+    if (alive) slideSwitches(was);
 }
 
 void InstanceFilesPage::requestToggle(const QStringList &paths, bool disable) {
@@ -781,7 +784,10 @@ void InstanceFilesPage::requestToggle(const QStringList &paths, bool disable) {
     for (const QString &path : paths) {
         m_pendingIdentityMigration.insert(identityPath(path));
     }
+    const QHash<QString, bool> was = visibleSwitchStates(paths);
+    const QPointer<InstanceFilesPage> alive(this);
     emit batchToggleRequested(paths, disable);
+    if (alive) slideSwitches(was);
 }
 
 void InstanceFilesPage::syncSelectedPaths() {

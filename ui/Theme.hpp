@@ -688,8 +688,9 @@ void markBadge(QLabel *label, BadgeTone tone);
 void markSegmented(QWidget *container, const QList<QPushButton *> &segments);
 /// 分段条选中滑块的滑动时长（毫秒）。`markSegmented()` 里的滑块和设置页的 `SlidingTabs` 共用这一个数。
 constexpr int segmentSlideMs() { return 200; }
-/// 开关（设计稿 .switch）：40×22 胶囊，勾上 = 强调色底 + 右侧圆钮。控件仍是那个 QCheckBox
-/// （objectName、toggled、text 都不变，text 只当无障碍名，不画）；行名由设置行左侧那一格写。
+/// 开关（设计稿 .switch）：40×22 胶囊，勾上 = 强调色底 + 右侧圆钮，画法和动效同 `ToggleSwitch`
+/// （`installSwitchFace()`）。控件仍是那个 QCheckBox（objectName、toggled、text 都不变，text 只当
+/// 无障碍名，不画）；行名由设置行左侧那一格写。
 void markSwitch(QCheckBox *box);
 
 // ---------------------------------------------------------------------------

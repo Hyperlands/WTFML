@@ -115,6 +115,7 @@ class QToolButton;
 class QStyledItemDelegate;
 class QTimer;
 class QVBoxLayout;
+class SwitchMotion;
 
 class InstanceFilesPage : public QWidget {
     Q_OBJECT
@@ -1362,6 +1363,15 @@ private:
     QSet<QString> m_fadeIdentities;
     QElapsedTimer m_fadeClock;
     QTimer *m_fadeTimer = nullptr;
+    /// 行里那几枚开关的动效，按条目的**当前路径**记：点一下 = 改名 + 整张列表重列，条目换了一批，
+    /// 动效得接着放。没有登记的（绝大多数行）按条目的勾选状态直接画。
+    QHash<QString, SwitchMotion *> m_switchMotions;
+    /// 取 @p path 那一行的动效，没有就按 @p on 建一份；它每一帧只重画那一格开关。
+    SwitchMotion *switchMotion(const QString &path, bool on);
+    /// 改名并重列之后：@p was（旧路径 → 改名前开着没有）里状态真变了的那几行，开关滑过去。
+    void slideSwitches(const QHash<QString, bool> &was);
+    /// @p paths 里此刻在视口里看得见的那几行现在开着没有（看不见的不用动）。
+    QHash<QString, bool> visibleSwitchStates(const QStringList &paths) const;
     /// 量行尾按钮大小、交给样式画按钮用的那一颗（藏着，一页一颗，不是一行一颗）。
     QToolButton *m_buttonProbe = nullptr;
 

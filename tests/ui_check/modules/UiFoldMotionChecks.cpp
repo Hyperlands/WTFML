@@ -281,12 +281,98 @@ void checkFoldTitleLeft(const QString &what, QWidget *row, int pad = 14) {
           QStringLiteral("墨左缘 x=%1，行宽 %2").arg(left).arg(image.width()));
 }
 
+/// 开关动效：点一下圆点滑过去（途中位置、轨道颜色都是中间值），连点从当前位置折返；程序摆的值、
+/// 没显示的控件、动效关着时直接到位。
+void checkSwitchMotion(const QString &what, QAbstractButton *button) {
+    SwitchMotion *motion = switchMotionOf(button);
+    if (motion == nullptr) {
+        check(false, what + QStringLiteral("：接了共用的开关动效"));
+        return;
+    }
+    const auto track = [button] { return captureWidgetOn(button, Theme::tokens().page).pixelColor(button->width() / 2, 1); };
+    button->setChecked(false);
+    const QColor off = track();
+    button->setChecked(true);
+    const QColor on = track();
+    check(motion->position() == 1.0 && !motion->sliding(), what + QStringLiteral("：程序摆初值直接到位，不播"));
+    {
+        const QSignalBlocker blocker(button);
+        button->setChecked(false);
+    }
+    track();
+    check(motion->position() == 0.0 && !motion->sliding(), what + QStringLiteral("：挡着信号摆的值也直接到位"));
+
+    button->click();
+    check(button->isChecked() && motion->sliding() && motion->position() < 0.2, what + QStringLiteral("：点一下从原来那头起步"),
+          QString::number(motion->position()));
+    QElapsedTimer clock;
+    clock.start();
+    while (motion->position() < 0.35 && clock.elapsed() < 1000) wait(4);
+    const qreal mid = motion->position();
+    const QColor between = track();
+    check(mid > 0.0 && mid < 1.0 && colorDistance(between, off) > 12 && colorDistance(between, on) > 12,
+          what + QStringLiteral("：途中位置和轨道颜色都是中间值"),
+          QStringLiteral("位置 %1，关 %2 / 途中 %3 / 开 %4").arg(mid).arg(off.name(), between.name(), on.name()));
+    const qreal before = motion->position();
+    button->click();
+    const qreal turned = motion->position();
+    qreal highest = turned;
+    clock.restart();
+    while (motion->sliding() && clock.elapsed() < 1000) {
+        wait(4);
+        highest = qMax(highest, motion->position());
+    }
+    check(qAbs(turned - before) < 0.01 && highest <= before + 0.01 && motion->position() == 0.0 && !button->isChecked(),
+          what + QStringLiteral("：途中再点从当前位置折返，不跳"),
+          QStringLiteral("%1 → %2，最高 %3，落在 %4").arg(before).arg(turned).arg(highest).arg(motion->position()));
+
+    button->hide();
+    button->click();
+    check(motion->position() == 1.0 && !motion->sliding(), what + QStringLiteral("：没显示时直接到位"));
+    button->show();
+    Anim::setEnabled(false);
+    button->click();
+    check(motion->position() == 0.0 && !motion->sliding(), what + QStringLiteral("：动效关着直接到位"));
+    Anim::setEnabled(true);
+}
+
+/// 两类控件途中每个位置画出来一个样，整枚哪儿都点得到。
+void checkSwitches() {
+    QWidget host;
+    host.resize(200, 80);
+    auto *toggle = new ToggleSwitch(&host);
+    toggle->setGeometry(QRect(QPoint(10, 10), toggle->sizeHint()));
+    auto *box = new QCheckBox(&host);  // 不写字也要整枚可点（工具箱「记住输入」就是这样）
+    Theme::markSwitch(box);
+    box->move(10, 45);
+    host.show();
+    wait(30);
+    checkSwitchMotion(QStringLiteral("ToggleSwitch"), toggle);
+    checkSwitchMotion(QStringLiteral("QCheckBox 开关"), box);
+    for (const bool on : {false, true}) {
+        toggle->setChecked(on);
+        box->setChecked(on);
+        check(captureWidgetOn(toggle, Theme::tokens().page) == captureWidgetOn(box, Theme::tokens().page),
+              QStringLiteral("两类开关画出来逐像素相同（%1）").arg(on ? QStringLiteral("开") : QStringLiteral("关")));
+    }
+    for (const int x : {4, 20, 36}) {
+        const bool was = box->isChecked();
+        const QPointF at(x, 11);
+        QMouseEvent press(QEvent::MouseButtonPress, at, box->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, box->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(box, &press);
+        QApplication::sendEvent(box, &release);
+        check(box->isChecked() != was, QStringLiteral("QCheckBox 开关：点 x=%1 处能切换").arg(x));
+    }
+}
+
 } // namespace
 
 int UiFoldMotionChecks(QApplication &app) {
     const bool dump = app.arguments().contains(QStringLiteral("--frames"));
     Anim::setEnabled(true);
     Theme::apply(app);  // 折叠行靠左写在应用级样式表里
+    checkSwitches();
     {
         AgentSettingsPage agent;
         agent.resize(820, 560);

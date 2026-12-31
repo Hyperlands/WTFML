@@ -516,7 +516,7 @@ public:
     static int toggleSwitchWidth() { return 40; }
     static int toggleSwitchHeight() { return 22; }
     /// 开关里那个圆钮四周留的白。
-    static int toggleSwitchKnobMargin() { return 4; }
+    static int toggleSwitchKnobMargin() { return 3; }
     /// 实例行悬停快捷操作（ListRowDelegate 的 Instance 布局）各自弹的那句话（和
     /// rowRefreshTipText() 一个规矩：**只在这一格上**才说话，整条行不弹；谁弹的、按哪一格判，
     /// 见 InstanceGroupDelegate::rowActionTip()）。
