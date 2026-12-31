@@ -1099,9 +1099,21 @@ wtfml_embed_translations(WTFMinecraftLauncher)
 # 游戏内提问（#204）的模组 jar 不编进程序：源码与发版在公开仓库 WTFML-Bridge，
 # 启动器按需从 GitHub Release 下（见 src/launcher/BridgeMod.hpp / BridgeModFetcher.hpp）。
 
-# .rc 引用的图标和 manifest 变化时需要重编资源。
+# .rc 里的版本资源（资源管理器「属性 → 详细信息」的文件版本 / 产品版本，#540）。
+# 版本号仍然只有上面 `project(... VERSION ...)` 一处：这里把它写成构建目录里的一个小
+# 头文件，res/wtfml.rc 只 #include 它。生成物不进源码树；改版本号会触发重新配置，
+# 头文件跟着变，再由下面那条 OBJECT_DEPENDS 让 windres 重编资源。
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml_version.h.in
+               ${CMAKE_CURRENT_BINARY_DIR}/wtfml_version.h @ONLY)
+
+# .rc 引用的图标、manifest 和版本头文件变化时需要重编资源。windres 自己不跟踪
+# #include 和 .ico，全靠这条 OBJECT_DEPENDS —— 少了版本头，只改版本号增量编出来的
+# exe 里还是旧版本号。
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc PROPERTIES
-    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app/wtfml.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.manifest")
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app/wtfml.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.manifest;${CMAKE_CURRENT_BINARY_DIR}/wtfml_version.h")
+
+# windres 找 `#include "wtfml_version.h"` 的路径（头在构建目录里）。
+target_include_directories(WTFMinecraftLauncher PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
 # 测量构建（-DWTFML_PERF_PROBE=ON）：只给真 Release 量界面耗时用。
 # 默认不加进来 —— 普通构建里连这个 .cpp 都不编，`PerfProbe::attach()` 是内联空函数。
