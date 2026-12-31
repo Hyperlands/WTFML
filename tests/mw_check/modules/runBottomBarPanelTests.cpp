@@ -1831,7 +1831,7 @@ void runBottomBarPanelTests() {
             QApplication::processEvents();
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         }
-        // 1b) 令牌已过期时打开账号页：不刷新令牌、不拉披风，失败行显示「登录凭据已过期，披风列表未更新。」
+        // 1b) 令牌已过期时打开账号页：用硬盘里的披风列表，不报错、不自动续期；点「刷新档案」才续期
         {
             QJsonObject ms{{QStringLiteral("access_token"), QStringLiteral("ms-bob")},
                            {QStringLiteral("refresh_token"), QStringLiteral("rt-bob")}};
@@ -1853,23 +1853,24 @@ void runBottomBarPanelTests() {
         {
             auto *dialog = w.findChild<AccountSkinDialog *>();
             auto *errLabel = dialog ? dialog->findChild<QLabel *>(AccountSkinDialog::statusErrorLabelName()) : nullptr;
-            auto *retryBtn = dialog ? dialog->findChild<QPushButton *>(AccountSkinDialog::retryButtonName()) : nullptr;
-            check(tokenHits == 0 && skinProfileHits == 0 && errLabel != nullptr && errLabel->isVisibleTo(dialog) &&
-                      errLabel->text() == QStringLiteral("登录凭据已过期，披风列表未更新。") &&
-                      retryBtn != nullptr && retryBtn->isVisibleTo(dialog),
-                  "AH13 令牌已过期时开页不刷新不拉披风，失败行显示规定提示与重试按钮",
-                  QStringLiteral("tokenHits=%1 skinHits=%2 err=%3")
+            auto *capeList = dialog ? dialog->findChild<QListWidget *>(AccountSkinDialog::capeListName()) : nullptr;
+            auto *refreshBtn = dialog ? dialog->findChild<QPushButton *>(AccountSkinDialog::refreshButtonName()) : nullptr;
+            check(tokenHits == 0 && skinProfileHits == 0 &&
+                      (errLabel == nullptr || errLabel->text().isEmpty() || !errLabel->isVisibleTo(dialog)) &&
+                      capeList != nullptr && capeList->count() == 2,
+                  "AH13 令牌已过期时开页直接用缓存列表，不报错也不自动续期",
+                  QStringLiteral("tokenHits=%1 skinHits=%2 capes=%3 err=%4")
                       .arg(tokenHits)
                       .arg(skinProfileHits)
+                      .arg(capeList ? capeList->count() : -1)
                       .arg(errLabel ? errLabel->text() : QString()));
-            if (retryBtn != nullptr) {
-                retryBtn->click();
+            if (refreshBtn != nullptr) {
+                refreshBtn->click();
                 pumpUntil([&] { return skinProfileHits == 1 && capeLoading && capeLoading->isHidden(); }, 5000);
             }
-            auto *capeList = dialog ? dialog->findChild<QListWidget *>(AccountSkinDialog::capeListName()) : nullptr;
             check(tokenHits == 1 && skinProfileHits == 1 && errLabel != nullptr && !errLabel->isVisibleTo(dialog) &&
                       errLabel->text().isEmpty() && capeList != nullptr && capeList->count() == 2,
-                  "AH13 点失败行「重试」走正常刷新路径并拉出披风列表",
+                  "AH13 点「刷新档案」走正常刷新路径：续期令牌并拉出披风列表",
                   QStringLiteral("tokenHits=%1 skinHits=%2 capes=%3")
                       .arg(tokenHits)
                       .arg(skinProfileHits)

@@ -23,6 +23,8 @@
 #include <QString>
 #include <QUrl>
 
+#include <functional>
+
 class AgentWebPictures;
 
 class AgentWebTools : public QObject, public AgentToolEngine {
@@ -62,18 +64,27 @@ public:
 
     int running() const { return m_running.size(); }
 
+    /// 这家最近一次失败的类别；没失败过或之后又成功过 = `Ok`。只在内存里。
+    AgentWebSearch::Status lastFailure(const QString &service) const {
+        return m_lastFailure.value(service, AgentWebSearch::Status::Ok);
+    }
+    /// 玩家改了这家的密钥或地址：清掉冷却和失败记录，下次照原顺序试。
+    void forgetFailures(const QString &service);
+    /// 冷却按这个钟算；只给测试换。
+    void setClock(std::function<QDateTime()> clock) { m_clock = std::move(clock); }
+
 private:
     /// 一次工具调用从参数到收尾的全部状态。
     struct Flight {
         Agent::ToolCall call;
         AgentToolContext context;
         bool search = false;
-        bool automatic = false;     ///< 搜索服务选的是「自动」：免密钥访问，失败换下一家
         bool sessionScoped = false; ///< 审批卡给了「本会话允许」
         QString goal;
         QStringList inputs;         ///< 搜索词（已遮凭据）或网址
         QList<int> todo;            ///< 还没拿到结果的 `inputs` 下标
         QStringList services;       ///< 还没试过的搜索服务，按先后
+        int tried = 0;              ///< 试过几家搜索服务
         int outstanding = 0;        ///< 这一轮还在途的请求数
         QMap<int, AgentToolResult> problems;  ///< 下标 → 最近一次失败
         QSet<int> answered;         ///< 有服务正常答过的搜索词，没查到也算
@@ -88,8 +99,9 @@ private:
     AgentToolResult start(const Flight &flight);
     /// 把没拿到结果的部分交给下一家；没有下一家时，搜索收尾、读网页转本机直抓。
     void nextService(const QString &requestId);
-    void onServiceReply(const QString &requestId, const QString &service, const QList<int> &batch,
-                        const AgentHttpResponse &response);
+    /// @p key 是发请求时用的那把：等回复的时候玩家可能在设置里改了密钥。
+    void onServiceReply(const QString &requestId, const QString &service, const QString &key,
+                        const QList<int> &batch, const AgentHttpResponse &response);
     void fetchDirect(const QString &requestId, int index, const QUrl &url);
     /// 为这一页取 HTML、挑图、试取第一张；结果交给 pictureReady()。
     void fetchPicture(const QString &requestId, int index);
@@ -103,8 +115,8 @@ private:
     void finish(const QString &requestId);
     AgentToolResult searchResult(const Flight &flight) const;
     AgentToolResult fetchResult(const Flight &flight) const;
-    /// 按设置排出要试的服务；搜索时指定的那家用不了就写 @p problem。
-    QStringList serviceChain(bool search, bool automatic, QString *problem) const;
+    /// 已启用、现在能用的服务，按玩家排的顺序；冷却中的排到最后。
+    QStringList serviceChain(bool search) const;
     bool coolingDown(const QString &service, bool search) const;
 
     AgentWebTransport *m_transport = nullptr;
@@ -116,7 +128,9 @@ private:
     /// 点过「本会话允许」的会话 id（只在内存里，重启即失效）。
     QSet<QString> m_sessions;
     QHash<QString, Flight> m_running;
-    /// 「自动」档里失败过的服务 → 失败时刻；十分钟内排到最后。
+    /// 失败过的服务 → 失败时刻；十分钟内排到最后。搜索与读取分开记。
     QHash<QString, QDateTime> m_failedAt;
+    QHash<QString, AgentWebSearch::Status> m_lastFailure;
+    std::function<QDateTime()> m_clock = [] { return QDateTime::currentDateTimeUtc(); };
     int m_counter = 1;
 };

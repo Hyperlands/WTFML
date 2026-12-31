@@ -63,7 +63,7 @@ struct Declaration {
     QStringList nestedJarEntries;
     /// 这一条声明里的必需模组依赖与版本区间（不含游戏/加载器/Java）。
     QList<RequiredDependency> requiredDependencies;
-    /// Fabric/Quilt 的运行环境声明（`client` / `server` / `*`；未声明为空）。
+    /// 运行环境声明（Fabric/Quilt 的 environment 或 Forge 顶层 clientSideOnly）。
     QString environment;
     QString problem;      ///< 非空 = 这条声明不可用
 };

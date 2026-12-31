@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "operations/CompanionMods.hpp"
 
 void runInstanceIconLookupTests() {
     const QString originalDir = AppPaths::minecraftDir();
@@ -822,6 +823,95 @@ void runInstanceIconLookupTests() {
         }
     }
 
+    {
+        using CompanionMods::Decision;
+        ModDeclarations::Declaration forge;
+        const auto toml = QStringLiteral("META-INF/mods.toml");
+        ModDeclarations::parseEntry(toml, "clientSideOnly=true\n[[mods]]\nmodId=\"abc\"\n", &forge);
+        check(forge.environment == QStringLiteral("client"), "T22.8 识别 Forge 顶层仅客户端标记");
+        ModDeclarations::parseEntry(toml,
+            "[[mods]]\nmodId=\"abc\"\ndisplayTest=\"IGNORE_SERVER_VERSION\"\n"
+            "[[dependencies.abc]]\nmodId=\"lib\"\nversionRange=\"[1,)\"\nside=\"CLIENT\"\n", &forge);
+        check(forge.environment.isEmpty(), "T22.8 依赖端和握手设置不能决定 Forge 模组的运行端");
+        InstanceIconLookup::Found optional;
+        optional.hit.serverSide = QStringLiteral("optional");
+        CompanionMods::Detail::Evidence evidence;
+        evidence.addPlatform(optional, true);
+        CompanionMods::Entry decided;
+        evidence.decide(decided, true);
+        check(decided.decision == Decision::Include, "T22.8 支持可选安装的模组默认保留");
+        const auto cf = ResourceCatalog::parseCurseForgeVersions(
+            R"({"data":[{"id":5,"fileName":"mod.jar","gameVersions":["Client","1.20.1","Forge"]}]})");
+        check(!cf.isEmpty() && cf.first().environment == QStringLiteral("client"),
+              "T22.8 CurseForge 的单个客户端标签不解读成仅客户端");
+        const QString mods = root.filePath(QStringLiteral("companion/mods"));
+        const QString source = root.filePath(QStringLiteral("companion/fabric.mod.json"));
+        QString issue;
+        auto jar = [&](const QString &name, const QByteArray &json) {
+            writeFileAt(source, json);
+            return ZipUtil::createZip(QDir(mods).filePath(name), {{QStringLiteral("fabric.mod.json"), source}}, &issue);
+        };
+        QDir().mkpath(mods);
+        const bool made =
+            jar(QStringLiteral("looks-server.jar"), R"({"id":"client","environment":"client"})") &&
+            jar(QStringLiteral("looks-client.jar"), R"({"id":"server","environment":"server"})") &&
+            jar(QStringLiteral("common.jar"), R"({"id":"common","environment":"*"})") &&
+            jar(QStringLiteral("unknown.jar"), R"({"id":"unknown"})") &&
+            jar(QStringLiteral("platform.jar"), R"({"id":"platform"})") &&
+            jar(QStringLiteral("conflict.jar"), R"({"id":"conflict","environment":"client"})");
+        check(made, "T22.8 客户端与服务端转换夹具写入成功", issue);
+        if (made) {
+            writeFileAt(QDir(mods).filePath(QStringLiteral("old.jar.disabled")), QByteArray("off"));
+            writeFileAt(QDir(mods).filePath(QStringLiteral("ignore.zip")), QByteArray("zip"));
+            const auto hashOf = [&](const QString &file) {
+                ModpackExport::FileHashes hashes;
+                ModpackExport::hashFile(QDir(mods).filePath(file), false, &hashes, &issue);
+                return hashes.sha1;
+            };
+            const QString platform = hashOf(QStringLiteral("platform.jar"));
+            const QString conflict = hashOf(QStringLiteral("conflict.jar"));
+            api.modrinthReply = QStringLiteral(R"({
+                "%1":{"project_id":"PLATFORM","id":"v1","environment":"server_only",
+                      "files":[{"url":"https://cdn.modrinth.com/data/p.jar","hashes":{"sha1":"%1","sha512":"aa"}}]},
+                "%2":{"project_id":"CONFLICT","id":"v2",
+                      "files":[{"url":"https://cdn.modrinth.com/data/c.jar","hashes":{"sha1":"%2","sha512":"bb"}}]}
+            })").arg(platform, conflict).toUtf8();
+            api.modrinthProjectsReply = QByteArrayLiteral(
+                R"([{"id":"PLATFORM","title":"P"},{"id":"CONFLICT","title":"C","server_side":"optional"}])");
+            api.curseForgeReply = QByteArrayLiteral(R"({"data":{"exactMatches":[]}})");
+            InstanceIconLookup::Options conversion = options;
+            conversion.cacheDir = root.filePath(QStringLiteral("companion/cache"));
+            conversion.cacheKey = QStringLiteral("WTFML-T22.8");
+            const auto scan = [&](bool server) {
+                QHash<QString, CompanionMods::Entry> result;
+                for (const auto &entry : CompanionMods::scan(mods, QStringLiteral("fabric"), server, conversion))
+                    result.insert(entry.fileName, entry);
+                return result;
+            };
+            const auto toServer = scan(true);
+            check(toServer.size() == 6 && toServer.value(QStringLiteral("looks-server.jar")).decision == Decision::Exclude &&
+                  toServer.value(QStringLiteral("looks-client.jar")).decision == Decision::Include &&
+                  toServer.value(QStringLiteral("common.jar")).decision == Decision::Include &&
+                  toServer.value(QStringLiteral("unknown.jar")).decision == Decision::Review,
+                  "T22.8 按包内声明筛选，未知项待确认，忽略已禁用文件，不依赖文件名");
+            check(toServer.value(QStringLiteral("platform.jar")).decision == Decision::Include &&
+                  toServer.value(QStringLiteral("platform.jar")).sha1 == platform &&
+                  toServer.value(QStringLiteral("conflict.jar")).decision == Decision::Review,
+                  "T22.8 精确版本环境可补全端归属，项目可选支持与本地冲突时待确认");
+            const int requests = api.requests.size();
+            conversion.cacheOnly = true;
+            const auto toClient = scan(false);
+            check(api.requests.size() == requests && toClient.size() == 6 &&
+                  toClient.value(QStringLiteral("looks-server.jar")).decision == Decision::Include &&
+                  toClient.value(QStringLiteral("looks-client.jar")).decision == Decision::Exclude &&
+                  toClient.value(QStringLiteral("platform.jar")).decision == Decision::Exclude &&
+                  toClient.value(QStringLiteral("conflict.jar")).decision == Decision::Include,
+                  "T22.8 反向转换使用同一份缓存，不修改原模组");
+            const auto cached = InstanceIconLookup::lookup({QDir(mods).filePath(QStringLiteral("conflict.jar"))}, conversion);
+            check(cached.found.size() == 1 && cached.found.first().hit.serverSide == QStringLiteral("optional"),
+                  "T22.8 项目可选支持经过缓存后仍可读取");
+        }
+    }
     AppPaths::setMinecraftDir(originalDir);
     check(AppPaths::minecraftDir() == originalDir, "T22.9 数据根目录换回来了");
 }

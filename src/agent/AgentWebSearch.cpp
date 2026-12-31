@@ -2446,7 +2446,7 @@ Provider find(const QString &id) {
     return row ? row->info : Provider{};
 }
 
-QStringList automaticOrder() { return {QStringLiteral("exa"), QStringLiteral("parallel")}; }
+QStringList defaultServices() { return {QStringLiteral("exa"), QStringLiteral("parallel")}; }
 
 Request searchRequest(const QString &id, const QStringList &queries, const QString &goal,
                       const QString &key, const QUrl &endpoint) {

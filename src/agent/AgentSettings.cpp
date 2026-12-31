@@ -5,6 +5,8 @@
 
 #include "AgentSettings.hpp"
 
+#include "AgentWebSearch.hpp"
+
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -263,14 +265,20 @@ void AgentSettings::setPermissionMode(AgentPermissionMode mode) {
     settings.sync();
 }
 
-QString AgentSettings::webSearchProvider() {
-    const QString chosen = QSettings().value(webSearchProviderKey()).toString().trimmed();
-    if (!chosen.isEmpty()) return chosen;
-    return webSearchEndpoint().isEmpty() ? QStringLiteral("auto") : QStringLiteral("searxng");
+QStringList AgentSettings::webSearchServices() {
+    const QSettings settings;
+    if (settings.contains(webSearchServicesKey())) {
+        return settings.value(webSearchServicesKey()).toString().split(QLatin1Char(','), Qt::SkipEmptyParts);
+    }
+    const QString chosen = settings.value(legacyWebSearchProviderKey()).toString().trimmed();
+    if (!AgentWebSearch::find(chosen).id.isEmpty()) return {chosen};
+    if (chosen.isEmpty() && !webSearchEndpoint().isEmpty()) return {QStringLiteral("searxng")};
+    return AgentWebSearch::defaultServices();
 }
 
-void AgentSettings::setWebSearchProvider(const QString &providerId) {
-    QSettings().setValue(webSearchProviderKey(), providerId.trimmed());
+void AgentSettings::setWebSearchServices(const QStringList &serviceIds) {
+    // 存成一个字符串：空的 QStringList 写进注册表再读回来，和没存过分不开。
+    QSettings().setValue(webSearchServicesKey(), serviceIds.join(QLatin1Char(',')));
 }
 
 QString AgentSettings::webSearchEndpoint() {
@@ -278,6 +286,8 @@ QString AgentSettings::webSearchEndpoint() {
 }
 
 void AgentSettings::setWebSearchEndpoint(const QString &endpoint) {
+    // 没存过清单时它由地址推出：先定下来，否则改地址会连带开关别家。
+    setWebSearchServices(webSearchServices());
     QSettings().setValue(webSearchKey(), endpoint.trimmed());
 }
 

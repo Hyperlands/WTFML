@@ -57,8 +57,6 @@ public:
 };
 
 /// 输入岛：磨砂圆角 20（样张 .composer.glass），和浮层同一种玻璃色。
-/// 只铺面、不走 GlassPopover::paintSurface：那条顶边 glassEdge 高光两头各收进一个圆角（20px），
-/// 落在岛上沿，看着像对话区底下多了一条细线（体验反馈 3-2；原则 36 去线改底色差）。
 class ComposerBox final : public QWidget {
 public:
     using QWidget::QWidget;

@@ -29,7 +29,9 @@
 #include "AgentMcpPage.hpp"
 #include "AgentPage.hpp"
 #include "AgentSettingsPage.hpp"
+#include "AgentWebSearchPage.hpp"
 #include "ChromeDialog.hpp"
+#include "CompanionDialogForm.hpp"
 #include "ConfigFileEditorPage.hpp"
 #include "GlassPopover.hpp"
 #include "GroupDialog.hpp"
@@ -812,6 +814,30 @@ int UiSurfaceSweepCheck(QApplication &app) {
                       &page, QStringLiteral("API 与模型设置"));
     }
     {
+        AgentSettingsPage page;
+        const auto service = [](const char *id, const char *name, bool required, bool ready) {
+            AgentView::WebSearchService one;
+            one.id = QString::fromLatin1(id);
+            one.name = QString::fromLatin1(name);
+            one.keyUrl = QStringLiteral("https://example.com/keys");
+            one.required = required;
+            one.ready = ready;
+            return one;
+        };
+        QList<AgentView::WebSearchService> services{service("exa", "Exa", false, false), service("brave", "Brave Search", true, true),
+                                                    service("tavily", "Tavily", true, false), service("searxng", "SearXNG", true, false)};
+        services[1].failure = AgentView::WebSearchFailure::Limited;
+        services[3].keyUrl.clear();
+        AgentWebSearchPage *web = page.webSearchPage();
+        web->setServices(services, {QStringLiteral("brave"), QStringLiteral("exa")});
+        web->findChild<ClickableSettingsRow *>(QStringLiteral("agentWebRow_brave"))->clicked();
+        page.showWebSearch(true);
+        overlayDialog(QStringLiteral("agent-web-search"), QStringLiteral("搜索服务"),
+                      QStringLiteral("主窗口 → 智能体 → 右上「设置」→「搜索服务」"),
+                      QStringLiteral("ui/AgentWebSearchPage.cpp"), QStringLiteral("ui-agent"), &page,
+                      QStringLiteral("搜索服务"));
+    }
+    {
         MultiplayerSettingsPage page;
         page.setConfig({});
         page.setCore(QStringLiteral("v2.6.4"), true, false);
@@ -1046,6 +1072,13 @@ int UiSurfaceSweepCheck(QApplication &app) {
                       QStringLiteral("实例管理 → 右键实例 → 「升级版本」"),
                       QStringLiteral("ui/InstanceUpgradePage.cpp"), QStringLiteral("input-widths"),
                       embedPage(&page, QStringLiteral("surfaceInstanceUpgrade")), QStringLiteral("实例升级"));
+    }
+    {
+        CompanionDialogForm page(nullptr, true, QStringLiteral("Friends"), QStringLiteral("1.21.1"),
+                                 QStringLiteral("Fabric"), QStringLiteral("0.16.9"));
+        overlayDialog(QStringLiteral("companion-dialog"), QStringLiteral("配套副本"),
+                      QStringLiteral("实例设置 → 概览 → 生成配套服务端"),
+                      QStringLiteral("ui/CompanionDialogForm.hpp"), QString(), &page, page.windowTitle());
     }
     {
         UpgradeReportDialog page;

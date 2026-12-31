@@ -1,6 +1,8 @@
 #include "Support.hpp"
 #include "DesignDefaults.hpp"
+#include "InstanceFilesPage.hpp"
 #include <QCheckBox>
+#include <QTemporaryDir>
 #include <QMouseEvent>
 int UiServerSettingsChecks() {
     // ---------- U37 「服务端设置」那一整页（M4-4）----------
@@ -691,212 +693,74 @@ int UiServerSettingsChecks() {
                       .arg(saveSignals)
                       .arg(revertSignals));
 
-            // ---------- ③ 内容（模组 / 数据包，「内容管理」）----------
-            // 这一页只有名字上的规矩在判据层（`ServerContent`，ZAH 那一节钉）；这里管的是
-            // **界面上那几格**：下拉框摆的是什么、行里记的是不是原样那个名字、禁用着的那一行
-            // 长什么样、那颗按钮的字会不会跟着选中行翻、以及每一颗各发各的信号。
+            // ---------- ③ 内容管理：三类共用客户端文件页 ----------
             {
-                auto *contentNote = page.findChild<QLabel *>(
-                    MainWindowUI::serverSettingsContentNoteName());
-                auto *contentCombo = sections->topLevelItem(4);
-                auto *contentTree = page.findChild<QTreeWidget *>(
-                    MainWindowUI::serverSettingsContentTreeName());
-                auto *contentAdd = page.findChild<QPushButton *>(
-                    MainWindowUI::serverSettingsContentAddButtonName());
-                auto *contentToggle = page.findChild<QPushButton *>(
-                    MainWindowUI::serverSettingsContentToggleButtonName());
-                auto *contentOpenFolder = page.findChild<QPushButton *>(
-                    MainWindowUI::serverSettingsContentOpenFolderButtonName());
-                auto *contentRefresh = page.findChild<QPushButton *>(
-                    MainWindowUI::serverSettingsContentRefreshButtonName());
-                check(contentNote != nullptr && contentCombo != nullptr &&
-                          contentTree != nullptr && contentAdd != nullptr &&
-                          contentToggle != nullptr && contentOpenFolder != nullptr &&
-                          contentRefresh != nullptr,
-                      "★★ U37.16 内容那一段七格都在（说明 / 类型 / 表 / 添加 / 启用禁用 / 打开"
-                      "文件夹 / 刷新 —— 认 objectName，不认这一份布置）");
-                if (contentNote != nullptr && contentCombo != nullptr &&
-                    contentTree != nullptr && contentAdd != nullptr &&
-                    contentToggle != nullptr && contentOpenFolder != nullptr &&
-                    contentRefresh != nullptr) {
-                    check(contentCombo->childCount() ==
-                                  MainWindowUI::serverSettingsContentKindCount() &&
-                              contentCombo->child(2)->text(0) ==
-                                  MainWindowUI::serverSettingsContentKindTitle(0) &&
-                              contentCombo->child(0)->text(0) ==
-                                  MainWindowUI::serverSettingsContentKindTitle(1),
-                          "★★ U37.16 内容管理依次列出数据包、插件和模组",
-                          QStringLiteral("%1 / %2")
-                              .arg(contentCombo->child(0)->text(0), contentCombo->child(1)->text(0)));
-                    check(contentTree->columnCount() ==
-                              MainWindowUI::serverSettingsContentColumns().size(),
-                          "★ U37.16 表是三列（名字 / 大小 / 状态）",
-                          QString::number(contentTree->columnCount()));
-                    check(contentTree->property(DesignDefaults::fileRowBlockProperty()).toBool() &&
-                              DesignDefaults::isRowDelegate(contentTree->itemDelegate()),
-                          "★ U37.16 服务端内容列表选中行复用客户端文件行的整行圆角代理");
-
-                    // 程序摆的那一下**不发** `contentKindChanged`（用户点才发）。
-                    int kindSignals = 0;
-                    int lastKind = -1;
-                    QObject::connect(&page, &ServerSettingsPage::contentKindChanged, &page,
-                                     [&kindSignals, &lastKind](int index) {
-                                         ++kindSignals;
-                                         lastKind = index;
-                                     });
+                auto *note = page.findChild<QLabel *>(MainWindowUI::serverSettingsContentNoteName());
+                auto *navigation = sections->topLevelItem(4);
+                auto *files = page.contentFilesPage();
+                check(note && navigation && files && files->batchMode() && files->searchEdit(),
+                      "U37.16 内容页共用客户端搜索和批量管理");
+                if (note && navigation && files && navigation->childCount() == 3) {
+                    check(navigation->child(2)->text(0) == MainWindowUI::serverSettingsContentKindTitle(0) &&
+                              navigation->child(0)->text(0) == MainWindowUI::serverSettingsContentKindTitle(1) &&
+                              navigation->child(1)->text(0) == MainWindowUI::serverSettingsContentKindTitle(2),
+                          "U37.16 内容管理依次列出数据包、插件和模组");
+                    QObject scope;
+                    int changes = 0;
+                    QObject::connect(&page, &ServerSettingsPage::contentKindChanged, &scope,
+                                     [&](int index) { if (index == page.contentKind()) ++changes; });
                     page.setContentKind(1);
-                    check(page.contentKind() == 1 && kindSignals == 0,
-                          "★★ U37.16 `setContentKind()` 只摆下拉框、**不发信号**（程序摆的"
-                          "不算用户改了；发了那边会白重列一次）",
-                          QString::number(kindSignals));
-                    sections->setCurrentItem(contentCombo->child(2));
-                    check(kindSignals == 1 && lastKind == 0 && page.contentKind() == 0,
-                          "★★ U37.16 用户自己切下拉框才发一发，带的正是新下标",
-                          QStringLiteral("发了 %1 发，最后一发=%2").arg(kindSignals).arg(lastKind));
-
-                    QList<ServerSettingsPage::ContentRow> rows;
-                    ServerSettingsPage::ContentRow enabledRow;
-                    enabledRow.name = QStringLiteral("alpha.jar");
-                    enabledRow.size = QStringLiteral("1.2 MB");
-                    enabledRow.disabled = false;
-                    rows << enabledRow;
-                    ServerSettingsPage::ContentRow disabledRow;
-                    disabledRow.name = QStringLiteral("beta.zip.disabled");
-                    disabledRow.size = QStringLiteral("340 KB");
-                    disabledRow.disabled = true;
-                    rows << disabledRow;
-                    page.setContentRows(rows);
-                    QApplication::processEvents();
-                    check(contentTree->topLevelItemCount() == 2,
-                          "★ U37.16 两行就摆两行（禁用着的那一行也在 —— 它还在文件夹里）",
-                          QString::number(contentTree->topLevelItemCount()));
-                    if (contentTree->topLevelItemCount() == 2) {
-                        QTreeWidgetItem *first = contentTree->topLevelItem(0);
-                        QTreeWidgetItem *second = contentTree->topLevelItem(1);
-                        check(first->text(0) == QStringLiteral("alpha.jar") &&
-                                  first->text(1) == QStringLiteral("1.2 MB") &&
-                                  first->text(2) ==
-                                      MainWindowUI::serverSettingsContentStateText(false),
-                              "★ U37.16 第一行的三格逐字摆进来；状态那格走唯一出处",
-                              QStringLiteral("%1 / %2 / %3")
-                                  .arg(first->text(0), first->text(1), first->text(2)));
-                        check(first->data(0, Qt::UserRole).toString() ==
-                                      QStringLiteral("alpha.jar") &&
-                                  second->data(0, Qt::UserRole).toString() ==
-                                      QStringLiteral("beta.zip.disabled"),
-                              "★★ U37.16 认人记的是**原样那个文件名**（带 `.disabled` 尾巴的"
-                              "也照原样 —— 摘尾巴那条规矩的出处是 `ServerContent`，这一层不抄）");
-                        check(!first->data(0, Qt::UserRole + 1).toBool() &&
-                                  second->data(0, Qt::UserRole + 1).toBool(),
-                              "★★ U37.16 「禁用着没有」摆进来那一份说了算（`false`/`true` 原样）");
-                        check(second->font(0).italic() && second->font(1).italic() &&
-                                  second->font(2).italic() &&
-                                  second->foreground(0).color().alpha() == 150 &&
-                                  second->text(2) ==
-                                      MainWindowUI::serverSettingsContentStateText(true),
-                              "★★ U37.16 禁用着的那一行整行画灰 + 斜体（它不加载了），状态那格"
-                              "写「已禁用（不加载）」",
-                              QStringLiteral("italic=%1 alpha=%2")
-                                  .arg(second->font(0).italic())
-                                  .arg(second->foreground(0).color().alpha()));
-                        check(!first->font(0).italic() &&
-                                  first->text(2) ==
-                                      MainWindowUI::serverSettingsContentStateText(false),
-                              "★ U37.16 启用着的那一行不斜、状态写「启用中」（两类不是一个样子）");
-
-                        // 没选中：那颗按钮没意义 ⇒ 灰着，字落在「禁用」上（选中了才翻）。
-                        contentTree->setCurrentItem(nullptr);
-                        check(page.selectedContentName().isEmpty() &&
-                                  contentToggle->isEnabled() == false &&
-                                  contentToggle->text() ==
-                                      MainWindowUI::serverSettingsContentDisableText(),
-                              "★★ U37.16 没选中任何一行 ⇒「启用 / 禁用」那颗灰着（点了也"
-                              "不知道该动谁）");
-
-                        QString toggledName;
-                        bool toggledEnable = true;
-                        int toggleSignals = 0;
-                        QObject::connect(&page,
-                                         &ServerSettingsPage::contentToggleRequested, &page,
-                                         [&toggledName, &toggledEnable,
-                                          &toggleSignals](const QString &name, bool enable) {
-                                             toggledName = name;
-                                             toggledEnable = enable;
-                                             ++toggleSignals;
-                                         });
-                        contentTree->setCurrentItem(first);
-                        check(page.selectedContentName() == QStringLiteral("alpha.jar") &&
-                                  page.selectedContentDisabled() == false &&
-                                  contentToggle->isEnabled() &&
-                                  contentToggle->text() ==
-                                      MainWindowUI::serverSettingsContentDisableText(),
-                              "★★ U37.16 选中启用着的那一行 ⇒ 按钮的字是「禁用」");
-                        contentToggle->click();
-                        check(toggleSignals == 1 &&
-                                  toggledName == QStringLiteral("alpha.jar") &&
-                                  toggledEnable == false,
-                              "★★ U37.16 按下去发的是（这一行的原样名字, `false`=要禁用）"
-                              "—— 产品侧拿名字认文件、拿布尔认方向",
-                              QStringLiteral("%1 / %2 / %3")
-                                  .arg(toggleSignals)
-                                  .arg(toggledName)
-                                  .arg(toggledEnable));
-                        contentTree->setCurrentItem(second);
-                        check(page.selectedContentDisabled() == true &&
-                                  contentToggle->text() ==
-                                      MainWindowUI::serverSettingsContentEnableText(),
-                              "★★ U37.16 选中禁用着的那一行 ⇒ 按钮翻成「启用」");
-                        contentToggle->click();
-                        check(toggleSignals == 2 && toggledEnable == true,
-                              "★★ U37.16 那一发要的是「启用」（`true`，正好翻回来）",
-                              QString::number(toggledEnable));
-
-                        int addSignals = 0;
-                        int openFolderSignals = 0;
-                        int refreshSignals = 0;
-                        QObject::connect(&page, &ServerSettingsPage::contentAddRequested,
-                                         &page, [&addSignals] { ++addSignals; });
-                        QObject::connect(
-                            &page, &ServerSettingsPage::contentOpenFolderRequested, &page,
-                            [&openFolderSignals] { ++openFolderSignals; });
-                        QObject::connect(&page, &ServerSettingsPage::contentRefreshRequested,
-                                         &page, [&refreshSignals] { ++refreshSignals; });
-                        contentAdd->click();
-                        contentOpenFolder->click();
-                        contentRefresh->click();
-                        check(addSignals == 1 && openFolderSignals == 1 &&
-                                  refreshSignals == 1 && toggleSignals == 2,
-                              "★★ U37.16 那几颗各发各的信号，一发不多一发不少（串线的话按"
-                              "「刷新」会去弹文件选择框）",
-                              QStringLiteral("添加=%1 打开=%2 刷新=%3 翻=%4")
-                                  .arg(addSignals)
-                                  .arg(openFolderSignals)
-                                  .arg(refreshSignals)
-                                  .arg(toggleSignals));
+                    check(page.contentKind() == 1 && changes == 0, "U37.16 程序切换目录不触发重新扫描");
+                    for (int index : {2, 1, 0}) {
+                        sections->setCurrentItem(navigation->child(index));
+                        check(files->isVisibleTo(&page) && page.contentFilesPage() == files,
+                              "U37.16 三类文件共用文件页");
                     }
-                    page.setContentNote(QStringLiteral("文件夹：/srv/mc/mods"));
-                    check(contentNote->text() == QStringLiteral("文件夹：/srv/mc/mods"),
-                          "★ U37.16 顶上那句说明逐字摆进来（文件夹在哪儿由翻译点拼好）");
-
-                    // 服务端在跑：动盘那两颗锁上；只读那两颗（打开文件夹 / 刷新）照旧能按 ——
-                    // 它们不改任何东西，看一眼盘上的情况永远是安全的。
-                    const QString runningNote = MainWindowUI::serverSettingsRunningNote();
-                    page.setEditable(false, runningNote);
-                    check(!contentAdd->isEnabled() && !contentToggle->isEnabled() &&
-                              contentOpenFolder->isEnabled() && contentRefresh->isEnabled(),
-                          "★★★ U37.16 在跑的时候「添加…」和「启用 / 禁用」锁上，而「打开文件夹」"
-                          "「刷新」照旧能按（只读，不改任何东西）");
-                    page.setEditable(true, QString());
-                    check(contentAdd->isEnabled(),
-                          "★ U37.16 停下来了「添加…」就回来了");
-
-                    page.setContentRows(QList<ServerSettingsPage::ContentRow>());
-                    check(contentTree->topLevelItemCount() == 0 &&
-                              contentToggle->isEnabled() == false,
-                          "★ U37.16 空的文件夹 ⇒ 一行都没有、那颗按钮也跟着灰回去");
+                    check(changes == 3 && page.contentKind() == 1, "U37.16 每次切换内容类型触发一次扫描");
+                    int added = 0, opened = 0;
+                    QObject::connect(&page, &ServerSettingsPage::contentAddRequested, &scope, [&] { ++added; });
+                    QObject::connect(&page, &ServerSettingsPage::contentOpenFolderRequested, &scope, [&] { ++opened; });
+                    files->importButton()->click();
+                    files->openFolderButton()->click();
+                    check(added == 1 && opened == 1, "U37.16 添加和打开文件夹各触发一次");
+                    page.setContentNote(QStringLiteral("文件夹：/srv/mc/plugins"));
+                    check(note->text() == QStringLiteral("文件夹：/srv/mc/plugins"), "U37.16 显示当前服务端文件目录");
+                    QTemporaryDir dir;
+                    QFile alpha(dir.filePath(QStringLiteral("alpha.jar")));
+                    QFile beta(dir.filePath(QStringLiteral("beta.jar.disabled")));
+                    if (dir.isValid() && alpha.open(QIODevice::WriteOnly) && beta.open(QIODevice::WriteOnly)) {
+                        alpha.close();
+                        beta.close();
+                        files->setDirectory(dir.path());
+                        files->refresh();
+                        check(files->list()->count() == 2 &&
+                                  files->rowActionEnabled(0, InstanceFilesPage::RowAction::Detail) &&
+                                  files->rowActionEnabled(0, InstanceFilesPage::RowAction::Toggle) &&
+                                  files->rowActionEnabled(0, InstanceFilesPage::RowAction::Delete),
+                              "U37.16 文件信息、开关和删除可用，禁用的文件也列出");
+                        files->setStateFilter(InstanceFilesPage::StateFilter::Disabled);
+                        check(files->list()->count() == 1 && files->list()->item(0)->data(
+                                  InstanceFilesPage::pathRole()).toString() == beta.fileName(),
+                              "U37.16 按禁用状态筛选并保留完整路径");
+                        files->setStateFilter(InstanceFilesPage::StateFilter::All);
+                        files->setSearchText(QStringLiteral("alpha"));
+                        check(files->list()->count() == 1, "U37.16 搜索文件名");
+                        page.setEditable(false, MainWindowUI::serverSettingsRunningNote());
+                        check(!files->importButton()->isEnabled() && files->openFolderButton()->isEnabled() &&
+                                  files->rowActionEnabled(0, InstanceFilesPage::RowAction::Detail) &&
+                                  !files->rowActionEnabled(0, InstanceFilesPage::RowAction::Toggle) &&
+                                  !files->rowActionEnabled(0, InstanceFilesPage::RowAction::Delete),
+                              "U37.16 运行中保留只读操作，锁定添加、开关和删除");
+                        page.setEditable(true, {});
+                        check(files->importButton()->isEnabled() &&
+                                  files->rowActionEnabled(0, InstanceFilesPage::RowAction::Toggle),
+                              "U37.16 服务端停止后恢复写入操作");
+                        files->setDirectory({});
+                    } else {
+                        check(false, "U37.16 创建临时文件");
+                    }
                 }
             }
-
             // ---------- ⑤ 「踢出…」（名字不是身份键）----------
             {
                 auto *playerTree = page.findChild<QTreeWidget *>(

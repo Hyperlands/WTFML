@@ -185,14 +185,11 @@ void GlassPopover::paintSurface(QPainter &p, const QRectF &rect, qreal radius, b
     }
     p.restore();
     p.fillPath(path, t.glass);
-    p.setPen(QPen(t.glassEdge, 1));
-    p.drawLine(QPointF(rect.left() + radius, rect.top() + 0.5),
-               QPointF(rect.right() - radius, rect.top() + 0.5));
 }
 
 void GlassPopover::paintEvent(QPaintEvent *) {
-    // 面：先铺它那一块整窗磨砂（和整页覆盖层同一层），把下面的正文整块盖住，再压玻璃色
-    // + 顶上一道极淡高光，不描边。只压一层半透明玻璃色的话，底下的主按钮、大标题会透上来。
+    // 面：先铺它那一块整窗磨砂（和整页覆盖层同一层），把下面的正文整块盖住，再压玻璃色，
+    // 四边都不描线。只压一层半透明玻璃色的话，底下的主按钮、大标题会透上来。
     // 系统背板（亚克力 / 云母）拍不进阴影效果那张位图，退回不透明的页底色。
     QPainter p(this);
     QPainterPath path;

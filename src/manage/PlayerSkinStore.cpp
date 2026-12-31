@@ -20,6 +20,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSaveFile>
+#include <QTimer>
 #include <QUrl>
 
 #include "../util/AppPaths.hpp"
@@ -48,6 +49,16 @@ constexpr char kTextureHost[] = "textures.minecraft.net";
 /// 验证工程的地址覆盖（见 setEndpointOverrides）。空 = 官方地址。
 QString g_profileBaseOverride;
 QString g_textureBaseOverride;
+
+/// 贴图网络失败后的自动重试间隔：第一次失败后等 3 秒，第二次失败后等 10 秒；还不行才报失败。
+/// 测试可以缩短（见 setTextureRetryDelaysForTest）。
+const QList<int> kDefaultTextureRetryDelaysMs = {3000, 10000};
+QList<int> g_textureRetryDelaysOverride;
+
+QList<int> textureRetryDelays() {
+    return g_textureRetryDelaysOverride.isEmpty() ? kDefaultTextureRetryDelaysMs
+                                                   : g_textureRetryDelaysOverride;
+}
 
 QString withTrailingSlash(QString base) {
     if (!base.isEmpty() && !base.endsWith(QLatin1Char('/'))) base += QLatin1Char('/');
@@ -217,6 +228,10 @@ void PlayerSkinStore::setEndpointOverrides(const QString &profileBase,
                                            const QString &textureBase) {
     g_profileBaseOverride = profileBase.trimmed();
     g_textureBaseOverride = textureBase.trimmed();
+}
+
+void PlayerSkinStore::setTextureRetryDelaysForTest(const QList<int> &delaysMs) {
+    g_textureRetryDelaysOverride = delaysMs;
 }
 
 QString PlayerSkinStore::textureUrlForHash(const QString &hash) {
@@ -487,47 +502,87 @@ void PlayerSkinStore::fetchTexture(const QString &url) {
         return;
     }
 
+    // 同一地址正在下载或等着重试时不重复发（披风列表和档案可能前后脚各要一次同一张图）。
+    if (m_textureRequests.contains(url)) {
+        return;
+    }
+    m_textureRequests.insert(url);
+    startTextureAttempt(url, target, cached, 0);
+}
+
+void PlayerSkinStore::startTextureAttempt(const QString &url, const QUrl &target,
+                                          const QString &cached, int attempt) {
     QNetworkRequest request(target);
     // 同 refreshForUuid：超时由 ControlGet 按剩余时间设，排队也算在里面。
     RequestBudget::ControlGet::start(
         this, m_network, request, kTransferTimeoutMs,
-        [this, url, cached](QNetworkReply *reply, const QString &jobError) {
+        [this, url, target, cached, attempt](QNetworkReply *reply, const QString &jobError) {
+            QString failure;
+            bool retryable = false;
+            QByteArray bytes;
             if (reply == nullptr) {
-                // 同上：没发出去/被掐/包装层先没，都是"这次没成"。
-                emit failed(QCoreApplication::translate("PlayerSkinStore", "下载贴图失败：%1").arg(jobError));
-                return;
+                // 没发出去/被掐/包装层先没，都算这一趟没成；网络类失败允许自动再试。
+                failure = QCoreApplication::translate("PlayerSkinStore", "下载贴图失败：%1")
+                              .arg(jobError);
+                retryable = true;
+            } else {
+                bytes = reply->readAll();
+                const QString networkError = reply->errorString();
+                const int httpStatus =
+                    reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const bool ok = reply->error() == QNetworkReply::NoError;
+                if (!ok) {
+                    failure = QCoreApplication::translate("PlayerSkinStore", "下载贴图失败：%1")
+                                  .arg(networkError);
+                    // 429 限流不追（和档案那条路同一口径）；其余瞬时网络失败才重试。
+                    retryable = httpStatus != HttpClient::kStatusTooManyRequests &&
+                                HttpClient::transientReply(reply);
+                } else {
+                    if (!looksLikeSkinPng(bytes)) {
+                        // **不落盘**。往里写一张垃圾图，下次开窗会把它当"命中缓存"用，而缓存是
+                        // 永不失效的 —— 那张图会一直错下去，而且再也不会有人去重下它。
+                        m_textureRequests.remove(url);
+                        emit failed(QCoreApplication::translate(
+                            "PlayerSkinStore", "贴图不是宽 64 的皮肤 PNG（%1 字节）")
+                                        .arg(bytes.size()));
+                        return;
+                    }
+                    if (!QDir().mkpath(AppPaths::skinsDir())) {
+                        m_textureRequests.remove(url);
+                        emit failed(QCoreApplication::translate("PlayerSkinStore", "无法创建目录 %1。")
+                                        .arg(QDir::toNativeSeparators(AppPaths::skinsDir())));
+                        return;
+                    }
+                    QSaveFile file(cached);
+                    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()
+                        || !file.commit()) {
+                        // 落盘失败（磁盘满、权限）时**也当失败**：这张图只在内存里，而调用方要的是
+                        // 一个能读的路径。说清楚比"发一个读不到的路径"强。
+                        m_textureRequests.remove(url);
+                        emit failed(QCoreApplication::translate("PlayerSkinStore", "无法保存贴图：%1")
+                                        .arg(QDir::toNativeSeparators(cached)));
+                        return;
+                    }
+                    m_textureRequests.remove(url);
+                    emit textureReady(url, cached);
+                    return;
+                }
             }
-            const QByteArray bytes = reply->readAll();
-            const QString networkError = reply->errorString();
-            const bool ok = reply->error() == QNetworkReply::NoError;
 
-            if (!ok) {
-                emit failed(QCoreApplication::translate("PlayerSkinStore", "下载贴图失败：%1").arg(networkError));
-                return;
+            if (retryable) {
+                const QList<int> delays = textureRetryDelays();
+                if (attempt < delays.size()) {
+                    const int delay = delays.at(attempt);
+                    QTimer::singleShot(delay, this, [this, url, target, cached, attempt] {
+                        if (!m_textureRequests.contains(url)) {
+                            return;
+                        }
+                        startTextureAttempt(url, target, cached, attempt + 1);
+                    });
+                    return;
+                }
             }
-            if (!looksLikeSkinPng(bytes)) {
-                // **不落盘**。往里写一张垃圾图，下次开窗会把它当"命中缓存"用，而缓存是
-                // 永不失效的 —— 那张图会一直错下去，而且再也不会有人去重下它。
-                emit failed(
-                    QCoreApplication::translate("PlayerSkinStore", "贴图不是宽 64 "
-                                                                   "的皮肤 PNG（%1 字节）").arg(bytes.size()));
-                return;
-            }
-
-            if (!QDir().mkpath(AppPaths::skinsDir())) {
-                emit failed(QCoreApplication::translate("PlayerSkinStore", "无法创建目录 %1。")
-                                .arg(QDir::toNativeSeparators(AppPaths::skinsDir())));
-                return;
-            }
-            QSaveFile file(cached);
-            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()
-                || !file.commit()) {
-                // 落盘失败（磁盘满、权限）时**也当失败**：这张图只在内存里，而调用方要的是
-                // 一个能读的路径。说清楚比"发一个读不到的路径"强。
-                emit failed(
-                    QCoreApplication::translate("PlayerSkinStore", "无法保存贴图：%1").arg(QDir::toNativeSeparators(cached)));
-                return;
-            }
-            emit textureReady(url, cached);
+            m_textureRequests.remove(url);
+            emit failed(failure);
         });
 }

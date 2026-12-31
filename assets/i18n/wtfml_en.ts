@@ -1464,10 +1464,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>This chat has been deleted.</translation>
         </message>
         <message>
-            <source>SearXNG 地址须为 http/https。</source>
-            <translation>SearXNG URL must use http or https.</translation>
-        </message>
-        <message>
             <source>无可用的 API Key；请填写或保存后再测试。</source>
             <translation>No API key available. Enter or save one before testing.</translation>
         </message>
@@ -1516,10 +1512,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>This model doesn't accept image input; later images are blocked before sending and aren't resent.</translation>
         </message>
         <message>
-            <source>自动</source>
-            <translation>Automatic</translation>
-        </message>
-        <message>
             <source>API 与模型设置</source>
             <translation>API and model settings</translation>
         </message>
@@ -1528,8 +1520,8 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Will clear on save; the old key won't be shown again.</translation>
         </message>
         <message>
-            <source>尚未填写搜索服务密钥。</source>
-            <translation>Enter the search service key.</translation>
+            <source>搜索服务</source>
+            <translation>Search services</translation>
         </message>
         <message>
             <source>接口地址已更改，请填写新密钥或清除已存密钥。</source>
@@ -6855,23 +6847,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>搜索服务</source>
-            <translation>Search service</translation>
-        </message>
-        <message>
-            <source>联网查找资料时使用。「自动」无需密钥，服务不可用时自动更换。</source>
-            <translation>Used for web lookups. "Automatic" needs no key and switches services when one is unavailable.</translation>
-        </message>
-        <message>
-            <source>申请密钥</source>
-            <translation>Get a key</translation>
-        </message>
-        <message>
-            <source>搜索服务密钥</source>
-            <translation>Search service key</translation>
-        </message>
-        <message>
-            <source>实例须启用 JSON 输出格式。</source>
-            <translation>The instance must have JSON output enabled.</translation>
+            <translation>Search services</translation>
         </message>
         <message>
             <source>游戏中</source>
@@ -7066,12 +7042,16 @@ Start a new chat for each separate problem.</translation>
             <translation>Advanced</translation>
         </message>
         <message>
-            <source>SearXNG 地址</source>
-            <translation>SearXNG URL</translation>
-        </message>
-        <message>
             <source>「自动」会向接口确认该模型是否支持图片（依据模型列表中的声明，或发送一张小图检测一次）；也可以在此直接指定。</source>
             <translation>"Automatic" asks the endpoint whether this model accepts images (either declared in the model list, or tested once with a small image); you can also set it here directly.</translation>
+        </message>
+        <message>
+            <source>配置…</source>
+            <translation>Configure…</translation>
+        </message>
+        <message>
+            <source>联网查找资料时使用。可同时启用多个，按顺序使用，不可用时自动更换。</source>
+            <translation>Used for web lookups. Enable several to use them in order, switching when one is unavailable.</translation>
         </message>
         <message>
             <source>游戏内 HUD 大小</source>
@@ -7194,12 +7174,12 @@ Start a new chat for each separate problem.</translation>
             <translation>Context limit %1 tokens (from the built-in list). Supports thinking effort.</translation>
         </message>
         <message>
-            <source>可留空</source>
-            <translation>Optional</translation>
+            <source>未启用</source>
+            <translation>Disabled</translation>
         </message>
         <message>
-            <source>可不填写，使用该服务的免费额度。</source>
-            <translation>Optional. Without a key, the service's free quota is used.</translation>
+            <source>、</source>
+            <translation>, </translation>
         </message>
         <message>
             <source>上下文上限 %1 token（来自接口），支持思考强度。</source>
@@ -7965,6 +7945,93 @@ Start a new chat for each separate problem.</translation>
         </message>
     </context>
     <context>
+        <name>AgentWebSearchPage</name>
+        <message>
+            <source>按顺序使用已启用的服务，不可用时自动更换为下一项。</source>
+            <translation>Enabled services are used in order. When one is unavailable, the next one is used.</translation>
+        </message>
+        <message>
+            <source>已启用</source>
+            <translation>Enabled</translation>
+        </message>
+        <message>
+            <source>未启用搜索服务，智能体无法联网搜索。</source>
+            <translation>No search service is enabled, so the assistant can't search the web.</translation>
+        </message>
+        <message>
+            <source>未启用</source>
+            <translation>Disabled</translation>
+        </message>
+        <message>
+            <source>上移</source>
+            <translation>Move up</translation>
+        </message>
+        <message>
+            <source>下移</source>
+            <translation>Move down</translation>
+        </message>
+        <message>
+            <source>SearXNG 地址</source>
+            <translation>SearXNG URL</translation>
+        </message>
+        <message>
+            <source>实例须启用 JSON 输出格式。</source>
+            <translation>The instance must have JSON output enabled.</translation>
+        </message>
+        <message>
+            <source>%1 密钥</source>
+            <translation>%1 key</translation>
+        </message>
+        <message>
+            <source>申请密钥</source>
+            <translation>Get a key</translation>
+        </message>
+        <message>
+            <source>清除已存密钥</source>
+            <translation>Clear saved key</translation>
+        </message>
+        <message>
+            <source>密钥无效</source>
+            <translation>Invalid key</translation>
+        </message>
+        <message>
+            <source>额度已用尽或请求过于频繁</source>
+            <translation>Quota used up or too many requests</translation>
+        </message>
+        <message>
+            <source>尚未保存密钥</source>
+            <translation>No key saved</translation>
+        </message>
+        <message>
+            <source>连接失败</source>
+            <translation>Couldn't connect</translation>
+        </message>
+        <message>
+            <source>无需密钥</source>
+            <translation>No key needed</translation>
+        </message>
+        <message>
+            <source>需要地址</source>
+            <translation>URL required</translation>
+        </message>
+        <message>
+            <source>已保存密钥</source>
+            <translation>Key saved</translation>
+        </message>
+        <message>
+            <source>需要密钥</source>
+            <translation>Key required</translation>
+        </message>
+        <message>
+            <source>密钥可选</source>
+            <translation>Key optional</translation>
+        </message>
+        <message>
+            <source>可留空</source>
+            <translation>Optional</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentWebTools</name>
         <message>
             <source>审批请求已失效。</source>
@@ -7999,16 +8066,16 @@ Start a new chat for each separate problem.</translation>
             <translation>Read web pages</translation>
         </message>
         <message>
-            <source>尚未填写 %1 的密钥，请在设置中填写或更换搜索服务。</source>
-            <translation>No key for %1. Add one in Settings or switch the search service.</translation>
-        </message>
-        <message>
             <source>联网组件未接入。</source>
             <translation>Web component not connected.</translation>
         </message>
         <message>
             <source>搜索词不能为空。</source>
             <translation>Search query can't be empty.</translation>
+        </message>
+        <message>
+            <source>没有可用的搜索服务，请在设置中启用。</source>
+            <translation>No search service is available. Enable one in Settings.</translation>
         </message>
         <message>
             <source>搜索词将发送至 %1。</source>
@@ -8065,10 +8132,6 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>读取了 %1 个网页，%2 个读取失败。</source>
             <translation>Pages read: %1. Failed: %2.</translation>
-        </message>
-        <message>
-            <source>SearXNG 地址不可用：%1</source>
-            <translation>SearXNG URL unavailable: %1</translation>
         </message>
         <message>
             <source>用户拒绝了此次联网请求。</source>
@@ -18858,6 +18921,18 @@ In-place upgrade keeps all user files.</translation>
             <source>含空格的路径要加双引号；参数里不能带双引号。留空表示不包装。</source>
             <translation>Quote paths that contain spaces. Wrapper arguments cannot contain double quotes. Leave empty for no wrapper.</translation>
         </message>
+        <message>
+            <source>生成配套服务端…</source>
+            <translation>Create matching server…</translation>
+        </message>
+        <message>
+            <source>联机</source>
+            <translation>Multiplayer</translation>
+        </message>
+        <message>
+            <source>按当前版本新建服务端，可预览模组并选择存档。</source>
+            <translation>Create a server for this version. Preview the mods and choose a world to copy.</translation>
+        </message>
     </context>
     <context>
         <name>InstanceTransferController</name>
@@ -25010,6 +25085,194 @@ Exit details: %4
         <message>
             <source>「%1」已结束，退出码：%2</source>
             <translation>"%1" stopped, exit code: %2</translation>
+        </message>
+        <message>
+            <source>生成配套服务端</source>
+            <translation>Create matching server</translation>
+        </message>
+        <message>
+            <source>生成配套客户端</source>
+            <translation>Create matching client</translation>
+        </message>
+        <message>
+            <source>请先关闭游戏或服务端，等待安装、备份等任务完成。</source>
+            <translation>Close the game or stop the server, then wait for installations, backups and other tasks to finish.</translation>
+        </message>
+        <message>
+            <source>需要已安装且版本明确的原版、Fabric、Forge、NeoForge 或 Quilt 实例。</source>
+            <translation>Select an installed Vanilla, Fabric, Forge, NeoForge or Quilt instance with a known version.</translation>
+        </message>
+        <message>
+            <source>原实例目录不可用或指向链接。</source>
+            <translation>The original instance folder is unavailable or is a link.</translation>
+        </message>
+        <message>
+            <source>原实例或游戏目录已变化，请重新生成副本。</source>
+            <translation>The original instance or game folder changed. Create the copy again.</translation>
+        </message>
+        <message>
+            <source>配套客户端「%1」已加入安装队列。</source>
+            <translation>The matching client "%1" was added to the installation queue.</translation>
+        </message>
+        <message>
+            <source>安装目标或版本已变化，未写入所选内容。</source>
+            <translation>The installation location or version changed. No selected files were copied.</translation>
+        </message>
+        <message>
+            <source>生成配套副本「%1」</source>
+            <translation>Create matching copy "%1"</translation>
+        </message>
+        <message>
+            <source>已生成配套副本「%1」。</source>
+            <translation>Created matching copy "%1".</translation>
+        </message>
+        <message>
+            <source>已跳过 %1 份可能含凭据或格式不支持的配置。</source>
+            <translation> Skipped %1 config files that may contain credentials or use an unsupported format.</translation>
+        </message>
+        <message>
+            <source>未能完成配套副本</source>
+            <translation>Couldn't finish creating the matching copy</translation>
+        </message>
+        <message>
+            <source>目标目录已变化，已取消安装。</source>
+            <translation>The target folder changed. Installation canceled.</translation>
+        </message>
+        <message>
+            <source>尚有未保存的修改</source>
+            <translation>Unsaved changes</translation>
+        </message>
+        <message>
+            <source>关闭前是否保存此服务端的设置和存档修改？</source>
+            <translation>Save changes to this server's settings and world before closing?</translation>
+        </message>
+        <message>
+            <source>保存并关闭</source>
+            <translation>Save and close</translation>
+        </message>
+        <message>
+            <source>放弃修改</source>
+            <translation>Discard changes</translation>
+        </message>
+        <message>
+            <source>继续编辑</source>
+            <translation>Keep editing</translation>
+        </message>
+        <message>
+            <source>当前无法保存</source>
+            <translation>Can't save right now</translation>
+        </message>
+        <message>
+            <source>正在读取日志…</source>
+            <translation>Reading log…</translation>
+        </message>
+        <message>
+            <source>最近的控制台输出</source>
+            <translation>Recent console output</translation>
+        </message>
+        <message>
+            <source>无法读取此日志。请检查文件完整性及解压后大小是否超过 64 MiB。</source>
+            <translation>Couldn't read this log. Check whether the file is damaged or exceeds 64 MiB when decompressed.</translation>
+        </message>
+        <message>
+            <source>导出服务端日志</source>
+            <translation>Export server log</translation>
+        </message>
+        <message>
+            <source>文本文件 (*.txt *.log)</source>
+            <translation>Text files (*.txt *.log)</translation>
+        </message>
+        <message>
+            <source>无法导出</source>
+            <translation>Can't export</translation>
+        </message>
+        <message>
+            <source>请另选文件，保留服务端目录中的原文件。</source>
+            <translation>Choose another file to keep the original in the server folder intact.</translation>
+        </message>
+        <message>
+            <source>正在检查服务端…</source>
+            <translation>Checking server…</translation>
+        </message>
+        <message>
+            <source>文件位置已变化，请刷新后重试。</source>
+            <translation>The file location changed. Refresh and try again.</translation>
+        </message>
+        <message>
+            <source>移入回收站</source>
+            <translation>Move to Recycle Bin</translation>
+        </message>
+        <message>
+            <source>将服务端「%1」中的 %2 个文件移入回收站？
+
+%3</source>
+            <translation>Move %2 files from server "%1" to the Recycle Bin?
+
+%3</translation>
+        </message>
+        <message>
+            <source>文件「%1」已变化，请刷新后重试。</source>
+            <translation>The file "%1" changed. Refresh and try again.</translation>
+        </message>
+        <message>
+            <source>启用</source>
+            <translation>Enable</translation>
+        </message>
+        <message>
+            <source>禁用</source>
+            <translation>Disable</translation>
+        </message>
+        <message>
+            <source>服务端「%1」%2了 %3 / %4 个文件。</source>
+            <translation>Server "%1" — %2 completed for %3 of %4 files.</translation>
+        </message>
+        <message>
+            <source>部分文件未能恢复，原文件保留在「%1」。</source>
+            <translation>Some files could not be restored. The originals are in “%1”.</translation>
+        </message>
+        <message>
+            <source>下载的「%1」未通过完整性校验，原文件未改变。</source>
+            <translation>The download for “%1” failed verification. The original file is unchanged.</translation>
+        </message>
+        <message>
+            <source>请检查所选世界和内容目录。</source>
+            <translation>Check the selected world and content folder.</translation>
+        </message>
+        <message>
+            <source>%1（请选择普通 %2 文件）</source>
+            <translation>%1 (select a regular %2 file)</translation>
+        </message>
+        <message>
+            <source>%1（%2）</source>
+            <translation>%1 (%2)</translation>
+        </message>
+        <message>
+            <source>更新服务端模组</source>
+            <translation>Update server mods</translation>
+        </message>
+        <message>
+            <source>更新「%1」的 %2 个模组？请确认新版本所需的前置已安装。
+
+%3</source>
+            <translation>Update %2 mods on “%1”? Make sure the dependencies required by the new versions are installed.
+
+%3</translation>
+        </message>
+        <message>
+            <source>更新清单已变化</source>
+            <translation>Update list changed</translation>
+        </message>
+        <message>
+            <source>检测结果或本地文件在确认期间发生变化，请重新查看清单。</source>
+            <translation>The update results or local files changed during confirmation. Review the list again.</translation>
+        </message>
+        <message>
+            <source>无法替换「%1」，请检查文件是否被占用。</source>
+            <translation>Could not replace “%1”. Check if the file is in use.</translation>
+        </message>
+        <message>
+            <source>无法暂存「%1」，请检查文件是否被占用。</source>
+            <translation>Could not back up “%1”. Check if the file is in use.</translation>
         </message>
     </context>
     <context>
@@ -40672,6 +40935,98 @@ Close the app using the port, or change the port in General.</translation>
             <source>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</source>
             <translation>View output, enter commands, and stop the server from its Windows console.</translation>
         </message>
+        <message>
+            <source>自动分配</source>
+            <translation>Automatic</translation>
+        </message>
+        <message>
+            <source>启动脚本指定的最大内存为 %1 MB。</source>
+            <translation>The startup script sets the memory limit to %1 MB.</translation>
+        </message>
+        <message>
+            <source>启动设置和服务端属性尚未保存</source>
+            <translation>Unsaved changes to launch settings and server properties</translation>
+        </message>
+        <message>
+            <source>启动器内置控制台</source>
+            <translation>Built-in launcher console</translation>
+        </message>
+        <message>
+            <source>系统原生控制台</source>
+            <translation>System console</translation>
+        </message>
+        <message>
+            <source>生成配套客户端…</source>
+            <translation>Create matching client…</translation>
+        </message>
+        <message>
+            <source>手动分配</source>
+            <translation>Manual</translation>
+        </message>
+        <message>
+            <source>分配方式</source>
+            <translation>Allocation</translation>
+        </message>
+        <message>
+            <source>可分行填写，含空格的参数请用双引号包裹。此处的 -Xmx 会覆盖上方的最大内存。</source>
+            <translation>You can enter arguments on separate lines. Put arguments containing spaces in double quotes. An -Xmx value here overrides the memory limit above.</translation>
+        </message>
+        <message>
+            <source>日志和崩溃报告</source>
+            <translation>Logs and crash reports</translation>
+        </message>
+        <message>
+            <source>导出脱敏文本…</source>
+            <translation>Export redacted text…</translation>
+        </message>
+        <message>
+            <source>预览和导出均已脱敏，最多保留末尾 512 KiB。分享前请检查聊天等内容。</source>
+            <translation>Previews and exports are redacted and limited to the last 512 KiB. Check chat messages and other content before sharing.</translation>
+        </message>
+        <message>
+            <source>沿用启动脚本</source>
+            <translation>Use startup script</translation>
+        </message>
+        <message>
+            <source>跟随全局，启动时自动分配内存。</source>
+            <translation>Global settings allocate memory automatically at startup.</translation>
+        </message>
+        <message>
+            <source>跟随全局，最大内存为 %1 MB。</source>
+            <translation>Global settings limit memory to %1 MB.</translation>
+        </message>
+        <message>
+            <source>跟随全局（%1）</source>
+            <translation>Global (%1)</translation>
+        </message>
+        <message>
+            <source>启动设置尚未保存</source>
+            <translation>Unsaved changes to launch settings</translation>
+        </message>
+        <message>
+            <source>启动时根据可用内存和启用的模组数量自动分配。</source>
+            <translation>Memory is allocated at startup based on available memory and the number of enabled mods.</translation>
+        </message>
+        <message>
+            <source>此服务端的最大内存为 %1 MB。</source>
+            <translation>This server can use up to %1 MB of memory.</translation>
+        </message>
+        <message>
+            <source>选择本地文件，也可以将文件拖到这里。</source>
+            <translation>Select local files or drop them here.</translation>
+        </message>
+        <message>
+            <source>共 %1 个模组</source>
+            <translation>%1 mods</translation>
+        </message>
+        <message>
+            <source>共 %1 个数据包</source>
+            <translation>%1 data packs</translation>
+        </message>
+        <message>
+            <source>共 %1 个插件</source>
+            <translation>%1 plugins</translation>
+        </message>
     </context>
     <context>
         <name>ServerStartScript</name>
@@ -45933,4 +46288,193 @@ This copy already asked it to bring its window up but got no answer. Find it on 
 This copy already asked it to bring its window up but got no answer. Find it on the taskbar or in a game log window.</translation>
         </message>
     </context>
-    </TS>
+    <context>
+        <name>CompanionCopy</name>
+        <message>
+            <source>「%1」不可读取、包含链接或在复制时发生变化。请关闭游戏或服务端后重试。</source>
+            <translation>"%1" is unreadable, contains a link or changed during copying. Close the game or stop the server and try again.</translation>
+        </message>
+        <message>
+            <source>原实例目录不可用或指向链接。</source>
+            <translation>The original instance folder is unavailable or is a link.</translation>
+        </message>
+        <message>
+            <source>模组目录指向链接，无法安全复制。</source>
+            <translation>The mods folder is a link and can't be copied safely.</translation>
+        </message>
+        <message>
+            <source>模组目录不可读，请检查访问权限。</source>
+            <translation>Can't read the mods folder. Check your access permissions.</translation>
+        </message>
+        <message>
+            <source>原实例目录已变化，请重新选择。</source>
+            <translation>The original instance folder changed. Select it again.</translation>
+        </message>
+        <message>
+            <source>无法在游戏目录中创建临时目录。</source>
+            <translation>Couldn't create a temporary folder in the game folder.</translation>
+        </message>
+        <message>
+            <source>已取消创建副本。</source>
+            <translation>Copy canceled.</translation>
+        </message>
+        <message>
+            <source>副本名称已被占用，或无法创建目标目录。请换一个名称。</source>
+            <translation>This copy name is taken or the target folder couldn't be created. Choose another name.</translation>
+        </message>
+        <message>
+            <source>无法标记新建目录，已取消创建副本。</source>
+            <translation>Couldn't mark the new folder. Copy canceled.</translation>
+        </message>
+        <message>
+            <source>目标已变化，未写入副本内容。</source>
+            <translation>The target changed. No files were written to the copy.</translation>
+        </message>
+        <message>
+            <source>目标目录「%1」已有内容，未覆盖任何文件。</source>
+            <translation>The target folder "%1" already contains files. Nothing was overwritten.</translation>
+        </message>
+        <message>
+            <source>无法将「%1」放入新副本。原实例未改动。</source>
+            <translation>Couldn't add "%1" to the new copy. The original instance is unchanged.</translation>
+        </message>
+        <message>
+            <source>临时目录已变化，未写入副本内容。</source>
+            <translation>The temporary folder changed. No files were written to the copy.</translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionDialog</name>
+        <message>
+            <source>生成配套服务端</source>
+            <translation>Create matching server</translation>
+        </message>
+        <message>
+            <source>生成配套客户端</source>
+            <translation>Create matching client</translation>
+        </message>
+        <message>
+            <source>原实例「%1」会保留。新副本使用 Minecraft %2 · %3 %4。</source>
+            <translation>The original instance "%1" will stay intact. The new copy will use Minecraft %2 · %3 %4.</translation>
+        </message>
+        <message>
+            <source> 服务端</source>
+            <translation> Server</translation>
+        </message>
+        <message>
+            <source> 客户端</source>
+            <translation> Client</translation>
+        </message>
+        <message>
+            <source>副本名称</source>
+            <translation>Copy name</translation>
+        </message>
+        <message>
+            <source>不复制存档</source>
+            <translation>Don't copy a world</translation>
+        </message>
+        <message>
+            <source>存档</source>
+            <translation>World</translation>
+        </message>
+        <message>
+            <source>复制常用模组配置（跳过疑似含凭据的文件）</source>
+            <translation>Copy common mod settings (skip files that may contain credentials)</translation>
+        </message>
+        <message>
+            <source>正在识别模组和存档…</source>
+            <translation>Scanning mods and worlds…</translation>
+        </message>
+        <message>
+            <source>模组文件</source>
+            <translation>Mod file</translation>
+        </message>
+        <message>
+            <source>建议</source>
+            <translation>Recommendation</translation>
+        </message>
+        <message>
+            <source>判断依据</source>
+            <translation>Reason</translation>
+        </message>
+        <message>
+            <source>只看待确认项</source>
+            <translation>Show only mods that need review</translation>
+        </message>
+        <message>
+            <source>已禁用和仅适用于另一端的模组会跳过。待确认项默认不复制，请核对模组依赖。</source>
+            <translation>Disabled mods and mods that only work on the other side are skipped. Mods that need review are unchecked by default. Check their dependencies before you continue.</translation>
+        </message>
+        <message>
+            <source>创建副本</source>
+            <translation>Create copy</translation>
+        </message>
+        <message>
+            <source>跳过</source>
+            <translation>Skip</translation>
+        </message>
+        <message>
+            <source>待确认</source>
+            <translation>Review</translation>
+        </message>
+        <message>
+            <source>复制</source>
+            <translation>Copy</translation>
+        </message>
+        <message>
+            <source>无法获取安装器版本，请检查网络后重试。</source>
+            <translation>Couldn't retrieve the installer version. Check your connection and try again.</translation>
+        </message>
+        <message>
+            <source>共 %1 个模组，已选 %2 个，待确认 %3 个</source>
+            <translation>%1 mods total, %2 selected, %3 to review</translation>
+        </message>
+        <message>
+            <source>正在获取安装器版本…</source>
+            <translation>Fetching installer version…</translation>
+        </message>
+        <message>
+            <source>已有同名目录，请更换副本名称。</source>
+            <translation>A folder with this name already exists. Choose a different name for the copy.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，请重新打开此窗口。</source>
+            <translation>The game folder changed. Reopen this window.</translation>
+        </message>
+        <message>
+            <source>正在复制并校验所选文件…</source>
+            <translation>Copying and verifying selected files…</translation>
+        </message>
+    </context>
+    <context>
+        <name>CompanionMods</name>
+        <message>
+            <source>运行端声明互相矛盾，请确认。</source>
+            <translation>Conflicting support information. Review this mod.</translation>
+        </message>
+        <message>
+            <source>声明不支持服务端。</source>
+            <translation>Server unsupported.</translation>
+        </message>
+        <message>
+            <source>声明不支持客户端。</source>
+            <translation>Client unsupported.</translation>
+        </message>
+        <message>
+            <source>声明支持服务端。</source>
+            <translation>Server supported.</translation>
+        </message>
+        <message>
+            <source>声明支持客户端。</source>
+            <translation>Client supported.</translation>
+        </message>
+        <message>
+            <source>未找到明确的运行端声明，请确认。</source>
+            <translation>Client and server support unknown. Review this mod.</translation>
+        </message>
+        <message>
+            <source>读取模组文件失败，请检查文件。</source>
+            <translation>Couldn't read the mod. Check the file.</translation>
+        </message>
+    </context>
+</TS>

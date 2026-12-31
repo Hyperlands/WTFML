@@ -263,7 +263,7 @@
 | 工作目录（MCP） | Working folder | MCP 服务器配置项 |
 | 联网 | Web access | 智能体设置分区名；审批按钮写 Allow web access for this chat |
 | 诊断 | Diagnostics | 智能体设置分区名 |
-| 搜索服务 | Search service | 智能体设置「联网」组的下拉框与密钥 |
+| 搜索服务 | Search service / Search services | 行名与页名用复数（可同时启用多家），指其中一家时用单数 |
 | 游戏内提问 | In-game questions | 智能体设置「游戏中」组的开关名、启动日志（#204） |
 | 小方 | cube | HUD 与游戏画面上那只小方块：Back to cube、Click the cube；不另起专名 |
 | WTFML Bridge 模组 | WTFML Bridge mod | 启动游戏时按需下载并附带、承接 `/wtf` 的模组（步 148） |

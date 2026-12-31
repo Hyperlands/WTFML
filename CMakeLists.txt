@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WTFMinecraftLauncher VERSION 0.8.0 LANGUAGES CXX)
+project(WTFMinecraftLauncher VERSION 0.8.1 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindowPages.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -309,6 +309,8 @@ set(HEADER_FILES
     ui/AgentSecretEdit.hpp
     ui/InputSizing.hpp
     ui/AgentSettingsPage.hpp
+    ui/AgentWebSearchPage.hpp
+    ui/AgentNoteLabel.hpp
     ui/AgentProviderCatalog.hpp
     ui/AgentToolCard.hpp
     ui/AgentPanelPaint.hpp
@@ -547,6 +549,7 @@ set(SOURCE_FILES
     # 「设置」选项卡那一片接线：同一个类，另一个翻译单元（见那个文件的文件头）。
     src/MainWindowSettings.cpp
     src/MainWindowServer.cpp
+    src/MainWindowCompanion.cpp
     src/MainWindowTasks.cpp
     src/MainWindowSkin.cpp
     src/MainWindowInstanceTree.cpp
@@ -869,6 +872,9 @@ set(SOURCE_FILES
     src/operations/UpgradeAttemptMemory.cpp
     src/operations/TransferApply.cpp
     src/operations/InstanceUpgrade.cpp
+    src/operations/CompanionCopy.cpp
+    src/operations/CompanionCopy.hpp
+    src/operations/CompanionMods.hpp
     src/operations/OperationReport.cpp
     src/operations/LauncherCacheJanitor.cpp
     src/controllers/FileOperationRecoveryController.cpp
@@ -972,6 +978,7 @@ set(SOURCE_FILES
     ui/AgentPageBuild.cpp
     ui/AgentSecretEdit.cpp
     ui/AgentSettingsPage.cpp
+    ui/AgentWebSearchPage.cpp
     ui/AgentProviderCatalog.cpp
     ui/AgentToolCard.cpp
     ui/AgentApprovalCard.cpp

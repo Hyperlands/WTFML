@@ -2,6 +2,7 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentPage.hpp"
 #include "AgentPageParts.hpp"
+#include "AgentPanelPaint.hpp"
 #include "GlassPopover.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
@@ -13,6 +14,7 @@
 #include <QTreeWidget>
 
 #include <QElapsedTimer>
+#include <cmath>
 #include <memory>
 #include <QEventLoop>
 #include <QFontMetrics>
@@ -46,7 +48,7 @@ constexpr int kPopupGap = 4;         // Popups.cpp kPopupGap：弹层顶边离�
 
 namespace {
 
-/// 浮层这一层现在的样子：磨砂玻璃底 + 1px 亮边，**不再有**系统那个黄底方角气泡。
+/// 浮层这一层现在的样子：磨砂玻璃底、四边不描线，**不再有**系统那个黄底方角气泡。
 /// 判据取"整块主色离 tokens().glass 很近、且一个黄底像素都没有"。
 bool looksLikeGlass(const QImage &shot) {
     const QColor glass = overOpaque(Theme::tokens().glass, Theme::tokens().page);
@@ -54,6 +56,25 @@ bool looksLikeGlass(const QImage &shot) {
     // 系统那条是黄底（#ffffe1 一类）；我们这条是玻璃压在页面色上，两者差得开。
     return colorDistance(fill, glass) <= 24 &&
            colorDistance(fill, QColor(0xff, 0xff, 0xe1)) > 12;
+}
+
+/// 浮层最外两圈像素（含圆角那一段弧）里有没有比面和页面都亮的点：有就写出第一处，没有返回空串。
+/// 面的亮度取顶边正中往里 3px（内边距里，没有内容）。
+QString brightEdge(QWidget *widget, qreal radius) {
+    const QImage shot = captureWidgetOn(widget, Theme::tokens().page);
+    const int w = shot.width(), h = shot.height();
+    const int limit = qMax(qGray(shot.pixel(w / 2, 3)), qGray(Theme::tokens().page.rgb())) + 3;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const qreal dx = qMax(0.0, qMax(radius - x - 0.5, x + 0.5 - (w - radius)));
+            const qreal dy = qMax(0.0, qMax(radius - y - 0.5, y + 0.5 - (h - radius)));
+            const bool corner = dx > 0 && dy > 0;
+            const bool edge = corner ? std::hypot(dx, dy) > radius - 2 : qMin(qMin(x, w - 1 - x), qMin(y, h - 1 - y)) < 2;
+            if (edge && qGray(shot.pixel(x, y)) > limit)
+                return QStringLiteral("(%1,%2) 亮度 %3，上限 %4").arg(x).arg(y).arg(qGray(shot.pixel(x, y))).arg(limit);
+        }
+    }
+    return {};
 }
 
 /// 把一张带透明底的浮层图垫到页面色上，存成验收图。
@@ -1473,8 +1494,15 @@ int UiPopupCheck(QApplication &app) {
                "样式表里没有系统 tooltip 那个黄底");
     }
 
-    // ---------- ⑥ 验收图：深色 + 青瓷各一遍（`grab()` 拍不到 DWM 合成那层，图里是自绘玻璃） ----------
-    if (!shots.isEmpty()) {
+    // ---------- ⑥ 四边不描线：深色 + 青瓷各一遍；给了 WTFML_POPUP_SHOTS 就顺手存验收图 ----------
+    // （`grab()` 拍不到 DWM 合成那层，图里是自绘玻璃）
+    {
+        const auto surface = [&](QWidget *widget, const QString &name, qreal radius = GlassPopover::kRadius) {
+            const QString line = brightEdge(widget, radius);
+            expect(line.isEmpty(), QStringLiteral("%1 四边和圆角没有比面更亮的线").arg(name), line);
+            if (!shots.isEmpty())
+                expect(saveShot(widget, QDir(shots).filePath(name + QStringLiteral(".png"))), QStringLiteral("%1 验收图写出来了").arg(name));
+        };
         for (const QString &preset : {QStringLiteral("dark"), QStringLiteral("emerald")}) {
             Theme::setSpec(Theme::presetSpec(preset));
             Theme::apply(app);
@@ -1488,8 +1516,7 @@ int UiPopupCheck(QApplication &app) {
             QApplication::processEvents();
             for (QWidget *widget : QApplication::allWidgets()) {
                 if (widget->objectName() == QStringLiteral("wtfmlTooltip") && widget->isVisible()) {
-                    expect(saveShot(widget, QDir(shots).filePath(preset + QStringLiteral("-tooltip.png"))),
-                           QStringLiteral("%1 tooltip 验收图写出来了").arg(preset));
+                    surface(widget, preset + QStringLiteral("-tooltip"), 8);
                     break;
                 }
             }
@@ -1504,8 +1531,7 @@ int UiPopupCheck(QApplication &app) {
             shortCombo->showPopup();
             QApplication::processEvents();
             if (QWidget *popup = shortCombo->view() != nullptr ? shortCombo->view()->window() : nullptr) {
-                expect(saveShot(popup, QDir(shots).filePath(preset + QStringLiteral("-dropdown-short.png"))),
-                       QStringLiteral("%1 短列表验收图写出来了").arg(preset));
+                surface(popup, preset + QStringLiteral("-dropdown-short"));
             }
             shortCombo->hidePopup();
 
@@ -1520,16 +1546,13 @@ int UiPopupCheck(QApplication &app) {
             if (QWidget *popup = longCombo->view() != nullptr ? longCombo->view()->window() : nullptr) {
                 expect(popup->findChild<QLineEdit *>(QStringLiteral("wtfmlPopupSearch")) != nullptr,
                        QStringLiteral("%1 长列表顶上那条搜索框在").arg(preset));
-                expect(saveShot(popup, QDir(shots).filePath(preset + QStringLiteral("-dropdown-long.png"))),
-                       QStringLiteral("%1 长列表 + 搜索验收图写出来了").arg(preset));
+                surface(popup, preset + QStringLiteral("-dropdown-long"));
                 // 只看细条那一档：把透明度钉到 1 再拍一张（S2 的常态是 0，屏幕上要滚才露）
                 if (auto *bar = longCombo->view()->verticalScrollBar()) {
                     if (auto *effect = qobject_cast<QGraphicsOpacityEffect *>(bar->graphicsEffect())) {
                         effect->setOpacity(1.0);
                         QApplication::processEvents();
-                        expect(saveShot(popup, QDir(shots).filePath(
-                                            preset + QStringLiteral("-dropdown-thumb.png"))),
-                               QStringLiteral("%1 细条（3px）验收图写出来了").arg(preset));
+                        surface(popup, preset + QStringLiteral("-dropdown-thumb"));
                         effect->setOpacity(0.0);
                     }
                 }
@@ -1543,9 +1566,30 @@ int UiPopupCheck(QApplication &app) {
             menu.addAction(QStringLiteral("删除实例"));
             menu.show();
             QApplication::processEvents();
-            expect(saveShot(&menu, QDir(shots).filePath(preset + QStringLiteral("-menu.png"))),
-                   QStringLiteral("%1 菜单验收图写出来了").arg(preset));
+            surface(&menu, preset + QStringLiteral("-menu"));
             menu.hide();
+
+            // 窗口里的玻璃卡片（任务中心、账号、实例切换）和智能体页的软面板（审批卡、工具卡）。
+            class Card final : public GlassPopover {
+            public:
+                using GlassPopover::GlassPopover;
+            protected:
+                void place() override { setGeometry(10, 10, 160, 70); }
+            };
+            auto *card = new Card(&host);
+            card->popUp();
+            QApplication::processEvents();
+            surface(card, preset + QStringLiteral("-window-card"));
+            card->close();
+            class Soft final : public QWidget {
+            public:
+                using QWidget::QWidget;
+            protected:
+                void paintEvent(QPaintEvent *) override { paintAgentSoftPanel(this); }
+            };
+            Soft soft(&host);
+            soft.resize(160, 60);
+            surface(&soft, preset + QStringLiteral("-agent-panel"), 12);
             host.hide();
             QApplication::processEvents();
         }
